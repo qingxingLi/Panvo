@@ -102,10 +102,30 @@ static napi_value Install(napi_env env, napi_callback_info info) {
   return ret;
 }
 
+static napi_value GetModifierFlags(napi_env env, napi_callback_info info) {
+  (void)info;
+  NSEventModifierFlags flags = [NSEvent modifierFlags];
+  napi_value obj;
+  napi_create_object(env, &obj);
+  napi_value vAlt, vMeta, vCtrl, vShift;
+  napi_get_boolean(env, (flags & NSEventModifierFlagOption) != 0, &vAlt);
+  napi_get_boolean(env, (flags & NSEventModifierFlagCommand) != 0, &vMeta);
+  napi_get_boolean(env, (flags & NSEventModifierFlagControl) != 0, &vCtrl);
+  napi_get_boolean(env, (flags & NSEventModifierFlagShift) != 0, &vShift);
+  napi_set_named_property(env, obj, "alt", vAlt);
+  napi_set_named_property(env, obj, "meta", vMeta);
+  napi_set_named_property(env, obj, "control", vCtrl);
+  napi_set_named_property(env, obj, "shift", vShift);
+  return obj;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_value fn;
   napi_create_function(env, "install", NAPI_AUTO_LENGTH, Install, nullptr, &fn);
   napi_set_named_property(env, exports, "install", fn);
+  napi_value fnFlags;
+  napi_create_function(env, "getModifierFlags", NAPI_AUTO_LENGTH, GetModifierFlags, nullptr, &fnFlags);
+  napi_set_named_property(env, exports, "getModifierFlags", fnFlags);
   return exports;
 }
 

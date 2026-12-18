@@ -454,7 +454,7 @@ function focusedWin(){return [...windows.entries()].find(([,w])=>w.el.classList.
 function focusWindowByIndex(idx){
   const list=[...windows.entries()].filter(([,w])=>!w.closing);
   const hit=list[idx-1];
-  if(hit)showWindow(hit[0]);
+  if(hit)showWindow(hit[0],{instant:true});
 }
 addEventListener('keydown',e=>{
   const mod=navigator.platform.includes('Mac')?e.metaKey:e.ctrlKey,k=e.key.toLowerCase();
@@ -532,12 +532,17 @@ function stepWinSwitcher(delta){
   if(!winSwOpen){
     const list=[...windows.entries()]
       .filter(([,w])=>!w.closing)
-      .sort((a,b)=>(+b[1].el.style.zIndex||0)-(+a[1].el.style.zIndex||0));
+      .sort((a,b)=>{
+        const fa=a[1].el.classList.contains('focused')?1:0;
+        const fb=b[1].el.classList.contains('focused')?1:0;
+        if(fa!==fb)return fb-fa;
+        return (+b[1].el.style.zIndex||0)-(+a[1].el.style.zIndex||0);
+      });
     if(!list.length){api.hideSwitcher();return;}
     if(list.length===1){
       api.hideSwitcher();
       const [k,w]=list[0];
-      if(w.minimized)showWindow(k);else focusWindow(k);
+      if(w.minimized)showWindow(k,{instant:true});else focusWindow(k);
       return;
     }
     winSwKeys=list.map(([k])=>k);
@@ -549,7 +554,7 @@ function stepWinSwitcher(delta){
     api.showSwitcher({idxOnly:true,idx:winSwIdx});
   }
   clearTimeout(winSwTimer);
-  winSwTimer=setTimeout(()=>{if(winSwOpen)commitWinSwitcher()},1400);
+  winSwTimer=setTimeout(()=>{if(winSwOpen)commitWinSwitcher()},1200);
 }
 function commitWinSwitcher(pickIdx){
   clearTimeout(winSwTimer);
@@ -562,7 +567,7 @@ function commitWinSwitcher(pickIdx){
   api.hideSwitcher();
   if(targetKey&&windows.has(targetKey)){
     const w=windows.get(targetKey);
-    if(w.minimized)showWindow(targetKey);
+    if(w.minimized)showWindow(targetKey,{instant:true});
     else focusWindow(targetKey);
   }
 }
@@ -572,6 +577,12 @@ function cancelWinSwitcher(){
   winSwOpen=false;winSwKeys=[];
   api.hideSwitcher();
 }
+addEventListener('keyup',e=>{
+  if(!winSwOpen)return;
+  if(e.key==='Alt'||e.key==='Meta'||e.key==='Control'||(!e.altKey&&!e.metaKey&&!e.ctrlKey)){
+    commitWinSwitcher();
+  }
+});
 api.onMenuAction(a=>{
   const fw=focusedWin(),key=fw?.[0],W=fw?.[1];
   if(a==='switch-win-next'){stepWinSwitcher(1);return}

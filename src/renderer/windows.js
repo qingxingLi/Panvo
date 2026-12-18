@@ -250,12 +250,19 @@ async function freezeOverlappedWebViews(targetRect,targetZ){
     else toHide.forEach(id=>api.winBounds(id,null));
   }
 }
-async function showWindow(key){
+async function showWindow(key,opts){
   const W=windows.get(key);if(!W||W.closing)return;
   const wasMin=W.minimized||W._animDir==='min';
   const gen=(W._animGen=(W._animGen||0)+1);
   W.anim?.cancel();W.anim=null;
   W.minimized=false;W.el.classList.remove('minimized');
+  if(wasMin&&opts?.instant){
+    W.animating=false;W._animDir='';W.el.classList.remove('animating');
+    W.el.style.transform='';W.el.style.opacity='';
+    W.el.querySelector('img.thumb')?.remove();W.thumb='';
+    focusWindow(key);renderDock();
+    return;
+  }
   if(wasMin){
     bumpWinZ(W);
     windows.forEach((w,k)=>w.el.classList.toggle('focused',k===key));
@@ -613,12 +620,12 @@ function freezeWin(W,fast=true,isResize=false){
   if(W.frozen){api.winBounds(W.id,null);return Promise.resolve()}
   W.frozen=true;
   const gen=(W._freezeGen=(W._freezeGen||0)+1);
-  if(fast&&W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<2000){
+  if(fast&&W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<30000){
     setWinThumb(W,W.thumb,isResize);
     api.winBounds(W.id,null);
     return Promise.resolve();
   }
-  W.freezing=Promise.race([api.capture(W.id,fast),new Promise(r=>setTimeout(()=>r(''),100))])
+  W.freezing=Promise.race([api.capture(W.id,fast),new Promise(r=>setTimeout(()=>r(''),fast?45:100))])
     .catch(()=>'')
     .then(async snap=>{
       if(W._freezeGen!==gen)return;

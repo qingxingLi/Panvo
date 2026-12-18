@@ -2,6 +2,7 @@
 const { app, BrowserWindow, WebContentsView, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, ShareMenu } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { AI_PARTITION } = require('./mcp');
 const { sanitizePopHtml } = require('./utils');
 const { normHostOf, rootDomainOf } = require('../shared/site-key');
@@ -900,6 +901,7 @@ function initWindows(ctx) {
   function getShortcut(id) {
     return (ctx.store?.settings?.shortcuts && ctx.store.settings.shortcuts[id]) || DEFAULT_SHORTCUTS[id] || '';
   }
+  const CODE_TO_KEY = { Backquote: '`', BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=', Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Semicolon: ';', Quote: "'", Tab: 'tab', Space: 'space' };
   function matchAccelerator(input, accel) {
     if (!accel) return false;
     const parts = String(accel).split('+').map(p => p.trim()).filter(Boolean);
@@ -910,21 +912,51 @@ function initWindows(ctx) {
     const wantCtrl = mods.has('ctrl') || mods.has('control');
     const wantShift = mods.has('shift');
     const wantAlt = mods.has('alt') || mods.has('option');
-    const isMac = process.platform === 'darwin';
     const hasCmd = ctx.isMac ? !!input.meta : !!input.control;
     const hasCtrl = ctx.isMac ? !!input.control : false;
     if (wantCmd !== hasCmd || wantCtrl !== hasCtrl || wantShift !== !!input.shift || wantAlt !== !!input.alt) return false;
     const ik = (input.key || '').toLowerCase();
-    return ik === keyPart || (keyPart === 'space' && ik === ' ');
+    if (ik === keyPart || (keyPart === 'space' && ik === ' ')) return true;
+    const ic = String(input.code || '');
+    if (!ic) return false;
+    if (CODE_TO_KEY[ic] === keyPart) return true;
+    if (/^Key[A-Z]$/.test(ic) && ic.slice(3).toLowerCase() === keyPart) return true;
+    if (/^Digit[0-9]$/.test(ic) && ic.slice(5) === keyPart) return true;
+    return false;
+  }
+  let switcherModTimer = null;
+  function stopSwitcherModWatch() {
+    if (switcherModTimer) { clearInterval(switcherModTimer); switcherModTimer = null; }
+  }
+  function startSwitcherModWatch() {
+    if (!ctx.macDragGuard || typeof ctx.macDragGuard.getModifierFlags !== 'function') return;
+    if (switcherModTimer) return;
+    switcherModTimer = setInterval(() => {
+      if (!ctx.switcherArmed && !ctx.switcherVisible) { stopSwitcherModWatch(); return; }
+      if (!ctx.win || ctx.win.isDestroyed()) { stopSwitcherModWatch(); return; }
+      try {
+        const f = ctx.macDragGuard.getModifierFlags();
+        if (f && !f.alt && !f.meta && !f.control) {
+          stopSwitcherModWatch();
+          ctx.switcherArmed = false;
+          ctx.win.webContents.send('menu-action', 'switch-win-commit');
+        }
+      } catch { stopSwitcherModWatch(); }
+    }, 16);
   }
   function isSwitcherCommitKeyUp(input) {
     if (input.type !== 'keyUp') return false;
     if (input.key === 'Alt' || input.key === 'Meta' || input.key === 'Control') return true;
     return !input.alt && !input.meta && !input.control;
   }
+  function isBackquoteSwitch(input, k) {
+    const mod = process.platform === 'darwin' ? input.meta : input.control;
+    return !!(mod && !input.alt && (k === '`' || k === '~' || input.code === 'Backquote'));
+  }
   function handleShortcut(e, input, id) {
     if (input.type === 'keyUp') {
       if ((ctx.switcherArmed || ctx.switcherVisible) && isSwitcherCommitKeyUp(input)) {
+        stopSwitcherModWatch();
         ctx.switcherArmed = false;
         ctx.win?.webContents?.send('menu-action', 'switch-win-commit');
       }
@@ -933,13 +965,15 @@ function initWindows(ctx) {
     if (input.type !== 'keyDown') return;
     const k = (input.key || '').toLowerCase(), wc = ctx.wins.get(id)?.view.webContents;
     const act = fn => { e.preventDefault(); fn(); };
-    if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'escape') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-cancel'));
+    if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'escape') return act(() => { stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win.webContents.send('menu-action', 'switch-win-cancel'); });
+    if ((ctx.switcherArmed || ctx.switcherVisible) && (k === 'enter' || k === ' ')) return act(() => { stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win.webContents.send('menu-action', 'switch-win-commit'); });
     if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowright') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-next'));
     if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowleft') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-prev'));
     const swAccel = getShortcut('switch-window');
     const mod = process.platform === 'darwin' ? input.meta : input.control;
-    if (matchAccelerator(input, swAccel) || (swAccel && matchAccelerator({ ...input, shift: false }, swAccel) && input.shift) || (mod && (k === '`' || k === '~'))) {
+    if (matchAccelerator(input, swAccel) || (swAccel && matchAccelerator({ ...input, shift: false }, swAccel) && input.shift) || isBackquoteSwitch(input, k)) {
       ctx.switcherArmed = true;
+      startSwitcherModWatch();
       return act(() => ctx.win.webContents.send('menu-action', input.shift ? 'switch-win-prev' : 'switch-win-next'));
     }
     if (input.control && input.alt && ['arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(k)) {
@@ -989,6 +1023,7 @@ function initWindows(ctx) {
     if (process.platform === 'darwin') {
       try {
         const dragGuard = require(path.join(SRC_DIR, 'native', 'perch_mac_drag_guard.node'));
+        ctx.macDragGuard = dragGuard;
         dragGuard.install(ctx.win.getNativeWindowHandle(), 32);
       } catch (e) { console.error('[perch_mac_drag_guard]', e.message); }
     }
@@ -1034,6 +1069,7 @@ function initWindows(ctx) {
       try { ctx.edgeView?.setVisible(false); } catch {}
       edgeDir = null;
       if (ctx.switcherArmed || ctx.switcherVisible) {
+        stopSwitcherModWatch();
         ctx.switcherArmed = false;
         ctx.switcherVisible = false;
         try { ctx.switcherView?.setVisible(false); } catch {}
@@ -1043,6 +1079,7 @@ function initWindows(ctx) {
     ctx.win.on('focus', () => { if (ctx.edgeView && !edgeGuideTimer) startEdgeGuideLoop(); });
     ctx.win.on('closed', () => {
       ctx.rendererExternalUrlReady = false;
+      stopSwitcherModWatch();
       if (edgeGuideTimer) { clearInterval(edgeGuideTimer); edgeGuideTimer = null; }
       ctx.flushStoreSave();
       for (const id of [...ctx.wins.keys()]) closeWin(id);
@@ -1060,6 +1097,7 @@ function initWindows(ctx) {
     ctx.win.webContents.on('before-input-event', (e, input) => {
       if (input.type === 'keyUp') {
         if ((ctx.switcherArmed || ctx.switcherVisible) && isSwitcherCommitKeyUp(input)) {
+          stopSwitcherModWatch();
           ctx.switcherArmed = false;
           ctx.win.webContents.send('menu-action', 'switch-win-commit');
         }
@@ -1067,14 +1105,15 @@ function initWindows(ctx) {
       }
       if (input.type !== 'keyDown') return;
       const k = (input.key || '').toLowerCase();
-      if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'escape') { e.preventDefault(); ctx.win.webContents.send('menu-action', 'switch-win-cancel'); return; }
+      if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'escape') { e.preventDefault(); stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win.webContents.send('menu-action', 'switch-win-cancel'); return; }
+      if ((ctx.switcherArmed || ctx.switcherVisible) && (k === 'enter' || k === ' ')) { e.preventDefault(); stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win.webContents.send('menu-action', 'switch-win-commit'); return; }
       if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowright') { e.preventDefault(); ctx.win.webContents.send('menu-action', 'switch-win-next'); return; }
       if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowleft') { e.preventDefault(); ctx.win.webContents.send('menu-action', 'switch-win-prev'); return; }
       const swAccel = getShortcut('switch-window');
-      const mod = process.platform === 'darwin' ? input.meta : input.control;
-      if (matchAccelerator(input, swAccel) || (swAccel && matchAccelerator({ ...input, shift: false }, swAccel) && input.shift) || (mod && (k === '`' || k === '~'))) {
+      if (matchAccelerator(input, swAccel) || (swAccel && matchAccelerator({ ...input, shift: false }, swAccel) && input.shift) || isBackquoteSwitch(input, k)) {
         e.preventDefault();
         ctx.switcherArmed = true;
+        startSwitcherModWatch();
         ctx.win.webContents.send('menu-action', input.shift ? 'switch-win-prev' : 'switch-win-next');
       }
     });
@@ -1695,10 +1734,18 @@ function initWindows(ctx) {
     ctx.win.contentView.addChildView(ctx.switcherView);
     ctx.switcherView.setVisible(false);
     ctx.switcherView.webContents.on('before-input-event', (e, input) => {
-      if ((ctx.switcherArmed || ctx.switcherVisible) && isSwitcherCommitKeyUp(input)) {
+      if (input.type === 'keyUp' && (ctx.switcherArmed || ctx.switcherVisible) && isSwitcherCommitKeyUp(input)) {
+        stopSwitcherModWatch();
         ctx.switcherArmed = false;
         ctx.win?.webContents?.send('menu-action', 'switch-win-commit');
+        return;
       }
+      if (input.type !== 'keyDown' || !(ctx.switcherArmed || ctx.switcherVisible)) return;
+      const k = (input.key || '').toLowerCase();
+      if (k === 'escape') { e.preventDefault(); stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win?.webContents?.send('menu-action', 'switch-win-cancel'); }
+      else if (k === 'enter' || k === ' ') { e.preventDefault(); stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win?.webContents?.send('menu-action', 'switch-win-commit'); }
+      else if (k === 'arrowright') { e.preventDefault(); ctx.win?.webContents?.send('menu-action', 'switch-win-next'); }
+      else if (k === 'arrowleft') { e.preventDefault(); ctx.win?.webContents?.send('menu-action', 'switch-win-prev'); }
     });
     ctx.switcherView.webContents.on('will-navigate', (e, url) => {
       e.preventDefault();
@@ -1824,7 +1871,7 @@ function initWindows(ctx) {
     }
     return Math.max(56, Math.min(300, Math.ceil(w) + 46));
   }
-  Object.assign(ctx, { winsByWcId, isMobileActive, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, openExtPopupView, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth });
+  Object.assign(ctx, { winsByWcId, isMobileActive, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, openExtPopupView, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
 }
 
 module.exports = { initWindows };
