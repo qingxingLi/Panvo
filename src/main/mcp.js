@@ -210,28 +210,91 @@ function createMcpManager(deps) {
       : String(req?.headers?.['x-panvo-token'] || req?.headers?.['x-cayo-token'] || '').trim();
   }
 
+  const mcpSessions = new Map(); // sessionId -> { clientCtx, createdAt }
+
+  function pickColorForSlug(slug) {
+    let h = 0;
+    const s = String(slug || '');
+    for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+    return CLIENT_COLORS[Math.abs(h) % CLIENT_COLORS.length];
+  }
+
+  function deriveIsolatedClient(baseClient, rawLabel, instanceTag = '') {
+    const cleanLabel = String(rawLabel || '').trim().slice(0, 40);
+    const slug = slugifyClient(cleanLabel || ('ai_' + (instanceTag || 'sess').slice(-6)));
+    const suffix = instanceTag ? ('_' + String(instanceTag).replace(/[^a-zA-Z0-9]/g, '').slice(-8)) : '';
+    const displayName = cleanLabel || ('AI #' + (instanceTag || 'sess').slice(-4));
+    return {
+      clientId: 'iso_' + slug + suffix,
+      name: displayName,
+      slug,
+      partition: 'persist:ai_' + slug,
+      scopes: baseClient.scopes,
+      isLegacy: false,
+      color: pickColorForSlug(slug + suffix),
+    };
+  }
+
+  function bindMcpSession(baseClient, req, initClientName = '') {
+    const existingSid = String(req?.headers?.['mcp-session-id'] || '').trim();
+    if (existingSid && mcpSessions.has(existingSid)) {
+      return { sessionId: existingSid, clientCtx: mcpSessions.get(existingSid).clientCtx };
+    }
+    const sid = existingSid || crypto.randomUUID();
+    const hdrClient = String(req?.headers?.['x-panvo-client'] || req?.headers?.['x-mcp-client'] || '').trim();
+    const bridgeId = String(req?.headers?.['x-panvo-bridge-id'] || '').trim();
+    let bound = baseClient;
+    if (baseClient.isLegacy) {
+      const label = hdrClient || String(initClientName || '').trim();
+      const tag = bridgeId || sid.slice(0, 8);
+      bound = deriveIsolatedClient(baseClient, label, tag);
+    }
+    mcpSessions.set(sid, { clientCtx: bound, createdAt: Date.now() });
+    if (mcpSessions.size > 200) {
+      const oldest = mcpSessions.keys().next().value;
+      if (oldest) mcpSessions.delete(oldest);
+    }
+    return { sessionId: sid, clientCtx: bound };
+  }
+
   function authenticateRequest(req) {
     const cfg = getConfig();
     const token = extractTokenFromReq(req);
     if (!token) return null;
+    let base = null;
     if (timingSafeMatch(token, cfg.token)) {
-      return defaultClientContext();
-    }
-    for (const c of (cfg.clients || [])) {
-      if (!c || c.enabled === false || !c.token) continue;
-      if (timingSafeMatch(token, c.token)) {
-        return {
-          clientId: c.id,
-          name: c.name || c.slug || 'AI',
-          slug: c.slug || slugifyClient(c.name),
-          partition: 'persist:ai_' + (c.slug || slugifyClient(c.name)),
-          scopes: Array.isArray(c.scopes) && c.scopes.length ? c.scopes : ['read', 'interact'],
-          isLegacy: false,
-          color: c.color || CLIENT_COLORS[1],
-        };
+      base = defaultClientContext();
+    } else {
+      for (const c of (cfg.clients || [])) {
+        if (!c || c.enabled === false || !c.token) continue;
+        if (timingSafeMatch(token, c.token)) {
+          base = {
+            clientId: c.id,
+            name: c.name || c.slug || 'AI',
+            slug: c.slug || slugifyClient(c.name),
+            partition: 'persist:ai_' + (c.slug || slugifyClient(c.name)),
+            scopes: Array.isArray(c.scopes) && c.scopes.length ? c.scopes : ['read', 'interact'],
+            isLegacy: false,
+            color: c.color || CLIENT_COLORS[1],
+          };
+          break;
+        }
       }
     }
-    return null;
+    if (!base) return null;
+    const sid = String(req?.headers?.['mcp-session-id'] || '').trim();
+    if (sid && mcpSessions.has(sid)) {
+      const sess = mcpSessions.get(sid).clientCtx;
+      if (base.isLegacy || sess.clientId === base.clientId) return sess;
+    }
+    if (base.isLegacy) {
+      const hdrClient = String(req?.headers?.['x-panvo-client'] || req?.headers?.['x-mcp-client'] || '').trim();
+      const bridgeId = String(req?.headers?.['x-panvo-bridge-id'] || '').trim();
+      if (hdrClient || bridgeId) {
+        return deriveIsolatedClient(base, hdrClient, bridgeId);
+      }
+    }
+    return base;
   }
 
   function checkAuth(req) {
@@ -360,20 +423,35 @@ function createMcpManager(deps) {
 
   function persistSavedAiWindows() {
     const cfg = getConfig();
-    const list = [];
+    const existing = Array.isArray(cfg.savedAiWindows) ? cfg.savedAiWindows.slice() : [];
+    const byKey = new Map();
+    for (const item of existing) {
+      if (!item || (!item.alias && (!item.url || item.url === 'about:blank'))) continue;
+      const k = item.alias ? ('alias:' + String(item.alias).toLowerCase()) : ('url:' + (item.partition || AI_PARTITION) + '|' + item.url);
+      byKey.set(k, item);
+    }
     for (const [, t] of wins.entries()) {
       if (!t || !t.aiManaged || t._closed) continue;
-      if (!t.aiAlias && (!t.url || t.url === 'about:blank')) continue;
-      list.push({
+      const wc = t.view && t.view.webContents && !t.view.webContents.isDestroyed() ? t.view.webContents : null;
+      const liveUrl = (wc && typeof wc.getURL === 'function' && wc.getURL()) || t.url || 'about:blank';
+      const liveTitle = (wc && typeof wc.getTitle === 'function' && wc.getTitle()) || t.title || '';
+      if (!t.aiAlias && (!liveUrl || liveUrl === 'about:blank')) continue;
+      const rec = {
         alias: t.aiAlias || '',
-        url: t.url || 'about:blank',
+        url: liveUrl,
+        title: liveTitle,
+        mode: t.aiPip ? 'pip' : 'normal',
         clientId: t.aiOwnerClientId || 'default',
         clientName: t.aiOwnerClientName || 'Default AI',
         partition: t.aiPartition || AI_PARTITION,
         savedAt: Date.now(),
-      });
+      };
+      const k = rec.alias ? ('alias:' + rec.alias.toLowerCase()) : ('url:' + rec.partition + '|' + rec.url);
+      byKey.set(k, rec);
     }
-    cfg.savedAiWindows = list.slice(0, 20);
+    cfg.savedAiWindows = Array.from(byKey.values())
+      .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))
+      .slice(0, 20);
     saveStore();
   }
 
@@ -1219,7 +1297,7 @@ function createMcpManager(deps) {
             reused = true;
           }
         } else if (!args.newWindow) {
-          const ownExisting = listAiWindows().find(w => w.ownerClientId === client.clientId || (!w.ownerClientId && client.isLegacy));
+          const ownExisting = listAiWindows().find(w => w.ownerClientId === client.clientId);
           if (ownExisting) {
             const et = wins.get(ownExisting.winId);
             if (et && et.view && !et.view.webContents.isDestroyed()) {
@@ -1325,29 +1403,60 @@ function createMcpManager(deps) {
 
       case 'browser_restore_windows': {
         const cfg = getConfig();
+        if (args.clear === true) {
+          cfg.savedAiWindows = [];
+          saveStore();
+          return { content: [{ type: 'text', text: JSON.stringify({ cleared: true, restoredCount: 0, windows: [] }, null, 2) }] };
+        }
         const saved = Array.isArray(cfg.savedAiWindows) ? cfg.savedAiWindows : [];
         const filterSet = Array.isArray(args.aliases) && args.aliases.length
           ? new Set(args.aliases.map(a => String(a).trim().toLowerCase()))
           : null;
+        const canRestoreAll = args.all === true || hasScope(client, 'admin');
         const candidates = saved.filter(item => {
-          if (item.clientId && item.clientId !== client.clientId && !hasScope(client, 'admin')) return false;
+          if (!canRestoreAll) {
+            const sameOwner = item.clientId === client.clientId || item.partition === client.partition;
+            if (!sameOwner) return false;
+          }
           if (filterSet && !filterSet.has(String(item.alias || '').toLowerCase())) return false;
           return true;
         });
+        if (args.listOnly === true) {
+          return { content: [{ type: 'text', text: JSON.stringify({ savedCount: candidates.length, savedWindows: candidates }, null, 2) }] };
+        }
         const restored = [];
         for (const item of candidates) {
           if (item.alias && resolveWinId(item.alias) !== null) {
-            restored.push({ alias: item.alias, winId: resolveWinId(item.alias), alreadyOpen: true, url: item.url });
+            restored.push({ alias: item.alias, winId: resolveWinId(item.alias), alreadyOpen: true, url: item.url, partition: item.partition });
             continue;
           }
-          const res = await executeToolInner('browser_open', {
-            url: item.url || 'about:blank',
-            alias: item.alias || undefined,
-            newWindow: true,
-            waitForLoad: false,
-          }, client, false);
-          try { restored.push(JSON.parse(res.content[0].text)); } catch {}
+          const targetUrl = validateAiUrl(item.url || 'about:blank');
+          const part = item.partition || client.partition;
+          const winId = createWin(targetUrl, null, null, false, '', { aiManaged: true, partition: part });
+          const { t, wc } = getAiWin(winId, { allowDuringTakeover: true });
+          t.aiPip = item.mode !== 'normal';
+          t.humanTakeover = false;
+          t.aiOwnerClientId = client.clientId;
+          t.aiOwnerClientName = client.name;
+          t.aiOwnerColor = client.color;
+          t.aiPartition = part;
+          if (item.alias) t.aiAlias = item.alias;
+          touchAiWin(t);
+          try { wc.setZoomFactor(t.aiPip ? 0.36 : 1); } catch {}
+          attachConsoleHook(winId, wc);
+          emitToRenderer({
+            type: 'ai-window-opened',
+            winId,
+            url: targetUrl,
+            title: item.title || targetUrl,
+            pip: t.aiPip,
+            alias: t.aiAlias || null,
+            ownerClientName: client.name,
+            ownerColor: client.color,
+          });
+          restored.push({ winId, alias: t.aiAlias || null, url: targetUrl, mode: t.aiPip ? 'pip' : 'normal', partition: part, restored: true });
         }
+        if (restored.length) sendState();
         return { content: [{ type: 'text', text: JSON.stringify({ restoredCount: restored.length, windows: restored }, null, 2) }] };
       }
 
@@ -1417,9 +1526,9 @@ function createMcpManager(deps) {
 
       case 'browser_close': {
         const { id } = getAiWin(args.winId, { allowDuringTakeover: true, requireWrite: true, client });
+        persistSavedAiWindows();
         closeWin(id);
         emitToRenderer({ type: 'ai-window-closed', winId: id });
-        persistSavedAiWindows();
         return { content: [{ type: 'text', text: JSON.stringify({ closed: true, winId: id }) }] };
       }
 
@@ -1583,6 +1692,61 @@ function createMcpManager(deps) {
           await dbg.sendCommand('Input.insertText', { text });
         }
         return { content: [{ type: 'text', text: JSON.stringify({ pasted: true, length: text.length, lines: text.split('\n').length }) }] };
+      }
+
+      case 'browser_upload_file': {
+        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        const rawFiles = Array.isArray(args.files) ? args.files : (args.filePath ? [args.filePath] : []);
+        if (!rawFiles.length) throw new Error('files (array of absolute paths) or filePath is required.');
+        const blockedRe = /(\/\.ssh\/|\/\.gnupg\/|\/\.aws\/|\/Library\/Keychains\/|\/etc\/shadow|\/Panvo\/store\.json)/i;
+        const resolvedFiles = [];
+        for (const fp of rawFiles) {
+          const abs = path.resolve(String(fp || '').trim());
+          if (blockedRe.test(abs)) throw new Error(`Blocked sensitive file path: ${abs}`);
+          if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+            throw new Error(`File not found or not a regular file: ${abs}`);
+          }
+          resolvedFiles.push(abs);
+        }
+        const dbg = await ensureDebugger(wc, id);
+        await dbg.sendCommand('DOM.enable').catch(() => {});
+        let targetParams = null;
+        if (args.ref) {
+          const refEntry = lastSnapshots.get(id)?.refMap?.get(args.ref);
+          if (!refEntry) throw new Error(`Element ref "${args.ref}" not found. Call browser_snapshot first.`);
+          if (refEntry.backendDOMNodeId) {
+            targetParams = { backendNodeId: refEntry.backendDOMNodeId };
+          }
+        }
+        if (!targetParams) {
+          const sel = String(args.selector || 'input[type="file"]').trim();
+          const doc = await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true });
+          const found = await dbg.sendCommand('DOM.querySelector', { nodeId: doc.root.nodeId, selector: sel });
+          if (!found || !found.nodeId) {
+            throw new Error(`No file input matched selector "${sel}". Open the upload area first or pass a specific selector/ref.`);
+          }
+          targetParams = { nodeId: found.nodeId };
+        }
+        await dbg.sendCommand('DOM.setFileInputFiles', { files: resolvedFiles, ...targetParams });
+        try {
+          const resolved = await dbg.sendCommand('DOM.resolveNode', targetParams);
+          if (resolved?.object?.objectId) {
+            await dbg.sendCommand('Runtime.callFunctionOn', {
+              objectId: resolved.object.objectId,
+              functionDeclaration: 'function(){ this.dispatchEvent(new Event("input",{bubbles:true})); this.dispatchEvent(new Event("change",{bubbles:true})); }',
+            });
+          }
+        } catch {}
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              uploaded: true,
+              winId: id,
+              files: resolvedFiles.map(f => ({ path: f, name: path.basename(f), size: fs.statSync(f).size })),
+            }, null, 2),
+          }],
+        };
       }
 
       case 'browser_key': {
@@ -2256,7 +2420,8 @@ function createMcpManager(deps) {
     const origin = req.headers.origin;
     if (origin && isLocalOrigin(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Panvo-Token, X-Cayo-Token, Mcp-Session-Id');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Panvo-Token, X-Cayo-Token, Mcp-Session-Id, X-Panvo-Client, X-MCP-Client, X-Panvo-Bridge-Id');
+      res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     }
   }
@@ -2331,19 +2496,28 @@ function createMcpManager(deps) {
         try {
           const raw = await readBody(req);
           const payload = JSON.parse(raw || '{}');
+          let activeCtx = clientCtx;
+          const extraHeaders = {};
+          const msgs = Array.isArray(payload) ? payload : [payload];
+          const initMsg = msgs.find(m => m && m.method === 'initialize');
+          if (initMsg) {
+            const { sessionId, clientCtx: boundCtx } = bindMcpSession(clientCtx, req, initMsg.params?.clientInfo?.name || '');
+            activeCtx = boundCtx;
+            extraHeaders['Mcp-Session-Id'] = sessionId;
+          }
           if (Array.isArray(payload)) {
             const responses = [];
             for (const msg of payload) {
-              const r = await handleJsonRpc(msg, clientCtx);
+              const r = await handleJsonRpc(msg, activeCtx);
               if (r) responses.push(r);
             }
-            if (!responses.length) { res.writeHead(202); res.end(); return; }
-            res.writeHead(200, { 'Content-Type': 'application/json' });
+            if (!responses.length) { res.writeHead(202, extraHeaders); res.end(); return; }
+            res.writeHead(200, { 'Content-Type': 'application/json', ...extraHeaders });
             res.end(JSON.stringify(responses));
           } else {
-            const response = await handleJsonRpc(payload, clientCtx);
-            if (!response) { res.writeHead(202); res.end(); return; }
-            res.writeHead(200, { 'Content-Type': 'application/json' });
+            const response = await handleJsonRpc(payload, activeCtx);
+            if (!response) { res.writeHead(202, extraHeaders); res.end(); return; }
+            res.writeHead(200, { 'Content-Type': 'application/json', ...extraHeaders });
             res.end(JSON.stringify(response));
           }
         } catch (err) {

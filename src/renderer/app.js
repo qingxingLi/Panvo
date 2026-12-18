@@ -744,7 +744,8 @@ api.onMcpEvent?.(d=>{
     if(hudTxt)hudTxt.textContent=idleHudLabel(W);
     wireWebWindow(key,W);
     api.mcpSetMode?.(W.id,'pip').catch(()=>{});
-    syncWebWindows();layoutViews();renderDock();
+    reflowAiPipWindows();
+    syncWebWindows();renderDock();
     return;
   }
   if(d.type==='ai-window-updated'){
