@@ -1276,7 +1276,7 @@ function initIpc(ctx) {
   let _lastSilentMediaProbeAt = 0;
   const mediaClock = new Map(); // winId -> { trackKey, baseCur, baseTs, lastDomCur }
   ipcMain.handle('media:state', async () => {
-    const candidates = [...wins.entries()].filter(([, t]) => t && !t.view.webContents.isDestroyed() && t.url && !t.url.startsWith('about:'));
+    const candidates = [...ctx.wins.entries()].filter(([, t]) => t && !t.view.webContents.isDestroyed() && t.url && !t.url.startsWith('about:'));
     if (!candidates.length) return { active: false };
     const isAud = t => !!(t.audible || t.view.webContents.isCurrentlyAudible?.());
     const hasAudible = candidates.some(([, t]) => isAud(t));
@@ -1780,7 +1780,7 @@ function initIpc(ctx) {
   ipcMain.handle('theme:get', () => ({ mode: nativeTheme.themeSource, dark: nativeTheme.shouldUseDarkColors }));
 
 
-  ipcMain.handle('store:get', (e) => { ctx.assertMainSender(e); return { ...store, passwords: [] }; });
+  ipcMain.handle('store:get', (e) => { ctx.assertMainSender(e); return { ...ctx.store, passwords: [] }; });
 
   const STORE_SET_WHITELIST = new Set([
     'bookmarks', 'dockPins', 'trash', 'widgets', 'todos', 'gridLayout',
@@ -1789,7 +1789,7 @@ function initIpc(ctx) {
   ]);
   ipcMain.handle('store:set', (e, patch) => {
     ctx.assertMainSender(e);
-    const prevGext = { ...DEFAULT_SITE_PREF.extensions, ...(ctx.store?.settings?.globalExtDefaults || {}) };
+    const prevGext = { ...ctx.DEFAULT_SITE_PREF.extensions, ...(ctx.store?.settings?.globalExtDefaults || {}) };
     const prevSettings = ctx.store.settings || {};
     if (patch && typeof patch === 'object') {
       const { settings: patchSettings, ...restPatch } = patch;
@@ -1805,7 +1805,7 @@ function initIpc(ctx) {
         if (prevSettings.mcp) ctx.store.settings.mcp = prevSettings.mcp;
       }
     }
-    const nextGext = { ...DEFAULT_SITE_PREF.extensions, ...(ctx.store?.settings?.globalExtDefaults || {}) };
+    const nextGext = { ...ctx.DEFAULT_SITE_PREF.extensions, ...(ctx.store?.settings?.globalExtDefaults || {}) };
     const changedExtKeys = Object.keys(nextGext).filter(k => !!prevGext[k] !== !!nextGext[k]);
     if (changedExtKeys.length) {
       for (const p of Object.values(ctx.store.sitePrefs || {})) {
@@ -1825,7 +1825,7 @@ function initIpc(ctx) {
       for (const t of ctx.wins.values()) ctx.applySiteExtensions(t);
       ctx.sendState();
     }
-    return { ...store, passwords: [] };
+    return { ...ctx.store, passwords: [] };
   });
   ipcMain.handle('proxy:status', () => ctx.applyProxyRules());
   ipcMain.handle('proxy:refresh', () => ctx.applyProxyRules());
@@ -2192,7 +2192,7 @@ function initIpc(ctx) {
     ctx.saveStore();
     ctx.recomputeSiteBadge(sk);
     ctx.broadcastBadges(true);
-    return { ok: true, enabled, siteKey: sk, ...getBadgesPayload() };
+    return { ok: true, enabled, siteKey: sk, ...ctx.getBadgesPayload() };
   });
   ipcMain.handle('notify:set-site', (e, siteKey, patch) => {
     const sk = String(siteKey || '').trim() || ctx.siteKeyOf(patch?.url || '');
@@ -2212,7 +2212,7 @@ function initIpc(ctx) {
     ctx.saveStore();
     ctx.recomputeSiteBadge(sk);
     ctx.broadcastBadges(true);
-    return { ok: true, siteKey: sk, site: next, ...getBadgesPayload() };
+    return { ok: true, siteKey: sk, site: next, ...ctx.getBadgesPayload() };
   });
   ipcMain.handle('notify:remove-site', (e, siteKey) => {
     const sk = String(siteKey || '').trim();
@@ -2222,7 +2222,7 @@ function initIpc(ctx) {
     ctx.saveStore();
     ctx.recomputeSiteBadge(sk);
     ctx.broadcastBadges(true);
-    return { ok: true, siteKey: sk, ...getBadgesPayload() };
+    return { ok: true, siteKey: sk, ...ctx.getBadgesPayload() };
   });
   ipcMain.handle('notify:test', (e, opts) => {
     const o = opts && typeof opts === 'object' ? opts : {};
@@ -2247,7 +2247,7 @@ function initIpc(ctx) {
     ctx.prevKnownBadgeCount.set(sk, 0);
     ctx.saveStore();
     ctx.broadcastBadges(true);
-    return { ok: true, ...getBadgesPayload() };
+    return { ok: true, ...ctx.getBadgesPayload() };
   });
 
   ipcMain.on('win:pre-adapt', (e, id, b, opts = {}) => {
@@ -3206,7 +3206,7 @@ function initIpc(ctx) {
     ctx.closeFindView();
     ctx.htmlFsId = null;
     ctx.viewsHidden = false;
-    for (const id of [...wins.keys()]) ctx.closeWin(id);
+    for (const id of [...ctx.wins.keys()]) ctx.closeWin(id);
     ctx.win.webContents.reloadIgnoringCache();
   });
   let resizeLocked = false, unlockTimer = null;

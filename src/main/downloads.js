@@ -21,7 +21,7 @@ function initDownloads(ctx) {
         while (fs.existsSync(target) && n < 999) { target = path.join(customDir, `${stem} (${n++})${ext}`); }
         item.setSavePath(target);
       }
-      const isIncog = !ses.isPersistent() || [...wins.values()].some(w => w.incognito && w.view?.webContents === wc);
+      const isIncog = !ses.isPersistent() || [...ctx.wins.values()].some(w => w.incognito && w.view?.webContents === wc);
       if (isIncog) return;
       const id = Date.now() + '-' + Math.random().toString(36).slice(2, 6);
       const rec = {

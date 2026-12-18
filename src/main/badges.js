@@ -491,7 +491,7 @@ function initBadges(ctx) {
   }
   function syncBgMonitors() {
     const wanted = ctx.store?.badgeBgSites || {};
-    const openKeys = new Set([...wins.values()].filter(t => !t.incognito && t.siteKey).map(t => t.siteKey));
+    const openKeys = new Set([...ctx.wins.values()].filter(t => !t.incognito && t.siteKey).map(t => t.siteKey));
     for (const sk of [...bgMonitors.keys()]) {
       if (!wanted[sk] || openKeys.has(sk)) stopBgMonitor(sk);
     }
@@ -502,7 +502,7 @@ function initBadges(ctx) {
   async function pollGmailUnread() {
     const hasGmailBm = (ctx.store?.bookmarks || []).some(b => normHostOf(b?.url) === GMAIL_HOST) || !!ctx.store?.notifySites?.[GMAIL_HOST];
     if (!hasGmailBm) { if (gmailPolledCount) { gmailPolledCount = 0; recomputeSiteBadge(GMAIL_HOST); } return; }
-    const openGmail = [...wins.values()].some(t => !t.incognito && t.siteKey === GMAIL_HOST);
+    const openGmail = [...ctx.wins.values()].some(t => !t.incognito && t.siteKey === GMAIL_HOST);
     if (openGmail || bgMonitors.has(GMAIL_HOST)) return;
     try {
       const ses = session.fromPartition(ctx.PARTITION);
@@ -560,7 +560,7 @@ function initBadges(ctx) {
   const BILI_VC_HOST = ['api', 'vc', 'bilibili', 'com'].join('.');
   let biliPrevCounts = null;
   async function pollOpenBilibiliUnread() {
-    const biliWins = [...wins.values()].filter(t => !t.incognito && !t.sleeping && (t.siteKey === BILI_HOST || String(t.siteKey || '').endsWith('.' + BILI_HOST)));
+    const biliWins = [...ctx.wins.values()].filter(t => !t.incognito && !t.sleeping && (t.siteKey === BILI_HOST || String(t.siteKey || '').endsWith('.' + BILI_HOST)));
     if (!biliWins.length) { biliPrevCounts = null; return; }
     try {
       const ses = session.fromPartition(ctx.PARTITION);
@@ -605,7 +605,7 @@ function initBadges(ctx) {
     } catch {}
   }
   async function pollGithubUnread() {
-    const hasGh = (ctx.store?.bookmarks || []).some(b => normHostOf(b?.url) === GITHUB_HOST) || !!ctx.store?.notifySites?.[GITHUB_HOST] || [...wins.values()].some(t => !t.incognito && t.siteKey === GITHUB_HOST);
+    const hasGh = (ctx.store?.bookmarks || []).some(b => normHostOf(b?.url) === GITHUB_HOST) || !!ctx.store?.notifySites?.[GITHUB_HOST] || [...ctx.wins.values()].some(t => !t.incognito && t.siteKey === GITHUB_HOST);
     if (!hasGh) { if (githubPolledCount) { githubPolledCount = 0; recomputeSiteBadge(GITHUB_HOST); } return; }
     try {
       const ses = session.fromPartition(ctx.PARTITION);
@@ -639,7 +639,7 @@ function initBadges(ctx) {
       const cntM = html.match(/Inbox[\s\S]{0,240}?<span[^>]*class="[^"]*Counter[^"]*"[^>]*>\s*(\d+)\+?\s*<\/span>/i) || html.match(/aria-label="(\d+) unread notification/i);
       if (cntM) unreadCount = Math.max(unreadCount, Math.min(999, parseInt(cntM[1], 10) || 0));
       if (/All caught up|No unread notifications/i.test(html) && !items.length) unreadCount = 0;
-      const anyGhFocused = [...wins.values()].some(t => !t.incognito && t.siteKey === GITHUB_HOST && t.id === ctx.focusedId && ctx.win && !ctx.win.isDestroyed() && ctx.win.isFocused());
+      const anyGhFocused = [...ctx.wins.values()].some(t => !t.incognito && t.siteKey === GITHUB_HOST && t.id === ctx.focusedId && ctx.win && !ctx.win.isDestroyed() && ctx.win.isFocused());
       if (!githubFeedSeeded) {
         items.forEach(it => githubSeenIds.add(it.id));
         githubFeedSeeded = true;
