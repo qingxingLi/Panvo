@@ -1580,6 +1580,8 @@ function createMcpManager(deps) {
     setAiWindowMode,
     listAiWindows,
     onWindowClosed,
+    handleJsonRpc,
+    checkAuth,
   };
 }
 
