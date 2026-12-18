@@ -28,11 +28,10 @@ promo-assets/
 video/
 docs/
 src/icons/
-build/panvo.png
-build/Panvo-Ai协同.png
-build/icon.png
-build/icon-light.png
-build/icon-dark.png
+build/*.png
+build/*.mp4
+build/AI协同.gif
+build/多窗口协同视频-17s起.gif
 scripts/render-*.py
 scripts/build-promo-video.py
 scripts/benchmark-*.js

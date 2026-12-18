@@ -90,11 +90,37 @@
 - **实时桌面小组件**：内置时钟日程、实时天气、系统监控（CPU / 内存 / 磁盘 / 网络 / 电池）、跨站点媒体控播与待办清单。
 - **动态壁纸与昼夜主题**：支持跟随 macOS 自动切换浅色/深色外观，内置精选壁纸、必应每日壁纸与本地自定义图片。
 
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./build/panvo-widgets.webp" alt="Panvo 桌面小组件" width="100%" /><br />
+      <sub><strong>实时桌面小组件</strong> —— 时钟、天气、系统监控、媒体控播与待办</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./build/panvo-launchpad.webp" alt="Panvo 全屏启动台" width="100%" /><br />
+      <sub><strong>全屏启动台</strong> —— 网页应用分类管理与全局检索</sub>
+    </td>
+  </tr>
+</table>
+
 ### Chromium 多窗口浏览
 - **多窗口与多标签**：每个网页应用既可独立成窗，也可合并多标签；支持快捷分屏平铺、专注模式、画中画与无痕窗口。
 - **自适应后台休眠**：根据设备内存档位与自定义闲置时长自动休眠后台标签页，同时保护正在播放音视频及白名单站点。
 - **自动播放保护**：遵循 Chromium 的 `document-user-activation-required` 策略，防止未交互的后台页面突然出声。
 - **Chrome 扩展与内置增强**：支持加载本地 Chrome 扩展，并提供按站点独立配置的广告净化、解除复制限制、深色适配与视频倍速。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./build/panvo-tiling.webp" alt="Panvo 多窗口平铺" width="100%" /><br />
+      <sub><strong>多窗口分屏平铺</strong> —— 多网页应用并排协同与快捷键吸附</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./build/panvo-multiwindow-demo.gif" alt="Panvo 多窗口协同动态演示" width="100%" /><br />
+      <sub><strong>多窗口工作流（实机演示）</strong> —— 流畅切换与并行操作</sub>
+    </td>
+  </tr>
+</table>
 
 ### 本地存储、隐私与局域网支持
 - **无需云账号**：书签、历史、配置与多账号容器全部保存在本机 `~/Library/Application Support/Panvo`，不内置第三方统计或遥测 SDK。
@@ -116,9 +142,18 @@ Panvo 内置 **零外部依赖的本地 MCP 服务**（仅监听回环地址 `12
 - **右上角画中画监看**：AI 协同窗口默认以紧凑画中画浮窗呈现，可随时观察进度或切为正常窗口接管。
 - **隐私锁定与人工接管**：遇到登录表单、双因素认证或验证码时自动暂停并弹窗提示，期间禁止 AI 截屏、读取 DOM 或注入输入，完成登录后点击 **交还 AI 控制权** 即可继续。
 
-<p align="center">
-  <img src="./build/panvo-ai.webp" alt="Panvo AI 协同与 MCP 画中画窗口" width="960" />
-</p>
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./build/panvo-ai-demo.gif" alt="Panvo AI 协同实机演示" width="100%" /><br />
+      <sub><strong>非侵入式 AI 协同（实机演示）</strong> —— 后台驱动画中画容器，不抢占鼠标与焦点</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./build/panvo-ai.webp" alt="Panvo AI 协同与 MCP 画中画窗口" width="100%" /><br />
+      <sub><strong>独立 AI 容器与画中画监看</strong> —— 随时触发隐私锁定与人工接管</sub>
+    </td>
+  </tr>
+</table>
 
 <details>
 <summary><strong>展开查看全部 15 个内置 MCP 工具</strong></summary>

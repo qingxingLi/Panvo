@@ -90,11 +90,37 @@ Modern work happens inside web apps, yet traditional browsers still trap everyth
 - **Live Desktop Widgets**: Built-in Clock & Calendar, Weather, macOS System Monitor (CPU / Memory / Disk / Network / Battery), Media Controls, and To-Do lists.
 - **Dynamic Wallpapers & Themes**: Automatic Light/Dark theme syncing with macOS, built-in wallpapers, Bing daily wallpapers, and custom local images.
 
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./build/panvo-widgets.webp" alt="Panvo Live Desktop Widgets" width="100%" /><br />
+      <sub><strong>Live Desktop Widgets</strong> — Clock, Weather, System Monitor, Media & To-Do</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./build/panvo-launchpad.webp" alt="Panvo Fullscreen Launchpad" width="100%" /><br />
+      <sub><strong>Fullscreen Launchpad</strong> — Categorized web apps & instant search</sub>
+    </td>
+  </tr>
+</table>
+
 ### Chromium Multi-Window Browsing
 - **Multi-Window & Multi-Tab**: Open web apps as standalone windows or grouped tabs, with window tiling shortcuts, Focus Mode, Picture-in-Picture, and Incognito windows.
 - **Adaptive Tab Sleep**: Suspends idle background tabs based on device RAM tier and configurable idle timers, while protecting active media playback and user-whitelisted domains.
 - **Autoplay Protection**: Enforces Chromium's `document-user-activation-required` autoplay policy so background pages cannot play audio unexpectedly without interaction.
 - **Chrome Extension Support & Built-in Enhancements**: Load unpacked Chrome extensions alongside built-in per-site toggles (ad blocking, copy unlock, dark adaptation, video boost).
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./build/panvo-tiling.webp" alt="Panvo Multi-Window Tiling" width="100%" /><br />
+      <sub><strong>Multi-Window Tiling</strong> — Side-by-side web apps with keyboard snapping</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./build/panvo-multiwindow-demo.gif" alt="Panvo Multi-Window Workspace Demo" width="100%" /><br />
+      <sub><strong>Multi-Window Workflow (Live Demo)</strong> — Fluid switching & parallel browsing</sub>
+    </td>
+  </tr>
+</table>
 
 ### Local Storage, Privacy & LAN Networking
 - **No Cloud Account Required**: Bookmarks, history, preferences, and container profiles are stored locally under `~/Library/Application Support/Panvo` with no bundled telemetry or analytics SDK.
@@ -116,9 +142,18 @@ Panvo includes a **zero-dependency local MCP server** bound to loopback (`127.0.
 - **Live PiP Supervision**: AI windows open in a compact top-right Picture-in-Picture preview so you can watch progress while working in your own windows.
 - **Privacy Lock & Human Takeover**: When a login form or CAPTCHA is detected (or when the agent calls `browser_request_human_takeover`), Panvo alerts you, expands the window, and blocks AI screenshots, DOM inspection, and input until you click **Return Control to AI**.
 
-<p align="center">
-  <img src="./build/panvo-ai.webp" alt="Panvo AI Collaboration & MCP PiP Window" width="960" />
-</p>
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./build/panvo-ai-demo.gif" alt="Panvo AI Collaboration Live Demo" width="100%" /><br />
+      <sub><strong>Non-Intrusive AI Collaboration (Live Demo)</strong> — Drives the PiP container without hijacking your cursor</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./build/panvo-ai.webp" alt="Panvo AI Collaboration & MCP PiP Window" width="100%" /><br />
+      <sub><strong>Isolated AI Container & PiP Supervision</strong> — Instant Human Takeover with Privacy Lock</sub>
+    </td>
+  </tr>
+</table>
 
 <details>
 <summary><strong>View all 15 built-in MCP tools</strong></summary>
