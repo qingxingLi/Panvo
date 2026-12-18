@@ -2911,6 +2911,7 @@ function initIpc(ctx) {
     ctx.switcherArmed = true;
   });
   ipcMain.on('switcher:hide', () => {
+    ctx.stopSwitcherModWatch?.();
     ctx.switcherArmed = false;
     ctx.switcherVisible = false;
     if (ctx.switcherView) ctx.switcherView.setVisible(false);
