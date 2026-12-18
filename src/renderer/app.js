@@ -533,8 +533,9 @@ function stepWinSwitcher(delta){
     const list=[...windows.entries()]
       .filter(([,w])=>!w.closing)
       .sort((a,b)=>(+b[1].el.style.zIndex||0)-(+a[1].el.style.zIndex||0));
-    if(!list.length)return;
+    if(!list.length){api.hideSwitcher();return;}
     if(list.length===1){
+      api.hideSwitcher();
       const [k,w]=list[0];
       if(w.minimized)showWindow(k);else focusWindow(k);
       return;

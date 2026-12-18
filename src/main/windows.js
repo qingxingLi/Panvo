@@ -917,9 +917,15 @@ function initWindows(ctx) {
     const ik = (input.key || '').toLowerCase();
     return ik === keyPart || (keyPart === 'space' && ik === ' ');
   }
+  function isSwitcherCommitKeyUp(input) {
+    if (input.type !== 'keyUp') return false;
+    if (input.key === 'Alt' || input.key === 'Meta' || input.key === 'Control') return true;
+    return !input.alt && !input.meta && !input.control;
+  }
   function handleShortcut(e, input, id) {
     if (input.type === 'keyUp') {
-      if (ctx.switcherVisible && (input.key === 'Alt' || input.key === 'Meta' || input.key === 'Control')) {
+      if ((ctx.switcherArmed || ctx.switcherVisible) && isSwitcherCommitKeyUp(input)) {
+        ctx.switcherArmed = false;
         ctx.win?.webContents?.send('menu-action', 'switch-win-commit');
       }
       return;
@@ -927,13 +933,13 @@ function initWindows(ctx) {
     if (input.type !== 'keyDown') return;
     const k = (input.key || '').toLowerCase(), wc = ctx.wins.get(id)?.view.webContents;
     const act = fn => { e.preventDefault(); fn(); };
-    if (ctx.switcherVisible && k === 'escape') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-cancel'));
-    if (ctx.switcherVisible && k === 'arrowright') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-next'));
-    if (ctx.switcherVisible && k === 'arrowleft') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-prev'));
+    if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'escape') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-cancel'));
+    if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowright') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-next'));
+    if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowleft') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-prev'));
     const swAccel = getShortcut('switch-window');
     const mod = process.platform === 'darwin' ? input.meta : input.control;
     if (matchAccelerator(input, swAccel) || (swAccel && matchAccelerator({ ...input, shift: false }, swAccel) && input.shift) || (mod && (k === '`' || k === '~'))) {
-      ctx.switcherVisible = true;
+      ctx.switcherArmed = true;
       return act(() => ctx.win.webContents.send('menu-action', input.shift ? 'switch-win-prev' : 'switch-win-next'));
     }
     if (input.control && input.alt && ['arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(k)) {
@@ -1027,6 +1033,12 @@ function initWindows(ctx) {
       if (edgeGuideTimer) { clearInterval(edgeGuideTimer); edgeGuideTimer = null; }
       try { ctx.edgeView?.setVisible(false); } catch {}
       edgeDir = null;
+      if (ctx.switcherArmed || ctx.switcherVisible) {
+        ctx.switcherArmed = false;
+        ctx.switcherVisible = false;
+        try { ctx.switcherView?.setVisible(false); } catch {}
+        ctx.win?.webContents?.send('menu-action', 'switch-win-cancel');
+      }
     });
     ctx.win.on('focus', () => { if (ctx.edgeView && !edgeGuideTimer) startEdgeGuideLoop(); });
     ctx.win.on('closed', () => {
@@ -1038,7 +1050,7 @@ function initWindows(ctx) {
         try { if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close(); } catch {}
       }
       ctx.edgeView = null; ctx.findView = null; ctx.popView = null; ctx.pwdPromptView = null; extPopupView = null; ctx.switcherView = null; ctx.dockTipView = null;
-      ctx.switcherReady = false; ctx.dockTipReady = false; ctx.switcherVisible = false; ctx.popOpenState = null; ctx.extPopupMeta = null;
+      ctx.switcherReady = false; ctx.dockTipReady = false; ctx.switcherVisible = false; ctx.switcherArmed = false; ctx.popOpenState = null; ctx.extPopupMeta = null;
       ctx.lastSwBoundsKey = ''; ctx.lastSwSig = '';
       ctx.dockTipVisible = false; ctx.lastDockTipBounds = ''; ctx.lastDockTipText = ''; ctx.lastDockTipDark = null;
       ctx.popLoadedDark = null; ctx.lastWinOrderKey = '';
@@ -1047,21 +1059,22 @@ function initWindows(ctx) {
     ctx.win.webContents.once('did-finish-load', () => { setTimeout(() => { if (ctx.win && !ctx.win.isDestroyed()) { ensureSwitcherView(); ensureDockTipView(); } }, 300); });
     ctx.win.webContents.on('before-input-event', (e, input) => {
       if (input.type === 'keyUp') {
-        if (ctx.switcherVisible && (input.key === 'Alt' || input.key === 'Meta' || input.key === 'Control')) {
+        if ((ctx.switcherArmed || ctx.switcherVisible) && isSwitcherCommitKeyUp(input)) {
+          ctx.switcherArmed = false;
           ctx.win.webContents.send('menu-action', 'switch-win-commit');
         }
         return;
       }
       if (input.type !== 'keyDown') return;
       const k = (input.key || '').toLowerCase();
-      if (ctx.switcherVisible && k === 'escape') { e.preventDefault(); ctx.win.webContents.send('menu-action', 'switch-win-cancel'); return; }
-      if (ctx.switcherVisible && k === 'arrowright') { e.preventDefault(); ctx.win.webContents.send('menu-action', 'switch-win-next'); return; }
-      if (ctx.switcherVisible && k === 'arrowleft') { e.preventDefault(); ctx.win.webContents.send('menu-action', 'switch-win-prev'); return; }
+      if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'escape') { e.preventDefault(); ctx.win.webContents.send('menu-action', 'switch-win-cancel'); return; }
+      if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowright') { e.preventDefault(); ctx.win.webContents.send('menu-action', 'switch-win-next'); return; }
+      if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowleft') { e.preventDefault(); ctx.win.webContents.send('menu-action', 'switch-win-prev'); return; }
       const swAccel = getShortcut('switch-window');
       const mod = process.platform === 'darwin' ? input.meta : input.control;
       if (matchAccelerator(input, swAccel) || (swAccel && matchAccelerator({ ...input, shift: false }, swAccel) && input.shift) || (mod && (k === '`' || k === '~'))) {
         e.preventDefault();
-        ctx.switcherVisible = true;
+        ctx.switcherArmed = true;
         ctx.win.webContents.send('menu-action', input.shift ? 'switch-win-prev' : 'switch-win-next');
       }
     });
@@ -1682,7 +1695,8 @@ function initWindows(ctx) {
     ctx.win.contentView.addChildView(ctx.switcherView);
     ctx.switcherView.setVisible(false);
     ctx.switcherView.webContents.on('before-input-event', (e, input) => {
-      if (input.type === 'keyUp' && (input.key === 'Alt' || input.key === 'Meta' || input.key === 'Control')) {
+      if ((ctx.switcherArmed || ctx.switcherVisible) && isSwitcherCommitKeyUp(input)) {
+        ctx.switcherArmed = false;
         ctx.win?.webContents?.send('menu-action', 'switch-win-commit');
       }
     });

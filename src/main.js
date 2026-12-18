@@ -206,6 +206,7 @@ const ctx = {
   switcherReady: false,
   switcherView: null,
   switcherVisible: false,
+  switcherArmed: false,
   lastWinOrderKey: '',
   // Core singletons & helpers
   isMac,
