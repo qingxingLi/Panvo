@@ -438,7 +438,7 @@ async function animateRect(W,to,done){
   },()=>{
     W.animating=false;W.anim=null;
     layoutViews();done&&done();
-    W._rvt=setTimeout(()=>{if(!W.resizing&&!W.animating)W.el.classList.remove('resizing')},120);
+    W._rvt=setTimeout(()=>{if(!W.resizing&&!W.animating)W.el.classList.remove('resizing')},32);
   });
 }
 function toggleMax(key){
@@ -809,7 +809,7 @@ function resizeWindow(key){
         }
         if(W.kind==='web')updateTabScrollState(W);
         layoutViews();
-        W._rvt=setTimeout(()=>{if(!W.resizing)W.el.classList.remove('resizing')},120);
+        W._rvt=setTimeout(()=>{if(!W.resizing)W.el.classList.remove('resizing')},32);
       };
       addEventListener('pointermove',move);addEventListener('pointerup',up);addEventListener('pointercancel',up);
     });
