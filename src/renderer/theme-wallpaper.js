@@ -1,0 +1,442 @@
+// Theme switching (Liquid Glass sweep), topbar & wallpaper manager
+function applyTheme(dark){
+  document.body.classList.toggle('dark',!!dark);
+  const tb=$('#at-theme');
+  if(tb)tb.innerHTML=svg(dark?'sun':'moon',13);
+  const gtt=document.querySelector('#glass-theme-toggle');
+  if(gtt){gtt.classList.toggle('is-dark',!!dark);gtt.setAttribute('aria-checked',String(!!dark));}
+}
+const PANVO_THEME_TURN={
+  gather:620,hold:1,strike:1,snap:440,release:220,run:2700,ramp:140,peek:0.08,
+  tight:28,curve:0.12,alpha:1.1,brightness:1.15,dim:1.15,swell:0.15,tones:0,soft:1.2,dusk:0.09
+};
+const PANVO_THEME_PALETTE={
+  dark:{a:[0.6845,0.4668,0.5485],b:[0.3523,0.3275,0.4449],c:[0.5,0.5,0.5],d:[0.8777,0.2144,0.525]},
+  light:{a:[0.2145,0.5587,0.8347],b:[0.258,0.2285,0.173],c:[0.5,0.5,0.5],d:[0.3511,0.9302,0.6401]}
+};
+let themeSweepLockUntil=0,panvoSweepBand=undefined,panvoSweepPlaying=false,panvoSweepAbort=null;
+function panvoSweepBandOf(){
+  if(panvoSweepBand!==undefined)return panvoSweepBand;
+  panvoSweepBand=null;
+  const canvas=document.createElement('canvas');
+  const gl=canvas.getContext('webgl',{alpha:true,antialias:false,premultipliedAlpha:true});
+  if(!gl)return null;
+  const vs=`attribute vec2 a;void main(){gl_Position=vec4(a,0.0,1.0);}`;
+  const fs=`precision mediump float;
+    uniform vec2 uRes;uniform float uTime;uniform float uProgress;uniform float uAlpha;
+    uniform float uTight;uniform vec2 uTravel;uniform vec2 uOrigin;uniform float uDusk;
+    uniform float uTones;uniform float uHue;uniform float uBrightness;uniform float uSwell;
+    uniform float uCurve;uniform float uCenter;
+    uniform vec3 uPalA;uniform vec3 uPalB;uniform vec3 uPalC;uniform vec3 uPalD;
+    #define PI 3.14159265359
+    vec3 pal(float t){return uPalA+uPalB*cos(2.0*PI*(uPalC*t+uPalD));}
+    vec4 dusked(vec4 c){
+      if(uDusk<=0.0)return c;
+      vec2 at=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
+      float near=exp(-distance(at,uOrigin)/(0.45*min(uRes.x,uRes.y)));
+      return vec4(c.rgb,c.a+(1.0-c.a)*uDusk*(1.0-near));
+    }
+    void main(){
+      vec2 uv=gl_FragCoord.xy/uRes;
+      vec2 s=vec2(uv.x,1.0-uv.y);
+      float pos=uTravel.x+uProgress*(uTravel.y-uTravel.x);
+      float cross=s.x;
+      float axis=s.y;
+      float shape=uRes.y/uRes.x;
+      float c=(cross-uCenter)/0.5;
+      float cc=clamp(c,-1.0,1.0);
+      float d=axis-pos+uCurve*cc*cc;
+      float bend=2.0*uCurve*cc/0.5*(1.0-smoothstep(1.0,1.5,abs(c)))*shape;
+      d/=sqrt(1.0+bend*bend);
+      float band=exp(-d*d*uTight);
+      float slope=-2.0*d*uTight*band;
+      vec3 N=normalize(vec3(0.0,-slope*0.18,1.0));
+      float behind=max(-d,0.0);
+      float trail=smoothstep(0.0,0.08,behind)*(1.0-smoothstep(0.12,0.65,behind))*0.10;
+      float halo=exp(-d*d*2.5)*0.05*4.0*uProgress*(1.0-uProgress);
+      float intensity=clamp(max(band,trail)+halo*(1.0-band),0.0,1.0);
+      float ripple=sin(cross*12.0+uv.y*3.0+uTime*0.40)*0.015;
+      float t=N.y*0.08+uv.y*0.90+cross*0.16+ripple+uHue+uTime*0.04;
+      t+=uTones*(d*2.4+sin(cross*2.0*PI*2.0+uTime*0.30)*0.14+sin(cross*2.0*PI*5.0-uTime*0.22)*0.06);
+      float near=mix(0.18,0.05,clamp(uTones,0.0,1.0));
+      vec3 col=(pal(t)*0.50+pal(t-near)*0.25+pal(t+near)*0.25)*uBrightness;
+      vec3 H=normalize(normalize(vec3(0.35,0.55,0.9))+vec3(0.0,0.0,1.0));
+      float fresnel=pow(1.0-clamp(N.z,0.0,1.0),3.0);
+      float spec=pow(clamp(dot(N,H),0.0,1.0),80.0);
+      float entry=mix(0.2,1.0,4.0*uProgress*(1.0-uProgress));
+      float bodyA=intensity*uAlpha*entry;
+      float high=band*uAlpha*entry*uSwell;
+      vec3 emit=(col*fresnel*0.55+vec3(spec)*1.1)*high;
+      gl_FragColor=dusked(vec4(col*bodyA+emit,min(bodyA+(fresnel*0.4+spec*0.9)*high,1.0)));
+    }`;
+  const compile=(type,src)=>{const sh=gl.createShader(type);if(!sh)return null;gl.shaderSource(sh,src);gl.compileShader(sh);return gl.getShaderParameter(sh,gl.COMPILE_STATUS)?sh:null;};
+  const vsh=compile(gl.VERTEX_SHADER,vs),fsh=compile(gl.FRAGMENT_SHADER,fs),prog=gl.createProgram();
+  if(!vsh||!fsh||!prog)return null;
+  gl.attachShader(prog,vsh);gl.attachShader(prog,fsh);gl.linkProgram(prog);
+  if(!gl.getProgramParameter(prog,gl.LINK_STATUS))return null;
+  gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+  const loc=gl.getAttribLocation(prog,'a');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  const at={};
+  for(const n of ['uRes','uTime','uProgress','uAlpha','uTight','uTravel','uOrigin','uDusk','uTones','uHue','uBrightness','uSwell','uCurve','uCenter','uPalA','uPalB','uPalC','uPalD'])at[n]=gl.getUniformLocation(prog,n);
+  canvas.setAttribute('aria-hidden','true');
+  canvas.setAttribute('data-sweep-band','');
+  canvas.style.cssText='position:fixed;left:0;top:0;z-index:2147483000;pointer-events:none;margin:0';
+  canvas.addEventListener('webglcontextlost',()=>{canvas.remove();panvoSweepBand=undefined;});
+  panvoSweepBand={canvas,gl,at,hue:Math.random()*0.4,born:performance.now()};
+  return panvoSweepBand;
+}
+function panvoSweepVeil(zone,along,lag,center){
+  const coarse=4,across=96,crest=lag+zone;
+  const rows=Math.ceil((crest+zone+1.5*along)/coarse);
+  const length=rows*coarse;
+  const cv=document.createElement('canvas');cv.width=across;cv.height=rows;
+  const ctx=cv.getContext('2d');if(!ctx)return null;
+  const img=ctx.createImageData(across,rows);
+  const cl=(v,lo=0,hi=1)=>Math.min(hi,Math.max(lo,v));
+  for(let i=0;i<across;i++){
+    const cc=cl(((i+0.5)/across-center)/0.5,-1,1);
+    const front=crest-lag*cc*cc;
+    for(let j=0;j<rows;j++){
+      const t=cl(((j+0.5)*coarse-front+zone)/(2*zone));
+      img.data[(j*across+i)*4+3]=Math.round(255*t*t*(3-2*t));
+    }
+  }
+  ctx.putImageData(img,0,0);
+  const url=cv.toDataURL('image/png');
+  const read=new Image();read.src=url;read.decode?.().catch(()=>{});
+  return{url,length,crest,read};
+}
+function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
+  const nextDark=!!dark;
+  if(!force&&nextDark===document.body.classList.contains('dark')){applyTheme(nextDark);onFrozen?.();return;}
+  if(document.hidden||matchMedia('(prefers-reduced-motion: reduce)').matches){applyTheme(nextDark);onFrozen?.();return;}
+  if(panvoSweepAbort){panvoSweepAbort();panvoSweepAbort=null;}
+  const b=panvoSweepBandOf();
+  if(!b){applyTheme(nextDark);onFrozen?.();return;}
+  const S=PANVO_THEME_TURN;
+  const pal=PANVO_THEME_PALETTE[nextDark?'dark':'light'];
+  const cl=(v,lo=0,hi=1)=>Math.min(hi,Math.max(lo,v));
+  const smooth=t=>t*t*(3-2*t);
+  const W=innerWidth,H=innerHeight,dpr=Math.min(2,devicePixelRatio||1);
+  let ox=W-60,oy=20;
+  if(origin&&typeof origin.clientX==='number'&&origin.clientX>0){ox=origin.clientX;oy=origin.clientY;}
+  else if(origin&&origin.getBoundingClientRect){const r=origin.getBoundingClientRect();ox=r.left+r.width/2;oy=r.top+r.height/2;}
+  else{const tb=$('#at-theme');if(tb){const r=tb.getBoundingClientRect();ox=r.left+r.width/2;oy=r.top+r.height/2;}}
+  const center=cl(ox/W);
+  const tail=Math.max(0.2,Math.sqrt(4.6/S.tight));
+  const travel={start:-0.2,end:1+tail+S.curve};
+  const zone=(S.soft*0.5*H)/Math.sqrt(S.tight);
+  const veil=panvoSweepVeil(zone,H,S.curve*H,center);
+  const gone=(1+S.curve+zone/H-travel.start)/(travel.end-travel.start);
+  const ahead=k=>{
+    const pos=travel.start+(travel.end-travel.start)*k;
+    const pts=[];
+    for(let i=0;i<=32;i++){const u=-0.02+1.04*i/32;const cc=cl((u-center)/0.5,-1,1);pts.push(`${(u*W).toFixed(1)}px ${((pos-S.curve*cc*cc)*H).toFixed(1)}px`);}
+    pts.push(`${(1.02*W).toFixed(1)}px ${((pos+3)*H).toFixed(1)}px`,`${(-0.02*W).toFixed(1)}px ${((pos+3)*H).toFixed(1)}px`);
+    return `polygon(${pts.join(', ')})`;
+  };
+  const{canvas,gl,at}=b;
+  const root=document.documentElement;
+  canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);
+  canvas.style.width=`${W}px`;canvas.style.height=`${H}px`;
+  gl.viewport(0,0,canvas.width,canvas.height);
+  gl.uniform2f(at.uRes,canvas.width,canvas.height);
+  gl.uniform1f(at.uTight,S.tight);
+  gl.uniform2f(at.uTravel,travel.start,travel.end);
+  gl.uniform1f(at.uHue,b.hue);
+  gl.uniform1f(at.uBrightness,nextDark?S.dim:S.brightness);
+  gl.uniform1f(at.uSwell,S.swell);
+  gl.uniform1f(at.uCurve,S.curve);
+  gl.uniform1f(at.uCenter,center);
+  gl.uniform2f(at.uOrigin,ox*dpr,oy*dpr);
+  gl.uniform1f(at.uTones,S.tones);
+  gl.uniform3f(at.uPalA,pal.a[0],pal.a[1],pal.a[2]);
+  gl.uniform3f(at.uPalB,pal.b[0],pal.b[1],pal.b[2]);
+  gl.uniform3f(at.uPalC,pal.c[0],pal.c[1],pal.c[2]);
+  gl.uniform3f(at.uPalD,pal.d[0],pal.d[1],pal.d[2]);
+  gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+  if(!canvas.isConnected)document.body.appendChild(canvas);
+  themeSweepLockUntil=Date.now()+S.gather+S.run+400;
+  panvoSweepPlaying=true;
+  const sweepWins=[...windows.values()].filter(w=>w.kind==='web'&&w.id&&!w.minimized&&!w.closing&&!w.frozen);
+  const oldShots=new Map();
+  const sweepPrepP=sweepWins.length?Promise.all(sweepWins.map(async w=>{
+    const snap=await Promise.race([api.capture(w.id,true),new Promise(r=>setTimeout(()=>r(''),140))]).catch(()=>'');
+    if(!panvoSweepPlaying||!w.el.isConnected||w.closing)return;
+    if(snap){
+      oldShots.set(w.id,snap);
+      w._sweepFrozen=true;
+      const img=setWinThumb(w,snap,false);
+      if(img?.decode)await img.decode().catch(()=>{});
+    }
+  })).then(()=>{if(panvoSweepPlaying)layoutViews();onFrozen?.();}):Promise.resolve().then(()=>onFrozen?.());
+  const isDataUrlDark=url=>new Promise(res=>{
+    if(!url){res(false);return;}
+    const im=new Image();
+    im.onload=()=>{try{const c=document.createElement('canvas');c.width=16;c.height=16;const x=c.getContext('2d');if(!x){res(false);return;}x.drawImage(im,0,0,16,16);const d=x.getImageData(0,0,16,16).data;let sum=0;for(let i=0;i<d.length;i+=4)sum+=(0.299*d[i]+0.587*d[i+1]+0.114*d[i+2])/255;res(sum/(d.length/4)<0.44);}catch{res(false);}};
+    im.onerror=()=>res(false);
+    im.src=url;
+  });
+  const unfreezeSweepWins=()=>{
+    let changed=false;
+    for(const w of sweepWins){
+      const img=w.el?.querySelector('img.thumb');
+      if(img)img.style.filter='';
+      if(w._sweepFrozen){w._sweepFrozen=false;changed=true;}
+      if(!w.frozen)clearWinThumb(w);
+    }
+    if(changed)layoutViews();
+  };
+  let phase='waiting',rafId=0,transition=null,clips=[];
+  const began=performance.now();
+  let runAt=0,rampFrom=1,breakFrom=1,state={gather:0,progress:0,strength:0};
+  const INPUT=['pointerdown','wheel','keydown'];
+  const leave=()=>{transition?.skipTransition();};
+  const onInput=()=>leave();
+  const settle=()=>{
+    transition=null;
+    for(const c of clips)c.cancel();
+    clips=[];
+    for(const t of INPUT)removeEventListener(t,onInput,true);
+    root.removeAttribute('data-sweep');
+  };
+  const startRun=()=>{
+    runAt=performance.now();rampFrom=state.strength;breakFrom=state.gather;phase='run';
+  };
+  const turn=async()=>{
+    phase='turn';
+    await sweepPrepP;
+    if(!panvoSweepPlaying)return;
+    const newShots=new Map(),thumbFilters=new Map();
+    if(sweepWins.length){
+      await Promise.all(sweepWins.map(async w=>{
+        if(!w._sweepFrozen||w.closing)return;
+        const old=oldShots.get(w.id);
+        const snap=await Promise.race([api.capture(w.id,true),new Promise(r=>setTimeout(()=>r(''),80))]).catch(()=>'');
+        if(snap&&snap!==old){newShots.set(w.id,snap);return;}
+        const oldDark=await isDataUrlDark(old);
+        if(nextDark&&!oldDark)thumbFilters.set(w.id,'invert(.91) hue-rotate(180deg) brightness(.96)');
+        else if(!nextDark&&oldDark)thumbFilters.set(w.id,'invert(.92) hue-rotate(180deg) brightness(1.04)');
+      }));
+    }
+    if(!panvoSweepPlaying)return;
+    const applyAll=async()=>{
+      applyTheme(nextDark);
+      for(const w of sweepWins){
+        if(!w._sweepFrozen||w.closing)continue;
+        const ns=newShots.get(w.id);
+        if(ns){
+          const img=setWinThumb(w,ns,false);
+          if(img){img.style.filter='';if(img.decode)await img.decode().catch(()=>{});}
+        }else if(thumbFilters.has(w.id)){
+          const img=w.el?.querySelector('img.thumb');
+          if(img)img.style.filter=thumbFilters.get(w.id);
+        }
+      }
+    };
+    if(typeof document.startViewTransition!=='function'){await applyAll();startRun();return;}
+    root.setAttribute('data-sweep','');
+    try{
+      const vt=document.startViewTransition(applyAll);
+      transition=vt;
+      vt.finished.catch(()=>{}).then(settle);
+      vt.ready.then(()=>{
+        let ok=false;
+        if(veil){
+          try{
+            const corner=k=>`0px ${((travel.start+(travel.end-travel.start)*k)*H-veil.crest).toFixed(1)}px`;
+            const size=`${W}px ${veil.length}px`,img=`url("${veil.url}")`;
+            const anim=root.animate({maskImage:[img,img],maskSize:[size,size],maskRepeat:['no-repeat','no-repeat'],maskPosition:[corner(0),corner(1)]},{duration:1000,fill:'both',easing:'linear',pseudoElement:'::view-transition-old(root)'});
+            anim.pause();clips.push(anim);ok=true;
+          }catch{}
+        }
+        if(!ok){
+          try{
+            const anim=root.animate({clipPath:[ahead(0),ahead(1)]},{duration:1000,fill:'both',easing:'linear',pseudoElement:'::view-transition-old(root)'});
+            anim.pause();clips.push(anim);
+          }catch{}
+        }
+        for(const t of INPUT)addEventListener(t,onInput,{capture:true,passive:true});
+        startRun();
+      },()=>{settle();startRun();});
+    }catch{root.removeAttribute('data-sweep');applyTheme(nextDark);startRun();}
+  };
+  const finish=()=>{
+    cancelAnimationFrame(rafId);
+    transition?.skipTransition();
+    settle();
+    unfreezeSweepWins();
+    canvas.remove();
+    panvoSweepPlaying=false;
+    panvoSweepAbort=null;
+  };
+  panvoSweepAbort=finish;
+  const step=time=>{
+    if(!panvoSweepPlaying)return;
+    let{gather,progress,strength}=state;
+    if(phase==='waiting'){
+      const pull=cl((time-began)/S.gather);
+      gather=smooth(pull)*pull;
+      strength=smooth(pull);
+      progress=S.peek*smooth(pull);
+      if(pull>=1)turn();
+    }else if(phase==='run'){
+      const since=time-runAt;
+      const k=cl(since/S.run);
+      const go=Math.max(0,1-since/S.release)**2;
+      gather=breakFrom*go;
+      progress=S.peek+(1-S.peek)*(1-(1-k)**2.4);
+      strength=((1-k)**1.2)*(rampFrom+(1-rampFrom)*smooth(cl(since/S.ramp)));
+      for(const c of clips)c.currentTime=cl(progress)*1000;
+      if(transition&&progress>=gone)leave();
+      if(k>=1){finish();return;}
+    }
+    state={gather,progress,strength};
+    gl.uniform1f(at.uTime,(time-b.born)/1000);
+    gl.uniform1f(at.uProgress,progress);
+    gl.uniform1f(at.uAlpha,cl(strength*S.alpha,0,1.5));
+    gl.uniform1f(at.uDusk,cl(S.dusk)*cl(gather));
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    rafId=requestAnimationFrame(step);
+  };
+  rafId=requestAnimationFrame(step);
+}
+function initAppTopbar(){
+  const nb=$('#at-new');
+  if(nb){nb.innerHTML=svg('plus',13);nb.onclick=()=>{const nw=getNewWindowTarget();openWeb(nw.url,nw.title,true,nb,null,false,{newWindow:true})}}
+  const wmb=$('#at-winmgr');
+  if(wmb){
+    wmb.innerHTML=svg('layers',13);
+    wmb.onclick=ev=>{
+      ev.stopPropagation();
+      const ctx=$('#ctx');
+      if(ctx?.classList.contains('open')&&wmb._menuOpen){closeCtxMenu();wmb._menuOpen=false;return;}
+      const r=wmb.getBoundingClientRect();
+      const visibleWinCount=[...windows.values()].filter(w=>!w.closing&&!w.minimized).length;
+      const totalWinCount=[...windows.values()].filter(w=>!w.closing).length;
+      const hasClosedTabs=closedTabStack.length>0;
+      wmb._menuOpen=true;
+      ctxMenu({clientX:r.left,clientY:r.bottom+6},[
+        ['全部最小化（显示桌面）',()=>minimizeAllWindows(),'minus',{enabled:visibleWinCount>0}],
+        ['关闭所有窗口 (⇧⌘W)',()=>closeAllWindows(),'x',{enabled:totalWinCount>0,danger:true}],
+        '-',
+        ['恢复刚关闭的标签页 (⇧⌘T)',()=>reopenClosedTab(),'history',{enabled:hasClosedTabs}],
+        ['新建无痕窗口',()=>{const nw=getNewWindowTarget();openWeb(nw.url,'无痕窗口',true,wmb,null,false,{incognito:true});toast('已打开无痕窗口（内存隔离，不记录历史与 Cookie）')},'shield'],
+        '-',
+        ['全局搜索与命令 (⌘K)',()=>openCmdPalette(),'search'],
+      ],false);
+      setTimeout(()=>{wmb._menuOpen=false},200);
+    };
+  }
+  const sb=$('#at-store');
+  if(sb){sb.innerHTML=svg('store',13);sb.onclick=()=>openSystem('store',sb)}
+  const db=$('#at-downloads');
+  if(db){db.innerHTML=svg('download',13);db.onclick=()=>openSystem('downloads',db)}
+  const stb=$('#at-settings');
+  if(stb){stb.innerHTML=svg('settings',13);stb.onclick=()=>openSystem('settings',stb)}
+  const wgb=$('#at-widgets');
+  if(wgb){wgb.innerHTML=svg('layout-panel-left',13);wgb.onclick=()=>openWidgetManager()}
+  const wb=$('#at-wall');
+  if(wb){wb.innerHTML=svg('image',13);wb.onclick=()=>nextBingWallpaper()}
+  const tb=$('#at-theme');
+  if(tb)tb.onclick=(ev)=>{
+    const nextDark=!document.body.classList.contains('dark');
+    store.settings.theme=nextDark?'dark':'light';
+    applyThemeWithSweep(nextDark,ev||tb,true,()=>save());
+    if(windows.has('sys:settings')&&setTab==='appearance'){
+      document.querySelectorAll('#theme-cards .theme-card').forEach(c=>c.classList.toggle('on',c.dataset.v===store.settings.theme));
+    }
+  };
+  const tick=()=>{
+    const d=new Date();
+    const m=d.getMonth()+1,day=d.getDate(),h=String(d.getHours()).padStart(2,'0'),min=String(d.getMinutes()).padStart(2,'0');
+    const c=$('#at-clock');if(c)c.textContent=`${m}月${day}日 ${h}:${min}`;
+    updateClockWidget();
+  };
+  tick();setInterval(tick,15000);
+}
+function applyWallpaperSrc(src,titleText,copyText){
+  if(!src)return;
+  const img=new Image();
+  img.onload=()=>{
+    const nextEl=wallSlot===0?$('#wall-a'):$('#wall-b');
+    const prevEl=wallSlot===0?$('#wall-b'):$('#wall-a');
+    wallSlot=1-wallSlot;
+    nextEl.style.backgroundImage=`url("${src.replace(/"/g,'\\"')}")`;
+    nextEl.classList.add('show');
+    prevEl.classList.remove('show');
+    const thumb=$('#bing-thumb'),title=$('#bing-title'),copy=$('#bing-copy');
+    if(thumb)thumb.style.backgroundImage=`url("${src.replace(/"/g,'\\"')}")`;
+    if(title&&titleText)title.textContent=titleText;
+    if(copy&&copyText)copy.textContent=copyText;
+    updateClockWidget();
+  };
+  img.src=src;
+}
+async function loadBingWallpaper(idx,force){
+  const res=await api.bingWallpaper(idx??store?.settings?.bingIdx??0,!!force).catch(()=>null);
+  if(!res||!res.src)return;
+  bingWall=res;
+  applyWallpaperSrc(res.src,res.title||'必应每日壁纸',res.copyright||'跟随必应每日自动更新');
+}
+async function nextBingWallpaper(){
+  store.settings.customWallpaper='';
+  const total=bingWall?.total||8;
+  store.settings.bingIdx=((store.settings.bingIdx||0)+1)%total;
+  save();
+  await loadBingWallpaper(store.settings.bingIdx,false);
+  if(bingWall?.title)toast('壁纸 · '+bingWall.title);
+}
+async function pickLocalWallpaper(){
+  const res=await api.pickLocalWallpaper();
+  if(res?.ok&&res.src){
+    store.settings.customWallpaper=res.src;
+    await save();
+    applyWallpaperSrc(res.src,'自定义本地壁纸',res.name||'本地图片');
+    toast('已更换本地壁纸 · '+(res.name||''));
+  }else if(res&&!res.canceled){
+    toast('设置本地壁纸失败：'+(res.error||'未知错误'));
+  }
+}
+async function setAppThemeMode(mode){
+  store.settings.theme=mode;
+  await save();
+  const th=await api.getTheme();applyTheme(th.dark);
+  if(windows.has('sys:settings')&&setTab==='appearance')fillSystem('settings');
+  const labels={light:'浅色外观',dark:'深色外观',system:'跟随系统外观'};
+  toast('已切换为'+(labels[mode]||mode));
+}
+const PANVO_WALLPAPERS=[
+  {id:'cayo-day',name:'晴空珊瑚海湾',sub:'皮皮岛碧海珊瑚湾 · 4K',file:'wallpapers/cayo-day.webp'},
+  {id:'cayo-sunset',name:'热带海滨日落',sub:'椰林晚霞与金色海平线 · 4K',file:'wallpapers/cayo-sunset.webp'},
+  {id:'cayo-night',name:'银河璀璨星夜',sub:'拉西拉天文台深空银河 · 4K',file:'wallpapers/cayo-night.webp'},
+  {id:'cayo-mist',name:'晨雾山谷云海',sub:'阿尔卑斯清晨云海日出 · 4K',file:'wallpapers/cayo-mist.webp'}
+];
+function findPanvoWallpaper(id){
+  if(!id)return null;
+  const norm=String(id).replace(/^panvo-/,'cayo-');
+  return PANVO_WALLPAPERS.find(x=>x.id===id||x.id===norm)||null;
+}
+function panvoWallpaperDataUri(id){
+  const w=findPanvoWallpaper(id);
+  return w?w.file:'';
+}
+function applyBuiltinWallpaper(id){
+  const w=findPanvoWallpaper(id);if(!w)return;
+  const src=panvoWallpaperDataUri(id);
+  store.settings.customWallpaper='builtin:'+id;
+  save();
+  applyWallpaperSrc(src,w.name,w.sub);
+  toast('已切换壁纸 · '+w.name);
+}
+function applySettings(){
+  document.body.classList.toggle('icons-clean',store.settings.iconStyle==='clean');
+  const sz=Math.min(64,Math.max(36,store.settings.dockSize||48));
+  store.settings.dockSize=sz;
+  document.documentElement.style.setProperty('--dock-base',sz+'px');
+  renderDock();
+  $('#dock')?.querySelectorAll('.dockitem .tile').forEach(t=>{t.style.width=sz+'px';t.style.height=sz+'px'});
+}

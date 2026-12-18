@@ -875,8 +875,8 @@ document.addEventListener('click',e=>{
   if(store.settings.customWallpaper){
     if(String(store.settings.customWallpaper).startsWith('builtin:')){
       const bid=String(store.settings.customWallpaper).slice(8);
-      const bw=CAYO_WALLPAPERS.find(x=>x.id===bid);
-      if(bw)applyWallpaperSrc(cayoWallpaperDataUri(bid),bw.name,bw.sub);
+      const bw=findPanvoWallpaper(bid);
+      if(bw)applyWallpaperSrc(panvoWallpaperDataUri(bid),bw.name,bw.sub);
       else loadBingWallpaper(store.settings.bingIdx||0,false);
     }else{
       applyWallpaperSrc(store.settings.customWallpaper,'自定义本地壁纸','本地图片');

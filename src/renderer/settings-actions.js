@@ -1,0 +1,1135 @@
+// System apps: System window launcher & Settings event wiring
+const SYSTEM={
+ settings:{title:'设置',icon:'settings',w:880,h:600},
+ store:{title:'网页商店',icon:'store',w:980,h:650},
+ widgets:{title:'小组件库',icon:'layout-panel-left',w:940,h:620},
+ history:{title:'历史记录',icon:'history',w:760,h:560},
+ downloads:{title:'下载',icon:'download',w:700,h:520},
+ trash:{title:'回收站',icon:'trash-2',w:720,h:540},
+};
+function openSystem(id,fromEl){
+  const key='sys:'+id;
+  if(windows.has(key)){
+    showWindow(key);
+    if(id==='downloads'||id==='trash'||id==='settings'||id==='history')fillSystem(id);
+    return;
+  }
+  const s=SYSTEM[id];
+  const isLight=id==='downloads'||id==='trash';
+  makeWindow(key,{
+    title:s.title,kind:'dom',width:s.w,height:s.h,fromEl,
+    onOpenDone:()=>{
+      if(!isLight&&windows.has(key)&&!windows.get(key).closing)fillSystem(id);
+      renderDock();
+    }
+  });
+  if(isLight)fillSystem(id);
+}
+function fillSystem(id){
+  const W=windows.get('sys:'+id);if(!W)return;
+  const body=W.el.querySelector('.winbody');
+  if(id==='settings'){body.innerHTML=settingsHTML();wireSettings(body)}
+  if(id==='store'){renderStoreApp(body)}
+  if(id==='widgets'){renderWidgetGalleryApp(body)}
+  if(id==='history'){renderHistoryApp(body);api.getStore().then(s=>{if(s?.history){store.history=s.history;if(windows.has('sys:history'))renderHistoryApp(body)}}).catch(()=>{})}
+  if(id==='downloads'){
+    renderDownloadsApp(body);
+  }
+  if(id==='trash'){body.innerHTML=`<div style="height:100%;display:flex;flex-direction:column;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:18px 18px 14px;flex:none">
+    <b>${store.trash.length} 个项目</b><button class="btn danger" id="trash-empty">清空回收站</button></div>
+    <div class="list" style="flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:0 10px 18px 18px">${store.trash.map((b,i)=>`<div class="row" style="gap:12px">${tileHTML(b.title,b.url)}
+      <div style="min-width:0;flex:1;display:flex;align-items:baseline;gap:10px;overflow:hidden">
+        <b style="flex-shrink:0;max-width:42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.title)}</b>
+        <span class="u" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.url)}</span>
+      </div>
+      <span style="margin-left:auto;display:flex;gap:8px;flex-shrink:0"><button class="btn ghost" style="white-space:nowrap;flex-shrink:0" data-restore="${i}">恢复</button>
+      <button class="btn danger" style="white-space:nowrap;flex-shrink:0" data-del="${i}">删除</button></span></div>`).join('')||'<p style="color:var(--muted)">回收站是空的</p>'}</div></div>`;
+    hydrateIcons(body);body.querySelectorAll('.row .tile').forEach(t=>{t.style.width='38px';t.style.height='38px';t.style.fontSize='16px';t.style.flex='none'});
+    body.querySelectorAll('[data-restore]').forEach(btn=>btn.onclick=()=>{
+      const b=store.trash.splice(+btn.dataset.restore,1)[0];
+      b.onDesktop=!!b.onDesktop;
+      store.bookmarks.push(b);
+      save();renderDesktop();renderDock();renderLaunchpad($('#lp-search')?.value.trim()||'',true);fillSystem('trash');
+      toast(b.title+(b.onDesktop?' 已恢复到桌面与启动台':' 已恢复到启动台'))});
+    body.querySelectorAll('[data-del]').forEach(btn=>btn.onclick=()=>{
+      const b=store.trash[+btn.dataset.del];
+      confirmDlg('永久删除',`永久删除「${b.title}」？`,()=>{store.trash.splice(+btn.dataset.del,1);save();renderDesktop();renderDock();fillSystem('trash')})});
+    body.querySelector('#trash-empty').onclick=()=>confirmDlg('清空回收站','永久删除全部项目？',()=>{
+      store.trash=[];save();renderDesktop();renderDock();fillSystem('trash')});}
+}
+function wireSettingsPane(body){
+  const main=body.querySelector('#setmain');if(!main)return;
+  closeAllGlassSelects();
+  main.querySelectorAll('.seg').forEach(seg=>positionSegLens(seg,true));
+  upgradeGlassSelects(main);
+
+  main.querySelectorAll('[data-sub]').forEach(el=>el.onclick=()=>{
+    setSubReturnScroll=main.scrollTop;
+    setSubPage=el.dataset.sub;
+    refreshSettingsMain(body,true,0);
+  });
+  main.querySelector('#set-sub-back')?.addEventListener('click',()=>{
+    setSubPage='';
+    refreshSettingsMain(body,true,setSubReturnScroll);
+  });
+
+  main.querySelectorAll('[data-jump]').forEach(el=>el.onclick=()=>{
+    setSearchQuery='';
+    const qIn=body.querySelector('#set-q');if(qIn)qIn.value='';
+    setSubPage=el.dataset.jumpSub||'';
+    switchSettingsTab(body,el.dataset.jump,true);
+  });
+
+  const engSel=main.querySelector('#set-eng-sel');
+  if(engSel)engSel.onchange=()=>{
+    store.settings.search=engSel.value;
+    save();renderDesktop();
+    toast('默认搜索引擎已切换为 '+getActiveEngine().name);
+  };
+  main.querySelectorAll('[data-eng-act]').forEach(sel=>sel.onchange=()=>{
+    const id=sel.dataset.engAct,act=sel.value;
+    if(act==='default'){
+      store.settings.search=id;
+      save();renderDesktop();refreshSettingsMain(body);
+      toast('默认搜索引擎已切换为 '+getActiveEngine().name);
+    }else if(act==='delete'){
+      store.settings.customEngines=(store.settings.customEngines||[]).filter(x=>x.id!==id);
+      if(store.settings.search===id)store.settings.search='bing';
+      save();renderDesktop();refreshSettingsMain(body);
+      toast('已删除自定义搜索引擎');
+    }
+  });
+  const addCustomEng=()=>{
+    const nIn=main.querySelector('#set-eng-name'),uIn=main.querySelector('#set-eng-url');
+    const name=(nIn?.value||'').trim(),raw=(uIn?.value||'').trim();
+    if(!name||!raw){toast('请填写名称和搜索网址');return}
+    let url=/^https?:\/\//i.test(raw)?raw:'https://'+raw;
+    if(!url.includes('{q}'))url+=(url.includes('?')?'&q={q}':'?q={q}');
+    store.settings.customEngines=Array.isArray(store.settings.customEngines)?store.settings.customEngines:[];
+    const id='c'+Date.now();
+    store.settings.customEngines.push({id,name,url});
+    store.settings.search=id;
+    save();renderDesktop();refreshSettingsMain(body);
+    toast('已添加并设为默认搜索引擎：'+name);
+  };
+  main.querySelector('#set-eng-addbtn')?.addEventListener('click',addCustomEng);
+  main.querySelector('#set-eng-url')?.addEventListener('keydown',e=>{if(e.key==='Enter')addCustomEng()});
+  main.querySelector('#set-open-hist')?.addEventListener('click',()=>openSystem('history'));
+
+  if(window._panvoKbdRecCleanup){window._panvoKbdRecCleanup();window._panvoKbdRecCleanup=null;}
+  main.querySelectorAll('.set-kbd[data-sc-id]').forEach(el=>el.onclick=()=>{
+    if(window._panvoKbdRecCleanup){window._panvoKbdRecCleanup();window._panvoKbdRecCleanup=null;}
+    const id=el.dataset.scId;
+    const kbd=el.querySelector('kbd');
+    const origTxt=kbd.textContent;
+    el.classList.add('recording');
+    kbd.textContent='按下组合键…';
+    const onKey=e=>{
+      if(!el.isConnected){stop();return}
+      e.preventDefault();e.stopPropagation();
+      if(e.key==='Escape'){stop();return}
+      const accel=eventToAccel(e);
+      if(!accel)return;
+      const cur=Object.assign({},store.settings.shortcuts||{});
+      const occ=checkShortcutOccupancy(id,accel,cur);
+      if(occ){toast(`无法绑定 ${formatAccelDisplay(accel)}：${occ.reason}`);return}
+      cur[id]=accel;
+      store.settings.shortcuts=cur;
+      save();
+      el.classList.remove('conflict');
+      stop(formatAccelDisplay(accel));
+      toast(`已更新快捷键：${formatAccelDisplay(accel)}`);
+    };
+    const onClickOut=e=>{if(!el.isConnected||!el.contains(e.target))stop()};
+    const stop=(newTxt)=>{
+      removeEventListener('keydown',onKey,true);
+      removeEventListener('pointerdown',onClickOut,true);
+      el.classList.remove('recording');
+      kbd.textContent=newTxt||origTxt;
+      if(window._panvoKbdRecCleanup===stop)window._panvoKbdRecCleanup=null;
+    };
+    window._panvoKbdRecCleanup=stop;
+    addEventListener('keydown',onKey,true);
+    setTimeout(()=>addEventListener('pointerdown',onClickOut,true),0);
+  });
+  const kbdAct=main.querySelector('#set-kbd-act');
+  if(kbdAct)kbdAct.onchange=()=>{
+    if(kbdAct.value==='check'){
+      const cur=store.settings.shortcuts||{};
+      let issues=[];
+      main.querySelectorAll('.set-kbd[data-sc-id]').forEach(el=>{
+        const id=el.dataset.scId;
+        const def=SHORTCUT_DEFS.find(x=>x[0]===id);
+        const val=cur[id]||def?.[2]||'';
+        const occ=checkShortcutOccupancy(id,val,cur);
+        el.classList.toggle('conflict',!!occ);
+        if(occ)issues.push(`${def?.[1]}：${occ.reason}`);
+      });
+      const st=main.querySelector('#set-kbd-status');
+      if(issues.length){
+        if(st)st.textContent=`检测到 ${issues.length} 项冲突`;
+        toast(`发现 ${issues.length} 项冲突：${issues[0]}`);
+      }else{
+        if(st)st.textContent=`全部 ${SHORTCUT_DEFS.length} 项无冲突`;
+        toast(`全部 ${SHORTCUT_DEFS.length} 项快捷键无冲突`);
+      }
+    }else if(kbdAct.value==='reset'){
+      store.settings.shortcuts={};
+      save();refreshSettingsMain(body);
+      toast('已恢复全部默认快捷键');
+    }
+  };
+
+  const stSel=main.querySelector('#set-startup');
+  if(stSel)stSel.onchange=()=>{store.settings.startupBehavior=stSel.value;save();refreshSettingsMain(body)};
+  const stWs=main.querySelector('#set-startup-ws');
+  if(stWs)stWs.onchange=()=>{store.settings.startupWorkspaceId=stWs.value;save()};
+  const nwSel=main.querySelector('#set-newwin');
+  if(nwSel)nwSel.onchange=()=>{store.settings.newWindowBehavior=nwSel.value;save();refreshSettingsMain(body)};
+  const nwUrl=main.querySelector('#set-newwin-url');
+  if(nwUrl){
+    const commitNwUrl=()=>{store.settings.newWindowUrl=nwUrl.value.trim();save();};
+    nwUrl.onchange=commitNwUrl;
+    nwUrl.onblur=commitNwUrl;
+    nwUrl.onkeydown=e=>{if(e.key==='Enter'){commitNwUrl();nwUrl.blur();}};
+  }
+  const defMode=main.querySelector('#set-def-mode');
+  if(defMode)defMode.onchange=()=>{store.settings.defaultBrowseMode=defMode.value;save();toast('默认浏览模式已更新')};
+  const autoW=main.querySelector('#set-auto-w');
+  if(autoW)autoW.oninput=()=>{
+    store.settings.autoMobileWidth=+autoW.value;
+    const vEl=main.querySelector('#set-auto-w-v');if(vEl)vEl.textContent=autoW.value+'px';
+    save();
+  };
+  const defBrTxt=main.querySelector('#set-defbr-txt'),defBrBtn=main.querySelector('#set-defbr-btn');
+  if(defBrTxt){
+    const syncDefBr=async()=>{
+      if(!defBrTxt.isConnected)return;
+      const r=await api.getDefaultBrowser().catch(()=>null);
+      if(!defBrTxt.isConnected||!r)return;
+      if(r.isDefault){
+        defBrTxt.textContent='已是默认';
+        if(defBrBtn){defBrBtn.textContent='已设为默认';defBrBtn.disabled=true;}
+      }else{
+        defBrTxt.textContent='未设为默认';
+        if(defBrBtn){defBrBtn.textContent='设为默认';defBrBtn.disabled=false;}
+      }
+    };
+    syncDefBr();
+    const onDefBrFocus=()=>{
+      if(!defBrTxt.isConnected){
+        window.removeEventListener('focus',onDefBrFocus);
+        document.removeEventListener('visibilitychange',onDefBrFocus);
+        return;
+      }
+      if(document.visibilityState!=='hidden')syncDefBr();
+    };
+    if(window._panvoDefBrFocusCleanup){window._panvoDefBrFocusCleanup();window._panvoDefBrFocusCleanup=null;}
+    window.addEventListener('focus',onDefBrFocus);
+    document.addEventListener('visibilitychange',onDefBrFocus);
+    window._panvoDefBrFocusCleanup=()=>{window.removeEventListener('focus',onDefBrFocus);document.removeEventListener('visibilitychange',onDefBrFocus);};
+    if(defBrBtn)defBrBtn.onclick=async()=>{
+      const r=await api.setDefaultBrowser().catch(()=>null);
+      if(r?.ok){
+        defBrTxt.textContent='请在系统弹窗确认';
+        toast('已请求设为默认浏览器');
+        setTimeout(syncDefBr,800);
+        setTimeout(syncDefBr,2200);
+        setTimeout(syncDefBr,4500);
+      }else toast('请在 macOS「系统设置 → 桌面与程序坞 → 默认网页浏览器」中切换');
+    };
+  }
+  const dlAct=main.querySelector('#set-dl-act');
+  if(dlAct)dlAct.onchange=async()=>{
+    if(dlAct.value==='pick'){
+      const r=await api.pickDownloadDir().catch(()=>null);
+      if(r?.ok&&r.dir){store.settings.downloadDir=r.dir;refreshSettingsMain(body);toast('下载目录已更改为 '+r.dir)}
+    }else if(dlAct.value==='open'){
+      api.openDownloadDir();
+    }
+  };
+  const swDlAsk=main.querySelector('#sw-dl-ask');
+  if(swDlAsk)swDlAsk.onclick=()=>{
+    store.settings.downloadAsk=!store.settings.downloadAsk;
+    swDlAsk.classList.toggle('on',store.settings.downloadAsk);
+    swDlAsk.setAttribute('aria-checked',String(store.settings.downloadAsk));
+    save();
+  };
+  const langSel=main.querySelector('#set-lang');
+  if(langSel)langSel.onchange=async()=>{
+    store.settings.language=langSel.value;
+    applyUILanguage(body);
+    await save();
+    toast(langSel.value==='en-US'?'Language updated (reload web pages for Accept-Language)':(langSel.value==='zh-TW'?'語言偏好已更新（網頁重整後生效）':'语言偏好已更新（刷新网页即可应用）'));
+  };
+  const ffSel=main.querySelector('#set-font-family');
+  if(ffSel)ffSel.onchange=()=>{store.settings.fontFamily=ffSel.value;save();toast('网页默认字体已更新')};
+  const fsRange=main.querySelector('#set-font-size');
+  if(fsRange){
+    let fsTimer=null;
+    fsRange.oninput=()=>{
+      store.settings.fontSize=+fsRange.value;
+      const vEl=main.querySelector('#set-font-size-v');if(vEl)vEl.textContent=fsRange.value+'px';
+      clearTimeout(fsTimer);
+      fsTimer=setTimeout(()=>save(),60);
+    };
+  }
+
+  const gtt=main.querySelector('#glass-theme-toggle');
+  if(gtt)gtt.onclick=(ev)=>{
+    const nextDark=!document.body.classList.contains('dark');
+    store.settings.theme=nextDark?'dark':'light';
+    gtt.classList.toggle('is-dark',nextDark);
+    gtt.setAttribute('aria-checked',String(nextDark));
+    main.querySelectorAll('#theme-cards .theme-card').forEach(c=>c.classList.toggle('on',c.dataset.v===store.settings.theme));
+    applyThemeWithSweep(nextDark,ev||gtt,true,()=>save());
+  };
+  main.querySelectorAll('#theme-cards .theme-card').forEach(el=>el.onclick=(ev)=>{
+    const mode=el.dataset.v;
+    store.settings.theme=mode;
+    el.parentElement.querySelectorAll('.theme-card').forEach(c=>c.classList.toggle('on',c===el));
+    const nextDark=mode==='dark'?true:mode==='light'?false:window.matchMedia('(prefers-color-scheme: dark)').matches;
+    if(gtt){gtt.classList.toggle('is-dark',nextDark);gtt.setAttribute('aria-checked',String(nextDark));}
+    applyThemeWithSweep(nextDark,ev||el,false,()=>save());
+  });
+  const wallAct=main.querySelector('#wall-act');
+  if(wallAct)wallAct.onchange=async()=>{
+    if(wallAct.value==='next'){
+      store.settings.customWallpaper='';await save();await nextBingWallpaper();refreshSettingsMain(body);
+    }else if(wallAct.value==='today'){
+      store.settings.customWallpaper='';store.settings.bingIdx=0;await save();await loadBingWallpaper(0,true);refreshSettingsMain(body);toast('已切换为今日必应壁纸');
+    }else if(wallAct.value==='local'){
+      await pickLocalWallpaper();refreshSettingsMain(body);
+    }
+  };
+  main.querySelectorAll('[data-panvo-wall]').forEach(el=>el.onclick=()=>{
+    applyBuiltinWallpaper(el.dataset.panvoWall);
+    refreshSettingsMain(body);
+  });
+
+  const range=main.querySelector('#dock-size');
+  if(range)range.oninput=()=>{store.settings.dockSize=+range.value;
+    main.querySelector('#dock-size-v').textContent=range.value+'px';applySettings();save()};
+  main.querySelector('#set-open-widgets')?.addEventListener('click',()=>openWidgetManager());
+  main.querySelector('#set-desk-reset')?.addEventListener('click',()=>confirmDlg('恢复默认布局','将桌面小组件与图标网格恢复至初始排列（已收藏的书签不会删除）？',()=>resetDesktopLayout()));
+  main.querySelector('#set-desk-clear')?.addEventListener('click',()=>confirmDlg('确认清空桌面','此操作将清空桌面上的所有图标、隐藏全部桌面小组件并解散桌面文件夹（已收藏的书签仍保留在启动台中，不会删除）。确定要继续吗？',()=>clearDesktop()));
+
+  const swSp=main.querySelector('#sw-smartproxy');
+  if(swSp)swSp.onclick=async()=>{
+    store.settings.smartProxy=!(store.settings.smartProxy!==false);
+    swSp.classList.toggle('on',store.settings.smartProxy);
+    swSp.setAttribute('aria-checked',String(store.settings.smartProxy));
+    await save();
+    toast(store.settings.smartProxy?'已开启智能 VPN 代理分流':'已关闭智能分流');
+  };
+  const pxTxt=main.querySelector('#proxy-status-txt'),pxBtn=main.querySelector('#btn-proxy-ref'),pxIn=main.querySelector('#in-customproxy');
+  const syncPxUI=async(force)=>{
+    if(!pxTxt)return;
+    const st=await (force?api.refreshProxy():api.getProxyStatus()).catch(()=>null);
+    if(st)pxTxt.textContent=st.customProxy?st.effectiveProxy:st.summary;
+  };
+  if(pxTxt)syncPxUI(false);
+  if(pxBtn)pxBtn.onclick=async()=>{pxTxt.textContent='检测中…';await syncPxUI(true);toast('已刷新系统代理规则')};
+  if(pxIn)pxIn.onchange=async()=>{
+    store.settings.customProxy=pxIn.value.trim();
+    await save();await syncPxUI(true);
+    toast(store.settings.customProxy?'已应用自定义代理':'已恢复自动检测系统代理');
+  };
+
+  const swSleep=main.querySelector('#sw-sleep');
+  if(swSleep)swSleep.onclick=()=>{store.settings.tabSleepEnabled=!(store.settings.tabSleepEnabled!==false);swSleep.classList.toggle('on',store.settings.tabSleepEnabled);swSleep.setAttribute('aria-checked',String(store.settings.tabSleepEnabled));save()};
+  const sleepMin=main.querySelector('#set-sleep-min');
+  if(sleepMin)sleepMin.onchange=()=>{store.settings.tabSleepMinutes=+sleepMin.value;save();toast(`休眠时长已设为 ${sleepMin.value} 分钟`)};
+  const parseWl=()=>[...new Set(String(store.settings.tabSleepWhitelist||'').split(/[,，\s]+/).map(x=>x.trim().toLowerCase()).filter(Boolean))];
+  const saveWl=list=>{store.settings.tabSleepWhitelist=list.join(', ');save();refreshSettingsMain(body);};
+  const sleepAddIn=main.querySelector('#in-sleep-add');
+  const doAddWl=()=>{
+    const raw=(sleepAddIn?.value||'').trim();if(!raw){toast('请输入域名或网址');return;}
+    const cur=parseWl();let added=0;
+    raw.split(/[,，\s]+/).map(x=>x.trim()).filter(Boolean).forEach(item=>{
+      let h=item.toLowerCase();
+      if(/^https?:\/\//i.test(h)){try{h=new URL(h).hostname.toLowerCase();}catch{}}
+      else h=h.replace(/^\/+|\/.*$/g,'').replace(/:\d+$/,'');
+      if(h&&!cur.includes(h)){cur.push(h);added++;}
+    });
+    if(!added){toast('该域名已在白名单中或格式无效');return;}
+    saveWl(cur);toast(`已添加 ${added} 个域名`);
+  };
+  main.querySelector('#btn-sleep-add')?.addEventListener('click',doAddWl);
+  sleepAddIn?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();doAddWl();}});
+  main.querySelector('#btn-sleep-mail-preset')?.addEventListener('click',()=>{
+    const cur=parseWl();
+    const presets=['qiye.163.com','163.com','126.com','yeah.net','exmail.qq.com','mail.google.com','outlook.live.com','outlook.office.com','mail.139.com'];
+    let added=0;presets.forEach(d=>{if(!cur.includes(d)){cur.push(d);added++;}});
+    if(!added){toast('常用邮箱均已在白名单中');return;}
+    saveWl(cur);toast(`已补全 ${added} 个常用邮箱域名`);
+  });
+  main.querySelectorAll('[data-rm-wl]').forEach(btn=>btn.onclick=()=>{
+    const target=btn.dataset.rmWl;
+    saveWl(parseWl().filter(x=>x!==target));
+    toast(`已移除 ${target}`);
+  });
+  const swPre=main.querySelector('#sw-preconnect');
+  if(swPre)swPre.onclick=()=>{store.settings.perfPreconnect=!(store.settings.perfPreconnect!==false);swPre.classList.toggle('on',store.settings.perfPreconnect);swPre.setAttribute('aria-checked',String(store.settings.perfPreconnect));save()};
+  main.querySelectorAll('[data-reset-sp]').forEach(btn=>btn.onclick=async()=>{
+    const sk=btn.dataset.resetSp;
+    store.sitePrefs=await api.deleteSitePref(sk);
+    refreshSettingsMain(body);toast(`已重置 ${sk}`);
+  });
+  main.querySelector('#btn-reset-all-sp')?.addEventListener('click',()=>confirmDlg('重置全部站点配置','恢复所有网站为默认设置？',async()=>{
+    store.sitePrefs=await api.clearAllSitePrefs();
+    refreshSettingsMain(body);toast('已重置全部站点独立配置');
+  }));
+  main.querySelector('#btn-clear-cache')?.addEventListener('click',async()=>{
+    const r=await api.clearHttpCache().catch(()=>null);
+    toast(r?.ok?'已清除网页磁盘缓存':'清除缓存失败');
+  });
+
+  if(setTab==='extensions'&&!setSearchQuery.trim()){
+    main.querySelectorAll('[data-gext]').forEach(sw=>sw.onclick=async()=>{
+      const k=sw.dataset.gext;
+      store.settings.globalExtDefaults=Object.assign({adBlock:true,allowCopy:false,darkAdapt:false,videoBoost:false},store.settings.globalExtDefaults||{});
+      const on=!store.settings.globalExtDefaults[k];
+      store.settings.globalExtDefaults[k]=on;
+      for(const p of Object.values(store.sitePrefs||{})){if(p?.extensions)delete p.extensions[k]}
+      sw.classList.toggle('on',on);
+      sw.setAttribute('aria-checked',String(on));
+      await save();
+      toast(`已${on?'开启':'关闭'}「${sw.dataset.gextName||k}」`);
+    });
+    const extInst=main.querySelector('#set-ext-inst');
+    const loadExtList=async()=>{
+      const list=await api.listExtensions().catch(()=>[]);
+      const box=main.querySelector('#set-ext-list');
+      if(box&&box.isConnected){
+        box.innerHTML=list.length?list.map(x=>{
+          const uiUrl=x.optionsUrl||x.popupUrl||'';
+          return `<div class="setrow">
+            <span class="perm-ic" style="background:linear-gradient(180deg,#6366f1,#4f46e5)">${svg('puzzle',15)}</span>
+            <span class="set-lbl">${esc(x.name)}</span>
+            <div class="sp"></div>
+            <div class="set-ctl">
+              <span class="perm-st ok">v${esc(x.version||'1.0')}</span>
+              ${uiUrl?`<select class="set-sel" data-ext-act="${esc(x.id)}" data-ext-url="${esc(uiUrl)}" data-ext-name="${esc(x.name)}" data-ext-path="${esc(x.path||'')}" data-gs-action="1">
+                <option value="">操作…</option>
+                <option value="open">打开插件界面</option>
+                <option value="remove">移除扩展</option>
+              </select>`:`<button class="btn danger sm" data-rm-ext="${esc(x.id)}" data-rm-path="${esc(x.path||'')}">移除</button>`}
+            </div>
+          </div>`;
+        }).join(''):'<div class="setrow" style="color:var(--muted)">尚未加载本地 Chrome 扩展</div>';
+        upgradeGlassSelects(box);
+        box.querySelectorAll('[data-ext-act]').forEach(sel=>sel.onchange=async()=>{
+          if(sel.value==='open'){
+            openWeb(sel.dataset.extUrl,sel.dataset.extName||'插件管理',true,sel,null,true,{newWindow:true});
+          }else if(sel.value==='remove'){
+            const rmId=sel.dataset.extAct;
+            const r=await api.removeExtension(rmId,sel.dataset.extPath).catch(()=>null);
+            if(r?.ok){
+              store.pinnedExtensions=r.pinnedExtensions||(store.pinnedExtensions||[]).filter(x=>x!==rmId);
+              Object.values(store.sitePrefs||{}).forEach(p=>{if(Array.isArray(p?.pinnedExtensions))p.pinnedExtensions=p.pinnedExtensions.filter(x=>x!==rmId)});
+              toast('已移除扩展');loadExtList();refreshAllPinnedExtBars();
+            }else toast('移除失败：'+(r?.error||''));
+          }
+        });
+        box.querySelectorAll('[data-rm-ext]').forEach(btn=>btn.onclick=async()=>{
+          const rmId=btn.dataset.rmExt;
+          const r=await api.removeExtension(rmId,btn.dataset.rmPath).catch(()=>null);
+          if(r?.ok){
+            store.pinnedExtensions=r.pinnedExtensions||(store.pinnedExtensions||[]).filter(x=>x!==rmId);
+            Object.values(store.sitePrefs||{}).forEach(p=>{if(Array.isArray(p?.pinnedExtensions))p.pinnedExtensions=p.pinnedExtensions.filter(x=>x!==rmId)});
+            toast('已移除扩展');loadExtList();refreshAllPinnedExtBars();
+          }else toast('移除失败：'+(r?.error||''));
+        });
+      }
+      renderExtPinConfig(list);
+    };
+    const renderExtPinConfig=(list)=>{
+      const gBox=main.querySelector('#set-ext-global-pins');
+      const sBox=main.querySelector('#set-ext-site-pins');
+      const pick=main.querySelector('#set-ext-site-pick');
+      const pinnable=(list||[]).filter(x=>x.popupUrl||x.optionsUrl);
+      if(gBox){
+        const globalIds=new Set(store.pinnedExtensions||[]);
+        gBox.innerHTML=pinnable.length?pinnable.map(x=>{
+          const on=globalIds.has(x.id);
+          const sic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';
+          return `<div class="setrow">
+            ${sic?`<img src="${sic}" style="width:20px;height:20px;border-radius:5px;flex:none">`:`<span class="perm-ic" style="background:#6366f1">${svg('puzzle',13)}</span>`}
+            <span class="set-lbl">${esc(x.name)}</span><div class="sp"></div>
+            <div class="set-ctl"><div class="gswitch ${on?'on':''}" data-gpin="${esc(x.id)}" role="switch" aria-checked="${on}"><i></i></div></div>
+          </div>`;
+        }).join(''):'<div class="setrow" style="color:var(--muted)">暂无可固定的扩展</div>';
+        gBox.querySelectorAll('[data-gpin]').forEach(sw=>sw.onclick=async()=>{
+          const r=await api.togglePinExtension(sw.dataset.gpin,'').catch(()=>null);
+          if(r?.ok){
+            store.pinnedExtensions=r.pinnedExtensions||[];
+            const on=store.pinnedExtensions.includes(sw.dataset.gpin);
+            sw.classList.toggle('on',on);sw.setAttribute('aria-checked',String(on));
+            refreshAllPinnedExtBars();
+          }
+        });
+      }
+      const customSites=Object.entries(store.sitePrefs||{}).filter(([,p])=>Array.isArray(p?.pinnedExtensions));
+      if(pick){
+        const existing=new Set(customSites.map(([k])=>k));
+        const cands=new Set();
+        windows.forEach(w=>{if(w.kind==='web'){const sk=w.siteKey||hostKeyOf(w.url);if(sk&&!existing.has(sk))cands.add(sk)}});
+        (store.bookmarks||[]).forEach(b=>{const sk=b.siteKey||hostKeyOf(b.url);if(sk&&!existing.has(sk))cands.add(sk)});
+        Object.keys(store.sitePrefs||{}).forEach(sk=>{if(sk&&!existing.has(sk))cands.add(sk)});
+        const arr=[...cands].slice(0,40);
+        pick.innerHTML=arr.length?arr.map(sk=>`<option value="${esc(sk)}">${esc(sk)}</option>`).join(''):'<option value="">暂无可选站点</option>';
+        pick._gsSync?.();
+      }
+      if(sBox){
+        sBox.innerHTML=customSites.length?customSites.map(([sk,p])=>{
+          const curSet=new Set(p.pinnedExtensions||[]);
+          return `<div class="set-sec" style="margin-top:12px">${esc(sk)}</div>
+            <div class="setgroup">
+              ${pinnable.map(x=>{
+                const on=curSet.has(x.id);
+                return `<div class="setrow">
+                  <span class="set-lbl">${esc(x.name)}</span><div class="sp"></div>
+                  <div class="set-ctl"><div class="gswitch ${on?'on':''}" data-spin-site="${esc(sk)}" data-spin-id="${esc(x.id)}" role="switch" aria-checked="${on}"><i></i></div></div>
+                </div>`;
+              }).join('')}
+              <div class="setrow">
+                <span class="set-lbl">站点规则</span><div class="sp"></div>
+                <div class="set-ctl"><button class="btn sm" data-spin-reset="${esc(sk)}">恢复默认</button></div>
+              </div>
+            </div>`;
+        }).join(''):'';
+        sBox.querySelectorAll('[data-spin-id]').forEach(sw=>sw.onclick=async()=>{
+          const sk=sw.dataset.spinSite,id=sw.dataset.spinId;
+          const r=await api.togglePinExtension(id,sk).catch(()=>null);
+          if(r?.ok){
+            store.sitePrefs=store.sitePrefs||{};store.sitePrefs[sk]={...(store.sitePrefs[sk]||{}),pinnedExtensions:r.pinnedExtensions};
+            const on=(r.pinnedExtensions||[]).includes(id);
+            sw.classList.toggle('on',on);sw.setAttribute('aria-checked',String(on));
+            refreshAllPinnedExtBars();
+          }
+        });
+        sBox.querySelectorAll('[data-spin-reset]').forEach(btn=>btn.onclick=async()=>{
+          const sk=btn.dataset.spinReset;
+          const r=await api.setSitePinnedExtensions(sk,null).catch(()=>null);
+          if(r?.ok){
+            if(store.sitePrefs?.[sk])delete store.sitePrefs[sk].pinnedExtensions;
+            renderExtPinConfig(list);refreshAllPinnedExtBars();
+            toast(`已恢复「${sk}」为全局默认`);
+          }
+        });
+      }
+    };
+    const gPinSw=main.querySelector('#set-ext-pin-global');
+    if(gPinSw)gPinSw.onclick=async()=>{
+      const on=store.settings.extPinGlobalDefault===false;
+      store.settings.extPinGlobalDefault=on;
+      gPinSw.classList.toggle('on',on);gPinSw.setAttribute('aria-checked',String(on));
+      await save();refreshAllPinnedExtBars();
+    };
+    main.querySelector('#set-ext-site-add')?.addEventListener('click',async()=>{
+      const sk=main.querySelector('#set-ext-site-pick')?.value;if(!sk)return;
+      const initIds=store.settings.extPinGlobalDefault!==false?[...(store.pinnedExtensions||[])]:[];
+      const r=await api.setSitePinnedExtensions(sk,initIds).catch(()=>null);
+      if(r?.ok){
+        store.sitePrefs=store.sitePrefs||{};store.sitePrefs[sk]={...(store.sitePrefs[sk]||{}),pinnedExtensions:r.pinnedExtensions};
+        const list=await api.listExtensions(sk).catch(()=>[]);
+        renderExtPinConfig(list);refreshAllPinnedExtBars();
+      }
+    });
+    if(extInst)extInst.onchange=async()=>{
+      if(extInst.value==='zip'){
+        const r=await api.installZipExt().catch(()=>null);
+        if(r?.ok){toast('已安装扩展：'+r.name);loadExtList()}
+        else if(r?.error)toast('安装失败：'+r.error);
+      }else if(extInst.value==='dir'){
+        const r=await api.loadExtensionDir().catch(()=>null);
+        if(r?.ok){toast('已加载扩展：'+r.name);loadExtList()}
+        else if(r?.error)toast('加载失败：'+r.error);
+      }
+    };
+    loadExtList();
+  }
+
+  if(setTab==='ai'&&!setSearchQuery.trim()){
+    let lastMcpState=null;
+    const buildStdioCfg=st=>JSON.stringify({
+      mcpServers:{
+        'panvo':{
+          command:st.nodePath||'node',
+          args:[st.bridgePath,'--port',String(st.port)],
+          env:{
+            ...(st.nodePath?{ELECTRON_RUN_AS_NODE:'1'}:{}),
+            PANVO_MCP_TOKEN:st.token,
+          },
+        },
+      },
+    },null,2);
+    const buildHttpCfg=st=>JSON.stringify({
+      mcpServers:{
+        'panvo':{
+          url:st.endpoint,
+          headers:{Authorization:'Bearer '+st.token},
+        },
+      },
+    },null,2);
+    const updateCfgCode=()=>{
+      const pre=main.querySelector('#mcp-cfg-json');
+      if(!pre||!lastMcpState)return;
+      pre.textContent=mcpCfgMode==='http'?buildHttpCfg(lastMcpState):buildStdioCfg(lastMcpState);
+    };
+    const renderMcpStatus=st=>{
+      lastMcpState=st;
+      if(store?.settings)store.settings.mcp={...(store.settings.mcp||{}),enabled:!!st.enabled,allowEval:!!st.allowEval,port:st.configuredPort||st.port||19527,idleCloseMin:st.idleCloseMin,token:st.token};
+      const enEl=main.querySelector('#mcp-enable'),evalEl=main.querySelector('#mcp-allow-eval'),stEl=main.querySelector('#mcp-status-val');
+      const portEl=main.querySelector('#mcp-port'),tokEl=main.querySelector('#mcp-token-txt');
+      const cntEl=main.querySelector('#mcp-ai-cnt'),winsEl=main.querySelector('#mcp-ai-wins'),idleEl=main.querySelector('#mcp-idle-close');
+      if(enEl){enEl.classList.toggle('on',!!st.enabled);enEl.setAttribute('aria-checked',String(!!st.enabled));}
+      if(evalEl){evalEl.classList.toggle('on',!!st.allowEval);evalEl.setAttribute('aria-checked',String(!!st.allowEval));}
+      if(portEl&&document.activeElement!==portEl)portEl.value=st.configuredPort||st.port||19527;
+      if(idleEl){idleEl.value=String(st.idleCloseMin??10);idleEl._gsSync?.();}
+      if(stEl){
+        if(st.lastError)stEl.innerHTML=`<span style="color:#ff3b30">${esc(st.lastError)}</span>`;
+        else if(st.running)stEl.innerHTML=`<span style="color:#16a34a">● 运行中</span> · ${esc(st.endpoint)}`;
+        else stEl.textContent='已停止';
+      }
+      if(tokEl)tokEl.textContent=st.token||'—';
+      updateCfgCode();
+      const list=st.aiWindows||[];
+      if(cntEl)cntEl.textContent=`${list.length} 个`;
+      if(winsEl){
+        winsEl.innerHTML=list.length?list.map(w=>`
+          <div class="setrow">
+            <span class="set-lbl">#${w.winId} · ${esc(w.title||'AI 协同窗口')}</span>
+            <div class="sp"></div>
+            <div class="set-ctl">
+              ${w.pendingTakeover?'<span class="perm-st warn">待接管</span>':''}
+              <select class="set-sel" data-ai-act="${w.winId}" data-gs-action="1">
+                <option value="">窗口操作…</option>
+                <option value="focus">聚焦接管</option>
+                <option value="close">关闭窗口</option>
+              </select>
+            </div>
+          </div>`).join(''):'<div class="setrow" style="color:var(--muted)">当前无活跃 AI 协同窗口</div>';
+        upgradeGlassSelects(winsEl);
+        winsEl.querySelectorAll('[data-ai-act]').forEach(sel=>sel.onchange=async()=>{
+          const wid=Number(sel.dataset.aiAct);
+          if(sel.value==='focus'){
+            await api.mcpFocusAiWin(wid);
+            toast('已聚焦到 AI 窗口');
+          }else if(sel.value==='close'){
+            await api.mcpCloseAiWin(wid);
+            const next=await api.mcpStatus().catch(()=>null);if(next)renderMcpStatus(next);
+          }
+        });
+      }
+    };
+    api.mcpStatus?.().then(st=>{if(st&&main.isConnected)renderMcpStatus(st)}).catch(()=>{});
+    const enSw=main.querySelector('#mcp-enable');
+    if(enSw)enSw.onclick=async()=>{
+      const next=!enSw.classList.contains('on');
+      enSw.classList.toggle('on',next);enSw.setAttribute('aria-checked',String(next));
+      const st=await api.mcpUpdate({enabled:next}).catch(()=>null);
+      if(st)renderMcpStatus(st);
+      toast(next?'本地 MCP 服务已开启':'本地 MCP 服务已停止');
+    };
+    const evalSw=main.querySelector('#mcp-allow-eval');
+    if(evalSw)evalSw.onclick=async()=>{
+      const next=!evalSw.classList.contains('on');
+      evalSw.classList.toggle('on',next);evalSw.setAttribute('aria-checked',String(next));
+      const st=await api.mcpUpdate({allowEval:next}).catch(()=>null);
+      if(st)renderMcpStatus(st);
+      toast(next?'已允许 AI 执行页面脚本 (browser_eval)':'已关闭 browser_eval 页面脚本执行');
+    };
+    main.querySelector('#mcp-port-save')?.addEventListener('click',async()=>{
+      const p=Number(main.querySelector('#mcp-port')?.value);
+      if(!Number.isInteger(p)||p<1024||p>65535){toast('请输入 1024–65535 之间的端口号');return}
+      const st=await api.mcpUpdate({port:p}).catch(()=>null);
+      if(st){renderMcpStatus(st);toast(st.lastError?st.lastError:`MCP 端口已更新为 ${p}`)}
+    });
+    const idleSel=main.querySelector('#mcp-idle-close');
+    if(idleSel)idleSel.onchange=async()=>{
+      const m=Number(idleSel.value);
+      const st=await api.mcpUpdate({idleCloseMin:m}).catch(()=>null);
+      if(st)renderMcpStatus(st);
+      toast(m>0?`AI 窗口闲置 ${m} 分钟后将自动关闭`:'已关闭 AI 窗口闲置自动关闭');
+    };
+    const tokAct=main.querySelector('#mcp-token-act');
+    if(tokAct)tokAct.onchange=async()=>{
+      if(tokAct.value==='copy'){
+        if(!lastMcpState?.token)return;
+        api.copyText(lastMcpState.token);toast('已复制 Bearer Token');
+      }else if(tokAct.value==='regen'){
+        confirmDlg('重新生成令牌','重置后已连接的外部 AI 客户端需更新 Token，确定继续？',async()=>{
+          const st=await api.mcpRegenToken().catch(()=>null);
+          if(st){renderMcpStatus(st);toast('已生成新的访问令牌')}
+        });
+      }
+    };
+    const cfgModeSel=main.querySelector('#mcp-cfg-mode');
+    if(cfgModeSel)cfgModeSel.onchange=()=>{mcpCfgMode=cfgModeSel.value;updateCfgCode()};
+    main.querySelector('#mcp-copy-cfg')?.addEventListener('click',()=>{
+      if(!lastMcpState)return;
+      api.copyText(mcpCfgMode==='http'?buildHttpCfg(lastMcpState):buildStdioCfg(lastMcpState));
+      toast(mcpCfgMode==='http'?'已复制 Streamable HTTP 配置':'已复制 Stdio 桥接配置');
+    });
+    main.querySelector('#mcp-clear-data')?.addEventListener('click',()=>confirmDlg('清理 AI 隔离容器','清空 AI 容器内的 Cookie、登录态与缓存（不影响个人窗口）？',async()=>{
+      const r=await api.mcpClearData().catch(()=>null);
+      toast(r?.ok?'已清空 AI 隔离容器数据':'清理失败');
+    }));
+  }
+
+  if(setTab==='privacy'&&!setSearchQuery.trim()){
+    const fmtSize=b=>b>=1048576?(b/1048576).toFixed(1)+' MB':b>=1024?(b/1024).toFixed(1)+' KB':(b||0)+' B';
+    const loadSiteData=async()=>{
+      const brief=main.querySelector('#sd-summary-brief');
+      const sum=main.querySelector('#sd-summary'),listEl=main.querySelector('#sd-site-list');
+      if(!brief&&!sum&&!listEl)return;
+      const d=await api.listSiteData().catch(()=>null);
+      if(!d)return;
+      if(brief&&brief.isConnected)brief.textContent=`${d.sites.length} 个网站 · ${fmtSize(d.cacheBytes+d.storageBytes)}`;
+      if(sum&&sum.isConnected)sum.textContent=`${fmtSize(d.cacheBytes+d.storageBytes)} · ${d.totalCookies} Cookie`;
+      if(listEl&&listEl.isConnected){
+        listEl.innerHTML=d.sites.length?d.sites.map(s=>`
+          <div class="setrow">
+            <span class="set-lbl">${esc(s.domain)}</span>
+            <div class="sp"></div>
+            <div class="set-ctl">
+              <span class="set-val">${s.cookies} 条 · ${fmtSize(s.bytes)}</span>
+              <button class="btn sm" data-clr-dom="${esc(s.domain)}">清理</button>
+            </div>
+          </div>`).join(''):'<div class="setrow" style="color:var(--muted)">暂无站点 Cookie 数据</div>';
+        listEl.querySelectorAll('[data-clr-dom]').forEach(btn=>btn.onclick=async()=>{
+          const dom=btn.dataset.clrDom;
+          await api.clearSiteData({domain:dom}).catch(()=>{});
+          toast(`已清理 ${dom}`);loadSiteData();
+        });
+      }
+    };
+    loadSiteData();
+    main.querySelector('#sd-refresh')?.addEventListener('click',loadSiteData);
+    main.querySelector('#sd-clear-sel')?.addEventListener('click',async()=>{
+      const opts={
+        cookies:!!main.querySelector('#sd-c-cookie')?.checked,
+        cache:!!main.querySelector('#sd-c-cache')?.checked,
+        storage:!!main.querySelector('#sd-c-storage')?.checked,
+        history:!!main.querySelector('#sd-c-hist')?.checked,
+      };
+      if(!opts.cookies&&!opts.cache&&!opts.storage&&!opts.history){toast('请至少勾选一项');return}
+      await api.clearSiteData(opts).catch(()=>{});
+      if(opts.history)store.history=[];
+      toast('已清理所选浏览数据');loadSiteData();
+    });
+    main.querySelectorAll('[data-prule]').forEach(sel=>sel.onchange=()=>{
+      store.settings.sitePermRules=Object.assign({},store.settings.sitePermRules||{});
+      store.settings.sitePermRules[sel.dataset.prule]=sel.value;
+      save();toast('网页权限策略已保存');
+    });
+    const swPs=main.querySelector('#sw-pwd-save'),swPa=main.querySelector('#sw-pwd-auto'),swPk=main.querySelector('#sw-pwd-kc');
+    if(swPs)swPs.onclick=()=>{store.settings.passwordSave=!(store.settings.passwordSave!==false);swPs.classList.toggle('on',store.settings.passwordSave);swPs.setAttribute('aria-checked',String(store.settings.passwordSave));save()};
+    if(swPa)swPa.onclick=()=>{store.settings.passwordAutofill=!(store.settings.passwordAutofill!==false);swPa.classList.toggle('on',store.settings.passwordAutofill);swPa.setAttribute('aria-checked',String(store.settings.passwordAutofill));save()};
+    if(swPk)swPk.onclick=()=>{store.settings.passwordKeychainSync=!(store.settings.passwordKeychainSync!==false);swPk.classList.toggle('on',store.settings.passwordKeychainSync);swPk.setAttribute('aria-checked',String(store.settings.passwordKeychainSync));save()};
+    const pwdMetaMap=new Map();
+    const renderPwds=async()=>{
+      const brief=main.querySelector('#pwd-cnt-brief'),box=main.querySelector('#pwd-list');
+      if(!brief&&!box)return;
+      const list=await api.listPasswords().catch(()=>[]);
+      pwdMetaMap.clear();
+      list.forEach(p=>pwdMetaMap.set(String(p.id),{username:p.username||'',password:''}));
+      if(brief&&brief.isConnected)brief.textContent=`${list.length} 条`;
+      if(!box||!box.isConnected)return;
+      box.innerHTML=list.length?list.map(p=>`
+        <div class="setrow">
+          <span class="set-lbl">${esc(p.host)}</span>
+          <div class="sp"></div>
+          <div class="set-ctl">
+            <span class="set-val" data-pw-val="${esc(p.id)}">${esc(p.username)}</span>
+            <select class="set-sel" data-pw-act="${esc(p.id)}" data-gs-action="1">
+              <option value="">操作…</option>
+              <option value="copy">复制密码</option>
+              <option value="toggle">显示 / 隐藏密码</option>
+              <option value="delete">删除密码</option>
+            </select>
+          </div>
+        </div>`).join(''):'<div class="setrow" style="color:var(--muted)">暂无已保存的密码</div>';
+      upgradeGlassSelects(box);
+      box.querySelectorAll('[data-pw-act]').forEach(sel=>sel.onchange=async()=>{
+        const id=sel.dataset.pwAct,act=sel.value;
+        const meta=pwdMetaMap.get(String(id));
+        if(act==='copy'){
+          const res=await api.revealPassword(id).catch(()=>({ok:false}));
+          if(!res?.ok){toast(res?.error||'身份验证未通过');return;}
+          api.copyText(res.password||'');toast('密码已复制');
+        }else if(act==='toggle'){
+          const sp=box.querySelector(`[data-pw-val="${CSS.escape(id)}"]`);if(!sp||!meta)return;
+          const shown=sp.dataset.shown==='1';
+          if(shown){
+            sp.textContent=meta.username;
+            sp.dataset.shown='0';
+          }else{
+            const res=await api.revealPassword(id).catch(()=>({ok:false}));
+            if(!res?.ok){toast(res?.error||'身份验证未通过');return;}
+            sp.textContent=`${meta.username} · ${res.password||''}`;
+            sp.dataset.shown='1';
+          }
+        }else if(act==='delete'){
+          await api.deletePassword(id);toast('已删除该条密码');renderPwds();
+        }
+      });
+    };
+    renderPwds();
+    if(!window._pwdUpdatedWired){window._pwdUpdatedWired=true;api.onPasswordUpdated?.(()=>{if(windows.has('sys:settings')&&setTab==='privacy')fillSystem('settings')});}
+    main.querySelector('#pwd-kc-find')?.addEventListener('click',async()=>{
+      const host=(main.querySelector('#pwd-host')?.value||'').trim();
+      if(!host){toast('请先填写网站域名');return}
+      const btn=main.querySelector('#pwd-kc-find');if(btn){btn.disabled=true;btn.textContent='读取中…';}
+      const res=await api.findKeychainPassword(host).catch(()=>({ok:false,error:'读取失败'}));
+      if(btn){btn.disabled=false;btn.textContent='读取导入';}
+      if(!res?.ok){toast(res?.error||'系统钥匙串中未找到该网站密码');return}
+      if(main.querySelector('#pwd-host'))main.querySelector('#pwd-host').value=res.host||host;
+      if(main.querySelector('#pwd-user'))main.querySelector('#pwd-user').value=res.username||'';
+      if(main.querySelector('#pwd-pass'))main.querySelector('#pwd-pass').value=res.password||'';
+      if(res.username&&res.password){
+        await api.savePassword({host:res.host||host,username:res.username,password:res.password});
+        toast('已从系统钥匙串导入 '+(res.host||host));renderPwds();
+      }else{toast('已读取密码，请补充账号后保存')}
+    });
+    main.querySelector('#pwd-add')?.addEventListener('click',async()=>{
+      const host=(main.querySelector('#pwd-host')?.value||'').trim();
+      const username=(main.querySelector('#pwd-user')?.value||'').trim();
+      const password=(main.querySelector('#pwd-pass')?.value||'').trim();
+      if(!host||!username||!password){toast('请完整填写域名、账号和密码');return}
+      await api.savePassword({host,username,password});
+      main.querySelector('#pwd-host').value='';main.querySelector('#pwd-user').value='';main.querySelector('#pwd-pass').value='';
+      toast('已加密保存密码');renderPwds();
+    });
+    const renderProfiles=()=>{
+      const box=main.querySelector('#prof-list');if(!box)return;
+      const list=getProfiles();
+      box.innerHTML=list.map(p=>`
+        <div class="setrow">
+          <span style="width:10px;height:10px;border-radius:50%;background:${esc(p.color||'#007aff')};flex:none"></span>
+          <span class="set-lbl">${esc(p.name)}</span>
+          <div class="sp"></div>
+          <div class="set-ctl">
+            <select class="set-sel" data-prof-act="${esc(p.id)}" data-gs-action="1">
+              <option value="">操作…</option>
+              <option value="clear">清理登录数据</option>
+              ${list.length>1?'<option value="delete">删除容器</option>':''}
+            </select>
+          </div>
+        </div>`).join('');
+      upgradeGlassSelects(box);
+      box.querySelectorAll('[data-prof-act]').forEach(sel=>sel.onchange=async()=>{
+        const pid=sel.dataset.profAct,prof=findProfile(pid);
+        if(sel.value==='clear'){
+          await api.clearProfileData(pid);
+          toast(`已清空「${prof?.name||'容器'}」的登录数据`);
+        }else if(sel.value==='delete'){
+          confirmDlg('删除账号容器',`删除「${prof?.name||pid}」并清空其登录数据？`,async()=>{
+            await api.clearProfileData(pid);
+            store.profiles=getProfiles().filter(x=>x.id!==pid);
+            save();renderProfiles();toast(`已删除容器「${prof?.name||pid}」`);
+          });
+        }
+      });
+    };
+    renderProfiles();
+    main.querySelector('#prof-add')?.addEventListener('click',()=>{
+      const nm=(main.querySelector('#prof-name')?.value||'').trim();
+      const col=main.querySelector('#prof-color')?.value||'#af52de';
+      if(!nm){toast('请输入容器名称');return}
+      const list=getProfiles();
+      if(list.some(x=>x.name===nm)){toast('已存在同名容器');return}
+      const id='p'+Date.now().toString(36).slice(-5);
+      list.push({id,name:nm,color:col});
+      store.profiles=list;
+      main.querySelector('#prof-name').value='';
+      save();renderProfiles();toast(`已创建容器「${nm}」`);
+    });
+    main.querySelector('#set-priv-pin')?.addEventListener('click',()=>{
+      openPinModal(store.settings.privacyPinHash?'change':'setup',()=>refreshSettingsMain(body));
+    });
+  }
+
+  if(setTab==='notifications'&&!setSearchQuery.trim()){
+    const saveNotifyInPlace=async(patch)=>{
+      store.settings.notifications=Object.assign({enabled:true,dnd:false,style:'banner',sound:true,preview:'always',badge:true,unreadFallback:true,cooldownSec:12},store.settings.notifications||{},patch);
+      await save();
+    };
+    const qAct=main.querySelector('#n-quick-act');
+    if(qAct)qAct.onchange=async()=>{
+      if(qAct.value==='test'){
+        const r=await api.testNotification?.({title:'Panvo · 测试通知',body:'实时通知已生效，点击可直接切换回对应网站。'}).catch(()=>null);
+        if(r?.suppressed&&r.reason==='style-none')toast('当前提醒方式为「无」，请切换为横幅或提醒后再测试');
+        else if(r?.ok)toast('已发送测试通知');
+        else toast('发送失败，请检查 macOS 系统通知权限');
+      }else if(qAct.value==='mac'){
+        await api.requestSysPerm('notifications').catch(()=>{});
+        toast('已打开 macOS 系统通知设置');
+      }
+    };
+    const bindNSw=(sel,key)=>{
+      const el=main.querySelector(sel);
+      if(!el)return;
+      el.onclick=()=>{
+        const cur=store.settings.notifications?.[key]??(key!=='dnd');
+        const next=!cur;
+        el.classList.toggle('on',next);
+        el.setAttribute('aria-checked',String(next));
+        saveNotifyInPlace({[key]:next});
+      };
+    };
+    bindNSw('#n-sw-enabled','enabled');
+    bindNSw('#n-sw-dnd','dnd');
+    bindNSw('#n-sw-sound','sound');
+    bindNSw('#n-sw-badge','badge');
+    bindNSw('#n-sw-fallback','unreadFallback');
+    main.querySelectorAll('[data-nstyle]').forEach(el=>el.onclick=()=>{
+      main.querySelectorAll('[data-nstyle]').forEach(c=>c.classList.toggle('on',c===el));
+      saveNotifyInPlace({style:el.dataset.nstyle});
+    });
+    main.querySelector('#n-sel-preview')?.addEventListener('change',e=>saveNotifyInPlace({preview:e.target.value}));
+    main.querySelector('#n-sel-cd')?.addEventListener('change',e=>saveNotifyInPlace({cooldownSec:Number(e.target.value)||0}));
+    main.querySelector('#n-add-btn')?.addEventListener('click',async()=>{
+      const raw=(main.querySelector('#n-add-url')?.value||'').trim();
+      const title=(main.querySelector('#n-add-title')?.value||'').trim();
+      if(!raw){toast('请输入网站域名或网址');return;}
+      const url=/^https?:\/\//i.test(raw)?raw:('https://'+raw);
+      const sk=siteKeyOf(url);
+      if(!sk){toast('网址格式无效');return;}
+      const res=await api.setSiteNotify?.(sk,{url,title:title||sk,enabled:true}).catch(()=>null);
+      if(res?.ok){
+        store.notifySites=res.notifySites||store.notifySites||{};
+        notifyOpenKey=sk;
+        toast('已添加「'+(title||sk)+'」');
+        refreshSettingsMain(body);
+      }
+    });
+    main.querySelectorAll('[data-nexp]').forEach(el=>el.onclick=(ev)=>{
+      if(ev.target.closest('[data-nsite-toggle]'))return;
+      const sk=el.dataset.nexp;
+      notifyOpenKey=notifyOpenKey===sk?'':sk;
+      refreshSettingsMain(body);
+    });
+    main.querySelectorAll('[data-nsite-toggle]').forEach(el=>el.onclick=async(ev)=>{
+      ev.stopPropagation();
+      const sk=el.dataset.nsiteToggle;
+      const cur=store.notifySites?.[sk];
+      const nextEn=cur?cur.enabled===false:false;
+      el.classList.toggle('on',nextEn);
+      el.setAttribute('aria-checked',String(nextEn));
+      const res=await api.setSiteNotify?.(sk,{url:el.dataset.nurl,title:el.dataset.ntitle,enabled:nextEn}).catch(()=>null);
+      if(res?.ok)store.notifySites=res.notifySites||store.notifySites||{};
+    });
+    main.querySelectorAll('[data-ncfg]').forEach(sel=>sel.onchange=async()=>{
+      const sk=sel.dataset.nsk,field=sel.dataset.ncfg;
+      let val=sel.value;
+      if((field==='sound'||field==='badge')&&val!=='inherit')val=(val==='true');
+      const res=await api.setSiteNotify?.(sk,{url:sel.dataset.nurl,title:sel.dataset.ntitle,[field]:val}).catch(()=>null);
+      if(res?.ok)store.notifySites=res.notifySites||store.notifySites||{};
+    });
+    main.querySelectorAll('[data-nbg-toggle]').forEach(el=>el.onclick=async()=>{
+      const sk=el.dataset.nbgToggle;
+      const nextBg=!badgeBgSites[sk];
+      el.classList.toggle('on',nextBg);
+      el.setAttribute('aria-checked',String(nextBg));
+      const res=await api.setSiteNotify?.(sk,{url:el.dataset.nurl,title:el.dataset.ntitle,bgMonitor:nextBg}).catch(()=>null);
+      if(res?.ok){
+        store.notifySites=res.notifySites||store.notifySites||{};
+        badgeBgSites=res.bgSites||badgeBgSites;
+        toast(nextBg?'已开启关窗后后台保活':'已关闭后台保活');
+      }
+    });
+    main.querySelectorAll('[data-nsite-act]').forEach(sel=>sel.onchange=async()=>{
+      const sk=sel.dataset.nsiteAct,act=sel.value,u=sel.dataset.nurl,t=sel.dataset.ntitle;
+      if(act==='test'){
+        const r=await api.testNotification?.({siteKey:sk,url:u,siteTitle:t,body:'这是来自「'+t+'」的测试通知。'}).catch(()=>null);
+        if(r?.suppressed&&r.reason==='style-none')toast('该站点提醒方式为「无」');
+        else if(r?.ok)toast('已发送测试通知');
+        else toast('发送失败');
+      }else if(act==='open'){
+        openWeb(u,t,false);
+      }else if(act==='clear'){
+        await api.clearSiteBadge?.(sk).catch(()=>{});
+        toast('已清除未读角标');refreshSettingsMain(body);
+      }else if(act==='reset'){
+        const res=await api.removeSiteNotify?.(sk).catch(()=>null);
+        if(res?.ok){
+          store.notifySites=res.notifySites||{};badgeBgSites=res.bgSites||badgeBgSites;
+          toast('已恢复默认规则');refreshSettingsMain(body);
+        }
+      }
+    });
+  }
+
+  if(setTab==='permissions'&&!setSearchQuery.trim()){
+    const fmtPerm=st=>{
+      if(st==='granted')return ['已授权','ok'];
+      if(st==='denied'||st==='restricted')return ['已拒绝','err'];
+      if(st==='not-determined')return ['未授权','warn'];
+      if(st==='available')return ['可用','ok'];
+      if(st==='unavailable')return ['不可用','sys'];
+      return ['系统管理','sys'];
+    };
+    const refreshPerms=async()=>{
+      const p=await api.getSysPerms().catch(()=>null);
+      if(!p||!main.isConnected)return;
+      ['localNetwork','calendar','camera','microphone','screen','touchId'].forEach(k=>{
+        const el=main.querySelector('#pst-'+k);if(!el)return;
+        const [txt,cls]=fmtPerm(p[k]);
+        el.textContent=txt;el.className='perm-st '+cls;
+        const btn=main.querySelector('#pbtn-'+k);
+        if(btn)btn.textContent=p[k]==='not-determined'?'请求授权':'前往设置';
+      });
+    };
+    refreshPerms();
+    main.querySelectorAll('[data-preq]').forEach(btn=>btn.onclick=async()=>{
+      const k=btn.dataset.preq;
+      const r=await api.requestSysPerm(k).catch(()=>null);
+      if(k==='touchId'){
+        if(r?.ok)toast('Touch ID 验证通过');
+        else if(!r?.canceled)toast('当前设备不支持或未启用 Touch ID');
+      }else if(r?.opened){toast('已打开 macOS 系统设置');}
+      else if(r?.status==='granted'){toast('权限已授予');}
+      refreshPerms();
+    });
+  }
+
+  main.querySelector('#set-open-datadir')?.addEventListener('click',()=>api.openDataDir());
+  main.querySelector('#set-open-logsdir')?.addEventListener('click',()=>api.openLogsDir?.());
+  if(main.querySelector('#chrome-ver')||main.querySelector('#electron-ver')||main.querySelector('#app-ver')){
+    let activeRepo='';
+    let latestDownloadUrl='';
+    const fmtBytes=b=>b>=1048576?(b/1048576).toFixed(2)+' MB':(b>=1024?(b/1024).toFixed(1)+' KB':b+' B');
+    const renderUpdateState=st=>{
+      if(!st)return;
+      const txt=main.querySelector('#upd-status-txt');
+      const dlBtn=main.querySelector('#set-download-upd');
+      const notesRow=main.querySelector('#upd-notes-row');
+      const notesBox=main.querySelector('#upd-notes-box');
+      if(st.repo){activeRepo=st.repo;const rh=main.querySelector('#set-repo-hint');if(rh)rh.textContent=st.repo;}
+      if(!txt)return;
+      if(st.status==='checking'){
+        txt.textContent='正在从 GitHub 检查最新版本…';
+      }else if(st.status==='available'){
+        const verLabel=st.latestDisplayVersion||st.tagName||st.latestVersion;
+        txt.textContent=`发现新版本 ${verLabel}（当前 ${st.displayVersion||'V1.0'}）`;
+        latestDownloadUrl=st.downloadUrl||st.releaseUrl||'';
+        if(dlBtn)dlBtn.style.display=latestDownloadUrl?'':'none';
+        if(notesRow&&notesBox&&st.releaseNotes){notesRow.style.display='';notesBox.textContent=st.releaseNotes;}
+      }else if(st.status==='up-to-date'){
+        const tStr=st.checkedAt?new Date(st.checkedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}):'';
+        txt.textContent=`已是最新版本 ${st.displayVersion||'V1.0'}${tStr?' · 最近检查 '+tStr:''}`;
+        if(dlBtn)dlBtn.style.display='none';
+        if(notesRow)notesRow.style.display='none';
+      }else if(st.status==='unconfigured'){
+        txt.textContent=st.error||'尚未配置 GitHub 仓库地址（owner/repo）';
+        if(dlBtn)dlBtn.style.display='none';
+      }else if(st.status==='error'){
+        txt.textContent=st.error||'检查更新失败';
+        if(dlBtn)dlBtn.style.display='none';
+      }
+    };
+    api.appInfo().then(info=>{
+      const c=main.querySelector('#chrome-ver'),e=main.querySelector('#electron-ver'),a=main.querySelector('#app-ver'),sub=main.querySelector('#app-ver-sub'),rt=main.querySelector('#runtime-ver'),rh=main.querySelector('#set-repo-hint'),repoIn=main.querySelector('#set-update-repo');
+      if(c)c.textContent='Chromium '+info.chrome;
+      if(e)e.textContent='Electron '+info.electron;
+      if(a)a.textContent=info.displayVersion||('V'+info.version);
+      if(sub)sub.textContent=`版本 ${info.version} · MIT Open Source`;
+      if(rt)rt.textContent=`${info.platform==='darwin'?'macOS':info.platform} (${info.arch})`;
+      activeRepo=info.repo||info.defaultRepo||'';
+      if(rh)rh.textContent=activeRepo||'配置更新源后可一键访问';
+      if(repoIn&&!repoIn.value&&activeRepo)repoIn.placeholder=activeRepo;
+    });
+    api.getUpdateState?.().then(renderUpdateState).catch(()=>{});
+    const refreshLogStats=()=>{api.getLogStats?.().then(st=>{const el=main.querySelector('#set-log-stats');if(el&&st)el.textContent=`共 ${st.fileCount||0} 个日志文件 · 约 ${fmtBytes(st.totalBytes||0)}（导出时自动脱敏）`;}).catch(()=>{});};
+    refreshLogStats();
+    const autoSw=main.querySelector('#set-auto-update');
+    autoSw?.addEventListener('click',()=>{
+      const on=!autoSw.classList.contains('on');
+      autoSw.classList.toggle('on',on);
+      autoSw.setAttribute('aria-checked',String(on));
+      store.settings.autoCheckUpdates=on;
+      save();
+      toast(on?'已开启启动时自动检查更新':'已关闭自动检查更新');
+    });
+    const saveRepo=()=>{const raw=(main.querySelector('#set-update-repo')?.value||'').trim();store.settings.updateRepo=raw;save();if(raw)activeRepo=raw.replace(/^https?:\/\/github\.com\//i,'').replace(/\.git$/,'').replace(/\/$/,'');const rh=main.querySelector('#set-repo-hint');if(rh)rh.textContent=activeRepo||'配置更新源后可一键访问';toast(raw?'已保存 GitHub 更新源':'已恢复默认更新源');};
+    main.querySelector('#set-save-repo')?.addEventListener('click',saveRepo);
+    main.querySelector('#set-update-repo')?.addEventListener('keydown',ev=>{if(ev.key==='Enter')saveRepo();});
+    const chkBtn=main.querySelector('#set-check-upd');
+    chkBtn?.addEventListener('click',async()=>{
+      if(chkBtn.disabled)return;
+      const rawRepo=(main.querySelector('#set-update-repo')?.value||'').trim();
+      if(rawRepo!==(store.settings.updateRepo||'')){store.settings.updateRepo=rawRepo;save();}
+      chkBtn.disabled=true;chkBtn.textContent='检查中…';
+      renderUpdateState({status:'checking'});
+      try{
+        const res=await api.checkUpdate({manual:true,repo:rawRepo});
+        renderUpdateState(res);
+        if(res?.status==='available')toast(`发现新版本 ${res.latestDisplayVersion||res.latestVersion}`);
+        else if(res?.status==='up-to-date')toast('当前已是最新版本');
+        else if(res?.error)toast(res.error);
+      }catch(err){toast(err?.message||'检查更新失败');}
+      finally{chkBtn.disabled=false;chkBtn.textContent='检查更新';}
+    });
+    main.querySelector('#set-download-upd')?.addEventListener('click',()=>{if(latestDownloadUrl)api.openExternal?.(latestDownloadUrl);});
+    const expBtn=main.querySelector('#set-export-logs');
+    expBtn?.addEventListener('click',async()=>{
+      if(expBtn.disabled)return;
+      expBtn.disabled=true;
+      try{
+        const res=await api.exportLogs();
+        if(res?.ok){toast(`已导出 ${res.entryCount} 条脱敏日志（${fmtBytes(res.bytes||0)}）`);refreshLogStats();}
+        else if(!res?.canceled){toast(res?.error||'导出日志失败');}
+      }catch(err){toast(err?.message||'导出日志失败');}
+      finally{expBtn.disabled=false;}
+    });
+    main.querySelector('#set-open-repo')?.addEventListener('click',()=>{
+      const slug=activeRepo||store.settings.updateRepo||'';
+      const clean=slug.replace(/^https?:\/\/github\.com\//i,'').replace(/\.git$/,'').replace(/\/$/,'');
+      if(!clean||!clean.includes('/')){toast('请先在上方填写 GitHub 更新源（owner/repo）');return;}
+      api.openExternal?.(`https://github.com/${clean}`);
+    });
+    main.querySelector('#set-open-issues')?.addEventListener('click',()=>{
+      const slug=activeRepo||store.settings.updateRepo||'';
+      const clean=slug.replace(/^https?:\/\/github\.com\//i,'').replace(/\.git$/,'').replace(/\/$/,'');
+      if(!clean||!clean.includes('/')){toast('请先在上方填写 GitHub 更新源（owner/repo）');return;}
+      api.openExternal?.(`https://github.com/${clean}/issues`);
+    });
+  }
+  hydrateIcons(main);
+  translateDOM(main);
+}
+function refreshSettingsMain(body,animate=false,targetScroll=null){
+  const main=body?.querySelector('#setmain');if(!main)return;
+  closeAllGlassSelects();
+  const nextScroll=targetScroll!==null?targetScroll:(animate?0:main.scrollTop);
+  main.innerHTML=`<div class="set-inner${animate?' setmain-anim':''}">${settingsPane()}</div>`;
+  wireSettingsPane(body);
+  main.scrollTop=nextScroll;
+  if(nextScroll>0)requestAnimationFrame(()=>{if(main.isConnected)main.scrollTop=nextScroll;});
+}
+function switchSettingsTab(body,tabId,keepSub=false){
+  setTab=tabId;
+  if(!keepSub)setSubPage='';
+  body.querySelectorAll('.setitem').forEach(el=>el.classList.toggle('on',el.dataset.tab===tabId));
+  refreshSettingsMain(body,true);
+}
+function wireSettings(body){
+  body.querySelector('#set-me')?.addEventListener('click',()=>{
+    setSearchQuery='';const qIn=body.querySelector('#set-q');if(qIn)qIn.value='';
+    switchSettingsTab(body,'about');
+  });
+  body.querySelectorAll('.setitem').forEach(el=>el.onclick=()=>{
+    setSearchQuery='';const qIn=body.querySelector('#set-q');if(qIn)qIn.value='';
+    switchSettingsTab(body,el.dataset.tab);
+  });
+  const qIn=body.querySelector('#set-q');
+  if(qIn)qIn.oninput=()=>{
+    setSearchQuery=qIn.value;
+    refreshSettingsMain(body);
+  };
+  wireSettingsPane(body);
+}
+let bingWall=null,wallSlot=0;
