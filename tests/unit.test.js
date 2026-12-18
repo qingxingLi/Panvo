@@ -479,6 +479,14 @@ test('main process boot smoke test: whenReady initializes ctx, store:get, badge 
     const iconRes = await ipcHandlers.get('icon:resolve')(mainEvt, HTTPS + 'github.com');
     assert.ok(iconRes === null || (typeof iconRes === 'object' && typeof iconRes.src === 'string'));
 
+    // Verify pop:open (toolbar Extensions / Page Settings / Zoom popup) runs without ReferenceError
+    const popOpen = ipcListeners.get('pop:open');
+    assert.equal(typeof popOpen, 'function', 'pop:open IPC listener registered');
+    await popOpen(mainEvt, {
+      bounds: { x: 100, y: 80, width: 316, height: 240 },
+      html: '<div class="row"><a href="perch-pop://ext-open/abc">Ext</a><script>evil()</script></div>',
+    });
+
     // Trigger before-quit listeners to verify bgMonitors / store flush teardown has no ReferenceError
     for (const fn of (appListeners.get('before-quit') || [])) {
       fn();
