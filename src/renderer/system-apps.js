@@ -564,6 +564,8 @@ const UI_DICT_EN={
   '本地 MCP 服务':'Local MCP Server','启用本地 MCP 服务':'Enable Local MCP Server','服务状态':'Status','读取中…':'Loading…',
   '● 运行中':'● Running','已停止':'Stopped','监听端口':'Port','应用端口':'Apply Port','访问令牌':'Access Token',
   '令牌操作…':'Token…','复制令牌':'Copy Token','重新生成令牌':'Regenerate Token',
+  '允许 AI 执行页面脚本 (browser_eval)':'Allow AI Page Script Execution (browser_eval)',
+  '默认关闭以防任意 JS 注入；仅在深度调试时按需开启':'Disabled by default to prevent arbitrary JS execution; enable only when needed',
   '外部客户端接入':'External Client Config','接入协议':'Protocol','Stdio 桥接':'Stdio Bridge','正在生成配置…':'Generating config…',
   '客户端配置 JSON':'Client Config JSON','复制配置':'Copy Config','窗口与隔离容器':'Windows & Sandbox',
   '活跃 AI 协同窗口':'Active AI Windows','运行中的协同窗口':'Running AI Windows','当前无活跃 AI 协同窗口':'No active AI windows',
@@ -779,6 +781,8 @@ const UI_DICT_TW={
   '按网站独立固定':'依網站獨立釘選','添加站点':'新增網站','站点规则':'網站規則','恢复默认':'恢復預設',
   '本地 MCP 服务':'本機 MCP 服務','启用本地 MCP 服务':'啟用本機 MCP 服務','服务状态':'服務狀態','● 运行中':'● 執行中',
   '监听端口':'監聽連接埠','应用端口':'套用連接埠','访问令牌':'存取權杖','令牌操作…':'權杖操作…','复制令牌':'複製權杖','重新生成令牌':'重新產生權杖',
+  '允许 AI 执行页面脚本 (browser_eval)':'允許 AI 執行頁面腳本 (browser_eval)',
+  '默认关闭以防任意 JS 注入；仅在深度调试时按需开启':'預設關閉以防任意 JS 注入；僅在深度除錯時按需開啟',
   '外部客户端接入':'外部用戶端接入','接入协议':'接入協定','Stdio 桥接':'Stdio 橋接','客户端配置 JSON':'用戶端設定 JSON','复制配置':'複製設定',
   '窗口与隔离容器':'視窗與隔離容器','活跃 AI 协同窗口':'活躍 AI 協同視窗','运行中的协同窗口':'執行中的協同視窗','聚焦接管':'聚焦接管','关闭窗口':'關閉視窗',
   'AI 隔离容器数据':'AI 隔離容器資料','立即清理':'立即清理',
@@ -1633,6 +1637,10 @@ function settingsPane(){
               <option value="regen">重新生成令牌</option>
             </select>
           </div>
+        </div>
+        <div class="setrow">
+          <span class="set-lbl">允许 AI 执行页面脚本 (browser_eval)<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">默认关闭以防任意 JS 注入；仅在深度调试时按需开启</small></span><div class="sp"></div>
+          <div class="set-ctl"><div class="gswitch" id="mcp-allow-eval" role="switch" aria-checked="false"><i></i></div></div>
         </div>
       </div>
       <div class="set-sec">外部客户端接入</div>
@@ -2723,11 +2731,12 @@ function wireSettingsPane(body){
     };
     const renderMcpStatus=st=>{
       lastMcpState=st;
-      if(store?.settings)store.settings.mcp={...(store.settings.mcp||{}),enabled:!!st.enabled,port:st.configuredPort||st.port||19527,idleCloseMin:st.idleCloseMin,token:st.token};
-      const enEl=main.querySelector('#mcp-enable'),stEl=main.querySelector('#mcp-status-val');
+      if(store?.settings)store.settings.mcp={...(store.settings.mcp||{}),enabled:!!st.enabled,allowEval:!!st.allowEval,port:st.configuredPort||st.port||19527,idleCloseMin:st.idleCloseMin,token:st.token};
+      const enEl=main.querySelector('#mcp-enable'),evalEl=main.querySelector('#mcp-allow-eval'),stEl=main.querySelector('#mcp-status-val');
       const portEl=main.querySelector('#mcp-port'),tokEl=main.querySelector('#mcp-token-txt');
       const cntEl=main.querySelector('#mcp-ai-cnt'),winsEl=main.querySelector('#mcp-ai-wins'),idleEl=main.querySelector('#mcp-idle-close');
       if(enEl){enEl.classList.toggle('on',!!st.enabled);enEl.setAttribute('aria-checked',String(!!st.enabled));}
+      if(evalEl){evalEl.classList.toggle('on',!!st.allowEval);evalEl.setAttribute('aria-checked',String(!!st.allowEval));}
       if(portEl&&document.activeElement!==portEl)portEl.value=st.configuredPort||st.port||19527;
       if(idleEl){idleEl.value=String(st.idleCloseMin??10);idleEl._gsSync?.();}
       if(stEl){
@@ -2774,6 +2783,14 @@ function wireSettingsPane(body){
       const st=await api.mcpUpdate({enabled:next}).catch(()=>null);
       if(st)renderMcpStatus(st);
       toast(next?'本地 MCP 服务已开启':'本地 MCP 服务已停止');
+    };
+    const evalSw=main.querySelector('#mcp-allow-eval');
+    if(evalSw)evalSw.onclick=async()=>{
+      const next=!evalSw.classList.contains('on');
+      evalSw.classList.toggle('on',next);evalSw.setAttribute('aria-checked',String(next));
+      const st=await api.mcpUpdate({allowEval:next}).catch(()=>null);
+      if(st)renderMcpStatus(st);
+      toast(next?'已允许 AI 执行页面脚本 (browser_eval)':'已关闭 browser_eval 页面脚本执行');
     };
     main.querySelector('#mcp-port-save')?.addEventListener('click',async()=>{
       const p=Number(main.querySelector('#mcp-port')?.value);

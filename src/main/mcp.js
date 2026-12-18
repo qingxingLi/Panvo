@@ -311,7 +311,7 @@ function createMcpManager(deps) {
     const store = getStore();
     if (!store.settings) store.settings = {};
     if (!store.settings.mcp || typeof store.settings.mcp !== 'object') {
-      store.settings.mcp = { enabled: true, port: DEFAULT_PORT, token: generateToken(), idleCloseMin: 10 };
+      store.settings.mcp = { enabled: true, port: DEFAULT_PORT, token: generateToken(), idleCloseMin: 10, allowEval: false };
       saveStore();
     }
     const cfg = store.settings.mcp;
@@ -321,6 +321,10 @@ function createMcpManager(deps) {
     }
     if (cfg.idleCloseMin === undefined) {
       cfg.idleCloseMin = 10;
+      saveStore();
+    }
+    if (typeof cfg.allowEval !== 'boolean') {
+      cfg.allowEval = false;
       saveStore();
     }
     const port = Math.min(65535, Math.max(1024, Number(cfg.port) || DEFAULT_PORT));
@@ -1112,6 +1116,9 @@ function createMcpManager(deps) {
       }
 
       case 'browser_eval': {
+        if (!getConfig().allowEval) {
+          throw new Error('browser_eval is disabled by default for security. Enable "Allow page script execution (browser_eval)" in Panvo Settings -> AI Collab to opt in.');
+        }
         const { wc } = getAiWin(args.winId);
         if (!args.expression) throw new Error('expression is required.');
         const val = await cdpEval(wc, String(args.expression), true);
@@ -1515,6 +1522,9 @@ function createMcpManager(deps) {
       const m = Number(patch.idleCloseMin);
       if (Number.isFinite(m) && m >= 0 && m <= 1440) cfg.idleCloseMin = Math.round(m);
     }
+    if (typeof patch.allowEval === 'boolean') {
+      cfg.allowEval = patch.allowEval;
+    }
     saveStore();
     if (cfg.enabled !== prevEnabled || cfg.port !== prevPort || (cfg.enabled && !server)) {
       if (cfg.enabled) { await start(); ensureIdleSweep(); } else { stopIdleSweep(); await stop(); }
@@ -1547,6 +1557,7 @@ function createMcpManager(deps) {
       port: activePort,
       configuredPort: cfg.port,
       idleCloseMin: cfg.idleCloseMin,
+      allowEval: !!cfg.allowEval,
       token: cfg.token,
       endpoint: `http://${LOCAL_HOST}:${activePort}/mcp`,
       bridgePath: path.join(__dirname, 'panvo-mcp-bridge.js'),
