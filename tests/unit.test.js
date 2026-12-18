@@ -275,3 +275,41 @@ test('MCP enforces Bearer auth, container isolation, privacy lock, default-off b
   assert.equal(mcp.checkAuth({ headers: { authorization: `Bearer ${oldToken}` } }), false);
   assert.equal(mcp.checkAuth({ headers: { authorization: `Bearer ${rotated.token}` } }), true);
 });
+
+test('cert-trust isPrivateLanHost identifies RFC1918, loopback, and .local hosts accurately', () => {
+  const { isPrivateLanHost } = require('../src/main/cert-trust');
+  assert.equal(isPrivateLanHost('localhost'), true);
+  assert.equal(isPrivateLanHost('127.0.0.1'), true);
+  assert.equal(isPrivateLanHost('10.0.0.5'), true);
+  assert.equal(isPrivateLanHost('192.168.1.100'), true);
+  assert.equal(isPrivateLanHost('172.16.0.1'), true);
+  assert.equal(isPrivateLanHost('172.31.255.254'), true);
+  assert.equal(isPrivateLanHost('nas.local'), true);
+  assert.equal(isPrivateLanHost('172.32.0.1'), false);
+  assert.equal(isPrivateLanHost('8.8.8.8'), false);
+  assert.equal(isPrivateLanHost('example.com'), false);
+});
+
+test('badges parseUnreadFromTitle & decodeXmlEntities parse unread counts and entities', () => {
+  const { parseUnreadFromTitle, decodeXmlEntities } = require('../src/main/badges');
+  assert.deepEqual(parseUnreadFromTitle('(5) Inbox - Mail'), { count: 5, dot: false });
+  assert.deepEqual(parseUnreadFromTitle('[12] Notifications'), { count: 12, dot: false });
+  assert.deepEqual(parseUnreadFromTitle('(99+) Chat'), { count: 99, dot: false });
+  assert.deepEqual(parseUnreadFromTitle('• Slack Workspace'), { count: 0, dot: true });
+  assert.deepEqual(parseUnreadFromTitle('Normal Page Title'), { count: 0, dot: false });
+  assert.equal(decodeXmlEntities('Tom &amp; Jerry &lt;3&gt; &quot;hi&quot;'), 'Tom & Jerry <3> "hi"');
+});
+
+test('i18n translateStr translates Settings About & AI Collab strings to English and Traditional Chinese', () => {
+  const { translateStr } = require('../src/renderer/i18n');
+  assert.equal(translateStr('版本更新状态', 'en-US'), 'Update Status');
+  assert.equal(translateStr('启动后自动检测 GitHub 新版本并弹出提示', 'en-US'), 'Automatically check GitHub for new releases on launch');
+  assert.equal(translateStr('版本 1.0.0 · MIT Open Source', 'en-US'), 'Version 1.0.0 · MIT Open Source');
+  assert.equal(translateStr('已是最新版本 V1.0 · 最近检查 10:02', 'en-US'), 'Up to date (V1.0) · Last checked 10:02');
+  assert.equal(translateStr('启用本地 MCP 服务', 'en-US'), 'Enable Local MCP Server');
+  assert.equal(translateStr('允许 AI 执行页面脚本 (browser_eval)', 'en-US'), 'Allow AI Page Script Execution (browser_eval)');
+  assert.equal(translateStr('闲置自动关闭', 'en-US'), 'Auto-Close When Idle');
+  assert.equal(translateStr('版本更新状态', 'zh-TW'), '版本更新狀態');
+  assert.equal(translateStr('启用本地 MCP 服务', 'zh-TW'), '啟用本機 MCP 服務');
+  assert.equal(translateStr('闲置自动关闭', 'zh-TW'), '閒置自動關閉');
+});

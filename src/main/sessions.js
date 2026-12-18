@@ -1,0 +1,338 @@
+'use strict';
+const { app, session, dialog } = require('electron');
+const path = require('path');
+const { execFile } = require('child_process');
+const { buildProxyPacScriptWith } = require('./bookmarks-io');
+const { rootDomainOf } = require('../shared/site-key');
+
+const SRC_DIR = path.join(__dirname, '..');
+
+function initSessions(ctx) {
+  const installedSessionHandlers = new WeakSet();
+  const pendingPermPrompts = new Map();
+
+  function installSessionHandlers(ses) {
+    if (!ses || installedSessionHandlers.has(ses)) return;
+    installedSessionHandlers.add(ses);
+    if (!ctx.DESKTOP_UA) {
+      ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:perch|cayo)-browser\/[^\s]+/gi, '').replace(/\s*panvo\/[^\s]+/gi, '');
+    }
+    if (ctx.DESKTOP_UA && ses.getUserAgent() !== ctx.DESKTOP_UA) {
+      try { ses.setUserAgent(ctx.DESKTOP_UA); } catch {}
+    }
+    const resolvePermRule = (permission, details) => {
+      const rules = ctx.store.settings.sitePermRules || {};
+      const fallback = ctx.store.settings.permissionsAllow !== false ? 'ask' : 'deny';
+      if (permission === 'media') {
+        const mts = Array.isArray(details?.mediaTypes) ? details.mediaTypes : [];
+        if (mts.includes('video') && !mts.includes('audio')) return rules.camera || fallback;
+        if (mts.includes('audio') && !mts.includes('video')) return rules.microphone || fallback;
+        const c = rules.camera || fallback, m = rules.microphone || fallback;
+        if (c === 'deny' || m === 'deny') return 'deny';
+        if (c === 'ask' || m === 'ask') return 'ask';
+        return 'allow';
+      }
+      if (permission === 'geolocation') return rules.geolocation || fallback;
+      if (permission === 'notifications') return rules.notifications || fallback;
+      if (permission === 'clipboard-read' || permission === 'clipboard-sanitized-write') return rules.clipboard || fallback;
+      if (permission === 'mediaKeySystem' || permission === 'midi' || permission === 'midiSysex') return rules.mediaKeySystem || fallback;
+      return fallback;
+    };
+    const permNames = { media: '摄像头 / 麦克风', geolocation: '地理位置', notifications: '桌面通知', 'clipboard-read': '读取剪贴板', 'clipboard-sanitized-write': '写入剪贴板', mediaKeySystem: '受保护媒体播放' };
+    ses.setPermissionRequestHandler(async (wc, permission, callback, details) => {
+      const rule = resolvePermRule(permission, details);
+      if (rule === 'allow') return callback(true);
+      if (rule === 'deny') return callback(false);
+      let host = '当前网站', originKey = 'unknown';
+      try {
+        const u = new URL(details?.requestingUrl || wc.getURL());
+        host = u.hostname || host;
+        originKey = (u.origin && u.origin !== 'null') ? u.origin : host;
+      } catch {}
+      const decKey = `${originKey}|${permission}`;
+      ctx.store.sitePermDecisions = ctx.store.sitePermDecisions || {};
+      if (ctx.store.sitePermDecisions[decKey] === 'allow') return callback(true);
+      if (ctx.store.sitePermDecisions[decKey] === 'deny') return callback(false);
+      if (pendingPermPrompts.has(decKey)) {
+        const ok = await pendingPermPrompts.get(decKey);
+        return callback(!!ok);
+      }
+      const label = permNames[permission] || permission;
+      const p = dialog.showMessageBox(ctx.win, {
+        type: 'question',
+        title: '网站权限请求',
+        message: `${host} 请求使用「${label}」权限`,
+        detail: '选择后将记住该网站的权限决定，可在「设置 → 隐私与安全 → 网页权限策略」中调整。',
+        buttons: ['始终允许', '仅本次允许', '拒绝'],
+        defaultId: 2,
+        cancelId: 2,
+      }).then(r => {
+        if (r.response === 0) { ctx.store.sitePermDecisions[decKey] = 'allow'; ctx.saveStore(); return true; }
+        if (r.response === 1) return true;
+        ctx.store.sitePermDecisions[decKey] = 'deny'; ctx.saveStore();
+        return false;
+      }).catch(() => false).finally(() => pendingPermPrompts.delete(decKey));
+      pendingPermPrompts.set(decKey, p);
+      callback(await p);
+    });
+    ses.setPermissionCheckHandler((wc, permission, origin, details) => {
+      const rule = resolvePermRule(permission, details);
+      if (rule === 'deny') return false;
+      try {
+        const raw = origin || wc?.getURL() || '';
+        let originKey = '';
+        try { const u = new URL(raw); originKey = (u.origin && u.origin !== 'null') ? u.origin : u.hostname; } catch {}
+        const dec = originKey ? ctx.store?.sitePermDecisions?.[`${originKey}|${permission}`] : undefined;
+        if (dec === 'deny') return false;
+        if (dec === 'allow') return true;
+        if (rule === 'ask' && permission === 'clipboard-read') return false;
+      } catch {}
+      return true;
+    });
+    if (ses.setDevicePermissionHandler) ses.setDevicePermissionHandler(() => false);
+    ctx.attachDownloadHandler(ses);
+  }
+
+  const CN_DIRECT_DOMAINS = [
+    'douyinpic.com', 'douyinvod.com', 'douyinstatic.com', 'douyincdn.com', 'douyinliving.com',
+    'bytescm.com', 'bytegoofy.com', 'bytetcc.com', 'bytexservice.com', 'zijieapi.com', 'volcengine.com',
+    'bilivideo.cn', 'sinaimg.cn',
+    'cn', 'kugou.com', 'qq.com', 'gtimg.com', '163.com', '126.com', '163yun.com',
+    'bilibili.com', 'bilivideo.com', 'hdslb.com', 'biliapi.net',
+    'baidu.com', 'bdstatic.com', 'bdimg.com', 'baidustatic.com', 'bcebos.com', 'bceimg.com',
+    'taobao.com', 'taobaocdn.com', 'tbcache.com', 'tmall.com', 'alicdn.com', 'aliyun.com', 'aliyuncs.com',
+    'alibaba.com', '1688.com', 'alibabagroup.com', 'alipay.com', 'alipayobjects.com', 'cainiao.com',
+    'ele.me', 'amap.com', 'fliggy.com', 'etao.com', 'mmstat.com', 'alilog.com', 'alimama.com', 'tanx.com',
+    'dingtalk.com', 'dingtalkapps.com', 'youku.com', 'ucweb.com',
+    'jd.com', '360buy.com', '360buyimg.com', 'jcloudcs.com', 'jdcloud.com', 'jdstatic.com',
+    'jcloudstatic.com', 'jdfw1.com', 'jdwl.com', 'jdpay.com', 'jdl.com', 'yiyaojd.com', 'jingxi.com', 'jd.hk',
+    'zhihu.com', 'zhimg.com', 'douyin.com', 'byteimg.com', 'bytedance.com', 'bytecdntp.com', 'bytetos.com',
+    'volces.com', 'snssdk.com', 'pstatp.com', 'toutiao.com', 'ixigua.com',
+    'iqiyi.com', 'mgtv.com', 'jianguoyun.com', 'feishu.cn', 'tencent.com', 'qcloud.com', 'myqcloud.com',
+    'weibo.com', 'weibocdn.com', 'xiaohongshu.com', 'xhscdn.com', 'kuwo.cn', 'migu.cn',
+    'ctrip.com', 'meituan.com', 'meituan.net', 'dianping.com', 'dpfile.com',
+    'pinduoduo.com', 'pddpic.com', 'yangkeduo.com', 'smzdm.com', 'csdn.net', 'juejin.cn',
+    'oschina.net', 'gitee.com', 'douban.com', 'kuaishou.com', 'kwcdn.com', 'huya.com', 'douyu.com', 'acfun.cn',
+    'sohu.com', 'sina.com', 'deepseek.com', 'kimi.com', 'doubao.com',
+    'cdnhwc1.com', 'cdnhwc2.com', 'ksyun.com', 'qiniucdn.com', 'clouddn.com', 'qnssl.com', 'upaiyun.com',
+  ];
+  const AD_TRACKER_HOSTS = new Set([
+    'doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'google-analytics.com',
+    'googletagmanager.com', 'hm.baidu.com', 'cpro.baidustatic.com', 'pos.baidu.com', 'eclick.baidu.com',
+    'cnzz.com', '51.la', 'umeng.com', 'mediav.com', 'criteo.com', 'taboola.com', 'outbrain.com',
+    'scorecardresearch.com', 'hotjar.com', 'clarity.ms', 'adsrvr.org', 'adnxs.com', 'pubmatic.com',
+    'rubiconproject.com', 'openx.net', 'casalemedia.com', 'sharethrough.com', 'quantserve.com',
+  ]);
+  const SITE_PRECONNECT_CDNS = {
+    'jd.com': ['https://img10.360buyimg.com', 'https://img11.360buyimg.com', 'https://img14.360buyimg.com', 'https://misc.360buyimg.com', 'https://api.m.jd.com'],
+    'taobao.com': ['https://g.alicdn.com', 'https://gw.alicdn.com', 'https://img.alicdn.com', 'https://h5api.m.taobao.com'],
+    'tmall.com': ['https://g.alicdn.com', 'https://gw.alicdn.com', 'https://img.alicdn.com'],
+    'bilibili.com': ['https://i0.hdslb.com', 'https://s1.hdslb.com', 'https://api.bilibili.com'],
+  };
+  const AD_TRACKER_PATTERNS = [...AD_TRACKER_HOSTS].flatMap(h => ['*' + '://' + h + '/*', '*' + '://*.' + h + '/*']);
+  const recentPreconnects = new Map();
+  function preconnectForUrl(ses, rawUrl) {
+    if (!ses || !rawUrl || !/^https?:\/\//i.test(rawUrl)) return;
+    try {
+      const u = new URL(rawUrl);
+      const now = Date.now();
+      const key = u.origin;
+      if ((recentPreconnects.get(key) || 0) + 25000 > now) return;
+      recentPreconnects.set(key, now);
+      if (recentPreconnects.size > 120) {
+        for (const [k, ts] of recentPreconnects) { if (now - ts > 60000) recentPreconnects.delete(k); }
+      }
+      ses.preconnect({ url: u.origin, numSockets: 4 });
+      const rd = rootDomainOf(rawUrl);
+      const cdns = SITE_PRECONNECT_CDNS[rd];
+      if (cdns) cdns.forEach(c => { try { ses.preconnect({ url: c, numSockets: 2 }); } catch {} });
+    } catch {}
+  }
+  function extractFastHost(rawUrl) {
+    const s = String(rawUrl || '');
+    const idx = s.indexOf('://');
+    if (idx < 0) return '';
+    const start = idx + 3;
+    let end = s.indexOf('/', start);
+    if (end < 0) end = s.length;
+    const q = s.indexOf('?', start);
+    if (q >= 0 && q < end) end = q;
+    const colon = s.indexOf(':', start);
+    if (colon >= 0 && colon < end) end = colon;
+    return s.slice(start, end).toLowerCase();
+  }
+  const installedAdBlockSessions = new WeakMap();
+  function refreshNetAdBlockSessions() {
+    try { installNetAdBlock(session.fromPartition(ctx.PARTITION)); } catch {}
+    for (const t of ctx.wins.values()) {
+      const ws = t?.view?.webContents && !t.view.webContents.isDestroyed() ? t.view.webContents.session : null;
+      if (ws) installNetAdBlock(ws);
+    }
+  }
+  function installNetAdBlock(ses) {
+    if (!ses) return;
+    const hasExtWebReqNow = !!(ctx.chromeExts && Array.isArray(ctx.store?.chromeExtensions) && ctx.store.chromeExtensions.length > 0);
+    const mode = hasExtWebReqNow ? 'ext' : 'adonly';
+    if (installedAdBlockSessions.get(ses) === mode) return;
+    installedAdBlockSessions.set(ses, mode);
+    try {
+      const hasExtWebReq = !!(ctx.chromeExts && Array.isArray(ctx.store?.chromeExtensions) && ctx.store.chromeExtensions.length > 0);
+      const filter = hasExtWebReq ? { urls: ['http' + '://*/*', 'https' + '://*/*'] } : { urls: AD_TRACKER_PATTERNS };
+      ses.webRequest.onBeforeRequest(filter, (details, cb) => {
+        if (hasExtWebReq) { try { ctx.chromeExts?.api?.webRequest?.emitEvent?.('onBeforeRequest', details); } catch {} }
+        if (details.resourceType === 'mainFrame') return cb({});
+        let hit = !hasExtWebReq;
+        if (!hit) {
+          let p = extractFastHost(details.url);
+          while (p) {
+            if (AD_TRACKER_HOSTS.has(p)) { hit = true; break; }
+            const dot = p.indexOf('.');
+            p = dot > 0 ? p.slice(dot + 1) : '';
+          }
+        }
+        if (hit) {
+          const t = details.webContentsId ? ctx.winsByWcId.get(details.webContentsId) : null;
+          const enabled = t ? (ctx.getSitePref(t.siteKey).extensions?.adBlock !== false) : true;
+          if (enabled) return cb({ cancel: true });
+        }
+        cb({});
+      });
+    } catch {}
+  }
+  let cachedSysProxy = { detected: false, http: '', socks: '', summary: '未检测到系统代理' };
+  function detectSystemProxy() {
+    return new Promise(resolve => {
+      if (process.platform !== 'darwin') {
+        cachedSysProxy = { detected: false, http: '', socks: '', summary: '仅 macOS 自动检测' };
+        resolve(cachedSysProxy);
+        return;
+      }
+      execFile('/usr/sbin/scutil', ['--proxy'], { timeout: 1500 }, (err, out) => {
+        if (err) { resolve(cachedSysProxy); return; }
+        const s = String(out || '');
+        const getVal = k => (s.match(new RegExp(`\\b${k}\\s*:\\s*([^\\r\\n]+)`)) || [])[1]?.trim() || '';
+        let http = '', socks = '';
+        if (getVal('HTTPEnable') === '1' && getVal('HTTPProxy') && getVal('HTTPPort')) {
+          http = `${getVal('HTTPProxy')}:${getVal('HTTPPort')}`;
+        } else if (getVal('HTTPSEnable') === '1' && getVal('HTTPSProxy') && getVal('HTTPSPort')) {
+          http = `${getVal('HTTPSProxy')}:${getVal('HTTPSPort')}`;
+        }
+        if (getVal('SOCKSEnable') === '1' && getVal('SOCKSProxy') && getVal('SOCKSPort')) {
+          socks = `${getVal('SOCKSProxy')}:${getVal('SOCKSPort')}`;
+        }
+        const detected = !!(http || socks);
+        const summary = detected
+          ? [http ? `HTTP ${http}` : '', socks ? `SOCKS5 ${socks}` : ''].filter(Boolean).join(' / ')
+          : '未检测到系统 HTTP/SOCKS 代理（直连或 TUN 模式）';
+        cachedSysProxy = { detected, http, socks, summary };
+        resolve(cachedSysProxy);
+      });
+    });
+  }
+  function parseCustomProxy(raw) {
+    const t = String(raw || '').trim();
+    if (!t) return '';
+    if (/^socks5?:\/\//i.test(t)) return 'SOCKS5 ' + t.replace(/^socks5?:\/\//i, '').replace(/\/.*$/, '');
+    if (/^https?:\/\//i.test(t)) return 'PROXY ' + t.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    return 'PROXY ' + t.replace(/\/.*$/, '');
+  }
+  function buildProxyPacScript(proxyStr) {
+    return buildProxyPacScriptWith(proxyStr, ctx.store?.sitePrefs || {}, ctx.store?.settings?.smartProxy !== false, CN_DIRECT_DOMAINS);
+  }
+  let lastProxyConfig = null;
+  async function applyProxyToSession(ses) {
+    if (!ses || !lastProxyConfig) return;
+    try { await ses.setProxy(lastProxyConfig); } catch {}
+  }
+  async function applyProxyRules() {
+    try {
+      const sys = await detectSystemProxy();
+      const custom = parseCustomProxy(ctx.store?.settings?.customProxy);
+      const proxyParts = [];
+      if (custom) proxyParts.push(custom);
+      else {
+        if (sys.http) proxyParts.push('PROXY ' + sys.http);
+        if (sys.socks) proxyParts.push('SOCKS5 ' + sys.socks);
+      }
+      const ses = session.fromPartition(ctx.PARTITION);
+      if (!proxyParts.length) {
+        lastProxyConfig = { mode: 'system' };
+        await ses.setProxy(lastProxyConfig);
+        for (const t of ctx.wins.values()) {
+          const ws = t?.view?.webContents && !t.view.webContents.isDestroyed() ? t.view.webContents.session : null;
+          if (ws && ws !== ses) await applyProxyToSession(ws);
+        }
+        return { ...sys, effectiveProxy: '', smartProxy: ctx.store?.settings?.smartProxy !== false, customProxy: ctx.store?.settings?.customProxy || '' };
+      }
+      const proxyStr = proxyParts.join('; ');
+      const pac = buildProxyPacScript(proxyStr);
+      const pacUrl = 'data:application/x-ns-proxy-autoconfig;base64,' + Buffer.from(pac, 'utf8').toString('base64');
+      lastProxyConfig = { mode: 'pac_script', pacScript: pacUrl };
+      await ses.setProxy(lastProxyConfig);
+      for (const t of ctx.wins.values()) {
+        const ws = t?.view?.webContents && !t.view.webContents.isDestroyed() ? t.view.webContents.session : null;
+        if (ws && ws !== ses) await applyProxyToSession(ws);
+      }
+      return { ...sys, effectiveProxy: proxyStr, smartProxy: ctx.store?.settings?.smartProxy !== false, customProxy: ctx.store?.settings?.customProxy || '' };
+    } catch (e) {
+      console.error('[proxy]', e);
+      return { ...cachedSysProxy, effectiveProxy: '', smartProxy: ctx.store?.settings?.smartProxy !== false, customProxy: ctx.store?.settings?.customProxy || '' };
+    }
+  }
+
+
+  const typoCssKeyMap = new WeakMap();
+  function getAcceptLanguages() {
+    const lang = ctx.store?.settings?.language || 'zh-CN';
+    if (lang === 'zh-TW') return 'zh-TW,zh-HK;q=0.9,zh;q=0.8,en;q=0.7';
+    if (lang === 'en-US') return 'en-US,en;q=0.9';
+    return 'zh-CN,zh;q=0.9,en;q=0.8';
+  }
+  function applyWebLanguage() {
+    const al = getAcceptLanguages();
+    try { session.defaultSession.setUserAgent(session.defaultSession.getUserAgent(), al); } catch {}
+    try {
+      const ps = session.fromPartition(ctx.PARTITION);
+      ps.setUserAgent(ps.getUserAgent(), al);
+    } catch {}
+    for (const t of ctx.wins.values()) {
+      const wc = t?.view?.webContents;
+      if (wc && !wc.isDestroyed()) {
+        try { wc.setUserAgent(wc.getUserAgent(), al); } catch {}
+        try { wc.session.setUserAgent(wc.session.getUserAgent(), al); } catch {}
+      }
+    }
+  }
+  async function applyWebTypographyToWC(wc) {
+    if (!wc || wc.isDestroyed()) return;
+    const prevKey = typoCssKeyMap.get(wc);
+    if (prevKey) {
+      typoCssKeyMap.delete(wc);
+      try { await wc.removeInsertedCSS(prevKey); } catch {}
+    }
+    const ff = ctx.store?.settings?.fontFamily;
+    const fsPx = Number(ctx.store?.settings?.fontSize) || 16;
+    const rules = [];
+    if (ff && ff !== 'system') {
+      rules.push(`html,body,p,div:not([class*="icon"]):not([class*="Icon"]):not(.iconfont),span:not([class*="icon"]):not([class*="Icon"]):not(.iconfont),a,li,td,th,h1,h2,h3,h4,h5,h6,article,section,main,input,textarea,button,select{font-family:${ff}!important}`);
+    }
+    if (fsPx !== 16 && fsPx >= 12 && fsPx <= 24) {
+      rules.push(`html{font-size:${fsPx}px!important}body{font-size:${fsPx}px!important}p,li,td,th,dd,dt,blockquote,article,section p,input,textarea,select{font-size:${fsPx}px!important}`);
+    }
+    const css = rules.join('');
+    if (!css) return;
+    try {
+      const key = await wc.insertCSS(css, { cssOrigin: 'user' });
+      if (key) typoCssKeyMap.set(wc, key);
+    } catch {}
+  }
+  function broadcastWebTypography() {
+    for (const t of ctx.wins.values()) {
+      const wc = t?.view?.webContents;
+      if (wc && !wc.isDestroyed()) applyWebTypographyToWC(wc);
+    }
+  }
+  Object.assign(ctx, { installSessionHandlers, preconnectForUrl, installNetAdBlock, refreshNetAdBlockSessions, applyProxyToSession, applyProxyRules, getAcceptLanguages, applyWebLanguage, applyWebTypographyToWC, broadcastWebTypography });
+}
+
+module.exports = { initSessions };
