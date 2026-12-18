@@ -373,16 +373,46 @@ function createMcpManager(deps) {
     return { id, t, wc };
   }
 
-  function setAiWindowMode(winId, mode, fromRenderer = false) {
+  function setAiWindowMode(winId, mode, fromRenderer = false, bounds = null) {
     const { id, t, wc } = getAiWin(winId, { allowDuringTakeover: !!fromRenderer });
     const isPip = mode === 'pip';
+    const targetZoom = isPip ? 0.36 : 1;
     t.aiPip = isPip;
+    t.zoom = targetZoom;
+    t.effectiveZoom = targetZoom;
+    clearTimeout(t._aiZoomFallbackTimer);
     if (fromRenderer) {
       t.humanTakeover = !isPip;
-    }
-    try { wc.setZoomFactor(isPip ? 0.36 : 1); } catch {}
-    if (!fromRenderer) {
+      try { wc.setBackgroundThrottling(false); } catch {}
+      if (bounds && typeof bounds === 'object') {
+        const nb = {
+          x: Math.round(bounds.x || 0),
+          y: Math.round(bounds.y || 0),
+          width: Math.max(0, Math.round(bounds.width || 0)),
+          height: Math.max(0, Math.round(bounds.height || 0)),
+        };
+        if (nb.width >= 120 && nb.height >= 80) {
+          const ob = t.bounds;
+          if (!ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
+            try { t.view.setBounds(nb); t.bounds = nb; } catch {}
+          }
+          t.preAdaptedW = nb.width;
+          t.preAdaptedAt = Date.now();
+        }
+      }
+      try {
+        if (Math.abs((wc.getZoomFactor() || 1) - targetZoom) >= 0.01) wc.setZoomFactor(targetZoom);
+      } catch {}
+      sendState();
+    } else {
       emitToRenderer({ type: 'ai-window-mode', winId: id, mode: isPip ? 'pip' : 'normal' });
+      t._aiZoomFallbackTimer = setTimeout(() => {
+        if (wc.isDestroyed()) return;
+        const z = t.aiPip ? 0.36 : 1;
+        try {
+          if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z);
+        } catch {}
+      }, 140);
     }
     return { ok: true, winId: id, mode: isPip ? 'pip' : 'normal', privacyLocked: isPrivacyLocked(id, t) };
   }
@@ -481,13 +511,17 @@ function createMcpManager(deps) {
     wc.on('dom-ready', () => {
       const t = wins.get(id);
       if (t && t.aiManaged) {
-        try { wc.setZoomFactor(t.aiPip ? 0.36 : 1); } catch {}
+        const z = t.aiPip ? 0.36 : 1;
+        t.zoom = z; t.effectiveZoom = z;
+        try { if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z); } catch {}
       }
     });
     wc.on('did-finish-load', () => {
       const t = wins.get(id);
       if (t && t.aiManaged) {
-        try { wc.setZoomFactor(t.aiPip ? 0.36 : 1); } catch {}
+        const z = t.aiPip ? 0.36 : 1;
+        t.zoom = z; t.effectiveZoom = z;
+        try { if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z); } catch {}
         scheduleLoginCheck(id, wc);
       }
     });
