@@ -172,9 +172,9 @@ body.jiggle .icon .badge{display:flex}
 body.resizing .wcard,body.resizing .icon,body.resizing .icon .tile,body.resizing .w-recent .wr-it .tile,body.resizing #dock,body.resizing .ws-bar,body.resizing .ws-orb,body.resizing .at-btn{transition:none!important}
 
 #resize-veil{position:fixed;inset:0;z-index:292;pointer-events:none;opacity:0;visibility:hidden;
- background:rgba(245,247,252,.52);
- transition:opacity .14s cubic-bezier(.22,1,.36,1),visibility 0s linear .14s}
-body.dark #resize-veil{background:rgba(16,18,24,.58)}
+ background:rgba(245,247,252,.22);backdrop-filter:blur(28px) saturate(1.35);-webkit-backdrop-filter:blur(28px) saturate(1.35);
+ transition:opacity .18s cubic-bezier(.22,1,.36,1),visibility 0s linear .18s}
+body.dark #resize-veil{background:rgba(16,18,24,.34)}
 body.resizing #resize-veil{opacity:1;visibility:visible;transition:opacity .05s ease-out,visibility 0s}
 body.resizing #desktop,body.resizing #dockwrap,body.resizing #winlayer{visibility:hidden!important;content-visibility:hidden!important}
 @keyframes jiggle{from{transform:rotate(-3deg) translate(.6px,-.6px)}to{transform:rotate(3deg) translate(-.6px,.6px)}}
@@ -236,10 +236,7 @@ body.resizing #desktop,body.resizing #dockwrap,body.resizing #winlayer{visibilit
  transform-origin:50% 50%;transition:none}
 .win.focused{box-shadow:0 28px 72px rgba(0,0,0,.18),0 6px 20px rgba(0,0,0,.09),0 0 0 .5px rgba(0,0,0,.06),inset 0 1px 0 #fff;border-color:rgba(0,0,0,.14)}
 .win.dragging,.win.animating,.win.closing{will-change:transform,opacity;transition:none!important}
-.win.animating,.win.closing,.win.resizing{contain:layout style paint;box-shadow:0 16px 36px rgba(0,0,0,.16)!important}
-.win.resizing .sitepill,.win.animating .sitepill,.win.dragging .sitepill,.win.closing .sitepill,
-.win.resizing .bg-tab.active,.win.animating .bg-tab.active,.win.dragging .bg-tab.active,.win.closing .bg-tab.active,
-.win.resizing .titlebar,.win.animating .titlebar,.win.dragging .titlebar,.win.closing .titlebar{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.win.animating,.win.closing{contain:layout style paint;box-shadow:0 16px 36px rgba(0,0,0,.16)!important}
 .win.animating .winbody.dom,.win.closing .winbody.dom{pointer-events:none;contain:layout style paint}
 .win.dragging{box-shadow:0 36px 86px rgba(0,0,0,.22),0 10px 26px rgba(0,0,0,.1);transition:none}
 .win.dragging .titlebar{cursor:grabbing}
@@ -607,8 +604,9 @@ body.dark .mcp-code{background:rgba(255,255,255,.06)}
 .winbody{flex:1;position:relative;background:#fff;min-height:0;margin:0 6px 6px;border-radius:12px;overflow:hidden;
  box-shadow:inset 0 0 0 .5px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.04)}
 .winbody .win-resize-veil{position:absolute;inset:0;z-index:20;pointer-events:none;opacity:0;
- background:#f5f7fb;transition:opacity .1s ease-out}
-body.dark .winbody .win-resize-veil{background:#1c1e26}
+ background:linear-gradient(180deg,rgba(246,248,252,.82),rgba(234,238,248,.76));
+ backdrop-filter:blur(26px) saturate(1.45);transition:opacity .18s var(--ease)}
+body.dark .winbody .win-resize-veil{background:linear-gradient(180deg,rgba(32,34,42,.84),rgba(22,24,30,.78))}
 .win.resizing .win-resize-veil{opacity:1;transition:none}
 .winbody.dom{background:#fff;overflow:auto}
 .winbody.dom:has(> .settings),.winbody.dom:has(> .wsapp),.winbody.dom:has(> .wg-app){overflow:hidden}

@@ -438,7 +438,7 @@ async function animateRect(W,to,done){
   },()=>{
     W.animating=false;W.anim=null;
     layoutViews();done&&done();
-    W._rvt=setTimeout(()=>{if(!W.resizing&&!W.animating)W.el.classList.remove('resizing')},32);
+    W._rvt=setTimeout(()=>{if(!W.resizing&&!W.animating)W.el.classList.remove('resizing')},120);
   });
 }
 function toggleMax(key){
@@ -809,7 +809,7 @@ function resizeWindow(key){
         }
         if(W.kind==='web')updateTabScrollState(W);
         layoutViews();
-        W._rvt=setTimeout(()=>{if(!W.resizing)W.el.classList.remove('resizing')},32);
+        W._rvt=setTimeout(()=>{if(!W.resizing)W.el.classList.remove('resizing')},120);
       };
       addEventListener('pointermove',move);addEventListener('pointerup',up);addEventListener('pointercancel',up);
     });
@@ -900,20 +900,12 @@ async function animateAiPipFlip(W,to,done,opts){
     l:W.el.offsetLeft,t:W.el.offsetTop,
     w:Math.max(1,W.el.offsetWidth),h:Math.max(1,W.el.offsetHeight)
   };
+  ensureWinResizeVeil(W);
   W.animating=true;
-  W._flipCapturing=true;
-  W.el.classList.add('animating');
+  W._flipCapturing=false;
+  W.el.classList.add('animating','resizing');
   if(W.kind==='web'&&W.id){
-    const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),70))]).catch(()=>'');
-    if(W._animGen!==gen||W.closing||!W.el.isConnected){W._flipCapturing=false;return}
-    if(snap){
-      W.thumb=snap;W._thumbAt=Date.now();
-      const img=setWinThumb(W,snap,false);
-      if(img?.decode)await Promise.race([img.decode().catch(()=>{}),new Promise(r=>setTimeout(r,24))]);
-      await new Promise(r=>requestAnimationFrame(r));
-      if(W._animGen!==gen||W.closing||!W.el.isConnected){W._flipCapturing=false;return}
-    }
-    W._flipCapturing=false;
+    W.el.querySelector('img.thumb')?.remove();
     if(api.hideWinNow)await api.hideWinNow([W.id]).catch(()=>{});
     else api.winBounds(W.id,null);
     if(W._animGen!==gen||W.closing||!W.el.isConnected)return;
@@ -923,8 +915,6 @@ async function animateAiPipFlip(W,to,done,opts){
     }else{
       api.winPreAdapt(W.id,targetBounds,{immediate:true,allowReload:false});
     }
-  }else{
-    W._flipCapturing=false;
   }
   Object.assign(W.el.style,{
     left:Math.round(to.l)+'px',top:Math.round(to.t)+'px',
@@ -933,11 +923,12 @@ async function animateAiPipFlip(W,to,done,opts){
   });
   const finishFlip=()=>{
     if(W._animGen!==gen)return;
-    W.animating=false;W._flipCapturing=false;W.anim=null;
+    W.animating=false;W.anim=null;
     W.el.classList.remove('animating');
     W.el.style.transform='';W.el.style.transformOrigin='';
     if(W.kind==='web'&&W.id&&!W.aiPip)api.focusWin(W.id);
     _layoutViewsNow();
+    W._rvt=setTimeout(()=>{if(!W.resizing&&!W.animating)W.el.classList.remove('resizing')},120);
     done&&done();
   };
   if(typeof W.el.animate==='function'&&to.w>0&&to.h>0){
@@ -946,9 +937,9 @@ async function animateAiPipFlip(W,to,done,opts){
     const wa=W.el.animate([
       {transform:`translate3d(${dx}px,${dy}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`},
       {transform:'translate3d(0,0,0) scale(1,1)'}
-    ],{duration:240,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'both'});
+    ],{duration:260,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'both'});
     wa.onfinish=()=>{try{wa.cancel()}catch{}finishFlip()};
-    W.anim={cancel:()=>{W._flipCapturing=false;try{wa.cancel()}catch{}W.el.style.transform='';W.el.style.transformOrigin='';}};
+    W.anim={cancel:()=>{try{wa.cancel()}catch{}W.el.style.transform='';W.el.style.transformOrigin='';}};
   }else{
     finishFlip();
   }
