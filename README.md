@@ -107,8 +107,8 @@ Modern work happens inside web apps, yet traditional browsers still trap everyth
       <sub><strong>Live Desktop Widgets</strong> — Clock, Weather, System Monitor, Media & To-Do</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./build/panvo-launchpad.webp" alt="Panvo Fullscreen Launchpad" width="100%" /><br />
-      <sub><strong>Fullscreen Launchpad</strong> — Categorized web apps & instant search</sub>
+      <img src="./build/panvo-launchpad-demo.gif" alt="Panvo Launchpad & Desktop Animation Demo" width="100%" /><br />
+      <sub><strong>Fullscreen Launchpad & Desktop Apps (Live Demo)</strong> — Smooth macOS-style open/close animation</sub>
     </td>
   </tr>
 </table>
@@ -126,8 +126,8 @@ Modern work happens inside web apps, yet traditional browsers still trap everyth
       <sub><strong>Multi-Window Tiling</strong> — Side-by-side web apps with keyboard snapping</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./build/panvo-multiwindow-demo.gif" alt="Panvo Multi-Window Workspace Demo" width="100%" /><br />
-      <sub><strong>Multi-Window Workflow (Live Demo)</strong> — Fluid switching & parallel browsing</sub>
+      <img src="./build/panvo-multiwindow-demo.gif" alt="Panvo Multi-Window & Keyboard Switcher Demo" width="100%" /><br />
+      <sub><strong>Multi-Window & Keyboard Switcher (Live Demo)</strong> — Instant Dock & shortcut window switching</sub>
     </td>
   </tr>
 </table>

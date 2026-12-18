@@ -107,8 +107,8 @@
       <sub><strong>实时桌面小组件</strong> —— 时钟、天气、系统监控、媒体控播与待办</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./build/panvo-launchpad.webp" alt="Panvo 全屏启动台" width="100%" /><br />
-      <sub><strong>全屏启动台</strong> —— 网页应用分类管理与全局检索</sub>
+      <img src="./build/panvo-launchpad-demo.gif" alt="Panvo 启动台与桌面动画实机演示" width="100%" /><br />
+      <sub><strong>全屏启动台与桌面动画（实机演示）</strong> —— macOS 风格开合过渡、商店与系统窗口</sub>
     </td>
   </tr>
 </table>
@@ -126,8 +126,8 @@
       <sub><strong>多窗口分屏平铺</strong> —— 多网页应用并排协同与快捷键吸附</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./build/panvo-multiwindow-demo.gif" alt="Panvo 多窗口协同动态演示" width="100%" /><br />
-      <sub><strong>多窗口工作流（实机演示）</strong> —— 流畅切换与并行操作</sub>
+      <img src="./build/panvo-multiwindow-demo.gif" alt="Panvo 多窗口与快捷键切换实机演示" width="100%" /><br />
+      <sub><strong>多窗口与快捷键切换（实机演示）</strong> —— 程序坞与快捷键无延迟瞬间切窗</sub>
     </td>
   </tr>
 </table>
