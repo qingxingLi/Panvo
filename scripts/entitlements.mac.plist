@@ -2,18 +2,24 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- Required by Electron / Chromium V8 JIT engine under Hardened Runtime -->
   <key>com.apple.security.cs.allow-jit</key>
   <true/>
+  <!-- Required by Electron / Chromium renderer & GPU processes -->
   <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
   <true/>
+  <!-- Required for loading Electron helper frameworks and unpacked native modules -->
   <key>com.apple.security.cs.disable-library-validation</key>
   <true/>
+  <!-- Optional web meeting / WebRTC support (macOS still prompts user on first use) -->
   <key>com.apple.security.device.audio-input</key>
   <true/>
   <key>com.apple.security.device.camera</key>
   <true/>
+  <!-- Required for outbound web browsing and GitHub update checks -->
   <key>com.apple.security.network.client</key>
   <true/>
+  <!-- Required for local loopback-only (127.0.0.1) MCP HTTP server -->
   <key>com.apple.security.network.server</key>
   <true/>
 </dict>
