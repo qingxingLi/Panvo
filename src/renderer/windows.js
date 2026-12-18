@@ -349,9 +349,11 @@ async function closeWindow(key){
       if(W.id)ids.add(W.id);
       ids.forEach(tid=>{api.winBounds(tid,null);api.closeWin(tid);});
     }
+    const wasAiPip=!!(W.aiManaged&&W.aiPip);
     W.el.remove();windows.delete(key);
     const rest=[...windows.entries()].filter(([,w])=>!w.minimized&&!w.closing&&!w._closingPrep).sort((a,b)=>(+a[1].el.style.zIndex||0)-(+b[1].el.style.zIndex||0));
     if(rest.length)focusWindow(rest[rest.length-1][0]);
+    if(wasAiPip)reflowAiPipWindows();
     renderDock();layoutViews();
   };
   if(W.minimized){
@@ -834,11 +836,10 @@ function layoutViews(){
 function _layoutViewsNow(){
   const alertHost=$('#panvo-alerts');
   if(alertHost){
-    const pipW=[...windows.values()].find(w=>w.kind==='web'&&w.aiManaged&&w.aiPip&&!w.minimized&&!w.closing);
-    if(pipW){
-      const pr=aiPipRect();
-      alertHost.style.right=(pr.width+26)+'px';
-      alertHost.style.top=pr.top+'px';
+    const lay=calcAiPipLayout();
+    if(lay.pips.length){
+      alertHost.style.right=(lay.totalRightWidth+24)+'px';
+      alertHost.style.top='44px';
     }else{
       alertHost.style.right='';
       alertHost.style.top='';
@@ -896,13 +897,46 @@ function _layoutViewsNow(){
 }
 function rectsOverlap(a,b){return a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top}
 function rectContains(o,i){return o.left<=i.left+1&&o.right>=i.right-1&&o.top<=i.top+1&&o.bottom>=i.bottom-1}
-function aiPipRect(targetW){
-  const w=Math.round(Math.min(280,Math.max(220,innerWidth*0.14)));
-  const pips=[...windows.values()].filter(x=>x.kind==='web'&&x.aiManaged&&x.aiPip&&!x.minimized&&!x.closing);
-  const idx=targetW?Math.max(0,pips.indexOf(targetW)):pips.length;
+function calcAiPipLayout(){
+  const pips=[...windows.values()].filter(x=>x.kind==='web'&&x.aiManaged&&x.aiPip&&!x.minimized&&!x.closing&&!x._closingPrep);
+  const w=Math.round(Math.min(280,Math.max(210,innerWidth*0.14)));
+  const topStart=38,gap=8,colGap=10;
+  const dockEl=$('#dock');
+  const dockTop=dockEl?dockEl.getBoundingClientRect().top:(innerHeight-DOCK_SAFE);
+  const availH=Math.max(150,Math.floor(dockTop-topStart-10));
+  const minH=124;
+  const maxH=Math.round(Math.min(300,Math.max(220,innerHeight*0.29)));
   const cnt=Math.max(1,pips.length);
-  const h=cnt>2?Math.round(Math.min(240,Math.max(190,(innerHeight-140)/cnt-10))):Math.round(Math.min(320,Math.max(260,innerHeight*0.30)));
-  return {left:Math.max(12,innerWidth-w-14),top:38+idx*(h+10),width:w,height:h};
+  const maxPerCol=Math.max(1,Math.floor((availH+gap)/(minH+gap)));
+  const cols=Math.max(1,Math.ceil(cnt/maxPerCol));
+  const perCol=Math.ceil(cnt/cols);
+  const h=Math.min(maxH,Math.max(minH,Math.floor((availH-gap*(perCol-1))/perCol)));
+  const rects=new Map();
+  pips.forEach((p,idx)=>{
+    const col=Math.floor(idx/perCol);
+    const row=idx%perCol;
+    const left=Math.max(12,innerWidth-(col+1)*w-14-col*colGap);
+    const top=topStart+row*(h+gap);
+    rects.set(p,{left,top,width:w,height:h});
+  });
+  const totalRightWidth=pips.length?(cols*w+(cols-1)*colGap+14):0;
+  return {pips,w,h,cols,perCol,rects,totalRightWidth};
+}
+function aiPipRect(targetW){
+  const lay=calcAiPipLayout();
+  if(targetW&&lay.rects.has(targetW))return lay.rects.get(targetW);
+  const idx=lay.pips.length;
+  const col=Math.floor(idx/Math.max(1,lay.perCol));
+  const row=idx%Math.max(1,lay.perCol);
+  return {left:Math.max(12,innerWidth-(col+1)*lay.w-14-col*10),top:38+row*(lay.h+8),width:lay.w,height:lay.h};
+}
+function reflowAiPipWindows(){
+  const lay=calcAiPipLayout();
+  lay.rects.forEach((pr,p)=>{
+    if(p.dragging||p.animating)return;
+    Object.assign(p.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px'});
+  });
+  layoutViews();
 }
 async function animateAiPipFlip(W,to,done,opts){
   if(!W||!W.el?.isConnected||W.closing)return;
@@ -991,10 +1025,10 @@ function setAiPipMode(W,isPip,fromUser=true){
     if(W.minimized||W.el.offsetWidth<10){
       Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px'});
       if(fromUser!==false)api.mcpSetMode?.(W.id,'pip',calcBodyBounds(W,to,false)).catch(()=>{});
-      layoutViews();renderDock();
+      reflowAiPipWindows();renderDock();
     }else{
-      animateAiPipFlip(W,to,()=>renderDock(),{mode:'pip',syncMcp:fromUser!==false});
-      renderDock();
+      animateAiPipFlip(W,to,()=>{reflowAiPipWindows();renderDock();},{mode:'pip',syncMcp:fromUser!==false});
+      reflowAiPipWindows();renderDock();
     }
   }else{
     W.aiPip=false;W.pinned=false;
@@ -1013,10 +1047,10 @@ function setAiPipMode(W,isPip,fromUser=true){
     if(W.minimized||W.el.offsetWidth<10){
       Object.assign(W.el.style,{left:nl+'px',top:nt+'px',width:nw+'px',height:nh+'px'});
       if(fromUser!==false)api.mcpSetMode?.(W.id,'normal',calcBodyBounds(W,to,false)).catch(()=>{});
-      layoutViews();renderDock();
+      reflowAiPipWindows();renderDock();
     }else{
-      animateAiPipFlip(W,to,()=>renderDock(),{mode:'normal',syncMcp:fromUser!==false});
-      renderDock();
+      animateAiPipFlip(W,to,()=>{reflowAiPipWindows();renderDock();},{mode:'normal',syncMcp:fromUser!==false});
+      reflowAiPipWindows();renderDock();
     }
   }
 }

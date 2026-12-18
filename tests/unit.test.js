@@ -222,9 +222,9 @@ test('MCP enforces Bearer auth, container isolation, privacy lock, default-off b
   assert.equal(mcp.checkAuth({ headers: { authorization: 'Bearer wrong_token' } }), false);
   assert.equal(mcp.checkAuth({ headers: { authorization: `Bearer ${st.token}` } }), true);
 
-  // 2. tools/list returns all 30 AI-optimized tools
+  // 2. tools/list returns all 31 AI-optimized tools (including browser_upload_file)
   const listRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  assert.equal(listRes.result.tools.length, 30);
+  assert.equal(listRes.result.tools.length, 31);
   assert.ok(listRes.result.tools.every(t => typeof t.description === 'string' && t.description.length >= 40));
 
   // 3. browser_list_windows excludes user window (#1) and reports privacyLocked on AI window (#2)
@@ -386,6 +386,32 @@ test('MCP 13-feature suite: AX diff, danger detect, multi-AI isolation/scopes/lo
   const claudeLogs = mcp.getAuditLogs({ clientId: claude.client.id });
   assert.ok(claudeLogs.length >= 4);
   assert.ok(claudeLogs.every(l => l.clientId === claude.client.id));
+
+  // Same master token with different X-Panvo-Client / X-Panvo-Bridge-Id gets real isolation
+  const masterTok = fakeStore.settings.mcp.token;
+  const isoA = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Claude Code', 'x-panvo-bridge-id': 'br_aaa111' } });
+  const isoB = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Codex', 'x-panvo-bridge-id': 'br_bbb222' } });
+  assert.notEqual(isoA.clientId, isoB.clientId);
+  assert.notEqual(isoA.partition, isoB.partition);
+  assert.match(isoA.partition, /^persist:ai_claude_code/);
+  assert.match(isoB.partition, /^persist:ai_codex/);
+
+  // Real window persistence & restore after browser_close
+  const openA = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'browser_open', arguments: { url: HTTPS + 'colab.local/nb', alias: 'colab-nb', waitForLoad: false } } }, isoA);
+  const openAData = JSON.parse(openA.result.content[0].text);
+  assert.equal(openAData.alias, 'colab-nb');
+  await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'browser_close', arguments: { winId: 'colab-nb' } } }, isoA);
+  assert.equal(wins.has(openAData.winId), false);
+  const restRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'browser_restore_windows', arguments: { aliases: ['colab-nb'] } } }, isoA);
+  const restData = JSON.parse(restRes.result.content[0].text);
+  assert.equal(restData.restoredCount, 1);
+  assert.equal(restData.windows[0].alias, 'colab-nb');
+  assert.equal(restData.windows[0].partition, isoA.partition);
+
+  // browser_upload_file rejects sensitive paths
+  const badUpload = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'browser_upload_file', arguments: { winId: 'colab-nb', files: ['/Users/me/.ssh/id_rsa'] } } }, isoA);
+  assert.equal(badUpload.result.isError, true);
+  assert.match(badUpload.result.content[0].text, /Blocked sensitive file path/);
 });
 
 test('cert-trust isPrivateLanHost identifies RFC1918, loopback, and .local hosts accurately', () => {

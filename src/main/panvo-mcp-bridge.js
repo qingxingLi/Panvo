@@ -6,6 +6,7 @@
 
 const http = require('http');
 const readline = require('readline');
+const crypto = require('crypto');
 
 function parseArgs(argv) {
   const out = {};
@@ -13,6 +14,7 @@ function parseArgs(argv) {
     const k = argv[i];
     if ((k === '--port' || k === '-p') && argv[i + 1]) { out.port = Number(argv[++i]); }
     else if ((k === '--token' || k === '-t') && argv[i + 1]) { out.token = argv[++i]; }
+    else if ((k === '--client' || k === '-c') && argv[i + 1]) { out.client = argv[++i]; }
     else if (k === '--host' && argv[i + 1]) { out.host = argv[++i]; }
   }
   return out;
@@ -22,6 +24,9 @@ const args = parseArgs(process.argv);
 const HOST = args.host || process.env.PANVO_MCP_HOST || process.env.CAYO_MCP_HOST || '127.0.0.1';
 const PORT = Number(args.port || process.env.PANVO_MCP_PORT || process.env.CAYO_MCP_PORT || 19527);
 const TOKEN = String(args.token || process.env.PANVO_MCP_TOKEN || process.env.CAYO_MCP_TOKEN || '').trim();
+const CLIENT_NAME = String(args.client || process.env.PANVO_MCP_CLIENT || '').trim();
+const BRIDGE_INSTANCE_ID = 'bridge_' + crypto.randomBytes(6).toString('hex');
+let mcpSessionId = '';
 
 if (!TOKEN) {
   process.stderr.write('[panvo-mcp-bridge] Missing token. Pass --token <token> or set PANVO_MCP_TOKEN.\n');
@@ -38,9 +43,14 @@ function postJsonRpc(payloadStr) {
       headers: {
         'Content-Type': 'application/json',
         'Content-Length': body.length,
+        'X-Panvo-Bridge-Id': BRIDGE_INSTANCE_ID,
+        ...(CLIENT_NAME ? { 'X-Panvo-Client': CLIENT_NAME } : {}),
+        ...(mcpSessionId ? { 'Mcp-Session-Id': mcpSessionId } : {}),
         ...(TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {}),
       },
     }, res => {
+      const sid = res.headers['mcp-session-id'];
+      if (sid && typeof sid === 'string') mcpSessionId = sid;
       res.on('error', reject);
       const chunks = [];
       res.on('data', c => chunks.push(c));

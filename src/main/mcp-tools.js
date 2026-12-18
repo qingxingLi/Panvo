@@ -23,6 +23,7 @@ const TOOL_SCOPES = {
   browser_click: 'interact',
   browser_type: 'interact',
   browser_paste: 'interact',
+  browser_upload_file: 'interact',
   browser_key: 'interact',
   browser_scroll: 'interact',
   browser_wait: 'interact',
@@ -48,6 +49,7 @@ const WRITE_TOOLS = new Set([
   'browser_click',
   'browser_type',
   'browser_paste',
+  'browser_upload_file',
   'browser_key',
   'browser_scroll',
   'browser_eval',
@@ -249,6 +251,24 @@ const TOOL_DEFINITIONS = [
         clear: { type: 'boolean', description: 'Select-all and delete existing content before pasting (default false).' },
       },
       required: ['winId', 'text'],
+    },
+  },
+  {
+    name: 'browser_upload_file',
+    description:
+      'Upload one or more local files directly to a web page `<input type="file">` element via Chrome DevTools Protocol (no native OS file dialog needed, works on hidden file inputs too). ' +
+      'WHEN TO USE: Uploading images, PDFs, audio, CSV, or code files to forms, chat apps, cloud drives, or notebooks. ' +
+      'Example: `{"winId": "colab", "files": ["/Users/me/Desktop/demo.wav"], "selector": "input[type=\\"file\\"]"}` or `{"winId": "colab", "ref": "e14", "files": ["/Users/me/report.pdf"]}`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        winId: { type: 'string', description: 'Target window ID or alias.' },
+        files: { type: 'array', items: { type: 'string' }, description: 'Array of absolute local file paths to upload.' },
+        filePath: { type: 'string', description: 'Single absolute local file path (shorthand for files: [filePath]).' },
+        ref: { type: 'string', description: 'Optional element ref from browser_snapshot pointing to an <input type="file">.' },
+        selector: { type: 'string', description: 'Optional CSS selector for the file input (defaults to `input[type="file"]`).' },
+      },
+      required: ['winId'],
     },
   },
   {
@@ -574,6 +594,7 @@ function formatHudAction(toolName, args = {}, refMeta = null) {
     case 'browser_click': return label ? `正在点击「${shortText(label)}」` : '正在点击页面';
     case 'browser_type': return `正在输入「${shortText(args.text, 14)}」`;
     case 'browser_paste': return `正在粘贴文本 (${String(args.text || '').length}字)`;
+    case 'browser_upload_file': return `正在上传 ${(Array.isArray(args.files) ? args.files.length : (args.filePath ? 1 : 0)) || 1} 个文件`;
     case 'browser_key': return `正在按键 ${args.key || ''}`;
     case 'browser_scroll': return '正在滚动页面';
     case 'browser_wait': return args.text ? `等待「${shortText(args.text, 14)}」` : '正在等待页面就绪';
