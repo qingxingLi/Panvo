@@ -149,8 +149,9 @@ function focusWindow(key){
   closeSearchHistory();closeEngineDropdown();
   bumpWinZ(W);
   windows.forEach((w,k)=>w.el.classList.toggle('focused',k===key));
+  if(_layoutViewsRaf){cancelAnimationFrame(_layoutViewsRaf);_layoutViewsRaf=0;}
+  _layoutViewsNow();
   if(W.kind==='web'&&W.id)api.focusWin(W.id);
-  layoutViews();
 }
 function togglePinWindow(key,keepPop=false){
   const W=windows.get(key);if(!W)return;
@@ -850,6 +851,12 @@ function _layoutViewsNow(){
     const r=W.el.querySelector('.winbody').getBoundingClientRect();
     const safeH=W.fullscreen?r.height:Math.max(0,Math.min(r.height,dockTop-4-r.top));
     const wz=+W.el.style.zIndex;
+    const fullyCovered=sorted.some(([,o])=>{if(o===W)return false;const info=winRects.get(o);return info&&info.z>wz&&rectContains(info.rect,r)});
+    if(fullyCovered){
+      W.frozen=true;W._freezeGen=(W._freezeGen||0)+1;W.freezing=null;
+      api.winBounds(W.id,null);
+      return;
+    }
     const covered=sorted.some(([,o])=>{if(o===W)return false;const info=winRects.get(o);return info&&info.z>wz&&rectsOverlap(info.rect,r)})||floatRects.some(fr=>rectsOverlap(fr,r));
     if(covered){freezeWin(W,true);return}
     unfreezeWin(W,{x:r.left,y:r.top,width:r.width,height:safeH});
@@ -870,6 +877,7 @@ function _layoutViewsNow(){
   api.edgeTarget(null);
 }
 function rectsOverlap(a,b){return a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top}
+function rectContains(o,i){return o.left<=i.left+1&&o.right>=i.right-1&&o.top<=i.top+1&&o.bottom>=i.bottom-1}
 function aiPipRect(){
   const w=Math.round(Math.min(280,Math.max(220,innerWidth*0.14)));
   const h=Math.round(Math.min(320,Math.max(260,innerHeight*0.30)));

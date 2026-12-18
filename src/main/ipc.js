@@ -2167,6 +2167,9 @@ function initIpc(ctx) {
         t.sleepingUrl = '';
         t.view.webContents.loadURL(wakeUrl).catch(() => {});
       }
+      if (t.view && !t.view.webContents.isDestroyed()) {
+        try { t.view.webContents.setBackgroundThrottling(false); } catch {}
+      }
       if (ctx.chromeExts && !t.incognito && !String(t.url || '').startsWith('chrome-extension://') && t.view && !t.view.webContents.isDestroyed()) {
         try { ctx.chromeExts.selectTab(t.view.webContents); } catch {}
       }
@@ -2900,11 +2903,15 @@ function initIpc(ctx) {
     } else {
       sv.webContents.executeJavaScript(`window.__setSwIdx && window.__setSwIdx(${payload.idx | 0})`).catch(() => {});
     }
-    if (!ctx.switcherVisible) ctx.win.contentView.addChildView(sv);
-    sv.setVisible(true);
-    ctx.switcherVisible = true;
+    if (!ctx.switcherVisible) {
+      ctx.win.contentView.addChildView(sv);
+      sv.setVisible(true);
+      ctx.switcherVisible = true;
+    }
+    ctx.switcherArmed = true;
   });
   ipcMain.on('switcher:hide', () => {
+    ctx.switcherArmed = false;
     ctx.switcherVisible = false;
     if (ctx.switcherView) ctx.switcherView.setVisible(false);
   });
@@ -2984,7 +2991,7 @@ function initIpc(ctx) {
     }
     for (const id of list) {
       const t = ctx.wins.get(id);
-      if (t && t.view && t.visible && !t._closed && !t._closing) ctx.win.contentView.addChildView(t.view);
+      if (t && t.view && !t._closed && !t._closing) ctx.win.contentView.addChildView(t.view);
     }
     raiseOverlays();
   });
