@@ -15,7 +15,7 @@ function initSessions(ctx) {
     if (!ses || installedSessionHandlers.has(ses)) return;
     installedSessionHandlers.add(ses);
     if (!ctx.DESKTOP_UA) {
-      ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:perch|cayo)-browser\/[^\s]+/gi, '').replace(/\s*panvo\/[^\s]+/gi, '');
+      ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:perch|cayo)-browser\/[^\s]+/gi, '');
     }
     if (ctx.DESKTOP_UA && ses.getUserAgent() !== ctx.DESKTOP_UA) {
       try { ses.setUserAgent(ctx.DESKTOP_UA); } catch {}

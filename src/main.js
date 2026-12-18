@@ -17,7 +17,7 @@ const { createUpdater, formatDisplayVersion, parseGitHubRepo } = require('./main
 const pkgMeta = (() => { try { return require('../package.json'); } catch { return { version: '1.0.0', repository: '' }; } })();
 
 app.setName('Panvo');
-app.commandLine.appendSwitch('disable-blink-features', 'WebAuthentication');
+app.commandLine.appendSwitch('disable-blink-features', 'WebAuthentication,AutomationControlled');
 
 const isMac = process.platform === 'darwin';
 const PARTITION = 'persist:main';
@@ -263,7 +263,7 @@ app.whenReady().then(async () => {
   });
   ctx.buildMenu();
   const ses = session.fromPartition(PARTITION);
-  ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:perch|cayo)-browser\/[^\s]+/gi, '').replace(/\s*panvo\/[^\s]+/gi, '');
+  ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:perch|cayo)-browser\/[^\s]+/gi, '');
   ses.setUserAgent(ctx.DESKTOP_UA);
   if (ElectronChromeExtensions) {
     try {

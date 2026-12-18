@@ -381,6 +381,7 @@ function createMcpManager(deps) {
     t.zoom = targetZoom;
     t.effectiveZoom = targetZoom;
     clearTimeout(t._aiZoomFallbackTimer);
+    if (!isPip) detachDebugger(wc);
     if (fromRenderer) {
       t.humanTakeover = !isPip;
       try { wc.setBackgroundThrottling(false); } catch {}
@@ -542,6 +543,15 @@ function createMcpManager(deps) {
         }
       }
     });
+  }
+
+  function detachDebugger(wc) {
+    try {
+      if (wc && !wc.isDestroyed() && wc.debugger.isAttached()) {
+        wc.debugger.detach();
+      }
+    } catch {}
+    if (wc) wc._panvoCdpEnabled = false;
   }
 
   async function ensureDebugger(wc) {
@@ -1162,6 +1172,7 @@ function createMcpManager(deps) {
       case 'browser_request_human_takeover': {
         const { id, t, wc } = getAiWin(args.winId, { allowDuringTakeover: true });
         t.humanTakeover = true;
+        detachDebugger(wc);
         const reason = String(args.reason || '需要人工协助完成当前操作').trim();
         const timeoutSec = Math.min(600, Math.max(15, Number(args.timeoutSec) || 300));
         const takeoverId = 'tk_' + (takeoverSeq++);
