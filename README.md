@@ -24,8 +24,7 @@
 
   <p>
     <strong>English</strong> ·
-    <a href="./README.zh-CN.md">简体中文</a> ·
-    <a href="./README.zh-TW.md">繁體中文</a>
+    <a href="./README.zh-CN.md">简体中文</a>
   </p>
 
   <p>
@@ -47,9 +46,13 @@
 
 ## Download & Install (macOS)
 
-1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download **`Panvo-1.0.0-arm64.dmg`** (macOS 13+, Apple Silicon).
-2. Open the `.dmg` file and drag **Panvo.app** into `/Applications`.
-3. **First launch (unsigned build — bypassing macOS Gatekeeper)**:
+1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download **`Panvo-1.0.0-arm64.dmg`** (macOS 13+, Apple Silicon) along with its **`Panvo-1.0.0-arm64.dmg.sha256`** checksum file.
+2. *(Optional)* Verify the download integrity before mounting:
+   ```bash
+   shasum -a 256 -c Panvo-1.0.0-arm64.dmg.sha256
+   ```
+3. Open the `.dmg` file and drag **Panvo.app** into `/Applications`.
+4. **First launch (unsigned build — bypassing macOS Gatekeeper)**:
    Because V1.0 is distributed without an Apple Developer ID notarization signature, macOS Gatekeeper will block a standard double-click on first launch. Use either method below:
    - **Finder**: Right-click (or Control-click) `/Applications/Panvo.app` → click **Open** → click **Open** again in the confirmation dialog (or allow it in **System Settings → Privacy & Security**).
    - **Terminal**: Clear the quarantine attribute once:
@@ -58,7 +61,9 @@
      open /Applications/Panvo.app
      ```
 
-> **Intel Macs**: Prebuilt V1.0 DMG targets Apple Silicon (`arm64`). Intel users can build locally in 2 minutes using [Build from Source](#build-from-source).
+> **Intel Macs**: Prebuilt V1.0 DMG targets Apple Silicon (`arm64`). Intel users can build locally using [Build from Source](#build-from-source).
+>
+> **Naming Note**: Panvo was originally developed under the working name **Cayo**. To preserve backward compatibility with existing local user profiles, cookies, and CSS/session keys, some internal identifiers (such as storage partition names and wallpaper filenames) still contain `cayo`.
 
 ---
 
@@ -88,17 +93,17 @@ Modern work happens inside web apps, yet traditional browsers still trap everyth
 ### Chromium Multi-Window Browsing
 - **Multi-Window & Multi-Tab**: Open web apps as standalone windows or grouped tabs, with window tiling shortcuts, Focus Mode, Picture-in-Picture, and Incognito windows.
 - **Adaptive Tab Sleep**: Suspends idle background tabs based on device RAM tier and configurable idle timers, while protecting active media playback and user-whitelisted domains.
+- **Autoplay Protection**: Enforces Chromium's `document-user-activation-required` autoplay policy so background pages cannot play audio unexpectedly without interaction.
 - **Chrome Extension Support & Built-in Enhancements**: Load unpacked Chrome extensions alongside built-in per-site toggles (ad blocking, copy unlock, dark adaptation, video boost).
-- **Custom Site Icons**: Automatically fetch high-res favicons or generate character and preset vector icons for any bookmark.
 
-### Local Storage & Isolation
+### Local Storage, Privacy & LAN Networking
 - **No Cloud Account Required**: Bookmarks, history, preferences, and container profiles are stored locally under `~/Library/Application Support/Panvo` with no bundled telemetry or analytics SDK.
 - **macOS Keychain Encryption**: Saved passwords are encrypted via OS-backed `safeStorage` with optional macOS Keychain import/sync.
 - **Privacy Vault & Isolated Containers**: Protect sensitive bookmarks behind a passcode or Touch ID, and run separate site profiles with independent cookies and storage.
-- **Smart Proxy & Local Network Ready**: Configurable system/custom proxy with smart PAC routing plus LAN/NAS certificate trust.
+- **LAN / NAS Networking**: Supports smart PAC proxy routing and explicit per-host **fingerprint-verified certificate trust** (with user confirmation prompt) for self-signed LAN/NAS services. Automatic HTTPS→HTTP downgrade on LAN hosts is **disabled by default** (`lanHttpFallback: false`) so TLS connections never silently downgrade without opt-in.
 
 ### Updates & Redacted Diagnostics
-- **GitHub Releases Update Checker**: Checks GitHub Releases on startup (can be disabled in Settings) and notifies you with **Download**, **Skip Version**, and **Remind Later** actions.
+- **GitHub Releases Update Checker**: Checks GitHub Releases on startup (can be disabled in Settings), discovers companion `.sha256` checksum files, and notifies you with **Download**, **Skip Version**, and **Remind Later** actions.
 - **One-Click Redacted Log Export**: Structured daily-rotating runtime logs (main & renderer errors) can be exported as `.json` or `.log` from **Settings → About → Export Logs…**. Bearer tokens, passwords, cookies, private keys, browsing history, and OS usernames (`/Users/<user>/`) are redacted before export.
 
 ---
@@ -187,7 +192,7 @@ npm install
 npm run lint:syntax
 npm test
 
-# 4. Build the macOS app bundle (dist/Panvo.app) or DMG installer
+# 4. Build the macOS app bundle (dist/Panvo.app) or DMG + SHA-256 checksum
 npm run build:app
 npm run build:dmg
 ```
@@ -216,13 +221,14 @@ npm run build:dmg
 
 ```text
 panvo/
+├── .github/workflows/ci.yml      # Automated syntax lint & unit tests on push/PR
 ├── src/
-│   ├── main.js                   # Main process, window/session/store lifecycle
+│   ├── main.js                   # Main process, window/session/store/IPC lifecycle
 │   ├── preload.js                # Context-isolated IPC bridge
 │   ├── main/
 │   │   ├── mcp.js                # Local MCP HTTP server & CDP 1.3 automation engine
 │   │   ├── panvo-mcp-bridge.js   # Zero-dependency stdio bridge for MCP clients
-│   │   ├── updater.js            # GitHub Releases version checker & auto-notifier
+│   │   ├── updater.js            # GitHub Releases checker & SHA-256 verification helper
 │   │   ├── logger.js             # Rotating structured logger & redacted diagnostic exporter
 │   │   ├── bookmarks-io.js       # Netscape bookmark HTML import/export & PAC builder
 │   │   └── utils.js              # URL normalization & HTML sanitization helpers
@@ -240,7 +246,8 @@ panvo/
 ├── scripts/
 │   ├── postinstall.js            # Automatic patch applier for npm install
 │   ├── build-app.js              # macOS .app bundle builder & Info.plist generator
-│   ├── build-dmg.sh              # macOS DMG packager
+│   ├── build-dmg.sh              # macOS DMG + SHA-256 packager
+│   ├── entitlements.mac.plist    # Documented macOS Hardened Runtime entitlements
 │   └── sign-dev.sh               # Incremental sync & codesign script
 ├── tests/
 │   └── unit.test.js              # Node built-in test suite
@@ -258,7 +265,7 @@ panvo/
 
 ## Contributing, Security & License
 
-- **Contributing**: Pull requests and feature ideas are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md).
+- **Contributing**: Pull requests and feature ideas are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md) and [DESIGN.md](./DESIGN.md).
 - **Security**: For private vulnerability disclosure, see [SECURITY.md](./SECURITY.md).
 - **Changelog**: Track release history in [CHANGELOG.md](./CHANGELOG.md).
 - **License**: Released under the [MIT License](./LICENSE).

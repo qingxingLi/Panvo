@@ -8,14 +8,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [1.0.0] - 2026-12-17
 
 ### Added
-- **V1.0 正式版本发布**：统一应用版本号为 `V1.0`（`1.0.0`），并同步至 `package.json`、设置-关于及 macOS `Info.plist`。
-- **GitHub 版本检查与自动更新提示**：
-  - 支持从 GitHub Releases（及 Tag 回退）读取最新版本号与更新日志。
-  - 支持启动后自动检查与定时静默检测，发现新版本时通过应用内浮窗提示并支持「前往下载」「忽略此版本」「稍后提醒」。
-  - 在 **设置 → 关于** 中支持手动检查更新、开关自动检查、以及自定义 GitHub 更新源（`owner/repo`）。
-- **结构化运行日志与脱敏日志导出**：
-  - 新增主进程与渲染进程异常捕获及按天轮转的本地日志文件（自动保留最近 7 份）。
-  - 在 **设置 → 关于** 中新增「导出日志数据…」功能，一键导出 JSON / 纯文本诊断报告，并自动对 Token、密码、Cookie 与本机用户名路径脱敏。
-- **Web OS 桌面式浏览体验**：桌面网格图标、小组件、工作区、程序坞（Dock）、多标签网页窗口、无痕模式、隐私空间与自定义图标。
-- **AI 协同与 MCP 连接器**：内置独立 AI 隔离容器、画中画协同窗口、登录页隐私锁与人工接管流程。
-- **开源仓库配套文档**：补充 `LICENSE`、`CONTRIBUTING.md`、`SECURITY.md`、Issue / PR 模板与更新后的 `README.md`。
+- **V1.0 Public Release (Rebranded to Panvo)**: Unified product branding, light/dark macOS `.icns` icons, `package.json`, Settings → About, and `Info.plist` under **Panvo `V1.0` (`1.0.0`)**.
+- **GitHub Releases Update Checker & SHA-256 Verification**:
+  - Automatic startup and periodic background checks against GitHub Releases (with tag fallback), plus in-app update notification banner (**Download**, **Skip Version**, **Remind Later**).
+  - DMG builds now generate a companion `.sha256` checksum file, and the updater module supports checksum asset discovery and local SHA-256 verification.
+- **Structured Runtime Logs & Redacted Diagnostic Export**:
+  - Daily-rotating main & renderer error logs (auto-pruned to 7 days) with one-click redacted `.json` / `.log` export under **Settings → About → Export Logs…**.
+- **Security Hardening**:
+  - Gated MCP `browser_eval` behind an explicit opt-in toggle in **Settings → AI Collab** (disabled by default).
+  - Hardened Chromium `autoplay-policy` to `document-user-activation-required` and gated LAN HTTPS→HTTP fallback behind an explicit setting.
+  - Vendored `electron-chrome-extensions` compatibility patches via `patches/` + `scripts/postinstall.js` and added GitHub Actions CI.
+
+## [0.9.0] - 2026-12-15 (Pre-release, formerly Cayo)
+
+### Added
+- **Local MCP Server & AI Collaboration Container**: Built-in loopback MCP HTTP server (`127.0.0.1:19527/mcp`) with 15 CDP 1.3 browser tools, top-right PiP supervision, automatic login-form **Privacy Lock**, and one-click Human Takeover.
+- **Smart Proxy & LAN Certificate Trust**: Automatic system proxy / PAC smart routing plus per-host fingerprint whitelist with confirmation prompts for LAN / NAS self-signed certificates.
+- **Privacy Vault & Multi-Account Containers**: Passcode / Touch ID locked private bookmarks, `safeStorage` encrypted password vault with macOS Keychain sync, and isolated site containers.
+
+## [0.8.0] - 2026-12-13 (Internal Beta, formerly Cayo)
+
+### Added
+- **Desktop Widgets & Launchpad**: Clock & Calendar (macOS Calendar sync), Weather, System Monitor (CPU / Memory / Disk / Network / Battery), Cross-site Media Controls, Pomodoro Timer, Sticky Notes, Workspaces, and fullscreen Launchpad.
+- **Adaptive Tab Sleep & Chrome Extensions**: RAM-tier background tab suspension with domain whitelist, unpacked Chrome extension loader, and per-site toolbar extension pinning.
+
+## [0.6.0] - 2026-12-10 (Early Prototype)
+
+### Added
+- Initial Chromium spatial desktop shell on macOS with draggable desktop icons, folder grouping, floating Dock, and multi-tab frameless web windows.

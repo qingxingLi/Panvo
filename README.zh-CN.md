@@ -24,8 +24,7 @@
 
   <p>
     <a href="./README.md">English</a> ·
-    <strong>简体中文</strong> ·
-    <a href="./README.zh-TW.md">繁體中文</a>
+    <strong>简体中文</strong>
   </p>
 
   <p>
@@ -47,9 +46,13 @@
 
 ## 下载与安装（macOS）
 
-1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载 **`Panvo-1.0.0-arm64.dmg`**（支持 macOS 13+，Apple Silicon）。
-2. 双击打开 `.dmg` 镜像，将 **Panvo.app** 拖入 `/Applications`（应用程序）文件夹。
-3. **首次打开（未签名构建绕过 macOS Gatekeeper）**：
+1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载 **`Panvo-1.0.0-arm64.dmg`**（支持 macOS 13+，Apple Silicon）以及配套校验文件 **`Panvo-1.0.0-arm64.dmg.sha256`**。
+2. *（可选）* 挂载前校验安装包完整性：
+   ```bash
+   shasum -a 256 -c Panvo-1.0.0-arm64.dmg.sha256
+   ```
+3. 双击打开 `.dmg` 镜像，将 **Panvo.app** 拖入 `/Applications`（应用程序）文件夹。
+4. **首次打开（未签名构建绕过 macOS Gatekeeper）**：
    V1.0 当前未经过 Apple Developer ID 公证签名，首次直接双击会被 macOS 拦截提示“无法验证开发者”或“已损坏”。任选以下任一方式即可正常打开：
    - **访达右键打开**：在 `/Applications` 中 **右键（或 Control + 点击）Panvo.app** → 选择 **打开** → 在弹窗中再次点击 **打开**（或在「系统设置 → 隐私与安全性」底部点击「仍要打开」）。
    - **终端一键清除隔离属性**：
@@ -58,7 +61,9 @@
      open /Applications/Panvo.app
      ```
 
-> **Intel 芯片 Mac**：当前预编译 DMG 为 Apple Silicon（`arm64`）版本；Intel 用户可按下方 [从源码构建](#从源码构建) 两分钟内本地打包。
+> **Intel 芯片 Mac**：当前预编译 DMG 为 Apple Silicon（`arm64`）版本；Intel 用户可按下方 [从源码构建](#从源码构建) 本地打包。
+>
+> **项目更名说明**：Panvo 早期内部开发代号为 **Cayo**。为保证老用户本机配置、会话 Cookie 与存储分区平滑兼容，部分底层内部标识（如存储分区名、内置壁纸文件名等）保留了 `cayo` 前缀。
 
 ---
 
@@ -88,17 +93,17 @@
 ### Chromium 多窗口浏览
 - **多窗口与多标签**：每个网页应用既可独立成窗，也可合并多标签；支持快捷分屏平铺、专注模式、画中画与无痕窗口。
 - **自适应后台休眠**：根据设备内存档位与自定义闲置时长自动休眠后台标签页，同时保护正在播放音视频及白名单站点。
+- **自动播放保护**：遵循 Chromium 的 `document-user-activation-required` 策略，防止未交互的后台页面突然出声。
 - **Chrome 扩展与内置增强**：支持加载本地 Chrome 扩展，并提供按站点独立配置的广告净化、解除复制限制、深色适配与视频倍速。
-- **自定义网站图标**：自动抓取高清 Favicon，或为任意书签生成文字与矢量预设图标。
 
-### 本地存储与隔离机制
+### 本地存储、隐私与局域网支持
 - **无需云账号**：书签、历史、配置与多账号容器全部保存在本机 `~/Library/Application Support/Panvo`，不内置第三方统计或遥测 SDK。
 - **系统级加密存储**：已保存密码通过 macOS `safeStorage` 加密存储，并支持与系统钥匙串联动导入。
 - **隐私空间与多账号容器**：支持为敏感书签启用密码 / Touch ID 锁定，并支持创建相互隔离的多账号容器（Cookie 与存储完全独立）。
-- **智能代理分流与内网支持**：支持自动跟随系统代理或自定义代理的智能 PAC 分流，兼容局域网 / NAS 证书信任。
+- **局域网 / NAS 访问安全**：支持智能 PAC 代理分流，对局域网自签证书采用 **指纹白名单 + 弹窗确认** 机制，不盲目放行；局域网 HTTPS 失败自动降级 HTTP **默认关闭**（`lanHttpFallback: false`），不会在未经同意的情况下静默降级。
 
 ### 版本检查与脱敏诊断
-- **GitHub Releases 更新检查**：启动时检测新版本（可在设置中关闭），提供 **前往下载**、**跳过此版本**、**稍后提醒**。
+- **GitHub Releases 更新检查**：启动时检测新版本（可在设置中关闭），自动识别配套 `.sha256` 校验文件，提供 **前往下载**、**跳过此版本**、**稍后提醒**。
 - **一键导出脱敏日志**：在 **设置 → 关于 → 导出日志数据…** 一键导出 `.json` 或 `.log` 诊断文件；导出前自动剔除/脱敏 Bearer Token、密码、Cookie、私钥、浏览历史及本机用户名（`/Users/<user>/`）。
 
 ---
@@ -187,7 +192,7 @@ npm install
 npm run lint:syntax
 npm test
 
-# 4. 打包 macOS 应用（dist/Panvo.app）或 DMG 安装镜像
+# 4. 打包 macOS 应用（dist/Panvo.app）或 DMG 安装镜像 + SHA-256 校验文件
 npm run build:app
 npm run build:dmg
 ```
@@ -216,13 +221,14 @@ npm run build:dmg
 
 ```text
 panvo/
+├── .github/workflows/ci.yml      # Push / PR 自动运行语法检查与单元测试
 ├── src/
-│   ├── main.js                   # 主进程入口、窗口/会话/持久化存储生命周期
+│   ├── main.js                   # 主进程入口、窗口/会话/存储/IPC 生命周期
 │   ├── preload.js                # Context-isolated IPC 桥接层
 │   ├── main/
 │   │   ├── mcp.js                # 本地 MCP HTTP 服务与 CDP 1.3 自动化引擎
 │   │   ├── panvo-mcp-bridge.js   # 零依赖 MCP Stdio 桥接脚本
-│   │   ├── updater.js            # GitHub Releases 版本检测与更新通知
+│   │   ├── updater.js            # GitHub Releases 版本检测与 SHA-256 校验工具
 │   │   ├── logger.js             # 按日轮转结构化日志与脱敏导出模块
 │   │   ├── bookmarks-io.js       # Netscape 书签导入导出与智能 PAC 构建
 │   │   └── utils.js              # URL 规范化与 HTML 清理工具
@@ -240,7 +246,8 @@ panvo/
 ├── scripts/
 │   ├── postinstall.js            # npm install 自动补丁应用脚本
 │   ├── build-app.js              # macOS .app 打包与 Info.plist 生成脚本
-│   ├── build-dmg.sh              # macOS DMG 安装包构建脚本
+│   ├── build-dmg.sh              # macOS DMG + SHA-256 安装包构建脚本
+│   ├── entitlements.mac.plist    # 带逐条说明的 macOS Hardened Runtime 权限配置
 │   └── sign-dev.sh               # 增量同步与签名脚本
 ├── tests/
 │   └── unit.test.js              # Node 原生单元测试套件
@@ -258,7 +265,7 @@ panvo/
 
 ## 贡献、安全与开源协议
 
-- **参与贡献**：欢迎提交 PR 与功能建议，请参阅 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+- **参与贡献**：欢迎提交 PR 与功能建议，请参阅 [CONTRIBUTING.md](./CONTRIBUTING.md) 与 [DESIGN.md](./DESIGN.md)。
 - **安全披露**：如发现安全漏洞，请参阅 [SECURITY.md](./SECURITY.md) 中的私密反馈流程。
 - **更新日志**：版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 - **开源协议**：本项目基于 [MIT License](./LICENSE) 开源。
