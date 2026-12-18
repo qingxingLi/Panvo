@@ -12,11 +12,11 @@
   </p>
 
   <p>
-    <a href="#下载与安装macos"><strong>⬇ 下载 macOS V1.0.1 安装包 (.dmg)</strong></a>
+    <a href="#下载与安装macos"><strong>⬇ 下载 macOS V1.0.2 安装包 (.dmg)</strong></a>
   </p>
 
   <p>
-    <code>V1.0.1 (1.0.1)</code> ·
+    <code>V1.0.2 (1.0.2)</code> ·
     <code>macOS 13+ (Apple Silicon)</code> ·
     <code>内置本地 MCP 服务</code> ·
     <code>非商业使用协议（禁止商用）</code>
@@ -46,10 +46,10 @@
 
 ## 下载与安装（macOS）
 
-1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载 **`Panvo-1.0.1-arm64.dmg`**（支持 macOS 13+，Apple Silicon）以及配套校验文件 **`Panvo-1.0.1-arm64.dmg.sha256`**。
+1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载 **`Panvo-1.0.2-arm64.dmg`**（支持 macOS 13+，Apple Silicon）以及配套校验文件 **`Panvo-1.0.2-arm64.dmg.sha256`**。
 2. *（可选）* 挂载前校验安装包完整性：
    ```bash
-   shasum -a 256 -c Panvo-1.0.1-arm64.dmg.sha256
+   shasum -a 256 -c Panvo-1.0.2-arm64.dmg.sha256
    ```
 3. 双击打开 `.dmg` 镜像，将 **Panvo.app** 拖入 `/Applications`（应用程序）文件夹。
 

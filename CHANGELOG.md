@@ -5,6 +5,23 @@ All notable changes to **Panvo** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-12-18
+
+### Added
+- **AI Collaboration & MCP Server Major Upgrade (31 Tools)**:
+  - Accessibility-tree `browser_snapshot` with stable `ref` IDs and incremental `diff` support.
+  - Async task polling for long-running / human-takeover operations (`browser_task_status`, `browser_list_tasks`).
+  - Clipboard & paste (`browser_paste`), network request log/interception (`browser_get_network`, `browser_intercept_network`), file upload (`browser_upload_file`), and AI download tracking (`browser_list_downloads`).
+  - Named window aliases with persistent restore (`browser_restore_windows`), action recording & cross-page replay (`browser_record_start/stop/replay`), and page-change event subscriptions / SSE (`browser_subscribe`).
+  - Multi-AI session isolation (per-client partitions, ownership locks, tiered tokens with inline management in **Settings → AI Collab**, temporary `eval` approval, dangerous-action confirmation, PiP HUD status overlay, and redacted per-AI audit logs).
+- **Per-Account Browsing History**: Filter history by Personal Default, custom account profiles, and AI Collaboration windows.
+- **Disclaimer & Non-Commercial License**: Updated `LICENSE`, `README.md`, and `README.zh-CN.md` with clear AS-IS disclaimers and non-commercial / no paid redistribution terms.
+
+### Changed & Fixed
+- **Google Sign-In Compatibility**: Preserved Panvo UA token and detached CDP on human takeover to prevent Google "browser may not be secure" sign-in blocks.
+- **Instant Auto Mobile/Desktop Preload**: Triggered mobile/desktop mode switch immediately upon crossing the width threshold instead of waiting for resize settle.
+- **AI Window Polish**: Red AI Dock indicator dot, multi-PiP auto-shrink/reflow without bottom clipping, fixed `#panvo-alerts` positioning, strict MCP unknown-argument validation, and blocked `data:` URLs from falling back to search queries.
+
 ## [1.0.1] - 2026-12-18
 
 ### Changed
