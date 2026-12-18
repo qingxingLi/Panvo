@@ -599,10 +599,10 @@ function parseUnreadFromTitle(rawTitle) {
   return { count: 0, dot: false };
 }
 const BADGE_HOOK_JS = String.raw`((__NONCE__) => {
-  if (window.__cayoBadgeHooked) return;
-  window.__cayoBadgeHooked = true;
+  if (window.__panvoBadgeHooked) return;
+  window.__panvoBadgeHooked = true;
   const emit = (payload) => {
-    try { console.debug('__CAYO_BADGE__:' + __NONCE__ + ':' + JSON.stringify(payload)); } catch {}
+    try { console.debug('__PANVO_BADGE__:' + __NONCE__ + ':' + JSON.stringify(payload)); } catch {}
   };
   try {
     const origSet = navigator.setAppBadge ? navigator.setAppBadge.bind(navigator) : null;
@@ -619,7 +619,7 @@ const BADGE_HOOK_JS = String.raw`((__NONCE__) => {
   } catch {}
   try {
     const OrigNotif = window.Notification;
-    if (OrigNotif && !OrigNotif.__cayoWrapped) {
+    if (OrigNotif && !OrigNotif.__panvoWrapped) {
       const WrappedNotif = function(title, opts) {
         const o = opts && typeof opts === 'object' ? opts : {};
         emit({
@@ -648,7 +648,7 @@ const BADGE_HOOK_JS = String.raw`((__NONCE__) => {
       WrappedNotif.prototype = OrigNotif.prototype;
       Object.defineProperty(WrappedNotif, 'permission', { get: () => OrigNotif.permission });
       if (OrigNotif.requestPermission) WrappedNotif.requestPermission = OrigNotif.requestPermission.bind(OrigNotif);
-      WrappedNotif.__cayoWrapped = true;
+      WrappedNotif.__panvoWrapped = true;
       window.Notification = WrappedNotif;
     }
   } catch {}
@@ -829,8 +829,8 @@ function recomputeSiteBadge(siteKey) {
 }
 function attachBadgeHooks(wc, targetObj, getSiteKey, isFocusedFn) {
   const hookNonce = crypto.randomBytes(8).toString('hex');
-  const pwdPrefix = `__CAYO_PWD__:${hookNonce}:`;
-  const badgePrefix = `__CAYO_BADGE__:${hookNonce}:`;
+  const pwdPrefix = `__PANVO_PWD__:${hookNonce}:`;
+  const badgePrefix = `__PANVO_BADGE__:${hookNonce}:`;
   try {
     const skInit = getSiteKey();
     if (skInit && (skInit.includes('douyin.com') || skInit.includes('bilibili.com') || bgMonitors.has(skInit))) {
@@ -973,8 +973,8 @@ function upsertPassword({ host, username, password, syncKeychain = true }) {
 }
 const PWD_CAPTURE_JS = [
   '((__NONCE__) => {',
-  '  if (window.__cayoPwdHook) return; window.__cayoPwdHook = true;',
-  '  const UK = "__cayo_pw_u";',
+  '  if (window.__panvoPwdHook) return; window.__panvoPwdHook = true;',
+  '  const UK = "__panvo_pw_u";',
   '  let lastSent = "", memPwd = "";',
   '  const isUserField = el => {',
   '    if (!el || el.tagName !== "INPUT" || el.disabled) return false;',
@@ -1023,7 +1023,7 @@ const PWD_CAPTURE_JS = [
   '    if (sig === lastSent) return;',
   '    lastSent = sig;',
   '    memPwd = "";',
-  '    console.debug("__CAYO_PWD__:" + __NONCE__ + ":" + JSON.stringify(c));',
+  '    console.debug("__PANVO_PWD__:" + __NONCE__ + ":" + JSON.stringify(c));',
   '  };',
   '  document.addEventListener("input", rememberInputs, true);',
   '  document.addEventListener("change", rememberInputs, true);',
@@ -1421,10 +1421,10 @@ async function applySiteExtensions(t) {
   const dark = nativeTheme.shouldUseDarkColors;
   if (ext.darkAdapt && dark) {
     await injectCSS(':root{color-scheme:dark!important}html{filter:invert(.92) hue-rotate(180deg)!important;background:#111!important}img,video,picture,canvas,svg,iframe{filter:invert(1) hue-rotate(180deg)!important}');
-    wc.executeJavaScript("document.documentElement?.removeAttribute('data-cayo-video-dark')").catch(() => {});
+    wc.executeJavaScript("document.documentElement?.removeAttribute('data-panvo-video-dark')").catch(() => {});
   } else if (VIDEO_SITES.has(t.siteKey)) {
     if (dark) {
-      await injectCSS('html[data-cayo-video-dark="1"]{filter:invert(.92) hue-rotate(180deg)!important;background:#111!important;color-scheme:dark!important}html[data-cayo-video-dark="1"] img,html[data-cayo-video-dark="1"] video,html[data-cayo-video-dark="1"] picture,html[data-cayo-video-dark="1"] canvas,html[data-cayo-video-dark="1"] svg,html[data-cayo-video-dark="1"] iframe{filter:invert(1) hue-rotate(180deg)!important}');
+      await injectCSS('html[data-panvo-video-dark="1"]{filter:invert(.92) hue-rotate(180deg)!important;background:#111!important;color-scheme:dark!important}html[data-panvo-video-dark="1"] img,html[data-panvo-video-dark="1"] video,html[data-panvo-video-dark="1"] picture,html[data-panvo-video-dark="1"] canvas,html[data-panvo-video-dark="1"] svg,html[data-panvo-video-dark="1"] iframe{filter:invert(1) hue-rotate(180deg)!important}');
     }
     const isYt = t.siteKey === 'youtube.com';
     wc.executeJavaScript(`(() => {
@@ -1433,7 +1433,7 @@ async function applySiteExtensions(t) {
       const dark = ${dark ? 'true' : 'false'};
       root.style.colorScheme = dark ? 'dark' : 'light';
       ${isYt ? "if (dark) root.setAttribute('dark', ''); else root.removeAttribute('dark');" : ''}
-      if (!dark) { root.removeAttribute('data-cayo-video-dark'); return; }
+      if (!dark) { root.removeAttribute('data-panvo-video-dark'); return; }
       const lum = el => {
         if (!el) return null;
         const bg = getComputedStyle(el).backgroundColor;
@@ -1442,11 +1442,11 @@ async function applySiteExtensions(t) {
         return (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) / 255;
       };
       const l = lum(document.body) ?? lum(root);
-      if (l === null || l > 0.55) root.setAttribute('data-cayo-video-dark', '1');
-      else root.removeAttribute('data-cayo-video-dark');
+      if (l === null || l > 0.55) root.setAttribute('data-panvo-video-dark', '1');
+      else root.removeAttribute('data-panvo-video-dark');
     })()`).catch(() => {});
   } else {
-    wc.executeJavaScript("document.documentElement?.removeAttribute('data-cayo-video-dark')").catch(() => {});
+    wc.executeJavaScript("document.documentElement?.removeAttribute('data-panvo-video-dark')").catch(() => {});
   }
   if (ext.videoBoost) {
     wc.executeJavaScript(`(() => {
@@ -1819,7 +1819,7 @@ function createWin(url, siteKeyHint, reuseId, forceIncognito, profileId, opts) {
       <h3>无法打开此网页</h3>
       <p>${escH(reason)}</p>
       <div class="u">${escH(failedUrl)}</div>
-      <div class="acts"><a href="${escH(failedUrl)}">重新加载</a>${(code === -109 && isLanFail) ? '<a class="sec" href="cayo-sys://open-local-network">前往系统设置</a>' : ''}</div>
+      <div class="acts"><a href="${escH(failedUrl)}">重新加载</a>${(code === -109 && isLanFail) ? '<a class="sec" href="panvo-sys://open-local-network">前往系统设置</a>' : ''}</div>
     </div></body></html>`;
     wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
   });
@@ -1864,7 +1864,7 @@ function createWin(url, siteKeyHint, reuseId, forceIncognito, profileId, opts) {
     return false;
   };
   wc.on('will-navigate', (e, navUrl) => {
-    if (navUrl === 'cayo-sys://open-local-network') {
+    if (navUrl === 'panvo-sys://open-local-network') {
       e.preventDefault();
       shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork').catch(() => {});
       return;
@@ -2637,7 +2637,7 @@ function initPwdPromptView() {
   pwdPromptView.setVisible(false);
   pwdPromptView.webContents.on('will-navigate', (e, url) => {
     e.preventDefault();
-    if (!url.startsWith('cayo-pwd://')) return;
+    if (!url.startsWith('panvo-pwd://')) return;
     const act = new URL(url).hostname;
     const cur = pwdPromptData;
     closePwdPrompt();
@@ -2701,9 +2701,9 @@ function showPwdPrompt(data) {
     </div>
     <div class="cred"><span>${escH(data.username)}</span><span style="opacity:.55;letter-spacing:1px">••••••••</span></div>
     <div class="acts">
-      <a class="btn ghost" href="cayo-pwd://never">永不提示</a>
-      <a class="btn ghost" href="cayo-pwd://dismiss">暂不</a>
-      <a class="btn pri" href="cayo-pwd://save">${isUpdate ? '更新密码' : '保存密码'}</a>
+      <a class="btn ghost" href="panvo-pwd://never">永不提示</a>
+      <a class="btn ghost" href="panvo-pwd://dismiss">暂不</a>
+      <a class="btn pri" href="panvo-pwd://save">${isUpdate ? '更新密码' : '保存密码'}</a>
     </div>
   </div></body></html>`);
   try { win.contentView.addChildView(pwdPromptView); } catch {}
@@ -6474,8 +6474,8 @@ function ensureSwitcherView() {
   });
   switcherView.webContents.on('will-navigate', (e, url) => {
     e.preventDefault();
-    if (url.startsWith('cayo-sw://pick?idx=')) {
-      const idx = parseInt(url.slice('cayo-sw://pick?idx='.length), 10);
+    if (url.startsWith('panvo-sw://pick?idx=')) {
+      const idx = parseInt(url.slice('panvo-sw://pick?idx='.length), 10);
       if (!Number.isNaN(idx)) win?.webContents?.send('menu-action', 'switch-win-pick-' + idx);
     }
   });
@@ -6533,7 +6533,7 @@ function ensureSwitcherView() {
           var icUrl = typeof it.icon === 'string' && /^(data:image\\/|https?:\\/\\/)/i.test(it.icon) ? esc(it.icon) : '';
           var svgHtml = it.svg ? safeSvg(it.svg) : '';
           var ic = svgHtml ? svgHtml : (icUrl ? '<img class="' + (it.cover ? 'cov' : '') + '" src="' + icUrl + '" data-lt="' + esc(it.letter) + '">' : '<span>' + esc(it.letter) + '</span>');
-          return '<a class="it' + (i === data.idx ? ' on' : '') + '" href="cayo-sw://pick?idx=' + i + '">'
+          return '<a class="it' + (i === data.idx ? ' on' : '') + '" href="panvo-sw://pick?idx=' + i + '">'
             + '<div class="ic" style="background:' + esc(safeBg(icUrl || svgHtml ? it.bg : fallbackBg)) + '">' + ic + '</div>'
             + '<div class="t">' + esc(it.title) + '</div></a>';
         }).join('');

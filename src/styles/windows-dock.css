@@ -570,7 +570,7 @@ body.dark .win.is-ai:not(.ai-pip) .wt-ai-pip{background:rgba(40,200,64,.22);colo
 .win.is-ai .win-tools .wt-star,.win.is-ai .win-tools .wt-pin{display:none!important}
 .win.is-ai .sitepill{border-color:rgba(6,182,212,.48);box-shadow:0 2px 10px rgba(6,182,212,.16),inset 0 1px 0 rgba(255,255,255,.9)}
 body.dark .win.is-ai .sitepill{border-color:rgba(34,211,238,.52)}
-.cayo-alert.is-ai{border-color:rgba(6,182,212,.5)!important;box-shadow:0 14px 36px rgba(6,182,212,.22)!important}
+.panvo-alert.is-ai{border-color:rgba(6,182,212,.5)!important;box-shadow:0 14px 36px rgba(6,182,212,.22)!important}
 .mcp-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.45;padding:10px 12px;border-radius:10px;background:rgba(0,0,0,.045);border:1px solid var(--line);color:var(--ink);white-space:pre-wrap;word-break:break-all;max-height:170px;overflow:auto;-webkit-user-select:text}
 body.dark .mcp-code{background:rgba(255,255,255,.06)}
 .sitepill .spin{width:14px;height:14px;flex:none;border-radius:50%;border:2px solid rgba(0,0,0,.14);

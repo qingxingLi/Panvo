@@ -333,7 +333,7 @@ async function closeWindow(key){
   W.anim?.cancel();
   const finishClose=()=>{
     if(W.popMode)closeWinPop(W);
-    if(key==='sys:settings'&&typeof window._cayoKbdRecCleanup==='function'){try{window._cayoKbdRecCleanup()}catch{}window._cayoKbdRecCleanup=null}
+    if(key==='sys:settings'&&typeof window._panvoKbdRecCleanup==='function'){try{window._panvoKbdRecCleanup()}catch{}window._panvoKbdRecCleanup=null}
     if(W.kind==='web'){
       const ids=new Set((W.tabs||[]).map(t=>t.id));
       if(W.id)ids.add(W.id);
@@ -816,7 +816,7 @@ function layoutViews(){
   });
 }
 function _layoutViewsNow(){
-  const alertHost=$('#cayo-alerts');
+  const alertHost=$('#panvo-alerts');
   if(alertHost){
     const pipW=[...windows.values()].find(w=>w.kind==='web'&&w.aiManaged&&w.aiPip&&!w.minimized&&!w.closing);
     if(pipW){
@@ -832,7 +832,7 @@ function _layoutViewsNow(){
   const modalOpen=!!document.querySelector('.modal.open');
   const floatRects=[
     ...['#sh-drop.show','#eng-drop.show','#green-pop.show','#ctx.open','#folder-pop.open','#desk-editbar.show'].map(sel=>$(sel)).filter(Boolean),
-    ...document.querySelectorAll('#cayo-alerts .cayo-alert'),
+    ...document.querySelectorAll('#panvo-alerts .panvo-alert'),
   ].map(el=>el.getBoundingClientRect());
   const dockEl=$('#dock');
   const dockTop=dockEl?dockEl.getBoundingClientRect().top:innerHeight-DOCK_SAFE;
@@ -959,7 +959,7 @@ function setAiPipMode(W,isPip,fromUser=true){
   }else{
     W.aiPip=false;W.pinned=false;
     W.el.classList.remove('ai-pip','pinned');
-    document.querySelector(`.cayo-alert[data-login-win="${CSS.escape(String(W.id||''))}"]`)?.remove();
+    document.querySelector(`.panvo-alert[data-login-win="${CSS.escape(String(W.id||''))}"]`)?.remove();
     const maxH=Math.max(360,innerHeight-48-DOCK_SAFE);
     const defW=Math.min(1120,innerWidth-48),defH=Math.min(720,maxH);
     const nr=W._aiNormalRect||{left:Math.max(24,Math.round((innerWidth-defW)/2)),top:Math.max(44,Math.round((innerHeight-DOCK_SAFE-defH)/2)),width:defW,height:defH};

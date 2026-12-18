@@ -512,29 +512,29 @@ function createMcpManager(deps) {
 
   async function ensureDebugger(wc) {
     if (wc.isDestroyed()) throw new Error('WebContents is destroyed.');
-    if (wc._cayoCdpPromise) return wc._cayoCdpPromise;
-    wc._cayoCdpPromise = (async () => {
+    if (wc._panvoCdpPromise) return wc._panvoCdpPromise;
+    wc._panvoCdpPromise = (async () => {
       if (!wc.debugger.isAttached()) {
         wc.debugger.attach('1.3');
-        wc._cayoCdpEnabled = false;
+        wc._panvoCdpEnabled = false;
       }
-      if (!wc._cayoCdpHooked) {
-        wc._cayoCdpHooked = true;
-        wc.debugger.on('detach', () => { wc._cayoCdpEnabled = false; });
-        wc.once('destroyed', () => { wc._cayoCdpEnabled = false; });
+      if (!wc._panvoCdpHooked) {
+        wc._panvoCdpHooked = true;
+        wc.debugger.on('detach', () => { wc._panvoCdpEnabled = false; });
+        wc.once('destroyed', () => { wc._panvoCdpEnabled = false; });
       }
-      if (!wc._cayoCdpEnabled) {
+      if (!wc._panvoCdpEnabled) {
         for (const domain of ['Page', 'Runtime', 'Overlay']) {
           try { await wc.debugger.sendCommand(`${domain}.enable`); } catch {}
         }
-        wc._cayoCdpEnabled = true;
+        wc._panvoCdpEnabled = true;
       }
       return wc.debugger;
     })();
     try {
-      return await wc._cayoCdpPromise;
+      return await wc._panvoCdpPromise;
     } finally {
-      wc._cayoCdpPromise = null;
+      wc._panvoCdpPromise = null;
     }
   }
 
@@ -614,7 +614,7 @@ function createMcpManager(deps) {
       const refId = ${JSON.stringify(ref || '')};
       const sel = ${JSON.stringify(selector || '')};
       if (refId) {
-        el = window.__cayoRefs && window.__cayoRefs[refId];
+        el = window.__panvoRefs && window.__panvoRefs[refId];
         if (!el || !el.isConnected) return { error: 'Element ref "' + refId + '" is stale or detached. Call browser_snapshot again.' };
       } else if (sel) {
         el = document.querySelector(sel);
@@ -852,7 +852,7 @@ function createMcpManager(deps) {
           const maxEl = ${maxEl};
           const includeText = ${includeText ? 'true' : 'false'};
           const refs = Object.create(null);
-          window.__cayoRefs = refs;
+          window.__panvoRefs = refs;
           const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
           const vh = window.innerHeight || document.documentElement.clientHeight || 800;
           const selector = [
@@ -985,7 +985,7 @@ function createMcpManager(deps) {
           await highlightRectBriefly(wc, info.rect);
           await dispatchMouseClick(wc, info.x, info.y, 'left', 1);
           await cdpEval(wc, `(() => {
-            const el = ${args.ref ? `window.__cayoRefs && window.__cayoRefs[${JSON.stringify(args.ref)}]` : `document.querySelector(${JSON.stringify(args.selector)})`};
+            const el = ${args.ref ? `window.__panvoRefs && window.__panvoRefs[${JSON.stringify(args.ref)}]` : `document.querySelector(${JSON.stringify(args.selector)})`};
             if (el && el.focus) el.focus();
           })()`, false);
         }
