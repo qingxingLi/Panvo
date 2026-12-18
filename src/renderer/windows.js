@@ -232,10 +232,10 @@ async function minimizeWindow(key){
     finishMin();
   }
 }
-async function freezeOverlappedWebViews(targetRect,targetZ){
+async function freezeOverlappedWebViews(targetRect,targetZ,excludeWin){
   const jobs=[],toHide=[];
   windows.forEach(w=>{
-    if(w.kind!=='web'||!w.id||w.minimized||w.closing||w.frozen)return;
+    if(w===excludeWin||w.kind!=='web'||!w.id||w.minimized||w.closing||w.frozen)return;
     const wz=+w.el.style.zIndex||0;
     if(targetZ!==undefined&&wz>=targetZ)return;
     const r=w.el.querySelector('.winbody')?.getBoundingClientRect();
@@ -245,6 +245,7 @@ async function freezeOverlappedWebViews(targetRect,targetZ){
   });
   if(!jobs.length)return;
   await Promise.race([Promise.all(jobs),new Promise(r=>setTimeout(r,110))]);
+  await new Promise(r=>requestAnimationFrame(r));
   if(toHide.length){
     if(api.hideWinNow)await api.hideWinNow(toHide).catch(()=>{});
     else toHide.forEach(id=>api.winBounds(id,null));
@@ -862,6 +863,7 @@ function _layoutViewsNow(){
     const wz=+W.el.style.zIndex;
     const fullyCovered=sorted.some(([,o])=>{if(o===W||isFloatingAiPip(o))return false;const info=winRects.get(o);return info&&info.z>wz&&rectContains(info.rect,r)});
     if(fullyCovered){
+      if(!W.frozen&&!W.el.querySelector('img.thumb')){freezeWin(W,true);return}
       W.frozen=true;W._freezeGen=(W._freezeGen||0)+1;W.freezing=null;
       api.winBounds(W.id,null);
       return;
@@ -905,10 +907,17 @@ async function animateAiPipFlip(W,to,done,opts){
   W.animating=true;
   W._flipCapturing=false;
   W.el.classList.add('animating','resizing');
+  const animBox={
+    left:Math.min(from.l,to.l),
+    top:Math.min(from.t,to.t),
+    right:Math.max(from.l+from.w,to.l+to.w),
+    bottom:Math.max(from.t+from.h,to.t+to.h),
+  };
+  const freezeP=freezeOverlappedWebViews(animBox,+W.el.style.zIndex,W);
   if(W.kind==='web'&&W.id){
     W.el.querySelector('img.thumb')?.remove();
-    if(api.hideWinNow)await api.hideWinNow([W.id]).catch(()=>{});
-    else api.winBounds(W.id,null);
+    if(api.hideWinNow)await Promise.all([api.hideWinNow([W.id]).catch(()=>{}),freezeP]);
+    else{api.winBounds(W.id,null);await freezeP;}
     if(W._animGen!==gen||W.closing||!W.el.isConnected)return;
     const targetBounds=calcBodyBounds(W,to,false);
     if(opts?.syncMcp&&opts?.mode){
@@ -916,6 +925,9 @@ async function animateAiPipFlip(W,to,done,opts){
     }else{
       api.winPreAdapt(W.id,targetBounds,{immediate:true,allowReload:false});
     }
+  }else{
+    await freezeP;
+    if(W._animGen!==gen||W.closing||!W.el.isConnected)return;
   }
   Object.assign(W.el.style,{
     left:Math.round(to.l)+'px',top:Math.round(to.t)+'px',
@@ -977,6 +989,8 @@ function setAiPipMode(W,isPip,fromUser=true){
   }else{
     W.aiPip=false;W.pinned=false;
     W.el.classList.remove('ai-pip','pinned');
+    bumpWinZ(W);
+    windows.forEach(w=>w.el.classList.toggle('focused',w===W));
     document.querySelector(`.panvo-alert[data-login-win="${CSS.escape(String(W.id||''))}"]`)?.remove();
     const maxH=Math.max(360,innerHeight-48-DOCK_SAFE);
     const defW=Math.min(1120,innerWidth-48),defH=Math.min(720,maxH);
