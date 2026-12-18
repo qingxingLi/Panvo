@@ -2295,6 +2295,9 @@ function initIpc(ctx) {
     if (pref.browseMode === 'auto' && opts.allowReload !== false) {
       clearTimeout(t.autoModeTimer);
       reloaded = !!ctx.syncAutoBrowseMode(t, nb.width, true);
+      if (reloaded) {
+        try { t.view.webContents.setBackgroundThrottling(false); } catch {}
+      }
     }
     if (pref.autoFit && !reloaded) {
       clearTimeout(t.fitTimer);
@@ -2337,7 +2340,11 @@ function initIpc(ctx) {
     }
     if (!t.aiManaged && widthChanged && !recentlyPreAdapted && nb.width > 0 && ctx.getSitePref(t.siteKey).browseMode === 'auto') {
       clearTimeout(t.autoModeTimer);
-      t.autoModeTimer = setTimeout(() => ctx.syncAutoBrowseMode(t, nb.width, true), 220);
+      if (ctx.resolveAutoBrowseMode(t, nb.width) !== t.autoMode) {
+        ctx.syncAutoBrowseMode(t, nb.width, true);
+      } else {
+        t.autoModeTimer = setTimeout(() => ctx.syncAutoBrowseMode(t, nb.width, true), 220);
+      }
     }
     if (!t.aiManaged && widthChanged && !recentlyPreAdapted && ctx.getSitePref(t.siteKey).autoFit) {
       clearTimeout(t.fitTimer);
