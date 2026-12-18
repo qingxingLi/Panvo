@@ -9,9 +9,13 @@
 
 ## 本地开发流程
 
-1. 克隆仓库并进入项目目录。
-2. 直接使用项目中已准备好的依赖运行（**注意**：如依赖目录中存在针对 `electron-chrome-extensions` 的本地兼容补丁，请勿随意覆盖 `node_modules`）。
-3. 启动或打包应用：
+1. 克隆仓库并安装依赖（`postinstall` 会自动应用 `patches/electron-chrome-extensions/` 中的兼容补丁）：
+   ```bash
+   git clone https://github.com/qingxingLi/panvo
+   cd panvo
+   npm install
+   ```
+2. 常用命令：
    ```bash
    # 语法检查
    npm run lint:syntax
@@ -22,18 +26,21 @@
    # 构建 macOS .app 包
    npm run build:app
 
-   # 同步源码并签名（开发证书或 ad-hoc）
+   # 打包 .dmg 安装镜像
+   npm run build:dmg
+
+   # 增量同步源码并签名（开发证书或 ad-hoc）
    npm run sign:dev
    ```
 
 ## 代码与提交规范
 
-- 保持零多余第三方依赖原则，优先使用 Node.js 与 Electron 内置 API。
-- 修改 `src/` 下的任何 JavaScript 文件后，请务必先运行：
+- 保持轻量依赖原则，优先使用 Node.js 与 Electron 内置 API。
+- 修改 `src/` 下的任何 JavaScript 文件后，请先运行：
   ```bash
   npm run lint:syntax && npm test
   ```
-- 请勿修改或破坏既有用户数据的本地分区与兼容迁移路径（如历史 `persist:cayo_*` 分区名）。
+- **兼容性说明**：Panvo 早期开发代号为 Cayo，为保证老用户升级后本地数据不丢失，底层存储分区键名（如 `persist:cayo_*`）保持向后兼容，请勿随意修改底层分区标识。
 - 提交 PR 前请确保不包含个人隐私数据、本地签名证书（`.p12` / `.cer`）、大型媒体素材或临时构建产物。
 
 ## 提交 Bug 反馈
