@@ -1,21 +1,71 @@
-MIT License
+Panvo Non-Commercial License (个人学习与非商业使用许可协议)
 
-Copyright (c) 2026 Panvo Contributors
+Copyright (c) 2026 qingxingLi & Panvo Contributors
+Repository: https://github.com/qingxingLi/panvo
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+================================================================================
+ENGLISH VERSION
+================================================================================
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Permitted Uses
+Permission is hereby granted, free of charge, to any individual obtaining a copy
+of this software and associated documentation files (the "Software"), to use,
+copy, study, and modify the Software strictly for personal, educational,
+academic, or non-commercial research purposes, subject to the conditions below.
 
+2. Prohibited Commercial Uses & Paid Redistribution
+Without prior express written authorization from the copyright holder
+(qingxingLi), you may NOT:
+  (a) Use the Software, in whole or in part, for any commercial purpose,
+      including commercial operations, revenue-generating products, or hosted /
+      SaaS services;
+  (b) Sell, resell, rent, lease, sublicense, or charge any fee (directly or
+      indirectly) for the Software, its source code, compiled binaries/installers
+      (such as .dmg or .app bundles), or any derivative work;
+  (c) Bundle, repackage, or distribute the Software as part of paid courses,
+      paid membership communities, paid download links, or commercial packages;
+  (d) Remove, obscure, or alter any copyright, author attribution, disclaimer,
+      or license notices in the Software or its documentation, or misrepresent
+      any modified version as an official Panvo release.
+
+3. Attribution
+The above copyright notice, this license text, and the link to the original
+repository must be retained in all copies or substantial portions of the
+Software.
+
+4. Disclaimer of Warranty & Limitation of Liability
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+FITNESS FOR A PARTICULAR PURPOSE, SECURITY, AVAILABILITY, AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES, DATA LOSS, ACCOUNT SUSPENSION, OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE (INCLUDING AI/MCP
+AUTOMATION AND INTERACTIONS WITH THIRD-PARTY WEBSITES).
+
+5. Commercial Licensing
+For commercial licensing or authorization inquiries, please contact the author
+through the official GitHub repository: https://github.com/qingxingLi/panvo
+
+================================================================================
+中文说明（与英文条款具有同等约束意图）
+================================================================================
+
+1. 允许的使用范围
+特此免费授予获取本软件及相关文档（以下简称“本软件”）的个人用户非独占许可：在遵守本协议前提下，仅可将本软件用于个人日常使用、学习研究、教学演示等非商业用途。
+
+2. 禁止商用与收费条款
+未经版权所有者（qingxingLi）事先书面授权，严禁任何个人或组织实施以下行为：
+  (a) 将本软件的全部或部分用于任何商业用途（包括商业运营、营利性产品集成或对外提供商业化 SaaS / 托管服务）；
+  (b) 以任何形式直接或间接出售、倒卖、出租、收费分发本软件的源代码、编译产物、安装包（如 .dmg / .app）或衍生版本；
+  (c) 将本软件打包或捆绑进付费教程、付费社群、付费网盘/下载链接或商业软件中牟利；
+  (d) 删除、隐藏或篡改本软件及文档中的版权声明、作者署名、免责声明或本许可协议，或将修改版本冒充为 Panvo 官方版本发布。
+
+3. 署名要求
+本软件的所有副本或实质性组成部分均须完整保留上述版权声明、本许可协议及原始仓库链接。
+
+4. 免责声明与责任限制
+本软件按“现状”（AS IS）提供，不附带任何明示或暗示的担保（包括但不限于适销性、特定用途适用性、安全性、可用性及不侵权担保）。在任何情况下，作者及版权所有者均不对因使用或无法使用本软件（包括但不限于 AI/MCP 自动化操作、第三方网站访问、账号风控或本地数据丢失）所引起的任何直接、间接、偶然、特殊或后果性损害承担责任。
+
+5. 商业授权联系
+如需商业授权，请通过官方 GitHub 仓库联系作者：https://github.com/qingxingLi/panvo
