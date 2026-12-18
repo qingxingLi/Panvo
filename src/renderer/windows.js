@@ -849,6 +849,7 @@ function _layoutViewsNow(){
   const winRects=new Map();
   sorted.forEach(([,w])=>{winRects.set(w,{z:+w.el.style.zIndex,rect:w.el.getBoundingClientRect()});});
   api.winOrder(sorted.filter(([,w])=>w.kind==='web'&&w.id).map(([,w])=>w.id));
+  const isFloatingAiPip=o=>!!(o&&o.kind==='web'&&o.aiManaged&&o.aiPip&&!o.animating&&!o.dragging&&!o.resizing);
   windows.forEach(W=>{
     if(W.kind!=='web'||!W.id)return;
     if(W.minimized||W.closing||W._closingPrep){api.winBounds(W.id,null);return}
@@ -859,17 +860,17 @@ function _layoutViewsNow(){
     const r=W.el.querySelector('.winbody').getBoundingClientRect();
     const safeH=W.fullscreen?r.height:Math.max(0,Math.min(r.height,dockTop-4-r.top));
     const wz=+W.el.style.zIndex;
-    const fullyCovered=sorted.some(([,o])=>{if(o===W)return false;const info=winRects.get(o);return info&&info.z>wz&&rectContains(info.rect,r)});
+    const fullyCovered=sorted.some(([,o])=>{if(o===W||isFloatingAiPip(o))return false;const info=winRects.get(o);return info&&info.z>wz&&rectContains(info.rect,r)});
     if(fullyCovered){
       W.frozen=true;W._freezeGen=(W._freezeGen||0)+1;W.freezing=null;
       api.winBounds(W.id,null);
       return;
     }
-    const covered=sorted.some(([,o])=>{if(o===W)return false;const info=winRects.get(o);return info&&info.z>wz&&rectsOverlap(info.rect,r)})||floatRects.some(fr=>rectsOverlap(fr,r));
+    const covered=sorted.some(([,o])=>{if(o===W||isFloatingAiPip(o))return false;const info=winRects.get(o);return info&&info.z>wz&&rectsOverlap(info.rect,r)})||floatRects.some(fr=>rectsOverlap(fr,r));
     if(covered){freezeWin(W,true);return}
     unfreezeWin(W,{x:r.left,y:r.top,width:r.width,height:safeH});
   });
-  const cand=sorted.filter(([,w])=>w.kind==='web'&&w.id&&!w.dragging&&!w.resizing&&!w.animating&&(!w.frozen||((w.focusMode||w.fullscreen)&&w.el.classList.contains('focus-reveal')))).pop();
+  const cand=sorted.filter(([,w])=>w.kind==='web'&&w.id&&!w.aiPip&&!w.dragging&&!w.resizing&&!w.animating&&(!w.frozen||((w.focusMode||w.fullscreen)&&w.el.classList.contains('focus-reveal')))).pop();
   if(!overlayOpen&&!modalOpen&&cand){
     const Wc=cand[1];
     const r=Wc.el.querySelector('.winbody').getBoundingClientRect();
