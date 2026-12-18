@@ -248,11 +248,29 @@ function initStore(ctx) {
     ctx.store.history = ctx.store.history.filter(h => !isPrivateSiteUrl(h && h.url));
     if (persist && ctx.store.history.length !== before) saveStore();
   }
-  function addHistory(url, title) {
+  function addHistory(url, title, meta = {}) {
     if (!url || !/^https?:\/\//i.test(url) || isPrivateSiteUrl(url)) return;
-    ctx.store.history = ctx.store.history.filter(h => h.url !== url);
-    ctx.store.history.unshift({ url, title: title || url, time: Date.now() });
-    ctx.store.history = ctx.store.history.slice(0, 500); saveStoreSoon();
+    const isAi = !!meta.aiManaged;
+    const profId = !isAi && meta.profileId ? String(meta.profileId) : '';
+    const accountKey = isAi ? 'ai' : (profId ? ('prof:' + profId) : 'default');
+    let accountLabel = '个人默认';
+    if (isAi) {
+      accountLabel = meta.aiClientName ? ('AI · ' + String(meta.aiClientName).slice(0, 24)) : 'AI 协同';
+    } else if (profId) {
+      const prof = (ctx.store?.profiles || []).find(p => p && p.id === profId);
+      accountLabel = prof?.name || '自定义账号';
+    }
+    ctx.store.history = ctx.store.history.filter(h => !(h.url === url && (h.accountKey || 'default') === accountKey));
+    ctx.store.history.unshift({
+      url,
+      title: title || url,
+      time: Date.now(),
+      accountKey,
+      accountLabel,
+      ...(profId ? { profileId: profId } : {}),
+      ...(isAi ? { aiManaged: true } : {}),
+    });
+    ctx.store.history = ctx.store.history.slice(0, 800); saveStoreSoon();
   }
   Object.assign(ctx, { DEFAULT_SITE_PREF, siteKeyOf, getSitePref, patchSitePref, loadStore, saveStore, saveStoreSoon, flushStoreSave, normalizeInput, addHistory, isPrivateSiteUrl, scrubPrivateHistory });
 }

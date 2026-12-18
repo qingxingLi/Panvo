@@ -616,6 +616,7 @@ function wireSettingsPane(body){
       if(cliCntEl)cliCntEl.textContent=`${clients.length} 个`;
       const cliBox=main.querySelector('#mcp-clients-list');
       if(cliBox){
+        const allScopes=[['read','只读'],['interact','交互'],['network','网络'],['downloads','下载'],['eval','脚本'],['admin','管理']];
         cliBox.innerHTML=clients.length?clients.map(c=>`
           <div class="ai-client-row">
             <div class="ai-client-head">
@@ -625,32 +626,46 @@ function wireSettingsPane(body){
                 <span class="perm-st ${c.enabled===false?'err':'ok'}">${c.enabled===false?'已停用':'已启用'}</span>
                 <span style="font-size:11px;color:var(--muted);font-family:ui-monospace,monospace">${esc(c.partition||'')}</span>
               </div>
-              <div style="display:flex;gap:6px;flex:none">
+              <div style="display:flex;gap:5px;flex:none;flex-wrap:wrap">
+                <button class="btn sm" data-cli-tok="${esc(c.id)}">复制令牌</button>
                 <button class="btn sm" data-cli-copy="${esc(c.id)}">复制配置</button>
                 <button class="btn sm" data-cli-toggle="${esc(c.id)}">${c.enabled===false?'启用':'停用'}</button>
                 <button class="btn sm" data-cli-clear="${esc(c.partition||'')}">清缓存</button>
                 <button class="btn danger sm" data-cli-del="${esc(c.id)}">删除</button>
               </div>
             </div>
-            <div class="ai-scope-chips">${(c.scopes||[]).map(sc=>`<span class="ai-scope-chip">${esc(sc)}</span>`).join('')}</div>
-          </div>`).join(''):'<div class="setrow" style="color:var(--muted)">尚未创建专属 AI 客户端，当前所有接入共享默认主令牌</div>';
+            <div style="display:flex;flex-wrap:wrap;gap:8px;font-size:11.5px;color:var(--ink)">
+              ${allScopes.map(([sc,lbl])=>`<label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer"><input type="checkbox" data-cli-scope="${esc(c.id)}" value="${sc}" ${(c.scopes||[]).includes(sc)?'checked':''}> ${lbl}(${sc})</label>`).join('')}
+            </div>
+          </div>`).join(''):'<div style="font-size:12px;color:var(--muted)">尚未创建专属 AI 令牌，上方输入名称即可一键创建并独立分配权限</div>';
+        cliBox.querySelectorAll('[data-cli-tok]').forEach(btn=>btn.onclick=()=>{
+          const c=clients.find(x=>x.id===btn.dataset.cliTok);if(!c)return;
+          api.copyText(c.token);toast(`已复制 ${c.name} 专属 Token`);
+        });
         cliBox.querySelectorAll('[data-cli-copy]').forEach(btn=>btn.onclick=()=>{
           const c=clients.find(x=>x.id===btn.dataset.cliCopy);if(!c)return;
           const cfg=mcpCfgMode==='http'?buildHttpCfg(st,c.token,'panvo-'+c.slug):buildStdioCfg(st,c.token,'panvo-'+c.slug);
           api.copyText(cfg);toast(`已复制 ${c.name} 专属 MCP 配置`);
         });
+        cliBox.querySelectorAll('[data-cli-scope]').forEach(chk=>chk.onchange=async()=>{
+          const cid=chk.dataset.cliScope;
+          const scopes=[...cliBox.querySelectorAll(`[data-cli-scope="${CSS.escape(cid)}"]:checked`)].map(x=>x.value);
+          if(!scopes.length){chk.checked=true;toast('每个令牌至少保留一项权限');return}
+          const r=await api.mcpUpdateClient(cid,{scopes}).catch(()=>null);
+          if(r?.ok&&r.status){renderMcpStatus(r.status);toast('已更新令牌权限');}
+        });
         cliBox.querySelectorAll('[data-cli-toggle]').forEach(btn=>btn.onclick=async()=>{
           const c=clients.find(x=>x.id===btn.dataset.cliToggle);if(!c)return;
-          const next=await api.mcpUpdateClient(c.id,{enabled:c.enabled===false}).catch(()=>null);
-          if(next){renderMcpStatus(next);toast(c.enabled===false?`已启用 ${c.name}`:`已停用 ${c.name}`);}
+          const r=await api.mcpUpdateClient(c.id,{enabled:c.enabled===false}).catch(()=>null);
+          if(r?.ok&&r.status){renderMcpStatus(r.status);toast(c.enabled===false?`已启用 ${c.name}`:`已停用 ${c.name}`);}
         });
         cliBox.querySelectorAll('[data-cli-clear]').forEach(btn=>btn.onclick=()=>confirmDlg('清理专属容器','清空该 AI 客户端的 Cookie 与缓存？',async()=>{
           const r=await api.mcpClearData(btn.dataset.cliClear).catch(()=>null);
           toast(r?.ok?'已清空容器数据':'清理失败');
         }));
         cliBox.querySelectorAll('[data-cli-del]').forEach(btn=>btn.onclick=()=>confirmDlg('删除 AI 客户端','删除后该令牌立即失效，确定继续？',async()=>{
-          const next=await api.mcpDeleteClient(btn.dataset.cliDel).catch(()=>null);
-          if(next){renderMcpStatus(next);toast('已删除 AI 客户端');}
+          const r=await api.mcpDeleteClient(btn.dataset.cliDel).catch(()=>null);
+          if(r?.ok&&r.status){renderMcpStatus(r.status);toast('已删除 AI 客户端');}
         }));
       }
       const auditSel=main.querySelector('#mcp-audit-filter');

@@ -82,6 +82,9 @@ const TOOL_DEFINITIONS = [
       properties: {
         url: { type: 'string', description: 'URL to open (e.g. "https://github.com/pulls"). Defaults to "about:blank".' },
         alias: { type: 'string', description: 'Optional persistent name for this window (e.g. "github", "jira"). Can be passed in place of winId to all other tools and survives restarts.' },
+        newWindow: { type: 'boolean', description: 'Force opening a new AI window instead of reusing an existing window owned by this client (default false).' },
+        waitForLoad: { type: 'boolean', description: 'Wait for initial page load before returning (default true).' },
+        timeoutMs: { type: 'number', description: 'Optional load timeout in ms (default 15000).' },
         width: { type: 'number', description: 'Optional window width in px (used when expanded out of PiP).' },
         height: { type: 'number', description: 'Optional window height in px.' },
         mode: { type: 'string', enum: ['pip', 'normal'], description: 'Initial display mode: "pip" (compact corner card, default) or "normal" (full desktop window).' },
@@ -145,6 +148,9 @@ const TOOL_DEFINITIONS = [
           items: { type: 'string' },
           description: 'Optional subset of aliases to restore. Omit to restore all saved windows for this AI client.',
         },
+        all: { type: 'boolean', description: 'Restore saved windows across all partitions/clients (default false unless admin).' },
+        listOnly: { type: 'boolean', description: 'Return the list of saved windows without opening them (default false).' },
+        clear: { type: 'boolean', description: 'Clear all saved AI window records (default false).' },
       },
     },
   },
@@ -592,7 +598,7 @@ function formatHudAction(toolName, args = {}, refMeta = null) {
     case 'browser_snapshot': return args.diff ? '正在比对页面变化' : '正在读取页面结构';
     case 'browser_screenshot': return '正在截取画面';
     case 'browser_click': return label ? `正在点击「${shortText(label)}」` : '正在点击页面';
-    case 'browser_type': return `正在输入「${shortText(args.text, 14)}」`;
+    case 'browser_type': return `正在输入文本 (${String(args.text || '').length}字)`;
     case 'browser_paste': return `正在粘贴文本 (${String(args.text || '').length}字)`;
     case 'browser_upload_file': return `正在上传 ${(Array.isArray(args.files) ? args.files.length : (args.filePath ? 1 : 0)) || 1} 个文件`;
     case 'browser_key': return `正在按键 ${args.key || ''}`;

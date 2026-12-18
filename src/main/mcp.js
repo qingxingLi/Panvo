@@ -407,7 +407,7 @@ function createMcpManager(deps) {
       ...data,
     };
     for (const sub of subscriptions.values()) {
-      if (sub.winId !== Number(winId) || !sub.events.has(eventType)) continue;
+      if (sub.winId !== Number(winId) || (!sub.events.has('*') && !sub.events.has(eventType))) continue;
       sub.queue.push(ev);
       if (sub.queue.length > 200) sub.queue.shift();
       const ws = sub.waiters.splice(0, sub.waiters.length);
@@ -615,15 +615,17 @@ function createMcpManager(deps) {
     const levelNames = ['log', 'info', 'warning', 'error'];
     wc.on('console-message', (_e, level, message, line, sourceId) => {
       const list = consoleLogs.get(id) || [];
-      list.push({
+      const entry = {
         level: levelNames[level] || 'log',
         message: String(message || '').slice(0, 1000),
         sourceId: String(sourceId || ''),
         line: Number(line) || 0,
         timestamp: Date.now(),
-      });
+      };
+      list.push(entry);
       if (list.length > 200) list.splice(0, list.length - 200);
       consoleLogs.set(id, list);
+      publishPageEvent(id, 'console', entry);
     });
     wc.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
       if (isMainFrame && !isInPlace) {
@@ -638,6 +640,18 @@ function createMcpManager(deps) {
         rec.steps.push({ type: 'navigate', url, ts: Date.now() });
       }
       persistSavedAiWindows();
+    });
+    wc.on('did-finish-load', () => {
+      const url = wc.isDestroyed() ? '' : (wc.getURL() || '');
+      const title = wc.isDestroyed() ? '' : (wc.getTitle() || '');
+      publishPageEvent(id, 'load', { url, title });
+      if (activeRecordings.has(id)) {
+        wc.executeJavaScript(buildRecorderInjectScript(), true).catch(() => {});
+      }
+      const hasDomSub = [...subscriptions.values()].some(s => s.winId === id && (s.events.has('dom') || s.events.has('*')));
+      if (hasDomSub) {
+        wc.executeJavaScript(buildMutationObserverScript(), true).catch(() => {});
+      }
     });
     wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
       if (isMainFrame) {
@@ -1214,6 +1228,30 @@ function createMcpManager(deps) {
     return { ok: true };
   }
 
+  const toolSchemaMap = new Map(TOOL_DEFINITIONS.map(t => [t.name, t.inputSchema]));
+  const LEGACY_ALLOWED_ARGS = {
+    browser_set_window_mode: ['winId', 'mode'],
+    browser_snapshot: ['maxElements'],
+  };
+
+  function validateToolArgs(name, args) {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return;
+    const schema = toolSchemaMap.get(name);
+    if (!schema || !schema.properties) return;
+    const allowed = new Set([...Object.keys(schema.properties), ...(LEGACY_ALLOWED_ARGS[name] || [])]);
+    const unknown = Object.keys(args).filter(k => !allowed.has(k));
+    if (unknown.length) {
+      throw new Error(`INVALID_ARGUMENTS: Unknown parameter(s) for ${name}: ${unknown.join(', ')}. Allowed parameters: ${[...allowed].join(', ')}.`);
+    }
+  }
+
+  function sanitizeAuditSummary(name, args, hudText) {
+    if (name === 'browser_type') return `输入文本 [已脱敏, ${String(args.text ?? '').length}字]`;
+    if (name === 'browser_paste') return `粘贴文本 [已脱敏, ${String(args.text ?? '').length}字]`;
+    if (name === 'browser_eval') return `执行脚本 [已脱敏, ${String(args.expression ?? '').length}字]`;
+    return hudText;
+  }
+
   // --- Tool Execution ---
   async function handleToolCall(rawName, args = {}, clientCtx = null) {
     const client = clientCtx || defaultClientContext();
@@ -1226,6 +1264,9 @@ function createMcpManager(deps) {
     const isLegacyTakeover = rawName === 'browser_request_human_takeover';
     const name = legacyMap[rawName] || rawName;
 
+    // Reject unknown parameters instead of silently ignoring typos
+    validateToolArgs(name, args);
+
     // Scope enforcement (browser_eval also checks tempEvalGrant inside its handler)
     const reqScope = TOOL_SCOPES[name] || (name === 'browser_set_window_mode' ? 'interact' : null);
     if (reqScope && name !== 'browser_eval' && !hasScope(client, reqScope)) {
@@ -1235,6 +1276,7 @@ function createMcpManager(deps) {
     const targetWinId = args.winId !== undefined ? resolveWinId(args.winId) : null;
     const refMeta = (targetWinId != null && args.ref) ? lastSnapshots.get(targetWinId)?.refMap?.get(args.ref) : null;
     const hudText = formatHudAction(name, args, refMeta);
+    const auditSummary = sanitizeAuditSummary(name, args, hudText);
     const t0 = Date.now();
     if (targetWinId != null && wins.get(targetWinId)?.aiManaged) {
       emitHud(targetWinId, client, hudText, true);
@@ -1248,7 +1290,7 @@ function createMcpManager(deps) {
         winId: targetWinId,
         alias: targetWinId != null ? (wins.get(targetWinId)?.aiAlias || null) : (args.alias || null),
         tool: name,
-        summary: hudText,
+        summary: auditSummary,
         status: 'ok',
         durationMs: Date.now() - t0,
       });
@@ -1263,7 +1305,7 @@ function createMcpManager(deps) {
         winId: targetWinId,
         alias: targetWinId != null ? (wins.get(targetWinId)?.aiAlias || null) : null,
         tool: name,
-        summary: hudText,
+        summary: auditSummary,
         status: 'error',
         error: String(err?.message || err).slice(0, 200),
         durationMs: Date.now() - t0,
@@ -2190,27 +2232,43 @@ function createMcpManager(deps) {
         const vars = args.variables || {};
         const executed = [];
 
-        const findLocatorPt = async (loc) => {
-          return cdpEval(wc, `(() => {
-            const loc = ${JSON.stringify(loc || {})};
-            let el = null;
-            if (loc.testId) el = document.querySelector('[data-testid="' + loc.testId.replace(/"/g, '\\\\"') + '"]');
-            if (!el && loc.css) { try { el = document.querySelector(loc.css); } catch {} }
-            if (!el && loc.ariaLabel) el = document.querySelector('[aria-label="' + loc.ariaLabel.replace(/"/g, '\\\\"') + '"]');
-            if (!el && loc.name) el = document.querySelector('[name="' + loc.name.replace(/"/g, '\\\\"') + '"]');
-            if (!el && loc.text) {
-              const all = document.querySelectorAll('a,button,input,[role="button"],[role="link"],[role="tab"],[role="menuitem"]');
-              for (const n of all) {
-                if ((n.innerText || n.value || '').replace(/\\s+/g, ' ').trim() === loc.text) { el = n; break; }
+        const findLocatorPt = async (loc, waitTimeoutMs = 3000) => {
+          const deadline = Date.now() + waitTimeoutMs;
+          while (Date.now() <= deadline) {
+            const pt = await cdpEval(wc, `(() => {
+              const loc = ${JSON.stringify(loc || {})};
+              let el = null;
+              if (loc.testId) el = document.querySelector('[data-testid="' + String(loc.testId).replace(/"/g, '\\\\"') + '"]');
+              if (!el && loc.id) el = document.getElementById(String(loc.id));
+              if (!el && loc.css) { try { el = document.querySelector(loc.css); } catch {} }
+              if (!el && loc.ariaLabel) el = document.querySelector('[aria-label="' + String(loc.ariaLabel).replace(/"/g, '\\\\"') + '"]');
+              if (!el && loc.name) el = document.querySelector('[name="' + String(loc.name).replace(/"/g, '\\\\"') + '"]');
+              if (!el && loc.placeholder) el = document.querySelector('[placeholder="' + String(loc.placeholder).replace(/"/g, '\\\\"') + '"]');
+              if (!el && loc.text) {
+                const want = String(loc.text).replace(/\\s+/g, ' ').trim();
+                const all = document.querySelectorAll('a,button,input,textarea,select,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"]');
+                for (const n of all) {
+                  if ((n.innerText || n.value || n.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim() === want) { el = n; break; }
+                }
+                if (!el && want.length >= 2) {
+                  for (const n of all) {
+                    if ((n.innerText || n.value || '').replace(/\\s+/g, ' ').trim().includes(want)) { el = n; break; }
+                  }
+                }
               }
-            }
-            if (!el) return null;
-            el.scrollIntoView({ block: 'center', inline: 'center' });
-            const r = el.getBoundingClientRect();
-            return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-          })()`, false, id);
+              if (!el) return null;
+              el.scrollIntoView({ block: 'center', inline: 'center' });
+              const r = el.getBoundingClientRect();
+              if (r.width === 0 && r.height === 0) return null;
+              return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+            })()`, false, id);
+            if (pt) return pt;
+            await sleep(200);
+          }
+          return null;
         };
 
+        let failedStep = null;
         for (let i = 0; i < steps.length; i++) {
           const st = steps[i];
           if (st.type === 'navigate' && st.url) {
@@ -2223,12 +2281,12 @@ function createMcpManager(deps) {
             executed.push({ index: i, type: 'navigate', ok: true });
           } else if (st.type === 'click') {
             const pt = await findLocatorPt(st.locator);
-            if (!pt) { executed.push({ index: i, type: 'click', ok: false, error: 'Element not found' }); break; }
+            if (!pt) { failedStep = { index: i, type: 'click', ok: false, error: 'Element not found', locator: st.locator }; executed.push(failedStep); break; }
             await dispatchMouseClick(wc, pt.x, pt.y, 'left', 1, id);
             executed.push({ index: i, type: 'click', ok: true });
           } else if (st.type === 'input') {
             const pt = await findLocatorPt(st.locator);
-            if (!pt) { executed.push({ index: i, type: 'input', ok: false, error: 'Element not found' }); break; }
+            if (!pt) { failedStep = { index: i, type: 'input', ok: false, error: 'Element not found', locator: st.locator }; executed.push(failedStep); break; }
             await dispatchMouseClick(wc, pt.x, pt.y, 'left', 1, id);
             await dispatchKey(wc, 'a', [process.platform === 'darwin' ? 'Meta' : 'Control'], id);
             await dispatchKey(wc, 'Backspace', [], id);
@@ -2239,10 +2297,22 @@ function createMcpManager(deps) {
           } else if (st.type === 'key' && st.key) {
             await dispatchKey(wc, st.key, [], id);
             executed.push({ index: i, type: 'key', ok: true });
+          } else {
+            failedStep = { index: i, type: st.type || 'unknown', ok: false, error: `Unsupported step type: ${st.type}` };
+            executed.push(failedStep);
+            break;
           }
           await sleep(delayMs);
         }
-        return { content: [{ type: 'text', text: JSON.stringify({ replayed: true, totalSteps: steps.length, executed }, null, 2) }] };
+        const completedSteps = executed.filter(e => e.ok).length;
+        const ok = !failedStep && completedSteps === steps.length;
+        return {
+          ...(ok ? {} : { isError: true }),
+          content: [{
+            type: 'text',
+            text: JSON.stringify({ ok, replayed: ok, completedSteps, totalSteps: steps.length, ...(failedStep ? { failedStep } : {}), executed }, null, 2),
+          }],
+        };
       }
 
       case 'browser_subscribe_changes': {
@@ -2261,10 +2331,13 @@ function createMcpManager(deps) {
         }
         const { id, wc } = getAiWin(args.winId);
         attachConsoleHook(id, wc);
-        const evs = new Set(Array.isArray(args.events) && args.events.length ? args.events : ['url', 'title', 'dom', 'download']);
+        const evs = new Set(Array.isArray(args.events) && args.events.length ? args.events : ['url', 'title', 'load', 'dom', 'console', 'network', 'download', 'takeover']);
         const subId = 'sub_' + (subSeq++);
         const sub = { id: subId, winId: id, clientId: client.clientId, events: evs, queue: [], waiters: [], domTimer: null };
-        if (evs.has('dom')) {
+        if (evs.has('network') || evs.has('*')) {
+          ensureDebugger(wc, id).catch(() => {});
+        }
+        if (evs.has('dom') || evs.has('*')) {
           wc.executeJavaScript(buildMutationObserverScript(), true).catch(() => {});
           sub.domTimer = setInterval(async () => {
             if (wc.isDestroyed()) return;

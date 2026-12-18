@@ -412,6 +412,20 @@ test('MCP 13-feature suite: AX diff, danger detect, multi-AI isolation/scopes/lo
   const badUpload = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'browser_upload_file', arguments: { winId: 'colab-nb', files: ['/Users/me/.ssh/id_rsa'] } } }, isoA);
   assert.equal(badUpload.result.isError, true);
   assert.match(badUpload.result.content[0].text, /Blocked sensitive file path/);
+
+  // Unknown parameter is rejected loudly (no silent ignore)
+  const badArgRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 24, method: 'tools/call', params: { name: 'browser_list_windows', arguments: { bogusParam: 123 } } }, isoA);
+  assert.equal(badArgRes.result.isError, true);
+  assert.match(badArgRes.result.content[0].text, /INVALID_ARGUMENTS: Unknown parameter/);
+
+  // Audit log redacts typed input (no plaintext password stored)
+  await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 25, method: 'tools/call', params: { name: 'browser_type', arguments: { winId: 'colab-nb', text: 'SuperSecretPass123!' } } }, isoA);
+  const isoALogs = mcp.getAuditLogs({ clientId: isoA.clientId });
+  assert.ok(isoALogs.length > 0);
+  assert.ok(!JSON.stringify(isoALogs).includes('SuperSecretPass123!'));
+
+  // data: URL is blocked BEFORE normalizeInput can turn it into a Google search URL
+  assert.throws(() => validateAiUrl('data:text/html,<h1>hi</h1>', s => 'https://www.google.com/search?q=' + encodeURIComponent(s)), /Blocked URL protocol/);
 });
 
 test('cert-trust isPrivateLanHost identifies RFC1918, loopback, and .local hosts accurately', () => {
