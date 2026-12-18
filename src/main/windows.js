@@ -390,7 +390,7 @@ function initWindows(ctx) {
     });
     wc.on('did-stop-loading', () => {
       t.loading = false;
-      if (!t.aiManaged && !t.audible) { try { wc.setBackgroundThrottling(true); } catch {} }
+      if (!t.visible && !t.aiManaged && !t.audible) { try { wc.setBackgroundThrottling(true); } catch {} }
       sync();
     });
     wc.on('did-finish-load', () => {
