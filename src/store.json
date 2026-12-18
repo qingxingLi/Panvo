@@ -1,0 +1,6641 @@
+{
+  "version": 2,
+  "source": "nav-site/src/lib/store-data.ts",
+  "categories": [
+    {
+      "id": "search",
+      "name": "搜索门户",
+      "count": 14
+    },
+    {
+      "id": "video",
+      "name": "视频",
+      "count": 24
+    },
+    {
+      "id": "music",
+      "name": "音乐",
+      "count": 13
+    },
+    {
+      "id": "social",
+      "name": "社交",
+      "count": 15
+    },
+    {
+      "id": "shopping",
+      "name": "购物",
+      "count": 20
+    },
+    {
+      "id": "news",
+      "name": "新闻资讯",
+      "count": 25
+    },
+    {
+      "id": "life",
+      "name": "生活服务",
+      "count": 84
+    },
+    {
+      "id": "travel",
+      "name": "旅行出行",
+      "count": 12
+    },
+    {
+      "id": "study",
+      "name": "学习教育",
+      "count": 137
+    },
+    {
+      "id": "office",
+      "name": "办公效率",
+      "count": 30
+    },
+    {
+      "id": "tools",
+      "name": "在线工具",
+      "count": 53
+    },
+    {
+      "id": "ai",
+      "name": "AI工具",
+      "count": 28
+    },
+    {
+      "id": "dev",
+      "name": "开发",
+      "count": 120
+    },
+    {
+      "id": "design",
+      "name": "设计",
+      "count": 19
+    },
+    {
+      "id": "game",
+      "name": "游戏",
+      "count": 18
+    },
+    {
+      "id": "finance",
+      "name": "财经",
+      "count": 22
+    },
+    {
+      "id": "health",
+      "name": "健康",
+      "count": 10
+    },
+    {
+      "id": "download",
+      "name": "资源下载",
+      "count": 83
+    }
+  ],
+  "sites": [
+    {
+      "name": "百度",
+      "url": "https://www.baidu.com",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "中文搜索引擎",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "必应",
+      "url": "https://cn.bing.com",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "微软搜索引擎，国内可直连",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "搜狗搜索",
+      "url": "https://www.sogou.com",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "搜狗搜索引擎",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "360搜索",
+      "url": "https://www.so.com",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "360 搜索引擎",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "神马搜索",
+      "url": "https://sm.cn",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "移动端搜索引擎",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "谷歌",
+      "url": "https://www.google.com",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "Google 搜索",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Yandex",
+      "url": "https://yandex.com",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "俄罗斯搜索引擎",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "DuckDuckGo",
+      "url": "https://duckduckgo.com",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "注重隐私的搜索引擎",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "百度翻译",
+      "url": "https://fanyi.baidu.com",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "多语言在线翻译",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "有道翻译",
+      "url": "https://fanyi.youdao.com",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "网易有道翻译",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "腾讯翻译君",
+      "url": "https://fanyi.qq.com",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "腾讯在线翻译",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "DeepL",
+      "url": "https://www.deepl.com/translator",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "高质量机器翻译",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "谷歌翻译",
+      "url": "https://translate.google.com",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "Google 翻译",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "彩云小译",
+      "url": "https://fanyi.caiyunapp.com",
+      "category": "search",
+      "categoryName": "搜索门户",
+      "description": "AI 翻译工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "哔哩哔哩",
+      "url": "https://www.bilibili.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "年轻人文化社区与视频平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "腾讯视频",
+      "url": "https://v.qq.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "腾讯旗下视频平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "爱奇艺",
+      "url": "https://www.iqiyi.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "高清影视剧在线观看",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "优酷",
+      "url": "https://www.youku.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "阿里旗下视频平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "抖音",
+      "url": "https://www.douyin.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "短视频平台网页版",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "快手",
+      "url": "https://www.kuaishou.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "短视频与直播平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "西瓜视频",
+      "url": "https://www.ixigua.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "中长视频平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "芒果TV",
+      "url": "https://www.mgtv.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "湖南卫视旗下视频平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "搜狐视频",
+      "url": "https://tv.sohu.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "搜狐视频",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "乐视视频",
+      "url": "https://www.le.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "乐视视频",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "咪咕视频",
+      "url": "https://www.miguvideo.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "中国移动视频平台，体育赛事直播",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "央视网",
+      "url": "https://www.cctv.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "中央广播电视总台官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "凤凰视频",
+      "url": "https://v.ifeng.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "凤凰网视频",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "AcFun",
+      "url": "https://www.acfun.cn",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "弹幕视频网站",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "虎牙直播",
+      "url": "https://www.huya.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "游戏直播平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "斗鱼",
+      "url": "https://www.douyu.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "游戏直播平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "YouTube",
+      "url": "https://www.youtube.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "全球视频分享平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Netflix",
+      "url": "https://www.netflix.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "流媒体影视平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "TED",
+      "url": "https://www.ted.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "TED 演讲视频",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "1905电影网",
+      "url": "https://www.1905.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "电影频道官方网站",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "豆瓣电影",
+      "url": "https://movie.douban.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "电影评分与影评社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "时光网",
+      "url": "https://www.mtime.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "电影资讯与购票",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "猫眼电影",
+      "url": "https://www.maoyan.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "电影票房与购票",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "淘票票",
+      "url": "https://www.taopiaopiao.com",
+      "category": "video",
+      "categoryName": "视频",
+      "description": "阿里影业购票平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "网易云音乐",
+      "url": "https://music.163.com",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "音乐社区与在线听歌",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "QQ音乐",
+      "url": "https://y.qq.com",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "腾讯音乐平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "酷狗音乐",
+      "url": "https://www.kugou.com",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "在线音乐平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "酷我音乐",
+      "url": "https://www.kuwo.cn",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "在线音乐平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "咪咕音乐",
+      "url": "https://music.migu.cn",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "中国移动音乐平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "千千音乐",
+      "url": "https://music.taihe.com",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "百度旗下音乐平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "喜马拉雅",
+      "url": "https://www.ximalaya.com",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "有声书与音频分享平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "荔枝",
+      "url": "https://www.lizhi.fm",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "语音直播与播客",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "蜻蜓FM",
+      "url": "https://www.qingting.fm",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "网络电台与有声内容",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Spotify",
+      "url": "https://open.spotify.com",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "全球流媒体音乐",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Apple Music",
+      "url": "https://music.apple.com/cn",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "苹果音乐服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "5sing",
+      "url": "https://5sing.kugou.com",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "原创音乐社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "唱吧",
+      "url": "https://www.changba.com",
+      "category": "music",
+      "categoryName": "音乐",
+      "description": "K歌与音乐社交",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "微信网页版",
+      "url": "https://wx.qq.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "微信网页登录",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "微博",
+      "url": "https://weibo.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "社交媒体平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "知乎",
+      "url": "https://www.zhihu.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "问答社区",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "小红书",
+      "url": "https://www.xiaohongshu.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "生活方式分享社区",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "豆瓣",
+      "url": "https://www.douban.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "书影音与兴趣社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "百度贴吧",
+      "url": "https://tieba.baidu.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "兴趣主题社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "QQ空间",
+      "url": "https://qzone.qq.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "腾讯社交空间",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "即刻",
+      "url": "https://web.okjike.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "兴趣社交应用",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "领英",
+      "url": "https://www.linkedin.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "职业社交平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "X",
+      "url": "https://x.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "海外社交平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Facebook",
+      "url": "https://www.facebook.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "海外社交平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Instagram",
+      "url": "https://www.instagram.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "图片社交平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Telegram",
+      "url": "https://web.telegram.org",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "即时通讯网页版",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Discord",
+      "url": "https://discord.com/app",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "游戏与社区聊天",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Reddit",
+      "url": "https://www.reddit.com",
+      "category": "social",
+      "categoryName": "社交",
+      "description": "海外论坛社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "淘宝",
+      "url": "https://www.taobao.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "综合购物平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "天猫",
+      "url": "https://www.tmall.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "品牌官方旗舰店平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "京东",
+      "url": "https://www.jd.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "自营电商平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "拼多多",
+      "url": "https://www.pinduoduo.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "社交电商平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "唯品会",
+      "url": "https://www.vip.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "品牌特卖平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "苏宁易购",
+      "url": "https://www.suning.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "家电数码购物",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "当当网",
+      "url": "https://www.dangdang.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "图书音像购物",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "网易严选",
+      "url": "https://you.163.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "网易自营生活品牌",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "小米商城",
+      "url": "https://www.mi.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "小米官方商城",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "华为商城",
+      "url": "https://www.vmall.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "华为官方商城",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "苹果商店",
+      "url": "https://www.apple.com.cn/shop",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "Apple 中国在线商店",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "闲鱼",
+      "url": "https://www.goofish.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "二手交易平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "转转",
+      "url": "https://www.zhuanzhuan.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "二手交易平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "什么值得买",
+      "url": "https://www.smzdm.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "购物攻略与优惠爆料",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "美团",
+      "url": "https://www.meituan.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "外卖与本地生活服务",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "饿了么",
+      "url": "https://www.ele.me",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "外卖订餐平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "大众点评",
+      "url": "https://www.dianping.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "商户点评与团购",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "1688",
+      "url": "https://www.1688.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "阿里巴巴批发平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "得物",
+      "url": "https://www.dewu.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "潮流商品交易平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "盒马",
+      "url": "https://www.freshippo.com",
+      "category": "shopping",
+      "categoryName": "购物",
+      "description": "盒马鲜生",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "今日头条",
+      "url": "https://www.toutiao.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "个性化资讯平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "澎湃新闻",
+      "url": "https://www.thepaper.cn",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "时政与思想类新闻",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "新华网",
+      "url": "https://www.xinhuanet.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "新华社官方网站",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "人民网",
+      "url": "https://www.people.com.cn",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "人民日报官方网站",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "央视新闻",
+      "url": "https://news.cctv.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "央视新闻频道",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "观察者网",
+      "url": "https://www.guancha.cn",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "时政评论与新闻",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "环球网",
+      "url": "https://www.huanqiu.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "环球时报旗下新闻站",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "中国新闻网",
+      "url": "https://www.chinanews.com.cn",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "中新社官方网站",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "凤凰网",
+      "url": "https://www.ifeng.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "综合新闻门户",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "腾讯新闻",
+      "url": "https://news.qq.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "腾讯新闻频道",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "网易新闻",
+      "url": "https://news.163.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "网易新闻频道",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "新浪新闻",
+      "url": "https://news.sina.com.cn",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "新浪新闻频道",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "搜狐新闻",
+      "url": "https://news.sohu.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "搜狐新闻频道",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "百度新闻",
+      "url": "https://news.baidu.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "百度新闻搜索",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "界面新闻",
+      "url": "https://www.jiemian.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "财经与商业新闻",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "财新网",
+      "url": "https://www.caixin.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "财经新闻与深度报道",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "第一财经",
+      "url": "https://www.yicai.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "财经媒体",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "36氪",
+      "url": "https://36kr.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "科技创投媒体",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "虎嗅",
+      "url": "https://www.huxiu.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "商业科技媒体",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "钛媒体",
+      "url": "https://www.tmtpost.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "科技财经媒体",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "极客公园",
+      "url": "https://www.geekpark.net",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "科技媒体与社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "爱范儿",
+      "url": "https://www.ifanr.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "科技生活媒体",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "少数派",
+      "url": "https://sspai.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "数字生活与效率工具媒体",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "机器之心",
+      "url": "https://www.jiqizhixin.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "AI 科技媒体",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "量子位",
+      "url": "https://www.qbitai.com",
+      "category": "news",
+      "categoryName": "新闻资讯",
+      "description": "AI 科技媒体",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "12306",
+      "url": "https://www.12306.cn",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "铁路官方购票",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "高德地图",
+      "url": "https://www.gaode.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "地图导航与出行",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "百度地图",
+      "url": "https://map.baidu.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "地图导航服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "腾讯地图",
+      "url": "https://map.qq.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "地图导航服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "中国天气网",
+      "url": "https://www.weather.com.cn",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "天气预报与气象服务",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "快递100",
+      "url": "https://www.kuaidi100.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "快递单号查询",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "菜鸟",
+      "url": "https://www.cainiao.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "快递包裹查询与寄件",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "顺丰速运",
+      "url": "https://www.sf-express.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "顺丰快递官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "中国邮政",
+      "url": "https://www.chinapost.com.cn",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "邮政服务官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "大麦网",
+      "url": "https://www.damai.cn",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "演出票务平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "下厨房",
+      "url": "https://www.xiachufang.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "菜谱与美食社区",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "美食杰",
+      "url": "https://www.meishij.net",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "菜谱网站",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "香哈网",
+      "url": "https://www.xiangha.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "菜谱与美食社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "汽车之家",
+      "url": "https://www.autohome.com.cn",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "汽车资讯与选车",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "易车网",
+      "url": "https://www.yiche.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "汽车资讯平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "懂车帝",
+      "url": "https://www.dongchedi.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "汽车资讯与社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "瓜子二手车",
+      "url": "https://www.guazi.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "二手车交易平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "贝壳找房",
+      "url": "https://www.ke.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "房产交易平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "链家",
+      "url": "https://www.lianjia.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "房产中介平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "安居客",
+      "url": "https://www.anjuke.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "房产信息平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "58同城",
+      "url": "https://www.58.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "分类信息平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "滴滴出行",
+      "url": "https://www.didiglobal.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "出行服务平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "携程旅行",
+      "url": "https://www.ctrip.com",
+      "category": "travel",
+      "categoryName": "旅行出行",
+      "description": "机票酒店预订",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "去哪儿旅行",
+      "url": "https://www.qunar.com",
+      "category": "travel",
+      "categoryName": "旅行出行",
+      "description": "机票酒店比价预订",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "飞猪旅行",
+      "url": "https://www.fliggy.com",
+      "category": "travel",
+      "categoryName": "旅行出行",
+      "description": "阿里旅行平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "同程旅行",
+      "url": "https://www.ly.com",
+      "category": "travel",
+      "categoryName": "旅行出行",
+      "description": "旅行预订平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "马蜂窝",
+      "url": "https://www.mafengwo.cn",
+      "category": "travel",
+      "categoryName": "旅行出行",
+      "description": "旅行攻略社区",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "途牛旅游",
+      "url": "https://www.tuniu.com",
+      "category": "travel",
+      "categoryName": "旅行出行",
+      "description": "旅游产品预订",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "穷游网",
+      "url": "https://www.qyer.com",
+      "category": "travel",
+      "categoryName": "旅行出行",
+      "description": "出境游攻略社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "猫途鹰",
+      "url": "https://www.tripadvisor.cn",
+      "category": "travel",
+      "categoryName": "旅行出行",
+      "description": "旅行点评平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Booking",
+      "url": "https://www.booking.com",
+      "category": "travel",
+      "categoryName": "旅行出行",
+      "description": "全球酒店预订",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Airbnb",
+      "url": "https://www.airbnb.cn",
+      "category": "travel",
+      "categoryName": "旅行出行",
+      "description": "民宿短租平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "航旅纵横",
+      "url": "https://www.umetrip.com",
+      "category": "travel",
+      "categoryName": "旅行出行",
+      "description": "航班动态与行程管理",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "中国铁路",
+      "url": "https://www.china-railway.com.cn",
+      "category": "travel",
+      "categoryName": "旅行出行",
+      "description": "国铁集团官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "中国大学MOOC",
+      "url": "https://www.icourse163.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "高校在线课程平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "学堂在线",
+      "url": "https://www.xuetangx.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "清华旗下慕课平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "网易公开课",
+      "url": "https://open.163.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "公开课视频平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "腾讯课堂",
+      "url": "https://ke.qq.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "在线教育平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "极客时间",
+      "url": "https://time.geekbang.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "IT 知识付费平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "得到",
+      "url": "https://www.dedao.cn",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "知识服务平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "微信读书",
+      "url": "https://weread.qq.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "电子书阅读平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "番茄小说",
+      "url": "https://fanqienovel.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "免费阅读小说平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "起点中文网",
+      "url": "https://www.qidian.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "网络小说平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "晋江文学城",
+      "url": "https://www.jjwxc.net",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "女性向文学平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "纵横中文网",
+      "url": "https://www.zongheng.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "网络小说平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "七猫小说",
+      "url": "https://www.qimao.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "免费阅读小说平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "掌阅",
+      "url": "https://www.ireader.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "数字阅读平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "中国知网",
+      "url": "https://www.cnki.net",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "学术文献数据库",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "万方数据",
+      "url": "https://www.wanfangdata.com.cn",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "学术文献数据库",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "百度学术",
+      "url": "https://xueshu.baidu.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "学术文献搜索",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "谷歌学术",
+      "url": "https://scholar.google.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "学术文献搜索",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "维基百科",
+      "url": "https://zh.wikipedia.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "自由的百科全书",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "百度百科",
+      "url": "https://baike.baidu.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "中文百科全书",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "有道词典",
+      "url": "https://dict.youdao.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "在线词典",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "金山词霸",
+      "url": "https://www.iciba.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "在线词典",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "扇贝",
+      "url": "https://www.shanbay.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "英语学习平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "新东方",
+      "url": "https://www.xdf.cn",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "教育培训机构",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "学而思",
+      "url": "https://www.xueersi.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "K12 教育机构",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "猿辅导",
+      "url": "https://www.yuanfudao.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "在线教育平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "作业帮",
+      "url": "https://www.zuoyebang.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "作业辅导平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "可汗学院",
+      "url": "https://www.khanacademy.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "免费在线课程",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Coursera",
+      "url": "https://www.coursera.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "全球在线课程平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "多邻国",
+      "url": "https://www.duolingo.cn",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "语言学习应用",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "腾讯文档",
+      "url": "https://docs.qq.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "在线协作文档",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "石墨文档",
+      "url": "https://shimo.im",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "在线协作文档",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "飞书",
+      "url": "https://www.feishu.cn",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "企业协作平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "钉钉",
+      "url": "https://www.dingtalk.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "企业办公平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "企业微信",
+      "url": "https://work.weixin.qq.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "企业通讯与办公",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "金山文档",
+      "url": "https://www.kdocs.cn",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "WPS 在线文档",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "语雀",
+      "url": "https://www.yuque.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "知识库与文档协作",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Notion",
+      "url": "https://www.notion.so",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "笔记与知识管理",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "印象笔记",
+      "url": "https://www.yinxiang.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "云笔记服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "有道云笔记",
+      "url": "https://note.youdao.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "云笔记服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "幕布",
+      "url": "https://mubu.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "大纲笔记工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "ProcessOn",
+      "url": "https://www.processon.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "在线流程图与思维导图",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "draw.io",
+      "url": "https://app.diagrams.net",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "免费在线绘图工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "百度网盘",
+      "url": "https://pan.baidu.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "云存储服务",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "阿里云盘",
+      "url": "https://www.aliyundrive.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "云存储服务",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "夸克网盘",
+      "url": "https://pan.quark.cn",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "云存储服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "123云盘",
+      "url": "https://www.123pan.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "云存储服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "蓝奏云",
+      "url": "https://www.lanzou.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "文件分享网盘",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "坚果云",
+      "url": "https://www.jianguoyun.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "同步网盘服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "腾讯微云",
+      "url": "https://www.weiyun.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "云存储服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "QQ邮箱",
+      "url": "https://mail.qq.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "腾讯邮箱",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "163邮箱",
+      "url": "https://mail.163.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "网易邮箱",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "126邮箱",
+      "url": "https://mail.126.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "网易邮箱",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Outlook",
+      "url": "https://outlook.live.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "微软邮箱",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Gmail",
+      "url": "https://mail.google.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "谷歌邮箱",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "新浪邮箱",
+      "url": "https://mail.sina.com.cn",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "新浪邮箱",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Canva可画",
+      "url": "https://www.canva.cn",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "在线设计平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "稿定设计",
+      "url": "https://www.gaoding.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "在线设计平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "创客贴",
+      "url": "https://www.chuangkit.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "在线设计平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "图怪兽",
+      "url": "https://818ps.com",
+      "category": "office",
+      "categoryName": "办公效率",
+      "description": "在线图片设计",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "在线工具箱",
+      "url": "https://tool.lu",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "常用在线小工具合集",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "草料二维码",
+      "url": "https://cli.im",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "二维码生成与美化",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "站长工具",
+      "url": "https://tool.chinaz.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "网站查询与SEO工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "爱站网",
+      "url": "https://www.aizhan.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "SEO 查询工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "iLovePDF",
+      "url": "https://www.ilovepdf.com/zh-cn",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "PDF 在线处理工具",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "Smallpdf",
+      "url": "https://smallpdf.com/cn",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "PDF 在线处理工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "PDF24",
+      "url": "https://tools.pdf24.org/zh",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "免费 PDF 工具集",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Convertio",
+      "url": "https://convertio.co/zh",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "在线文件格式转换",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "CloudConvert",
+      "url": "https://cloudconvert.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "在线文件格式转换",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "TinyPNG",
+      "url": "https://tinypng.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "图片压缩工具",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "Squoosh",
+      "url": "https://squoosh.app",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "谷歌图片压缩工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Remove.bg",
+      "url": "https://www.remove.bg/zh",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "AI 在线抠图",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "Photopea",
+      "url": "https://www.photopea.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "在线 PS 图片编辑",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "智图",
+      "url": "https://zhitu.isux.us",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "腾讯图片压缩工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "JSON在线解析",
+      "url": "https://www.json.cn",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "JSON 格式化与校验",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "BeJSON",
+      "url": "https://www.bejson.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "JSON 与开发工具集",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "菜鸟工具",
+      "url": "https://c.runoob.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "在线编程工具集",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "正则表达式测试",
+      "url": "https://regex101.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "正则在线调试",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Crontab Guru",
+      "url": "https://crontab.guru",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "Cron 表达式解释",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "IP138",
+      "url": "https://www.ip138.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "IP 地址查询",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "测速网",
+      "url": "https://www.speedtest.cn",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "网络速度测试",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Speedtest",
+      "url": "https://www.speedtest.net",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "全球测速平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Excalidraw",
+      "url": "https://excalidraw.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "手绘风在线白板",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "GitMind",
+      "url": "https://gitmind.cn",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "在线思维导图",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Figma",
+      "url": "https://www.figma.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "协作界面设计工具",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "即时设计",
+      "url": "https://js.design",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "国产在线 UI 设计工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "MasterGo",
+      "url": "https://mastergo.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "在线 UI 设计工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "蓝湖",
+      "url": "https://lanhuapp.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "产品设计协作平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "墨刀",
+      "url": "https://modao.cc",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "在线原型设计工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "iconfont",
+      "url": "https://www.iconfont.cn",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "阿里巴巴图标库",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "IconPark",
+      "url": "https://iconpark.oceanengine.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "字节跳动图标库",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Font Awesome",
+      "url": "https://fontawesome.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "图标字体库",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Unsplash",
+      "url": "https://unsplash.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "免费高清图片素材",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "Pexels",
+      "url": "https://www.pexels.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "免费图片视频素材",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Pixabay",
+      "url": "https://pixabay.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "免费素材库",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "千图网",
+      "url": "https://www.58pic.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "设计素材下载",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "包图网",
+      "url": "https://ibaotu.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "设计素材下载",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "摄图网",
+      "url": "https://699pic.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "摄影图片素材",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "昵图网",
+      "url": "https://www.nipic.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "图片素材共享",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "美图秀秀网页版",
+      "url": "https://xiuxiu.meitu.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "在线图片美化",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "AudioMass",
+      "url": "https://audiomass.co",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "在线音频剪辑",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Clipchamp",
+      "url": "https://clipchamp.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "在线视频剪辑",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Color Hunt",
+      "url": "https://colorhunt.co",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "配色方案灵感",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "uiGradients",
+      "url": "https://uigradients.com",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "渐变配色合集",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "短链接",
+      "url": "https://dwz.cn",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "百度短网址服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "DeepSeek",
+      "url": "https://chat.deepseek.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "国产大模型 AI 助手",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "豆包",
+      "url": "https://www.doubao.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "字节跳动 AI 助手",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "通义千问",
+      "url": "https://tongyi.aliyun.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "阿里大模型 AI 助手",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "文心一言",
+      "url": "https://yiyan.baidu.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "百度大模型 AI 助手",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Kimi",
+      "url": "https://www.kimi.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "月之暗面 AI 助手，长文本",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "智谱清言",
+      "url": "https://chatglm.cn",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "智谱 AI 助手",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "腾讯元宝",
+      "url": "https://yuanbao.tencent.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "腾讯 AI 助手",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "讯飞星火",
+      "url": "https://xinghuo.xfyun.cn",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "科大讯飞大模型",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "百川智能",
+      "url": "https://www.baichuan-ai.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "百川大模型",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "MiniMax",
+      "url": "https://www.minimaxi.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "MiniMax 大模型",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "阶跃星辰",
+      "url": "https://www.stepfun.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "阶跃大模型",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "ChatGPT",
+      "url": "https://chatgpt.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "OpenAI AI 助手",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Claude",
+      "url": "https://claude.ai",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "Anthropic AI 助手",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Gemini",
+      "url": "https://gemini.google.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "谷歌 AI 助手",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Copilot",
+      "url": "https://copilot.microsoft.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "微软 AI 助手",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Perplexity",
+      "url": "https://www.perplexity.ai",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "AI 搜索问答",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "秘塔AI搜索",
+      "url": "https://metaso.cn",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "国产 AI 搜索",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "天工AI",
+      "url": "https://www.tiangong.cn",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "昆仑万维 AI 助手",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "纳米AI搜索",
+      "url": "https://www.n.cn",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "360 AI 搜索",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "即梦AI",
+      "url": "https://jimeng.jianying.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "字节 AI 图片视频生成",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "可灵AI",
+      "url": "https://klingai.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "快手 AI 视频生成",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "海螺AI",
+      "url": "https://hailuoai.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "MiniMax AI 视频生成",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "LiblibAI",
+      "url": "https://www.liblib.art",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "AI 绘画模型社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Midjourney",
+      "url": "https://www.midjourney.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "AI 绘画工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Suno",
+      "url": "https://suno.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "AI 音乐生成",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "文心一格",
+      "url": "https://yige.baidu.com",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "百度 AI 绘画",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Hugging Face",
+      "url": "https://huggingface.co",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "AI 模型与数据集社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "魔搭社区",
+      "url": "https://modelscope.cn",
+      "category": "ai",
+      "categoryName": "AI工具",
+      "description": "阿里开源模型社区",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "GitHub",
+      "url": "https://github.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "代码托管与开源社区",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "Gitee",
+      "url": "https://gitee.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "国产代码托管平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "GitLab",
+      "url": "https://gitlab.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "代码托管与 DevOps",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Stack Overflow",
+      "url": "https://stackoverflow.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "编程问答社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "CSDN",
+      "url": "https://www.csdn.net",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "中文 IT 技术社区",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "博客园",
+      "url": "https://www.cnblogs.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "开发者博客社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "掘金",
+      "url": "https://juejin.cn",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "开发者技术社区",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "SegmentFault",
+      "url": "https://segmentfault.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "开发者问答社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "开源中国",
+      "url": "https://www.oschina.net",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "开源技术社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "V2EX",
+      "url": "https://www.v2ex.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "创意工作者社区",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "InfoQ中文站",
+      "url": "https://www.infoq.cn",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "技术资讯与会议",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "力扣",
+      "url": "https://leetcode.cn",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "算法刷题平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "牛客网",
+      "url": "https://www.nowcoder.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "求职刷题平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "洛谷",
+      "url": "https://www.luogu.com.cn",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "算法竞赛平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "菜鸟教程",
+      "url": "https://www.runoob.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "编程入门教程",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "W3School",
+      "url": "https://www.w3school.com.cn",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Web 技术教程",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "廖雪峰的官方网站",
+      "url": "https://liaoxuefeng.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "编程教程",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "阮一峰的网络日志",
+      "url": "https://www.ruanyifeng.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "技术博客与周刊",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "MDN Web Docs",
+      "url": "https://developer.mozilla.org/zh-CN",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Web 开发文档",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "npm",
+      "url": "https://www.npmjs.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "JavaScript 包管理",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "PyPI",
+      "url": "https://pypi.org",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Python 包索引",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Docker Hub",
+      "url": "https://hub.docker.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "容器镜像仓库",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "阿里云",
+      "url": "https://www.aliyun.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "阿里云计算平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "腾讯云",
+      "url": "https://cloud.tencent.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "腾讯云计算平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "华为云",
+      "url": "https://www.huaweicloud.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "华为云计算平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "百度智能云",
+      "url": "https://cloud.baidu.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "百度云计算平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "火山引擎",
+      "url": "https://www.volcengine.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "字节云服务平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "七牛云",
+      "url": "https://www.qiniu.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "云存储与 CDN",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Cloudflare",
+      "url": "https://www.cloudflare.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "CDN 与网络安全",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Vercel",
+      "url": "https://vercel.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "前端部署平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "CodePen",
+      "url": "https://codepen.io",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "前端代码演示社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Replit",
+      "url": "https://replit.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "在线编程环境",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Apifox",
+      "url": "https://apifox.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "API 设计调试工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Can I use",
+      "url": "https://caniuse.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "浏览器兼容性查询",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "站酷",
+      "url": "https://www.zcool.com.cn",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "设计师社区",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "花瓣网",
+      "url": "https://huaban.com",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "图片灵感采集",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "Dribbble",
+      "url": "https://dribbble.com",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "设计作品社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Behance",
+      "url": "https://www.behance.net",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "Adobe 设计作品社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Pinterest",
+      "url": "https://www.pinterest.com",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "图片灵感发现",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "UI中国",
+      "url": "https://www.ui.cn",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "UI 设计社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "优设网",
+      "url": "https://www.uisdc.com",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "设计师学习平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "数英网",
+      "url": "https://www.digitaling.com",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "数字营销与创意",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "TOPYS",
+      "url": "https://www.topys.cn",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "创意内容平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "古田路9号",
+      "url": "https://www.gtn9.com",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "品牌创意平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "字体天下",
+      "url": "https://www.fonts.net.cn",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "字体下载与预览",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "字由",
+      "url": "https://www.hellofont.cn",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "字体管理工具",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "方正字库",
+      "url": "https://www.foundertype.com",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "方正字体官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "汉仪字库",
+      "url": "https://www.hanyi.com.cn",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "汉仪字体官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "视觉中国",
+      "url": "https://www.vcg.com",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "正版图片素材",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "图虫",
+      "url": "https://tuchong.com",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "摄影师社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "500px",
+      "url": "https://500px.com.cn",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "摄影社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "ArchDaily",
+      "url": "https://www.archdaily.cn",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "建筑设计平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "谷德设计网",
+      "url": "https://www.gooood.cn",
+      "category": "design",
+      "categoryName": "设计",
+      "description": "建筑景观设计",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Steam",
+      "url": "https://store.steampowered.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "PC 游戏平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "Epic Games",
+      "url": "https://www.epicgames.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "游戏商店平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "WeGame",
+      "url": "https://www.wegame.com.cn",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "腾讯游戏平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "4399小游戏",
+      "url": "https://www.4399.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "小游戏平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "7k7k",
+      "url": "https://www.7k7k.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "小游戏平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "游民星空",
+      "url": "https://www.gamersky.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "游戏资讯与攻略",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "游侠网",
+      "url": "https://www.ali213.net",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "游戏下载与攻略",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "3DM游戏网",
+      "url": "https://www.3dmgame.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "游戏资讯与补丁",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "17173",
+      "url": "https://www.17173.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "网络游戏门户",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "TapTap",
+      "url": "https://www.taptap.cn",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "手游发现社区",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "杉果游戏",
+      "url": "https://www.sonkwo.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "正版游戏商城",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "GOG",
+      "url": "https://www.gog.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "无 DRM 游戏平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "itch.io",
+      "url": "https://itch.io",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "独立游戏平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "王者荣耀",
+      "url": "https://pvp.qq.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "王者荣耀官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "原神",
+      "url": "https://ys.mihoyo.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "原神官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "崩坏：星穹铁道",
+      "url": "https://sr.mihoyo.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "星穹铁道官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "英雄联盟",
+      "url": "https://lol.qq.com",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "英雄联盟官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Minecraft",
+      "url": "https://www.minecraft.net/zh-hans",
+      "category": "game",
+      "categoryName": "游戏",
+      "description": "我的世界官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "东方财富网",
+      "url": "https://www.eastmoney.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "财经门户与行情",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "同花顺",
+      "url": "https://www.10jqka.com.cn",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "股票行情与资讯",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "新浪财经",
+      "url": "https://finance.sina.com.cn",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "财经新闻频道",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "腾讯财经",
+      "url": "https://finance.qq.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "财经新闻频道",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "网易财经",
+      "url": "https://money.163.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "财经新闻频道",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "和讯网",
+      "url": "https://www.hexun.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "财经资讯平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "雪球",
+      "url": "https://xueqiu.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "投资交流社区",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "巨潮资讯",
+      "url": "https://www.cninfo.com.cn",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "上市公司信息披露",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "上海证券交易所",
+      "url": "https://www.sse.com.cn",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "上交所官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "深圳证券交易所",
+      "url": "https://www.szse.cn",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "深交所官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "中国人民银行",
+      "url": "https://www.pbc.gov.cn",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "央行官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "国家统计局",
+      "url": "https://www.stats.gov.cn",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "官方统计数据",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "支付宝",
+      "url": "https://www.alipay.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "支付平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "云闪付",
+      "url": "https://www.95516.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "银联支付平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "工商银行",
+      "url": "https://www.icbc.com.cn",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "工行官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "建设银行",
+      "url": "https://www.ccb.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "建行官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "农业银行",
+      "url": "https://www.abchina.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "农行官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "中国银行",
+      "url": "https://www.boc.cn",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "中行官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "招商银行",
+      "url": "https://www.cmbchina.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "招行官网",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "天眼查",
+      "url": "https://www.tianyancha.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "企业信息查询",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "企查查",
+      "url": "https://www.qcc.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "企业信息查询",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "爱企查",
+      "url": "https://aiqicha.baidu.com",
+      "category": "finance",
+      "categoryName": "财经",
+      "description": "百度企业信息查询",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "丁香医生",
+      "url": "https://dxy.cn",
+      "category": "health",
+      "categoryName": "健康",
+      "description": "医疗健康平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "好大夫在线",
+      "url": "https://www.haodf.com",
+      "category": "health",
+      "categoryName": "健康",
+      "description": "在线问诊平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "春雨医生",
+      "url": "https://www.chunyu.me",
+      "category": "health",
+      "categoryName": "健康",
+      "description": "在线问诊平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "微医",
+      "url": "https://www.guahao.com",
+      "category": "health",
+      "categoryName": "健康",
+      "description": "挂号与在线问诊",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "京东健康",
+      "url": "https://www.jdh.com",
+      "category": "health",
+      "categoryName": "健康",
+      "description": "医药健康平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "阿里健康",
+      "url": "https://www.alihealth.cn",
+      "category": "health",
+      "categoryName": "健康",
+      "description": "医药健康平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "1药网",
+      "url": "https://www.111.com.cn",
+      "category": "health",
+      "categoryName": "健康",
+      "description": "网上药店",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Keep",
+      "url": "https://www.gotokeep.com",
+      "category": "health",
+      "categoryName": "健康",
+      "description": "运动健身平台",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "咕咚",
+      "url": "https://www.codoon.com",
+      "category": "health",
+      "categoryName": "健康",
+      "description": "运动社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "薄荷健康",
+      "url": "https://www.boohee.com",
+      "category": "health",
+      "categoryName": "健康",
+      "description": "食物热量查询",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "华军软件园",
+      "url": "https://www.onlinedown.net",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "软件下载站",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "太平洋下载",
+      "url": "https://dl.pconline.com.cn",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "软件下载站",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "中关村在线下载",
+      "url": "https://download.zol.com.cn",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "软件下载站",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "非凡软件站",
+      "url": "https://www.crsky.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "软件下载站",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "系统之家",
+      "url": "https://www.xitongzhijia.net",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "系统与软件下载",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "果核剥壳",
+      "url": "https://www.ghxi.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "绿色软件分享",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "异次元软件",
+      "url": "https://www.iplaysoft.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "软件推荐博客",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "小众软件",
+      "url": "https://www.appinn.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "软件推荐博客",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "吾爱破解",
+      "url": "https://www.52pojie.cn",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "软件安全论坛",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "远景论坛",
+      "url": "https://bbs.pcbeta.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Windows 技术论坛",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "驱动之家",
+      "url": "https://www.mydrivers.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "驱动与硬件资讯",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "IT之家",
+      "url": "https://www.ithome.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "科技资讯媒体",
+      "featured": true,
+      "vpn": false
+    },
+    {
+      "name": "中关村在线",
+      "url": "https://www.zol.com.cn",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "数码产品资讯",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "太平洋电脑网",
+      "url": "https://www.pconline.com.cn",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "数码产品资讯",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "WebUtils 在线工具集",
+      "url": "https://tools.realtime-ai.chat/",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "1000+ 纯前端在线工具大全",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "WebUtils · JSON 工具",
+      "url": "https://tools.realtime-ai.chat/tools/data/json-flattener.html",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "JSON 格式化与处理",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "WebUtils · 时间戳",
+      "url": "https://tools.realtime-ai.chat/tools/time/timestamp.html",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "Unix 时间戳转换",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "WebUtils · Cron 表达式",
+      "url": "https://tools.realtime-ai.chat/tools/time/cron-parser.html",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "Cron 表达式解析",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "WebUtils · 正则测试",
+      "url": "https://tools.realtime-ai.chat/tools/dev/regex-find-replace-tester.html",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "正则表达式测试",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "WebUtils · Base64",
+      "url": "https://tools.realtime-ai.chat/tools/dev/base64.html",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "Base64 编解码",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "WebUtils · UUID 生成",
+      "url": "https://tools.realtime-ai.chat/tools/generator/uuid-generator.html",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "UUID 在线生成",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "WebUtils · 二维码生成",
+      "url": "https://tools.realtime-ai.chat/tools/generator/qrcode-generator.html",
+      "category": "tools",
+      "categoryName": "在线工具",
+      "description": "二维码在线生成",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "WorldCat",
+      "url": "https://search.worldcat.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "全球图书馆馆藏搜索",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "HAL",
+      "url": "https://hal.science/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "法国开放科研档案平台，提供论文、预印本、报告和机构研究成果存档。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "ORCID",
+      "url": "https://orcid.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "研究者身份标识平台，提供学者 ID、作品归属、机构关联和研究履历管理",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "SciELO",
+      "url": "https://scielo.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "SciELO 的学术资源入口，面向 开放获取、拉美、期刊 等研究资料、论文检索或科研…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Redalyc",
+      "url": "https://www.redalyc.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "Redalyc 的学术资源入口，面向 开放获取、期刊、拉美 等研究资料、论文检索或科…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Dialnet",
+      "url": "https://dialnet.unirioja.es/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "Dialnet 的学术资源入口，面向 西语、论文、学术 等研究资料、论文检索或科研工…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Cairn.info",
+      "url": "https://www.cairn.info/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "Cairn.info 的学术资源入口，面向 法语、学术、期刊 等研究资料、论文检索或…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Persée",
+      "url": "https://www.persee.fr/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "Persée 的学术资源入口，面向 法语、开放获取、期刊 等研究资料、论文检索或科研…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "OpenEdition Journals",
+      "url": "https://journals.openedition.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "OpenEdition Journals 的学术资源入口，面向 人文社科、开放获取、…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "J-STAGE",
+      "url": "https://www.jstage.jst.go.jp/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "J-STAGE 的学术资源入口，面向 日本、学术、期刊 等研究资料、论文检索或科研工…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "CiNii Research",
+      "url": "https://cir.nii.ac.jp/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "CiNii Research 的学术资源入口，面向 日本、论文、学术搜索 等研究资料…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "AlternativeTo",
+      "url": "https://alternativeto.net",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "软件替代品搜索和推荐网站",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Flathub",
+      "url": "https://flathub.org",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Linux Flatpak 应用分发平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Snapcraft",
+      "url": "https://snapcraft.io",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Ubuntu Snap 应用商店",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "F-Droid",
+      "url": "https://f-droid.org",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Android 开源应用商店",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Microsoft Store",
+      "url": "https://apps.microsoft.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "微软应用商店网页版入口，提供 Windows 应用搜索、安装链接和软件详情。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Apple App Store",
+      "url": "https://www.apple.com/app-store/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Apple 应用商店入口，提供 iPhone、iPad、Mac 应用发现和官方商店信…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Google Play",
+      "url": "https://play.google.com/store",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Google Play 商店，提供 Android 应用、游戏、图书、影视和设备内容…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Mozilla Add-ons",
+      "url": "https://addons.mozilla.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Firefox 扩展和主题商店，提供浏览器插件、隐私工具、主题和开发者资料",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Chrome Web Store",
+      "url": "https://chromewebstore.google.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Chrome 扩展商店，提供浏览器扩展、主题、评分和安装入口",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Microsoft Edge Add-ons",
+      "url": "https://microsoftedge.microsoft.com/addons/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Edge 浏览器扩展商店，提供插件、主题、评分和安装入口",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Aptoide",
+      "url": "https://en.aptoide.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Android 应用商店，提供 APK 下载、应用目录、版本记录和替代商店入口",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Uptodown",
+      "url": "https://www.uptodown.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "西班牙软件下载站，提供 Android、Windows、Mac 应用下载和旧版本归档",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Snap Store",
+      "url": "https://snapcraft.io/store",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Ubuntu Snap 应用商店入口，提供 Linux 应用、版本、安装命令和发布者…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "AlternativeTo Browse",
+      "url": "https://alternativeto.net/browse/search/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "AlternativeTo 浏览入口，提供软件替代品、平台筛选、开源选项和用户推荐",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "VLC",
+      "url": "https://www.videolan.org/vlc/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "VLC 的应用入口，提供 播放器、开源、多媒体 相关的软件主页、下载或应用发现服务。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "GIMP",
+      "url": "https://www.gimp.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "GIMP 的应用入口，提供 图像、开源、设计 相关的软件主页、下载或应用发现服务。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Inkscape",
+      "url": "https://inkscape.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Inkscape 的应用入口，提供 矢量、开源、设计 相关的软件主页、下载或应用发现…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "LibreOffice",
+      "url": "https://www.libreoffice.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "LibreOffice 的应用入口，提供 办公、开源、文档 相关的软件主页、下载或应…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Audacity",
+      "url": "https://www.audacityteam.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Audacity 的应用入口，提供 音频、开源、编辑 相关的软件主页、下载或应用发现…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "OBS Studio",
+      "url": "https://obsproject.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "OBS Studio 的应用入口，提供 直播、录屏、开源 相关的软件主页、下载或应用…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Calibre",
+      "url": "https://calibre-ebook.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Calibre 的应用入口，提供 电子书、管理、开源 相关的软件主页、下载或应用发现…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Notepad++",
+      "url": "https://notepad-plus-plus.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Notepad++ 的应用入口，提供 编辑器、Windows、开源 相关的软件主页、…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Thunderbird",
+      "url": "https://www.thunderbird.net/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Thunderbird 的应用入口，提供 邮箱、开源、客户端 相关的软件主页、下载或…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Joplin",
+      "url": "https://joplinapp.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Joplin 的应用入口，提供 笔记、开源、同步 相关的软件主页、下载或应用发现服务…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Anki",
+      "url": "https://apps.ankiweb.net/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Anki 的应用入口，提供 记忆、学习、开源 相关的软件主页、下载或应用发现服务。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "QGIS",
+      "url": "https://qgis.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "QGIS 的应用入口，提供 地图、GIS、开源 相关的软件主页、下载或应用发现服务。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Krita",
+      "url": "https://krita.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Krita 的应用入口，提供 绘画、开源、设计 相关的软件主页、下载或应用发现服务。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "VGift.us",
+      "url": "https://vgift.us/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "电子贺卡与动态信封工具，提供简体中文界面和图文家书示例，适合节日祝福、亲友问候等场景…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Doc2X",
+      "url": "https://doc2x.noedgeai.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "面向 PDF、扫描件和图片的文档解析与翻译工具，可识别公式、表格和版面，并导出 Wo…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "GitLab",
+      "url": "https://about.gitlab.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "代码托管、CI/CD 和 DevOps 平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "MDN Web Docs",
+      "url": "https://developer.mozilla.org",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Web 技术文档",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "VS Code",
+      "url": "https://code.visualstudio.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "微软代码编辑器官网，提供 VS Code 下载、扩展市场、文档和远程开发资料。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "PHP Docs",
+      "url": "https://www.php.net/docs.php",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "PHP 官方文档，提供语言语法、标准库、扩展、函数参考和版本资料。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Flexbox Froggy",
+      "url": "https://flexboxfroggy.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "通过青蛙与荷叶的互动关卡学习 CSS Flexbox，练习对齐、排列和换行，支持简体…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Full Stack Open 全栈公开课",
+      "url": "https://fullstackopen.com/zh/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "赫尔辛基大学的免费 Web 全栈课程，涵盖 React、Node.js、测试与数据库…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Grid Garden",
+      "url": "https://cssgridgarden.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "通过给菜园浇水的互动关卡学习 CSS Grid，练习网格行列、区域与布局，支持简体中…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Learn Git Branching",
+      "url": "https://learngitbranching.js.org/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "交互式 Git 学习工具，通过可视化提交树和练习关卡讲解分支、合并、变基与远程协作；…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Regex Learn 中文版",
+      "url": "https://regexlearn.com/zh-cn",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "免费的开源正则表达式学习工具，提供简体中文分步课程、语法备忘单和在线测试游乐场，帮助…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "TypeScript 入门教程",
+      "url": "https://ts.xcatliu.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "面向已有 JavaScript 基础的中文 TypeScript 入门教程，讲解类型…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "OI Wiki",
+      "url": "https://oi-wiki.org/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "社区维护的中文算法与编程竞赛知识库，提供数据结构、动态规划、图论、计算几何和竞赛工具…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "tldr pages",
+      "url": "https://tldr.sh/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "社区维护的命令行速查手册，用简短示例说明 Linux、macOS、Windows 等…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "VisuAlgo 中文版",
+      "url": "https://visualgo.net/zh",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "通过交互动画学习数据结构与算法，提供排序、链表、树和图算法的中文讲解，可自行输入数据…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "动手学深度学习",
+      "url": "https://zh.d2l.ai/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "面向中文读者的开源深度学习教材，将数学讲解、可运行代码和讨论结合起来，涵盖基础知识、…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Hello 算法",
+      "url": "https://www.hello-algo.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "开源的数据结构与算法教程，提供中文图解、多种编程语言示例、在线阅读及练习，适合算法入…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "现代 JavaScript 教程",
+      "url": "https://zh.javascript.info/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "现代 JavaScript 教程的中文版本，系统讲解语言基础、对象、异步编程、浏览器…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Google Maps",
+      "url": "https://www.google.com/maps",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "地图、路线、地点查询和生活服务入口",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wise",
+      "url": "https://wise.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "国际汇款和多币种账户服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "PayPal",
+      "url": "https://www.paypal.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "在线支付服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Remitly",
+      "url": "https://www.remitly.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "国际汇款服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Western Union",
+      "url": "https://www.westernunion.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "国际汇款服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "XE",
+      "url": "https://www.xe.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "汇率查询和货币换算",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Airbnb",
+      "url": "https://www.airbnb.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "短租和住宿预订平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Skyscanner",
+      "url": "https://www.skyscanner.net",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "机票和旅行搜索平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Tripadvisor",
+      "url": "https://www.tripadvisor.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "旅行点评和攻略平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Rome2Rio",
+      "url": "https://www.rome2rio.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "跨城市交通路线查询",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Meetup",
+      "url": "https://www.meetup.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "线下活动和兴趣小组平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Eventbrite",
+      "url": "https://www.eventbrite.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "活动发布和报名平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Indeed",
+      "url": "https://www.indeed.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "招聘和职位搜索平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Glassdoor",
+      "url": "https://www.glassdoor.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "公司评价、薪资和职位信息",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Trustpilot",
+      "url": "https://www.trustpilot.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "商家评价和用户评分平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Duolingo",
+      "url": "https://www.duolingo.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "语言学习平台",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "DeepL",
+      "url": "https://www.deepl.com",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "在线翻译服务",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Google Flights",
+      "url": "https://www.google.com/travel/flights",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "Google 机票搜索入口，提供航班比价、日期价格图、航线筛选和预订跳转。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Kayak",
+      "url": "https://www.kayak.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "旅行搜索平台，核心提供机票、酒店、租车、套餐和价格提醒查询。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Expedia",
+      "url": "https://www.expedia.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "综合旅行预订平台，提供机票、酒店、租车、度假套餐和行程管理。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Hotels.com",
+      "url": "https://www.hotels.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "酒店预订平台，核心提供住宿搜索、价格比较、评价和会员奖励。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Hostelworld",
+      "url": "https://www.hostelworld.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "青年旅舍预订平台，提供旅舍搜索、背包客评价、地图和低预算住宿。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Agoda",
+      "url": "https://www.agoda.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "亚洲常用住宿预订平台，提供酒店、民宿、公寓和旅行优惠搜索。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Trivago",
+      "url": "https://www.trivago.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "酒店比价搜索平台，核心提供多平台住宿价格比较、筛选和预订跳转。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Flightradar24",
+      "url": "https://www.flightradar24.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "实时航班地图，核心提供全球飞机位置、航班号、航线和机场动态。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Weather.com",
+      "url": "https://weather.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "天气服务入口，提供本地天气、小时预报、雷达图、灾害预警和空气质量信息。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "AccuWeather",
+      "url": "https://www.accuweather.com/en/world-weather",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "全球天气预报服务，提供城市天气、雷达、长期预报和恶劣天气提醒。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Windy",
+      "url": "https://www.windy.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "天气地图工具，核心提供风场、降雨、雷达、气压和多模型气象可视化。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "OpenStreetMap",
+      "url": "https://www.openstreetmap.org/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "开放地图项目，提供全球地图浏览、地点查询、路线信息和可编辑地理数据。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Citymapper",
+      "url": "https://citymapper.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "城市交通规划工具，提供公交、地铁、步行、骑行和多方式路线规划。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Moovit",
+      "url": "https://moovitapp.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "公共交通路线工具，提供公交地铁查询、实时到站、换乘和城市出行指南。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Transit",
+      "url": "https://transitapp.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "公共交通应用，核心提供实时到站、路线规划、共享单车和城市通勤信息。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Uber",
+      "url": "https://www.uber.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "网约车和出行平台，提供叫车、价格估算、行程管理和部分城市外卖服务入口。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Bolt",
+      "url": "https://bolt.eu/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "欧洲和多地出行平台，提供网约车、滑板车、共享出行和外卖入口。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Trainline",
+      "url": "https://www.thetrainline.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "欧洲火车和巴士票务平台，提供车次查询、票价比较、订票和电子票管理。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Interrail（原 Eurail）",
+      "url": "https://www.interrail.com/en-int",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "欧洲铁路通票与旅行规划平台，原 Eurail 与 Interrail 已统一为 In…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Rail Europe",
+      "url": "https://www.raileurope.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "欧洲火车票平台，提供跨国列车查询、订票、通票和旅行路线规划",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "FlixBus",
+      "url": "https://www.flixbus.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "长途巴士平台，提供欧洲和多国巴士路线、票价、订票和站点信息",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Vrbo",
+      "url": "https://www.vrbo.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "度假短租平台，提供整套房源、家庭旅行住宿、评价和预订管理",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "HomeExchange",
+      "url": "https://www.homeexchange.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "换房旅行平台，提供会员住房交换、目的地搜索和家庭旅行住宿选择",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Meteoblue",
+      "url": "https://www.meteoblue.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "气象预报平台，提供地图、逐小时预报、气候图、风场和专业气象数据",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Organic Maps",
+      "url": "https://organicmaps.app/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "离线地图和导航应用，提供基于 OpenStreetMap 的步行、骑行和驾车导航",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Komoot",
+      "url": "https://www.komoot.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "户外路线规划平台，提供徒步、骑行、山地车路线、导航和社区推荐",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "AllTrails",
+      "url": "https://www.alltrails.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "徒步路线平台，提供步道地图、难度、照片、评价和离线导航",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wikiloc",
+      "url": "https://www.wikiloc.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "户外路线分享平台，提供徒步、骑行、跑步、GPS 轨迹和离线地图",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "HappyCow",
+      "url": "https://www.happycow.net/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "素食餐厅发现工具，提供全球素食餐厅、商店、评价和地图搜索",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "OpenTable",
+      "url": "https://www.opentable.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "餐厅预订平台，提供餐厅搜索、评价、空位时间和在线订位功能",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "TheFork",
+      "url": "https://www.thefork.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "欧洲餐厅预订平台，提供餐厅搜索、折扣、评价和在线订位功能",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wise Currency Converter",
+      "url": "https://wise.com/gb/currency-converter/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "Wise 汇率换算工具，提供实时汇率、历史走势和多币种金额转换",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Google Travel",
+      "url": "https://www.google.com/travel/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "Google 旅行入口，整合机票、酒店、目的地、行程保存和旅行搜索功能",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Kiwi.com",
+      "url": "https://www.kiwi.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "Kiwi.com 的生活出行入口，面向 机票、旅行、搜索 等海外生活、旅行或日常服务…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Omio",
+      "url": "https://www.omio.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "Omio 的生活出行入口，面向 交通、欧洲、预订 等海外生活、旅行或日常服务场景。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "GetYourGuide",
+      "url": "https://www.getyourguide.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "GetYourGuide 的生活出行入口，面向 旅行、体验、预订 等海外生活、旅行或…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Viator",
+      "url": "https://www.viator.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "Viator 的生活出行入口，面向 旅行、体验、预订 等海外生活、旅行或日常服务场景…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Klook",
+      "url": "https://www.klook.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "Klook 的生活出行入口，面向 旅行、亚洲、体验 等海外生活、旅行或日常服务场景。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "KKday",
+      "url": "https://www.kkday.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "KKday 的生活出行入口，面向 旅行、亚洲、体验 等海外生活、旅行或日常服务场景。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Trip.com",
+      "url": "https://www.trip.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "Trip.com 的生活出行入口，面向 旅行、机票、酒店 等海外生活、旅行或日常服务…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Monito",
+      "url": "https://www.monito.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "Monito 的生活出行入口，面向 汇款、比较、金融 等海外生活、旅行或日常服务场景…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Revolut",
+      "url": "https://www.revolut.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "Revolut 的生活出行入口，面向 金融、旅行、支付 等海外生活、旅行或日常服务场…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "N26",
+      "url": "https://n26.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "N26 的生活出行入口，面向 银行、欧洲、支付 等海外生活、旅行或日常服务场景。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Expat.com",
+      "url": "https://www.expat.com/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "Expat.com 的生活出行入口，面向 海外生活、社区、指南 等海外生活、旅行或日…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Internations",
+      "url": "https://www.internations.org/",
+      "category": "life",
+      "categoryName": "生活服务",
+      "description": "Internations 的生活出行入口，面向 海外生活、社交、城市 等海外生活、旅…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wikipedia",
+      "url": "https://www.wikipedia.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "多语言自由百科全书",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wiktionary",
+      "url": "https://www.wiktionary.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "多语言自由词典",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wikisource",
+      "url": "https://wikisource.org/wiki/Wikisource:Main_Page",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "自由文本和文献资料库",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wikibooks",
+      "url": "https://www.wikibooks.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "自由教材和学习资料",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wikimedia Commons",
+      "url": "https://commons.wikimedia.org/wiki/Main_Page",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "自由媒体文件库",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wikidata",
+      "url": "https://www.wikidata.org/wiki/Wikidata:Main_Page",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放知识图谱和结构化数据项目",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Fandom",
+      "url": "https://www.fandom.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "影视、游戏、动漫等粉丝百科社区",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Europeana",
+      "url": "https://www.europeana.eu",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "欧洲数字文化遗产平台，聚合艺术、图书、影像和音乐等馆藏",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wikivoyage",
+      "url": "https://www.wikivoyage.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "维基媒体旅行指南，提供目的地介绍、交通、住宿、景点和实用旅行信息。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wikiquote",
+      "url": "https://www.wikiquote.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "多语言自由语录库，核心提供人物、作品和主题相关引用资料。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wikinews",
+      "url": "https://www.wikinews.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "维基媒体新闻项目，提供多语言开放新闻写作和存档入口。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wikiversity",
+      "url": "https://www.wikiversity.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "维基媒体学习资源项目，提供课程、学习计划、开放教学材料和研究资料。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Wikispecies",
+      "url": "https://species.wikimedia.org/wiki/Main_Page",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "物种分类资料库，核心提供生物分类、学名、参考文献和物种条目。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "UNESCO World Heritage Centre",
+      "url": "https://whc.unesco.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "联合国教科文组织世界遗产中心，提供遗产名录、地图和保护资料。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Merck Manuals",
+      "url": "https://www.merckmanuals.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "默沙东医学手册，提供面向公众和专业人士的疾病、症状和治疗说明。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Google Arts & Culture",
+      "url": "https://artsandculture.google.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "艺术与文化资料平台，提供博物馆馆藏、虚拟展览、艺术家和文化专题。",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "iNaturalist",
+      "url": "https://www.inaturalist.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "自然观察社区和资料库，提供物种识别、观察记录、地图和公民科学项目",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Open Food Facts",
+      "url": "https://world.openfoodfacts.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放食品资料库，提供食品营养、配料、条码、标签和全球产品数据",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "OpenStreetMap Wiki",
+      "url": "https://wiki.openstreetmap.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "OpenStreetMap 文档百科，提供地图标注、编辑规则、工具和社区资料",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "WikiArt",
+      "url": "https://www.wikiart.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "视觉艺术百科，提供艺术家、作品、流派、时期和高清艺术图像资料",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Gallica",
+      "url": "https://gallica.bnf.fr/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "Gallica 的开放资料入口，提供 数字图书馆、法国、档案 相关的数据库、档案或公…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "运动营养健康指南",
+      "url": "https://jiangweiqi001.github.io/sports-nutrition-health/search.html",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "面向普通成年人的中文运动、营养与健康知识库，可检索力量训练、跑步、日常饮食和训练恢复…",
+      "featured": false,
+      "vpn": false
+    },
+    {
+      "name": "Semantic Scholar",
+      "url": "https://www.semanticscholar.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "学术论文搜索和发现平台",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "JSTOR",
+      "url": "https://www.jstor.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "学术期刊、书籍和资料库",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Project MUSE",
+      "url": "https://muse.jhu.edu",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "人文社科期刊和图书平台",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "SSRN",
+      "url": "https://www.ssrn.com",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "社会科学和法学等领域论文平台",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "DOAJ",
+      "url": "https://doaj.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放获取期刊目录",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "OpenAlex",
+      "url": "https://openalex.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放学术数据目录",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Crossref",
+      "url": "https://www.crossref.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "DOI 和学术出版元数据组织",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "CORE",
+      "url": "https://core.ac.uk",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放获取研究论文聚合平台",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "BASE",
+      "url": "https://www.base-search.net",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "学术搜索引擎",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "ResearchGate",
+      "url": "https://www.researchgate.net",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "学术社交与论文分享平台",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Academia.edu",
+      "url": "https://www.academia.edu",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "学术论文分享和研究者平台",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "DOAB",
+      "url": "https://www.doabooks.org",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放获取学术图书目录，收录同行评审开放图书",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Europe PMC",
+      "url": "https://europepmc.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "欧洲生命科学文献平台，提供论文、预印本、项目资助和引用检索。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "medRxiv",
+      "url": "https://www.medrxiv.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "医学预印本平台，核心提供尚未同行评审的临床和健康科学研究论文。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "bioRxiv",
+      "url": "https://www.biorxiv.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "生命科学预印本平台，提供生物学研究论文、分类浏览和早期成果发布。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "ChemRxiv",
+      "url": "https://chemrxiv.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "化学预印本平台，核心提供化学、材料和相关领域早期研究论文。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Zenodo",
+      "url": "https://zenodo.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "通用科研成果仓库，提供数据集、软件、论文、报告和 DOI 发布。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "OSF",
+      "url": "https://osf.io/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放科学框架，提供研究项目管理、预注册、资料共享和协作空间。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Figshare",
+      "url": "https://figshare.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "科研数据和成果共享平台，提供数据集、图表、论文补充材料和 DOI。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "RePEc",
+      "url": "http://repec.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "经济学研究论文网络，核心提供经济学论文、作者、机构和工作论文索引。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "IDEAS",
+      "url": "https://ideas.repec.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "RePEc 旗下经济学文献搜索入口，提供论文、作者、引用和期刊资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "EconPapers",
+      "url": "https://econpapers.repec.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "经济学论文搜索入口，基于 RePEc 提供论文、图书章节和作者资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "DBLP",
+      "url": "https://dblp.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "计算机科学文献索引，提供作者、论文、会议、期刊和出版关系检索。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "ACL Anthology",
+      "url": "https://aclanthology.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "计算语言学论文库，提供 ACL 相关会议、期刊和自然语言处理论文全文。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "PhilPapers",
+      "url": "https://philpapers.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "哲学文献索引，核心提供论文、书籍、主题分类、作者和期刊资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "ACM Digital Library",
+      "url": "https://dl.acm.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "ACM 数字图书馆，提供计算机科学期刊、会议论文和出版物检索。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "IEEE Xplore",
+      "url": "https://ieeexplore.ieee.org/Xplore/home.jsp",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "IEEE 学术数据库，提供工程、电子、计算机和通信领域论文与标准。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "SpringerLink",
+      "url": "https://link.springer.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "Springer 学术出版平台，提供期刊论文、图书章节和研究资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "ScienceDirect",
+      "url": "https://www.sciencedirect.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "Elsevier 学术平台，提供科学、医学、工程和社科论文及图书内容。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Oxford Academic",
+      "url": "https://academic.oup.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "牛津大学出版社学术平台，提供期刊、图书和人文社科研究资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Cambridge Core",
+      "url": "https://www.cambridge.org/core",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "剑桥大学出版社学术平台，提供期刊、图书、章节和研究资料检索。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Lens.org",
+      "url": "https://www.lens.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放科研和专利发现平台，提供论文、专利、作者、机构和引用分析。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "ROR",
+      "url": "https://ror.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "研究组织注册表，提供高校、研究机构、资助机构和组织标识符数据",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "DataCite",
+      "url": "https://datacite.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "科研数据 DOI 注册组织，提供数据引用、元数据、API 和研究对象标识资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "OpenCitations",
+      "url": "https://opencitations.net/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放引用数据项目，提供论文引用关系、索引、数据集和查询接口",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Unpaywall",
+      "url": "https://unpaywall.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放获取论文发现工具，提供论文 OA 状态、开放版本链接和 API 数据",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "OpenAIRE",
+      "url": "https://www.openaire.eu/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "欧洲开放科学基础设施，提供项目、论文、数据集、机构和资助关系发现",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "OpenReview",
+      "url": "https://openreview.net/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放同行评审平台，提供会议投稿、评审、讨论、论文和作者资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Dimensions",
+      "url": "https://www.dimensions.ai/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "研究信息平台，提供论文、资助、专利、临床试验和引用分析入口",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "PsyArXiv",
+      "url": "https://www.psyarxiv.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "由心理科学改进学会（SIPS）维护的心理学预印本平台，可按主题检索和阅读研究论文；2…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "SocArXiv",
+      "url": "https://osf.io/preprints/socarxiv",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "社会科学预印本平台，提供社会学、政治学、传播和相关领域早期论文",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "EarthArXiv",
+      "url": "https://eartharxiv.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "地球科学预印本平台，提供地质、气候、海洋和环境科学早期论文",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Hugging Face Papers",
+      "url": "https://huggingface.co/papers",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "Hugging Face 论文发现入口，聚合机器学习论文、社区讨论、代码模型链接和每…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "INSPIRE HEP",
+      "url": "https://inspirehep.net/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "高能物理文献数据库，提供论文、作者、引用、实验和数据资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "zbMATH Open",
+      "url": "https://zbmath.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放数学文献数据库，提供数学论文、作者、分类和评论资料检索",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Project Euclid",
+      "url": "https://projecteuclid.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "数学和统计学出版平台，提供期刊论文、会议论文和开放获取内容",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "PubPeer",
+      "url": "https://pubpeer.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "学术论文讨论平台，提供论文后评议、问题反馈、作者回应和研究诚信线索",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Cochrane Library",
+      "url": "https://www.cochranelibrary.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "循证医学资料库，提供系统综述、临床证据和医学干预研究资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "WHO IRIS",
+      "url": "https://iris.who.int/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "世界卫生组织机构知识库，提供报告、指南、统计资料和公共卫生出版物",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Nature",
+      "url": "https://www.nature.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "Nature 出版平台，提供科学期刊论文、新闻、评论和研究合集",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Science",
+      "url": "https://www.science.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "AAAS Science 出版平台，提供科学期刊、新闻、评论和研究论文",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "PLOS",
+      "url": "https://plos.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放获取科学出版机构，提供 PLOS 系列期刊、论文和开放科学资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "eLife",
+      "url": "https://elifesciences.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放生命科学期刊，提供研究论文、评审资料、专题和科学新闻",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Frontiers",
+      "url": "https://www.frontiersin.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放获取学术出版平台，提供期刊论文、研究主题、作者和指标资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "MDPI",
+      "url": "https://www.mdpi.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放获取期刊出版平台，提供多学科论文、特刊、期刊和作者服务资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "SAGE Journals",
+      "url": "https://journals.sagepub.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "SAGE 学术期刊平台，提供社科、医学、教育和管理领域论文检索",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Wiley Online Library",
+      "url": "https://onlinelibrary.wiley.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "Wiley 学术出版平台，提供期刊论文、图书章节、参考书和研究资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Taylor & Francis Online",
+      "url": "https://www.tandfonline.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "Taylor & Francis 学术平台，提供期刊论文、图书章节和多学科研究资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Annual Reviews",
+      "url": "https://www.annualreviews.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "综述期刊出版平台，提供生物、医学、社会科学和物理科学年度综述",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Royal Society Publishing",
+      "url": "https://royalsocietypublishing.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "英国皇家学会出版平台，提供科学期刊、会议论文和开放研究内容",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "PNAS",
+      "url": "https://www.pnas.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "美国国家科学院院刊网站，提供多学科高影响力论文、评论和专题内容",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "JAMA Network",
+      "url": "https://jamanetwork.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "医学期刊网络，提供 JAMA 系列期刊、临床研究、观点和医学教育内容",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "The Lancet",
+      "url": "https://www.thelancet.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "医学期刊平台，提供临床研究、全球健康、评论和专题论文",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "BMJ",
+      "url": "https://www.bmj.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "医学期刊和临床知识平台，提供研究论文、新闻、教育和临床观点",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "NEJM",
+      "url": "https://www.nejm.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "新英格兰医学杂志，提供临床研究、综述、病例、评论和医学视频",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "SSRN eLibrary",
+      "url": "https://papers.ssrn.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "SSRN 论文库入口，提供社会科学、法学、经济和管理学预印本检索",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "OSF Preprints",
+      "url": "https://osf.io/preprints/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "开放科学预印本入口，聚合多个学科预印本服务和开放研究资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Dryad",
+      "url": "https://datadryad.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "科研数据仓库，提供可复用数据集、DOI、元数据和期刊数据托管",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Mendeley Data",
+      "url": "https://data.mendeley.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "科研数据发布平台，提供数据集托管、DOI、引用和研究数据检索",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "UK Data Service",
+      "url": "https://ukdataservice.ac.uk/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "英国社会科学数据服务，提供调查数据、人口统计、经济数据和研究支持",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "GESIS Search",
+      "url": "https://search.gesis.org/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "德国社会科学资料搜索平台，提供数据集、问卷、出版物和研究项目检索",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Open Textbook Library",
+      "url": "https://open.umn.edu/opentextbooks",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "明尼苏达大学支持的开放教材目录，提供可免费使用和改编的大学教材、同行评审和学科分类",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Connected Papers",
+      "url": "https://www.connectedpapers.com/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "Connected Papers 的学术资源入口，面向 论文图谱、研究、发现 等研究…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "ResearchRabbit",
+      "url": "https://www.researchrabbit.ai/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "ResearchRabbit 的学术资源入口，面向 论文发现、文献图谱、研究 等研究…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Inciteful Academic",
+      "url": "https://incitefulmed.com/academic/",
+      "category": "study",
+      "categoryName": "学习教育",
+      "description": "通过论文引用关系探索学术文献，提供关联论文发现和文献网络分析工具。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "SourceForge",
+      "url": "https://sourceforge.net",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "开源软件下载和项目托管平台",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "FossHub",
+      "url": "https://www.fosshub.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "软件下载站，偏免费和开源软件",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "MajorGeeks",
+      "url": "https://www.majorgeeks.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Windows 软件和工具下载站",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Softpedia",
+      "url": "https://www.softpedia.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "软件下载和软件资讯网站",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Ninite",
+      "url": "https://ninite.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Windows 常用软件批量安装工具",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "PortableApps.com",
+      "url": "https://portableapps.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "便携版 Windows 应用平台",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Homebrew",
+      "url": "https://brew.sh",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "macOS 和 Linux 包管理器",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Chocolatey",
+      "url": "https://chocolatey.org",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Windows 包管理器",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "MacUpdate",
+      "url": "https://www.macupdate.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "macOS 软件目录",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "APKMirror",
+      "url": "https://www.apkmirror.com",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Android APK 下载站",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "MacPorts",
+      "url": "https://www.macports.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "macOS 开源包管理器，提供命令行工具、开发库和开源软件安装。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Scoop",
+      "url": "https://scoop.sh/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Windows 命令行包管理器，核心提供开发工具和常用软件的脚本化安装。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "winget",
+      "url": "https://learn.microsoft.com/en-us/windows/package-manager/winget/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "微软 Windows 包管理器文档，提供 winget 安装、搜索、升级和清单资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "AppImage Directory",
+      "url": "https://appimage.github.io/apps/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "AppImage 官方应用目录，提供 Linux 免安装便携应用列表、项目页面和下载…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "NixOS Packages",
+      "url": "https://search.nixos.org/packages",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "NixOS 官方包搜索入口，提供 Linux 软件包、版本、维护者和安装属性查询。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Setapp",
+      "url": "https://setapp.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "macOS 和 iOS 应用订阅服务，提供精选生产力、开发和创意软件集合。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "GNOME Apps",
+      "url": "https://apps.gnome.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "GNOME 官方应用目录，提供 Linux 桌面应用介绍、安装方式和项目链接",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "KDE Apps",
+      "url": "https://apps.kde.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "KDE 官方应用目录，提供 KDE 软件、桌面工具、图形应用和安装信息",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "GNOME Extensions",
+      "url": "https://extensions.gnome.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "GNOME Shell 扩展目录，提供桌面增强插件、版本兼容和安装入口",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "VS Code Marketplace",
+      "url": "https://marketplace.visualstudio.com/vscode",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "VS Code 扩展市场，提供编辑器插件、主题、语言支持和开发工具下载",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "JetBrains Marketplace",
+      "url": "https://plugins.jetbrains.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "JetBrains 插件市场，提供 IDE 插件、主题、语言支持和团队工具扩展",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "FileHorse",
+      "url": "https://www.filehorse.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "软件下载目录，提供 Windows 和 Mac 常用软件、版本信息和官方下载链接",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "FileHippo",
+      "url": "https://filehippo.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "软件下载网站，提供 Windows 软件、版本更新、分类目录和下载入口",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "SnapFiles",
+      "url": "https://www.snapfiles.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Windows 软件目录，提供免费软件、试用软件、编辑推荐和下载分类",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "OldVersion",
+      "url": "https://www.oldversion.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "旧版软件归档站，提供历史版本软件下载和版本回退入口",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "MacUpdate Search",
+      "url": "https://www.macupdate.com/find/mac",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "MacUpdate 的 macOS 软件搜索入口，提供应用目录、版本更新、分类浏览和…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "MacUpdater",
+      "url": "https://www.corecode.io/macupdater/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "macOS 软件更新工具，提供应用版本扫描、更新检测和下载跳转",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "NixOS Search Options",
+      "url": "https://search.nixos.org/options",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "NixOS 配置选项搜索入口，提供系统模块、配置项、说明和示例查询",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Homebrew Formulae",
+      "url": "https://formulae.brew.sh/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Homebrew 软件包索引，提供 formula、cask、版本、依赖和安装命令查…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Chocolatey Community Packages",
+      "url": "https://community.chocolatey.org/packages",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Chocolatey 社区包目录，提供 Windows 软件包、版本、安装命令和维护…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "AppBrain",
+      "url": "https://www.appbrain.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "AppBrain 的应用入口，提供 Android、应用、发现 相关的软件主页、下载…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Blender",
+      "url": "https://www.blender.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Blender 的应用入口，提供 3D、开源、创作 相关的软件主页、下载或应用发现服…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "HandBrake",
+      "url": "https://handbrake.fr/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "HandBrake 的应用入口，提供 视频、转码、开源 相关的软件主页、下载或应用发…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "7-Zip",
+      "url": "https://www.7-zip.org/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "7-Zip 的应用入口，提供 压缩、Windows、开源 相关的软件主页、下载或应用…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "PeaZip",
+      "url": "https://peazip.github.io/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "PeaZip 的应用入口，提供 压缩、开源、多平台 相关的软件主页、下载或应用发现服…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Sublime Text",
+      "url": "https://www.sublimetext.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Sublime Text 的应用入口，提供 编辑器、开发、多平台 相关的软件主页、下…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Zed",
+      "url": "https://zed.dev/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Zed 的应用入口，提供 编辑器、开发、协作 相关的软件主页、下载或应用发现服务。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Cursor",
+      "url": "https://cursor.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Cursor 的应用入口，提供 AI、编辑器、开发 相关的软件主页、下载或应用发现服…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Obsidian",
+      "url": "https://obsidian.md/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Obsidian 的应用入口，提供 笔记、知识管理、应用 相关的软件主页、下载或应用…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Logseq",
+      "url": "https://logseq.com/",
+      "category": "download",
+      "categoryName": "资源下载",
+      "description": "Logseq 的应用入口，提供 笔记、知识管理、开源 相关的软件主页、下载或应用发现…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Bitbucket",
+      "url": "https://bitbucket.org",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Atlassian 旗下代码托管平台",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Maven Repository",
+      "url": "https://mvnrepository.com",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Java Maven 依赖搜索",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Kubernetes Docs",
+      "url": "https://kubernetes.io/docs/home/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Kubernetes 官方文档，提供容器编排的入门教程、集群部署、核心概念、运维任务…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "React Docs",
+      "url": "https://react.dev",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "React 官方文档",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "TypeScript Docs",
+      "url": "https://www.typescriptlang.org/docs",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "TypeScript 官方文档",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Python Docs",
+      "url": "https://docs.python.org",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Python 官方文档",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Java Docs",
+      "url": "https://docs.oracle.com/en/java",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Java 官方文档入口",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Rust Docs",
+      "url": "https://doc.rust-lang.org",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Rust 官方文档",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Go Docs",
+      "url": "https://go.dev/doc",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Go 官方文档",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Node.js Docs",
+      "url": "https://nodejs.org/en/docs",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Node.js 官方文档",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "W3C",
+      "url": "https://www.w3.org",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Web 标准组织网站",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "OWASP",
+      "url": "https://owasp.org",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "开放 Web 应用安全项目，提供应用安全标准、指南和项目资源。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "web.dev",
+      "url": "https://web.dev",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Google 维护的 Web 开发、性能、可访问性和最佳实践文档。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Git Documentation",
+      "url": "https://git-scm.com/docs",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Git 官方命令参考手册，提供命令用法、选项说明及工作流、修订版本、钩子和配置等指南…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "JetBrains",
+      "url": "https://www.jetbrains.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "开发工具公司官网，提供 IntelliJ、PyCharm、WebStorm 等 ID…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Vercel Docs",
+      "url": "https://vercel.com/docs",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Vercel 官方文档，提供前端部署、Serverless、域名、缓存和项目配置资料…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Netlify Docs",
+      "url": "https://docs.netlify.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Netlify 官方文档，提供静态站点部署、函数、表单、域名和构建配置。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Cloudflare Docs",
+      "url": "https://developers.cloudflare.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Cloudflare 开发者文档，提供 DNS、Workers、Pages、安全和边…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "AWS Docs",
+      "url": "https://docs.aws.amazon.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "AWS 官方文档入口，提供云服务 API、架构指南、CLI 和产品配置资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Whoogle Search（历史源码）",
+      "url": "https://github.com/benbusby/whoogle-search",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "已终止维护的 Whoogle 搜索项目历史源码。作者确认其已无法返回 Google …",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Azure Docs",
+      "url": "https://learn.microsoft.com/en-us/azure/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Microsoft Azure 文档入口，提供云服务、身份、数据库、AI 和部署指南…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Google Cloud Docs",
+      "url": "https://docs.cloud.google.com/docs",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Google Cloud 文档入口，提供计算、存储、网络、数据和机器学习服务资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Terraform Docs",
+      "url": "https://developer.hashicorp.com/terraform/docs",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Terraform 官方文档，提供基础设施即代码、Provider、模块和状态管理资…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Ansible Docs",
+      "url": "https://docs.ansible.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Ansible 官方文档，提供自动化配置、Playbook、模块和运维实践资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "NGINX Docs",
+      "url": "https://nginx.org/en/docs/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "NGINX 官方文档，提供 Web 服务器、反向代理、负载均衡和配置指令资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "PostgreSQL Docs",
+      "url": "https://www.postgresql.org/docs/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "PostgreSQL 官方文档，提供 SQL、数据库管理、扩展、性能和版本资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "MySQL Docs",
+      "url": "https://dev.mysql.com/doc/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "MySQL 官方文档，提供数据库安装、SQL 语法、复制、优化和管理资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "SQLite Docs",
+      "url": "https://www.sqlite.org/docs.html",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "SQLite 官方文档，提供嵌入式数据库、SQL、文件格式和 API 资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Redis Docs",
+      "url": "https://redis.io/docs/latest/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Redis 官方文档，提供数据结构、缓存、持久化、集群和客户端资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "MongoDB Docs",
+      "url": "https://www.mongodb.com/docs/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "MongoDB 官方文档，提供文档数据库、查询、索引、聚合和部署资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Vue Docs",
+      "url": "https://vuejs.org/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Vue 官方文档，提供响应式框架、组件、路由、状态管理和生态资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Angular Docs",
+      "url": "https://angular.dev/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Angular 官方文档，提供框架指南、组件、表单、路由和工程化资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Svelte Docs",
+      "url": "https://svelte.dev/docs",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Svelte 官方文档，提供编译型前端框架、组件语法和 SvelteKit 资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Next.js Docs",
+      "url": "https://nextjs.org/docs",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Next.js 官方文档，提供 React 全栈框架、路由、渲染和部署资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Astro Docs",
+      "url": "https://docs.astro.build/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Astro 官方文档，提供静态站点、内容集合、集成、岛屿架构和部署资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Vite Docs",
+      "url": "https://vite.dev/guide/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Vite 官方指南，提供前端构建、开发服务器、插件和框架集成资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Tailwind CSS Docs",
+      "url": "https://tailwindcss.com/docs",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Tailwind CSS 官方文档，提供原子化 CSS、主题配置、布局和组件样式资料…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Deno Docs",
+      "url": "https://docs.deno.com/runtime/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Deno 官方文档，提供 JavaScript/TypeScript 运行时、工具链…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Bun Docs",
+      "url": "https://bun.sh/docs",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Bun 官方文档，提供 JavaScript 运行时、包管理器、测试器和构建工具资料…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Laravel PHP Docs",
+      "url": "https://laravel.com/php/docs/installation",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Laravel 官方文档，提供 PHP Web 框架、路由、数据库、队列和认证资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Django Docs",
+      "url": "https://docs.djangoproject.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Django 官方文档，提供 Python Web 框架、ORM、模板、认证和部署资…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Rails Guides",
+      "url": "https://guides.rubyonrails.org/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Ruby on Rails 官方指南，提供 MVC、Active Record、路由…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "FastAPI Docs",
+      "url": "https://fastapi.tiangolo.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "FastAPI 官方文档，提供 Python API 框架、类型注解、验证、异步和部…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Express Docs",
+      "url": "https://expressjs.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Express 官方文档，提供 Node.js Web 框架、路由、中间件和 API…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "OpenAPI Initiative",
+      "url": "https://openapis.org/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "OpenAPI 项目官网，提供 API 描述规范、生态工具、标准文档和社区资料。",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "cppreference",
+      "url": "https://en.cppreference.com/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "C++ 和 C 参考文档，提供标准库、语言特性、示例和版本差异资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Ruby Docs",
+      "url": "https://docs.ruby-lang.org/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Ruby 官方文档入口，提供语言核心库、标准库、API 和版本资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Kotlin Docs",
+      "url": "https://kotlinlang.org/docs/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Kotlin 官方文档，提供语言语法、标准库、协程、多平台和工具链资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Swift Docs",
+      "url": "https://www.swift.org/documentation/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Swift 官方文档，提供语言指南、标准库、包管理和服务器端 Swift 资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": ".NET Docs",
+      "url": "https://learn.microsoft.com/en-us/dotnet/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Microsoft .NET 文档，提供 C#、运行时、ASP.NET、桌面和云开发…",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Scala Docs",
+      "url": "https://docs.scala-lang.org/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Scala 官方文档，提供语言教程、集合库、工具链、Scala 3 和生态资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Elixir Docs",
+      "url": "https://elixir.hexdocs.pm/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Elixir 官方 API 文档，提供语言模块、标准库、Mix、OTP 和示例资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Erlang Docs",
+      "url": "https://www.erlang.org/docs.html",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Erlang 官方文档，提供语言、OTP、标准库、工具和并发编程资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Haskell Docs",
+      "url": "https://www.haskell.org/documentation/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Haskell 文档入口，提供语言教程、工具链、库、包管理和学习资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "OCaml Docs",
+      "url": "https://ocaml.org/docs",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "OCaml 官方文档，提供语言指南、包管理、工具链和函数式编程资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "R Project Manuals",
+      "url": "https://cran.r-project.org/manuals.html",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "R 官方手册入口，提供语言、数据分析、扩展开发和包管理资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Julia Docs",
+      "url": "https://docs.julialang.org/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Julia 官方文档，提供语言语法、标准库、性能、包管理和科学计算资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Perl Docs",
+      "url": "https://perldoc.perl.org/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Perl 官方文档，提供语言教程、函数参考、模块和核心库资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Bash Reference Manual",
+      "url": "https://www.gnu.org/software/bash/manual/bash.html",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "GNU Bash 手册，提供 Shell 语法、内置命令、变量、扩展和脚本参考",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "GNU Manuals",
+      "url": "https://www.gnu.org/manual/manual.html",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "GNU 软件手册目录，提供编译器、工具链、Shell、库和开发工具文档",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "LLVM Docs",
+      "url": "https://llvm.org/docs/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "LLVM 官方文档，提供编译器基础设施、IR、工具、开发指南和 API 资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "GCC Docs",
+      "url": "https://gcc.gnu.org/onlinedocs/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "GCC 在线文档，提供编译选项、语言扩展、工具链和内部实现资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Clang Docs",
+      "url": "https://clang.llvm.org/docs/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Clang 官方文档，提供编译器选项、静态分析、工具和语言特性资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "CMake Docs",
+      "url": "https://cmake.org/documentation/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "CMake 官方文档，提供构建系统、命令、变量、模块和项目配置资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "GNU Make Manual",
+      "url": "https://www.gnu.org/software/make/manual/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "GNU Make 手册，提供 Makefile 规则、变量、目标、函数和构建流程资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Gradle Docs",
+      "url": "https://docs.gradle.org/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Gradle 官方文档，提供构建脚本、插件、多项目构建和 JVM 工程资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Maven Docs",
+      "url": "https://maven.apache.org/guides/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Apache Maven 指南，提供项目对象模型、依赖、插件、仓库和构建生命周期资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "pnpm Docs",
+      "url": "https://pnpm.io/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "pnpm 官方文档，提供快速包管理、工作区、锁文件和 monorepo 用法资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "Yarn Docs",
+      "url": "https://yarnpkg.com/getting-started",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "Yarn 官方文档，提供 JavaScript 包管理、工作区、插件和依赖管理资料",
+      "featured": false,
+      "vpn": true
+    },
+    {
+      "name": "ESLint Docs",
+      "url": "https://eslint.org/docs/latest/",
+      "category": "dev",
+      "categoryName": "开发",
+      "description": "ESLint 官方文档，提供 JavaScript/TypeScript 代码检查、…",
+      "featured": false,
+      "vpn": true
+    }
+  ]
+}

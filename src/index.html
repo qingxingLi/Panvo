@@ -1,0 +1,217 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file: https: http: blob:; connect-src 'self' https: http:; font-src 'self' data:;"><title>Panvo</title>
+<link rel="stylesheet" href="styles/desktop-widgets.css">
+<link rel="stylesheet" href="styles/windows-dock.css">
+<link rel="stylesheet" href="styles/system-apps.css">
+<link rel="stylesheet" href="styles/dark.css">
+</head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<filter id="perch-refract" x="-4%" y="-4%" width="108%" height="108%">
+<feTurbulence type="fractalNoise" baseFrequency="0.008 0.014" numOctaves="2" seed="7" result="n"/>
+<feDisplacementMap in="SourceGraphic" in2="n" scale="8" xChannelSelector="R" yChannelSelector="G"/>
+</filter></defs></svg>
+<div id="wall"><div class="wimg" id="wall-a"></div><div class="wimg" id="wall-b"></div></div>
+<div id="app-topbar">
+  <div class="at-left"></div>
+  <div class="at-right">
+    <button class="at-btn" id="at-new" title="新建窗口"></button>
+    <button class="at-btn" id="at-winmgr" title="窗口管理"></button>
+    <button class="at-btn" id="at-store" title="网页商店"></button>
+    <button class="at-btn" id="at-downloads" title="下载管理"></button>
+    <button class="at-btn" id="at-settings" title="设置"></button>
+    <span class="at-sep"></span>
+    <button class="at-btn" id="at-widgets" title="管理桌面小组件"></button>
+    <button class="at-btn" id="at-wall" title="切换必应壁纸"></button>
+    <button class="at-btn" id="at-theme" title="切换白天/黑夜模式"></button>
+    <span class="at-clock" id="at-clock"></span>
+  </div>
+</div>
+<div id="desktop"></div>
+<div id="winlayer"></div>
+<div id="snap-preview"></div>
+<div id="snap-gx"></div><div id="snap-gy"></div>
+<div id="dockwrap"><div id="dock"></div></div>
+<div id="resize-veil"></div>
+
+<div class="overlay" id="launchpad"><div class="zoom">
+  <div class="lp-top">
+    <div class="lg-search"><input type="search" id="lp-search" placeholder="搜索应用与网站"><button class="clr" id="lp-clr" aria-label="清除">×</button></div>
+    <div class="lp-acts">
+      <button class="lp-act-btn" id="lp-check" title="检测网站有效性 / 扫描重复书签"></button>
+      <button class="lp-act-btn" id="lp-import" title="导入 Chrome / Safari / Edge HTML 书签"></button>
+      <button class="lp-act-btn" id="lp-export" title="将当前书签导出为通用 HTML 书签文件"></button>
+      <button class="lp-act-btn" id="lp-edit-btn" title="进入编辑模式（多选、排序、拖动到分组、删除）"></button>
+    </div>
+  </div>
+  <div class="lp-cats-wrap"><div class="lp-cats" id="lp-cats"></div></div>
+  <div class="lp-editbar" id="lp-editbar">
+    <span id="lp-sel-info" style="font-weight:600">已选 0 项</span>
+    <button class="lp-eb-btn" id="lp-sel-all">全选</button>
+    <button class="lp-eb-btn" id="lp-sel-none">取消</button>
+    <button class="lp-eb-btn" id="lp-batch-move" disabled>移动到分组…</button>
+    <button class="lp-eb-btn danger" id="lp-batch-del" disabled>移入回收站</button>
+    <button class="lp-eb-btn primary" id="lp-edit-done">完成</button>
+  </div>
+  <div class="lp-privbar" id="lp-privbar">
+    <span style="font-weight:600">隐私空间已解锁</span>
+    <button class="lp-eb-btn" id="lp-priv-chpin">修改密码</button>
+    <button class="lp-eb-btn primary" id="lp-priv-lock">立即锁定</button>
+  </div>
+  <div class="lp-diagbar" id="lp-diagbar">
+    <span id="lp-diag-text" style="font-weight:600"></span>
+    <button class="lp-eb-btn danger" id="lp-diag-sel" style="display:none">选中失效项</button>
+    <button class="lp-eb-btn" id="lp-diag-clear">清除标记</button>
+  </div>
+  <div class="lpgrid" id="lp-grid"></div>
+</div></div>
+
+<div class="modal" id="editmodal"><div class="box"><h3>编辑书签</h3>
+<input id="edit-name" placeholder="名称"><input id="edit-url" placeholder="网址">
+<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:13px">
+<button class="btn ghost" id="edit-cancel">取消</button><button class="btn" id="edit-save">保存</button></div></div></div>
+<div class="modal" id="iconmodal"><div class="box" style="width:540px;max-width:calc(100vw - 40px)">
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+    <h3 id="im-title" style="margin:0">更换图标</h3>
+    <button class="btn ghost" id="im-reset" style="padding:5px 11px;font-size:12px">恢复默认</button>
+  </div>
+  <div class="im-scroll">
+    <div>
+      <div class="im-sec-hd"><b>1. 内置图标</b><span>高清矢量 SVG，放大永不模糊</span></div>
+      <div class="im-char-bar">
+        <label for="im-char-in">字符图标文字</label>
+        <input id="im-char-in" maxlength="2" placeholder="字">
+        <span style="font-size:11px;color:var(--muted);flex:1">支持输入 1-2 个汉字、字母或 Emoji，实时生成多套配色</span>
+      </div>
+      <div id="im-builtin-chars" class="im-grid compact" style="margin-bottom:10px"></div>
+      <div style="font-size:11.5px;color:var(--muted);margin:2px 0 7px">常用通用图标</div>
+      <div id="im-builtin-presets" class="im-grid compact"></div>
+    </div>
+    <div style="border-top:1px solid var(--line);padding-top:12px">
+      <div class="im-sec-hd">
+        <b>2. 从网站抓取图标</b>
+        <button class="btn ghost" id="im-refetch" style="padding:3px 10px;font-size:11px">重新抓取</button>
+      </div>
+      <div id="im-cands" class="im-grid"></div>
+    </div>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)">
+    <input id="im-url" placeholder="粘贴图片网址 (https://...)" style="margin:0;flex:1">
+    <button class="btn ghost" id="im-apply-url" style="padding:8px 13px;font-size:12.5px;flex:none">应用链接</button>
+  </div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px">
+    <button class="btn ghost" id="im-pick-file">从本地选择图片…</button>
+    <button class="btn" id="im-close">完成</button>
+  </div>
+</div></div>
+<div class="modal" id="confirmmodal"><div class="box"><h3 id="cf-title"></h3><p id="cf-body" style="color:var(--muted);margin:11px 0 19px;font-size:13.5px"></p>
+<div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn ghost" id="cf-cancel">取消</button><button class="btn danger" id="cf-ok">确定</button></div></div></div>
+<div class="modal" id="pinmodal"><div class="box" style="width:380px">
+  <h3 id="pin-title">输入隐私空间密码</h3>
+  <p id="pin-desc" style="color:var(--muted);margin:6px 0 12px;font-size:12.5px"></p>
+  <input id="pin-old" type="password" placeholder="请输入当前密码" style="display:none">
+  <input id="pin-in" type="password" placeholder="请输入密码（至少 4 位）">
+  <input id="pin-in2" type="password" placeholder="再次确认密码" style="display:none">
+  <div id="pin-err" style="color:var(--danger);font-size:12px;min-height:16px;margin-top:4px"></div>
+  <div id="pin-recover" style="display:none;margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--fill);font-size:12px">
+    <div style="font-weight:600;margin-bottom:8px;color:var(--ink)">选择密码找回方式</div>
+    <div style="display:flex;flex-direction:column;gap:7px">
+      <button type="button" class="btn" id="pin-rec-sys" style="width:100%;padding:8px 12px;font-size:12.5px">使用 Touch ID / 系统密码重置（保留数据）</button>
+      <button type="button" class="btn danger" id="pin-rec-wipe" style="width:100%;padding:8px 12px;font-size:12.5px">清空隐私空间并重置密码</button>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px">
+    <button type="button" id="pin-forgot" style="border:0;background:transparent;color:#007aff;font-size:12.5px;cursor:pointer;padding:4px 2px">忘记密码？</button>
+    <div style="display:flex;gap:10px;margin-left:auto">
+      <button class="btn ghost" id="pin-cancel">取消</button>
+      <button class="btn" id="pin-ok">确定</button>
+    </div>
+  </div>
+</div></div>
+<div class="modal" id="importmodal"><div class="box" style="width:450px">
+  <h3>检测到书签自带分组</h3>
+  <p id="imp-desc" style="color:var(--muted);margin:8px 0 10px;font-size:13px;line-height:1.55"></p>
+  <div id="imp-folders" style="display:flex;flex-wrap:wrap;gap:6px;max-height:110px;overflow-y:auto;margin-bottom:14px"></div>
+  <div style="font-size:12px;color:var(--muted);margin-bottom:14px;line-height:1.5">
+    • <b>保持原有分组</b>：将导入的分组依次添加到智能分类标签后方（支持鼠标左右滑动）。<br>
+    • <b>按系统智能分组</b>：忽略原分组，由系统根据网站属性自动归类到智能分类中。
+  </div>
+  <div style="display:flex;gap:8px;justify-content:flex-end">
+    <button class="btn ghost" id="imp-cancel">取消</button>
+    <button class="btn ghost" id="imp-smart">按系统智能分组</button>
+    <button class="btn" id="imp-keep">保持原有分组</button>
+  </div>
+</div></div>
+<div class="modal" id="catmodal"><div class="box" style="width:360px">
+  <h3 id="catm-title">新建自定义分组</h3>
+  <input id="catm-in" placeholder="输入分组名称，如：常用文档、AI 工具">
+  <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:13px">
+    <button class="btn ghost" id="catm-cancel">取消</button>
+    <button class="btn" id="catm-ok">确定</button>
+  </div>
+</div></div>
+<div class="modal" id="widgetmodal"><div class="box"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px"><h3>桌面小组件</h3><button class="btn ghost" id="wg-reset" style="padding:6px 13px;font-size:12px">重置布局</button></div><div id="wg-list"></div><div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn" id="wg-done">完成</button></div></div></div>
+<div class="modal" id="citymodal"><div class="box"><h3>天气小组件设置</h3><input id="city-in" placeholder="输入城市名称（留空自动定位），如：上海、深圳、Tokyo"><div id="wf-list"></div><div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="city-cancel">取消</button><button class="btn" id="city-save">保存</button></div></div></div>
+<div class="modal" id="engmodal"><div class="box"><h3>自定义搜索引擎</h3><div id="eng-list" style="max-height:180px;overflow-y:auto;margin:8px 0 10px"></div><input id="eng-name" placeholder="名称，如：Perplexity、微信搜一搜"><input id="eng-url" placeholder="搜索链接（用 {q} 代替关键词），如：https://www.perplexity.ai/search?q={q}"><div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px"><button class="btn ghost" id="eng-close">完成</button><button class="btn" id="eng-add">添加</button></div></div></div>
+<div class="modal" id="wsmodal"><div class="box" style="width:450px">
+  <h3>工作区分组与网站管理</h3>
+  <div class="wsm-pills" id="wsm-groups"></div>
+  <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+    <input id="wsm-gname" placeholder="分组名称" style="margin:0;flex:1">
+    <button class="btn danger" id="wsm-gdel" style="padding:7px 12px;font-size:12px;flex-shrink:0">删除分组</button>
+  </div>
+  <div style="font-size:11.5px;color:var(--muted);margin-top:6px">当前分组网站（按小组件尺寸自动取前 2 / 4 / 6 个）</div>
+  <div class="wsm-slist" id="wsm-slist"></div>
+  <div style="font-size:11.5px;color:var(--muted)">从桌面应用快速添加</div>
+  <div class="wsm-quick" id="wsm-quick"></div>
+  <div style="display:flex;gap:6px;margin-top:4px">
+    <input id="wsm-sname" placeholder="网站名称" style="margin:0;width:36%">
+    <input id="wsm-surl" placeholder="网址，如 https://notion.so" style="margin:0;flex:1">
+    <button class="btn" id="wsm-sadd" style="padding:7px 13px;font-size:12px;flex-shrink:0">添加</button>
+  </div>
+  <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">
+    <button class="btn" id="wsm-done">完成</button>
+  </div>
+</div></div>
+<div class="modal" id="cmdmodal"><div class="box">
+  <div class="cmd-head">
+    <span class="cmd-sic" id="cmd-sic"></span>
+    <input id="cmd-in" placeholder="输入网址、搜索网页，或搜索已开窗口 / 书签 / 历史…">
+    <button class="cmd-esc" id="cmd-esc">ESC</button>
+  </div>
+  <div class="cmd-tabs" id="cmd-tabs">
+    <button class="cmd-tab on" data-ct="all">全部</button>
+    <button class="cmd-tab" data-ct="open">已打开</button>
+    <button class="cmd-tab" data-ct="bm">书签</button>
+    <button class="cmd-tab" data-ct="cmd">快捷命令</button>
+  </div>
+  <div id="cmd-list"></div>
+  <div class="cmd-foot">
+    <span><kbd>↑↓</kbd> 选择 · <kbd>↵</kbd> 打开 · <kbd>Tab</kbd> 切换分类</span>
+    <span id="cmd-cnt"></span>
+  </div>
+</div></div>
+<div id="desk-editbar" aria-label="桌面编辑工具栏">
+  <span class="deb-count" id="deb-count">已选 0 项</span>
+  <span class="deb-sep"></span>
+  <button type="button" class="deb-btn" id="deb-sel-all">全选</button>
+  <button type="button" class="deb-btn" id="deb-merge" disabled>合并为文件夹</button>
+  <button type="button" class="deb-btn danger" id="deb-remove" disabled>移出桌面</button>
+  <span class="deb-sep"></span>
+  <button type="button" class="deb-btn pri" id="deb-done">完成</button>
+</div>
+<div id="folder-pop" role="dialog" aria-label="桌面文件夹"></div>
+<div id="ctx" role="menu" aria-label="快捷菜单"></div>
+<div id="eng-drop"></div>
+<div id="sh-drop"></div>
+<div id="green-pop"></div>
+<div id="win-switcher"></div>
+<div id="toast"></div>
+<div id="cayo-alerts" aria-live="polite"></div>
+<script src="shared/site-key.js"></script>
+<script src="renderer/core.js"></script>
+<script src="renderer/desktop.js"></script>
+<script src="renderer/windows.js"></script>
+<script src="renderer/system-apps.js"></script>
+<script src="renderer/widgets.js"></script>
+<script src="renderer/launchpad.js"></script>
+<script src="renderer/app.js"></script>
+</body></html>

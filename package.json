@@ -1,0 +1,36 @@
+{
+  "name": "panvo",
+  "productName": "Panvo",
+  "version": "1.0.0",
+  "description": "Panvo — 以 Chrome 内核为核心、桌面为表达方式的 macOS Web OS 浏览器",
+  "main": "src/main.js",
+  "license": "MIT",
+  "author": "Panvo Contributors",
+  "keywords": [
+    "electron",
+    "browser",
+    "web-os",
+    "macos",
+    "chromium",
+    "mcp",
+    "ai-browser",
+    "panvo"
+  ],
+  "repository": "qingxingLi/panvo",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test tests/unit.test.js",
+    "lint:syntax": "node --check src/main.js && node --check src/main/mcp.js && node --check src/main/utils.js && node --check src/main/bookmarks-io.js && node --check src/main/logger.js && node --check src/main/updater.js && node --check src/shared/site-key.js && node --check src/preload.js && node --check src/renderer/core.js && node --check src/renderer/windows.js && node --check src/renderer/desktop.js && node --check src/renderer/widgets.js && node --check src/renderer/launchpad.js && node --check src/renderer/system-apps.js && node --check src/renderer/app.js",
+    "build:app": "node scripts/build-app.js",
+    "sign:dev": "bash scripts/sign-dev.sh",
+    "build:dmg": "bash scripts/build-dmg.sh"
+  },
+  "dependencies": {
+    "electron-chrome-extensions": "^4.10.0"
+  },
+  "devDependencies": {
+    "electron": "45.7.0"
+  }
+}
