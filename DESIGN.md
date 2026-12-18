@@ -1,31 +1,18 @@
-# Perch Browser 设计定调（0.6.0 起沿用，boss 2026-12-13 实机反馈定）
+# Panvo Design System (V1.0)
 
-## 定调：白色纯色
-壁纸默认纯白，主题白色纯色风格；「黄昏栖木」（0.4.0）废弃。
-界面克制颜色：黑白灰为主，强调色即黑色；颜色只给 app 图标，功能色留红绿灯、下载角标、危险按钮。
-苹果设计语言打底（弹簧、毛玻璃、程序坞连续映射），设置与浏览器界面自有风格。
+This document defines the visual language and interaction principles for **Panvo**, a macOS spatial Web OS browser.
 
-## 图标规范
-- 程序坞与 app 图标 iOS 风格：彩色渐变 squircle + 白色 glyph，满铺质感；
-  系统 app 品牌色：启动台靛紫、商店蓝、历史橙、下载绿、设置灰、回收站浅灰。
-  程序坞、启动台液态玻璃底（半透明折射 + 高光描边）衬托彩色图标；壁纸仍白色纯色。
-- 网页图标：dashboard-icons 图标库（homarr-labs，Apache-2.0）优先，
-  favicon 兜底，真实 logo 满铺；都没有才彩色渐变 + 白首字。
-- 只有设置界面黑色线条：Lucide（ISC 许可）一套，不自绘、不多套拼凑。
+## 1. Visual Direction
+- **Spatial Desktop Canvas**: Web apps live as first-class icons and folders on a full-bleed macOS desktop backed by adaptive wallpapers (curated coastal/island wallpapers, Bing daily wallpapers, or user-selected local images).
+- **Liquid Glass Surfaces**: Floating shells (Dock, top status bar, command palette, widgets, settings panels, and AI PiP chrome) use translucent frosted glass (`backdrop-filter: blur(...)`) with subtle specular borders and elevation shadows that adapt cleanly to both **Light** and **Dark** macOS appearances.
+- **Typography**: macOS system stack (`-apple-system`, `SF Pro Display`, `PingFang SC`) with tabular numerals (`font-variant-numeric: tabular-nums`) for clocks, gauges, download speeds, and counters.
 
-## Tokens
-- 墨色 ink: #111114；次文字: rgba(17,17,20,.55)；描边: rgba(0,0,0,.09)
-- 填充 fill: #f4f4f6；fill-2: #ececef；危险: #e5484d
-- 壁纸: 纯白 #ffffff（默认）/ 浅灰 #f2f2f4 / 雾灰 #eef1f4
-- 字体: -apple-system / SF Pro / PingFang SC；数字 tabular-nums
-- 圆角: 窗口 16 / 卡片 17 / 图标 24% / 胶囊 99
-- 阴影: 0 24px 70px rgba(0,0,0,.16), 0 4px 18px rgba(0,0,0,.08)
-- 动效: spring cubic-bezier(.22,1.25,.36,1)；ease (.22,1,.36,1)；
-  程序坞连续映射峰值 1.3x 无弹簧无跳动；最小化缩略图缩向程序坞
-- 焦点: 3px rgba(0,0,0,.28) 光环；prefers-reduced-motion 降级
+## 2. Core Surfaces & Layout
+- **Desktop Grid**: Free-placement grid supporting single web app tiles, folder stacks, and live widgets (Clock & Calendar, Weather, System Monitor, Media Controls, Pomodoro, Sticky Notes, Workspaces, Recent Sites).
+- **Floating Dock**: Centered bottom glass bar with configurable icon scale (`36px–64px`), live unread badges, running-window indicators, and quick system app triggers (Launchpad, Web Store, History, Downloads, Settings, Trash).
+- **Web Windows**: Chromeless frameless-style macOS window chrome inside the spatial shell with multi-tab strip, compact URL bar, per-site controls (mobile/desktop/reader mode, proxy routing, extension pins, zoom), and keyboard tiling (`⌃ ⌥ ← / → / ↑ / ↓`).
+- **Launchpad**: Fullscreen frosted overlay with instant search, custom bookmark folders, and passcode / Touch ID protected Privacy Vault.
 
-## 铁律（boss 定）
-Web OS 系统思维；无顶部标签；窗口顶部只剩红绿灯+名称胶囊；
-手势/边缘指引前进后退；收藏进启动台；下载/历史系统级；
-菜单用顶部系统菜单（中文），软件内不设菜单栏；桌面图标左侧竖排；
-先颜值动画，后功能。
+## 3. AI Collaboration & Privacy UI
+- **Non-Intrusive PiP**: AI-driven windows open in a compact top-right Picture-in-Picture container with a clear status pill and one-click **Focus / Take Over** controls.
+- **Privacy Lock**: When login forms, 2FA prompts, or CAPTCHAs are detected, the window expands with an explicit human-takeover banner and blocks AI capture/input until the user clicks **Return Control to AI**.

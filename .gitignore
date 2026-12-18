@@ -23,14 +23,19 @@ logs/
 __pycache__/
 *.pyc
 
-# Media & Promo Assets (not needed for source repo)
+# Media, Third-Party Icons & Internal Notes (kept local, excluded from public repo)
 promo-assets/
 video/
+docs/
+src/icons/
 build/panvo.png
 build/Panvo-Ai协同.png
+build/icon.png
+build/icon-light.png
+build/icon-dark.png
 scripts/render-*.py
 scripts/build-promo-video.py
-docs/promo-video-v1-script.md
+scripts/benchmark-*.js
 
 # Secrets, Env & Signing Certificates
 .env
