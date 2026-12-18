@@ -19,7 +19,7 @@
     <code>V1.0.1 (1.0.1)</code> ·
     <code>macOS 13+ (Apple Silicon)</code> ·
     <code>Built-in Local MCP</code> ·
-    <code>MIT License</code>
+    <code>Non-Commercial License</code>
   </p>
 
   <p>
@@ -308,9 +308,24 @@ panvo/
 
 ---
 
+## Disclaimer & Non-Commercial Notice
+
+### Disclaimer
+- Panvo is provided **"AS IS"**, without warranty of any kind, express or implied.
+- You are solely responsible for all risks arising from using this software—including web browsing, local MCP / AI automation, Chrome extensions, LAN certificate trust, third-party website Terms of Service compliance, account security, and local data backup.
+- The author and contributors are not liable for any direct, indirect, incidental, or consequential damages, data loss, or account restrictions resulting from the use or misuse of this software. Do not use this software for any unlawful purpose.
+
+### Non-Commercial & No Paid Redistribution
+- **Free for Personal & Educational Use Only**: Panvo is completely free for personal use, study, and non-commercial research.
+- **Commercial Use & Paid Resale Strictly Prohibited**: Without prior written authorization from the author (`qingxingLi`), you may **NOT** use this software (in whole or in part) for commercial purposes, nor sell, resell, charge fees for, or bundle its source code, prebuilt installers (`.dmg` / `.app`), or modified derivatives into paid software, paid courses, paid communities, or paid download links.
+- **Attribution Required**: Do not remove copyright/author notices or redistribute modified builds as official Panvo releases.
+- **Anti-Resale Warning**: The only official free source of Panvo is [github.com/qingxingLi/panvo](https://github.com/qingxingLi/panvo). If you paid any third party for this software, please request a refund and report the seller.
+
+---
+
 ## Contributing, Security & License
 
 - **Contributing**: Pull requests and feature ideas are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md) and [DESIGN.md](./DESIGN.md).
 - **Security**: For private vulnerability disclosure, see [SECURITY.md](./SECURITY.md).
 - **Changelog**: Track release history in [CHANGELOG.md](./CHANGELOG.md).
-- **License**: Released under the [MIT License](./LICENSE).
+- **License**: Released under the [Panvo Non-Commercial License](./LICENSE) (personal & educational use only; commercial use and paid redistribution prohibited).
