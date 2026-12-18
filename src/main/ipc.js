@@ -9,6 +9,7 @@ const { execFile } = require('child_process');
 const { AI_PARTITION } = require('./mcp');
 const { normHostOf, rootDomainOf } = require('../shared/site-key');
 const { decodeHtmlEntities, escapeHtmlAttr, parseNetscapeBookmarksHtml } = require('./bookmarks-io');
+const { sanitizePopHtml } = require('./utils');
 const logger = require('./logger');
 const { formatDisplayVersion, parseGitHubRepo } = require('./updater');
 

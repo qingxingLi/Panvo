@@ -573,7 +573,7 @@ function renderWeatherCard(card,w){
     <div class="ww-hero">
       <div class="ww-temp">${esc(temp)}</div>
       <div class="ww-cond">
-        <div class="ww-cond-top"><span class="ww-ic">${svg(ic,18)}</span><span class="ww-desc">${esc(desc)}</span></div>
+        <div class="ww-cond-top"><span class="ww-ic">${svg(ic,18)}</span><span class="ww-desc" title="${esc(desc)}">${esc(desc)}</span></div>
         ${hiLoHTML}
       </div>
     </div>
