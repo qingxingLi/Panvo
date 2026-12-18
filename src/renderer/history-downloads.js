@@ -24,11 +24,11 @@ function isPrivateHistoryUrl(rawUrl){
   for(const bh of _privHostArr){if(uHost===bh||uHost.endsWith('.'+bh))return true;}
   return false;
 }
-let histAppTab='timeline',histAppQuery='',histAppRange='all',histCollapsed=new Set(),histSelectMode=false,histSelected=new Set();
+let histAppTab='timeline',histAppQuery='',histAppRange='all',histAppAccount='all',histCollapsed=new Set(),histSelectMode=false,histSelected=new Set();
 function renderHistoryApp(body){
   if(!body)return;
   const allHist=Array.isArray(store.history)?store.history:[];
-  const hist=allHist.map((h,origIdx)=>h&&!isPrivateHistoryUrl(h.url)?{...h,_origIdx:origIdx}:null).filter(Boolean);
+  const hist=allHist.map((h,origIdx)=>h&&!isPrivateHistoryUrl(h.url)?{...h,_origIdx:origIdx,accountKey:h.accountKey||(h.aiManaged?'ai':(h.profileId?'prof:'+h.profileId:'default'))}:null).filter(Boolean);
   const shList=getSearchHistory();
   const hostOf=u=>{try{return new URL(u).hostname.replace(/^www\./,'')}catch{return '其他'}};
   const fmtHM=(ts,showDate=false)=>{
@@ -66,14 +66,29 @@ function renderHistoryApp(body){
       </div>
       <div class="ha-main">
         <div class="ha-top" id="ha-top"></div>
+        <div class="ha-filters" id="ha-acc-filters" style="display:flex;padding-bottom:4px"></div>
         <div class="ha-filters" id="ha-filters" style="display:none"></div>
         <div class="ha-body" id="ha-body"></div>
       </div>
     </div>`;
-  const mainTop=body.querySelector('#ha-top'),filtersBar=body.querySelector('#ha-filters'),mainBody=body.querySelector('#ha-body'),qIn=body.querySelector('#ha-q');
+  const mainTop=body.querySelector('#ha-top'),accBar=body.querySelector('#ha-acc-filters'),filtersBar=body.querySelector('#ha-filters'),mainBody=body.querySelector('#ha-body'),qIn=body.querySelector('#ha-q');
+  const profList=Array.isArray(store.profiles)?store.profiles:[];
   const renderMain=()=>{
     const ql=histAppQuery.trim().toLowerCase();
-    const filtered=hist.map(h=>({...h,_idx:h._origIdx})).filter(h=>!ql||(h.title||'').toLowerCase().includes(ql)||(h.url||'').toLowerCase().includes(ql));
+    const queryMatched=hist.map(h=>({...h,_idx:h._origIdx})).filter(h=>!ql||(h.title||'').toLowerCase().includes(ql)||(h.url||'').toLowerCase().includes(ql)||(h.accountLabel||'').toLowerCase().includes(ql));
+    const accTabs=[
+      ['all','全部账号',queryMatched.length],
+      ['default','个人默认',queryMatched.filter(h=>h.accountKey==='default').length],
+      ...profList.map(p=>['prof:'+p.id,p.name||'自定义账号',queryMatched.filter(h=>h.accountKey==='prof:'+p.id).length]),
+      ['ai','AI 协同',queryMatched.filter(h=>h.accountKey==='ai').length],
+    ];
+    if(!accTabs.some(([k])=>k===histAppAccount))histAppAccount='all';
+    if(accBar){
+      accBar.style.display=histAppTab==='search'?'none':'flex';
+      accBar.innerHTML=accTabs.map(([k,lbl,cnt])=>`<button type="button" class="ha-fpill${histAppAccount===k?' on':''}" data-hacc="${esc(k)}"><span>${esc(lbl)}</span><span class="cnt">${cnt}</span></button>`).join('');
+      accBar.querySelectorAll('[data-hacc]').forEach(btn=>btn.onclick=()=>{histAppAccount=btn.dataset.hacc;renderMain();mainBody.scrollTop=0;});
+    }
+    const filtered=histAppAccount==='all'?queryMatched:queryMatched.filter(h=>h.accountKey===histAppAccount);
     filtersBar.style.display=histAppTab==='timeline'?'flex':'none';
     if(histAppTab==='timeline'){
       const selCount=histSelected.size;
@@ -112,7 +127,7 @@ function renderHistoryApp(body){
             <div class="ha-row" data-u="${esc(h.url)}" data-t="${esc(h.title||'')}" data-idx="${h._idx}">
               ${histSelectMode?`<input type="checkbox" class="ha-chk" data-cidx="${h._idx}" ${histSelected.has(h._idx)?'checked':''}>`:''}
               ${tileHTML(h.title||hostOf(h.url),h.url)}
-              <div class="ha-meta"><div class="ha-t">${esc(h.title||h.url)}</div><div class="ha-u">${esc(hostOf(h.url))} · ${esc(h.url)}</div></div>
+              <div class="ha-meta"><div class="ha-t">${esc(h.title||h.url)}${h.accountKey!=='default'?`<span class="perm-st ${h.accountKey==='ai'?'ok':'sys'}" style="margin-left:6px;font-size:10px;padding:1px 6px;vertical-align:middle">${esc(h.accountLabel||(h.accountKey==='ai'?'AI 协同':'自定义账号'))}</span>`:''}</div><div class="ha-u">${esc(hostOf(h.url))} · ${esc(h.url)}</div></div>
               <span class="ha-tm">${fmtHM(h.at||h.time,k!=='今天')}</span>
               ${histSelectMode?'':`<button class="ha-del" data-didx="${h._idx}" title="删除此条">×</button>`}
             </div>`).join('')}

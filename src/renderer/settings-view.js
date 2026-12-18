@@ -706,6 +706,24 @@ function settingsPane(){
           </div>
         </div>
       </div>
+      <div class="set-sec">多 AI 独立令牌与权限分级</div>
+      <div class="setgroup" style="padding:12px 15px;display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;gap:8px;align-items:center">
+          <input class="set-in" id="mcp-new-name" placeholder="输入 AI 名称（如 Claude、Gemini、Codex）" style="flex:1">
+          <button class="btn pri sm" id="mcp-add-client">创建新令牌</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--ink)">
+          <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="read" checked> 只读(read)</label>
+          <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="interact" checked> 交互(interact)</label>
+          <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="network" checked> 网络(network)</label>
+          <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="downloads" checked> 下载(downloads)</label>
+          <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="eval"> 脚本(eval)</label>
+          <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="admin"> 管理(admin)</label>
+        </div>
+        <div id="mcp-clients-list" style="display:flex;flex-direction:column;gap:8px">
+          <div style="font-size:12px;color:var(--muted)">正在读取…</div>
+        </div>
+      </div>
       <div class="set-sec">安全与权限控制</div>
       <div class="setgroup">
         <div class="setrow">
@@ -715,10 +733,6 @@ function settingsPane(){
         <div class="setrow">
           <span class="set-lbl">永久允许 AI 执行页面脚本 (browser_eval)<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">关闭时 AI 仍可通过 browser_request_eval_permission 按需弹窗申请临时权限</small></span><div class="sp"></div>
           <div class="set-ctl"><div class="gswitch" id="mcp-allow-eval" role="switch" aria-checked="false"><i></i></div></div>
-        </div>
-        <div class="setrow link" data-sub="ai-clients">
-          <span class="set-lbl">多 AI 客户端与分级令牌<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">按 Claude/Gemini 等分配独立容器、窗口归属锁与细粒度权限</small></span><div class="sp"></div>
-          <div class="set-ctl"><span class="set-val" id="mcp-clients-cnt">0 个</span><span class="chev">${svg('chevron-right',15)}</span></div>
         </div>
         <div class="setrow link" data-sub="ai-audit">
           <span class="set-lbl">AI 操作审计日志</span><div class="sp"></div>

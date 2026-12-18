@@ -401,7 +401,7 @@ function initWindows(ctx) {
       clearTimeout(t.fitTimer2);
       t.fitTimer2 = setTimeout(() => applyAutoFit(t), 1100);
     });
-    wc.on('did-navigate', (e, u) => { t.naturalContentW = 0; t._lastFitW = 0; t.isMobileViewport = false; sync(); if (!t.incognito && !t.aiManaged) ctx.addHistory(u, wc.getTitle()); });
+    wc.on('did-navigate', (e, u) => { t.naturalContentW = 0; t._lastFitW = 0; t.isMobileViewport = false; sync(); if (!t.incognito) ctx.addHistory(u, wc.getTitle(), { aiManaged: !!t.aiManaged, aiClientName: t.aiOwnerClientName || '', profileId: t.profileId || '' }); });
     wc.on('did-navigate-in-page', () => {
       sync();
       if (!t.naturalContentW || !t.bounds || t._lastFitW !== t.bounds.width) {

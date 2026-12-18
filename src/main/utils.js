@@ -13,7 +13,19 @@ function normalizeInputWith(text, searchId = 'bing', customEngines = [], builtin
 }
 
 function validateAiUrl(raw, normalizeFn = normalizeInputWith) {
-  const normalized = normalizeFn(String(raw || '').trim());
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed === 'about:blank') return 'about:blank';
+  // Block any explicit non-http(s) scheme (e.g. data:, javascript:, file:, blob:, chrome:) BEFORE normalizeFn can turn it into a search query
+  const schemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
+  if (schemeMatch) {
+    const proto = schemeMatch[1].toLowerCase() + ':';
+    // Allow host:port (like localhost:3000) where the part after ':' starts with digits
+    const isHostPort = /^[a-zA-Z0-9.-]+:\d+(?:\/|$)/.test(trimmed);
+    if (!isHostPort && proto !== 'http:' && proto !== 'https:') {
+      throw new Error(`Blocked URL protocol "${proto}": only http:, https:, or about:blank are allowed.`);
+    }
+  }
+  const normalized = normalizeFn(trimmed);
   if (normalized === 'about:blank') return normalized;
   let u;
   try { u = new URL(normalized); } catch {
