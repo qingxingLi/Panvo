@@ -1,55 +1,37 @@
 // Panvo — 内置本地 MCP Server + 多 AI 隔离容器自动化引擎（零第三方依赖）
-// 1. 仅监听 127.0.0.1，支持主 Token 与多 AI 分级 Token 鉴权，拒绝非本地 Origin
+// 1. 仅监听 127.0.0.1，支持主 Token 与多 AI 分级 Token 鉴权，拒绝非本地 Origin（见 mcp-auth.js）
 // 2. 多 AI 独立持久化容器（默认 persist:cayo_ai_agent，多 AI 按 persist:ai_<slug> 隔离）与窗口归属锁
-// 3. 无障碍树 + 稳定 ref 快照与 diff、异步任务队列、粘贴工具、网络日志/拦截、操作录制回放、
-//    临时 eval 权限申请、危险操作二次确认、页面变化订阅 (SSE/轮询)、AI 下载管理、实时 HUD 字幕
+// 3. 无障碍树 + 稳定 ref 快照与 diff、异步任务队列、粘贴工具、网络日志/拦截（mcp-network.js）、
+//    操作录制回放（mcp-replay.js）、临时 eval 权限申请、危险操作二次确认、页面变化订阅 (SSE/轮询)、
+//    AI 下载管理、实时 HUD 字幕
 
 const http = require('http');
-const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execFileSync } = require('child_process');
+const logger = require('./logger');
 const { validateAiUrl: _validateAiUrl } = require('./utils');
 const { app, session, Notification, nativeImage } = require('electron');
-const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, ALL_SCOPES, formatHudAction } = require('./mcp-tools');
+const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, formatHudAction } = require('./mcp-tools');
 const { captureAxSnapshot, diffSnapshots, resolveRefPoint, focusRefNode, isDangerousAction } = require('./mcp-ax');
-const { buildRecorderInjectScript, buildMutationObserverScript, substituteVars } = require('./mcp-recorder');
+const { buildMutationObserverScript } = require('./mcp-recorder');
+const {
+  AI_PARTITION,
+  LOCAL_HOST,
+  DEFAULT_PORT,
+  CLIENT_COLORS,
+  resolveMcpServerVersion,
+  generateToken,
+  isLocalOrigin,
+  isLocalHostHeader,
+  createMcpAuth,
+} = require('./mcp-auth');
+const { createMcpNetwork } = require('./mcp-network');
+const { createMcpReplay } = require('./mcp-replay');
 
-const AI_PARTITION = 'persist:cayo_ai_agent';
-const LOCAL_HOST = '127.0.0.1';
-const DEFAULT_PORT = 19527;
 const SUPPORTED_PROTOCOLS = ['2025-03-26', '2025-06-18', '2024-11-05'];
-const CLIENT_COLORS = ['#06b6d4', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899', '#3b82f6'];
-const MCP_BUILD_REV = 'mcp.4';
-const MCP_FALLBACK_GIT_HASH = 'fbd48d9';
 const SAVED_WINDOW_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_RESTORE_LIMIT = 3;
-
-let _cachedGitHash = null;
-function getMcpGitHash() {
-  if (_cachedGitHash !== null) return _cachedGitHash;
-  const candidates = [path.resolve(__dirname, '../..'), path.resolve(__dirname, '../../../../../..')];
-  for (const cwd of candidates) {
-    try {
-      const h = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
-        cwd,
-        encoding: 'utf8',
-        timeout: 1500,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
-      if (h) { _cachedGitHash = h; return _cachedGitHash; }
-    } catch {}
-  }
-  _cachedGitHash = MCP_FALLBACK_GIT_HASH;
-  return _cachedGitHash;
-}
-
-function resolveMcpServerVersion(appRef) {
-  const baseVer = (appRef && typeof appRef.getVersion === 'function' ? appRef.getVersion() : '1.0.2') || '1.0.2';
-  const gitHash = getMcpGitHash();
-  return `${baseVer}+${MCP_BUILD_REV}${gitHash ? '.' + gitHash : ''}`;
-}
 
 const KEY_DEFS = {
   Enter: { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r' },
@@ -75,45 +57,6 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-function generateToken(prefix = 'panvo_') {
-  return prefix + crypto.randomBytes(24).toString('hex');
-}
-
-function slugifyClient(name) {
-  const raw = String(name || 'agent').trim().toLowerCase();
-  const s = raw.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24);
-  return s || ('ai_' + crypto.randomBytes(3).toString('hex'));
-}
-
-function timingSafeMatch(aStr, bStr) {
-  if (!aStr || !bStr) return false;
-  const a = Buffer.from(String(aStr));
-  const b = Buffer.from(String(bStr));
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
-}
-
-function wildcardToRegExp(pattern) {
-  const escaped = String(pattern || '*').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-  return new RegExp('^' + escaped + '$', 'i');
-}
-
-function isLocalOrigin(origin) {
-  if (!origin) return true;
-  try {
-    const u = new URL(origin);
-    return u.hostname === LOCAL_HOST || u.hostname === 'localhost' || u.hostname === '[::1]' || u.hostname === '::1';
-  } catch {
-    return false;
-  }
-}
-
-function isLocalHostHeader(hostHeader) {
-  if (!hostHeader) return true;
-  const h = String(hostHeader).trim().toLowerCase();
-  return h.startsWith('127.0.0.1:') || h === '127.0.0.1' || h.startsWith('localhost:') || h === 'localhost' || h.startsWith('[::1]:') || h === '[::1]';
-}
-
 function createMcpManager(deps) {
   const {
     app: appDep,
@@ -133,15 +76,10 @@ function createMcpManager(deps) {
   let lastError = '';
 
   const consoleLogs = new Map();      // winId -> [{ level, message, sourceId, line, timestamp }]
-  const networkLogs = new Map();      // winId -> [{ requestId, method, url, type, status, ... }]
-  const interceptRules = new Map();   // winId -> [{ id, urlPattern, regex, block, mock }]
   const lastSnapshots = new Map();    // winId -> snapshot
-  const activeRecordings = new Map(); // winId -> { name, startedAt, steps, timer }
   const subscriptions = new Map();    // subId -> { id, winId, clientId, events: Set, queue: [], waiters: [], domTimer }
   const sseClients = new Set();       // { res, clientId, heartbeat }
-  const aiDownloads = [];             // ring buffer max 100
   const auditLogs = [];               // ring buffer max 500
-  const tempEvalGrants = new Map();   // `${clientId}:${winId}` -> { mode, remaining, expiresAt }
 
   const tasks = new Map();            // taskId -> { id, kind, status, clientId, clientName, winId, createdAt, updatedAt, result, error, waiters, onCancel }
   const pendingTakeovers = new Map(); // takeoverId -> { id, taskId, winId, reason, createdAt, resolve, timer }
@@ -158,34 +96,6 @@ function createMcpManager(deps) {
   let taskSeq = 1;
   let subSeq = 1;
   let auditSeq = 1;
-  let ruleSeq = 1;
-
-  function closeTakeoverNotification(id) {
-    const n = takeoverNotifications.get(id);
-    if (n) {
-      takeoverNotifications.delete(id);
-      activeNotifications.delete(n);
-      try { n.close(); } catch {}
-    }
-  }
-
-  function focusAiWindowFromOs(winId) {
-    const mainWin = getMainWin();
-    if (mainWin && !mainWin.isDestroyed()) {
-      if (mainWin.isMinimized()) mainWin.restore();
-      mainWin.show();
-      mainWin.focus();
-    }
-    emitToRenderer({ type: 'ai-window-focus', winId });
-  }
-
-  function defaultAiDownloadBaseDir() {
-    try {
-      const dl = appRef?.getPath?.('downloads');
-      if (dl) return path.join(dl, 'Panvo-AI');
-    } catch {}
-    return path.join(os.tmpdir(), 'Panvo-AI');
-  }
 
   function getConfig() {
     const store = getStore();
@@ -220,135 +130,27 @@ function createMcpManager(deps) {
     return cfg;
   }
 
-  function defaultClientContext() {
-    const cfg = getConfig();
-    return {
-      clientId: 'default',
-      name: 'Default AI',
-      slug: 'default',
-      partition: AI_PARTITION,
-      scopes: cfg.allowEval ? [...ALL_SCOPES] : ['read', 'interact', 'network', 'downloads', 'admin'],
-      isLegacy: true,
-      color: CLIENT_COLORS[0],
-    };
+  function validateAiUrl(raw) {
+    return _validateAiUrl(raw, normalizeInput);
   }
 
-  function extractTokenFromReq(req) {
-    const auth = String(req?.headers?.authorization || '');
-    return auth.startsWith('Bearer ')
-      ? auth.slice(7).trim()
-      : String(req?.headers?.['x-panvo-token'] || req?.headers?.['x-cayo-token'] || '').trim();
+  function closeTakeoverNotification(id) {
+    const n = takeoverNotifications.get(id);
+    if (n) {
+      takeoverNotifications.delete(id);
+      activeNotifications.delete(n);
+      try { n.close(); } catch { /* notification already closed */ }
+    }
   }
 
-  const mcpSessions = new Map(); // sessionId -> { clientCtx, createdAt }
-
-  function pickColorForSlug(slug) {
-    let h = 0;
-    const s = String(slug || '');
-    for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
-    return CLIENT_COLORS[Math.abs(h) % CLIENT_COLORS.length];
-  }
-
-  function deriveIsolatedClient(baseClient, rawLabel, instanceTag = '') {
-    const cleanLabel = String(rawLabel || '').trim().slice(0, 40);
-    if (cleanLabel) {
-      const slug = slugifyClient(cleanLabel);
-      return {
-        clientId: 'iso_' + slug,
-        name: cleanLabel,
-        slug,
-        partition: 'persist:ai_' + slug,
-        scopes: (baseClient.scopes || []).filter(s => s !== 'admin'),
-        isLegacy: false,
-        isMasterDerived: true,
-        color: pickColorForSlug(slug),
-      };
+  function focusAiWindowFromOs(winId) {
+    const mainWin = getMainWin();
+    if (mainWin && !mainWin.isDestroyed()) {
+      if (mainWin.isMinimized()) mainWin.restore();
+      mainWin.show();
+      mainWin.focus();
     }
-    const slug = slugifyClient('ai_' + (instanceTag || 'sess').slice(-6));
-    const suffix = instanceTag ? ('_' + String(instanceTag).replace(/[^a-zA-Z0-9]/g, '').slice(-8)) : '';
-    const displayName = 'AI #' + (instanceTag || 'sess').slice(-4);
-    return {
-      clientId: 'iso_' + slug + suffix,
-      name: displayName,
-      slug,
-      partition: 'persist:ai_' + slug,
-      scopes: (baseClient.scopes || []).filter(s => s !== 'admin'),
-      isLegacy: false,
-      isMasterDerived: true,
-      color: pickColorForSlug(slug + suffix),
-    };
-  }
-
-  function bindMcpSession(baseClient, req, initClientName = '') {
-    const existingSid = String(req?.headers?.['mcp-session-id'] || '').trim();
-    if (existingSid && mcpSessions.has(existingSid)) {
-      return { sessionId: existingSid, clientCtx: mcpSessions.get(existingSid).clientCtx };
-    }
-    const sid = existingSid || crypto.randomUUID();
-    const hdrClient = String(req?.headers?.['x-panvo-client'] || req?.headers?.['x-mcp-client'] || '').trim();
-    const bridgeId = String(req?.headers?.['x-panvo-bridge-id'] || '').trim();
-    let bound = baseClient;
-    if (baseClient.isLegacy) {
-      const label = hdrClient || String(initClientName || '').trim();
-      const tag = label ? '' : (bridgeId || sid.slice(0, 8));
-      bound = deriveIsolatedClient(baseClient, label, tag);
-    }
-    mcpSessions.set(sid, { clientCtx: bound, createdAt: Date.now() });
-    if (mcpSessions.size > 200) {
-      const oldest = mcpSessions.keys().next().value;
-      if (oldest) mcpSessions.delete(oldest);
-    }
-    return { sessionId: sid, clientCtx: bound };
-  }
-
-  function authenticateRequest(req) {
-    const cfg = getConfig();
-    const token = extractTokenFromReq(req);
-    if (!token) return null;
-    let base = null;
-    if (timingSafeMatch(token, cfg.token)) {
-      base = defaultClientContext();
-    } else {
-      for (const c of (cfg.clients || [])) {
-        if (!c || c.enabled === false || !c.token) continue;
-        if (timingSafeMatch(token, c.token)) {
-          base = {
-            clientId: c.id,
-            name: c.name || c.slug || 'AI',
-            slug: c.slug || slugifyClient(c.name),
-            partition: 'persist:ai_' + (c.slug || slugifyClient(c.name)),
-            scopes: Array.isArray(c.scopes) && c.scopes.length ? c.scopes : ['read', 'interact'],
-            isLegacy: false,
-            color: c.color || CLIENT_COLORS[1],
-          };
-          break;
-        }
-      }
-    }
-    if (!base) return null;
-    const sid = String(req?.headers?.['mcp-session-id'] || '').trim();
-    if (sid && mcpSessions.has(sid)) {
-      const sess = mcpSessions.get(sid).clientCtx;
-      if (base.isLegacy || sess.clientId === base.clientId) return sess;
-    }
-    if (base.isLegacy) {
-      const hdrClient = String(req?.headers?.['x-panvo-client'] || req?.headers?.['x-mcp-client'] || '').trim();
-      const bridgeId = String(req?.headers?.['x-panvo-bridge-id'] || '').trim();
-      if (hdrClient || bridgeId) {
-        return deriveIsolatedClient(base, hdrClient, hdrClient ? '' : bridgeId);
-      }
-    }
-    return base;
-  }
-
-  function checkAuth(req) {
-    return !!authenticateRequest(req);
-  }
-
-  function hasScope(client, scope) {
-    if (!scope) return true;
-    const scopes = client?.scopes || [];
-    return scopes.includes('admin') || scopes.includes(scope);
+    emitToRenderer({ type: 'ai-window-focus', winId });
   }
 
   function touchAiWin(t) {
@@ -362,7 +164,11 @@ function createMcpManager(deps) {
   function emitToRenderer(payload) {
     const mainWin = getMainWin();
     if (mainWin && !mainWin.isDestroyed() && mainWin.webContents && !mainWin.webContents.isDestroyed()) {
-      try { mainWin.webContents.send('mcp-event', payload); } catch {}
+      try {
+        mainWin.webContents.send('mcp-event', payload);
+      } catch (err) {
+        logger.debug('mcp', 'emitToRenderer skipped (window closing)', { type: payload?.type, error: String(err?.message || err) });
+      }
     }
   }
 
@@ -370,6 +176,30 @@ function createMcpManager(deps) {
     auditLogs.push({ id: 'aud_' + (auditSeq++), ts: Date.now(), ...entry });
     if (auditLogs.length > 500) auditLogs.splice(0, auditLogs.length - 500);
   }
+
+  // --- Submodules ---
+  const auth = createMcpAuth({ getConfig, saveStore, getStatus: () => getStatus() });
+  const network = createMcpNetwork({
+    appRef,
+    wins,
+    getConfig,
+    ensureDebugger: (wc, id) => ensureDebugger(wc, id),
+    publishPageEvent: (id, ev, data) => publishPageEvent(id, ev, data),
+    emitToRenderer,
+  });
+  const replay = createMcpReplay({
+    getConfig,
+    saveStore,
+    emitToRenderer,
+    validateAiUrl,
+    waitForPageLoad: (wc, ms, sig, id) => waitForPageLoad(wc, ms, sig, id),
+    cdpEval: (wc, expr, awaitP, id) => cdpEval(wc, expr, awaitP, id),
+    dispatchMouseClick: (wc, x, y, btn, cnt, id) => dispatchMouseClick(wc, x, y, btn, cnt, id),
+    dispatchKey: (wc, key, mods, id) => dispatchKey(wc, key, mods, id),
+    clearFocusedInput: (wc, id) => clearFocusedInput(wc, id),
+    ensureDebugger: (wc, id) => ensureDebugger(wc, id),
+    sleep,
+  });
 
   // --- Async Task Queue ---
   function createTask(kind, meta = {}) {
@@ -422,7 +252,9 @@ function createMcpManager(deps) {
     t.result = result;
     t.error = error;
     const ws = t.waiters.splice(0, t.waiters.length);
-    for (const fn of ws) { try { fn(t); } catch {} }
+    for (const fn of ws) {
+      try { fn(t); } catch (err) { logger.debug('mcp', 'Task waiter callback error', { taskId, error: String(err?.message || err) }); }
+    }
   }
 
   function waitTaskChange(task, waitMs = 0) {
@@ -455,12 +287,14 @@ function createMcpManager(deps) {
       sub.queue.push(ev);
       if (sub.queue.length > 200) sub.queue.shift();
       const ws = sub.waiters.splice(0, sub.waiters.length);
-      for (const fn of ws) { try { fn(); } catch {} }
+      for (const fn of ws) {
+        try { fn(); } catch (err) { logger.debug('mcp', 'Subscription waiter error', { subId: sub.id, error: String(err?.message || err) }); }
+      }
     }
     if (sseClients.size > 0) {
       const payload = `event: page-change\ndata: ${JSON.stringify(ev)}\n\n`;
       for (const client of sseClients) {
-        try { client.res.write(payload); } catch { sseClients.delete(client); }
+        try { client.res.write(payload); } catch { sseClients.delete(client); /* disconnected SSE socket */ }
       }
     }
   }
@@ -556,7 +390,7 @@ function createMcpManager(deps) {
     if (!isPip) detachDebugger(wc);
     if (fromRenderer) {
       t.humanTakeover = !isPip;
-      try { wc.setBackgroundThrottling(false); } catch {}
+      try { wc.setBackgroundThrottling(false); } catch { /* webContents destroyed */ }
       if (bounds && typeof bounds === 'object') {
         const nb = {
           x: Math.round(bounds.x || 0),
@@ -567,7 +401,7 @@ function createMcpManager(deps) {
         if (nb.width >= 120 && nb.height >= 80) {
           const ob = t.bounds;
           if (!ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
-            try { t.view.setBounds(nb); t.bounds = nb; } catch {}
+            try { t.view.setBounds(nb); t.bounds = nb; } catch { /* view destroyed */ }
           }
           t.preAdaptedW = nb.width;
           t.preAdaptedAt = Date.now();
@@ -575,7 +409,7 @@ function createMcpManager(deps) {
       }
       try {
         if (Math.abs((wc.getZoomFactor() || 1) - targetZoom) >= 0.01) wc.setZoomFactor(targetZoom);
-      } catch {}
+      } catch { /* webContents destroyed */ }
       sendState();
     } else {
       emitToRenderer({ type: 'ai-window-mode', winId: id, mode: isPip ? 'pip' : 'normal' });
@@ -584,7 +418,7 @@ function createMcpManager(deps) {
         const z = t.aiPip ? 0.36 : 1;
         try {
           if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z);
-        } catch {}
+        } catch { /* webContents destroyed */ }
       }, 140);
     }
     return { ok: true, winId: id, mode: isPip ? 'pip' : 'normal', privacyLocked: isPrivacyLocked(id, t) };
@@ -600,7 +434,7 @@ function createMcpManager(deps) {
       try { curUrl = wc.getURL() || ''; } catch { return; }
       if (!curUrl || curUrl.startsWith('about:') || curUrl.startsWith('data:')) return;
       let origin = curUrl;
-      try { origin = new URL(curUrl).origin; } catch {}
+      try { origin = new URL(curUrl).origin; } catch { /* non-standard URL */ }
       const lastAt = loginAlertCooldown.get(origin) || 0;
       if (Date.now() - lastAt < 90000) return;
       try {
@@ -650,10 +484,14 @@ function createMcpManager(deps) {
               n.show();
               const mw = getMainWin();
               if (mw && !mw.isDestroyed() && !mw.isFocused()) appRef?.dock?.bounce?.('informational');
-            } catch {}
+            } catch (err) {
+              logger.debug('mcp', 'Login notification display failed', { winId: id, error: String(err?.message || err) });
+            }
           }
         }
-      } catch {}
+      } catch (err) {
+        logger.debug('mcp', 'Login form detection skipped', { winId: id, error: String(err?.message || err) });
+      }
     }, 800);
   }
 
@@ -661,7 +499,7 @@ function createMcpManager(deps) {
     if (consoleHooked.has(wc)) return;
     consoleHooked.add(wc);
     if (!consoleLogs.has(id)) consoleLogs.set(id, []);
-    if (!networkLogs.has(id)) networkLogs.set(id, []);
+    network.ensureWindowLog(id);
     const levelNames = ['log', 'info', 'warning', 'error'];
     wc.on('console-message', (_e, level, message, line, sourceId) => {
       const list = consoleLogs.get(id) || [];
@@ -685,33 +523,16 @@ function createMcpManager(deps) {
     });
     const reinjectHelpers = () => {
       if (wc.isDestroyed()) return;
-      if (activeRecordings.has(id)) {
-        wc.executeJavaScript(buildRecorderInjectScript(), true).catch(() => {});
-      }
+      replay.reinjectRecorder(id, wc);
       const hasDomSub = [...subscriptions.values()].some(s => s.winId === id && (s.events.has('dom') || s.events.has('*')));
       if (hasDomSub) {
-        wc.executeJavaScript(buildMutationObserverScript(), true).catch(() => {});
+        wc.executeJavaScript(buildMutationObserverScript(), true)
+          .catch(err => logger.debug('mcp', 'Mutation observer reinject skipped', { winId: id, error: String(err?.message || err) }));
       }
-    };
-    const normRecUrl = (u) => {
-      try {
-        const p = new URL(String(u || ''));
-        if (p.pathname.length > 1 && p.pathname.endsWith('/')) p.pathname = p.pathname.slice(0, -1);
-        return p.href;
-      } catch { return String(u || '').trim(); }
     };
     wc.on('did-navigate', (_e, url) => {
       publishPageEvent(id, 'url', { url });
-      const rec = activeRecordings.get(id);
-      if (rec && url && !url.startsWith('about:')) {
-        const now = Date.now();
-        const last = rec.steps[rec.steps.length - 1];
-        const recentInteraction = last && (last.type === 'click' || last.type === 'key') && (now - (last.ts || 0) < 2500);
-        const lastNav = [...rec.steps].reverse().find(s => s.type === 'navigate');
-        if (!recentInteraction && (!lastNav || normRecUrl(lastNav.url) !== normRecUrl(url))) {
-          rec.steps.push({ type: 'navigate', url, ts: now });
-        }
-      }
+      replay.onDidNavigateRecord(id, url);
       persistSavedAiWindows();
     });
     wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
@@ -728,7 +549,7 @@ function createMcpManager(deps) {
       if (t && t.aiManaged) {
         const z = t.aiPip ? 0.36 : 1;
         t.zoom = z; t.effectiveZoom = z;
-        try { if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z); } catch {}
+        try { if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z); } catch { /* webContents destroyed */ }
       }
       reinjectHelpers();
     });
@@ -740,7 +561,7 @@ function createMcpManager(deps) {
       if (t && t.aiManaged) {
         const z = t.aiPip ? 0.36 : 1;
         t.zoom = z; t.effectiveZoom = z;
-        try { if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z); } catch {}
+        try { if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z); } catch { /* webContents destroyed */ }
         scheduleLoginCheck(id, wc);
       }
       reinjectHelpers();
@@ -753,90 +574,8 @@ function createMcpManager(deps) {
       if (wc && !wc.isDestroyed() && wc.debugger.isAttached()) {
         wc.debugger.detach();
       }
-    } catch {}
+    } catch { /* debugger already detached or webContents destroyed */ }
     if (wc) wc._panvoCdpEnabled = false;
-  }
-
-  function wireCdpEvents(id, wc) {
-    if (wc._panvoCdpMsgHooked) return;
-    wc._panvoCdpMsgHooked = true;
-    const byReqId = new Map();
-    wc.debugger.on('message', (_e, method, params) => {
-      if (method === 'Network.requestWillBeSent') {
-        const list = networkLogs.get(id) || [];
-        const entry = {
-          requestId: params.requestId,
-          method: params.request?.method || 'GET',
-          url: String(params.request?.url || '').slice(0, 500),
-          type: params.type || 'Other',
-          requestHeaders: params.request?.headers || {},
-          postData: params.request?.postData ? String(params.request.postData).slice(0, 2000) : undefined,
-          startTime: Date.now(),
-          status: null,
-          statusText: '',
-          mimeType: '',
-          durationMs: null,
-          failed: false,
-        };
-        list.push(entry);
-        if (list.length > 200) {
-          const dropped = list.shift();
-          if (dropped) byReqId.delete(dropped.requestId);
-        }
-        byReqId.set(params.requestId, entry);
-        networkLogs.set(id, list);
-      } else if (method === 'Network.responseReceived') {
-        const entry = byReqId.get(params.requestId);
-        if (entry) {
-          entry.status = params.response?.status ?? null;
-          entry.statusText = params.response?.statusText || '';
-          entry.mimeType = params.response?.mimeType || '';
-          entry.responseHeaders = params.response?.headers || {};
-        }
-      } else if (method === 'Network.loadingFinished') {
-        const entry = byReqId.get(params.requestId);
-        if (entry) {
-          entry.durationMs = Date.now() - entry.startTime;
-          entry.encodedDataLength = params.encodedDataLength || 0;
-          publishPageEvent(id, 'network', {
-            method: entry.method,
-            url: entry.url,
-            status: entry.status,
-            durationMs: entry.durationMs,
-          });
-        }
-      } else if (method === 'Network.loadingFailed') {
-        const entry = byReqId.get(params.requestId);
-        if (entry) {
-          entry.failed = true;
-          entry.errorText = params.errorText || 'Failed';
-          entry.durationMs = Date.now() - entry.startTime;
-        }
-      } else if (method === 'Fetch.requestPaused') {
-        const rules = interceptRules.get(id) || [];
-        const reqUrl = params.request?.url || '';
-        const matched = rules.find(r => r.regex.test(reqUrl));
-        if (matched && matched.block) {
-          wc.debugger.sendCommand('Fetch.failRequest', {
-            requestId: params.requestId,
-            errorReason: 'BlockedByClient',
-          }).catch(() => {});
-        } else if (matched && matched.mock) {
-          const bodyStr = String(matched.mock.body ?? '');
-          wc.debugger.sendCommand('Fetch.fulfillRequest', {
-            requestId: params.requestId,
-            responseCode: Number(matched.mock.status) || 200,
-            responseHeaders: [
-              { name: 'Content-Type', value: matched.mock.contentType || 'application/json; charset=utf-8' },
-              { name: 'X-Panvo-Mocked', value: '1' },
-            ],
-            body: Buffer.from(bodyStr, 'utf8').toString('base64'),
-          }).catch(() => {});
-        } else {
-          wc.debugger.sendCommand('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
-        }
-      }
-    });
   }
 
   async function ensureDebugger(wc, winId = null) {
@@ -852,10 +591,14 @@ function createMcpManager(deps) {
         wc.debugger.on('detach', () => { wc._panvoCdpEnabled = false; });
         wc.once('destroyed', () => { wc._panvoCdpEnabled = false; });
       }
-      if (winId != null) wireCdpEvents(winId, wc);
+      if (winId != null) network.wireCdpEvents(winId, wc);
       if (!wc._panvoCdpEnabled) {
         for (const domain of ['Page', 'Runtime', 'Overlay', 'Network', 'DOM', 'Accessibility']) {
-          try { await wc.debugger.sendCommand(`${domain}.enable`); } catch {}
+          try {
+            await wc.debugger.sendCommand(`${domain}.enable`);
+          } catch (err) {
+            logger.debug('mcp', `CDP ${domain}.enable skipped`, { winId, error: String(err?.message || err) });
+          }
         }
         wc._panvoCdpEnabled = true;
       }
@@ -897,10 +640,12 @@ function createMcpManager(deps) {
       });
       setTimeout(() => {
         if (!wc.isDestroyed() && wc.debugger.isAttached()) {
-          wc.debugger.sendCommand('Overlay.hideHighlight').catch(() => {});
+          wc.debugger.sendCommand('Overlay.hideHighlight').catch(() => { /* overlay already hidden or detached */ });
         }
       }, 380);
-    } catch {}
+    } catch (err) {
+      logger.debug('mcp', 'Overlay.highlightRect skipped', { error: String(err?.message || err) });
+    }
   }
 
   function waitForPageLoad(wc, timeoutMs = 15000, signal = null, winId = null) {
@@ -1052,111 +797,11 @@ function createMcpManager(deps) {
         return false;
       })()`, false, winId);
       if (cleared) return;
-    } catch {}
+    } catch (err) {
+      logger.debug('mcp', 'clearFocusedInput fallback to select-all+backspace', { winId, error: String(err?.message || err) });
+    }
     await dispatchKey(wc, 'a', [process.platform === 'darwin' ? 'Meta' : 'Control'], winId);
     await dispatchKey(wc, 'Backspace', [], winId);
-  }
-
-  // --- Temp Eval Grant Helpers ---
-  function checkAndConsumeTempEvalGrant(clientId, winId) {
-    const keys = [`${clientId}:${winId}`, `${clientId}:*`];
-    const now = Date.now();
-    for (const k of keys) {
-      const g = tempEvalGrants.get(k);
-      if (!g) continue;
-      if (g.expiresAt && now > g.expiresAt) {
-        tempEvalGrants.delete(k);
-        continue;
-      }
-      if (g.mode === 'once') {
-        if (g.remaining <= 0) { tempEvalGrants.delete(k); continue; }
-        g.remaining -= 1;
-        if (g.remaining <= 0) tempEvalGrants.delete(k);
-        return true;
-      }
-      return true;
-    }
-    return false;
-  }
-
-  function grantTempEval(clientId, winId, mode = 'timed', durationSec = 300) {
-    const key = `${clientId}:${winId}`;
-    const dur = Math.min(1800, Math.max(30, Number(durationSec) || 300));
-    tempEvalGrants.set(key, {
-      mode: mode === 'once' ? 'once' : 'timed',
-      remaining: mode === 'once' ? 1 : Infinity,
-      expiresAt: Date.now() + dur * 1000,
-    });
-  }
-
-  // --- AI Download Management ---
-  function handleAiDownload(winObj, item) {
-    try {
-      const cfg = getConfig();
-      const baseDir = (cfg.aiDownloadDir && cfg.aiDownloadDir.trim()) || defaultAiDownloadBaseDir();
-      const clientSlug = slugifyClient(winObj?.aiOwnerClientName || 'default');
-      const targetDir = path.join(baseDir, clientSlug);
-      fs.mkdirSync(targetDir, { recursive: true });
-      const rawName = item.getFilename() || ('download-' + Date.now());
-      const safeName = path.basename(rawName).replace(/[\\/:*?"<>|]/g, '_');
-      const ext = path.extname(safeName);
-      const stem = path.basename(safeName, ext);
-      let savePath = path.join(targetDir, safeName);
-      let n = 1;
-      while (fs.existsSync(savePath) && n < 999) {
-        savePath = path.join(targetDir, `${stem} (${n++})${ext}`);
-      }
-      item.setSavePath(savePath);
-
-      let winId = null;
-      for (const [id, w] of wins.entries()) {
-        if (w === winObj) { winId = id; break; }
-      }
-      const rec = {
-        id: 'aid_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        winId,
-        alias: winObj?.aiAlias || null,
-        clientId: winObj?.aiOwnerClientId || 'default',
-        clientName: winObj?.aiOwnerClientName || 'Default AI',
-        filename: path.basename(savePath),
-        savePath,
-        url: item.getURL(),
-        mimeType: item.getMimeType?.() || '',
-        state: 'progressing',
-        receivedBytes: 0,
-        totalBytes: item.getTotalBytes?.() || 0,
-        startedAt: Date.now(),
-        completedAt: null,
-      };
-      aiDownloads.unshift(rec);
-      if (aiDownloads.length > 100) aiDownloads.length = 100;
-
-      item.on('updated', (_ev, state) => {
-        rec.receivedBytes = item.getReceivedBytes?.() || rec.receivedBytes;
-        rec.totalBytes = item.getTotalBytes?.() || rec.totalBytes;
-        rec.state = state === 'interrupted' ? 'interrupted' : 'progressing';
-      });
-      item.once('done', (_ev, state) => {
-        rec.state = state;
-        rec.receivedBytes = item.getReceivedBytes?.() || rec.receivedBytes;
-        rec.totalBytes = item.getTotalBytes?.() || rec.totalBytes;
-        rec.savePath = item.getSavePath?.() || rec.savePath;
-        rec.completedAt = Date.now();
-        if (winId != null) {
-          publishPageEvent(winId, 'download', {
-            downloadId: rec.id,
-            filename: rec.filename,
-            savePath: rec.savePath,
-            state: rec.state,
-            totalBytes: rec.totalBytes,
-          });
-        }
-        emitToRenderer({ type: 'ai-download-updated', download: rec });
-      });
-      return rec;
-    } catch {
-      return null;
-    }
   }
 
   function listAiWindows() {
@@ -1181,7 +826,7 @@ function createMcpManager(deps) {
         title: t.title || 'AI 窗口',
         mode: t.aiPip ? 'pip' : 'normal',
         privacyLocked: isPrivacyLocked(id, t),
-        recording: activeRecordings.has(id),
+        recording: replay.isRecording(id),
         loading: !!t.loading,
         pendingTakeover,
       });
@@ -1257,7 +902,9 @@ function createMcpManager(deps) {
           n.show();
           const mw = getMainWin();
           if (mw && !mw.isDestroyed() && !mw.isFocused()) appRef?.dock?.bounce?.('informational');
-        } catch {}
+        } catch (err) {
+          logger.debug('mcp', 'Approval notification failed', { approvalId, error: String(err?.message || err) });
+        }
       }
     });
     return { approvalId, promise: p };
@@ -1283,7 +930,7 @@ function createMcpManager(deps) {
       if (item.kind === 'eval') {
         const mode = decision === 'allow_once' ? 'once' : 'timed';
         const dur = Number(opts.durationSec) || 300;
-        grantTempEval(item.clientId, item.winId, mode, dur);
+        auth.grantTempEval(item.clientId, item.winId, mode, dur);
         execResult = { approved: true, mode, durationSec: mode === 'once' ? null : dur };
       } else if (typeof item.onApproved === 'function') {
         execResult = await item.onApproved();
@@ -1395,8 +1042,7 @@ function createMcpManager(deps) {
 
   // --- Tool Execution ---
   async function handleToolCall(rawName, args = {}, clientCtx = null) {
-    const client = clientCtx || defaultClientContext();
-    // Backward-compatible legacy tool name mapping
+    const client = clientCtx || auth.defaultClientContext();
     const legacyMap = {
       browser_press_key: 'browser_key',
       browser_get_console_logs: 'browser_get_logs',
@@ -1405,12 +1051,10 @@ function createMcpManager(deps) {
     const isLegacyTakeover = rawName === 'browser_request_human_takeover';
     const name = legacyMap[rawName] || rawName;
 
-    // Reject unknown parameters instead of silently ignoring typos
     validateToolArgs(name, args);
 
-    // Scope enforcement (browser_eval also checks tempEvalGrant inside its handler)
     const reqScope = TOOL_SCOPES[name] || (name === 'browser_set_window_mode' ? 'interact' : null);
-    if (reqScope && name !== 'browser_eval' && !hasScope(client, reqScope)) {
+    if (reqScope && name !== 'browser_eval' && !auth.hasScope(client, reqScope)) {
       throw new Error(`PERMISSION_DENIED: Client "${client.name}" lacks "${reqScope}" scope required for ${name}.`);
     }
 
@@ -1527,7 +1171,7 @@ function createMcpManager(deps) {
         t.aiPartition = client.partition;
         if (wantAlias) t.aiAlias = wantAlias;
         touchAiWin(t);
-        try { wc.setZoomFactor(t.aiPip ? 0.36 : 1); } catch {}
+        try { wc.setZoomFactor(t.aiPip ? 0.36 : 1); } catch { /* webContents destroyed */ }
         attachConsoleHook(winId, wc);
         emitToRenderer({
           type: 'ai-window-opened',
@@ -1586,11 +1230,28 @@ function createMcpManager(deps) {
 
       case 'browser_restore_windows': {
         const cfg = getConfig();
-        if (args.clear === true) {
-          cfg.savedAiWindows = [];
-          saveStore();
-          return { content: [{ type: 'text', text: JSON.stringify({ cleared: true, restoredCount: 0, windows: [] }, null, 2) }] };
+        const isOwnedByClient = (item) =>
+          item && (item.clientId === client.clientId || (item.partition === client.partition && item.clientName === client.name));
+        const wantAll = args.all === true;
+
+        if (wantAll && !auth.hasScope(client, 'admin')) {
+          throw new Error(`PERMISSION_DENIED: Client "${client.name}" lacks "admin" scope required for all: true in browser_restore_windows.`);
         }
+
+        if (args.clear === true) {
+          const prev = Array.isArray(cfg.savedAiWindows) ? cfg.savedAiWindows : [];
+          if (wantAll) {
+            cfg.savedAiWindows = [];
+            saveStore();
+            return { content: [{ type: 'text', text: JSON.stringify({ cleared: true, scope: 'all', clearedCount: prev.length, restoredCount: 0, windows: [] }, null, 2) }] };
+          }
+          const remaining = prev.filter(item => !isOwnedByClient(item));
+          const clearedCount = prev.length - remaining.length;
+          cfg.savedAiWindows = remaining;
+          saveStore();
+          return { content: [{ type: 'text', text: JSON.stringify({ cleared: true, scope: 'self', clearedCount, restoredCount: 0, windows: [] }, null, 2) }] };
+        }
+
         const now = Date.now();
         const rawSaved = Array.isArray(cfg.savedAiWindows) ? cfg.savedAiWindows : [];
         const freshSaved = rawSaved.filter(item => item && (!item.savedAt || (now - item.savedAt <= SAVED_WINDOW_TTL_MS)));
@@ -1603,12 +1264,8 @@ function createMcpManager(deps) {
         const filterSet = Array.isArray(args.aliases) && args.aliases.length
           ? new Set(args.aliases.map(a => String(a).trim().toLowerCase()))
           : null;
-        const canRestoreAll = args.all === true;
         const candidates = saved.filter(item => {
-          if (!canRestoreAll) {
-            const sameOwner = item.clientId === client.clientId || (item.partition === client.partition && item.clientName === client.name);
-            if (!sameOwner) return false;
-          }
+          if (!wantAll && !isOwnedByClient(item)) return false;
           if (filterSet && !filterSet.has(String(item.alias || '').toLowerCase())) return false;
           return true;
         });
@@ -1634,7 +1291,7 @@ function createMcpManager(deps) {
           }
           return null;
         };
-        const maxRestore = (!filterSet && !canRestoreAll)
+        const maxRestore = (!filterSet && !wantAll)
           ? Math.min(10, Math.max(1, Number(args.limit) || DEFAULT_RESTORE_LIMIT))
           : Infinity;
         const restored = [];
@@ -1652,17 +1309,21 @@ function createMcpManager(deps) {
           }
           const targetUrl = validateAiUrl(item.url || 'about:blank');
           const part = item.partition || client.partition;
+          // 保留原窗口归属，防止借 restore 绕过窗口锁接管他人窗口
+          const ownerClientId = item.clientId || client.clientId;
+          const ownerClientName = item.clientName || (item.clientId ? item.clientId : client.name);
+          const ownerColor = auth.resolveOwnerColor(ownerClientId, ownerClientName);
           const winId = createWin(targetUrl, null, null, false, '', { aiManaged: true, partition: part });
           const { t, wc } = getAiWin(winId, { allowDuringTakeover: true });
           t.aiPip = item.mode !== 'normal';
           t.humanTakeover = false;
-          t.aiOwnerClientId = client.clientId;
-          t.aiOwnerClientName = client.name;
-          t.aiOwnerColor = client.color;
+          t.aiOwnerClientId = ownerClientId;
+          t.aiOwnerClientName = ownerClientName;
+          t.aiOwnerColor = ownerColor;
           t.aiPartition = part;
           if (item.alias) t.aiAlias = item.alias;
           touchAiWin(t);
-          try { wc.setZoomFactor(t.aiPip ? 0.36 : 1); } catch {}
+          try { wc.setZoomFactor(t.aiPip ? 0.36 : 1); } catch { /* webContents destroyed */ }
           attachConsoleHook(winId, wc);
           emitToRenderer({
             type: 'ai-window-opened',
@@ -1671,10 +1332,19 @@ function createMcpManager(deps) {
             title: item.title || targetUrl,
             pip: t.aiPip,
             alias: t.aiAlias || null,
-            ownerClientName: client.name,
-            ownerColor: client.color,
+            ownerClientName,
+            ownerColor,
           });
-          restored.push({ winId, alias: t.aiAlias || null, url: targetUrl, mode: t.aiPip ? 'pip' : 'normal', partition: part, restored: true });
+          restored.push({
+            winId,
+            alias: t.aiAlias || null,
+            url: targetUrl,
+            mode: t.aiPip ? 'pip' : 'normal',
+            partition: part,
+            ownerClientId,
+            ownerClientName,
+            restored: true,
+          });
         }
         if (restored.length) sendState();
         return { content: [{ type: 'text', text: JSON.stringify({ restoredCount: restored.length, windows: restored, ...(skippedAlreadyOpen.length ? { skippedAlreadyOpen } : {}), ...(remainingSavedCount ? { remainingSavedCount } : {}), ...(prunedExpiredCount ? { prunedExpiredCount } : {}) }, null, 2) }] };
@@ -1684,7 +1354,7 @@ function createMcpManager(deps) {
         const action = args.action === 'claim' ? 'claim' : 'release';
         const { id, t } = getAiWin(args.winId, { allowDuringTakeover: true });
         if (action === 'release') {
-          if (t.aiOwnerClientId && t.aiOwnerClientId !== client.clientId && !hasScope(client, 'admin')) {
+          if (t.aiOwnerClientId && t.aiOwnerClientId !== client.clientId && !auth.hasScope(client, 'admin')) {
             throw new Error(`Only the owner "${t.aiOwnerClientName}" or an admin can release window #${id}.`);
           }
           t.aiOwnerClientId = null;
@@ -1693,7 +1363,7 @@ function createMcpManager(deps) {
           sendState();
           return { content: [{ type: 'text', text: JSON.stringify({ ok: true, winId: id, action: 'released', ownerClientName: null }) }] };
         }
-        if (t.aiOwnerClientId && t.aiOwnerClientId !== client.clientId && !hasScope(client, 'admin')) {
+        if (t.aiOwnerClientId && t.aiOwnerClientId !== client.clientId && !auth.hasScope(client, 'admin')) {
           throw new Error(`Window #${id} is currently owned by "${t.aiOwnerClientName}".`);
         }
         t.aiOwnerClientId = client.clientId;
@@ -1759,7 +1429,9 @@ function createMcpManager(deps) {
         try {
           const dbg = await ensureDebugger(wc, id);
           cdpSend = (m, p) => dbg.sendCommand(m, p);
-        } catch {}
+        } catch (err) {
+          logger.debug('mcp', 'Snapshot falling back to DOM mode without CDP', { winId: id, error: String(err?.message || err) });
+        }
         const prevSnap = lastSnapshots.get(id);
         const snap = await captureAxSnapshot(wc, cdpSend, {
           maxNodes: args.maxNodes || args.maxElements || 250,
@@ -1905,7 +1577,6 @@ function createMcpManager(deps) {
           await clearFocusedInput(wc, id);
         }
         const dbg = await ensureDebugger(wc, id);
-        // CDP Input.insertText inserts multi-line text atomically into Monaco, CodeMirror, ProseMirror, contenteditable, textarea, input
         if (text) {
           await dbg.sendCommand('Input.insertText', { text });
         }
@@ -1928,15 +1599,11 @@ function createMcpManager(deps) {
         const isSensitivePath = (p) => sensitivePatterns.some(re => re.test(p));
         const cfg = getConfig();
         const home = os.homedir();
+        // 默认上传白名单仅放行 Downloads、AI 下载目录与系统临时目录，防止 Documents 等工作目录被误传
         const rawRoots = [
           path.join(home, 'Downloads'),
-          path.join(home, 'Desktop'),
-          path.join(home, 'Documents'),
-          path.join(home, 'Pictures'),
-          path.join(home, 'Movies'),
-          path.join(home, 'Music'),
           cfg.aiDownloadDir ? cfg.aiDownloadDir.trim() : '',
-          defaultAiDownloadBaseDir(),
+          network.defaultAiDownloadBaseDir(),
           os.tmpdir(),
           '/tmp',
           '/private/tmp',
@@ -1945,7 +1612,7 @@ function createMcpManager(deps) {
         for (const r of rawRoots) {
           const resolved = path.resolve(r);
           allowedRoots.add(resolved);
-          try { allowedRoots.add(fs.realpathSync(resolved)); } catch {}
+          try { allowedRoots.add(fs.realpathSync(resolved)); } catch { /* directory may not exist yet */ }
         }
         const isAllowedPath = (p) => {
           for (const root of allowedRoots) {
@@ -1960,10 +1627,10 @@ function createMcpManager(deps) {
           const abs = path.resolve(expanded);
           if (isSensitivePath(abs)) throw new Error(`SENSITIVE_FILE_BLOCKED: Blocked sensitive file path: ${abs}`);
           let real = abs;
-          try { real = fs.realpathSync(abs); } catch {}
+          try { real = fs.realpathSync(abs); } catch { /* file existence checked below */ }
           if (isSensitivePath(real)) throw new Error(`SENSITIVE_FILE_BLOCKED: Blocked sensitive file path: ${real}`);
           if (!isAllowedPath(real)) {
-            throw new Error(`UPLOAD_PATH_NOT_ALLOWED: File path is outside allowed user directories (Downloads, Desktop, Documents, Pictures, Movies, Music, temp): ${abs}`);
+            throw new Error(`UPLOAD_PATH_NOT_ALLOWED: File path is outside allowed upload directories (Downloads, AI download folder, temp): ${abs}`);
           }
           if (!fs.existsSync(real) || !fs.statSync(real).isFile()) {
             throw new Error(`File not found or not a regular file: ${abs}`);
@@ -1971,7 +1638,7 @@ function createMcpManager(deps) {
           resolvedFiles.push(real);
         }
         const dbg = await ensureDebugger(wc, id);
-        await dbg.sendCommand('DOM.enable').catch(() => {});
+        await dbg.sendCommand('DOM.enable').catch(err => logger.debug('mcp', 'DOM.enable skipped during upload', { winId: id, error: String(err?.message || err) }));
         let targetParams = null;
         if (args.ref) {
           const refEntry = lastSnapshots.get(id)?.refMap?.get(args.ref);
@@ -1998,7 +1665,9 @@ function createMcpManager(deps) {
               functionDeclaration: 'function(){ this.dispatchEvent(new Event("input",{bubbles:true})); this.dispatchEvent(new Event("change",{bubbles:true})); }',
             });
           }
-        } catch {}
+        } catch (err) {
+          logger.debug('mcp', 'Post-upload change event dispatch skipped', { winId: id, error: String(err?.message || err) });
+        }
         return {
           content: [{
             type: 'text',
@@ -2123,7 +1792,9 @@ function createMcpManager(deps) {
             const sz = nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64')).getSize();
             if (sz && sz.width > 0 && sz.height > 0) { width = sz.width; height = sz.height; }
           }
-        } catch {}
+        } catch (err) {
+          logger.debug('mcp', 'Screenshot size inspection fallback', { error: String(err?.message || err) });
+        }
         const dpr = Number(vp?.devicePixelRatio) || 1;
         const vpW = Number(vp?.width) || 0;
         const vpH = Number(vp?.height) || 0;
@@ -2169,80 +1840,23 @@ function createMcpManager(deps) {
       case 'browser_get_network': {
         const { id, wc } = getAiWin(args.winId);
         attachConsoleHook(id, wc);
-        try { await ensureDebugger(wc, id); } catch {}
-        let list = (networkLogs.get(id) || []).slice();
-        if (args.urlIncludes) {
-          const sub = String(args.urlIncludes).toLowerCase();
-          list = list.filter(r => r.url.toLowerCase().includes(sub));
-        }
-        if (args.method) {
-          const m = String(args.method).toUpperCase();
-          list = list.filter(r => r.method.toUpperCase() === m);
-        }
-        if (args.statusMin !== undefined) {
-          const min = Number(args.statusMin);
-          list = list.filter(r => r.status != null && r.status >= min);
-        }
-        const limit = Math.min(200, Math.max(1, Number(args.limit) || 40));
-        const slice = list.slice(-limit).map(r => ({ ...r }));
-        if (args.includeBody) {
-          try {
-            const dbg = await ensureDebugger(wc, id);
-            for (const item of slice.slice(-10)) {
-              try {
-                const bodyRes = await dbg.sendCommand('Network.getResponseBody', { requestId: item.requestId });
-                if (bodyRes && typeof bodyRes.body === 'string') {
-                  item.responseBody = bodyRes.base64Encoded ? '[base64 omitted]' : bodyRes.body.slice(0, 16384);
-                }
-              } catch {}
-            }
-          } catch {}
-        }
-        if (args.clear) networkLogs.set(id, []);
-        return { content: [{ type: 'text', text: JSON.stringify({ count: slice.length, requests: slice }, null, 2) }] };
+        const data = await network.handleGetNetwork(id, wc, args);
+        return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
       }
 
       case 'browser_intercept_network': {
         const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
-        const action = args.action || 'list';
-        const rules = interceptRules.get(id) || [];
-        if (action === 'list') {
-          return { content: [{ type: 'text', text: JSON.stringify({ count: rules.length, rules: rules.map(r => ({ id: r.id, urlPattern: r.urlPattern, block: !!r.block, hasMock: !!r.mock })) }, null, 2) }] };
-        }
-        if (action === 'clear') {
-          interceptRules.set(id, []);
-          try {
-            const dbg = await ensureDebugger(wc, id);
-            await dbg.sendCommand('Fetch.disable').catch(() => {});
-          } catch {}
-          return { content: [{ type: 'text', text: JSON.stringify({ cleared: true, winId: id }) }] };
-        }
-        if (action === 'add') {
-          if (!args.urlPattern) throw new Error('urlPattern is required when action is "add".');
-          const rule = {
-            id: 'rule_' + (ruleSeq++),
-            urlPattern: String(args.urlPattern),
-            regex: wildcardToRegExp(args.urlPattern),
-            block: !!args.block,
-            mock: args.mock || null,
-          };
-          rules.push(rule);
-          interceptRules.set(id, rules);
-          try {
-            const dbg = await ensureDebugger(wc, id);
-            await dbg.sendCommand('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
-          } catch {}
-          return { content: [{ type: 'text', text: JSON.stringify({ added: true, ruleId: rule.id, totalRules: rules.length }) }] };
-        }
-        throw new Error(`Unsupported intercept action: ${action}`);
+        const data = await network.handleInterceptNetwork(id, wc, args);
+        return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
       }
 
       case 'browser_eval': {
         const cfg = getConfig();
         const winIdResolved = resolveWinId(args.winId);
-        const hasTemp = winIdResolved !== null && checkAndConsumeTempEvalGrant(client.clientId, winIdResolved);
+        // 前置只读检查临时授权；参数/窗口锁/执行失败均不提前消耗 allow_once
+        const hasTemp = winIdResolved !== null && auth.hasTempEvalGrant(client.clientId, winIdResolved);
         if (!hasTemp) {
-          if (!client.isLegacy && !client.isMasterDerived && !hasScope(client, 'eval')) {
+          if (!client.isLegacy && !auth.hasScope(client, 'eval')) {
             throw new Error(`PERMISSION_DENIED: Client "${client.name}" lacks "eval" scope required for browser_eval.`);
           }
           if (!cfg.allowEval) {
@@ -2250,13 +1864,14 @@ function createMcpManager(deps) {
               'browser_eval is disabled by default for security. Enable "Allow page script execution (browser_eval)" in Panvo Settings -> AI Collab, or call browser_request_eval_permission to request temporary user approval.'
             );
           }
-          if (!hasScope(client, 'eval')) {
+          if (!auth.hasScope(client, 'eval')) {
             throw new Error(`PERMISSION_DENIED: Client "${client.name}" lacks "eval" scope required for browser_eval.`);
           }
         }
         const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
         if (!args.expression) throw new Error('expression is required.');
         const val = await cdpEval(wc, String(args.expression), true, id);
+        if (hasTemp) auth.consumeTempEvalGrant(client.clientId, id);
         return { content: [{ type: 'text', text: JSON.stringify({ result: val }, null, 2) }] };
       }
 
@@ -2378,7 +1993,9 @@ function createMcpManager(deps) {
               });
               n.show();
               if (mainWin && !mainWin.isDestroyed() && !mainWin.isFocused()) appRef?.dock?.bounce?.('informational');
-            } catch {}
+            } catch (err) {
+              logger.debug('mcp', 'Takeover notification failed', { takeoverId, error: String(err?.message || err) });
+            }
           }
           sendState();
         });
@@ -2428,7 +2045,11 @@ function createMcpManager(deps) {
         const task = tasks.get(String(args.taskId || ''));
         if (!task) throw new Error(`Task "${args.taskId}" not found.`);
         if (['pending', 'running'].includes(task.status)) {
-          try { if (typeof task.onCancel === 'function') task.onCancel(); } catch {}
+          try {
+            if (typeof task.onCancel === 'function') task.onCancel();
+          } catch (err) {
+            logger.debug('mcp', 'Task onCancel hook error', { taskId: task.id, error: String(err?.message || err) });
+          }
           finishTask(task.id, 'cancelled', null, 'Cancelled by AI client.');
         }
         return { content: [{ type: 'text', text: JSON.stringify(serializeTask(task), null, 2) }] };
@@ -2436,239 +2057,19 @@ function createMcpManager(deps) {
 
       case 'browser_start_recording': {
         const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
-        if (activeRecordings.has(id)) {
-          return { content: [{ type: 'text', text: JSON.stringify({ recording: true, winId: id, name: activeRecordings.get(id).name, alreadyActive: true }) }] };
-        }
-        const recName = String(args.name || `rec_${Date.now()}`).trim().slice(0, 60);
-        const startUrl = typeof wc.getURL === 'function' ? wc.getURL() : '';
-        const rec = {
-          name: recName,
-          startedAt: Date.now(),
-          steps: (startUrl && !startUrl.startsWith('about:')) ? [{ type: 'navigate', url: startUrl, ts: Date.now() }] : [],
-          timer: null,
-        };
-        await wc.executeJavaScript(buildRecorderInjectScript(), true).catch(() => {});
-        rec.timer = setInterval(async () => {
-          if (wc.isDestroyed()) return;
-          try {
-            const evs = await wc.executeJavaScript('window.__panvoRecDrain ? window.__panvoRecDrain() : []', true);
-            if (Array.isArray(evs) && evs.length) rec.steps.push(...evs);
-          } catch {}
-        }, 250);
-        if (rec.timer.unref) rec.timer.unref();
-        activeRecordings.set(id, rec);
-        emitToRenderer({ type: 'recording-state', winId: id, recording: true, name: recName });
-        return { content: [{ type: 'text', text: JSON.stringify({ recording: true, winId: id, name: recName }) }] };
+        const data = await replay.startRecording(id, wc, args);
+        return { content: [{ type: 'text', text: JSON.stringify(data) }] };
       }
 
       case 'browser_stop_recording': {
         const { id, wc } = getAiWin(args.winId, { allowDuringTakeover: true, requireWrite: true, client });
-        const rec = activeRecordings.get(id);
-        if (!rec) throw new Error(`Window #${id} is not currently recording.`);
-        clearInterval(rec.timer);
-        activeRecordings.delete(id);
-        try {
-          const tail = await wc.executeJavaScript('window.__panvoRecCleanup ? window.__panvoRecCleanup() : []', true);
-          if (Array.isArray(tail) && tail.length) rec.steps.push(...tail);
-        } catch {}
-        const normUrl = (u) => {
-          try {
-            const p = new URL(String(u || ''));
-            if (p.pathname.length > 1 && p.pathname.endsWith('/')) p.pathname = p.pathname.slice(0, -1);
-            return p.href;
-          } catch { return String(u || '').trim(); }
-        };
-        // Sort steps chronologically (draining page events on stop/poll can arrive after main-process did-navigate)
-        const indexed = rec.steps.map((st, idx) => ({ st, idx }));
-        indexed.sort((a, b) => {
-          const dt = (a.st.ts || 0) - (b.st.ts || 0);
-          if (dt !== 0) return dt;
-          if (a.idx === 0) return -1;
-          if (b.idx === 0) return 1;
-          const aNav = a.st.type === 'navigate';
-          const bNav = b.st.type === 'navigate';
-          if (aNav !== bNav) {
-            const nav = aNav ? a.st : b.st;
-            const other = aNav ? b.st : a.st;
-            if (other.url && normUrl(other.url) !== normUrl(nav.url)) return aNav ? 1 : -1;
-          }
-          return a.idx - b.idx;
-        });
-        const cleaned = [];
-        for (const { st } of indexed) {
-          if (st.type === 'navigate') {
-            const prev = cleaned[cleaned.length - 1];
-            if (prev && prev.type === 'navigate' && normUrl(prev.url) === normUrl(st.url)) continue;
-            if (prev && (prev.type === 'click' || prev.type === 'key') && Math.abs((st.ts || 0) - (prev.ts || 0)) < 2500) continue;
-          }
-          cleaned.push(st);
-        }
-        rec.steps = cleaned;
-        const saveName = String(args.name || rec.name).trim().slice(0, 60);
-        const cfg = getConfig();
-        cfg.recordings[saveName] = { name: saveName, savedAt: Date.now(), steps: rec.steps };
-        // Keep max 30 recordings
-        const rKeys = Object.keys(cfg.recordings);
-        if (rKeys.length > 30) delete cfg.recordings[rKeys[0]];
-        saveStore();
-        emitToRenderer({ type: 'recording-state', winId: id, recording: false, name: saveName, stepCount: rec.steps.length });
-        return { content: [{ type: 'text', text: JSON.stringify({ saved: true, name: saveName, stepCount: rec.steps.length, steps: rec.steps }, null, 2) }] };
+        const data = await replay.stopRecording(id, wc, args);
+        return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
       }
 
       case 'browser_replay_recording': {
         const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
-        const cfg = getConfig();
-        if (!args.name && !Array.isArray(args.steps)) {
-          const list = Object.values(cfg.recordings || {}).map(r => ({ name: r.name, stepCount: r.steps?.length || 0, savedAt: r.savedAt }));
-          return { content: [{ type: 'text', text: JSON.stringify({ recordings: list }, null, 2) }] };
-        }
-        const steps = Array.isArray(args.steps) ? args.steps : cfg.recordings?.[String(args.name)]?.steps;
-        if (!Array.isArray(steps) || !steps.length) throw new Error(`Recording "${args.name}" not found or empty.`);
-        const delayMs = Math.min(3000, Math.max(50, Number(args.stepDelayMs) || 350));
-        const vars = args.variables || {};
-        const executed = [];
-
-        const buildResolveLocatorExpr = (loc) => `(() => {
-          const loc = ${JSON.stringify(loc || {})};
-          const esc = s => String(s).split('\\\\').join('\\\\\\\\').split('"').join('\\\\"');
-          let el = null;
-          if (loc.testId) el = document.querySelector('[data-testid="' + esc(loc.testId) + '"]');
-          if (!el && loc.id) el = document.getElementById(String(loc.id));
-          if (!el && loc.css) {
-            try {
-              const list = document.querySelectorAll(loc.css);
-              const idx = Number.isInteger(loc.nth) && loc.nth >= 0 ? loc.nth : 0;
-              el = list[idx] || list[0] || null;
-            } catch {}
-          }
-          if (!el && loc.ariaLabel) el = document.querySelector('[aria-label="' + esc(loc.ariaLabel) + '"]');
-          if (!el && loc.name) {
-            if (loc.valueAttr !== undefined && loc.valueAttr !== null && loc.valueAttr !== '') {
-              el = document.querySelector('[name="' + esc(loc.name) + '"][value="' + esc(loc.valueAttr) + '"]');
-            }
-            if (!el) {
-              const list = document.querySelectorAll('[name="' + esc(loc.name) + '"]');
-              const idx = Number.isInteger(loc.nth) && loc.nth >= 0 ? loc.nth : 0;
-              el = list[idx] || list[0] || null;
-            }
-          }
-          if (!el && loc.placeholder) el = document.querySelector('[placeholder="' + esc(loc.placeholder) + '"]');
-          if (!el && loc.labelText) {
-            const wantL = String(loc.labelText).replace(/\\s+/g, ' ').trim();
-            for (const lb of document.querySelectorAll('label')) {
-              if ((lb.innerText || '').replace(/\\s+/g, ' ').trim() === wantL) {
-                if (lb.htmlFor) el = document.getElementById(lb.htmlFor);
-                if (!el) el = lb.querySelector('input,textarea,select');
-                if (el) break;
-              }
-            }
-          }
-          if (!el && loc.text) {
-            const want = String(loc.text).replace(/\\s+/g, ' ').trim();
-            const all = document.querySelectorAll('a,button,input,textarea,select,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"]');
-            for (const n of all) {
-              if ((n.innerText || n.value || n.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim() === want) { el = n; break; }
-            }
-            if (!el && want.length >= 2) {
-              for (const n of all) {
-                if ((n.innerText || n.value || '').replace(/\\s+/g, ' ').trim().includes(want)) { el = n; break; }
-              }
-            }
-          }
-          return el;
-        })()`;
-
-        const findLocatorPt = async (loc, waitTimeoutMs = 3000) => {
-          const deadline = Date.now() + waitTimeoutMs;
-          while (Date.now() <= deadline) {
-            const pt = await cdpEval(wc, `(() => {
-              const el = ${buildResolveLocatorExpr(loc)};
-              if (!el) return null;
-              el.scrollIntoView({ block: 'center', inline: 'center' });
-              const r = el.getBoundingClientRect();
-              if (r.width === 0 && r.height === 0) return null;
-              return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-            })()`, false, id);
-            if (pt) return pt;
-            await sleep(200);
-          }
-          return null;
-        };
-
-        const applySelectOrChange = async (loc, rawValue, checkedVal, waitTimeoutMs = 3000) => {
-          const deadline = Date.now() + waitTimeoutMs;
-          while (Date.now() <= deadline) {
-            const res = await cdpEval(wc, `(() => {
-              const el = ${buildResolveLocatorExpr(loc)};
-              if (!el) return null;
-              el.scrollIntoView({ block: 'center', inline: 'center' });
-              const tag = (el.tagName || '').toLowerCase();
-              const t = (el.type || '').toLowerCase();
-              if (tag === 'input' && (t === 'checkbox' || t === 'radio')) {
-                const want = ${typeof checkedVal === 'boolean' ? JSON.stringify(checkedVal) : 'true'};
-                el.checked = want;
-              } else {
-                el.value = ${JSON.stringify(String(rawValue ?? ''))};
-              }
-              el.dispatchEvent(new Event('input', { bubbles: true }));
-              el.dispatchEvent(new Event('change', { bubbles: true }));
-              return { ok: true };
-            })()`, false, id);
-            if (res && res.ok) return true;
-            await sleep(200);
-          }
-          return false;
-        };
-
-        let failedStep = null;
-        for (let i = 0; i < steps.length; i++) {
-          const st = steps[i];
-          if (st.type === 'navigate' && st.url) {
-            const u = validateAiUrl(substituteVars(st.url, vars));
-            if (wc.getURL() !== u) {
-              const loadP = waitForPageLoad(wc, 15000, null, id);
-              await wc.loadURL(u).catch(() => {});
-              await loadP;
-            }
-            executed.push({ index: i, type: 'navigate', ok: true });
-          } else if (st.type === 'click') {
-            const pt = await findLocatorPt(st.locator);
-            if (!pt) { failedStep = { index: i, type: 'click', ok: false, error: 'Element not found', locator: st.locator }; executed.push(failedStep); break; }
-            await dispatchMouseClick(wc, pt.x, pt.y, 'left', 1, id);
-            executed.push({ index: i, type: 'click', ok: true });
-          } else if (st.type === 'type' || st.type === 'input') {
-            const pt = await findLocatorPt(st.locator);
-            if (!pt) { failedStep = { index: i, type: st.type, ok: false, error: 'Element not found', locator: st.locator }; executed.push(failedStep); break; }
-            await dispatchMouseClick(wc, pt.x, pt.y, 'left', 1, id);
-            await clearFocusedInput(wc, id);
-            const val = substituteVars(String(st.value ?? st.text ?? ''), vars);
-            const dbg = await ensureDebugger(wc, id);
-            if (val) await dbg.sendCommand('Input.insertText', { text: val });
-            executed.push({ index: i, type: st.type, ok: true });
-          } else if (st.type === 'select' || st.type === 'change') {
-            const val = substituteVars(String(st.value ?? ''), vars);
-            const applied = await applySelectOrChange(st.locator, val, st.checked);
-            if (!applied) { failedStep = { index: i, type: st.type, ok: false, error: 'Element not found', locator: st.locator }; executed.push(failedStep); break; }
-            executed.push({ index: i, type: st.type, ok: true });
-          } else if (st.type === 'key' && st.key) {
-            await dispatchKey(wc, st.key, [], id);
-            executed.push({ index: i, type: 'key', ok: true });
-          } else {
-            failedStep = { index: i, type: st.type || 'unknown', ok: false, error: `Unsupported step type: ${st.type}` };
-            executed.push(failedStep);
-            break;
-          }
-          await sleep(delayMs);
-        }
-        const completedSteps = executed.filter(e => e.ok).length;
-        const ok = !failedStep && completedSteps === steps.length;
-        return {
-          ...(ok ? {} : { isError: true }),
-          content: [{
-            type: 'text',
-            text: JSON.stringify({ ok, replayed: ok, completedSteps, totalSteps: steps.length, ...(failedStep ? { failedStep } : {}), executed }, null, 2),
-          }],
-        };
+        return await replay.replayRecording(id, wc, args);
       }
 
       case 'browser_subscribe_changes': {
@@ -2691,10 +2092,11 @@ function createMcpManager(deps) {
         const subId = 'sub_' + (subSeq++);
         const sub = { id: subId, winId: id, clientId: client.clientId, events: evs, queue: [], waiters: [], domTimer: null };
         if (evs.has('network') || evs.has('*')) {
-          ensureDebugger(wc, id).catch(() => {});
+          ensureDebugger(wc, id).catch(err => logger.debug('mcp', 'Network subscription debugger attach skipped', { winId: id, error: String(err?.message || err) }));
         }
         if (evs.has('dom') || evs.has('*')) {
-          wc.executeJavaScript(buildMutationObserverScript(), true).catch(() => {});
+          wc.executeJavaScript(buildMutationObserverScript(), true)
+            .catch(err => logger.debug('mcp', 'DOM observer inject skipped', { winId: id, error: String(err?.message || err) }));
           sub.domTimer = setInterval(async () => {
             if (wc.isDestroyed()) return;
             try {
@@ -2715,7 +2117,9 @@ function createMcpManager(deps) {
                 const samples = Array.isArray(delta.samples) && delta.samples.length ? delta.samples : (delta.sample ? [delta.sample] : []);
                 publishPageEvent(id, 'dom', { kind: 'mutation', mutationCount: delta.count, sample: delta.sample || '', samples });
               }
-            } catch {}
+            } catch (err) {
+              logger.debug('mcp', 'DOM observer poll skipped', { winId: id, error: String(err?.message || err) });
+            }
           }, 400);
           if (sub.domTimer.unref) sub.domTimer.unref();
         }
@@ -2761,10 +2165,8 @@ function createMcpManager(deps) {
 
       case 'browser_list_downloads': {
         const winIdFilter = args.winId !== undefined ? resolveWinId(args.winId) : null;
-        const limit = Math.min(100, Math.max(1, Number(args.limit) || 20));
-        let list = aiDownloads.slice();
-        if (winIdFilter !== null) list = list.filter(d => d.winId === winIdFilter);
-        return { content: [{ type: 'text', text: JSON.stringify({ count: Math.min(limit, list.length), downloads: list.slice(0, limit) }, null, 2) }] };
+        const data = network.listDownloads(winIdFilter, args.limit);
+        return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
       }
 
       case 'browser_get_audit_logs': {
@@ -2902,14 +2304,13 @@ function createMcpManager(deps) {
           res.end(JSON.stringify({ error: 'Not Found' }));
           return;
         }
-        const clientCtx = authenticateRequest(req);
+        const clientCtx = auth.authenticateRequest(req);
         if (!clientCtx) {
           res.writeHead(401, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Unauthorized: invalid or missing Bearer token' }));
           return;
         }
         if (req.method === 'GET') {
-          // Real-time SSE stream for subscribed page-change events
           res.writeHead(200, {
             'Content-Type': 'text/event-stream',
             'Cache-Control': 'no-cache',
@@ -2917,7 +2318,7 @@ function createMcpManager(deps) {
           });
           res.write(`event: connected\ndata: ${JSON.stringify({ clientId: clientCtx.clientId, clientName: clientCtx.name })}\n\n`);
           const heartbeat = setInterval(() => {
-            try { res.write(': keepalive\n\n'); } catch {}
+            try { res.write(': keepalive\n\n'); } catch { /* socket closed */ }
           }, 25000);
           if (heartbeat.unref) heartbeat.unref();
           const entry = { res, clientId: clientCtx.clientId, heartbeat };
@@ -2943,7 +2344,7 @@ function createMcpManager(deps) {
           const msgs = Array.isArray(payload) ? payload : [payload];
           const initMsg = msgs.find(m => m && m.method === 'initialize');
           if (initMsg) {
-            const { sessionId, clientCtx: boundCtx } = bindMcpSession(clientCtx, req, initMsg.params?.clientInfo?.name || '');
+            const { sessionId, clientCtx: boundCtx } = auth.bindMcpSession(clientCtx, req);
             activeCtx = boundCtx;
             extraHeaders['Mcp-Session-Id'] = sessionId;
           }
@@ -2973,7 +2374,7 @@ function createMcpManager(deps) {
         lastError = err?.code === 'EADDRINUSE' ? `端口 ${cfg.port} 已被占用，请在设置中更换端口` : String(err?.message || err);
         server = null;
         runningPort = null;
-        console.error('[mcp] server error:', lastError);
+        logger.error('mcp', 'MCP server error', { error: lastError });
         resolve(getStatus());
       });
 
@@ -2981,24 +2382,18 @@ function createMcpManager(deps) {
         server = srv;
         runningPort = cfg.port;
         lastError = '';
-        console.log(`[mcp] Panvo local MCP server listening on http://${LOCAL_HOST}:${cfg.port}/mcp`);
+        logger.info('mcp', `Panvo local MCP server listening on http://${LOCAL_HOST}:${cfg.port}/mcp`);
         resolve(getStatus());
       });
     });
   }
 
-  function validateAiUrl(raw) {
-    return _validateAiUrl(raw, normalizeInput);
-  }
-
   function onWindowClosed(winId) {
     const id = Number(winId);
     consoleLogs.delete(id);
-    networkLogs.delete(id);
-    interceptRules.delete(id);
+    network.clearWindowNetwork(id);
     lastSnapshots.delete(id);
-    const rec = activeRecordings.get(id);
-    if (rec) { clearInterval(rec.timer); activeRecordings.delete(id); }
+    replay.stopWindowRecording(id);
     for (const [subId, sub] of subscriptions.entries()) {
       if (sub.winId === id) {
         if (sub.domTimer) clearInterval(sub.domTimer);
@@ -3008,7 +2403,7 @@ function createMcpManager(deps) {
     const waiters = loadWaiters.get(id);
     if (waiters) {
       loadWaiters.delete(id);
-      for (const fn of waiters) { try { fn(); } catch {} }
+      for (const fn of waiters) { try { fn(); } catch { /* waiter cleanup */ } }
     }
     for (const [tid, item] of pendingTakeovers.entries()) {
       if (item.winId !== id) continue;
@@ -3034,7 +2429,7 @@ function createMcpManager(deps) {
     return new Promise(resolve => {
       for (const c of sseClients) {
         clearInterval(c.heartbeat);
-        try { c.res.end(); } catch {}
+        try { c.res.end(); } catch { /* SSE socket already closed */ }
       }
       sseClients.clear();
       for (const [tid, item] of pendingTakeovers.entries()) {
@@ -3075,12 +2470,12 @@ function createMcpManager(deps) {
     const toClose = [];
     for (const [id, t] of wins.entries()) {
       if (!t || !t.aiManaged || t._closed) continue;
-      if (!t.aiPip || isPrivacyLocked(id, t) || activeRecordings.has(id)) continue;
+      if (!t.aiPip || isPrivacyLocked(id, t) || replay.isRecording(id)) continue;
       const lastAt = t._aiLastActiveAt || t.lastActiveAt || 0;
       if (lastAt && (now - lastAt) >= idleMs) toClose.push(id);
     }
     for (const id of toClose) {
-      try { closeWin(id); } catch {}
+      try { closeWin(id); } catch (err) { logger.debug('mcp', 'Idle sweep closeWin skipped', { winId: id, error: String(err?.message || err) }); }
       emitToRenderer({ type: 'ai-window-closed', winId: id, reason: 'idle' });
     }
     if (toClose.length) sendState();
@@ -3122,53 +2517,6 @@ function createMcpManager(deps) {
     return getStatus();
   }
 
-  // --- Multi-AI Client Token Management ---
-  function addClient({ name, scopes = ['read', 'interact', 'network', 'downloads'] } = {}) {
-    const cfg = getConfig();
-    const cleanName = String(name || 'AI Client').trim().slice(0, 32) || 'AI Client';
-    let slug = slugifyClient(cleanName);
-    let n = 1;
-    while (cfg.clients.some(c => c.slug === slug)) slug = `${slugifyClient(cleanName)}_${n++}`;
-    const validScopes = (Array.isArray(scopes) ? scopes : []).filter(s => ALL_SCOPES.includes(s));
-    const entry = {
-      id: 'cli_' + crypto.randomBytes(6).toString('hex'),
-      name: cleanName,
-      slug,
-      partition: 'persist:ai_' + slug,
-      token: generateToken(`panvo_${slug}_`),
-      scopes: validScopes.length ? validScopes : ['read', 'interact'],
-      enabled: true,
-      color: CLIENT_COLORS[(cfg.clients.length + 1) % CLIENT_COLORS.length],
-      createdAt: Date.now(),
-    };
-    cfg.clients.push(entry);
-    saveStore();
-    return { ok: true, client: entry, status: getStatus() };
-  }
-
-  function updateClient(clientId, patch = {}) {
-    const cfg = getConfig();
-    const c = cfg.clients.find(x => x.id === clientId);
-    if (!c) return { ok: false, error: 'Client not found' };
-    if (typeof patch.name === 'string' && patch.name.trim()) c.name = patch.name.trim().slice(0, 32);
-    if (typeof patch.enabled === 'boolean') c.enabled = patch.enabled;
-    if (Array.isArray(patch.scopes)) {
-      const valid = patch.scopes.filter(s => ALL_SCOPES.includes(s));
-      if (valid.length) c.scopes = valid;
-    }
-    if (patch.regenToken) c.token = generateToken(`panvo_${c.slug}_`);
-    saveStore();
-    return { ok: true, client: c, status: getStatus() };
-  }
-
-  function deleteClient(clientId) {
-    const cfg = getConfig();
-    const before = cfg.clients.length;
-    cfg.clients = cfg.clients.filter(x => x.id !== clientId);
-    saveStore();
-    return { ok: cfg.clients.length < before, status: getStatus() };
-  }
-
   function releaseWindowOwnership(winId) {
     const t = wins.get(Number(winId));
     if (!t || !t.aiManaged) return { ok: false };
@@ -3177,13 +2525,6 @@ function createMcpManager(deps) {
     emitToRenderer({ type: 'ai-window-updated', winId: Number(winId), alias: t.aiAlias || null, ownerClientName: null });
     sendState();
     return { ok: true, status: getStatus() };
-  }
-
-  function regenerateToken() {
-    const cfg = getConfig();
-    cfg.token = generateToken();
-    saveStore();
-    return getStatus();
   }
 
   async function clearAiContainerData(partition = AI_PARTITION) {
@@ -3215,7 +2556,7 @@ function createMcpManager(deps) {
       idleCloseMin: cfg.idleCloseMin,
       allowEval: !!cfg.allowEval,
       confirmDangerousActions: cfg.confirmDangerousActions !== false,
-      aiDownloadDir: cfg.aiDownloadDir || defaultAiDownloadBaseDir(),
+      aiDownloadDir: cfg.aiDownloadDir || network.defaultAiDownloadBaseDir(),
       token: cfg.token,
       clients: cfg.clients || [],
       recordings: Object.values(cfg.recordings || {}).map(r => ({ name: r.name, stepCount: r.steps?.length || 0, savedAt: r.savedAt })),
@@ -3226,7 +2567,7 @@ function createMcpManager(deps) {
       aiWindows: listAiWindows(),
       pendingTakeovers: [...pendingTakeovers.values()].map(x => ({ id: x.id, taskId: x.taskId, winId: x.winId, reason: x.reason, createdAt: x.createdAt })),
       pendingApprovals: [...pendingApprovals.values()].map(x => ({ id: x.id, taskId: x.taskId, kind: x.kind, winId: x.winId, clientName: x.clientName, reason: x.reason, label: x.label, createdAt: x.createdAt })),
-      recentDownloads: aiDownloads.slice(0, 10),
+      recentDownloads: network.getRecentDownloads(10),
     };
   }
 
@@ -3236,22 +2577,22 @@ function createMcpManager(deps) {
     stop: async () => { stopIdleSweep(); return _origStop(); },
     getStatus,
     updateConfig,
-    regenerateToken,
+    regenerateToken: auth.regenerateToken,
     clearAiContainerData,
-    addClient,
-    updateClient,
-    deleteClient,
+    addClient: auth.addClient,
+    updateClient: auth.updateClient,
+    deleteClient: auth.deleteClient,
     releaseWindowOwnership,
     resolveTakeover,
     resolveApproval,
-    handleAiDownload,
+    handleAiDownload: network.handleAiDownload,
     getAuditLogs,
     setAiWindowMode,
     listAiWindows,
     onWindowClosed,
     handleJsonRpc,
-    authenticateRequest,
-    checkAuth,
+    authenticateRequest: auth.authenticateRequest,
+    checkAuth: auth.checkAuth,
   };
 }
 

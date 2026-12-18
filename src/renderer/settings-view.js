@@ -1186,9 +1186,9 @@ function settingsPane(){
       <div class="setrow link" id="set-open-logsdir"><span class="set-lbl">打开日志目录</span><div class="sp"></div><div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div></div>
       <div class="setrow link" id="set-open-datadir"><span class="set-lbl">本机数据目录</span><div class="sp"></div><div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div></div>
     </div>
-    <div class="set-sec">开源与反馈</div>
+    <div class="set-sec">协议与反馈</div>
     <div class="setgroup">
-      <div class="setrow"><span class="set-lbl">开源协议</span><div class="sp"></div><div class="set-ctl"><span class="set-val">MIT License</span></div></div>
+      <div class="setrow"><span class="set-lbl">使用协议</span><div class="sp"></div><div class="set-ctl"><span class="set-val">个人与非商业免费 · 源码可见</span></div></div>
       <div class="setrow link" id="set-open-repo"><span class="set-lbl">GitHub 仓库</span><div class="sp"></div><div class="set-ctl"><span class="set-val" id="set-repo-hint"></span><span class="chev">${svg('chevron-right',15)}</span></div></div>
       <div class="setrow link" id="set-open-issues"><span class="set-lbl">问题反馈 (Issues)</span><div class="sp"></div><div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div></div>
     </div>`;

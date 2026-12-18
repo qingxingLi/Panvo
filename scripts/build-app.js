@@ -64,6 +64,17 @@ execFileSync('ditto', ['-x', '-k', zipPath, tmpDir], { stdio: 'inherit' });
 fs.renameSync(path.join(tmpDir, 'Electron.app'), APP);
 fs.rmSync(tmpDir, { recursive: true, force: true });
 
+// 写入当前 Git 短提交号到 build-meta.json，避免打包环境硬编码旧 hash
+let gitHash = 'unknown';
+try {
+  gitHash = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || 'unknown';
+} catch {}
+fs.writeFileSync(
+  path.join(ROOT, 'src', 'main', 'build-meta.json'),
+  JSON.stringify({ gitHash, builtAt: new Date().toISOString() }) + '\n',
+  'utf8',
+);
+
 // 2. 放入应用源码，移除默认示例 default_app.asar
 const resDir = path.join(APP, 'Contents', 'Resources');
 fs.rmSync(path.join(resDir, 'default_app.asar'), { force: true });

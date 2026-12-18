@@ -9,6 +9,10 @@ if [ ! -d "$APP" ]; then
   exit 1
 fi
 
+GIT_HASH="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+BUILT_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+printf '{"gitHash":"%s","builtAt":"%s"}\n' "$GIT_HASH" "$BUILT_AT" > "$ROOT/src/main/build-meta.json"
+
 rsync -a --delete "$ROOT/src/" "$APP/Contents/Resources/app/src/"
 cp "$ROOT/package.json" "$APP/Contents/Resources/app/package.json"
 if [ -f "$ROOT/build/icon.icns" ]; then
