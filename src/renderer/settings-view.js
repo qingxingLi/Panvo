@@ -632,31 +632,22 @@ function settingsPane(){
   if(setTab==='ai'){
     if(setSubPage==='ai-windows'){
       return `${setSubHeader('AI 协同','活跃 AI 协同窗口')}
-        <div class="set-sec">运行中的协同窗口（含别名与归属锁）</div>
+        <div class="set-sec">运行中的协同窗口</div>
         <div class="setgroup" id="mcp-ai-wins">
           <div class="setrow" style="color:var(--muted)">正在读取…</div>
         </div>`;
     }
     if(setSubPage==='ai-clients'){
-      return `${setSubHeader('AI 协同','多 AI 客户端与权限分级')}
-        <div class="set-sec">新增 AI 客户端（独立容器 + 独立 Token）</div>
-        <div class="setgroup" style="padding:12px 15px;display:flex;flex-direction:column;gap:10px">
-          <div style="display:flex;gap:8px;align-items:center">
-            <input class="set-in" id="mcp-new-name" placeholder="例如：Claude、Gemini、Cursor" style="flex:1">
-            <button class="btn pri sm" id="mcp-add-client">创建令牌</button>
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--ink)">
-            <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="read" checked> 只读(read)</label>
-            <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="interact" checked> 交互(interact)</label>
-            <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="network" checked> 网络(network)</label>
-            <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="downloads" checked> 下载(downloads)</label>
-            <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="eval"> 脚本(eval)</label>
-            <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="admin"> 管理(admin)</label>
+      return `${setSubHeader('AI 协同','多 AI 令牌管理')}
+        <div class="setgroup">
+          <div class="setrow">
+            <span class="set-lbl">新增 AI 专属令牌</span><div class="sp"></div>
+            <div class="set-ctl"><button class="btn pri sm" id="mcp-open-add-dlg">添加令牌</button></div>
           </div>
         </div>
-        <div class="set-sec">已创建的 AI 客户端</div>
-        <div class="setgroup" id="mcp-clients-list" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px">
-          <div class="setrow" style="color:var(--muted)">正在读取…</div>
+        <div class="set-sec">已创建的令牌</div>
+        <div class="setgroup ai-tok-panel" id="mcp-clients-list">
+          <div style="font-size:12px;color:var(--muted)">正在读取…</div>
         </div>`;
     }
     if(setSubPage==='ai-audit'){
@@ -671,7 +662,7 @@ function settingsPane(){
             </div>
           </div>
         </div>
-        <div class="set-sec">最近操作记录（最多 100 条）</div>
+        <div class="set-sec">最近操作记录</div>
         <div class="setgroup" id="mcp-audit-list" style="padding:10px 12px;display:flex;flex-direction:column;gap:6px">
           <div class="setrow" style="color:var(--muted)">正在读取…</div>
         </div>`;
@@ -695,7 +686,7 @@ function settingsPane(){
           </div>
         </div>
         <div class="setrow">
-          <span class="set-lbl">主访问令牌（默认兼容）</span><div class="sp"></div>
+          <span class="set-lbl">主访问令牌</span><div class="sp"></div>
           <div class="set-ctl">
             <span class="set-val" id="mcp-token-txt" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;max-width:130px">—</span>
             <select class="set-sel" id="mcp-token-act" data-gs-action="1">
@@ -707,31 +698,24 @@ function settingsPane(){
         </div>
       </div>
       <div class="set-sec">多 AI 独立令牌与权限分级</div>
-      <div class="setgroup" style="padding:12px 15px;display:flex;flex-direction:column;gap:10px">
-        <div style="display:flex;gap:8px;align-items:center">
-          <input class="set-in" id="mcp-new-name" placeholder="输入 AI 名称（如 Claude、Gemini、Codex）" style="flex:1">
-          <button class="btn pri sm" id="mcp-add-client">创建新令牌</button>
+      <div class="setgroup">
+        <div class="setrow">
+          <span class="set-lbl">新增 AI 专属令牌</span><div class="sp"></div>
+          <div class="set-ctl"><button class="btn pri sm" id="mcp-open-add-dlg">添加令牌</button></div>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--ink)">
-          <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="read" checked> 只读(read)</label>
-          <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="interact" checked> 交互(interact)</label>
-          <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="network" checked> 网络(network)</label>
-          <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="downloads" checked> 下载(downloads)</label>
-          <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="eval"> 脚本(eval)</label>
-          <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="admin"> 管理(admin)</label>
-        </div>
-        <div id="mcp-clients-list" style="display:flex;flex-direction:column;gap:8px">
-          <div style="font-size:12px;color:var(--muted)">正在读取…</div>
+        <div class="setrow link" data-sub="ai-clients">
+          <span class="set-lbl">多 AI 令牌管理</span><div class="sp"></div>
+          <div class="set-ctl"><span class="set-val" id="mcp-clients-cnt">0 个</span><span class="chev">${svg('chevron-right',15)}</span></div>
         </div>
       </div>
       <div class="set-sec">安全与权限控制</div>
       <div class="setgroup">
         <div class="setrow">
-          <span class="set-lbl">危险操作二次确认<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">AI 点击提交、付款、删除、发布等按钮前弹窗等待用户确认</small></span><div class="sp"></div>
+          <span class="set-lbl">危险操作二次确认</span><div class="sp"></div>
           <div class="set-ctl"><div class="gswitch on" id="mcp-confirm-danger" role="switch" aria-checked="true"><i></i></div></div>
         </div>
         <div class="setrow">
-          <span class="set-lbl">永久允许 AI 执行页面脚本 (browser_eval)<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">关闭时 AI 仍可通过 browser_request_eval_permission 按需弹窗申请临时权限</small></span><div class="sp"></div>
+          <span class="set-lbl">永久允许 AI 执行页面脚本</span><div class="sp"></div>
           <div class="set-ctl"><div class="gswitch" id="mcp-allow-eval" role="switch" aria-checked="false"><i></i></div></div>
         </div>
         <div class="setrow link" data-sub="ai-audit">
@@ -765,16 +749,19 @@ function settingsPane(){
           <div class="set-ctl"><span class="set-val" id="mcp-ai-cnt">0 个</span><span class="chev">${svg('chevron-right',15)}</span></div>
         </div>
         <div class="setrow">
-          <span class="set-lbl">AI 下载保存目录<small style="display:block;font-size:11px;color:var(--muted);font-weight:400" id="mcp-dl-dir">默认：~/Downloads/Panvo-AI</small></span><div class="sp"></div>
-          <div class="set-ctl"><button class="btn sm" id="mcp-pick-dl">选择目录</button></div>
+          <span class="set-lbl">AI 下载保存目录</span><div class="sp"></div>
+          <div class="set-ctl">
+            <span class="set-val" id="mcp-dl-dir" style="max-width:190px">~/Downloads/Panvo-AI</span>
+            <button class="btn sm" id="mcp-pick-dl">选择目录</button>
+          </div>
         </div>
         <div class="setrow">
-          <span class="set-lbl">闲置自动关闭<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">小窗模式无 AI 调用且未处于人工接管时自动关闭</small></span><div class="sp"></div>
+          <span class="set-lbl">闲置自动关闭</span><div class="sp"></div>
           <div class="set-ctl">
             <select class="set-sel" id="mcp-idle-close">
               <option value="0">不自动关闭</option>
               <option value="5">5 分钟</option>
-              <option value="10">10 分钟（推荐）</option>
+              <option value="10">10 分钟</option>
               <option value="15">15 分钟</option>
               <option value="30">30 分钟</option>
               <option value="60">1 小时</option>
@@ -1158,7 +1145,7 @@ function settingsPane(){
     <div class="setgroup">
       <div class="setrow">
         ${tileHTML('Panvo',null,'app-window')}
-        <span class="set-lbl" style="font-size:15px;font-weight:700">Panvo<small id="app-ver-sub">正式版 · MIT Open Source</small></span>
+        <span class="set-lbl" style="font-size:15px;font-weight:700">Panvo</span>
         <div class="sp"></div>
         <div class="set-ctl"><span class="set-val" style="font-weight:600;font-variant-numeric:tabular-nums" id="app-ver">V1.0</span></div>
       </div>
@@ -1169,9 +1156,10 @@ function settingsPane(){
     <div class="set-sec">软件更新</div>
     <div class="setgroup">
       <div class="setrow">
-        <span class="set-lbl">版本更新状态<small id="upd-status-txt">基于 GitHub Releases 检查最新版本</small></span>
+        <span class="set-lbl">版本更新</span>
         <div class="sp"></div>
         <div class="set-ctl" style="gap:8px">
+          <span class="set-val" id="upd-status-txt" style="max-width:200px"></span>
           <button class="btn sm pri" id="set-download-upd" style="display:none">前往下载</button>
           <button class="btn sm" id="set-check-upd">检查更新</button>
         </div>
@@ -1180,26 +1168,19 @@ function settingsPane(){
         <div id="upd-notes-box" style="font-size:12px;line-height:1.55;color:var(--muted);white-space:pre-wrap;word-break:break-word;width:100%"></div>
       </div>
       <div class="setrow">
-        <span class="set-lbl">自动检查并提示更新<small>启动后自动检测 GitHub 新版本并弹出提示</small></span>
+        <span class="set-lbl">自动检查更新</span>
         <div class="sp"></div>
         <div class="set-ctl"><div class="gswitch ${autoUpdOn?'on':''}" id="set-auto-update" role="switch" aria-checked="${autoUpdOn}"><i></i></div></div>
-      </div>
-      <div class="setrow">
-        <span class="set-lbl">GitHub 更新源<small>填写 owner/repo 或 GitHub 仓库地址</small></span>
-        <div class="sp"></div>
-        <div class="set-ctl" style="gap:6px">
-          <input class="set-in" id="set-update-repo" style="width:210px" placeholder="owner/repo" value="${esc(repoVal)}">
-          <button class="btn sm" id="set-save-repo">保存</button>
-        </div>
       </div>
     </div>
     <div class="set-sec">日志与诊断</div>
     <div class="setgroup">
       <div class="setrow">
-        <span class="set-lbl">运行日志状态<small id="set-log-stats">正在读取日志统计…（导出时自动脱敏）</small></span>
+        <span class="set-lbl">运行日志</span>
         <div class="sp"></div>
         <div class="set-ctl" style="gap:8px">
-          <button class="btn sm pri" id="set-export-logs">导出日志数据…</button>
+          <span class="set-val" id="set-log-stats">—</span>
+          <button class="btn sm pri" id="set-export-logs">导出日志…</button>
         </div>
       </div>
       <div class="setrow link" id="set-open-logsdir"><span class="set-lbl">打开日志目录</span><div class="sp"></div><div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div></div>
@@ -1208,8 +1189,8 @@ function settingsPane(){
     <div class="set-sec">开源与反馈</div>
     <div class="setgroup">
       <div class="setrow"><span class="set-lbl">开源协议</span><div class="sp"></div><div class="set-ctl"><span class="set-val">MIT License</span></div></div>
-      <div class="setrow link" id="set-open-repo"><span class="set-lbl">GitHub 仓库<small id="set-repo-hint">配置更新源后可一键访问</small></span><div class="sp"></div><div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div></div>
-      <div class="setrow link" id="set-open-issues"><span class="set-lbl">问题反馈 (Issues)<small>提交 Bug 时建议附上导出的脱敏日志</small></span><div class="sp"></div><div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div></div>
+      <div class="setrow link" id="set-open-repo"><span class="set-lbl">GitHub 仓库</span><div class="sp"></div><div class="set-ctl"><span class="set-val" id="set-repo-hint"></span><span class="chev">${svg('chevron-right',15)}</span></div></div>
+      <div class="setrow link" id="set-open-issues"><span class="set-lbl">问题反馈 (Issues)</span><div class="sp"></div><div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div></div>
     </div>`;
 }
 function positionSegLens(seg,instant){

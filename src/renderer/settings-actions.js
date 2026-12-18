@@ -602,7 +602,7 @@ function wireSettingsPane(body){
       if(enEl){enEl.classList.toggle('on',!!st.enabled);enEl.setAttribute('aria-checked',String(!!st.enabled));}
       if(evalEl){evalEl.classList.toggle('on',!!st.allowEval);evalEl.setAttribute('aria-checked',String(!!st.allowEval));}
       if(dgEl){const dg=st.confirmDangerousActions!==false;dgEl.classList.toggle('on',dg);dgEl.setAttribute('aria-checked',String(dg));}
-      if(dlEl)dlEl.textContent=st.aiDownloadDir||st.defaultDownloadDir||'默认：~/Downloads/Panvo-AI';
+      if(dlEl)dlEl.textContent=st.aiDownloadDir||st.defaultDownloadDir||'~/Downloads/Panvo-AI';
       if(portEl&&document.activeElement!==portEl)portEl.value=st.configuredPort||st.port||19527;
       if(idleEl){idleEl.value=String(st.idleCloseMin??10);idleEl._gsSync?.();}
       if(stEl){
@@ -620,24 +620,24 @@ function wireSettingsPane(body){
         cliBox.innerHTML=clients.length?clients.map(c=>`
           <div class="ai-client-row">
             <div class="ai-client-head">
-              <div style="display:flex;align-items:center;gap:7px;min-width:0">
+              <div class="ai-client-meta">
                 <span class="ai-client-dot" style="background:${esc(c.color||'#06b6d4')}"></span>
-                <b style="font-size:13px">${esc(c.name)}</b>
+                <span class="ai-client-name" title="${esc(c.name)}">${esc(c.name)}</span>
                 <span class="perm-st ${c.enabled===false?'err':'ok'}">${c.enabled===false?'已停用':'已启用'}</span>
-                <span style="font-size:11px;color:var(--muted);font-family:ui-monospace,monospace">${esc(c.partition||'')}</span>
               </div>
-              <div style="display:flex;gap:5px;flex:none;flex-wrap:wrap">
-                <button class="btn sm" data-cli-tok="${esc(c.id)}">复制令牌</button>
-                <button class="btn sm" data-cli-copy="${esc(c.id)}">复制配置</button>
-                <button class="btn sm" data-cli-toggle="${esc(c.id)}">${c.enabled===false?'启用':'停用'}</button>
-                <button class="btn sm" data-cli-clear="${esc(c.partition||'')}">清缓存</button>
-                <button class="btn danger sm" data-cli-del="${esc(c.id)}">删除</button>
-              </div>
+              <span class="ai-client-part" title="${esc(c.partition||'')}">${esc(c.partition||'')}</span>
             </div>
-            <div style="display:flex;flex-wrap:wrap;gap:8px;font-size:11.5px;color:var(--ink)">
-              ${allScopes.map(([sc,lbl])=>`<label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer"><input type="checkbox" data-cli-scope="${esc(c.id)}" value="${sc}" ${(c.scopes||[]).includes(sc)?'checked':''}> ${lbl}(${sc})</label>`).join('')}
+            <div class="ai-scope-pills compact">
+              ${allScopes.map(([sc,lbl])=>`<label class="ai-scope-pill"><input type="checkbox" data-cli-scope="${esc(c.id)}" value="${sc}" ${(c.scopes||[]).includes(sc)?'checked':''}><i></i>${lbl}</label>`).join('')}
             </div>
-          </div>`).join(''):'<div style="font-size:12px;color:var(--muted)">尚未创建专属 AI 令牌，上方输入名称即可一键创建并独立分配权限</div>';
+            <div class="ai-client-acts">
+              <button class="btn sm" data-cli-tok="${esc(c.id)}">复制令牌</button>
+              <button class="btn sm" data-cli-copy="${esc(c.id)}">复制配置</button>
+              <button class="btn sm" data-cli-toggle="${esc(c.id)}">${c.enabled===false?'启用':'停用'}</button>
+              <button class="btn sm" data-cli-clear="${esc(c.partition||'')}">清缓存</button>
+              <button class="btn danger sm btn-del" data-cli-del="${esc(c.id)}">删除</button>
+            </div>
+          </div>`).join(''):'<div style="font-size:12px;color:var(--muted);padding:4px 2px">暂无专属令牌</div>';
         cliBox.querySelectorAll('[data-cli-tok]').forEach(btn=>btn.onclick=()=>{
           const c=clients.find(x=>x.id===btn.dataset.cliTok);if(!c)return;
           api.copyText(c.token);toast(`已复制 ${c.name} 专属 Token`);
@@ -776,18 +776,29 @@ function wireSettingsPane(body){
         toast('已更新 AI 下载目录');
       }
     });
-    main.querySelector('#mcp-add-client')?.addEventListener('click',async()=>{
-      const nameIn=main.querySelector('#mcp-new-name');
-      const name=(nameIn?.value||'').trim();
-      if(!name){toast('请输入 AI 客户端名称');return}
-      const scopes=[...main.querySelectorAll('[data-mcp-scope]:checked')].map(x=>x.dataset.mcpScope);
-      if(!scopes.length){toast('请至少勾选一项权限');return}
-      const r=await api.mcpAddClient({name,scopes}).catch(()=>null);
-      if(r?.ok&&r.status){
-        if(nameIn)nameIn.value='';
-        renderMcpStatus(r.status);
-        toast(`已创建 ${name} 专属令牌与隔离容器`);
-      }else toast(r?.error||'创建失败');
+    main.querySelector('#mcp-open-add-dlg')?.addEventListener('click',()=>{
+      const modal=$('#mcptokmodal');if(!modal)return;
+      const nameIn=$('#mcptok-name'),cancelBtn=$('#mcptok-cancel'),okBtn=$('#mcptok-ok');
+      const defScopes=new Set(['read','interact','network','downloads']);
+      if(nameIn)nameIn.value='';
+      modal.querySelectorAll('[data-mcp-modal-scope]').forEach(chk=>{chk.checked=defScopes.has(chk.dataset.mcpModalScope)});
+      const submit=async()=>{
+        const name=(nameIn?.value||'').trim();
+        if(!name){toast('请输入 AI 客户端名称');nameIn?.focus();return}
+        const scopes=[...modal.querySelectorAll('[data-mcp-modal-scope]:checked')].map(x=>x.dataset.mcpModalScope);
+        if(!scopes.length){toast('请至少勾选一项权限');return}
+        const r=await api.mcpAddClient({name,scopes}).catch(()=>null);
+        if(r?.ok&&r.status){
+          closeModal('#mcptokmodal');
+          renderMcpStatus(r.status);
+          toast(`已创建 ${name} 专属令牌`);
+        }else toast(r?.error||'创建失败');
+      };
+      cancelBtn.onclick=()=>closeModal('#mcptokmodal');
+      okBtn.onclick=submit;
+      nameIn.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();submit();}else if(ev.key==='Escape'){closeModal('#mcptokmodal');}};
+      openModal('#mcptokmodal');
+      setTimeout(()=>nameIn?.focus(),60);
     });
     const auditSel=main.querySelector('#mcp-audit-filter');
     if(auditSel)auditSel.onchange=()=>loadAuditLogs(auditSel.value);
@@ -948,7 +959,9 @@ function wireSettingsPane(body){
           confirmDlg('删除账号容器',`删除「${prof?.name||pid}」并清空其登录数据？`,async()=>{
             await api.clearProfileData(pid);
             store.profiles=getProfiles().filter(x=>x.id!==pid);
-            save();renderProfiles();toast(`已删除容器「${prof?.name||pid}」`);
+            save();renderProfiles();
+            const hw=windows.get('sys:history');if(hw)renderHistoryApp(hw.el.querySelector('.wbody'));
+            toast(`已删除容器「${prof?.name||pid}」`);
           });
         }
       });
@@ -964,7 +977,9 @@ function wireSettingsPane(body){
       list.push({id,name:nm,color:col});
       store.profiles=list;
       main.querySelector('#prof-name').value='';
-      save();renderProfiles();toast(`已创建容器「${nm}」`);
+      save();renderProfiles();
+      const hw=windows.get('sys:history');if(hw)renderHistoryApp(hw.el.querySelector('.wbody'));
+      toast(`已创建容器「${nm}」`);
     });
     main.querySelector('#set-priv-pin')?.addEventListener('click',()=>{
       openPinModal(store.settings.privacyPinHash?'change':'setup',()=>refreshSettingsMain(body));
@@ -1151,18 +1166,16 @@ function wireSettingsPane(body){
       }
     };
     api.appInfo().then(info=>{
-      const c=main.querySelector('#chrome-ver'),e=main.querySelector('#electron-ver'),a=main.querySelector('#app-ver'),sub=main.querySelector('#app-ver-sub'),rt=main.querySelector('#runtime-ver'),rh=main.querySelector('#set-repo-hint'),repoIn=main.querySelector('#set-update-repo');
+      const c=main.querySelector('#chrome-ver'),e=main.querySelector('#electron-ver'),a=main.querySelector('#app-ver'),rt=main.querySelector('#runtime-ver'),rh=main.querySelector('#set-repo-hint');
       if(c)c.textContent='Chromium '+info.chrome;
       if(e)e.textContent='Electron '+info.electron;
       if(a)a.textContent=info.displayVersion||('V'+info.version);
-      if(sub)sub.textContent=`版本 ${info.version} · MIT Open Source`;
       if(rt)rt.textContent=`${info.platform==='darwin'?'macOS':info.platform} (${info.arch})`;
-      activeRepo=info.repo||info.defaultRepo||'';
-      if(rh)rh.textContent=activeRepo||'配置更新源后可一键访问';
-      if(repoIn&&!repoIn.value&&activeRepo)repoIn.placeholder=activeRepo;
+      activeRepo=info.defaultRepo||'qingxingLi/panvo';
+      if(rh)rh.textContent=activeRepo;
     });
     api.getUpdateState?.().then(renderUpdateState).catch(()=>{});
-    const refreshLogStats=()=>{api.getLogStats?.().then(st=>{const el=main.querySelector('#set-log-stats');if(el&&st)el.textContent=`共 ${st.fileCount||0} 个日志文件 · 约 ${fmtBytes(st.totalBytes||0)}（导出时自动脱敏）`;}).catch(()=>{});};
+    const refreshLogStats=()=>{api.getLogStats?.().then(st=>{const el=main.querySelector('#set-log-stats');if(el&&st)el.textContent=`${st.fileCount||0} 个文件 · ${fmtBytes(st.totalBytes||0)}`;}).catch(()=>{});};
     refreshLogStats();
     const autoSw=main.querySelector('#set-auto-update');
     autoSw?.addEventListener('click',()=>{
@@ -1173,18 +1186,13 @@ function wireSettingsPane(body){
       save();
       toast(on?'已开启启动时自动检查更新':'已关闭自动检查更新');
     });
-    const saveRepo=()=>{const raw=(main.querySelector('#set-update-repo')?.value||'').trim();store.settings.updateRepo=raw;save();if(raw)activeRepo=raw.replace(/^https?:\/\/github\.com\//i,'').replace(/\.git$/,'').replace(/\/$/,'');const rh=main.querySelector('#set-repo-hint');if(rh)rh.textContent=activeRepo||'配置更新源后可一键访问';toast(raw?'已保存 GitHub 更新源':'已恢复默认更新源');};
-    main.querySelector('#set-save-repo')?.addEventListener('click',saveRepo);
-    main.querySelector('#set-update-repo')?.addEventListener('keydown',ev=>{if(ev.key==='Enter')saveRepo();});
     const chkBtn=main.querySelector('#set-check-upd');
     chkBtn?.addEventListener('click',async()=>{
       if(chkBtn.disabled)return;
-      const rawRepo=(main.querySelector('#set-update-repo')?.value||'').trim();
-      if(rawRepo!==(store.settings.updateRepo||'')){store.settings.updateRepo=rawRepo;save();}
       chkBtn.disabled=true;chkBtn.textContent='检查中…';
       renderUpdateState({status:'checking'});
       try{
-        const res=await api.checkUpdate({manual:true,repo:rawRepo});
+        const res=await api.checkUpdate({manual:true,repo:activeRepo||'qingxingLi/panvo'});
         renderUpdateState(res);
         if(res?.status==='available')toast(`发现新版本 ${res.latestDisplayVersion||res.latestVersion}`);
         else if(res?.status==='up-to-date')toast('当前已是最新版本');
@@ -1205,14 +1213,11 @@ function wireSettingsPane(body){
       finally{expBtn.disabled=false;}
     });
     main.querySelector('#set-open-repo')?.addEventListener('click',()=>{
-      const slug=activeRepo||store.settings.updateRepo||'';
-      const clean=slug.replace(/^https?:\/\/github\.com\//i,'').replace(/\.git$/,'').replace(/\/$/,'');
-      if(!clean||!clean.includes('/')){toast('请先在上方填写 GitHub 更新源（owner/repo）');return;}
+      const clean=(activeRepo||'qingxingLi/panvo').replace(/^https?:\/\/github\.com\//i,'').replace(/\.git$/,'').replace(/\/$/,'');
       api.openExternal?.(`https://github.com/${clean}`);
     });
     main.querySelector('#set-open-issues')?.addEventListener('click',()=>{
-      const slug=activeRepo||store.settings.updateRepo||'';
-      const clean=slug.replace(/^https?:\/\/github\.com\//i,'').replace(/\.git$/,'').replace(/\/$/,'');
+      const clean=(activeRepo||'qingxingLi/panvo').replace(/^https?:\/\/github\.com\//i,'').replace(/\.git$/,'').replace(/\/$/,'');
       if(!clean||!clean.includes('/')){toast('请先在上方填写 GitHub 更新源（owner/repo）');return;}
       api.openExternal?.(`https://github.com/${clean}/issues`);
     });
