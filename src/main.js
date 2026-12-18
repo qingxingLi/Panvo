@@ -130,8 +130,13 @@ app.commandLine.appendSwitch('enable-quic');
 app.commandLine.appendSwitch('disk-cache-size', String(384 * 1024 * 1024));
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
-app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Require user activation before media with audio can auto-play
+app.commandLine.appendSwitch('autoplay-policy', 'document-user-activation-required');
 app.commandLine.appendSwitch('lang', 'zh-CN');
+// Configurable host fallbacks for known regional redirect loops (ERR_TOO_MANY_REDIRECTS)
+const REDIRECT_LOOP_HOST_FALLBACKS = Object.freeze({
+  'www.bing.com': 'cn.bing.com',
+});
 
 const dataFile = () => path.join(app.getPath('userData'), 'data.json');
 const VIDEO_SITES = new Set([
@@ -1752,7 +1757,7 @@ function createWin(url, siteKeyHint, reuseId, forceIncognito, profileId, opts) {
   });
   wc.on('did-fail-load', async (e, code, desc, failedUrl, isMainFrame) => {
     if (!isMainFrame || code === -3 || !failedUrl || failedUrl.startsWith('data:')) return;
-    if (code === -107 && /^https:\/\//i.test(failedUrl) && !t._httpFallbackTried) {
+    if (code === -107 && /^https:\/\//i.test(failedUrl) && !t._httpFallbackTried && store?.settings?.lanHttpFallback === true) {
       try {
         if (isPrivateLanHost(new URL(failedUrl).hostname)) {
           t._httpFallbackTried = true;
@@ -1775,7 +1780,8 @@ function createWin(url, siteKeyHint, reuseId, forceIncognito, profileId, opts) {
           const host = (c.domain || dom).replace(/^\./, '');
           await ses.cookies.remove(proto + host + (c.path || '/'), c.name).catch(() => {});
         }
-        const retryUrl = u.hostname === 'www.bing.com' ? failedUrl.replace('://www.bing.com', '://cn.bing.com') : failedUrl;
+        const fallbackHost = REDIRECT_LOOP_HOST_FALLBACKS[u.hostname];
+        const retryUrl = fallbackHost ? failedUrl.replace('://' + u.hostname, '://' + fallbackHost) : failedUrl;
         wc.loadURL(retryUrl).catch(() => {});
         return;
       } catch {}
