@@ -8,14 +8,17 @@
   <h1>Panvo</h1>
 
   <p>
-    <strong>A macOS Web OS browser powered by Chromium — built around a spatial desktop, native-grade multitasking, and local AI collaboration via MCP.</strong>
+    <strong>A macOS Web OS browser built on Chromium — combining a spatial desktop, multi-window workspaces, and a local MCP server for isolated AI collaboration.</strong>
+  </p>
+
+  <p>
+    <a href="#download--install-macos"><strong>⬇ Download V1.0 for macOS (.dmg)</strong></a>
   </p>
 
   <p>
     <code>V1.0 (1.0.0)</code> ·
-    <code>macOS 13+ (Apple Silicon & Intel)</code> ·
-    <code>Electron 45</code> ·
-    <code>Built-in MCP Server</code> ·
+    <code>macOS 13+ (Apple Silicon)</code> ·
+    <code>Built-in Local MCP</code> ·
     <code>MIT License</code>
   </p>
 
@@ -26,11 +29,11 @@
   </p>
 
   <p>
+    <a href="#download--install-macos">Download</a> ·
     <a href="#why-panvo">Why Panvo</a> ·
     <a href="#key-features">Features</a> ·
     <a href="#ai-collaboration--mcp-server">AI & MCP</a> ·
-    <a href="#quick-start">Quick Start</a> ·
-    <a href="#keyboard-shortcuts">Shortcuts</a> ·
+    <a href="#build-from-source">Build from Source</a> ·
     <a href="#architecture">Architecture</a> ·
     <a href="./CHANGELOG.md">Changelog</a>
   </p>
@@ -42,17 +45,34 @@
 
 ---
 
+## Download & Install (macOS)
+
+1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download **`Panvo-1.0.0-arm64.dmg`** (macOS 13+, Apple Silicon).
+2. Open the `.dmg` file and drag **Panvo.app** into `/Applications`.
+3. **First launch (unsigned build — bypassing macOS Gatekeeper)**:
+   Because V1.0 is distributed without an Apple Developer ID notarization signature, macOS Gatekeeper will block a standard double-click on first launch. Use either method below:
+   - **Finder**: Right-click (or Control-click) `/Applications/Panvo.app` → click **Open** → click **Open** again in the confirmation dialog (or allow it in **System Settings → Privacy & Security**).
+   - **Terminal**: Clear the quarantine attribute once:
+     ```bash
+     xattr -cr /Applications/Panvo.app
+     open /Applications/Panvo.app
+     ```
+
+> **Intel Macs**: Prebuilt V1.0 DMG targets Apple Silicon (`arm64`). Intel users can build locally in 2 minutes using [Build from Source](#build-from-source).
+
+---
+
 ## Why Panvo?
 
-Modern work happens inside web apps, yet traditional browsers still trap everything inside a cramped strip of dozens of identical tabs. **Panvo** reimagines the browser as a lightweight **Web OS desktop on macOS** — pairing the full Chromium rendering engine with spatial desktops, widgets, a customizable Dock, isolated containers, and a zero-dependency local **Model Context Protocol (MCP)** server so you and your AI agents can work side-by-side without stealing your cursor or exposing your credentials.
+Modern work happens inside web apps, yet traditional browsers still trap everything inside a cramped strip of identical tabs. **Panvo** organizes web apps as a **Web OS desktop on macOS** — pairing Chromium with a spatial desktop grid, live widgets, a customizable Dock, isolated storage containers, and a local **Model Context Protocol (MCP)** server so AI agents can drive web pages inside their own sandboxed session without moving your OS cursor.
 
 | Dimension | Traditional Browsers | Panvo |
 | :--- | :--- | :--- |
 | **Workspace Model** | Flat strip of tiny tabs | Spatial desktop grid, folders, workspaces, Launchpad & Dock |
-| **Ambient Context** | Blank new-tab page | Live desktop widgets (Clock, Weather, System Monitor, Media, Todos) |
-| **AI Automation** | External plugins that hijack mouse/focus | Built-in local MCP server + isolated AI container + PiP preview |
-| **Login Safety with AI** | Shared session cookies & visible inputs | Automatic login-form detection, **Privacy Lock** & one-click Human Takeover |
-| **Privacy & Storage** | Cloud account sync by default | 100% local-first, macOS Keychain (`safeStorage`) encryption, zero telemetry |
+| **Ambient Context** | Blank new-tab page | Desktop widgets (Clock, Weather, System Monitor, Media, To-Do) |
+| **AI Automation** | External scripts that hijack mouse/focus | Built-in local MCP server + isolated AI container + PiP preview |
+| **Login Safety with AI** | Shared session cookies & visible inputs | Automatic login-form detection, **Privacy Lock** & Human Takeover |
+| **Data Storage** | Cloud account sync by default | Stored locally under `~/Library/Application Support/Panvo`; passwords encrypted via macOS `safeStorage`; no bundled analytics SDK |
 | **Diagnostics** | Manual console copy-paste | Structured daily logs with one-click redacted diagnostic export |
 
 ---
@@ -60,36 +80,36 @@ Modern work happens inside web apps, yet traditional browsers still trap everyth
 ## Key Features
 
 ### Spatial Web OS Desktop
-- **Desktop Grid & Folders**: Pin web apps directly onto a macOS-inspired desktop, drag to organize, group icons into folders, and enter jiggle edit mode for batch layout management.
-- **Customizable Dock & Launchpad**: Keep daily tools in the floating Dock with live unread badges and quick previews, or browse all bookmarks and open windows in Launchpad.
+- **Desktop Grid & Folders**: Pin web apps directly onto a macOS-style desktop, drag to organize, group icons into folders, and enter jiggle edit mode for batch layout management.
+- **Customizable Dock & Launchpad**: Keep daily tools in the floating Dock with unread badges and quick previews, or browse all bookmarks and open windows in Launchpad.
 - **Live Desktop Widgets**: Built-in Clock & Calendar, Weather, macOS System Monitor (CPU / Memory / Disk / Network / Battery), Media Controls, and To-Do lists.
-- **Dynamic Wallpapers & Themes**: Automatic Light/Dark theme syncing with macOS, built-in curated wallpapers, Bing daily wallpapers, and custom local images.
+- **Dynamic Wallpapers & Themes**: Automatic Light/Dark theme syncing with macOS, built-in wallpapers, Bing daily wallpapers, and custom local images.
 
-### High-Performance Chromium Browsing
+### Chromium Multi-Window Browsing
 - **Multi-Window & Multi-Tab**: Open web apps as standalone windows or grouped tabs, with window tiling shortcuts, Focus Mode, Picture-in-Picture, and Incognito windows.
-- **Adaptive Smart Tab Sleep**: Automatically suspends idle background tabs based on device RAM tier and GPU/memory pressure, while protecting pinned audio/media and user-whitelisted sites.
+- **Adaptive Tab Sleep**: Suspends idle background tabs based on device RAM tier and configurable idle timers, while protecting active media playback and user-whitelisted domains.
 - **Chrome Extension Support & Built-in Enhancements**: Load unpacked Chrome extensions alongside built-in per-site toggles (ad blocking, copy unlock, dark adaptation, video boost).
-- **Custom Site Icons**: Automatically fetch high-res favicons or generate crisp character and preset vector icons for any bookmark.
+- **Custom Site Icons**: Automatically fetch high-res favicons or generate character and preset vector icons for any bookmark.
 
-### Privacy-First & Local-Only Architecture
-- **No Cloud Account Required**: Bookmarks, history, preferences, and containers stay on your Mac.
-- **macOS Keychain Encryption**: Saved passwords are encrypted via Electron `safeStorage` with optional macOS Keychain import/sync.
-- **Privacy Vault & Isolated Containers**: Protect sensitive bookmarks behind a passcode or Touch ID, and run isolated site profiles with independent cookies and storage.
-- **Smart Proxy & Local Network Ready**: Configurable system/custom proxy with smart PAC routing plus seamless LAN/NAS certificate trust.
+### Local Storage & Isolation
+- **No Cloud Account Required**: Bookmarks, history, preferences, and container profiles are stored locally under `~/Library/Application Support/Panvo` with no bundled telemetry or analytics SDK.
+- **macOS Keychain Encryption**: Saved passwords are encrypted via OS-backed `safeStorage` with optional macOS Keychain import/sync.
+- **Privacy Vault & Isolated Containers**: Protect sensitive bookmarks behind a passcode or Touch ID, and run separate site profiles with independent cookies and storage.
+- **Smart Proxy & Local Network Ready**: Configurable system/custom proxy with smart PAC routing plus LAN/NAS certificate trust.
 
-### Auto-Updates & Sanitized Diagnostics
-- **GitHub Releases Update Checker**: Automatically checks GitHub Releases on startup and periodically in the background, notifying you via an unobtrusive floating card with **Download**, **Skip Version**, and **Remind Later** actions.
-- **One-Click Redacted Log Export**: Structured daily-rotating runtime logs (capturing main & renderer errors) can be exported as `.json` or `.log` from **Settings → About → Export Logs…**. Bearer tokens, passwords, cookies, private keys, browsing history, and local OS usernames (`/Users/<user>/`) are automatically stripped or redacted before saving.
+### Updates & Redacted Diagnostics
+- **GitHub Releases Update Checker**: Checks GitHub Releases on startup (can be disabled in Settings) and notifies you with **Download**, **Skip Version**, and **Remind Later** actions.
+- **One-Click Redacted Log Export**: Structured daily-rotating runtime logs (main & renderer errors) can be exported as `.json` or `.log` from **Settings → About → Export Logs…**. Bearer tokens, passwords, cookies, private keys, browsing history, and OS usernames (`/Users/<user>/`) are redacted before export.
 
 ---
 
 ## AI Collaboration & MCP Server
 
-Panvo ships with a **zero-dependency local MCP server** (`127.0.0.1:19527/mcp`) that lets AI clients (Claude Desktop, Cursor, Gemini CLI, etc.) drive a dedicated, isolated browser container (`persist:cayo_ai_agent`) via native Chrome DevTools Protocol (CDP 1.3):
+Panvo includes a **zero-dependency local MCP server** bound to loopback (`127.0.0.1:19527/mcp`) that lets MCP clients (Claude Desktop, Cursor, Gemini CLI, etc.) drive a dedicated, isolated AI browser container via Chrome DevTools Protocol (CDP 1.3):
 
-- **Non-Intrusive Concurrency**: Dispatches real `isTrusted` CDP mouse/keyboard events without moving your OS cursor or stealing window focus.
+- **Non-Intrusive Concurrency**: Dispatches CDP mouse/keyboard events inside the AI container without moving your OS cursor or stealing window focus.
 - **Live PiP Supervision**: AI windows open in a compact top-right Picture-in-Picture preview so you can watch progress while working in your own windows.
-- **Privacy Lock & Human Takeover**: When a login form or CAPTCHA is detected (or when the agent calls `browser_request_human_takeover`), Panvo alerts you, expands the window, and locks AI out of screenshots, DOM inspection, and input until you click **Return Control to AI**.
+- **Privacy Lock & Human Takeover**: When a login form or CAPTCHA is detected (or when the agent calls `browser_request_human_takeover`), Panvo alerts you, expands the window, and blocks AI screenshots, DOM inspection, and input until you click **Return Control to AI**.
 
 <p align="center">
   <img src="./build/panvo-ai.webp" alt="Panvo AI Collaboration & MCP PiP Window" width="960" />
@@ -98,29 +118,29 @@ Panvo ships with a **zero-dependency local MCP server** (`127.0.0.1:19527/mcp`) 
 <details>
 <summary><strong>View all 15 built-in MCP tools</strong></summary>
 
-| Tool | Purpose |
-| :--- | :--- |
-| `browser_list_windows` | List all active AI-managed isolated windows |
-| `browser_open` | Open a URL in the isolated AI container (reuses active window by default) |
-| `browser_set_window_mode` | Switch between top-right `pip` preview and `normal` interactive window |
-| `browser_navigate` | Navigate to URL, back, forward, or reload |
-| `browser_close` | Close an AI-managed window |
-| `browser_snapshot` | Capture structured DOM element refs (`e1`, `e2`, …) and readable page text |
-| `browser_click` | Click by ref, CSS selector, or viewport coordinates via CDP |
-| `browser_type` | Type Unicode/CJK text into inputs (supports React/Vue controlled inputs) |
-| `browser_press_key` | Dispatch keyboard shortcuts with modifiers |
-| `browser_scroll` | Scroll page or bring an element ref into view |
-| `browser_wait` | Wait for duration, selector, or visible text |
-| `browser_screenshot` | Capture JPEG/PNG screenshots (even while backgrounded) |
-| `browser_get_console_logs` | Read recent browser console output from an AI window |
-| `browser_eval` | Evaluate JavaScript expressions in page context |
-| `browser_request_human_takeover` | Pause automation with Privacy Lock for login, 2FA, or CAPTCHA |
+| Tool | Purpose | Default State |
+| :--- | :--- | :--- |
+| `browser_list_windows` | List all active AI-managed isolated windows | Enabled |
+| `browser_open` | Open a URL in the isolated AI container (reuses active window by default) | Enabled |
+| `browser_set_window_mode` | Switch between top-right `pip` preview and `normal` interactive window | Enabled |
+| `browser_navigate` | Navigate to URL, back, forward, or reload | Enabled |
+| `browser_close` | Close an AI-managed window | Enabled |
+| `browser_snapshot` | Capture structured DOM element refs (`e1`, `e2`, …) and readable page text | Enabled |
+| `browser_click` | Click by ref, CSS selector, or viewport coordinates via CDP | Enabled |
+| `browser_type` | Type Unicode/CJK text into inputs (supports React/Vue controlled inputs) | Enabled |
+| `browser_press_key` | Dispatch keyboard shortcuts with modifiers | Enabled |
+| `browser_scroll` | Scroll page or bring an element ref into view | Enabled |
+| `browser_wait` | Wait for duration, selector, or visible text | Enabled |
+| `browser_screenshot` | Capture JPEG/PNG screenshots (even while backgrounded) | Enabled |
+| `browser_get_console_logs` | Read recent browser console output from an AI window | Enabled |
+| `browser_eval` | Evaluate JavaScript expressions in page context | **Disabled by default** (opt-in via Settings → AI Collab) |
+| `browser_request_human_takeover` | Pause automation with Privacy Lock for login, 2FA, or CAPTCHA | Enabled |
 
 </details>
 
 ### Connect an MCP Client (Stdio Bridge)
 
-Enable **Settings → AI Collab** in Panvo, copy your Bearer token, and add the bundled zero-dependency bridge to your MCP client configuration:
+Enable **Settings → AI Collab** in Panvo, copy your Bearer token, and pass it via the `PANVO_MCP_TOKEN` environment variable (preferred over CLI arguments so it does not appear in `ps` process listings):
 
 ```json
 {
@@ -128,42 +148,51 @@ Enable **Settings → AI Collab** in Panvo, copy your Bearer token, and add the 
     "panvo": {
       "command": "node",
       "args": [
-        "/path/to/panvo/src/main/panvo-mcp-bridge.js",
-        "--port", "19527",
-        "--token", "YOUR_PANVO_MCP_TOKEN"
-      ]
+        "/Applications/Panvo.app/Contents/Resources/app/src/main/panvo-mcp-bridge.js",
+        "--port", "19527"
+      ],
+      "env": {
+        "PANVO_MCP_TOKEN": "YOUR_PANVO_MCP_TOKEN"
+      }
     }
   }
 }
 ```
 
+### MCP Security & Threat Model
+
+- **Loopback-Only Transport**: The MCP HTTP endpoint binds strictly to `127.0.0.1` (never `0.0.0.0`) and requires a 256-bit Bearer token. Remote network hosts cannot reach it unless you explicitly tunnel the port.
+- **Token Exposure Blast Radius**: Anyone on your local machine who obtains `PANVO_MCP_TOKEN` can control windows inside the **isolated AI container** (open URLs, read DOM/screenshots, click/type). It does **not** grant access to your personal browsing cookies, saved passwords, or non-AI windows. Treat client config files containing the token as sensitive (`chmod 600`), never commit them to Git, and rotate the token immediately via **Settings → AI Collab → Regenerate Token** if exposed.
+- **`browser_eval` Disabled by Default**: Arbitrary JavaScript execution inside a page carries elevated risk (e.g., exfiltrating tokens from a page logged into inside the AI container). `browser_eval` is **off by default** and rejects calls unless you explicitly enable **Allow AI Page Script Execution (`browser_eval`)** in **Settings → AI Collab**.
+
 ---
 
-## Quick Start
+## Build from Source
 
 ### Requirements
 - **macOS 13+** (Apple Silicon or Intel)
 - **Node.js >= 20.0.0**
 
-### Build & Run from Source
+### Steps
 
 ```bash
 # 1. Clone the repository
 git clone https://github.com/qingxingLi/panvo
 cd panvo
 
-# 2. Run syntax checks & unit tests
+# 2. Install dependencies (postinstall automatically applies vendored patches)
+npm install
+
+# 3. Run syntax checks & unit tests
 npm run lint:syntax
 npm test
 
-# 3. Build the macOS application bundle (dist/Panvo.app)
+# 4. Build the macOS app bundle (dist/Panvo.app) or DMG installer
 npm run build:app
-
-# 4. Sync source changes & code-sign (Developer ID / local cert / ad-hoc)
-npm run sign:dev
+npm run build:dmg
 ```
 
-> **Note for contributors**: If your local workspace contains compatibility patches inside `node_modules/electron-chrome-extensions`, avoid running a blind `npm install` that overwrites those patches. See [CONTRIBUTING.md](./CONTRIBUTING.md) for details.
+> **Reproducible patches**: Compatibility fixes for `electron-chrome-extensions` are vendored under `patches/` and applied automatically by `scripts/postinstall.js` on every `npm install`. See [CONTRIBUTING.md](./CONTRIBUTING.md) for development details.
 
 ---
 
@@ -188,7 +217,7 @@ npm run sign:dev
 ```text
 panvo/
 ├── src/
-│   ├── main.js                   # Electron main process, window/session/store lifecycle
+│   ├── main.js                   # Main process, window/session/store lifecycle
 │   ├── preload.js                # Context-isolated IPC bridge
 │   ├── main/
 │   │   ├── mcp.js                # Local MCP HTTP server & CDP 1.3 automation engine
@@ -203,30 +232,33 @@ panvo/
 │       ├── core.js               # Core state, icons & rendering utilities
 │       ├── desktop.js            # Spatial desktop grid, folders & drag-and-drop
 │       ├── windows.js            # Multi-tab web window chrome & tiling manager
-│       ├── widgets.js            # Clock, Weather, System Monitor, Media & Todo widgets
+│       ├── widgets.js            # Clock, Weather, System Monitor, Media & To-Do widgets
 │       ├── launchpad.js          # Fullscreen Launchpad & bookmark search
-│       ├── system-apps.js        # Settings (including About/Updates/Logs), History, Downloads, Store
+│       ├── system-apps.js        # Settings (About/Updates/Logs/AI), History, Downloads, Store
 │       └── app.js                # Bootstrap, alerts, context menus & MCP/Update UI hooks
+├── patches/                      # Vendored dependency patches applied via postinstall
 ├── scripts/
+│   ├── postinstall.js            # Automatic patch applier for npm install
 │   ├── build-app.js              # macOS .app bundle builder & Info.plist generator
+│   ├── build-dmg.sh              # macOS DMG packager
 │   └── sign-dev.sh               # Incremental sync & codesign script
 ├── tests/
 │   └── unit.test.js              # Node built-in test suite
-└── build/                        # macOS light/dark .icns & app icons
+└── build/                        # macOS light/dark .icns & screenshots
 ```
 
 ---
 
 ## Updates & Diagnostics
 
-- **Configuring Update Source**: Panvo defaults to `qingxingLi/panvo` in `package.json`. You can also override the GitHub repository (`owner/repo`) at any time under **Settings → About → GitHub Update Source**.
-- **Reporting Bugs with Logs**: Open **Settings → About → Export Logs…** to save a sanitized `.json` or `.log` diagnostic bundle, then attach it when opening an issue in the [Panvo repository](https://github.com/qingxingLi/panvo).
+- **Update Source**: Panvo checks `qingxingLi/panvo` by default and can be pointed to another GitHub repository (`owner/repo`) under **Settings → About → GitHub Update Source**.
+- **Bug Reports**: Open **Settings → About → Export Logs…** to save a sanitized `.json` or `.log` diagnostic file, then attach it when opening an issue in the [Panvo repository](https://github.com/qingxingLi/panvo).
 
 ---
 
 ## Contributing, Security & License
 
-- **Contributing**: Pull requests and feature ideas are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) before submitting.
-- **Security**: Found a vulnerability? Please review [SECURITY.md](./SECURITY.md) for private disclosure instructions.
+- **Contributing**: Pull requests and feature ideas are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md).
+- **Security**: For private vulnerability disclosure, see [SECURITY.md](./SECURITY.md).
 - **Changelog**: Track release history in [CHANGELOG.md](./CHANGELOG.md).
 - **License**: Released under the [MIT License](./LICENSE).
