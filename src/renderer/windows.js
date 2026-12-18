@@ -771,7 +771,10 @@ function resizeWindow(key){
       W.el.classList.add('resizing');
       if(W.kind==='web'&&W.id)api.winBounds(W.id,null);
       let predTimer=null,lastPredW=ow,rszRaf=0,lastEv=null,curW=ow,curH=oh,curL=ox,curT=oy;
-      const startWasMobile=ow<=580;
+      const autoTh=Math.min(720,Math.max(460,Number(store?.settings?.autoMobileWidth)||560));
+      const st0=W.kind==='web'&&W.id?winState.find(x=>x.id===W.id):null;
+      const startBodyW=calcBodyBounds(W,{l:ox,t:oy,w:ow,h:oh},false).width;
+      let curAutoMode=st0?.autoMode||(startBodyW<=autoTh+20?'mobile':'desktop');
       const applyFrame=()=>{rszRaf=0;if(!lastEv||!W.resizing)return;const ev=lastEv;
         if(hasE){curW=Math.round(Math.max(480,ow+ev.clientX-sx));W.el.style.width=curW+'px';}
         if(hasW){curW=Math.round(Math.max(480,ow-(ev.clientX-sx)));curL=ox+ow-curW;W.el.style.width=curW+'px';W.el.style.left=curL+'px';}
@@ -782,18 +785,21 @@ function resizeWindow(key){
           W.el.style.height=curH+'px';W.el.style.top=curT+'px';
         }
         if(W.kind==='web'&&W.id&&(hasE||hasW)){
-          const cw=curW;
-          if(Math.abs(cw-lastPredW)>=16){
+          const b=calcBodyBounds(W,{l:curL,t:curT,w:curW,h:curH},false);
+          const nextAutoMode=b.width<=autoTh?'mobile':(b.width>=autoTh+60?'desktop':curAutoMode);
+          if(nextAutoMode!==curAutoMode){
+            curAutoMode=nextAutoMode;
+            lastPredW=curW;
             clearTimeout(predTimer);
-            const crossedToMobile=!startWasMobile&&cw<=536;
-            const crossedToDesktop=startWasMobile&&cw>=644;
-            const crossed=crossedToMobile||crossedToDesktop;
+            api.winPreAdapt(W.id,b,{immediate:true,allowReload:true});
+          }else if(Math.abs(curW-lastPredW)>=24){
+            clearTimeout(predTimer);
             predTimer=setTimeout(()=>{
               if(!W.resizing)return;
               lastPredW=curW;
-              const b=calcBodyBounds(W,{l:curL,t:curT,w:curW,h:curH},false);
-              api.winPreAdapt(W.id,b,{immediate:false,allowReload:crossed});
-            },crossed?110:150);
+              const pb=calcBodyBounds(W,{l:curL,t:curT,w:curW,h:curH},false);
+              api.winPreAdapt(W.id,pb,{immediate:false,allowReload:false});
+            },140);
           }
         }
       };
