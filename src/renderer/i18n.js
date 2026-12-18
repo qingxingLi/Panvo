@@ -260,6 +260,45 @@ const UI_DICT_EN={
   '已复制 Bearer Token':'Bearer Token copied','已生成新的访问令牌':'New access token generated',
   '已复制 Streamable HTTP 配置':'Streamable HTTP config copied','已复制 Stdio 桥接配置':'Stdio bridge config copied',
   '已清空 AI 隔离容器数据':'AI container data cleared','清理失败':'Failed to clear data','已聚焦到 AI 窗口':'Focused AI window',
+  '按账号':'By Account','按账号浏览':'Browse by Account','全部账号':'All Accounts','个人默认':'Personal Default','自定义账号':'Custom Account',
+  '主访问令牌':'Primary Access Token','多 AI 独立令牌与权限分级':'Multi-AI Tokens & Scopes','新增 AI 专属令牌':'New AI Token','添加令牌':'Add Token',
+  '添加 AI 专属令牌':'Add AI Token','多 AI 令牌管理':'Manage AI Tokens','已创建的令牌':'Created Tokens','创建令牌':'Create Token','暂无专属令牌':'No dedicated tokens yet',
+  '输入 AI 名称（如 Claude、Gemini、Codex）':'Enter AI name (e.g. Claude, Gemini, Codex)',
+  '只读':'Read','交互':'Interact','网络':'Network','下载':'Downloads','脚本':'Eval','管理':'Admin',
+  '复制令牌':'Copy Token','复制配置':'Copy Config','已启用':'Enabled','已停用':'Disabled','启用':'Enable','停用':'Disable','清缓存':'Clear Cache',
+  '安全与权限控制':'Security & Permissions','危险操作二次确认':'Confirm Dangerous Actions','永久允许 AI 执行页面脚本':'Always Allow Page Scripts (eval)',
+  'AI 操作审计日志':'AI Audit Logs','按 AI 客户端筛选':'Filter by AI Client','客户端筛选':'Client Filter','全部 AI 客户端':'All AI Clients','最近操作记录':'Recent Activity',
+  '窗口、下载与隔离容器':'Windows, Downloads & Containers','运行中的协同窗口':'Active Collaborative Windows','AI 下载保存目录':'AI Download Folder','选择目录':'Choose Folder',
+  'AI 默认隔离容器数据':'Default AI Container Data','10 分钟':'10 min','请输入 AI 客户端名称':'Please enter an AI client name','请至少勾选一项权限':'Select at least one permission',
+  '每个令牌至少保留一项权限':'Keep at least one permission per token','已更新令牌权限':'Token permissions updated','已删除 AI 客户端':'AI client deleted',
+  '清理专属容器':'Clear Container','清空该 AI 客户端的 Cookie 与缓存？':'Clear cookies and cache for this AI client?','已清空容器数据':'Container data cleared',
+  '删除 AI 客户端':'Delete AI Client','删除后该令牌立即失效，确定继续？':'This token will be revoked immediately. Continue?',
+  '版本更新':'Updates','自动检查更新':'Auto-Check Updates','运行日志':'App Logs','导出日志…':'Export Logs…',
+  'AI 协同运行中':'AI Collab Active','正在执行操作…':'Running action…','● 正在录制你的操作步骤…':'● Recording your actions…',
+  '● 录制中':'● Recording','录制中':'Recording','正在录制操作步骤':'Recording user actions','AI 窗口':'AI Window','AI 客户端':'AI Client',
+  '未锁定':'Unlocked','未锁定（共享）':'Unlocked (Shared)',
+  '正在返回上一页':'Going back','正在前进到下一页':'Going forward','正在刷新页面':'Reloading page',
+  '正在比对页面变化':'Comparing page changes','正在读取页面结构':'Reading page structure','正在截取画面':'Capturing screenshot',
+  '正在点击页面':'Clicking page','正在滚动页面':'Scrolling page','正在等待页面就绪':'Waiting for page',
+  '正在执行页面脚本':'Running page script','正在申请脚本执行权限':'Requesting script permission','等待你接管操作':'Waiting for your takeover',
+  '正在查看网络请求':'Inspecting network requests','正在配置网络拦截':'Configuring network rules','正在录制你的操作':'Recording your actions',
+  '已停止录制':'Recording stopped','已开启页面变化监听':'Watching page changes','正在检查下载文件':'Checking downloads',
+  '允许在 AI 窗口执行 JavaScript？':'Allow JavaScript in AI Window?',
+  'AI 请求临时使用 browser_eval 读取或操作页面脚本':'AI requested temporary browser_eval access to run page scripts',
+  '拒绝':'Deny','允许一次':'Allow Once','已拒绝临时脚本权限':'Temporary script permission denied','已授权执行一次 eval':'Allowed one-time eval execution',
+  '确认允许 AI 执行此操作？':'Allow AI to perform this action?','检测到提交、付款、删除或发布等不可逆操作':'Detected an irreversible action such as submit, pay, delete, or publish',
+  '查看窗口':'View Window','确认执行':'Confirm','已拦截该操作':'Action blocked','已确认放行操作':'Action approved',
+  'AI 协同请求人工接管':'AI Collab Requests Takeover','请协助完成登录、验证码或确认操作':'Please assist with login, captcha, or confirmation',
+  '前往接管':'Take Over','已完成，交还 AI':'Done, Return to AI','已交还 AI 并恢复右上角小窗':'Returned to AI and restored PiP window',
+  'AI 协同检测到登录页面':'AI Collab Detected Login Page','需要输入账号密码':'Sign-In Required',
+  '检测到账号/密码登录框，展开后将自动开启隐私锁，AI 无法查看输入内容。':'Login form detected. Expanding enables Privacy Lock so AI cannot see your input.',
+  '忽略':'Ignore','查看':'View','成功':'OK','失败':'Failed','暂无操作审计记录':'No audit logs yet','默认主令牌':'Primary Token',
+  '释放归属锁':'Release Lock','已释放窗口归属锁，其他 AI 现在可操作':'Window lock released for other AI clients','释放失败':'Failed to release lock',
+  '已开启高风险操作二次确认':'Dangerous-action confirmation enabled','已关闭高风险操作二次确认':'Dangerous-action confirmation disabled',
+  '已关闭永久 browser_eval（仍可按需临时申请）':'Permanent browser_eval disabled (temporary requests still allowed)',
+  '已更新 AI 下载目录':'AI download folder updated','创建失败':'Failed to create',
+  '清理 AI 隔离容器':'Clear AI Container','清空 AI 默认容器内的 Cookie、登录态与缓存（不影响个人窗口）？':'Clear cookies, sessions, and cache in the default AI container (personal windows unaffected)?',
+  '退出批量':'Done','已删除所选历史记录':'Selected history deleted','删除此条':'Delete entry',
 };
 const UI_DICT_TW={
   '通用':'一般','外观与壁纸':'外觀與桌布','桌面与程序坞':'桌面與 Dock','网络与代理':'網路與代理',
@@ -449,6 +488,45 @@ const UI_DICT_TW={
   '已清空 AI 隔离容器数据':'已清空 AI 隔離容器資料','清理失败':'清理失敗','已聚焦到 AI 窗口':'已聚焦到 AI 視窗',
   '当前无活跃 AI 协同窗口':'目前無活躍 AI 協同視窗','待接管':'待接管','窗口操作…':'視窗操作…',
   '正在读取…':'正在讀取…','正在加载…':'正在載入…','读取中…':'讀取中…','正在生成配置…':'正在產生設定…','已停止':'已停止',
+  '按账号':'依帳號','按账号浏览':'依帳號瀏覽','全部账号':'全部帳號','个人默认':'個人預設','自定义账号':'自訂帳號',
+  '主访问令牌':'主存取權杖','多 AI 独立令牌与权限分级':'多 AI 獨立權杖與權限分級','新增 AI 专属令牌':'新增 AI 專屬權杖','添加令牌':'新增權杖',
+  '添加 AI 专属令牌':'新增 AI 專屬權杖','多 AI 令牌管理':'多 AI 權杖管理','已创建的令牌':'已建立的權杖','创建令牌':'建立權杖','暂无专属令牌':'尚無專屬權杖',
+  '输入 AI 名称（如 Claude、Gemini、Codex）':'輸入 AI 名稱（如 Claude、Gemini、Codex）',
+  '只读':'唯讀','交互':'互動','网络':'網路','下载':'下載','脚本':'指令碼','管理':'管理',
+  '复制令牌':'複製權杖','复制配置':'複製設定','已启用':'已啟用','已停用':'已停用','启用':'啟用','停用':'停用','清缓存':'清快取',
+  '安全与权限控制':'安全與權限控制','危险操作二次确认':'危險操作二次確認','永久允许 AI 执行页面脚本':'永久允許 AI 執行頁面指令碼',
+  'AI 操作审计日志':'AI 操作稽核日誌','按 AI 客户端筛选':'依 AI 用戶端篩選','客户端筛选':'用戶端篩選','全部 AI 客户端':'全部 AI 用戶端','最近操作记录':'最近操作記錄',
+  '窗口、下载与隔离容器':'視窗、下載與隔離容器','运行中的协同窗口':'執行中的協同視窗','AI 下载保存目录':'AI 下載儲存目錄','选择目录':'選擇目錄',
+  'AI 默认隔离容器数据':'AI 預設隔離容器資料','10 分钟':'10 分鐘','请输入 AI 客户端名称':'請輸入 AI 用戶端名稱','请至少勾选一项权限':'請至少勾選一項權限',
+  '每个令牌至少保留一项权限':'每個權杖至少保留一項權限','已更新令牌权限':'已更新權杖權限','已删除 AI 客户端':'已刪除 AI 用戶端',
+  '清理专属容器':'清理專屬容器','清空该 AI 客户端的 Cookie 与缓存？':'清空該 AI 用戶端的 Cookie 與快取？','已清空容器数据':'已清空容器資料',
+  '删除 AI 客户端':'刪除 AI 用戶端','删除后该令牌立即失效，确定继续？':'刪除後該權杖立即失效，確定繼續？',
+  '版本更新':'版本更新','自动检查更新':'自動檢查更新','运行日志':'執行日誌','导出日志…':'匯出日誌…',
+  'AI 协同运行中':'AI 協同執行中','正在执行操作…':'正在執行操作…','● 正在录制你的操作步骤…':'● 正在錄製你的操作步驟…',
+  '● 录制中':'● 錄製中','录制中':'錄製中','正在录制操作步骤':'正在錄製操作步驟','AI 窗口':'AI 視窗','AI 客户端':'AI 用戶端',
+  '未锁定':'未鎖定','未锁定（共享）':'未鎖定（共享）',
+  '正在返回上一页':'正在返回上一頁','正在前进到下一页':'正在前進到下一頁','正在刷新页面':'正在重新整理頁面',
+  '正在比对页面变化':'正在比對頁面變化','正在读取页面结构':'正在讀取頁面結構','正在截取画面':'正在擷取畫面',
+  '正在点击页面':'正在點擊頁面','正在滚动页面':'正在捲動頁面','正在等待页面就绪':'正在等待頁面就緒',
+  '正在执行页面脚本':'正在執行頁面指令碼','正在申请脚本执行权限':'正在申請指令碼執行權限','等待你接管操作':'等待你接管操作',
+  '正在查看网络请求':'正在檢視網路請求','正在配置网络拦截':'正在設定網路攔截','正在录制你的操作':'正在錄製你的操作',
+  '已停止录制':'已停止錄製','已开启页面变化监听':'已開啟頁面變化監聽','正在检查下载文件':'正在檢查下載檔案',
+  '允许在 AI 窗口执行 JavaScript？':'允許在 AI 視窗執行 JavaScript？',
+  'AI 请求临时使用 browser_eval 读取或操作页面脚本':'AI 請求暫時使用 browser_eval 讀取或操作頁面指令碼',
+  '拒绝':'拒絕','允许一次':'允許一次','已拒绝临时脚本权限':'已拒絕暫時指令碼權限','已授权执行一次 eval':'已授權執行一次 eval',
+  '确认允许 AI 执行此操作？':'確認允許 AI 執行此操作？','检测到提交、付款、删除或发布等不可逆操作':'偵測到提交、付款、刪除或發布等不可逆操作',
+  '查看窗口':'檢視視窗','确认执行':'確認執行','已拦截该操作':'已攔截該操作','已确认放行操作':'已確認放行操作',
+  'AI 协同请求人工接管':'AI 協同請求人工接管','请协助完成登录、验证码或确认操作':'請協助完成登入、驗證碼或確認操作',
+  '前往接管':'前往接管','已完成，交还 AI':'已完成，交還 AI','已交还 AI 并恢复右上角小窗':'已交還 AI 並恢復右上角小窗',
+  'AI 协同检测到登录页面':'AI 協同偵測到登入頁面','需要输入账号密码':'需要輸入帳號密碼',
+  '检测到账号/密码登录框，展开后将自动开启隐私锁，AI 无法查看输入内容。':'偵測到帳號/密碼登入框，展開後將自動開啟隱私鎖，AI 無法檢視輸入內容。',
+  '忽略':'忽略','查看':'檢視','成功':'成功','失败':'失敗','暂无操作审计记录':'尚無操作稽核記錄','默认主令牌':'預設主權杖',
+  '释放归属锁':'釋放歸屬鎖','已释放窗口归属锁，其他 AI 现在可操作':'已釋放視窗歸屬鎖，其他 AI 現在可操作','释放失败':'釋放失敗',
+  '已开启高风险操作二次确认':'已開啟高風險操作二次確認','已关闭高风险操作二次确认':'已關閉高風險操作二次確認',
+  '已关闭永久 browser_eval（仍可按需临时申请）':'已關閉永久 browser_eval（仍可按需暫時申請）',
+  '已更新 AI 下载目录':'已更新 AI 下載目錄','创建失败':'建立失敗',
+  '清理 AI 隔离容器':'清理 AI 隔離容器','清空 AI 默认容器内的 Cookie、登录态与缓存（不影响个人窗口）？':'清空 AI 預設容器內的 Cookie、登入狀態與快取（不影響個人視窗）？',
+  '退出批量':'退出批次','已删除所选历史记录':'已刪除所選歷史記錄','删除此条':'刪除此筆',
 };
 function translateStr(raw,lang){
   if(!raw||lang==='zh-CN')return raw;
@@ -515,9 +593,38 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^发现新版本\s+(.+?)（当前\s*(.+?)）$/)))return lead+'Update available: '+m[1]+' (current '+m[2]+')'+tail;
     if((m=trimmed.match(/^发现新版本\s+(.+)$/)))return lead+'Update available: '+m[1]+tail;
     if((m=trimmed.match(/^共\s*(\d+)\s*个日志文件\s*·\s*约\s*(.+)（导出时自动脱敏）$/)))return lead+m[1]+(m[1]==='1'?' log file':' log files')+' · ~'+m[2]+' (auto-redacted on export)'+tail;
+    if((m=trimmed.match(/^(\d+)\s*个文件\s*·\s*(.+)$/)))return lead+m[1]+(m[1]==='1'?' file':' files')+' · '+m[2]+tail;
+    if((m=trimmed.match(/^已创建\s+(.+?)\s+专属令牌$/)))return lead+'Created token for '+m[1]+tail;
     if((m=trimmed.match(/^AI 窗口闲置\s*(\d+)\s*分钟后将自动关闭$/)))return lead+'AI window will auto-close after '+m[1]+' min idle'+tail;
     if((m=trimmed.match(/^MCP 端口已更新为\s*(\d+)$/)))return lead+'MCP port updated to '+m[1]+tail;
     if((m=trimmed.match(/^已导出\s*(\d+)\s*条脱敏日志（(.+)）$/)))return lead+'Exported '+m[1]+' redacted log entries ('+m[2]+')'+tail;
+    if((m=trimmed.match(/^(.+?)\s*·\s*待命$/)))return lead+translateStr(m[1],lang)+' · Standby'+tail;
+    if((m=trimmed.match(/^AI 隔离容器协同窗口（(.+)）$/)))return lead+'AI Isolated Collab Window ('+translateStr(m[1],lang)+')'+tail;
+    if((m=trimmed.match(/^正在打开\s+(.+)$/)))return lead+'Opening '+m[1]+tail;
+    if((m=trimmed.match(/^正在前往\s+(.+)$/)))return lead+'Navigating to '+m[1]+tail;
+    if((m=trimmed.match(/^正在点击「(.+)」$/)))return lead+'Clicking "'+m[1]+'"'+tail;
+    if((m=trimmed.match(/^正在输入文本\s*\((\d+)字\)$/)))return lead+'Typing text ('+m[1]+' chars)'+tail;
+    if((m=trimmed.match(/^正在粘贴文本\s*\((\d+)字\)$/)))return lead+'Pasting text ('+m[1]+' chars)'+tail;
+    if((m=trimmed.match(/^正在上传\s+(\d+)\s*个文件$/)))return lead+'Uploading '+m[1]+(m[1]==='1'?' file':' files')+tail;
+    if((m=trimmed.match(/^正在按键\s+(.+)$/)))return lead+'Pressing '+m[1]+tail;
+    if((m=trimmed.match(/^等待「(.+)」$/)))return lead+'Waiting for "'+m[1]+'"'+tail;
+    if((m=trimmed.match(/^正在回放「(.+)」$/)))return lead+'Replaying "'+m[1]+'"'+tail;
+    if((m=trimmed.match(/^正在执行\s+(.+)$/)))return lead+'Running '+m[1]+tail;
+    if((m=trimmed.match(/^(输入文本|粘贴文本|执行脚本)\s*\[已脱敏,\s*(\d+)字\]$/))){const mp={'输入文本':'Type text','粘贴文本':'Paste text','执行脚本':'Run script'};return lead+mp[m[1]]+' [redacted, '+m[2]+' chars]'+tail;}
+    if((m=trimmed.match(/^(.+?)\s+申请临时脚本权限$/)))return lead+translateStr(m[1],lang)+' requests temporary script access'+tail;
+    if((m=trimmed.match(/^允许\s+(\d+)\s+分钟$/)))return lead+'Allow '+m[1]+' min'+tail;
+    if((m=trimmed.match(/^已临时授权 eval（(\d+)\s+分钟）$/)))return lead+'Granted eval for '+m[1]+' min'+tail;
+    if((m=trimmed.match(/^高风险操作二次确认\s*·\s*(.+)$/)))return lead+'Confirm High-Risk Action · '+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^确认危险操作：(.+)$/)))return lead+'Confirm dangerous action: '+m[1]+tail;
+    if((m=trimmed.match(/^归属：(.+?)(?:\s*·\s*(.+))?$/)))return lead+'Owner: '+(UI_DICT_EN[m[1]]||m[1])+(m[2]?' · '+m[2]:'')+tail;
+    if((m=trimmed.match(/^已复制\s+(.+?)\s+专属 Token$/)))return lead+'Copied token for '+m[1]+tail;
+    if((m=trimmed.match(/^已复制\s+(.+?)\s+专属 MCP 配置$/)))return lead+'Copied MCP config for '+m[1]+tail;
+    if((m=trimmed.match(/^已启用\s+(.+)$/)))return lead+'Enabled '+m[1]+tail;
+    if((m=trimmed.match(/^已停用\s+(.+)$/)))return lead+'Disabled '+m[1]+tail;
+    if((m=trimmed.match(/^删除所选\s*\((\d+)\)$/)))return lead+'Delete Selected ('+m[1]+')'+tail;
+    if((m=trimmed.match(/^已创建容器「(.+)」$/)))return lead+'Created container "'+m[1]+'"'+tail;
+    if((m=trimmed.match(/^已删除容器「(.+)」$/)))return lead+'Deleted container "'+m[1]+'"'+tail;
+    if((m=trimmed.match(/^([^·]+?)\s*·\s*(.+)$/))){const rhs=translateStr(m[2],lang);if(rhs!==m[2])return lead+translateStr(m[1],lang)+' · '+rhs+tail;}
   }else if(lang==='zh-TW'){
     let m;
     if((m=trimmed.match(/^(\d+)\s*个$/)))return lead+m[1]+' 個'+tail;
@@ -562,9 +669,38 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^发现新版本\s+(.+?)（当前\s*(.+?)）$/)))return lead+'發現新版本 '+m[1]+'（目前 '+m[2]+'）'+tail;
     if((m=trimmed.match(/^发现新版本\s+(.+)$/)))return lead+'發現新版本 '+m[1]+tail;
     if((m=trimmed.match(/^共\s*(\d+)\s*个日志文件\s*·\s*约\s*(.+)（导出时自动脱敏）$/)))return lead+'共 '+m[1]+' 個日誌檔案 · 約 '+m[2]+'（匯出時自動脫敏）'+tail;
+    if((m=trimmed.match(/^(\d+)\s*个文件\s*·\s*(.+)$/)))return lead+m[1]+' 個檔案 · '+m[2]+tail;
+    if((m=trimmed.match(/^已创建\s+(.+?)\s+专属令牌$/)))return lead+'已建立 '+m[1]+' 專屬權杖'+tail;
     if((m=trimmed.match(/^AI 窗口闲置\s*(\d+)\s*分钟后将自动关闭$/)))return lead+'AI 視窗閒置 '+m[1]+' 分鐘後將自動關閉'+tail;
     if((m=trimmed.match(/^MCP 端口已更新为\s*(\d+)$/)))return lead+'MCP 連接埠已更新為 '+m[1]+tail;
     if((m=trimmed.match(/^已导出\s*(\d+)\s*条脱敏日志（(.+)）$/)))return lead+'已匯出 '+m[1]+' 筆脫敏日誌（'+m[2]+'）'+tail;
+    if((m=trimmed.match(/^(.+?)\s*·\s*待命$/)))return lead+translateStr(m[1],lang)+' · 待命'+tail;
+    if((m=trimmed.match(/^AI 隔离容器协同窗口（(.+)）$/)))return lead+'AI 隔離容器協同視窗（'+translateStr(m[1],lang)+'）'+tail;
+    if((m=trimmed.match(/^正在打开\s+(.+)$/)))return lead+'正在開啟 '+m[1]+tail;
+    if((m=trimmed.match(/^正在前往\s+(.+)$/)))return lead+'正在前往 '+m[1]+tail;
+    if((m=trimmed.match(/^正在点击「(.+)」$/)))return lead+'正在點擊「'+m[1]+'」'+tail;
+    if((m=trimmed.match(/^正在输入文本\s*\((\d+)字\)$/)))return lead+'正在輸入文字 ('+m[1]+'字)'+tail;
+    if((m=trimmed.match(/^正在粘贴文本\s*\((\d+)字\)$/)))return lead+'正在貼上文字 ('+m[1]+'字)'+tail;
+    if((m=trimmed.match(/^正在上传\s+(\d+)\s*个文件$/)))return lead+'正在上傳 '+m[1]+' 個檔案'+tail;
+    if((m=trimmed.match(/^正在按键\s+(.+)$/)))return lead+'正在按鍵 '+m[1]+tail;
+    if((m=trimmed.match(/^等待「(.+)」$/)))return lead+'等待「'+m[1]+'」'+tail;
+    if((m=trimmed.match(/^正在回放「(.+)」$/)))return lead+'正在重播「'+m[1]+'」'+tail;
+    if((m=trimmed.match(/^正在执行\s+(.+)$/)))return lead+'正在執行 '+m[1]+tail;
+    if((m=trimmed.match(/^(输入文本|粘贴文本|执行脚本)\s*\[已脱敏,\s*(\d+)字\]$/))){const mp={'输入文本':'輸入文字','粘贴文本':'貼上文字','执行脚本':'執行指令碼'};return lead+mp[m[1]]+' [已脫敏, '+m[2]+'字]'+tail;}
+    if((m=trimmed.match(/^(.+?)\s+申请临时脚本权限$/)))return lead+translateStr(m[1],lang)+' 申請暫時指令碼權限'+tail;
+    if((m=trimmed.match(/^允许\s+(\d+)\s+分钟$/)))return lead+'允許 '+m[1]+' 分鐘'+tail;
+    if((m=trimmed.match(/^已临时授权 eval（(\d+)\s+分钟）$/)))return lead+'已暫時授權 eval（'+m[1]+' 分鐘）'+tail;
+    if((m=trimmed.match(/^高风险操作二次确认\s*·\s*(.+)$/)))return lead+'高風險操作二次確認 · '+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^确认危险操作：(.+)$/)))return lead+'確認危險操作：'+m[1]+tail;
+    if((m=trimmed.match(/^归属：(.+?)(?:\s*·\s*(.+))?$/)))return lead+'歸屬：'+(UI_DICT_TW[m[1]]||m[1])+(m[2]?' · '+m[2]:'')+tail;
+    if((m=trimmed.match(/^已复制\s+(.+?)\s+专属 Token$/)))return lead+'已複製 '+m[1]+' 專屬 Token'+tail;
+    if((m=trimmed.match(/^已复制\s+(.+?)\s+专属 MCP 配置$/)))return lead+'已複製 '+m[1]+' 專屬 MCP 設定'+tail;
+    if((m=trimmed.match(/^已启用\s+(.+)$/)))return lead+'已啟用 '+m[1]+tail;
+    if((m=trimmed.match(/^已停用\s+(.+)$/)))return lead+'已停用 '+m[1]+tail;
+    if((m=trimmed.match(/^删除所选\s*\((\d+)\)$/)))return lead+'刪除所選 ('+m[1]+')'+tail;
+    if((m=trimmed.match(/^已创建容器「(.+)」$/)))return lead+'已建立容器「'+m[1]+'」'+tail;
+    if((m=trimmed.match(/^已删除容器「(.+)」$/)))return lead+'已刪除容器「'+m[1]+'」'+tail;
+    if((m=trimmed.match(/^([^·]+?)\s*·\s*(.+)$/))){const rhs=translateStr(m[2],lang);if(rhs!==m[2])return lead+translateStr(m[1],lang)+' · '+rhs+tail;}
   }
   return raw;
 }

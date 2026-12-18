@@ -77,6 +77,9 @@ body.dark .cmd-row .cmd-tag.t-act{color:#ffb340}
 .ha-site-card .tile{width:34px;height:34px;font-size:14px;flex:none}
 .ha-bar{height:6px;border-radius:999px;background:rgba(120,120,128,.14);overflow:hidden;margin-top:5px}
 .ha-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#0a84ff,#5e5ce6)}
+.ha-side-sec{margin-top:6px;padding-top:10px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:2px}
+.ha-side-hd{font-size:11px;font-weight:600;color:var(--muted);padding:0 10px 4px;letter-spacing:.02em}
+.ha-acc-dot{width:8px;height:8px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.1)}
 .ha-clean{margin-top:auto;padding-top:10px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
 .ha-clean button{width:100%;text-align:left;border:0;background:transparent;color:var(--muted);padding:6px 10px;border-radius:9px;font-size:12px;font-weight:500;cursor:pointer;transition:background .12s,color .12s}
 .ha-clean button:hover{background:rgba(255,59,48,.1);color:#ff3b30}
@@ -584,10 +587,29 @@ body.dark .win.is-ai .sitepill{border-color:rgba(34,211,238,.52)}
 .panvo-alert.is-danger{border-color:rgba(239,68,68,.62)!important;box-shadow:0 16px 40px rgba(239,68,68,.24)!important}
 .mcp-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.45;padding:10px 12px;border-radius:10px;background:rgba(0,0,0,.045);border:1px solid var(--line);color:var(--ink);white-space:pre-wrap;word-break:break-all;max-height:170px;overflow:auto;-webkit-user-select:text}
 body.dark .mcp-code{background:rgba(255,255,255,.06)}
-.ai-client-row{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:11px;border:1px solid var(--line);background:rgba(0,0,0,.02)}
-body.dark .ai-client-row{background:rgba(255,255,255,.03)}
-.ai-client-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ai-tok-panel{padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.ai-tok-create{display:flex;gap:8px;align-items:center}
+.ai-tok-create .set-in{flex:1;min-width:0}
+.ai-scope-pills{display:flex;flex-wrap:wrap;gap:6px}
+.ai-scope-pill{position:relative;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:rgba(120,120,128,.06);color:var(--muted);font-size:12px;font-weight:500;cursor:pointer;user-select:none;transition:background .14s,border-color .14s,color .14s}
+.ai-scope-pill:hover{background:rgba(120,120,128,.12);color:var(--ink)}
+.ai-scope-pill input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+.ai-scope-pill i{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.35;transition:opacity .14s,transform .14s}
+.ai-scope-pill:has(input:checked){background:rgba(10,132,255,.12);border-color:rgba(10,132,255,.38);color:#0a84ff;font-weight:600}
+.ai-scope-pill:has(input:checked) i{opacity:1;transform:scale(1.1)}
+body.dark .ai-scope-pill{background:rgba(255,255,255,.06)}
+body.dark .ai-scope-pill:hover{background:rgba(255,255,255,.11)}
+body.dark .ai-scope-pill:has(input:checked){background:rgba(10,132,255,.22);border-color:rgba(96,165,250,.48);color:#60a5fa}
+.ai-scope-pills.compact .ai-scope-pill{padding:3px 9px;font-size:11.5px}
+.ai-client-row{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:rgba(120,120,128,.035)}
+body.dark .ai-client-row{background:rgba(255,255,255,.035)}
+.ai-client-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.ai-client-meta{display:flex;align-items:center;gap:7px;min-width:0;flex:1}
+.ai-client-name{font-size:13.5px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-client-part{font-size:11px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px;flex:none}
 .ai-client-dot{width:9px;height:9px;border-radius:50%;flex:none}
+.ai-client-acts{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--line)}
+.ai-client-acts .btn-del{margin-left:auto}
 .ai-scope-chips{display:flex;flex-wrap:wrap;gap:4px}
 .ai-scope-chip{font-size:10.5px;padding:2px 7px;border-radius:999px;background:rgba(6,182,212,.12);color:#0e7490;font-weight:600}
 body.dark .ai-scope-chip{background:rgba(34,211,238,.18);color:#67e8f9}

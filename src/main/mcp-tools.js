@@ -67,6 +67,7 @@ const TOOL_DEFINITIONS = [
     name: 'browser_list_windows',
     description:
       'List all open AI collaboration windows in Panvo, including each window\'s winId, alias, owner AI client, URL, title, container partition, display mode (pip/normal), takeover status, and recording state. ' +
+      'OWNERSHIP LOCK: Read-only tools (browser_list_windows, browser_snapshot, browser_screenshot, browser_get_logs, browser_get_network) can inspect any AI window; all write/mutating tools (navigate, click, type, paste, close, eval, upload, etc.) are strictly locked to the window\'s owner client unless released via browser_release_window. ' +
       'WHEN TO USE: Call this first at the start of a session to see if a window you need is already open (especially by alias) before calling browser_open. ' +
       'WHEN NOT TO USE: Do not poll this repeatedly to detect page changes — use browser_subscribe_changes + browser_poll_events instead.',
     inputSchema: { type: 'object', properties: {} },
@@ -138,17 +139,20 @@ const TOOL_DEFINITIONS = [
   {
     name: 'browser_restore_windows',
     description:
-      'Reopen previously saved AI windows (with their aliases and last URLs) for your AI client after a restart. ' +
-      'WHEN TO USE: At the start of a new session when browser_list_windows is empty and you want to resume prior named workspaces.',
+      'Reopen recently closed AI windows (within 24h, max 3 by default) that belong to YOUR AI client and are NOT already open. ' +
+      'Stale entries older than 24 hours are automatically pruned. Use `listOnly: true` to inspect saved windows and `aliases` to pick specific ones. ' +
+      'Parameters: `aliases` (array of alias names), `limit` (max recent windows to restore, default 3, max 10), `listOnly: true` (inspect without opening), `all: true` (cross-client restore), `clear: true` (wipe saved history). ' +
+      'Examples: `{"listOnly": true}`, `{"aliases": ["github"]}`, `{"limit": 2}`, `{"clear": true}`.',
     inputSchema: {
       type: 'object',
       properties: {
         aliases: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Optional subset of aliases to restore. Omit to restore all saved windows for this AI client.',
+          description: 'Optional subset of aliases to restore selectively.',
         },
-        all: { type: 'boolean', description: 'Restore saved windows across all partitions/clients (default false unless admin).' },
+        limit: { type: 'number', description: 'Max recent closed windows to restore by default (default 3, max 10; windows older than 24h are pruned unless aliases or all: true is specified).' },
+        all: { type: 'boolean', description: 'Explicitly include saved windows from other AI clients/partitions (default false).' },
         listOnly: { type: 'boolean', description: 'Return the list of saved windows without opening them (default false).' },
         clear: { type: 'boolean', description: 'Clear all saved AI window records (default false).' },
       },
@@ -188,13 +192,16 @@ const TOOL_DEFINITIONS = [
   {
     name: 'browser_screenshot',
     description:
-      'Capture a PNG screenshot of the AI window\'s visible viewport. ' +
+      'Capture a screenshot of the AI window\'s visible viewport (default format: "jpeg", quality 80; pass `format: "png"` for lossless PNG) and return exact image metadata (`format`, `mimeType`, `width`, `height`, `viewport`, `devicePixelRatio`, `zoomFactor`) for accurate coordinate mapping. ' +
       'WHEN TO USE: Inspecting visual styling, charts, canvas, CAPTCHAs, or verifying visual layout when browser_snapshot is not enough. ' +
       'WHEN NOT TO USE: Do not use screenshots just to find button coordinates — use browser_snapshot + `ref` instead (faster, cheaper, and immune to reflow).',
     inputSchema: {
       type: 'object',
       properties: {
         winId: { type: 'string', description: 'Target window ID or alias.' },
+        format: { type: 'string', enum: ['jpeg', 'png'], description: 'Image format: "jpeg" (default, smaller) or "png" (lossless).' },
+        quality: { type: 'number', description: 'JPEG quality 10–100 (default 80; ignored for PNG).' },
+        fullPage: { type: 'boolean', description: 'Capture beyond viewport (default false).' },
       },
       required: ['winId'],
     },
@@ -263,7 +270,7 @@ const TOOL_DEFINITIONS = [
     name: 'browser_upload_file',
     description:
       'Upload one or more local files directly to a web page `<input type="file">` element via Chrome DevTools Protocol (no native OS file dialog needed, works on hidden file inputs too). ' +
-      'WHEN TO USE: Uploading images, PDFs, audio, CSV, or code files to forms, chat apps, cloud drives, or notebooks. ' +
+      'SECURITY: Only files inside user data directories (Downloads, Desktop, Documents, Pictures, Movies, Music, or system tmp) are allowed; credential files (SSH/GPG/AWS keys, `.env*`, Keychains, Panvo/Cayo config & MCP tokens, browser Cookies/Login Data) are always blocked. ' +
       'Example: `{"winId": "colab", "files": ["/Users/me/Desktop/demo.wav"], "selector": "input[type=\\"file\\"]"}` or `{"winId": "colab", "ref": "e14", "files": ["/Users/me/report.pdf"]}`.',
     inputSchema: {
       type: 'object',
@@ -516,7 +523,8 @@ const TOOL_DEFINITIONS = [
   {
     name: 'browser_subscribe_changes',
     description:
-      'Subscribe to live page change events on an AI window (url, title, dom, network, download) so you do not have to poll browser_snapshot repeatedly. ' +
+      'Subscribe to live page change events on an AI window (`url`, `title`, `load`, `dom`, `console`, `network`, `download`, `takeover`, or `*`). ' +
+      'DOM EVENTS: `dom` emits separate `form_input`/`form_change` events for form controls and `mutation` events with both `sample` (latest) and `samples` (up to 10 distinct text/visibility changes per ~400ms window). For waiting on a specific completion text, selector, or URL, prefer `browser_wait` (`text` / `selector` / `urlIncludes`). ' +
       'Events are pushed to SSE clients connected to `GET /mcp` and buffered for `browser_poll_events`. ' +
       'Example: `{"winId": "app", "events": ["url", "dom", "download"]}`.',
     inputSchema: {
@@ -525,8 +533,8 @@ const TOOL_DEFINITIONS = [
         winId: { type: 'string', description: 'Target window ID or alias.' },
         events: {
           type: 'array',
-          items: { type: 'string', enum: ['url', 'title', 'dom', 'network', 'download'] },
-          description: 'Event types to watch (default ["url", "title", "dom", "download"]).',
+          items: { type: 'string', enum: ['url', 'title', 'load', 'dom', 'console', 'network', 'download', 'takeover', '*'] },
+          description: 'Event types to watch (default ["url", "title", "load", "dom", "console", "network", "download", "takeover"]).',
         },
         action: { type: 'string', enum: ['subscribe', 'unsubscribe', 'list'], description: 'Action (default "subscribe").' },
         subId: { type: 'string', description: 'Subscription ID when action is "unsubscribe".' },

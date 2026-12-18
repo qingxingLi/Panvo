@@ -148,6 +148,22 @@
     <button class="btn" id="catm-ok">确定</button>
   </div>
 </div></div>
+<div class="modal" id="mcptokmodal"><div class="box" style="width:420px;max-width:calc(100vw - 40px)">
+  <h3>添加 AI 专属令牌</h3>
+  <input id="mcptok-name" placeholder="输入 AI 名称（如 Claude、Gemini、Codex）">
+  <div class="ai-scope-pills" id="mcptok-scopes" style="margin-top:12px">
+    <label class="ai-scope-pill"><input type="checkbox" data-mcp-modal-scope="read" checked><i></i>只读</label>
+    <label class="ai-scope-pill"><input type="checkbox" data-mcp-modal-scope="interact" checked><i></i>交互</label>
+    <label class="ai-scope-pill"><input type="checkbox" data-mcp-modal-scope="network" checked><i></i>网络</label>
+    <label class="ai-scope-pill"><input type="checkbox" data-mcp-modal-scope="downloads" checked><i></i>下载</label>
+    <label class="ai-scope-pill"><input type="checkbox" data-mcp-modal-scope="eval"><i></i>脚本</label>
+    <label class="ai-scope-pill"><input type="checkbox" data-mcp-modal-scope="admin"><i></i>管理</label>
+  </div>
+  <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+    <button class="btn ghost" id="mcptok-cancel">取消</button>
+    <button class="btn" id="mcptok-ok">创建令牌</button>
+  </div>
+</div></div>
 <div class="modal" id="widgetmodal"><div class="box"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px"><h3>桌面小组件</h3><button class="btn ghost" id="wg-reset" style="padding:6px 13px;font-size:12px">重置布局</button></div><div id="wg-list"></div><div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn" id="wg-done">完成</button></div></div></div>
 <div class="modal" id="citymodal"><div class="box"><h3>天气小组件设置</h3><input id="city-in" placeholder="输入城市名称（留空自动定位），如：上海、深圳、Tokyo"><div id="wf-list"></div><div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="city-cancel">取消</button><button class="btn" id="city-save">保存</button></div></div></div>
 <div class="modal" id="engmodal"><div class="box"><h3>自定义搜索引擎</h3><div id="eng-list" style="max-height:180px;overflow-y:auto;margin:8px 0 10px"></div><input id="eng-name" placeholder="名称，如：Perplexity、微信搜一搜"><input id="eng-url" placeholder="搜索链接（用 {q} 代替关键词），如：https://www.perplexity.ai/search?q={q}"><div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px"><button class="btn ghost" id="eng-close">完成</button><button class="btn" id="eng-add">添加</button></div></div></div>

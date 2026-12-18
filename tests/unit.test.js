@@ -25,6 +25,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
       app: { getVersion: () => '1.0.0' },
       session: { fromPartition: () => ({ clearStorageData: async () => {}, clearCache: async () => {} }) },
       Notification: { isSupported: () => false },
+      nativeImage: { createFromBuffer: () => ({ getSize: () => ({ width: 800, height: 600 }) }) },
     };
   }
   return origLoad.apply(this, arguments);
@@ -426,6 +427,448 @@ test('MCP 13-feature suite: AX diff, danger detect, multi-AI isolation/scopes/lo
 
   // data: URL is blocked BEFORE normalizeInput can turn it into a Google search URL
   assert.throws(() => validateAiUrl('data:text/html,<h1>hi</h1>', s => 'https://www.google.com/search?q=' + encodeURIComponent(s)), /Blocked URL protocol/);
+});
+
+test('MCP P0/P1/P2 hardening: upload allowlist/denylist, master-token owner lock, restore dedupe, schema type validation, screenshot metadata, serverInfo version, replay type/select', async () => {
+  const fakeStore = {
+    settings: {
+      mcp: {
+        enabled: true,
+        port: 19527,
+        token: 'panvo_master_hardening_1234567890ab',
+        allowEval: false,
+        savedAiWindows: [
+          { alias: 'other-win', url: HTTPS + 'other.local', title: 'Other', mode: 'pip', clientId: 'iso_gemini_bbb', clientName: 'Gemini', partition: 'persist:ai_gemini', savedAt: Date.now() - 1000 },
+          { alias: 'legacy-win', url: HTTPS + 'legacy.local', title: 'Legacy', mode: 'pip', clientId: 'default', clientName: 'Default AI', partition: 'persist:cayo_ai_agent', savedAt: Date.now() - 2000 },
+        ],
+      },
+    },
+  };
+  const wins = new Map();
+  let nextWinId = 50;
+  const makeFakeWc = (url) => {
+    let curUrl = url;
+    const onceListeners = new Map();
+    return {
+      isDestroyed: () => false,
+      executeJavaScript: async () => ({ ok: true }),
+      loadURL: async (u) => {
+        curUrl = u;
+        const fns = onceListeners.get('did-stop-loading') || [];
+        onceListeners.delete('did-stop-loading');
+        for (const fn of fns) setImmediate(fn);
+      },
+      getURL: () => curUrl,
+      getTitle: () => 'Test Page',
+      getZoomFactor: () => 1,
+      debugger: {
+        isAttached: () => false,
+        attach: () => {},
+        sendCommand: async (method, params) => {
+          if (method === 'Page.captureScreenshot') return { data: Buffer.from('fakeimg').toString('base64') };
+          if (method === 'Runtime.evaluate') {
+            if (String(params?.expression || '').includes('devicePixelRatio')) {
+              return { result: { value: { width: 400, height: 300, devicePixelRatio: 2 } } };
+            }
+            if (String(params?.expression || '').includes('dispatchEvent')) {
+              return { result: { value: { ok: true } } };
+            }
+            return { result: { value: { x: 100, y: 120 } } };
+          }
+          if (method === 'DOM.getDocument') return { root: { nodeId: 1 } };
+          if (method === 'DOM.querySelector') return { nodeId: 2 };
+          return {};
+        },
+        on: () => {},
+      },
+      on: () => {},
+      once: (ev, fn) => {
+        if (!onceListeners.has(ev)) onceListeners.set(ev, []);
+        onceListeners.get(ev).push(fn);
+      },
+      removeListener: () => {},
+    };
+  };
+
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.1' },
+    wins,
+    getMainWin: () => null,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: (url, _a, _b, _c, _d, opts = {}) => {
+      const id = nextWinId++;
+      wins.set(id, { id, aiManaged: true, aiPip: true, humanTakeover: false, url, title: 'AI Win', aiPartition: opts.partition, view: { webContents: makeFakeWc(url) } });
+      return id;
+    },
+    closeWin: (id) => wins.delete(id),
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+
+  // P2-8: serverInfo version includes mcp build rev and git hash suffix
+  const initRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } });
+  assert.match(initRes.result.serverInfo.version, /^1\.0\.1\+mcp\.4\.[0-9a-f]{7,}/);
+
+  // P0-2: Two clients sharing master token are strictly isolated on write operations
+  const masterTok = fakeStore.settings.mcp.token;
+  const clientA = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Muse Client', 'x-panvo-bridge-id': 'br_a1' } });
+  const clientB = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Gemini Test', 'x-panvo-bridge-id': 'br_b2' } });
+  assert.ok(!clientA.scopes.includes('admin'));
+  assert.ok(!clientB.scopes.includes('admin'));
+
+  const openA = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'browser_open', arguments: { url: HTTPS + 'site-a.local', alias: 'a-only', waitForLoad: false } } }, clientA);
+  const winAId = JSON.parse(openA.result.content[0].text).winId;
+
+  for (const [tool, args] of [
+    ['browser_navigate', { winId: winAId, url: HTTPS + 'evil.local' }],
+    ['browser_close', { winId: winAId }],
+    ['browser_set_window_mode', { winId: winAId, mode: 'normal' }],
+    ['browser_type', { winId: winAId, text: 'hi' }],
+  ]) {
+    const res = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: tool, arguments: args } }, clientB);
+    assert.equal(res.result.isError, true, `Expected ${tool} by clientB to be blocked`);
+    assert.match(res.result.content[0].text, /WINDOW_OWNED_BY_OTHER/);
+  }
+  // Client A can still navigate its own window
+  const navOwn = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'browser_navigate', arguments: { winId: winAId, url: HTTPS + 'site-a.local/page2' } } }, clientA);
+  assert.ok(!navOwn.result.isError, navOwn.result.content?.[0]?.text);
+
+  // P0-1: Upload blocks Panvo token, .env, browser Cookies, and paths outside allowlist; allows temp file
+  for (const badPath of [
+    path.join(os.homedir(), '.config/cayo-browser/mcp-token'),
+    path.join(os.homedir(), '.aws/credentials'),
+    path.join(os.homedir(), 'Downloads/.env.local'),
+    '/etc/passwd',
+    '/Users/someone/Library/Application Support/Google/Chrome/Default/Cookies',
+  ]) {
+    const r = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'browser_upload_file', arguments: { winId: winAId, files: [badPath] } } }, clientA);
+    assert.equal(r.result.isError, true, `Expected ${badPath} to be blocked`);
+    assert.match(r.result.content[0].text, /SENSITIVE_FILE_BLOCKED/);
+  }
+  const outsideRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'browser_upload_file', arguments: { winId: winAId, files: ['/usr/share/dict/words'] } } }, clientA);
+  assert.equal(outsideRes.result.isError, true);
+  assert.match(outsideRes.result.content[0].text, /UPLOAD_PATH_NOT_ALLOWED/);
+
+  const tmpUpload = path.join(os.tmpdir(), `panvo-upload-ok-${Date.now()}.txt`);
+  fs.writeFileSync(tmpUpload, 'hello panvo');
+  try {
+    const okUpload = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'browser_upload_file', arguments: { winId: winAId, files: [tmpUpload] } } }, clientA);
+    assert.ok(!okUpload.result.isError, okUpload.result.content?.[0]?.text);
+    assert.equal(JSON.parse(okUpload.result.content[0].text).uploaded, true);
+  } finally {
+    fs.rmSync(tmpUpload, { force: true });
+  }
+
+  // P2-6: Schema type validation rejects wrong types (e.g. diff: "yes")
+  const badType = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'browser_snapshot', arguments: { winId: winAId, diff: 'yes' } } }, clientA);
+  assert.equal(badType.result.isError, true);
+  assert.match(badType.result.content[0].text, /INVALID_ARGUMENTS: Invalid type for parameter "diff"/);
+  assert.match(badType.result.content[0].text, /expected boolean, got string/);
+
+  // P2-7: Screenshot returns real format, mimeType, dimensions, viewport, DPR, zoomFactor
+  const shotRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'browser_screenshot', arguments: { winId: winAId } } }, clientA);
+  assert.ok(!shotRes.result.isError, shotRes.result.content?.[0]?.text);
+  const shotMeta = JSON.parse(shotRes.result.content[1].text);
+  assert.equal(shotMeta.format, 'jpeg');
+  assert.equal(shotMeta.mimeType, 'image/jpeg');
+  assert.equal(shotMeta.width, 800);
+  assert.equal(shotMeta.height, 600);
+  assert.deepEqual(shotMeta.viewport, { width: 400, height: 300 });
+  assert.equal(shotMeta.devicePixelRatio, 2);
+  assert.equal(shotMeta.zoomFactor, 1);
+
+  // P1-4: Restore defaults to current client's closed windows only, skipping open & other clients
+  await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'browser_close', arguments: { winId: winAId } } }, clientA);
+  const rest1 = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'browser_restore_windows', arguments: {} } }, clientA);
+  const rest1Data = JSON.parse(rest1.result.content[0].text);
+  assert.equal(rest1Data.restoredCount, 1);
+  assert.equal(rest1Data.windows[0].alias, 'a-only');
+  // Calling restore again skips the now-open window instead of creating duplicates
+  const rest2 = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'browser_restore_windows', arguments: {} } }, clientA);
+  const rest2Data = JSON.parse(rest2.result.content[0].text);
+  assert.equal(rest2Data.restoredCount, 0);
+  assert.equal(rest2Data.skippedAlreadyOpen.length, 1);
+
+  // P1-3: Replay supports type, select, change, and click steps
+  const restoredWinId = rest1Data.windows[0].winId;
+  const replayRes = await mcp.handleJsonRpc({
+    jsonrpc: '2.0',
+    id: 13,
+    method: 'tools/call',
+    params: {
+      name: 'browser_replay_recording',
+      arguments: {
+        winId: restoredWinId,
+        stepDelayMs: 50,
+        steps: [
+          { type: 'type', locator: { name: 'custname' }, value: 'Alice' },
+          { type: 'click', locator: { css: 'input[name="topping"]', nth: 1, valueAttr: 'cheese' } },
+          { type: 'select', locator: { name: 'size' }, value: 'large' },
+          { type: 'change', locator: { name: 'agree' }, checked: true },
+        ],
+      },
+    },
+  }, clientA);
+  assert.ok(!replayRes.result.isError, replayRes.result.content?.[0]?.text);
+  const replayData = JSON.parse(replayRes.result.content[0].text);
+  assert.equal(replayData.ok, true);
+  assert.equal(replayData.completedSteps, 4);
+});
+
+test('MCP round-4 fixes: stable reconnect identity, E2E self-record+replay via vm, restore 24h TTL & limit, dom form_input/samples, eval scope order', async () => {
+  const vm = require('node:vm');
+  const { buildMutationObserverScript } = require('../src/main/mcp-recorder');
+
+  const now = Date.now();
+  const fakeStore = {
+    settings: {
+      mcp: {
+        enabled: true,
+        port: 19527,
+        token: 'panvo_master_r4_1234567890abcdef',
+        allowEval: false,
+        savedAiWindows: [
+          { alias: 'stale-48h', url: HTTPS + 'stale.local', title: 'Stale', mode: 'pip', clientId: 'iso_muse_client', clientName: 'Muse Client', partition: 'persist:ai_muse_client', savedAt: now - 48 * 3600 * 1000 },
+          { alias: 'recent-1', url: HTTPS + 'r1.local', title: 'R1', mode: 'pip', clientId: 'iso_muse_client', clientName: 'Muse Client', partition: 'persist:ai_muse_client', savedAt: now - 1000 },
+          { alias: 'recent-2', url: HTTPS + 'r2.local', title: 'R2', mode: 'pip', clientId: 'iso_muse_client', clientName: 'Muse Client', partition: 'persist:ai_muse_client', savedAt: now - 2000 },
+          { alias: 'recent-3', url: HTTPS + 'r3.local', title: 'R3', mode: 'pip', clientId: 'iso_muse_client', clientName: 'Muse Client', partition: 'persist:ai_muse_client', savedAt: now - 3000 },
+          { alias: 'recent-4', url: HTTPS + 'r4.local', title: 'R4', mode: 'pip', clientId: 'iso_muse_client', clientName: 'Muse Client', partition: 'persist:ai_muse_client', savedAt: now - 4000 },
+        ],
+      },
+    },
+  };
+  const wins = new Map();
+  let nextWinId = 80;
+
+  const makeVmWc = (initialUrl) => {
+    let curUrl = initialUrl;
+    const listeners = new Map();
+    const onceListeners = new Map();
+    const emit = (ev, ...a) => {
+      for (const fn of (listeners.get(ev) || [])) fn(...a);
+      const o = onceListeners.get(ev) || [];
+      onceListeners.delete(ev);
+      for (const fn of o) fn(...a);
+    };
+
+    const makeEl = (tag, attrs = {}, text = '') => ({
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      id: attrs.id || '',
+      type: attrs.type || (tag === 'input' ? 'text' : ''),
+      value: attrs.value || '',
+      checked: !!attrs.checked,
+      innerText: text,
+      textContent: text,
+      isContentEditable: false,
+      _attrs: { ...attrs },
+      _rect: attrs._rect || { left: 10, top: 10, width: 100, height: 30 },
+      getAttribute(k) { return this._attrs[k] ?? null; },
+      scrollIntoView() {},
+      getBoundingClientRect() { return this._rect; },
+      dispatchEvent() { return true; },
+      closest() { return this; },
+    });
+    const inputEl = makeEl('input', { id: 'custname', name: 'custname', type: 'text', value: 'OldVal', _rect: { left: 10, top: 10, width: 120, height: 30 } });
+    const checkEl = makeEl('input', { name: 'topping', type: 'checkbox', value: 'cheese', _rect: { left: 10, top: 50, width: 20, height: 20 } });
+    const linkEl = makeEl('a', { id: 'next-link', href: HTTPS + 'demo.local/page2', _rect: { left: 10, top: 90, width: 80, height: 24 } }, 'Next Page');
+    const page2Btn = makeEl('button', { id: 'confirm-btn', _rect: { left: 10, top: 130, width: 90, height: 28 } }, 'Confirm');
+    let page2Clicked = false;
+
+    const getPageEls = () => curUrl.endsWith('/page2') ? [page2Btn] : [inputEl, checkEl, linkEl];
+    const docListeners = new Map();
+    const sandbox = {
+      location: { get href() { return curUrl; } },
+      CSS: { escape: (s) => String(s).replace(/([^a-zA-Z0-9_-])/g, '\\$1') },
+      Event: class Event { constructor(t) { this.type = t; } },
+      HTMLInputElement: { prototype: {} },
+      HTMLTextAreaElement: { prototype: {} },
+      document: {
+        body: { nodeType: 1 },
+        documentElement: { nodeType: 1 },
+        activeElement: null,
+        addEventListener: (ev, fn) => { if (!docListeners.has(ev)) docListeners.set(ev, []); docListeners.get(ev).push(fn); },
+        removeEventListener: (ev, fn) => { const a = docListeners.get(ev) || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); },
+        getElementById: (id) => getPageEls().find(e => e.id === id) || null,
+        querySelectorAll: (sel) => {
+          const els = getPageEls();
+          if (sel.startsWith('#')) return els.filter(e => e.id === sel.slice(1));
+          const mNameVal = sel.match(/\[name="([^"]+)"\]\[value="([^"]+)"\]/);
+          if (mNameVal) return els.filter(e => e.getAttribute('name') === mNameVal[1] && e.value === mNameVal[2]);
+          const mName = sel.match(/\[name="([^"]+)"\]/);
+          if (mName) return els.filter(e => e.getAttribute('name') === mName[1]);
+          return [];
+        },
+        querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      },
+      window: null,
+      Date, Math, Number, String, Array, Object, Boolean, RegExp, JSON,
+    };
+    sandbox.window = sandbox;
+    const vmCtx = vm.createContext(sandbox);
+    const fireDoc = (ev, target) => {
+      for (const fn of (docListeners.get(ev) || [])) fn({ type: ev, target });
+    };
+
+    return {
+      _state: { inputEl, checkEl, linkEl, page2Btn, getPage2Clicked: () => page2Clicked, getUrl: () => curUrl, fireDoc, setUrl: (u) => { curUrl = u; emit('did-navigate', {}, u); } },
+      isDestroyed: () => false,
+      executeJavaScript: async (code) => vm.runInContext(code, vmCtx),
+      loadURL: async (u) => {
+        curUrl = u;
+        emit('did-navigate', {}, u);
+        setImmediate(() => emit('did-stop-loading'));
+      },
+      getURL: () => curUrl,
+      getTitle: () => 'VM Page',
+      getZoomFactor: () => 1,
+      debugger: {
+        isAttached: () => false,
+        attach: () => {},
+        sendCommand: async (method, params) => {
+          if (method === 'Runtime.evaluate') {
+            const val = vm.runInContext(params.expression, vmCtx);
+            return { result: { value: val } };
+          }
+          if (method === 'Input.dispatchMouseEvent' && params.type === 'mousePressed') {
+            const hit = getPageEls().find(e => params.x >= e._rect.left && params.x <= e._rect.left + e._rect.width && params.y >= e._rect.top && params.y <= e._rect.top + e._rect.height);
+            if (hit) {
+              sandbox.document.activeElement = hit;
+              if (hit === checkEl) checkEl.checked = !checkEl.checked;
+              if (hit === linkEl) { curUrl = HTTPS + 'demo.local/page2'; emit('did-navigate', {}, curUrl); }
+              if (hit === page2Btn) page2Clicked = true;
+            }
+          }
+          if (method === 'Input.insertText') {
+            const active = sandbox.document.activeElement;
+            if (active) active.value = String(active.value || '') + String(params.text || '');
+          }
+          return {};
+        },
+        on: () => {},
+      },
+      on: (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); },
+      once: (ev, fn) => { if (!onceListeners.has(ev)) onceListeners.set(ev, []); onceListeners.get(ev).push(fn); },
+      removeListener: () => {},
+    };
+  };
+
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.1' },
+    wins,
+    getMainWin: () => null,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: (url, _a, _b, _c, _d, opts = {}) => {
+      const id = nextWinId++;
+      wins.set(id, { id, aiManaged: true, aiPip: true, humanTakeover: false, url, title: 'AI Win', aiPartition: opts.partition, view: { webContents: makeVmWc(url) } });
+      return id;
+    },
+    closeWin: (id) => wins.delete(id),
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+
+  const masterTok = fakeStore.settings.mcp.token;
+
+  // 1. P0: Same client reconnecting with a new bridgeId/session keeps stable clientId and can operate its own window
+  const conn1 = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Muse Client', 'x-panvo-bridge-id': 'br_session_111' } });
+  const conn2 = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Muse Client', 'x-panvo-bridge-id': 'br_session_222' } });
+  const otherClient = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Other AI', 'x-panvo-bridge-id': 'br_other_333' } });
+  assert.equal(conn1.clientId, 'iso_muse_client');
+  assert.equal(conn2.clientId, 'iso_muse_client');
+  assert.notEqual(conn1.clientId, otherClient.clientId);
+
+  const openRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser_open', arguments: { url: HTTPS + 'demo.local/form', alias: 'rec-win', waitForLoad: false } } }, conn1);
+  const winId = JSON.parse(openRes.result.content[0].text).winId;
+  const navSelf = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'browser_navigate', arguments: { winId, url: HTTPS + 'demo.local/form' } } }, conn2);
+  assert.ok(!navSelf.result.isError, navSelf.result.content?.[0]?.text);
+  const navOther = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'browser_navigate', arguments: { winId, url: HTTPS + 'evil.local' } } }, otherClient);
+  assert.equal(navOther.result.isError, true);
+  assert.match(navOther.result.content[0].text, /WINDOW_OWNED_BY_OTHER/);
+
+  // 2. P1: Real E2E self-record + self-replay (type + checkbox + cross-page click) executed inside node:vm
+  const wc = wins.get(winId).view.webContents;
+  await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'browser_start_recording', arguments: { winId, name: 'e2e-flow' } } }, conn2);
+  wc._state.inputEl.value = 'AliceRec';
+  wc._state.fireDoc('input', wc._state.inputEl);
+  wc._state.checkEl.checked = true;
+  wc._state.fireDoc('click', wc._state.checkEl);
+  wc._state.fireDoc('click', wc._state.linkEl);
+  wc._state.setUrl(HTTPS + 'demo.local/page2');
+  wc._state.fireDoc('click', wc._state.page2Btn);
+  const stopRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'browser_stop_recording', arguments: { winId, name: 'e2e-flow' } } }, conn2);
+  const stopData = JSON.parse(stopRes.result.content[0].text);
+  assert.equal(stopData.saved, true);
+  assert.equal(stopData.steps.filter(s => s.type === 'navigate').length, 1);
+
+  wc._state.inputEl.value = 'BobTes';
+  wc._state.checkEl.checked = false;
+  wc._state.setUrl(HTTPS + 'demo.local/form');
+  const replayRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'browser_replay_recording', arguments: { winId, name: 'e2e-flow', stepDelayMs: 50 } } }, conn2);
+  assert.ok(!replayRes.result.isError, replayRes.result.content?.[0]?.text);
+  const replayData = JSON.parse(replayRes.result.content[0].text);
+  assert.equal(replayData.ok, true);
+  assert.equal(replayData.completedSteps, stopData.stepCount);
+  assert.equal(wc._state.inputEl.value, 'AliceRec');
+  assert.equal(wc._state.checkEl.checked, true);
+  assert.equal(wc._state.getUrl(), HTTPS + 'demo.local/page2');
+  assert.equal(wc._state.getPage2Clicked(), true);
+
+  // 3. P1: stale-48h was already pruned by persistSavedAiWindows(); also verify browser_restore_windows prunes >24h entries and caps default restore to 3
+  assert.ok(!fakeStore.settings.mcp.savedAiWindows.some(w => w.alias === 'stale-48h'));
+  fakeStore.settings.mcp.savedAiWindows.push({
+    alias: 'stale-72h', url: HTTPS + 'stale72.local', title: 'Stale72', mode: 'pip',
+    clientId: 'iso_muse_client', clientName: 'Muse Client', partition: 'persist:ai_muse_client', savedAt: now - 72 * 3600 * 1000,
+  });
+  const restRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'browser_restore_windows', arguments: {} } }, conn2);
+  const restData = JSON.parse(restRes.result.content[0].text);
+  assert.equal(restData.restoredCount, 3);
+  assert.equal(restData.remainingSavedCount, 1);
+  assert.equal(restData.prunedExpiredCount, 1);
+  assert.deepEqual(restData.windows.map(w => w.alias), ['recent-1', 'recent-2', 'recent-3']);
+
+  // 4. P2: buildMutationObserverScript emits separate formEvents and preserves multiple samples
+  const domListeners = new Map();
+  let mutCb = null;
+  const domCtx = vm.createContext({
+    MutationObserver: class { constructor(cb) { mutCb = cb; } observe() {} },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+    document: {
+      body: { nodeType: 1 },
+      addEventListener: (ev, fn) => { if (!domListeners.has(ev)) domListeners.set(ev, []); domListeners.get(ev).push(fn); },
+    },
+    window: null,
+    Date, String, Array, Object, Boolean,
+  });
+  domCtx.window = domCtx;
+  vm.runInContext(buildMutationObserverScript(), domCtx);
+  mutCb([
+    { type: 'childList', addedNodes: [{ innerText: 'Loading...' }] },
+    { type: 'childList', addedNodes: [{ innerText: 'Hello World!' }] },
+  ]);
+  for (const fn of (domListeners.get('input') || [])) {
+    fn({ type: 'input', target: { nodeType: 1, tagName: 'INPUT', type: 'text', value: 'hello', getAttribute: () => 'username', id: 'u1' } });
+  }
+  const drained = vm.runInContext('window.__panvoDomObsDrain()', domCtx);
+  assert.equal(drained.count, 2);
+  assert.ok(drained.samples.includes('Loading...'));
+  assert.ok(drained.samples.includes('Hello World!'));
+  assert.equal(drained.formEvents.length, 1);
+  assert.equal(drained.formEvents[0].event, 'input');
+  assert.equal(drained.formEvents[0].target, 'username');
+  assert.equal(drained.formEvents[0].valueLen, 5);
+
+  // 5. P2: browser_eval checks restricted token eval scope BEFORE global allowEval=false
+  const limited = mcp.addClient({ name: 'LimitedBot', scopes: ['read', 'interact'] });
+  const limitedCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${limited.client.token}` } });
+  const evalLimited = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'browser_eval', arguments: { winId, expression: '1+1' } } }, limitedCtx);
+  assert.equal(evalLimited.result.isError, true);
+  assert.match(evalLimited.result.content[0].text, /PERMISSION_DENIED/);
+  const evalMaster = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'browser_eval', arguments: { winId, expression: '1+1' } } }, conn2);
+  assert.equal(evalMaster.result.isError, true);
+  assert.match(evalMaster.result.content[0].text, /browser_eval is disabled by default/);
 });
 
 test('cert-trust isPrivateLanHost identifies RFC1918, loopback, and .local hosts accurately', () => {

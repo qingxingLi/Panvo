@@ -46,11 +46,13 @@ function renderHistoryApp(body){
     if(ts>=t0-6*864e5)return '本周';
     return '更早';
   };
+  const getLiveProfiles=()=>typeof getProfiles==='function'?getProfiles():(Array.isArray(store.profiles)?store.profiles:[]);
   const navs=[
     ['timeline','时间轴','clock-3',hist.length],
     ['sites','按网站分组','globe',new Set(hist.map(h=>hostOf(h.url))).size],
     ['search','搜索记录','search',shList.length],
     ['top','常访统计','star',Math.min(12,new Set(hist.map(h=>hostOf(h.url))).size)],
+    ['accounts','按账号','users',2+getLiveProfiles().length],
   ];
   body.innerHTML=`
     <div class="wg-app">
@@ -66,30 +68,61 @@ function renderHistoryApp(body){
       </div>
       <div class="ha-main">
         <div class="ha-top" id="ha-top"></div>
-        <div class="ha-filters" id="ha-acc-filters" style="display:flex;padding-bottom:4px"></div>
         <div class="ha-filters" id="ha-filters" style="display:none"></div>
         <div class="ha-body" id="ha-body"></div>
       </div>
     </div>`;
-  const mainTop=body.querySelector('#ha-top'),accBar=body.querySelector('#ha-acc-filters'),filtersBar=body.querySelector('#ha-filters'),mainBody=body.querySelector('#ha-body'),qIn=body.querySelector('#ha-q');
-  const profList=Array.isArray(store.profiles)?store.profiles:[];
+  const mainTop=body.querySelector('#ha-top'),filtersBar=body.querySelector('#ha-filters'),mainBody=body.querySelector('#ha-body'),qIn=body.querySelector('#ha-q');
+  const renderHistoryGroups=(list,rangeKey='all',allowCollapse=true)=>{
+    const order=['今天','昨天','本周','更早'],groups=new Map();
+    list.forEach(h=>{const k=dayBucket(h.at||h.time);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(h)});
+    if(!list.length){mainBody.innerHTML='<div style="padding:36px 0;text-align:center;color:var(--muted);font-size:13px">暂无匹配的浏览记录</div>';return groups}
+    const showKeys=rangeKey==='all'?order.filter(k=>groups.has(k)):(groups.has(rangeKey)?[rangeKey]:[]);
+    mainBody.innerHTML=showKeys.map(k=>{
+      const isCol=allowCollapse&&rangeKey==='all'&&histCollapsed.has(k);
+      return `
+      <div class="ha-grp${isCol?' collapsed':''}" data-gk="${k}">
+        <div class="ha-ghd" data-toggle-gk="${k}"><span class="ha-gchev"><span>${isCol?'▸':'▾'}</span><span>${k}</span></span><span>${groups.get(k).length} 条</span></div>
+        <div class="ha-rows">
+        ${groups.get(k).map(h=>`
+          <div class="ha-row" data-u="${esc(h.url)}" data-t="${esc(h.title||'')}" data-idx="${h._idx}">
+            ${histSelectMode?`<input type="checkbox" class="ha-chk" data-cidx="${h._idx}" ${histSelected.has(h._idx)?'checked':''}>`:''}
+            ${tileHTML(h.title||hostOf(h.url),h.url)}
+            <div class="ha-meta"><div class="ha-t">${esc(h.title||h.url)}${h.accountKey!=='default'?`<span class="perm-st ${h.accountKey==='ai'?'ok':'sys'}" style="margin-left:6px;font-size:10px;padding:1px 6px;vertical-align:middle">${esc(h.accountLabel||(h.accountKey==='ai'?'AI 协同':'自定义账号'))}</span>`:''}</div><div class="ha-u">${esc(hostOf(h.url))} · ${esc(h.url)}</div></div>
+            <span class="ha-tm">${fmtHM(h.at||h.time,k!=='今天')}</span>
+            ${histSelectMode?'':`<button class="ha-del" data-didx="${h._idx}" title="删除此条">×</button>`}
+          </div>`).join('')}
+        </div>
+      </div>`;
+    }).join('');
+    hydrateIcons(mainBody);
+    mainBody.querySelectorAll('.ha-ghd').forEach(hd=>hd.onclick=()=>{
+      const k=hd.dataset.toggleGk;
+      if(histCollapsed.has(k))histCollapsed.delete(k);else histCollapsed.add(k);
+      renderMain();
+    });
+    mainBody.querySelectorAll('.ha-chk').forEach(c=>c.onclick=e=>{
+      e.stopPropagation();
+      const i=+c.dataset.cidx;
+      if(c.checked)histSelected.add(i);else histSelected.delete(i);
+      renderMain();
+    });
+    mainBody.querySelectorAll('.ha-del').forEach(b=>b.onclick=async e=>{
+      e.stopPropagation();
+      store.history.splice(+b.dataset.didx,1);
+      await api.setStore({history:store.history});
+      renderHistoryApp(body);
+    });
+    mainBody.querySelectorAll('.ha-row').forEach(r=>r.onclick=()=>{
+      if(histSelectMode){const i=+r.dataset.idx;if(histSelected.has(i))histSelected.delete(i);else histSelected.add(i);renderMain();return}
+      openWeb(r.dataset.u,r.dataset.t||null,false,r);
+    });
+    return groups;
+  };
   const renderMain=()=>{
     const ql=histAppQuery.trim().toLowerCase();
-    const queryMatched=hist.map(h=>({...h,_idx:h._origIdx})).filter(h=>!ql||(h.title||'').toLowerCase().includes(ql)||(h.url||'').toLowerCase().includes(ql)||(h.accountLabel||'').toLowerCase().includes(ql));
-    const accTabs=[
-      ['all','全部账号',queryMatched.length],
-      ['default','个人默认',queryMatched.filter(h=>h.accountKey==='default').length],
-      ...profList.map(p=>['prof:'+p.id,p.name||'自定义账号',queryMatched.filter(h=>h.accountKey==='prof:'+p.id).length]),
-      ['ai','AI 协同',queryMatched.filter(h=>h.accountKey==='ai').length],
-    ];
-    if(!accTabs.some(([k])=>k===histAppAccount))histAppAccount='all';
-    if(accBar){
-      accBar.style.display=histAppTab==='search'?'none':'flex';
-      accBar.innerHTML=accTabs.map(([k,lbl,cnt])=>`<button type="button" class="ha-fpill${histAppAccount===k?' on':''}" data-hacc="${esc(k)}"><span>${esc(lbl)}</span><span class="cnt">${cnt}</span></button>`).join('');
-      accBar.querySelectorAll('[data-hacc]').forEach(btn=>btn.onclick=()=>{histAppAccount=btn.dataset.hacc;renderMain();mainBody.scrollTop=0;});
-    }
-    const filtered=histAppAccount==='all'?queryMatched:queryMatched.filter(h=>h.accountKey===histAppAccount);
-    filtersBar.style.display=histAppTab==='timeline'?'flex':'none';
+    const filtered=hist.map(h=>({...h,_idx:h._origIdx})).filter(h=>!ql||(h.title||'').toLowerCase().includes(ql)||(h.url||'').toLowerCase().includes(ql)||(h.accountLabel||'').toLowerCase().includes(ql));
+    filtersBar.style.display=(histAppTab==='timeline'||histAppTab==='accounts')?'flex':'none';
     if(histAppTab==='timeline'){
       const selCount=histSelected.size;
       mainTop.innerHTML=`<b>浏览时间轴 <span style="font-size:12px;font-weight:500;color:var(--muted)">(${filtered.length})</span></b>
@@ -104,10 +137,10 @@ function renderHistoryApp(body){
         await api.setStore({history:store.history});
         renderHistoryApp(body);toast('已删除所选历史记录');
       });
-      const order=['今天','昨天','本周','更早'],groups=new Map();
-      filtered.forEach(h=>{const k=dayBucket(h.at||h.time);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(h)});
-      const ranges=[['all','全部',filtered.length],...order.map(k=>[k,k,(groups.get(k)||[]).length])];
-      if(histAppRange!=='all'&&!(groups.get(histAppRange)||[]).length)histAppRange='all';
+      const order=['今天','昨天','本周','更早'],cntByDay=new Map();
+      filtered.forEach(h=>{const k=dayBucket(h.at||h.time);cntByDay.set(k,(cntByDay.get(k)||0)+1)});
+      const ranges=[['all','全部',filtered.length],...order.map(k=>[k,k,cntByDay.get(k)||0])];
+      if(histAppRange!=='all'&&!(cntByDay.get(histAppRange)||0))histAppRange='all';
       filtersBar.innerHTML=ranges.map(([k,lbl,cnt])=>`<button type="button" class="ha-fpill${histAppRange===k?' on':''}" data-hr="${k}"><span>${lbl}</span><span class="cnt">${cnt}</span></button>`).join('');
       filtersBar.querySelectorAll('.ha-fpill').forEach(btn=>btn.onclick=()=>{
         histAppRange=btn.dataset.hr;
@@ -115,47 +148,37 @@ function renderHistoryApp(body){
         renderMain();
         mainBody.scrollTop=0;
       });
-      if(!filtered.length){mainBody.innerHTML='<div style="padding:36px 0;text-align:center;color:var(--muted);font-size:13px">暂无匹配的浏览记录</div>';return}
-      const showKeys=histAppRange==='all'?order.filter(k=>groups.has(k)):(groups.has(histAppRange)?[histAppRange]:[]);
-      mainBody.innerHTML=showKeys.map(k=>{
-        const isCol=histAppRange==='all'&&histCollapsed.has(k);
-        return `
-        <div class="ha-grp${isCol?' collapsed':''}" data-gk="${k}">
-          <div class="ha-ghd" data-toggle-gk="${k}"><span class="ha-gchev"><span>${isCol?'▸':'▾'}</span><span>${k}</span></span><span>${groups.get(k).length} 条</span></div>
-          <div class="ha-rows">
-          ${groups.get(k).map(h=>`
-            <div class="ha-row" data-u="${esc(h.url)}" data-t="${esc(h.title||'')}" data-idx="${h._idx}">
-              ${histSelectMode?`<input type="checkbox" class="ha-chk" data-cidx="${h._idx}" ${histSelected.has(h._idx)?'checked':''}>`:''}
-              ${tileHTML(h.title||hostOf(h.url),h.url)}
-              <div class="ha-meta"><div class="ha-t">${esc(h.title||h.url)}${h.accountKey!=='default'?`<span class="perm-st ${h.accountKey==='ai'?'ok':'sys'}" style="margin-left:6px;font-size:10px;padding:1px 6px;vertical-align:middle">${esc(h.accountLabel||(h.accountKey==='ai'?'AI 协同':'自定义账号'))}</span>`:''}</div><div class="ha-u">${esc(hostOf(h.url))} · ${esc(h.url)}</div></div>
-              <span class="ha-tm">${fmtHM(h.at||h.time,k!=='今天')}</span>
-              ${histSelectMode?'':`<button class="ha-del" data-didx="${h._idx}" title="删除此条">×</button>`}
-            </div>`).join('')}
-          </div>
+      renderHistoryGroups(filtered,histAppRange,true);
+    }else if(histAppTab==='accounts'){
+      const profList=getLiveProfiles();
+      const accTabs=[
+        ['all','全部账号',null,filtered.length],
+        ['default','个人默认','#0a84ff',filtered.filter(h=>h.accountKey==='default').length],
+        ...profList.map(p=>['prof:'+p.id,p.name||'自定义账号',p.color||'#af52de',filtered.filter(h=>h.accountKey==='prof:'+p.id).length]),
+        ['ai','AI 协同','#10b981',filtered.filter(h=>h.accountKey==='ai').length],
+      ];
+      if(!accTabs.some(([k])=>k===histAppAccount))histAppAccount='all';
+      const accFiltered=histAppAccount==='all'?filtered:filtered.filter(h=>h.accountKey===histAppAccount);
+      const selCount=histSelected.size;
+      mainTop.innerHTML=`<b>按账号浏览 <span style="font-size:12px;font-weight:500;color:var(--muted)">(${accFiltered.length})</span></b>
+        <div style="display:flex;gap:8px;align-items:center">
+          ${histSelectMode&&selCount?`<button class="btn danger" id="ha-bdel" style="padding:5px 12px;font-size:12px">删除所选 (${selCount})</button>`:''}
+          <button class="btn ghost" id="ha-bsel" style="padding:5px 12px;font-size:12px">${histSelectMode?'退出批量':'批量管理'}</button>
         </div>`;
-      }).join('');
-      hydrateIcons(mainBody);
-      mainBody.querySelectorAll('.ha-ghd').forEach(hd=>hd.onclick=()=>{
-        const k=hd.dataset.toggleGk;
-        if(histCollapsed.has(k))histCollapsed.delete(k);else histCollapsed.add(k);
-        renderMain();
-      });
-      mainBody.querySelectorAll('.ha-chk').forEach(c=>c.onclick=e=>{
-        e.stopPropagation();
-        const i=+c.dataset.cidx;
-        if(c.checked)histSelected.add(i);else histSelected.delete(i);
-        renderMain();
-      });
-      mainBody.querySelectorAll('.ha-del').forEach(b=>b.onclick=async e=>{
-        e.stopPropagation();
-        store.history.splice(+b.dataset.didx,1);
+      mainTop.querySelector('#ha-bsel').onclick=()=>{histSelectMode=!histSelectMode;if(!histSelectMode)histSelected.clear();renderMain()};
+      mainTop.querySelector('#ha-bdel')?.addEventListener('click',async()=>{
+        store.history=(store.history||[]).filter((_,i)=>!histSelected.has(i));
+        histSelected.clear();histSelectMode=false;
         await api.setStore({history:store.history});
-        renderHistoryApp(body);
+        renderHistoryApp(body);toast('已删除所选历史记录');
       });
-      mainBody.querySelectorAll('.ha-row').forEach(r=>r.onclick=()=>{
-        if(histSelectMode){const i=+r.dataset.idx;if(histSelected.has(i))histSelected.delete(i);else histSelected.add(i);renderMain();return}
-        openWeb(r.dataset.u,r.dataset.t||null,false,r);
+      filtersBar.innerHTML=accTabs.map(([k,lbl,col,cnt])=>`<button type="button" class="ha-fpill${histAppAccount===k?' on':''}" data-hacc="${esc(k)}">${col?`<span class="ha-acc-dot" style="background:${histAppAccount===k?'#fff':esc(col)}"></span>`:''}<span>${esc(lbl)}</span><span class="cnt">${cnt}</span></button>`).join('');
+      filtersBar.querySelectorAll('[data-hacc]').forEach(btn=>btn.onclick=()=>{
+        histAppAccount=btn.dataset.hacc;
+        renderMain();
+        mainBody.scrollTop=0;
       });
+      renderHistoryGroups(accFiltered,'all',true);
     }else if(histAppTab==='sites'||histAppTab==='top'){
       const byHost=new Map();
       filtered.forEach(h=>{
