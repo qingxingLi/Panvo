@@ -44,7 +44,11 @@ function initWindows(ctx) {
     if (!t || !t.view || t.view.webContents.isDestroyed()) return;
     const wc = t.view.webContents;
     if (t.aiManaged) {
-      try { wc.setZoomFactor(t.aiPip ? 0.36 : 1); } catch {}
+      const z = t.aiPip ? 0.36 : 1;
+      t.zoom = z; t.effectiveZoom = z;
+      try {
+        if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z);
+      } catch {}
       return;
     }
     const pref = ctx.getSitePref(t.siteKey);
@@ -1688,7 +1692,7 @@ function initWindows(ctx) {
     return t?.autoMode || (w <= th + 20 ? 'mobile' : 'desktop');
   }
   function syncAutoBrowseMode(t, width, allowReload = true) {
-    if (!t || t._closed || !t.view || !t.view.webContents || t.view.webContents.isDestroyed()) return;
+    if (!t || t._closed || t.aiManaged || !t.view || !t.view.webContents || t.view.webContents.isDestroyed()) return false;
     const pref = ctx.getSitePref(t.siteKey);
     if (pref.browseMode !== 'auto') return;
     const target = resolveAutoBrowseMode(t, width);

@@ -2131,9 +2131,9 @@ function initIpc(ctx) {
     }
     return { ok: false };
   });
-  ipcMain.handle('mcp:set-mode', (e, winId, mode) => {
+  ipcMain.handle('mcp:set-mode', (e, winId, mode, bounds) => {
     if (!ctx.mcpManager) return { ok: false };
-    try { return ctx.mcpManager.setAiWindowMode(winId, mode, true); } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+    try { return ctx.mcpManager.setAiWindowMode(winId, mode, true, bounds || null); } catch (err) { return { ok: false, error: String(err?.message || err) }; }
   });
   ipcMain.on('win:close', (e, id) => ctx.closeWin(id));
   ipcMain.handle('win:hide-now', (e, ids, detach = false) => {
@@ -2148,7 +2148,7 @@ function initIpc(ctx) {
           if (detach && ctx.win && !ctx.win.isDestroyed()) {
             try { ctx.win.contentView.removeChildView(t.view); } catch {}
           }
-          if (t.view.webContents && !t.view.webContents.isDestroyed()) {
+          if ((detach || !t.aiManaged) && t.view.webContents && !t.view.webContents.isDestroyed()) {
             t.view.webContents.setBackgroundThrottling(true);
           }
         } catch {}
@@ -2262,6 +2262,28 @@ function initIpc(ctx) {
     const nb = { x: Math.round(b.x), y: Math.round(b.y), width: Math.max(0, Math.round(b.width)), height: Math.max(0, Math.round(b.height)) };
     if (nb.width < 120 || nb.height < 80) return;
     const ob = t.bounds;
+    if (t.aiManaged) {
+      clearTimeout(t._aiZoomFallbackTimer);
+      clearTimeout(t.autoModeTimer);
+      clearTimeout(t.fitTimer);
+      try { t.view.webContents.setBackgroundThrottling(false); } catch {}
+      if (!ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
+        t.view.setBounds(nb);
+        t.bounds = nb;
+      }
+      const targetZoom = t.aiPip ? 0.36 : 1;
+      t.zoom = targetZoom;
+      t.effectiveZoom = targetZoom;
+      try {
+        if (Math.abs((t.view.webContents.getZoomFactor() || 1) - targetZoom) >= 0.01) {
+          t.view.webContents.setZoomFactor(targetZoom);
+        }
+      } catch {}
+      t.preAdaptedW = nb.width;
+      t.preAdaptedAt = Date.now();
+      ctx.sendState();
+      return;
+    }
     const widthChanged = !ob || ob.width !== nb.width;
     const pref = ctx.getSitePref(t.siteKey);
     if (widthChanged) ctx.applyInstantFit(t, nb.width);
@@ -2313,11 +2335,11 @@ function initIpc(ctx) {
       t.view.setBounds(nb);
       t.bounds = nb;
     }
-    if (widthChanged && !recentlyPreAdapted && nb.width > 0 && ctx.getSitePref(t.siteKey).browseMode === 'auto') {
+    if (!t.aiManaged && widthChanged && !recentlyPreAdapted && nb.width > 0 && ctx.getSitePref(t.siteKey).browseMode === 'auto') {
       clearTimeout(t.autoModeTimer);
       t.autoModeTimer = setTimeout(() => ctx.syncAutoBrowseMode(t, nb.width, true), 220);
     }
-    if (widthChanged && !recentlyPreAdapted && ctx.getSitePref(t.siteKey).autoFit) {
+    if (!t.aiManaged && widthChanged && !recentlyPreAdapted && ctx.getSitePref(t.siteKey).autoFit) {
       clearTimeout(t.fitTimer);
       t.fitTimer = setTimeout(() => ctx.applyAutoFit(t), 380);
     }

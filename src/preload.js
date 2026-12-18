@@ -133,7 +133,7 @@ contextBridge.exposeInMainWorld('api', {
   mcpTakeoverDone: (id, note) => ipcRenderer.invoke('mcp:takeover-done', id, note),
   mcpFocusAiWin: winId => ipcRenderer.invoke('mcp:focus-win', winId),
   mcpCloseAiWin: winId => ipcRenderer.invoke('mcp:close-win', winId),
-  mcpSetMode: (winId, mode) => ipcRenderer.invoke('mcp:set-mode', winId, mode),
+  mcpSetMode: (winId, mode, bounds) => ipcRenderer.invoke('mcp:set-mode', winId, mode, bounds),
   onMcpEvent: fn => ipcRenderer.on('mcp-event', (e, d) => fn(d)),
   checkUpdate: opts => ipcRenderer.invoke('app:check-update', opts),
   getUpdateState: () => ipcRenderer.invoke('app:update-state'),

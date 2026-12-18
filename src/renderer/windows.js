@@ -852,6 +852,7 @@ function _layoutViewsNow(){
   windows.forEach(W=>{
     if(W.kind!=='web'||!W.id)return;
     if(W.minimized||W.closing||W._closingPrep){api.winBounds(W.id,null);return}
+    if(W._flipCapturing)return;
     if(W.resizing||W.animating||W._sweepFrozen||(W.dragging&&W._dragThumbReady!==false)){api.winBounds(W.id,null);return}
     if(overlayOpen||modalOpen||((W.focusMode||W.fullscreen)&&W.el.classList.contains('focus-reveal'))){freezeWin(W,true);return}
     (W.tabs||[]).forEach(tab=>{if(tab.id!==W.id)api.winBounds(tab.id,null)});
@@ -890,7 +891,7 @@ function aiPipRect(){
   const h=Math.round(Math.min(320,Math.max(260,innerHeight*0.30)));
   return {left:Math.max(12,innerWidth-w-14),top:38,width:w,height:h};
 }
-async function animateAiPipFlip(W,to,done){
+async function animateAiPipFlip(W,to,done,opts){
   if(!W||!W.el?.isConnected||W.closing)return;
   const gen=(W._animGen=(W._animGen||0)+1);
   W.anim?.cancel();W.anim=null;
@@ -900,21 +901,30 @@ async function animateAiPipFlip(W,to,done){
     w:Math.max(1,W.el.offsetWidth),h:Math.max(1,W.el.offsetHeight)
   };
   W.animating=true;
+  W._flipCapturing=true;
   W.el.classList.add('animating');
   if(W.kind==='web'&&W.id){
-    const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),90))]).catch(()=>'');
-    if(W._animGen!==gen||W.closing||!W.el.isConnected)return;
+    const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),70))]).catch(()=>'');
+    if(W._animGen!==gen||W.closing||!W.el.isConnected){W._flipCapturing=false;return}
     if(snap){
       W.thumb=snap;W._thumbAt=Date.now();
       const img=setWinThumb(W,snap,false);
-      if(img?.decode)await Promise.race([img.decode().catch(()=>{}),new Promise(r=>setTimeout(r,30))]);
+      if(img?.decode)await Promise.race([img.decode().catch(()=>{}),new Promise(r=>setTimeout(r,24))]);
       await new Promise(r=>requestAnimationFrame(r));
-      if(W._animGen!==gen||W.closing||!W.el.isConnected)return;
+      if(W._animGen!==gen||W.closing||!W.el.isConnected){W._flipCapturing=false;return}
     }
+    W._flipCapturing=false;
     if(api.hideWinNow)await api.hideWinNow([W.id]).catch(()=>{});
     else api.winBounds(W.id,null);
     if(W._animGen!==gen||W.closing||!W.el.isConnected)return;
-    api.winPreAdapt(W.id,calcBodyBounds(W,to,false),{immediate:true,allowReload:true});
+    const targetBounds=calcBodyBounds(W,to,false);
+    if(opts?.syncMcp&&opts?.mode){
+      api.mcpSetMode?.(W.id,opts.mode,targetBounds).catch(()=>{});
+    }else{
+      api.winPreAdapt(W.id,targetBounds,{immediate:true,allowReload:false});
+    }
+  }else{
+    W._flipCapturing=false;
   }
   Object.assign(W.el.style,{
     left:Math.round(to.l)+'px',top:Math.round(to.t)+'px',
@@ -923,7 +933,7 @@ async function animateAiPipFlip(W,to,done){
   });
   const finishFlip=()=>{
     if(W._animGen!==gen)return;
-    W.animating=false;W.anim=null;
+    W.animating=false;W._flipCapturing=false;W.anim=null;
     W.el.classList.remove('animating');
     W.el.style.transform='';W.el.style.transformOrigin='';
     if(W.kind==='web'&&W.id&&!W.aiPip)api.focusWin(W.id);
@@ -936,9 +946,9 @@ async function animateAiPipFlip(W,to,done){
     const wa=W.el.animate([
       {transform:`translate3d(${dx}px,${dy}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`},
       {transform:'translate3d(0,0,0) scale(1,1)'}
-    ],{duration:280,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'both'});
+    ],{duration:240,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'both'});
     wa.onfinish=()=>{try{wa.cancel()}catch{}finishFlip()};
-    W.anim={cancel:()=>{try{wa.cancel()}catch{}W.el.style.transform='';W.el.style.transformOrigin='';}};
+    W.anim={cancel:()=>{W._flipCapturing=false;try{wa.cancel()}catch{}W.el.style.transform='';W.el.style.transformOrigin='';}};
   }else{
     finishFlip();
   }
@@ -963,12 +973,13 @@ function setAiPipMode(W,isPip,fromUser=true){
     if(++zPinTop>255)zPinTop=155;
     W.el.style.zIndex=zPinTop;
     const pr=aiPipRect();
-    if(fromUser!==false)api.mcpSetMode?.(W.id,'pip').catch(()=>{});
+    const to={l:pr.left,t:pr.top,w:pr.width,h:pr.height};
     if(W.minimized||W.el.offsetWidth<10){
       Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px'});
+      if(fromUser!==false)api.mcpSetMode?.(W.id,'pip',calcBodyBounds(W,to,false)).catch(()=>{});
       layoutViews();renderDock();
     }else{
-      animateAiPipFlip(W,{l:pr.left,t:pr.top,w:pr.width,h:pr.height},()=>renderDock());
+      animateAiPipFlip(W,to,()=>renderDock(),{mode:'pip',syncMcp:fromUser!==false});
       renderDock();
     }
   }else{
@@ -982,12 +993,13 @@ function setAiPipMode(W,isPip,fromUser=true){
     const nh=Math.min(maxH,Math.max(420,nr.height));
     const nl=Math.max(12,Math.min(innerWidth-nw-12,nr.left));
     const nt=Math.max(38,Math.min(innerHeight-DOCK_SAFE-nh,nr.top));
-    if(fromUser!==false)api.mcpSetMode?.(W.id,'normal').catch(()=>{});
+    const to={l:nl,t:nt,w:nw,h:nh};
     if(W.minimized||W.el.offsetWidth<10){
       Object.assign(W.el.style,{left:nl+'px',top:nt+'px',width:nw+'px',height:nh+'px'});
+      if(fromUser!==false)api.mcpSetMode?.(W.id,'normal',calcBodyBounds(W,to,false)).catch(()=>{});
       layoutViews();renderDock();
     }else{
-      animateAiPipFlip(W,{l:nl,t:nt,w:nw,h:nh},()=>renderDock());
+      animateAiPipFlip(W,to,()=>renderDock(),{mode:'normal',syncMcp:fromUser!==false});
       renderDock();
     }
   }
