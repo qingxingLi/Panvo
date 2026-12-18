@@ -12,11 +12,11 @@
   </p>
 
   <p>
-    <a href="#download--install-macos"><strong>⬇ Download V1.0 for macOS (.dmg)</strong></a>
+    <a href="#download--install-macos"><strong>⬇ Download V1.0.1 for macOS (.dmg)</strong></a>
   </p>
 
   <p>
-    <code>V1.0 (1.0.0)</code> ·
+    <code>V1.0.1 (1.0.1)</code> ·
     <code>macOS 13+ (Apple Silicon)</code> ·
     <code>Built-in Local MCP</code> ·
     <code>MIT License</code>
@@ -46,10 +46,10 @@
 
 ## Download & Install (macOS)
 
-1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download **`Panvo-1.0.0-arm64.dmg`** (macOS 13+, Apple Silicon) along with its **`Panvo-1.0.0-arm64.dmg.sha256`** checksum file.
+1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download **`Panvo-1.0.1-arm64.dmg`** (macOS 13+, Apple Silicon) along with its **`Panvo-1.0.1-arm64.dmg.sha256`** checksum file.
 2. *(Optional)* Verify the download integrity before mounting:
    ```bash
-   shasum -a 256 -c Panvo-1.0.0-arm64.dmg.sha256
+   shasum -a 256 -c Panvo-1.0.1-arm64.dmg.sha256
    ```
 3. Open the `.dmg` file and drag **Panvo.app** into `/Applications`.
 
