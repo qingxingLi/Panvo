@@ -23,8 +23,8 @@ if (process.platform === 'darwin') {
         try { delete window.PublicKeyCredential; } catch {}
       }
       try {
-        if (navigator.credentials && !navigator.credentials.__cayoPasskeyGuard) {
-          navigator.credentials.__cayoPasskeyGuard = true;
+        if (navigator.credentials && !navigator.credentials.__panvoPasskeyGuard) {
+          navigator.credentials.__panvoPasskeyGuard = true;
           for (const m of ['get', 'create']) {
             const orig = navigator.credentials[m];
             if (typeof orig === 'function') {

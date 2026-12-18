@@ -390,7 +390,7 @@ async function closeAllWindows(){
   }
   let count=0;
   openEntries.forEach(([key,W])=>{
-    if(key==='sys:settings'&&typeof window._cayoKbdRecCleanup==='function'){try{window._cayoKbdRecCleanup()}catch{}window._cayoKbdRecCleanup=null}
+    if(key==='sys:settings'&&typeof window._panvoKbdRecCleanup==='function'){try{window._panvoKbdRecCleanup()}catch{}window._panvoKbdRecCleanup=null}
     if(W.kind==='web'){
       const ids=new Set((W.tabs||[]).map(t=>t.id));
       if(W.id)ids.add(W.id);
@@ -676,19 +676,19 @@ api.onNotifyFocusSite?.(d=>{
   }
 });
 api.onInAppAlert?.(d=>{
-  const host=$('#cayo-alerts');if(!host||!d)return;
+  const host=$('#panvo-alerts');if(!host||!d)return;
   const card=document.createElement('div');
-  card.className='cayo-alert';
+  card.className='panvo-alert';
   const timeStr=new Date(d.ts||Date.now()).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
-  card.innerHTML=`<div class="cayo-alert-top">
-    <div class="cayo-alert-ic">${tileHTML(d.siteTitle||d.title||'通知',d.url||'')}</div>
-    <div class="cayo-alert-txt">
-      <div class="cayo-alert-site"><span>${esc(d.siteTitle||'Panvo')}</span><span>${esc(timeStr)}</span></div>
-      <div class="cayo-alert-title">${esc(d.title||'新消息')}</div>
-      <div class="cayo-alert-body">${esc(d.body||'')}</div>
+  card.innerHTML=`<div class="panvo-alert-top">
+    <div class="panvo-alert-ic">${tileHTML(d.siteTitle||d.title||'通知',d.url||'')}</div>
+    <div class="panvo-alert-txt">
+      <div class="panvo-alert-site"><span>${esc(d.siteTitle||'Panvo')}</span><span>${esc(timeStr)}</span></div>
+      <div class="panvo-alert-title">${esc(d.title||'新消息')}</div>
+      <div class="panvo-alert-body">${esc(d.body||'')}</div>
     </div>
   </div>
-  <div class="cayo-alert-btns">
+  <div class="panvo-alert-btns">
     <button type="button" data-al-close>关闭</button>
     ${d.url?'<button type="button" class="pri" data-al-open>打开</button>':''}
   </div>`;
@@ -751,19 +751,19 @@ api.onMcpEvent?.(d=>{
     return;
   }
   if(d.type==='takeover-requested'){
-    const host=$('#cayo-alerts');if(!host)return;
+    const host=$('#panvo-alerts');if(!host)return;
     const card=document.createElement('div');
-    card.className='cayo-alert is-ai';
+    card.className='panvo-alert is-ai';
     card.dataset.takeoverId=d.id;
-    card.innerHTML=`<div class="cayo-alert-top">
-      <div class="cayo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#06b6d4,#0891b2);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg></div>
-      <div class="cayo-alert-txt">
-        <div class="cayo-alert-site"><span>AI 协同请求人工接管</span><span>#${esc(String(d.winId))}</span></div>
-        <div class="cayo-alert-title">${esc(d.title||'AI 协同窗口')}</div>
-        <div class="cayo-alert-body">${esc(d.reason||'请协助完成登录、验证码或确认操作')}</div>
+    card.innerHTML=`<div class="panvo-alert-top">
+      <div class="panvo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#06b6d4,#0891b2);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg></div>
+      <div class="panvo-alert-txt">
+        <div class="panvo-alert-site"><span>AI 协同请求人工接管</span><span>#${esc(String(d.winId))}</span></div>
+        <div class="panvo-alert-title">${esc(d.title||'AI 协同窗口')}</div>
+        <div class="panvo-alert-body">${esc(d.reason||'请协助完成登录、验证码或确认操作')}</div>
       </div>
     </div>
-    <div class="cayo-alert-btns">
+    <div class="panvo-alert-btns">
       <button type="button" data-tk-focus>前往接管</button>
       <button type="button" class="pri" data-tk-done>已完成，交还 AI</button>
     </div>`;
@@ -782,20 +782,20 @@ api.onMcpEvent?.(d=>{
     return;
   }
   if(d.type==='login-detected'){
-    const host=$('#cayo-alerts');if(!host)return;
-    host.querySelector(`.cayo-alert[data-login-win="${CSS.escape(String(d.winId||''))}"]`)?.remove();
+    const host=$('#panvo-alerts');if(!host)return;
+    host.querySelector(`.panvo-alert[data-login-win="${CSS.escape(String(d.winId||''))}"]`)?.remove();
     const card=document.createElement('div');
-    card.className='cayo-alert is-ai';
+    card.className='panvo-alert is-ai';
     card.dataset.loginWin=String(d.winId||'');
-    card.innerHTML=`<div class="cayo-alert-top">
-      <div class="cayo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#28c840,#0891b2);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
-      <div class="cayo-alert-txt">
-        <div class="cayo-alert-site"><span>AI 协同检测到登录页面</span><span>#${esc(String(d.winId))}</span></div>
-        <div class="cayo-alert-title">${esc(d.title||'需要输入账号密码')}</div>
-        <div class="cayo-alert-body">检测到账号/密码登录框，展开后将自动开启隐私锁，AI 无法查看输入内容。</div>
+    card.innerHTML=`<div class="panvo-alert-top">
+      <div class="panvo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#28c840,#0891b2);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+      <div class="panvo-alert-txt">
+        <div class="panvo-alert-site"><span>AI 协同检测到登录页面</span><span>#${esc(String(d.winId))}</span></div>
+        <div class="panvo-alert-title">${esc(d.title||'需要输入账号密码')}</div>
+        <div class="panvo-alert-body">检测到账号/密码登录框，展开后将自动开启隐私锁，AI 无法查看输入内容。</div>
       </div>
     </div>
-    <div class="cayo-alert-btns">
+    <div class="panvo-alert-btns">
       <button type="button" data-lg-ignore>忽略</button>
       <button type="button" class="pri" data-lg-takeover>前往接管</button>
     </div>`;
@@ -811,7 +811,7 @@ api.onMcpEvent?.(d=>{
     return;
   }
   if(d.type==='takeover-resolved'){
-    document.querySelector(`.cayo-alert[data-takeover-id="${CSS.escape(String(d.id||''))}"]`)?.remove();
+    document.querySelector(`.panvo-alert[data-takeover-id="${CSS.escape(String(d.id||''))}"]`)?.remove();
     layoutViews();
   }
 });
@@ -822,22 +822,22 @@ window.addEventListener('unhandledrejection',ev=>{
   try{const r=ev?.reason;api.reportRendererError?.({message:r?.message||String(r||'Unhandled rejection'),stack:r?.stack||''});}catch{}
 });
 api.onUpdateAvailable?.(info=>{
-  const host=$('#cayo-alerts');if(!host||!info||!info.latestVersion)return;
-  host.querySelector('.cayo-alert[data-update-alert]')?.remove();
+  const host=$('#panvo-alerts');if(!host||!info||!info.latestVersion)return;
+  host.querySelector('.panvo-alert[data-update-alert]')?.remove();
   const card=document.createElement('div');
-  card.className='cayo-alert';
+  card.className='panvo-alert';
   card.dataset.updateAlert=info.latestVersion;
   const verLabel=info.latestDisplayVersion||info.tagName||info.latestVersion;
   const notesPreview=(info.releaseNotes||'').split(/\r?\n/).filter(Boolean).slice(0,2).join(' · ').slice(0,110);
-  card.innerHTML=`<div class="cayo-alert-top">
-    <div class="cayo-alert-ic">${tileHTML('Panvo',null,'app-window')}</div>
-    <div class="cayo-alert-txt">
-      <div class="cayo-alert-site"><span>Panvo 软件更新</span><span>${esc(verLabel)}</span></div>
-      <div class="cayo-alert-title">发现新版本 ${esc(verLabel)}</div>
-      <div class="cayo-alert-body">${esc(notesPreview||`当前版本 ${info.displayVersion||'V1.0'}，前往 GitHub 查看更新说明与安装包。`)}</div>
+  card.innerHTML=`<div class="panvo-alert-top">
+    <div class="panvo-alert-ic">${tileHTML('Panvo',null,'app-window')}</div>
+    <div class="panvo-alert-txt">
+      <div class="panvo-alert-site"><span>Panvo 软件更新</span><span>${esc(verLabel)}</span></div>
+      <div class="panvo-alert-title">发现新版本 ${esc(verLabel)}</div>
+      <div class="panvo-alert-body">${esc(notesPreview||`当前版本 ${info.displayVersion||'V1.0'}，前往 GitHub 查看更新说明与安装包。`)}</div>
     </div>
   </div>
-  <div class="cayo-alert-btns">
+  <div class="panvo-alert-btns">
     <button type="button" data-upd-later>稍后提醒</button>
     <button type="button" data-upd-skip>忽略此版本</button>
     <button type="button" class="pri" data-upd-go>前往下载</button>
