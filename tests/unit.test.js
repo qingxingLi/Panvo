@@ -475,6 +475,10 @@ test('main process boot smoke test: whenReady initializes ctx, store:get, badge 
     const extUrls = await ipcHandlers.get('sys:drain-external-urls')(mainEvt);
     assert.ok(Array.isArray(extUrls));
 
+    // Verify icon:resolve works without ReferenceError (e.g., rootDomainOf)
+    const iconRes = await ipcHandlers.get('icon:resolve')(mainEvt, HTTPS + 'github.com');
+    assert.ok(iconRes === null || (typeof iconRes === 'object' && typeof iconRes.src === 'string'));
+
     // Trigger before-quit listeners to verify bgMonitors / store flush teardown has no ReferenceError
     for (const fn of (appListeners.get('before-quit') || [])) {
       fn();
