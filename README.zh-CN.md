@@ -8,14 +8,17 @@
   <h1>Panvo</h1>
 
   <p>
-    <strong>以 Chrome 内核为核心、桌面为表达方式的 macOS Web OS 浏览器 —— 融合空间化桌面、原生级多任务与内置本地 AI MCP 协同引擎。</strong>
+    <strong>面向 macOS 的 Chromium 桌面级 Web OS 浏览器 —— 融合空间桌面、多窗口工作区与本地 MCP 隔离 AI 协同。</strong>
+  </p>
+
+  <p>
+    <a href="#下载与安装macos"><strong>⬇ 下载 macOS V1.0 安装包 (.dmg)</strong></a>
   </p>
 
   <p>
     <code>V1.0 (1.0.0)</code> ·
-    <code>macOS 13+ (Apple Silicon & Intel)</code> ·
-    <code>Electron 45</code> ·
-    <code>内置 MCP 服务</code> ·
+    <code>macOS 13+ (Apple Silicon)</code> ·
+    <code>内置本地 MCP 服务</code> ·
     <code>MIT 开源协议</code>
   </p>
 
@@ -26,101 +29,118 @@
   </p>
 
   <p>
-    <a href="#为什么选择-panvo">为什么选择 Panvo</a> ·
-    <a href="#核心特性">核心特性</a> ·
-    <a href="#ai-协同与本地-mcp-服务">AI 协同与 MCP</a> ·
-    <a href="#快速开始">快速开始</a> ·
-    <a href="#常用快捷键">快捷键</a> ·
+    <a href="#下载与安装macos">下载安装</a> ·
+    <a href="#为什么做-panvo">设计理念</a> ·
+    <a href="#核心功能">核心功能</a> ·
+    <a href="#ai-协同与本地-mcp-服务">AI 与 MCP</a> ·
+    <a href="#从源码构建">源码构建</a> ·
     <a href="#项目架构">项目架构</a> ·
     <a href="./CHANGELOG.md">更新日志</a>
   </p>
 
   <br />
 
-  <img src="./build/panvo.webp" alt="Panvo macOS Web OS 桌面主界面" width="960" />
+  <img src="./build/panvo.webp" alt="Panvo macOS 桌面级浏览器界面" width="960" />
 </div>
 
 ---
 
-## 为什么选择 Panvo？
+## 下载与安装（macOS）
 
-现代工作早已迁移到各种 Web 应用中，但传统浏览器依然把所有网页塞在顶部一排挤成小点的标签页里。**Panvo** 将浏览器重构为轻量级 **macOS Web OS 桌面**：底层保留完整的 Chromium 渲染与扩展能力，表层提供空间化桌面图标、文件夹、实时小组件、程序坞（Dock）与独立隔离容器，并内置零外部依赖的本地 **MCP（Model Context Protocol）** 服务，让你与 AI Agent 在同一台浏览器里并发协作，既不抢鼠标焦点，也不泄露账号隐私。
+1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载 **`Panvo-1.0.0-arm64.dmg`**（支持 macOS 13+，Apple Silicon）。
+2. 双击打开 `.dmg` 镜像，将 **Panvo.app** 拖入 `/Applications`（应用程序）文件夹。
+3. **首次打开（未签名构建绕过 macOS Gatekeeper）**：
+   V1.0 当前未经过 Apple Developer ID 公证签名，首次直接双击会被 macOS 拦截提示“无法验证开发者”或“已损坏”。任选以下任一方式即可正常打开：
+   - **访达右键打开**：在 `/Applications` 中 **右键（或 Control + 点击）Panvo.app** → 选择 **打开** → 在弹窗中再次点击 **打开**（或在「系统设置 → 隐私与安全性」底部点击「仍要打开」）。
+   - **终端一键清除隔离属性**：
+     ```bash
+     xattr -cr /Applications/Panvo.app
+     open /Applications/Panvo.app
+     ```
 
-| 维度 | 传统浏览器 | Panvo |
-| :--- | :--- | :--- |
-| **工作空间形态** | 顶部一维标签页堆积 | 空间化桌面网格、文件夹、工作区、启动台与程序坞（Dock） |
-| **信息感知** | 空白新标签页 | 桌面实时小组件（时钟日历、天气、系统监控、媒体控制、待办） |
-| **AI 浏览器自动化** | 外部插件抢占焦点与鼠标 | 内置本地 MCP 服务 + 独立 AI 隔离容器 + 右上角画中画实时监督 |
-| **登录安全机制** | 与用户共享 Cookie、密码输入暴露 | 自动识别登录框，触发**隐私锁**与一键**人工接管** |
-| **隐私与数据存储** | 默认绑定云端账号 | 100% 本地优先，macOS 钥匙串（`safeStorage`）加密，零遥测 |
-| **故障排查** | 手动翻控制台复制报错 | 按天轮转结构化日志 + 一键导出自动脱敏诊断报告 |
+> **Intel 芯片 Mac**：当前预编译 DMG 为 Apple Silicon（`arm64`）版本；Intel 用户可按下方 [从源码构建](#从源码构建) 两分钟内本地打包。
 
 ---
 
-## 核心特性
+## 为什么做 Panvo？
 
-### 空间化 Web OS 桌面
-- **桌面网格与文件夹**：将常用网站直接固定到桌面，支持自由拖拽、多选抖动编辑模式、图标合并为文件夹与一键自动整理排序。
-- **自定义程序坞与启动台**：在悬浮程序坞（Dock）中固定高频工具并实时显示未读角标，通过启动台（Launchpad）快速检索所有书签与已打开窗口。
-- **原生质感桌面小组件**：内置时钟与日历、实时天气、macOS 系统监控（CPU / 内存 / 磁盘 / 网络 / 电池）、媒体播放控制与待办事项。
-- **动态壁纸与深浅色主题**：自动跟随 macOS 深浅色外观切换，内置精选主题壁纸、Bing 每日壁纸及自定义本地壁纸。
+现代高频工作几乎都发生在网页应用里，但传统浏览器仍把所有内容塞进顶部的细长标签栏。**Panvo** 将浏览器重塑为 **macOS 上的轻量 Web OS 桌面** —— 以 Chromium 为内核，提供空间桌面网格、小组件、可定制程序坞、多账号隔离容器，以及内置的本地 **Model Context Protocol (MCP)** 服务，让 AI 助手在独立隔离会话中操作网页，不抢占你的系统鼠标与窗口焦点。
 
-### 高性能 Chromium 多窗口浏览
-- **多窗口与多标签协同**：支持独立应用窗口与多标签组窗口、快捷分屏贴靠、专注模式（Focus Mode）、画中画及内存隔离的无痕窗口。
-- **智能标签休眠**：根据本机内存档位与 GPU/内存压力动态休眠后台闲置标签，同时自动豁免正在播放音频及用户白名单站点。
-- **Chrome 扩展与站点增强**：支持加载 Chrome 扩展程序，并提供站点级广告拦截、解除复制限制、暗黑适配与视频增强开关。
-- **自定义站点图标**：自动抓取高清 Favicon，或直接在内置字符/矢量图标库中为任意网站定制专属桌面图标。
+| 维度 | 传统浏览器 | Panvo |
+| :--- | :--- | :--- |
+| **工作区形态** | 单层细长标签栏 | 空间桌面网格、图标文件夹、工作区套件、启动台与程序坞 |
+| **常驻信息** | 空白新标签页 | 桌面小组件（时钟日程、实时天气、系统监控、媒体控播、待办） |
+| **AI 网页协同** | 外部脚本抢占鼠标与前台焦点 | 内置本地 MCP 服务 + 独立 AI 隔离容器 + 右上角画中画预览 |
+| **AI 登录安全** | 共享个人 Cookie，输入过程暴露 | 自动识别登录/验证码，触发 **隐私锁定** 与一键人工接管 |
+| **数据存储** | 默认绑定云账号同步 | 本地存储于 `~/Library/Application Support/Panvo`；密码经 macOS `safeStorage` 加密；无内置统计/埋点 SDK |
+| **问题诊断** | 手动截图、复制控制台 | 按日轮转结构化日志，一键导出自动脱敏诊断包 |
 
-### 本地优先与隐私安全
-- **无云端账号依赖**：所有书签、历史记录、工作区配置与容器数据均保存在本机目录。
-- **macOS 钥匙串级加密**：保存的网站密码通过 Electron `safeStorage` 加密存储，并支持与 macOS 系统钥匙串协同导入。
-- **隐私空间与多容器隔离**：支持为私密书签设置访问密码或 Touch ID 解锁，支持创建独立 Cookie 与存储空间的多账号隔离容器。
-- **智能代理与内网兼容**：支持系统代理 / 自定义代理 / 智能 PAC 分流规则，并针对局域网路由器与 NAS 提供平滑的证书信任机制。
+---
 
-### 自动检查更新与脱敏日志诊断
-- **基于 GitHub Releases 的更新检查**：启动后自动静默检测 GitHub 最新版本，发现新版本时弹出轻量浮窗卡片，支持 **「前往下载」「忽略此版本」「稍后提醒」**，亦可在 **设置 → 关于** 手动检查或自定义更新源。
-- **一键导出脱敏诊断日志**：内置按天轮转的结构化日志系统（捕获主进程与渲染进程异常），可在 **设置 → 关于 → 导出日志数据…** 一键保存 `.json` 诊断报告或 `.log` 纯文本日志；导出时自动剔除浏览历史与密码，并对 Bearer Token、密码、Cookie、私钥及本机 `/Users/<用户名>/` 路径脱敏。
+## 核心功能
+
+### 空间 Web OS 桌面
+- **桌面网格与文件夹**：将常用网页应用直接固定到 macOS 风格桌面，支持拖拽整理、图标合并文件夹及抖动编辑模式。
+- **程序坞与启动台**：悬浮程序坞支持未读角标与悬停预览；全屏启动台集中管理全部书签分组与运行窗口。
+- **实时桌面小组件**：内置时钟日程、实时天气、系统监控（CPU / 内存 / 磁盘 / 网络 / 电池）、跨站点媒体控播与待办清单。
+- **动态壁纸与昼夜主题**：支持跟随 macOS 自动切换浅色/深色外观，内置精选壁纸、必应每日壁纸与本地自定义图片。
+
+### Chromium 多窗口浏览
+- **多窗口与多标签**：每个网页应用既可独立成窗，也可合并多标签；支持快捷分屏平铺、专注模式、画中画与无痕窗口。
+- **自适应后台休眠**：根据设备内存档位与自定义闲置时长自动休眠后台标签页，同时保护正在播放音视频及白名单站点。
+- **Chrome 扩展与内置增强**：支持加载本地 Chrome 扩展，并提供按站点独立配置的广告净化、解除复制限制、深色适配与视频倍速。
+- **自定义网站图标**：自动抓取高清 Favicon，或为任意书签生成文字与矢量预设图标。
+
+### 本地存储与隔离机制
+- **无需云账号**：书签、历史、配置与多账号容器全部保存在本机 `~/Library/Application Support/Panvo`，不内置第三方统计或遥测 SDK。
+- **系统级加密存储**：已保存密码通过 macOS `safeStorage` 加密存储，并支持与系统钥匙串联动导入。
+- **隐私空间与多账号容器**：支持为敏感书签启用密码 / Touch ID 锁定，并支持创建相互隔离的多账号容器（Cookie 与存储完全独立）。
+- **智能代理分流与内网支持**：支持自动跟随系统代理或自定义代理的智能 PAC 分流，兼容局域网 / NAS 证书信任。
+
+### 版本检查与脱敏诊断
+- **GitHub Releases 更新检查**：启动时检测新版本（可在设置中关闭），提供 **前往下载**、**跳过此版本**、**稍后提醒**。
+- **一键导出脱敏日志**：在 **设置 → 关于 → 导出日志数据…** 一键导出 `.json` 或 `.log` 诊断文件；导出前自动剔除/脱敏 Bearer Token、密码、Cookie、私钥、浏览历史及本机用户名（`/Users/<user>/`）。
 
 ---
 
 ## AI 协同与本地 MCP 服务
 
-Panvo 内置零第三方依赖的本地 MCP 服务器（默认监听 `127.0.0.1:19527/mcp`），可让 Claude Desktop、Cursor、Gemini CLI 等 AI 客户端直接操控独立隔离容器（`persist:cayo_ai_agent`）：
+Panvo 内置 **零外部依赖的本地 MCP 服务**（仅监听回环地址 `127.0.0.1:19527/mcp`），支持 Claude Desktop、Cursor、Gemini CLI 等 MCP 客户端通过 Chrome DevTools Protocol (CDP 1.3) 驱动专属的 AI 隔离容器：
 
-- **真正的人机并发**：基于 Electron 原生 Chrome DevTools Protocol（CDP 1.3）派发真实 `isTrusted` 鼠标与键盘事件，全程不移动系统光标、不抢占你当前窗口焦点。
-- **画中画透明监督**：AI 窗口默认以右上角画中画小窗运行，你可以随时观察 AI 的每一步操作，或一键展开接管。
-- **登录隐私锁与人工接管**：当页面出现密码/登录表单，或 AI 主动调用 `browser_request_human_takeover` 时，Panvo 会立即弹出提醒并开启**隐私锁**（禁止 AI 截屏、读取 DOM 或注入输入），待你完成登录/验证码并点击 **「已完成，交还 AI」** 后自动恢复协作。
+- **非侵入式并行**：通过 CDP 协议在 AI 容器内派发点击与输入事件，不抢占系统鼠标指针，也不打断你当前的前台窗口。
+- **右上角画中画监看**：AI 协同窗口默认以紧凑画中画浮窗呈现，可随时观察进度或切为正常窗口接管。
+- **隐私锁定与人工接管**：遇到登录表单、双因素认证或验证码时自动暂停并弹窗提示，期间禁止 AI 截屏、读取 DOM 或注入输入，完成登录后点击 **交还 AI 控制权** 即可继续。
 
 <p align="center">
   <img src="./build/panvo-ai.webp" alt="Panvo AI 协同与 MCP 画中画窗口" width="960" />
 </p>
 
 <details>
-<summary><strong>展开查看内置的 15 个 MCP 工具</strong></summary>
+<summary><strong>展开查看全部 15 个内置 MCP 工具</strong></summary>
 
-| 工具名称 | 功能说明 |
-| :--- | :--- |
-| `browser_list_windows` | 列出当前所有 AI 隔离容器窗口 |
-| `browser_open` | 在独立 AI 容器中打开指定网址（默认复用现有 AI 窗口） |
-| `browser_set_window_mode` | 切换右上角画中画（`pip`）与正常展开模式（`normal`） |
-| `browser_navigate` | 跳转新网址、后退、前进或刷新页面 |
-| `browser_close` | 关闭指定 AI 窗口 |
-| `browser_snapshot` | 获取带短引用（`e1`、`e2`…）的交互元素快照与页面可读文本 |
-| `browser_click` | 通过引用、CSS 选择器或坐标派发原生 CDP 点击 |
-| `browser_type` | 通过原生 CDP 输入中英文文本（兼容 React/Vue 受控表单） |
-| `browser_press_key` | 发送键盘按键与组合修饰键 |
-| `browser_scroll` | 滚动页面或将指定元素滚动至视口 |
-| `browser_wait` | 等待指定时长、选择器出现或文本渲染 |
-| `browser_screenshot` | 截取窗口 JPEG/PNG 画面（后台窗口同样可用） |
-| `browser_get_console_logs` | 获取 AI 窗口的浏览器控制台日志 |
-| `browser_eval` | 在页面上下文执行 JavaScript 表达式 |
-| `browser_request_human_takeover` | 开启隐私锁并请求人工协助（登录、2FA、验证码等） |
+| 工具名称 | 功能说明 | 默认状态 |
+| :--- | :--- | :--- |
+| `browser_list_windows` | 列出当前活跃的 AI 隔离窗口 | 默认开启 |
+| `browser_open` | 在 AI 隔离容器中打开网页（默认复用活跃窗口） | 默认开启 |
+| `browser_set_window_mode` | 切换右上角 `pip` 画中画预览与 `normal` 正常交互窗口 | 默认开启 |
+| `browser_navigate` | 跳转网址、后退、前进或刷新 | 默认开启 |
+| `browser_close` | 关闭指定的 AI 窗口 | 默认开启 |
+| `browser_snapshot` | 提取结构化页面元素引用（`e1`, `e2`…）与可读文本 | 默认开启 |
+| `browser_click` | 通过引用、CSS 选择器或坐标派发 CDP 点击 | 默认开启 |
+| `browser_type` | 输入中文/Unicode 文本（兼容 React/Vue 受控输入框） | 默认开启 |
+| `browser_press_key` | 派发组合快捷键与按键事件 | 默认开启 |
+| `browser_scroll` | 滚动页面或将指定元素滚动至视口内 | 默认开启 |
+| `browser_wait` | 等待指定时长、元素出现或文本可见 | 默认开启 |
+| `browser_screenshot` | 截取窗口画面（支持后台无焦点截屏） | 默认开启 |
+| `browser_get_console_logs` | 读取 AI 窗口最近的控制台日志 | 默认开启 |
+| `browser_eval` | 在页面上下文执行 JavaScript 表达式 | **默认关闭**（需在 设置 → AI 协同 手动开启） |
+| `browser_request_human_takeover` | 触发隐私锁定并请求人工接管（登录 / 2FA / 验证码） | 默认开启 |
 
 </details>
 
-### 接入 MCP 客户端（Stdio Bridge）
+### 接入外部 MCP 客户端（Stdio 桥接）
 
-在 Panvo **设置 → AI 协同** 中开启服务并复制 Bearer Token，然后在你的 MCP 客户端配置中添加自带的零依赖桥接脚本：
+在 Panvo 中打开 **设置 → AI 协同** 启用本地 MCP 服务、复制访问令牌，并在你的 MCP 客户端配置中通过 `PANVO_MCP_TOKEN` 环境变量传入（优先于命令行参数，避免令牌暴露在 `ps` 进程列表中）：
 
 ```json
 {
@@ -128,42 +148,51 @@ Panvo 内置零第三方依赖的本地 MCP 服务器（默认监听 `127.0.0.1:
     "panvo": {
       "command": "node",
       "args": [
-        "/path/to/panvo/src/main/panvo-mcp-bridge.js",
-        "--port", "19527",
-        "--token", "你的_PANVO_MCP_TOKEN"
-      ]
+        "/Applications/Panvo.app/Contents/Resources/app/src/main/panvo-mcp-bridge.js",
+        "--port", "19527"
+      ],
+      "env": {
+        "PANVO_MCP_TOKEN": "YOUR_PANVO_MCP_TOKEN"
+      }
     }
   }
 }
 ```
 
+### MCP 安全边界与威胁模型
+
+- **仅限本机回环**：MCP HTTP 服务仅绑定 `127.0.0.1`（不监听局域网或公网接口），并强制校验 256-bit Bearer Token。除非你主动做端口转发，外部主机无法访问该端口。
+- **令牌泄露的影响范围**：本机进程或他人一旦获取 `PANVO_MCP_TOKEN`，即等同于获得 **AI 隔离容器内全部窗口的操控权限**（打开网页、读 DOM/截屏、点击与输入），但**无法**读取你的个人浏览窗口 Cookie、已保存密码或非 AI 隔离容器数据。请妥善保护客户端配置文件权限（`chmod 600`），切勿提交到 Git；若怀疑泄露，立即在 **设置 → AI 协同 → 重新生成令牌** 中作废旧令牌。
+- **`browser_eval` 默认关闭**：允许任意 JS 执行在已登录页面中具有较高权限风险，因此 V1.0 将 `browser_eval` 设为 **默认禁用**。仅在需要深度页面调试时，可在 **设置 → AI 协同** 中手动开启 **允许 AI 执行页面脚本 (`browser_eval`)**。
+
 ---
 
-## 快速开始
+## 从源码构建
 
 ### 环境要求
-- **macOS 13 及以上**（支持 Apple Silicon 与 Intel）
+- **macOS 13+**（Apple Silicon 或 Intel）
 - **Node.js >= 20.0.0**
 
-### 从源码构建与运行
+### 构建步骤
 
 ```bash
 # 1. 克隆仓库
 git clone https://github.com/qingxingLi/panvo
 cd panvo
 
-# 2. 运行全量语法检查与单元测试
+# 2. 安装依赖（postinstall 会自动应用 patches/ 下的兼容补丁）
+npm install
+
+# 3. 运行语法检查与单元测试
 npm run lint:syntax
 npm test
 
-# 3. 构建 macOS 应用包（生成 dist/Panvo.app）
+# 4. 打包 macOS 应用（dist/Panvo.app）或 DMG 安装镜像
 npm run build:app
-
-# 4. 增量同步源码并签名（自动识别 Developer ID / 本地开发证书 / ad-hoc）
-npm run sign:dev
+npm run build:dmg
 ```
 
-> **开发提示**：如本地工作区的 `node_modules/electron-chrome-extensions` 包含兼容补丁，请勿直接覆盖重装 `node_modules`。更多规范请参阅 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+> **补丁可复现说明**：`electron-chrome-extensions` 的兼容补丁已纳入仓库 `patches/` 目录，执行 `npm install` 时会由 `scripts/postinstall.js` 自动应用，无需手动修改 `node_modules`。更多开发说明见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
 ---
 
@@ -171,15 +200,15 @@ npm run sign:dev
 
 | 快捷键 | 功能 |
 | :--- | :--- |
-| `⌘ K` | 打开全局搜索与快捷命令面板 |
+| `⌘ K` | 打开全局搜索与命令面板 |
 | `⌘ L` | 聚焦当前网页窗口地址栏 |
-| `⌘ D` | 收藏当前网页为书签 |
+| `⌘ D` | 收藏当前网页 |
 | `⇧ ⌘ F` | 切换专注模式 |
-| `⇧ ⌘ T` | 恢复刚关闭的标签页 |
-| `⇧ ⌘ W` | 关闭所有已打开窗口 |
-| `⌘ 1` – `⌘ 9` | 按序号快速切换窗口 |
-| `⌃ ⌥ ←` / `→` / `↑` / `↓` | 窗口左分屏 / 右分屏 / 铺满 / 还原 |
-| `⇧ ⌘ R` | 强制刷新桌面外壳 |
+| `⇧ ⌘ T` | 恢复最近关闭的标签页 |
+| `⇧ ⌘ W` | 关闭所有打开的窗口 |
+| `⌘ 1` – `⌘ 9` | 按序号切换窗口 |
+| `⌃ ⌥ ←` / `→` / `↑` / `↓` | 窗口左半屏 / 右半屏 / 铺满 / 还原 |
+| `⇧ ⌘ R` | 强制重载桌面外壳 |
 
 ---
 
@@ -188,45 +217,48 @@ npm run sign:dev
 ```text
 panvo/
 ├── src/
-│   ├── main.js                   # Electron 主进程：窗口、会话、权限与数据持久化
-│   ├── preload.js                # 上下文隔离的安全 IPC 桥接层
+│   ├── main.js                   # 主进程入口、窗口/会话/持久化存储生命周期
+│   ├── preload.js                # Context-isolated IPC 桥接层
 │   ├── main/
 │   │   ├── mcp.js                # 本地 MCP HTTP 服务与 CDP 1.3 自动化引擎
-│   │   ├── panvo-mcp-bridge.js   # 零依赖 Stdio MCP 桥接脚本
-│   │   ├── updater.js            # GitHub Releases 版本检查与自动更新提示
-│   │   ├── logger.js             # 按天轮转结构化日志与脱敏诊断导出器
-│   │   ├── bookmarks-io.js       # Netscape 书签导入导出与智能 PAC 生成
-│   │   └── utils.js              # URL 标准化与 HTML 安全净化工具
+│   │   ├── panvo-mcp-bridge.js   # 零依赖 MCP Stdio 桥接脚本
+│   │   ├── updater.js            # GitHub Releases 版本检测与更新通知
+│   │   ├── logger.js             # 按日轮转结构化日志与脱敏导出模块
+│   │   ├── bookmarks-io.js       # Netscape 书签导入导出与智能 PAC 构建
+│   │   └── utils.js              # URL 规范化与 HTML 清理工具
 │   ├── shared/
-│   │   └── site-key.js           # 规范域名与多子域应用识别器
+│   │   └── site-key.js           # 站点规范主机名 / 多产品子域名解析器
 │   └── renderer/
-│       ├── core.js               # 核心状态管理、图标与渲染基础库
-│       ├── desktop.js            # 空间化桌面网格、文件夹与拖拽引擎
-│       ├── windows.js            # 多标签网页窗口框架与分屏管理
+│       ├── core.js               # 核心状态、图标与渲染工具
+│       ├── desktop.js            # 空间桌面网格、文件夹与拖拽管理
+│       ├── windows.js            # 多标签网页窗口壳与分屏平铺管理
 │       ├── widgets.js            # 时钟、天气、系统监控、媒体与待办小组件
-│       ├── launchpad.js          # 全屏启动台与书签检索
-│       ├── system-apps.js        # 系统设置（含关于/更新/日志）、历史、下载与商店
-│       └── app.js                # 启动引导、右键菜单、浮窗通知与 MCP/更新响应
+│       ├── launchpad.js          # 全屏启动台与书签搜索
+│       ├── system-apps.js        # 设置（关于/更新/日志/AI）、历史、下载、商店
+│       └── app.js                # 初始化引导、菜单及 MCP/更新交互钩子
+├── patches/                      # 纳入仓库的依赖补丁（由 postinstall 自动应用）
 ├── scripts/
-│   ├── build-app.js              # macOS .app 打包与 Info.plist 构建脚本
-│   └── sign-dev.sh               # 增量同步版本号与分层签名脚本
+│   ├── postinstall.js            # npm install 自动补丁应用脚本
+│   ├── build-app.js              # macOS .app 打包与 Info.plist 生成脚本
+│   ├── build-dmg.sh              # macOS DMG 安装包构建脚本
+│   └── sign-dev.sh               # 增量同步与签名脚本
 ├── tests/
 │   └── unit.test.js              # Node 原生单元测试套件
-└── build/                        # macOS 浅色/深色应用图标资源
+└── build/                        # macOS 浅色/深色 .icns 图标与界面截图
 ```
 
 ---
 
-## 更新源配置与日志反馈
+## 更新与问题反馈
 
-- **更新源**：默认读取 `package.json` 中的 `qingxingLi/panvo`，也可随时在 **设置 → 关于 → GitHub 更新源** 中自定义为任意 `owner/repo` 仓库。
-- **提交问题反馈**：如遇异常，请前往 **设置 → 关于 → 导出日志数据…** 导出已脱敏的 `.json` 或 `.log` 诊断文件，并在 [Panvo 仓库](https://github.com/qingxingLi/panvo) 的 Issues 中附带上传。
+- **更新源配置**：默认检测 `qingxingLi/panvo`，可在 **设置 → 关于 → GitHub 更新源** 中随时切换为自定义仓库（`owner/repo`）。
+- **附带日志反馈 Bug**：在 **设置 → 关于 → 导出日志数据…** 导出脱敏日志，随后前往 [Panvo 仓库](https://github.com/qingxingLi/panvo) 提交 Issue。
 
 ---
 
-## 参与贡献、安全与开源协议
+## 贡献、安全与开源协议
 
-- **参与贡献**：欢迎提交 Issue 与 Pull Request，请先阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)。
-- **安全政策**：如发现安全漏洞，请按照 [SECURITY.md](./SECURITY.md) 指引进行私密披露。
-- **更新日志**：各版本变更详情见 [CHANGELOG.md](./CHANGELOG.md)。
+- **参与贡献**：欢迎提交 PR 与功能建议，请参阅 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+- **安全披露**：如发现安全漏洞，请参阅 [SECURITY.md](./SECURITY.md) 中的私密反馈流程。
+- **更新日志**：版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 - **开源协议**：本项目基于 [MIT License](./LICENSE) 开源。
