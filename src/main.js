@@ -151,7 +151,7 @@ function sendState() {
         id, url: t.url, title: t.title, favicon: t.favicon, loading: t.loading,
         canBack: t.canBack, canFwd: t.canFwd, zoom: t.zoom, effectiveZoom: t.effectiveZoom || t.zoom,
         muted: t.muted, audible: !!t.audible, sleeping: !!t.sleeping, siteKey: t.siteKey, autoMode: t.autoMode || 'desktop', profileId: t.profileId || '', aiManaged: !!t.aiManaged,
-        pref: { ...getSitePref(t.siteKey), incognito: !!t.incognito },
+        pref: { ...ctx.getSitePref(t.siteKey), incognito: !!t.incognito },
       })),
       focusedId: ctx.focusedId,
     });
@@ -394,7 +394,7 @@ app.whenReady().then(async () => {
   app.on('before-quit', () => {
     ctx.flushStoreSave();
     if (ctx.appUpdater) ctx.appUpdater.stopAutoSchedule();
-    for (const sk of [...bgMonitors.keys()]) ctx.stopBgMonitor(sk);
+    for (const sk of [...ctx.bgMonitors.keys()]) ctx.stopBgMonitor(sk);
     if (ctx.mcpManager) ctx.mcpManager.stop().catch(() => {});
     logger.info('lifecycle', 'Panvo quitting');
   });

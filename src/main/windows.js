@@ -837,7 +837,7 @@ function initWindows(ctx) {
       }
     } catch {}
     t.view = null;
-    if (ctx.focusedId === id) ctx.focusedId = ctx.wins.size ? [...wins.keys()][ctx.wins.size - 1] : null;
+    if (ctx.focusedId === id) ctx.focusedId = ctx.wins.size ? [...ctx.wins.keys()][ctx.wins.size - 1] : null;
     if (closedKey && ctx.win && !ctx.win.isDestroyed()) {
       ctx.syncBgMonitors();
       ctx.recomputeSiteBadge(closedKey);
@@ -1028,7 +1028,7 @@ function initWindows(ctx) {
       ctx.rendererExternalUrlReady = false;
       if (edgeGuideTimer) { clearInterval(edgeGuideTimer); edgeGuideTimer = null; }
       ctx.flushStoreSave();
-      for (const id of [...wins.keys()]) closeWin(id);
+      for (const id of [...ctx.wins.keys()]) closeWin(id);
       for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, extPopupView, ctx.switcherView, ctx.dockTipView]) {
         try { if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close(); } catch {}
       }
