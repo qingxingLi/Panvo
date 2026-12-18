@@ -46,7 +46,7 @@ function getMcpGitHash() {
 }
 
 function resolveMcpServerVersion(appRef) {
-  const baseVer = (appRef && typeof appRef.getVersion === 'function' ? appRef.getVersion() : '1.0.1') || '1.0.1';
+  const baseVer = (appRef && typeof appRef.getVersion === 'function' ? appRef.getVersion() : '1.0.2') || '1.0.2';
   const gitHash = getMcpGitHash();
   return `${baseVer}+${MCP_BUILD_REV}${gitHash ? '.' + gitHash : ''}`;
 }
