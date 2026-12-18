@@ -448,7 +448,12 @@ function initWindows(ctx) {
             await ses.cookies.remove(proto + host + (c.path || '/'), c.name).catch(() => {});
           }
           const fallbackHost = ctx.REDIRECT_LOOP_HOST_FALLBACKS[u.hostname];
-          const retryUrl = fallbackHost ? failedUrl.replace('://' + u.hostname, '://' + fallbackHost) : failedUrl;
+          let retryUrl = fallbackHost ? failedUrl.replace('://' + u.hostname, '://' + fallbackHost) : failedUrl;
+          if (fallbackHost && u.pathname === '/' && u.searchParams.has('q')) {
+            const nu = new URL(retryUrl);
+            nu.pathname = '/search';
+            retryUrl = nu.href;
+          }
           wc.loadURL(retryUrl).catch(() => {});
           return;
         } catch {}

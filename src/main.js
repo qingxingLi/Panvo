@@ -129,6 +129,7 @@ app.commandLine.appendSwitch('lang', 'zh-CN');
 // Configurable host fallbacks for known regional redirect loops (ERR_TOO_MANY_REDIRECTS)
 const REDIRECT_LOOP_HOST_FALLBACKS = Object.freeze({
   'www.bing.com': 'cn.bing.com',
+  'cn.bing.com': 'www.bing.com',
 });
 
 const dataFile = () => path.join(app.getPath('userData'), 'data.json');

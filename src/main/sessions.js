@@ -113,7 +113,7 @@ function initSessions(ctx) {
     'ctrip.com', 'meituan.com', 'meituan.net', 'dianping.com', 'dpfile.com',
     'pinduoduo.com', 'pddpic.com', 'yangkeduo.com', 'smzdm.com', 'csdn.net', 'juejin.cn',
     'oschina.net', 'gitee.com', 'douban.com', 'kuaishou.com', 'kwcdn.com', 'huya.com', 'douyu.com', 'acfun.cn',
-    'sohu.com', 'sina.com', 'deepseek.com', 'kimi.com', 'doubao.com',
+    'sohu.com', 'sina.com', 'deepseek.com', 'kimi.com', 'doubao.com', 'cn.bing.com',
     'cdnhwc1.com', 'cdnhwc2.com', 'ksyun.com', 'qiniucdn.com', 'clouddn.com', 'qnssl.com', 'upaiyun.com',
   ];
   const AD_TRACKER_HOSTS = new Set([
