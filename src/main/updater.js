@@ -1,4 +1,6 @@
 // Panvo GitHub Releases update checker & auto-notification helper (zero dependencies)
+const crypto = require('crypto');
+const fs = require('fs');
 
 const PLACEHOLDER_OWNERS = new Set([
   'your-username',
@@ -47,7 +49,6 @@ function compareVersions(a, b) {
   if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
   if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
   if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
-  // Release version > prerelease version (e.g., 1.0.0 > 1.0.0-beta.1)
   if (pa.prerelease.length === 0 && pb.prerelease.length === 0) return 0;
   if (pa.prerelease.length === 0) return 1;
   if (pb.prerelease.length === 0) return -1;
@@ -106,6 +107,26 @@ function pickMacDownloadAsset(assets, arch = process.arch) {
   return (anyDmg || macAssets[0]).browser_download_url || '';
 }
 
+function pickChecksumAsset(assets, downloadUrl = '') {
+  if (!Array.isArray(assets) || !assets.length) return '';
+  const dlName = downloadUrl ? decodeURIComponent(downloadUrl.split('/').pop() || '') : '';
+  if (dlName) {
+    const exact = assets.find(a => a && a.browser_download_url && a.name === `${dlName}.sha256`);
+    if (exact) return exact.browser_download_url;
+  }
+  const generic = assets.find(a => a && a.browser_download_url && /(?:sha256sums|\.sha256(?:sum)?)$/i.test(a.name || ''));
+  return generic ? generic.browser_download_url : '';
+}
+
+function verifyFileSha256(filePath, expectedHex) {
+  const expected = String(expectedHex || '').trim().toLowerCase().split(/\s+/)[0];
+  if (!/^[a-f0-9]{64}$/.test(expected)) {
+    return { ok: false, actual: '', expected, error: 'Invalid SHA-256 digest format' };
+  }
+  const actual = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+  return { ok: actual === expected, actual, expected };
+}
+
 function createUpdater({ currentVersion, defaultRepo, fetchImpl, logger, getStore, onUpdateAvailable }) {
   const parsedDefault = parseGitHubRepo(defaultRepo);
   let _checking = false;
@@ -120,6 +141,7 @@ function createUpdater({ currentVersion, defaultRepo, fetchImpl, logger, getStor
     releaseNotes: '',
     releaseUrl: '',
     downloadUrl: '',
+    checksumUrl: '',
     publishedAt: '',
     repo: parsedDefault,
     checkedAt: 0,
@@ -183,12 +205,10 @@ function createUpdater({ currentVersion, defaultRepo, fetchImpl, logger, getStor
       if (latestRes.ok && latestRes.data && latestRes.data.tag_name) {
         release = latestRes.data;
       } else if (latestRes.status === 404) {
-        // Fallback 1: list releases (includes prereleases if no stable release exists yet)
         const listRes = await fetchJson(`https://api.github.com/repos/${repo}/releases?per_page=1`);
         if (listRes.ok && Array.isArray(listRes.data) && listRes.data.length > 0 && listRes.data[0].tag_name) {
           release = listRes.data[0];
         } else {
-          // Fallback 2: repository tags
           const tagsRes = await fetchJson(`https://api.github.com/repos/${repo}/tags?per_page=1`);
           if (tagsRes.ok && Array.isArray(tagsRes.data) && tagsRes.data.length > 0 && tagsRes.data[0].name) {
             fallbackTag = tagsRes.data[0];
@@ -213,6 +233,7 @@ function createUpdater({ currentVersion, defaultRepo, fetchImpl, logger, getStor
       const latestDisplayVersion = formatDisplayVersion(latestVersion);
       const releaseUrl = release?.html_url || `https://github.com/${repo}/releases/tag/${encodeURIComponent(tagName)}`;
       const downloadUrl = (release && pickMacDownloadAsset(release.assets)) || releaseUrl;
+      const checksumUrl = (release && pickChecksumAsset(release.assets, downloadUrl)) || '';
       const rawNotes = (release && typeof release.body === 'string') ? release.body.trim() : '';
       const releaseNotes = rawNotes.length > 600 ? rawNotes.slice(0, 600).trim() + '…' : rawNotes;
       const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
@@ -228,6 +249,7 @@ function createUpdater({ currentVersion, defaultRepo, fetchImpl, logger, getStor
         releaseNotes,
         releaseUrl,
         downloadUrl,
+        checksumUrl,
         publishedAt: release?.published_at || '',
         repo,
         checkedAt: Date.now(),
@@ -303,5 +325,7 @@ module.exports = {
   parseGitHubRepo,
   isPlaceholderRepo,
   pickMacDownloadAsset,
+  pickChecksumAsset,
+  verifyFileSha256,
   createUpdater,
 };
