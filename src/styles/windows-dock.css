@@ -609,6 +609,7 @@ body.dark .mcp-code{background:rgba(255,255,255,.06)}
 body.dark .winbody .win-resize-veil{background:linear-gradient(180deg,rgba(32,34,42,.84),rgba(22,24,30,.78))}
 .win.resizing .win-resize-veil{opacity:1;transition:none}
 .winbody.dom{background:#fff;overflow:auto}
+.winbody.dom:has(> .settings),.winbody.dom:has(> .wsapp),.winbody.dom:has(> .wg-app){overflow:hidden}
 .winbody img.thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block;pointer-events:none}
 .winbody img.thumb.resizing{object-fit:cover;object-position:top left}
 .rsz{position:absolute;z-index:6}

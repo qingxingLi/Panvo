@@ -112,7 +112,7 @@ function buildWidgetEl(w){
     const engOrigin=engineOriginOf(curEng.url);
     card.innerHTML=`
       <div class="ws-bar">
-        <button class="ws-eng" title="下拉切换或自定义搜索引擎">${tileHTML(curEng.name,engOrigin,null,'ed-ic')}<span class="ws-ename">${esc(curEng.name)}</span><span class="ws-caret">▾</span></button>
+        <button class="ws-eng" title="${esc(curEng.name)} · 下拉切换或自定义搜索引擎" aria-label="${esc(curEng.name)}">${tileHTML(curEng.name,engOrigin,null,'ed-ic')}</button>
         <input placeholder="搜索内容或输入网址">
         <span class="ws-kbd" title="打开全局命令面板">⌘K</span>
       </div>
