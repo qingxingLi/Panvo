@@ -58,6 +58,7 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
    ${kind==='web'?'<div class="wpop"></div>':''}
    <div class="progress"><i></i></div>
    <div class="winbody ${kind==='dom'?'dom':''}"></div>
+   ${kind==='web'?'<div class="ai-pip-hud"><span class="ai-hud-dot"></span><span class="ai-hud-txt">AI 协同运行中</span></div>':''}
    <div class="rsz n"></div><div class="rsz s"></div><div class="rsz e"></div><div class="rsz w"></div>
    <div class="rsz nw"></div><div class="rsz ne"></div><div class="rsz sw"></div><div class="rsz se"></div>`;
   $('#winlayer').appendChild(el);
@@ -415,7 +416,7 @@ function calcBodyBounds(W,rect,isFs){
   if(isFs)return {x:0,y:0,width:innerWidth,height:innerHeight};
   const dockEl=$('#dock');
   const dockTop=dockEl?dockEl.getBoundingClientRect().top:innerHeight-DOCK_SAFE;
-  const padX=W.aiPip?2:6,topOff=W.aiPip?2:(W.focusMode?6:44),botOff=W.aiPip?2:6;
+  const padX=W.aiPip?2:6,topOff=W.aiPip?2:(W.focusMode?6:44),botOff=W.aiPip?28:6;
   const x=Math.round(rect.l+padX),y=Math.round(rect.t+topOff);
   const w=Math.max(0,Math.round(rect.w-padX*2));
   const rawH=Math.max(0,Math.round(rect.h-topOff-botOff));
@@ -895,10 +896,13 @@ function _layoutViewsNow(){
 }
 function rectsOverlap(a,b){return a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top}
 function rectContains(o,i){return o.left<=i.left+1&&o.right>=i.right-1&&o.top<=i.top+1&&o.bottom>=i.bottom-1}
-function aiPipRect(){
+function aiPipRect(targetW){
   const w=Math.round(Math.min(280,Math.max(220,innerWidth*0.14)));
-  const h=Math.round(Math.min(320,Math.max(260,innerHeight*0.30)));
-  return {left:Math.max(12,innerWidth-w-14),top:38,width:w,height:h};
+  const pips=[...windows.values()].filter(x=>x.kind==='web'&&x.aiManaged&&x.aiPip&&!x.minimized&&!x.closing);
+  const idx=targetW?Math.max(0,pips.indexOf(targetW)):pips.length;
+  const cnt=Math.max(1,pips.length);
+  const h=cnt>2?Math.round(Math.min(240,Math.max(190,(innerHeight-140)/cnt-10))):Math.round(Math.min(320,Math.max(260,innerHeight*0.30)));
+  return {left:Math.max(12,innerWidth-w-14),top:38+idx*(h+10),width:w,height:h};
 }
 async function animateAiPipFlip(W,to,done,opts){
   if(!W||!W.el?.isConnected||W.closing)return;
@@ -982,7 +986,7 @@ function setAiPipMode(W,isPip,fromUser=true){
     W.el.classList.remove('focused','maxed','win-fs');
     if(++zPinTop>255)zPinTop=155;
     W.el.style.zIndex=zPinTop;
-    const pr=aiPipRect();
+    const pr=aiPipRect(W);
     const to={l:pr.left,t:pr.top,w:pr.width,h:pr.height};
     if(W.minimized||W.el.offsetWidth<10){
       Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px'});
@@ -1025,7 +1029,7 @@ function adaptWindowsOnViewportResize(){
   windows.forEach(W=>{
     if(W.closing)return;
     if(W.aiManaged&&W.aiPip){
-      const pr=aiPipRect();
+      const pr=aiPipRect(W);
       Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px'});
       return;
     }
@@ -1778,8 +1782,11 @@ function syncWebWindows(){
     const prof=profId?findProfile(profId):null;
     el.classList.toggle('is-incog',incog);
     el.classList.toggle('is-ai',aiManaged);
+    el.classList.toggle('is-recording',!!W.aiRecording);
     const hasMulti=(W.tabs||[]).length>1;
-    const pillKey=(host||'')+'|'+name+'|'+(st.favicon||'')+'|'+(st.audible?1:0)+'|'+(st.muted?1:0)+'|'+bm+'|'+am+'|'+(incog?1:0)+'|'+(aiManaged?1:0)+'|'+(profId||'')+'|'+(prof?.name||'')+'|'+(hasMulti?1:0);
+    const aiOwner=W.aiOwnerClientName||'';
+    const aiAlias=W.aiAlias||'';
+    const pillKey=(host||'')+'|'+name+'|'+(st.favicon||'')+'|'+(st.audible?1:0)+'|'+(st.muted?1:0)+'|'+bm+'|'+am+'|'+(incog?1:0)+'|'+(aiManaged?1:0)+'|'+aiOwner+'|'+aiAlias+'|'+(W.aiRecording?1:0)+'|'+(profId||'')+'|'+(prof?.name||'')+'|'+(hasMulti?1:0);
     if(compact.dataset.pkey!==pillKey&&!compact.querySelector('.pill-x:active,.tab-audio:active')){
       compact.dataset.pkey=pillKey;
       const isBlank=st.url.startsWith('about:');
@@ -1789,9 +1796,11 @@ function syncWebWindows(){
           :(host?tileHTML(name,st.url,null,'pill-ic'):`<span class="globe">${svg('globe',16)}</span>`));
       const profColor=prof?.color||'#007aff';
       const profBadge=prof?`<span class="mode-badge mb-prof" style="background:${esc(profColor)}18;color:${esc(profColor)}" title="独立账号容器：${esc(prof.name)}">${svg('user',11)}</span>`:'';
-      const aiBadge=aiManaged?`<span class="mode-badge mb-ai" title="AI 隔离容器协同窗口（独立登录态，不抢焦点）"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg><span class="mb-txt">AI 协同</span></span>`:'';
+      const aiLabel=(aiOwner||'AI 协同')+(aiAlias?' · '+aiAlias:'');
+      const aiBadge=aiManaged?`<span class="mode-badge mb-ai" title="AI 隔离容器协同窗口（${esc(aiLabel)}）"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg><span class="mb-txt">${esc(aiLabel)}</span></span>`:'';
+      const recBadge=W.aiRecording?`<span class="mode-badge mb-rec" title="正在录制操作步骤"><span class="mb-txt">● 录制中</span></span>`:'';
       const modeBadges=(incog?`<span class="mode-badge mb-incog" title="当前处于无痕模式">${svg('shield',11)}<span class="mb-txt">无痕</span></span>`:'')
-        +aiBadge+profBadge
+        +aiBadge+recBadge+profBadge
         +(bm==='auto'?`<span class="mode-badge mb-auto" title="自动模式：窄窗自动切手机版，宽窗自动切电脑版">${svg(am==='mobile'?'smartphone':'monitor',11)}<span class="mb-txt">${am==='mobile'?'自动·手机':'自动'}</span></span>`:'')
         +(bm==='mobile'?`<span class="mode-badge mb-mobile" title="当前处于手机浏览模式">${svg('smartphone',11)}<span class="mb-txt">手机</span></span>`:'')
         +(bm==='reader'?`<span class="mode-badge mb-reader" title="当前处于阅读模式">${svg('book-open',11)}<span class="mb-txt">阅读</span></span>`:'');

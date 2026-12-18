@@ -632,8 +632,47 @@ function settingsPane(){
   if(setTab==='ai'){
     if(setSubPage==='ai-windows'){
       return `${setSubHeader('AI 协同','活跃 AI 协同窗口')}
-        <div class="set-sec">运行中的协同窗口</div>
+        <div class="set-sec">运行中的协同窗口（含别名与归属锁）</div>
         <div class="setgroup" id="mcp-ai-wins">
+          <div class="setrow" style="color:var(--muted)">正在读取…</div>
+        </div>`;
+    }
+    if(setSubPage==='ai-clients'){
+      return `${setSubHeader('AI 协同','多 AI 客户端与权限分级')}
+        <div class="set-sec">新增 AI 客户端（独立容器 + 独立 Token）</div>
+        <div class="setgroup" style="padding:12px 15px;display:flex;flex-direction:column;gap:10px">
+          <div style="display:flex;gap:8px;align-items:center">
+            <input class="set-in" id="mcp-new-name" placeholder="例如：Claude、Gemini、Cursor" style="flex:1">
+            <button class="btn pri sm" id="mcp-add-client">创建令牌</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--ink)">
+            <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="read" checked> 只读(read)</label>
+            <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="interact" checked> 交互(interact)</label>
+            <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="network" checked> 网络(network)</label>
+            <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="downloads" checked> 下载(downloads)</label>
+            <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="eval"> 脚本(eval)</label>
+            <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-mcp-scope="admin"> 管理(admin)</label>
+          </div>
+        </div>
+        <div class="set-sec">已创建的 AI 客户端</div>
+        <div class="setgroup" id="mcp-clients-list" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px">
+          <div class="setrow" style="color:var(--muted)">正在读取…</div>
+        </div>`;
+    }
+    if(setSubPage==='ai-audit'){
+      return `${setSubHeader('AI 协同','AI 操作审计日志')}
+        <div class="set-sec">按 AI 客户端筛选</div>
+        <div class="setgroup">
+          <div class="setrow">
+            <span class="set-lbl">客户端筛选</span><div class="sp"></div>
+            <div class="set-ctl">
+              <select class="set-sel" id="mcp-audit-filter"><option value="">全部 AI 客户端</option></select>
+              <button class="btn sm" id="mcp-audit-refresh">刷新</button>
+            </div>
+          </div>
+        </div>
+        <div class="set-sec">最近操作记录（最多 100 条）</div>
+        <div class="setgroup" id="mcp-audit-list" style="padding:10px 12px;display:flex;flex-direction:column;gap:6px">
           <div class="setrow" style="color:var(--muted)">正在读取…</div>
         </div>`;
     }
@@ -656,7 +695,7 @@ function settingsPane(){
           </div>
         </div>
         <div class="setrow">
-          <span class="set-lbl">访问令牌</span><div class="sp"></div>
+          <span class="set-lbl">主访问令牌（默认兼容）</span><div class="sp"></div>
           <div class="set-ctl">
             <span class="set-val" id="mcp-token-txt" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;max-width:130px">—</span>
             <select class="set-sel" id="mcp-token-act" data-gs-action="1">
@@ -666,9 +705,24 @@ function settingsPane(){
             </select>
           </div>
         </div>
+      </div>
+      <div class="set-sec">安全与权限控制</div>
+      <div class="setgroup">
         <div class="setrow">
-          <span class="set-lbl">允许 AI 执行页面脚本 (browser_eval)<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">默认关闭以防任意 JS 注入；仅在深度调试时按需开启</small></span><div class="sp"></div>
+          <span class="set-lbl">危险操作二次确认<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">AI 点击提交、付款、删除、发布等按钮前弹窗等待用户确认</small></span><div class="sp"></div>
+          <div class="set-ctl"><div class="gswitch on" id="mcp-confirm-danger" role="switch" aria-checked="true"><i></i></div></div>
+        </div>
+        <div class="setrow">
+          <span class="set-lbl">永久允许 AI 执行页面脚本 (browser_eval)<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">关闭时 AI 仍可通过 browser_request_eval_permission 按需弹窗申请临时权限</small></span><div class="sp"></div>
           <div class="set-ctl"><div class="gswitch" id="mcp-allow-eval" role="switch" aria-checked="false"><i></i></div></div>
+        </div>
+        <div class="setrow link" data-sub="ai-clients">
+          <span class="set-lbl">多 AI 客户端与分级令牌<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">按 Claude/Gemini 等分配独立容器、窗口归属锁与细粒度权限</small></span><div class="sp"></div>
+          <div class="set-ctl"><span class="set-val" id="mcp-clients-cnt">0 个</span><span class="chev">${svg('chevron-right',15)}</span></div>
+        </div>
+        <div class="setrow link" data-sub="ai-audit">
+          <span class="set-lbl">AI 操作审计日志</span><div class="sp"></div>
+          <div class="set-ctl"><span class="set-val" id="mcp-audit-cnt">查看</span><span class="chev">${svg('chevron-right',15)}</span></div>
         </div>
       </div>
       <div class="set-sec">外部客户端接入</div>
@@ -690,11 +744,15 @@ function settingsPane(){
           <div class="set-ctl"><button class="btn pri sm" id="mcp-copy-cfg">复制配置</button></div>
         </div>
       </div>
-      <div class="set-sec">窗口与隔离容器</div>
+      <div class="set-sec">窗口、下载与隔离容器</div>
       <div class="setgroup">
         <div class="setrow link" data-sub="ai-windows">
           <span class="set-lbl">活跃 AI 协同窗口</span><div class="sp"></div>
           <div class="set-ctl"><span class="set-val" id="mcp-ai-cnt">0 个</span><span class="chev">${svg('chevron-right',15)}</span></div>
+        </div>
+        <div class="setrow">
+          <span class="set-lbl">AI 下载保存目录<small style="display:block;font-size:11px;color:var(--muted);font-weight:400" id="mcp-dl-dir">默认：~/Downloads/Panvo-AI</small></span><div class="sp"></div>
+          <div class="set-ctl"><button class="btn sm" id="mcp-pick-dl">选择目录</button></div>
         </div>
         <div class="setrow">
           <span class="set-lbl">闲置自动关闭<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">小窗模式无 AI 调用且未处于人工接管时自动关闭</small></span><div class="sp"></div>
@@ -710,7 +768,7 @@ function settingsPane(){
           </div>
         </div>
         <div class="setrow">
-          <span class="set-lbl">AI 隔离容器数据</span><div class="sp"></div>
+          <span class="set-lbl">AI 默认隔离容器数据</span><div class="sp"></div>
           <div class="set-ctl"><button class="btn danger sm" id="mcp-clear-data">立即清理</button></div>
         </div>
       </div>`;

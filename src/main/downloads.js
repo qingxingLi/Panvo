@@ -13,13 +13,18 @@ function initDownloads(ctx) {
 
   function attachDownloadHandler(ses) {
     ses.on('will-download', (e, item, wc) => {
-      const customDir = ctx.store.settings.downloadDir;
-      if (!ctx.store.settings.downloadAsk && customDir && fs.existsSync(customDir)) {
-        const base = item.getFilename() || 'download';
-        const ext = path.extname(base), stem = path.basename(base, ext);
-        let target = path.join(customDir, base), n = 1;
-        while (fs.existsSync(target) && n < 999) { target = path.join(customDir, `${stem} (${n++})${ext}`); }
-        item.setSavePath(target);
+      const aiWin = [...ctx.wins.values()].find(w => w.aiManaged && w.view?.webContents === wc);
+      if (aiWin && ctx.mcpManager && typeof ctx.mcpManager.handleAiDownload === 'function') {
+        ctx.mcpManager.handleAiDownload(aiWin, item);
+      } else {
+        const customDir = ctx.store.settings.downloadDir;
+        if (!ctx.store.settings.downloadAsk && customDir && fs.existsSync(customDir)) {
+          const base = item.getFilename() || 'download';
+          const ext = path.extname(base), stem = path.basename(base, ext);
+          let target = path.join(customDir, base), n = 1;
+          while (fs.existsSync(target) && n < 999) { target = path.join(customDir, `${stem} (${n++})${ext}`); }
+          item.setSavePath(target);
+        }
       }
       const isIncog = !ses.isPersistent() || [...ctx.wins.values()].some(w => w.incognito && w.view?.webContents === wc);
       if (isIncog) return;
