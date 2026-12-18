@@ -1,0 +1,260 @@
+'use strict';
+const { app, safeStorage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { normalizeInputWith } = require('./utils');
+const { normHostOf, rootDomainOf, resolveSiteKey } = require('../shared/site-key');
+const logger = require('./logger');
+
+const SRC_DIR = path.join(__dirname, '..');
+
+function initStore(ctx) {
+  const DEFAULT_SITE_PREF = {
+    zoom: 1,
+    autoFit: true,
+    rememberLastUrl: false,
+    lastUrl: '',
+    muted: false,
+    browseMode: 'desktop', // 'desktop' | 'mobile' | 'reader'
+    incognito: false,
+    proxyMode: 'auto', // 'auto' | 'direct' | 'proxy'
+    width: 1160,
+    height: 720,
+    extensions: { adBlock: true, allowCopy: false, darkAdapt: false, videoBoost: false, pageTranslate: false },
+  };
+  let knownSubdomainApps = null;
+  let multiProductRoots = null;
+  function ensureSubdomainCatalog() {
+    if (knownSubdomainApps && multiProductRoots) return;
+    knownSubdomainApps = new Set();
+    const rootSubMap = new Map();
+    const addHost = (h) => {
+      if (!h) return;
+      const root = rootDomainOf('https://' + h);
+      if (!root || h === root) return;
+      knownSubdomainApps.add(h);
+      if (!rootSubMap.has(root)) rootSubMap.set(root, new Set());
+      rootSubMap.get(root).add(h);
+    };
+    try {
+      const sites = JSON.parse(fs.readFileSync(path.join(SRC_DIR, 'store.json'), 'utf8')).sites || [];
+      for (const s of sites) if (s && s.url) addHost(normHostOf(s.url));
+    } catch {}
+    try {
+      if (typeof ctx.DASH_MAP === 'object' && ctx.DASH_MAP) {
+        for (const k of Object.keys(ctx.DASH_MAP)) addHost(k.toLowerCase().replace(/^www\./, ''));
+      }
+    } catch {}
+    multiProductRoots = new Set();
+    for (const [r, set] of rootSubMap.entries()) {
+      if (set.size >= 2) multiProductRoots.add(r);
+    }
+  }
+  function siteKeyOf(rawUrl) {
+    ensureSubdomainCatalog();
+    return resolveSiteKey(rawUrl, {
+      hasBookmarkHost: h => (ctx.store?.bookmarks || []).some(b => normHostOf(b?.url) === h),
+      knownSubdomainApps,
+      multiProductRoots,
+    });
+  }
+  function getSitePref(siteKey) {
+    const saved = (siteKey && ctx.store?.sitePrefs?.[siteKey]) || {};
+    const defaultMuted = saved.muted !== undefined ? !!saved.muted : ctx.VIDEO_SITES.has(siteKey);
+    const defMode = ctx.store?.settings?.defaultBrowseMode || DEFAULT_SITE_PREF.browseMode;
+    const defExt = { ...DEFAULT_SITE_PREF.extensions, ...(ctx.store?.settings?.globalExtDefaults || {}) };
+    return {
+      ...DEFAULT_SITE_PREF,
+      browseMode: defMode,
+      ...saved,
+      muted: defaultMuted,
+      extensions: { ...defExt, ...(saved.extensions || {}) },
+    };
+  }
+  function patchSitePref(siteKey, patch) {
+    if (!siteKey || !ctx.store) return DEFAULT_SITE_PREF;
+    ctx.store.sitePrefs = ctx.store.sitePrefs || {};
+    const rawSaved = ctx.store.sitePrefs[siteKey] || {};
+    const nextSaved = { ...rawSaved, ...patch };
+    if (patch.extensions) {
+      nextSaved.extensions = { ...(rawSaved.extensions || {}), ...patch.extensions };
+    } else if (rawSaved.extensions) {
+      nextSaved.extensions = { ...rawSaved.extensions };
+    }
+    ctx.store.sitePrefs[siteKey] = nextSaved;
+    saveStore();
+    return getSitePref(siteKey);
+  }
+  function loadStore() {
+    try { ctx.store = JSON.parse(fs.readFileSync(ctx.dataFile(), 'utf8')); } catch { ctx.store = null; }
+    if (!ctx.store) ctx.store = { bookmarks: defaultBookmarks(), history: [], downloads: [], settings: { search: 'bing', theme: 'system', bingIdx: 0, dockSize: 54, permissionsAllow: true, iconStyle: 'adaptive', weatherCity: '' }, dockPins: [], trash: [], sitePrefs: {}, chromeExtensions: [], widgets: null, todos: [], gridLayout: {} };
+    ctx.store.trash = ctx.store.trash || []; ctx.store.dockPins = ctx.store.dockPins || [];
+    ctx.store.downloads = Array.isArray(ctx.store.downloads) ? ctx.store.downloads : [];
+    ctx.store.downloads.forEach(d => {
+      if (d && (d.state === 'progressing' || d.state === 'paused')) {
+        d.state = 'interrupted'; d.paused = false; d.canResume = false; d.speed = 0;
+      }
+    });
+    ctx.store.sitePrefs = ctx.store.sitePrefs || {}; ctx.store.chromeExtensions = ctx.store.chromeExtensions || []; ctx.store.pinnedExtensions = Array.isArray(ctx.store.pinnedExtensions) ? ctx.store.pinnedExtensions : [];
+    ctx.store.todos = ctx.store.todos || [];
+    ctx.store.badgeBgSites = ctx.store.badgeBgSites || {};
+    ctx.store.siteBadges = ctx.store.siteBadges || {};
+    ctx.store.notifySites = ctx.store.notifySites && typeof ctx.store.notifySites === 'object' ? ctx.store.notifySites : {};
+    for (const [k, v] of Object.entries(ctx.store.siteBadges)) {
+      if (v && (v.count > 0 || v.dot)) ctx.siteBadges.set(k, { count: Number(v.count) || 0, dot: !!v.dot });
+    }
+    ctx.store.gridLayout = ctx.store.gridLayout || {};
+    ctx.store.desktopFolders = Array.isArray(ctx.store.desktopFolders) ? ctx.store.desktopFolders : [];
+    ctx.store.customSites = Array.isArray(ctx.store.customSites) ? ctx.store.customSites : [];
+    scrubPrivateHistory(false);
+    ctx.store.siteHealth = ctx.store.siteHealth && typeof ctx.store.siteHealth === 'object' ? ctx.store.siteHealth : {};
+    ctx.store.settings = Object.assign({ search: 'bing', theme: 'system', bingIdx: 0, dockSize: 48, permissionsAllow: true, sitePermRules: { camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'allow', clipboard: 'ask', mediaKeySystem: 'allow' }, notifications: { enabled: true, dnd: false, style: 'banner', sound: true, preview: 'always', badge: true, unreadFallback: true, cooldownSec: 12 }, passwordSave: true, passwordAutofill: true, passwordKeychainSync: true, downloadDir: '', downloadAsk: false, language: 'zh-CN', fontFamily: 'system', fontSize: 16, globalExtDefaults: { adBlock: true, allowCopy: false, darkAdapt: false, videoBoost: false }, extPinGlobalDefault: true, tabSleepEnabled: true, tabSleepMinutes: 30, tabSleepWhitelist: 'music.163.com, y.qq.com, qq.com, bilibili.com, qiye.163.com, 163.com, 126.com, yeah.net, exmail.qq.com, mail.google.com, outlook.live.com, outlook.office.com, mail.139.com', perfPreconnect: true, hwAccel: true, startupBehavior: 'blank', startupWorkspaceId: '', defaultBrowseMode: 'desktop', autoMobileWidth: 560, iconStyle: 'adaptive', weatherCity: '', smartProxy: true, customProxy: '', storeFeedUrl: '', hideDeadSites: false, weatherFields: { hiLo: true, feels: true, humidity: true, wind: false, uv: false, visibility: false }, customEngines: [], autoCheckUpdates: true, updateRepo: '', skippedUpdateVersion: '' }, ctx.store.settings);
+    ctx.store.passwords = Array.isArray(ctx.store.passwords) ? ctx.store.passwords : [];
+    ctx.store.passwordNeverHosts = Array.isArray(ctx.store.passwordNeverHosts) ? ctx.store.passwordNeverHosts : [];
+    if (safeStorage.isEncryptionAvailable()) {
+      let pwdMigrated = false;
+      ctx.store.passwords.forEach(p => {
+        if (p && !p.enc && p.password) {
+          try { p.enc = safeStorage.encryptString(String(p.password)).toString('base64'); delete p.password; pwdMigrated = true; } catch {}
+        }
+      });
+      if (pwdMigrated) saveStore();
+    }
+    ctx.store.lastSessionWindows = Array.isArray(ctx.store.lastSessionWindows) ? ctx.store.lastSessionWindows : [];
+    if (!Array.isArray(ctx.store.profiles) || !ctx.store.profiles.length) {
+      ctx.store.profiles = [
+        { id: 'work', name: '工作号', color: '#007aff' },
+        { id: 'personal', name: '个人号', color: '#34c759' },
+      ];
+    }
+    ctx.store.settings.sitePermRules = Object.assign({ camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'allow', clipboard: 'ask', mediaKeySystem: 'allow' }, ctx.store.settings.sitePermRules || {});
+    ctx.store.settings.notifications = Object.assign({ enabled: true, dnd: false, style: 'banner', sound: true, preview: 'always', badge: true, unreadFallback: true, cooldownSec: 12 }, ctx.store.settings.notifications || {});
+    ctx.store.settings.globalExtDefaults = Object.assign({ adBlock: true, allowCopy: false, darkAdapt: false, videoBoost: false, pageTranslate: false }, ctx.store.settings.globalExtDefaults || {});
+    ctx.store.settings.weatherFields = Object.assign({ hiLo: true, feels: true, humidity: true, wind: false, uv: false, visibility: false }, ctx.store.settings.weatherFields || {});
+    ctx.store.settings.mcp = Object.assign({ enabled: true, port: 19527, token: '' }, ctx.store.settings.mcp || {});
+    ctx.store.settings.customEngines = Array.isArray(ctx.store.settings.customEngines) ? ctx.store.settings.customEngines : [];
+    if (!['system', 'light', 'dark'].includes(ctx.store.settings.theme)) ctx.store.settings.theme = 'system';
+    (ctx.store.bookmarks || []).forEach(b => { if (b.url === 'https://www.bing.com' || b.url === 'https://www.bing.com/') b.url = 'https://cn.bing.com'; });
+    Object.values(ctx.store.sitePrefs || {}).forEach(p => { if (p && String(p.lastUrl || '').startsWith('data:')) p.lastUrl = ''; });
+    if (!ctx.store._migRemLastOff) {
+      Object.values(ctx.store.sitePrefs || {}).forEach(p => { if (p) p.rememberLastUrl = false; });
+      ctx.store._migRemLastOff = true;
+      saveStore();
+    }
+    if (!ctx.store._migSleepMail) {
+      const cur = String(ctx.store.settings.tabSleepWhitelist || '').split(/[,，\s]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+      const mailDefaults = ['qiye.163.com', '163.com', '126.com', 'yeah.net', 'exmail.qq.com', 'mail.google.com', 'outlook.live.com', 'outlook.office.com', 'mail.139.com'];
+      for (const d of mailDefaults) { if (!cur.includes(d)) cur.push(d); }
+      ctx.store.settings.tabSleepWhitelist = cur.join(', ');
+      ctx.store._migSleepMail = true;
+      saveStore();
+    }
+    if (!ctx.store._migClipboardAsk) {
+      if (ctx.store.settings?.sitePermRules?.clipboard === 'allow') {
+        ctx.store.settings.sitePermRules.clipboard = 'ask';
+      }
+      ctx.store._migClipboardAsk = true;
+      saveStore();
+    }
+    return ctx.store;
+  }
+  let saveStoreTimer = null;
+  let _storeDirty = false;
+  let _storeWriteChain = Promise.resolve();
+  let _storeWriteGen = 0;
+  let _storePendingAsync = 0;
+  function saveStore(flushSync = false) {
+    if (saveStoreTimer) { clearTimeout(saveStoreTimer); saveStoreTimer = null; }
+    _storeDirty = false;
+    let json;
+    try { json = JSON.stringify(ctx.store, null, 1); } catch (e) { console.error(e); return; }
+    const gen = ++_storeWriteGen;
+    const file = ctx.dataFile();
+    const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+    if (flushSync) {
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(tmp, json);
+        fs.renameSync(tmp, file);
+      } catch (e) { console.error(e); }
+      return;
+    }
+    _storePendingAsync++;
+    _storeWriteChain = _storeWriteChain.then(async () => {
+      try {
+        if (gen !== _storeWriteGen) return;
+        await fs.promises.mkdir(path.dirname(file), { recursive: true });
+        await fs.promises.writeFile(tmp, json);
+        if (gen !== _storeWriteGen) {
+          await fs.promises.unlink(tmp).catch(() => {});
+          return;
+        }
+        await fs.promises.rename(tmp, file);
+      } catch (e) { console.error(e); }
+      finally { _storePendingAsync = Math.max(0, _storePendingAsync - 1); }
+    });
+  }
+  function saveStoreSoon(delay = 800) {
+    _storeDirty = true;
+    if (saveStoreTimer) clearTimeout(saveStoreTimer);
+    saveStoreTimer = setTimeout(() => { saveStoreTimer = null; saveStore(false); }, delay);
+  }
+  function flushStoreSave() { if (saveStoreTimer || _storeDirty || _storePendingAsync > 0) saveStore(true); }
+  function defaultBookmarks() {
+    return [['DeepSeek','https://chat.deepseek.com'],['必应','https://cn.bing.com'],['哔哩哔哩','https://www.bilibili.com'],
+      ['GitHub','https://github.com'],['知乎','https://www.zhihu.com'],['淘宝','https://www.taobao.com'],
+      ['京东','https://www.jd.com']]
+      .map(([title, url], i) => ({ id: 'd' + i, title, url, onDesktop: true, addedAt: Date.now() }));
+  }
+
+  const BUILTIN_SEARCH_URLS = {
+    bing: 'https://cn.bing.com/search?q={q}',
+    google: 'https://www.google.com/search?q={q}',
+    baidu: 'https://www.baidu.com/s?wd={q}',
+    sogou: 'https://www.sogou.com/web?query={q}',
+    zhihu: 'https://www.zhihu.com/search?type=content&q={q}',
+    bili: 'https://search.bilibili.com/all?keyword={q}',
+    github: 'https://github.com/search?q={q}',
+    xhs: 'https://www.xiaohongshu.com/search_result?keyword={q}',
+    ddg: 'https://duckduckgo.com/?q={q}',
+    perplexity: 'https://www.perplexity.ai/search?q={q}',
+    metaso: 'https://metaso.cn/?q={q}',
+  };
+  function normalizeInput(text) {
+    return normalizeInputWith(text, ctx.store?.settings?.search || 'bing', ctx.store?.settings?.customEngines || [], BUILTIN_SEARCH_URLS);
+  }
+
+  function isPrivateSiteUrl(rawUrl) {
+    if (!rawUrl || !ctx.store || !Array.isArray(ctx.store.bookmarks)) return false;
+    const privBms = ctx.store.bookmarks.filter(b => b && b.private && b.url);
+    if (!privBms.length) return false;
+    const norm = u => {
+      try {
+        const p = new URL(String(u || ''));
+        return (p.hostname.toLowerCase().replace(/^www\./, '') + p.pathname.replace(/\/+$/, '')).toLowerCase();
+      } catch { return String(u || '').trim().toLowerCase().replace(/\/+$/, ''); }
+    };
+    const hostOf = u => { try { return new URL(String(u || '')).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
+    const uNorm = norm(rawUrl), uHost = hostOf(rawUrl);
+    return privBms.some(b => {
+      if (uNorm && norm(b.url) === uNorm) return true;
+      const bh = hostOf(b.url);
+      return !!(uHost && bh && (uHost === bh || uHost.endsWith('.' + bh)));
+    });
+  }
+  function scrubPrivateHistory(persist = true) {
+    if (!ctx.store || !Array.isArray(ctx.store.history) || !ctx.store.history.length) return;
+    const before = ctx.store.history.length;
+    ctx.store.history = ctx.store.history.filter(h => !isPrivateSiteUrl(h && h.url));
+    if (persist && ctx.store.history.length !== before) saveStore();
+  }
+  function addHistory(url, title) {
+    if (!url || !/^https?:\/\//i.test(url) || isPrivateSiteUrl(url)) return;
+    ctx.store.history = ctx.store.history.filter(h => h.url !== url);
+    ctx.store.history.unshift({ url, title: title || url, time: Date.now() });
+    ctx.store.history = ctx.store.history.slice(0, 500); saveStoreSoon();
+  }
+  Object.assign(ctx, { DEFAULT_SITE_PREF, siteKeyOf, getSitePref, patchSitePref, loadStore, saveStore, saveStoreSoon, flushStoreSave, normalizeInput, addHistory, isPrivateSiteUrl, scrubPrivateHistory });
+}
+
+module.exports = { initStore };
