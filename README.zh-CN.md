@@ -52,14 +52,24 @@
    shasum -a 256 -c Panvo-1.0.0-arm64.dmg.sha256
    ```
 3. 双击打开 `.dmg` 镜像，将 **Panvo.app** 拖入 `/Applications`（应用程序）文件夹。
-4. **首次打开（未签名构建绕过 macOS Gatekeeper）**：
-   V1.0 当前未经过 Apple Developer ID 公证签名，首次直接双击会被 macOS 拦截提示“无法验证开发者”或“已损坏”。任选以下任一方式即可正常打开：
-   - **访达右键打开**：在 `/Applications` 中 **右键（或 Control + 点击）Panvo.app** → 选择 **打开** → 在弹窗中再次点击 **打开**（或在「系统设置 → 隐私与安全性」底部点击「仍要打开」）。
-   - **终端一键清除隔离属性**：
-     ```bash
-     xattr -cr /Applications/Panvo.app
-     open /Applications/Panvo.app
-     ```
+
+### 首次打开说明（无苹果开发者证书）
+
+> **重要提示**：Panvo 为个人开源项目，目前**没有购买苹果开发者证书（Apple Developer ID），也未经过苹果公证（Notarization）**。将应用拖入「应用程序」后首次双击，macOS Gatekeeper 会弹出 **“无法验证开发者”** 或 **“Panvo.app 已损坏，无法打开，你应该将它移到废纸篓”** —— 这是未签名 / 临时签名应用的正常系统拦截，**并非安装包损坏**。
+
+完成拖入 `/Applications` 后，只需按以下任一方式操作一次即可永久正常打开：
+
+- **方式一：终端一行命令（推荐，兼容 macOS 13 / 14 / 15+，可彻底解决「已损坏」提示）**
+  打开系统自带的「终端（Terminal）」，粘贴并回车运行：
+  ```bash
+  xattr -cr /Applications/Panvo.app
+  open /Applications/Panvo.app
+  ```
+- **方式二：系统设置放行（纯图形界面操作）**
+  1. 先双击尝试打开 `/Applications/Panvo.app`，看到拦截弹窗后点击 **完成 / 取消**（注意不要点「移到废纸篓」）。
+  2. 打开 **系统设置 → 隐私与安全性**，滑到底部「安全性」区域，找到 *“已阻止使用 Panvo.app”* 并点击 **仍要打开**。
+  3. 验证触控 ID 或开机密码后，在弹窗中点击 **打开** 即可。
+  *（macOS 13–14 也可在 `/Applications` 中右键 `Panvo.app` → 点击「打开」→ 再次点击「打开」。）*
 
 > **Intel 芯片 Mac**：当前预编译 DMG 为 Apple Silicon（`arm64`）版本；Intel 用户可按下方 [从源码构建](#从源码构建) 本地打包。
 >

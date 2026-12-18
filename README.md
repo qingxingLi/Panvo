@@ -52,14 +52,24 @@
    shasum -a 256 -c Panvo-1.0.0-arm64.dmg.sha256
    ```
 3. Open the `.dmg` file and drag **Panvo.app** into `/Applications`.
-4. **First launch (unsigned build — bypassing macOS Gatekeeper)**:
-   Because V1.0 is distributed without an Apple Developer ID notarization signature, macOS Gatekeeper will block a standard double-click on first launch. Use either method below:
-   - **Finder**: Right-click (or Control-click) `/Applications/Panvo.app` → click **Open** → click **Open** again in the confirmation dialog (or allow it in **System Settings → Privacy & Security**).
-   - **Terminal**: Clear the quarantine attribute once:
-     ```bash
-     xattr -cr /Applications/Panvo.app
-     open /Applications/Panvo.app
-     ```
+
+### First Launch (No Apple Developer Certificate — How to Open)
+
+> **Important**: Panvo is an independent open-source project and is currently distributed **without an Apple Developer ID certificate or Apple notarization** (signed ad-hoc). On first launch, macOS Gatekeeper will block it with a warning such as *"Apple could not verify Panvo.app"* or *"Panvo.app is damaged and can't be opened"* — this is normal for unsigned/ad-hoc macOS builds and does **not** mean the file is corrupted.
+
+Choose either method below (one-time setup after installing to `/Applications`):
+
+- **Option A — Terminal (fastest, works on all macOS 13 / 14 / 15+ versions and fixes the "damaged" prompt)**:
+  Open **Terminal** and run:
+  ```bash
+  xattr -cr /Applications/Panvo.app
+  open /Applications/Panvo.app
+  ```
+- **Option B — System Settings (GUI, no Terminal required)**:
+  1. Try opening `/Applications/Panvo.app` once and dismiss the warning dialog.
+  2. Open **System Settings → Privacy & Security**, scroll down to the **Security** section, and click **Open Anyway** next to *Panvo.app*.
+  3. Confirm with Touch ID or your macOS password, then click **Open**.
+  *(On macOS 13–14, you can also Right-Click `/Applications/Panvo.app` → **Open** → **Open**.)*
 
 > **Intel Macs**: Prebuilt V1.0 DMG targets Apple Silicon (`arm64`). Intel users can build locally using [Build from Source](#build-from-source).
 >
