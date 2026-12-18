@@ -272,13 +272,15 @@ body.dark .dl-tab.on{background:rgba(255,255,255,.14);color:#f5f5f7}
 .dl-tag.err{background:rgba(255,69,58,.14);color:#ff453a}
 .list{overflow-y:auto;min-height:0}
 
-.settings{display:flex;height:100%;min-height:0;overflow:hidden;
+.settings{display:flex;height:100%;min-height:0;overflow:hidden;border-radius:inherit;isolation:isolate;clip-path:inset(0 round 12px);
  background:radial-gradient(110% 85% at 14% 0%,rgba(205,228,255,.55),rgba(238,243,252,.82) 48%,#eef2f8)}
-.setside{width:232px;flex:none;display:flex;flex-direction:column;padding:12px 10px 16px;
+.setside{width:232px;flex:none;display:flex;flex-direction:column;padding:12px 10px 16px;border-radius:12px 0 0 12px;
  background:linear-gradient(180deg,rgba(255,255,255,.72),rgba(244,247,253,.56));
  backdrop-filter:blur(28px) saturate(1.85);-webkit-backdrop-filter:blur(28px) saturate(1.85);
  border-right:1px solid rgba(255,255,255,.78);
  box-shadow:inset -1px 0 0 rgba(15,23,42,.05),1px 0 18px rgba(15,23,42,.04);overflow-y:auto;gap:3px}
+.win.win-fs .settings,.win.html-fs .settings{clip-path:none}
+.win.win-fs .setside,.win.html-fs .setside{border-radius:0}
 .setside .me{display:flex;gap:10px;align-items:center;padding:8px 10px;margin-bottom:4px;border-radius:14px;cursor:pointer;
  background:linear-gradient(180deg,rgba(255,255,255,.68),rgba(255,255,255,.42));
  border:1px solid rgba(255,255,255,.8);box-shadow:0 2px 10px rgba(15,23,42,.04),inset 0 1px 0 #fff;

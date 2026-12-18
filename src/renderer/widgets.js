@@ -172,7 +172,9 @@ function openEngineDropdown(anchor){
     document.querySelectorAll('#desktop .w-search').forEach(sc=>{
       const btn=sc.querySelector('.ws-eng'),inp=sc.querySelector('input');
       if(btn){
-        btn.innerHTML=`${tileHTML(curEng.name,engOrigin,null,'ed-ic')}<span class="ws-ename">${esc(curEng.name)}</span><span class="ws-caret">▾</span>`;
+        btn.title=`${curEng.name} · 下拉切换或自定义搜索引擎`;
+        btn.setAttribute('aria-label',curEng.name);
+        btn.innerHTML=`${tileHTML(curEng.name,engOrigin,null,'ed-ic')}`;
         hydrateIcons(btn);
       }
       if(inp)inp.placeholder='搜索内容或输入网址';
