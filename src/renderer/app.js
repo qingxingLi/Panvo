@@ -715,31 +715,92 @@ api.onInAppAlert?.(d=>{
 });
 api.onMcpEvent?.(d=>{
   if(!d||!d.type)return;
+  const findAiWin=wid=>[...windows.entries()].find(([,w])=>w.kind==='web'&&w.id===wid);
+  const idleHudLabel=w=>((w.aiOwnerClientName||'AI 协同')+(w.aiAlias?' · '+w.aiAlias:'')+' · 待命');
   if(d.type==='ai-window-opened'){
-    const existEntry=[...windows.entries()].find(([,w])=>w.kind==='web'&&w.id===d.winId);
+    const existEntry=findAiWin(d.winId);
     if(existEntry){
       const [ek,ew]=existEntry;
       if(d.url){ew.dockUrl=d.url;ew.url=d.url;}
       if(d.title)ew.title=d.title;
+      if(d.alias!==undefined)ew.aiAlias=d.alias||'';
+      if(d.ownerClientName!==undefined)ew.aiOwnerClientName=d.ownerClientName||'';
+      if(d.ownerColor!==undefined)ew.aiOwnerColor=d.ownerColor||'';
       if(ew.minimized)showWindow(ek);
-      layoutViews();renderDock();
+      syncWebWindows();layoutViews();renderDock();
       return;
     }
     const key='ai:'+d.winId+':'+Date.now();
-    const pr=aiPipRect();
-    const W=makeWindow(key,{title:d.title||'AI 协同窗口',kind:'web',url:d.url||'about:blank',width:pr.width,height:pr.height,noFocus:true});
+    const initPr=aiPipRect();
+    const W=makeWindow(key,{title:d.title||'AI 协同窗口',kind:'web',url:d.url||'about:blank',width:initPr.width,height:initPr.height,noFocus:true});
     W.id=d.winId;W.aiManaged=true;W.aiPip=true;W.pinned=true;W.dockUrl=d.url||'';
+    W.aiAlias=d.alias||'';W.aiOwnerClientName=d.ownerClientName||'';W.aiOwnerColor=d.ownerColor||'';
     W.tabs=[{id:d.winId,url:d.url||'',title:d.title||'AI 协同窗口',favicon:''}];
     W.el.classList.add('is-ai','ai-pip','pinned');
+    const pr=aiPipRect(W);
     if(++zPinTop>255)zPinTop=155;
     Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px',zIndex:zPinTop});
+    const hudTxt=W.el.querySelector('.ai-hud-txt');
+    if(hudTxt)hudTxt.textContent=idleHudLabel(W);
     wireWebWindow(key,W);
     api.mcpSetMode?.(W.id,'pip').catch(()=>{});
-    layoutViews();renderDock();
+    syncWebWindows();layoutViews();renderDock();
+    return;
+  }
+  if(d.type==='ai-window-updated'){
+    const entry=findAiWin(d.winId);
+    if(entry){
+      const [,ew]=entry;
+      if(d.alias!==undefined)ew.aiAlias=d.alias||'';
+      if(d.ownerClientName!==undefined)ew.aiOwnerClientName=d.ownerClientName||'';
+      if(d.ownerColor!==undefined)ew.aiOwnerColor=d.ownerColor||'';
+      if(d.recording!==undefined){ew.aiRecording=!!d.recording;ew.el.classList.toggle('is-recording',ew.aiRecording);}
+      const hud=ew.el.querySelector('.ai-pip-hud');
+      if(hud&&!hud.classList.contains('active')){
+        const t=hud.querySelector('.ai-hud-txt');
+        if(t)t.textContent=idleHudLabel(ew);
+      }
+      syncWebWindows();renderDock();
+    }
+    return;
+  }
+  if(d.type==='ai-action-hud'){
+    const entry=findAiWin(d.winId);
+    if(entry){
+      const [,ew]=entry;
+      const hud=ew.el.querySelector('.ai-pip-hud');
+      const txt=hud?.querySelector('.ai-hud-txt');
+      if(hud&&txt){
+        const prefix=d.clientName?(d.clientName+' · '):'';
+        txt.textContent=prefix+(d.text||'正在执行操作…');
+        hud.classList.add('active');
+        clearTimeout(ew._hudTimer);
+        ew._hudTimer=setTimeout(()=>{
+          hud.classList.remove('active');
+          txt.textContent=idleHudLabel(ew);
+        },3200);
+      }
+    }
+    return;
+  }
+  if(d.type==='recording-state'){
+    const entry=findAiWin(d.winId);
+    if(entry){
+      const [,ew]=entry;
+      ew.aiRecording=!!d.recording;
+      ew.el.classList.toggle('is-recording',ew.aiRecording);
+      const hud=ew.el.querySelector('.ai-pip-hud');
+      const txt=hud?.querySelector('.ai-hud-txt');
+      if(hud&&txt){
+        hud.classList.toggle('active',ew.aiRecording);
+        txt.textContent=ew.aiRecording?'● 正在录制你的操作步骤…':idleHudLabel(ew);
+      }
+      syncWebWindows();
+    }
     return;
   }
   if(d.type==='ai-window-mode'){
-    const entry=[...windows.entries()].find(([,w])=>w.kind==='web'&&w.id===d.winId);
+    const entry=findAiWin(d.winId);
     if(entry){
       const [ek,ew]=entry;
       const toPip=d.mode==='pip';
@@ -749,17 +810,80 @@ api.onMcpEvent?.(d=>{
     return;
   }
   if(d.type==='ai-window-closed'){
-    const entry=[...windows.entries()].find(([,w])=>w.kind==='web'&&w.id===d.winId);
+    const entry=findAiWin(d.winId);
     if(entry)closeWindow(entry[0]);
     return;
   }
   if(d.type==='ai-window-focus'){
-    const entry=[...windows.entries()].find(([,w])=>w.kind==='web'&&w.id===d.winId);
+    const entry=findAiWin(d.winId);
     if(entry){
       const [ek,ew]=entry;
       if(ew.aiPip)setAiPipMode(ew,false);
       if(ew.minimized)showWindow(ek);else focusWindow(ek);
     }
+    return;
+  }
+  if(d.type==='eval-permission-requested'){
+    const host=$('#panvo-alerts');if(!host)return;
+    const card=document.createElement('div');
+    card.className='panvo-alert is-ai';
+    card.dataset.approvalId=d.id;
+    const who=d.clientName||'AI 客户端';
+    const ttlMin=Math.max(1,Math.round((d.ttlMs||300000)/60000));
+    card.innerHTML=`<div class="panvo-alert-top">
+      <div class="panvo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#8b5cf6,#0891b2);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
+      <div class="panvo-alert-txt">
+        <div class="panvo-alert-site"><span>${esc(who)} 申请临时脚本权限</span><span>eval</span></div>
+        <div class="panvo-alert-title">允许在 AI 窗口执行 JavaScript？</div>
+        <div class="panvo-alert-body">${esc(d.reason||'AI 请求临时使用 browser_eval 读取或操作页面脚本')}</div>
+      </div>
+    </div>
+    <div class="panvo-alert-btns">
+      <button type="button" data-ap-deny>拒绝</button>
+      <button type="button" data-ap-once>允许一次</button>
+      <button type="button" class="pri" data-ap-ttl>允许 ${ttlMin} 分钟</button>
+    </div>`;
+    card.querySelector('[data-ap-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast('已拒绝临时脚本权限');});
+    card.querySelector('[data-ap-once]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_once').catch(()=>{});card.remove();layoutViews();toast('已授权执行一次 eval');});
+    card.querySelector('[data-ap-ttl]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_timed',{durationSec:Math.round((d.ttlMs||300000)/1000)}).catch(()=>{});card.remove();layoutViews();toast(`已临时授权 eval（${ttlMin} 分钟）`);});
+    host.prepend(card);
+    while(host.children.length>4)host.lastElementChild?.remove();
+    layoutViews();
+    return;
+  }
+  if(d.type==='dangerous-action-requested'){
+    const host=$('#panvo-alerts');if(!host)return;
+    const card=document.createElement('div');
+    card.className='panvo-alert is-danger';
+    card.dataset.approvalId=d.id;
+    const who=d.clientName||'AI 客户端';
+    card.innerHTML=`<div class="panvo-alert-top">
+      <div class="panvo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#ef4444,#f97316);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
+      <div class="panvo-alert-txt">
+        <div class="panvo-alert-site"><span>高风险操作二次确认 · ${esc(who)}</span><span>#${esc(String(d.winId||''))}</span></div>
+        <div class="panvo-alert-title">${esc(d.summary||'确认允许 AI 执行此操作？')}</div>
+        <div class="panvo-alert-body">${esc(d.detail||'检测到提交、付款、删除或发布等不可逆操作')}</div>
+      </div>
+    </div>
+    <div class="panvo-alert-btns">
+      <button type="button" data-da-view>查看窗口</button>
+      <button type="button" data-da-deny>拒绝</button>
+      <button type="button" class="pri" data-da-allow>确认执行</button>
+    </div>`;
+    card.querySelector('[data-da-view]')?.addEventListener('click',()=>{
+      const entry=findAiWin(d.winId);
+      if(entry){const [ek,ew]=entry;if(ew.aiPip)setAiPipMode(ew,false);if(ew.minimized)showWindow(ek);else focusWindow(ek);}
+    });
+    card.querySelector('[data-da-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast('已拦截该操作');});
+    card.querySelector('[data-da-allow]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow').catch(()=>{});card.remove();layoutViews();toast('已确认放行操作');});
+    host.prepend(card);
+    while(host.children.length>4)host.lastElementChild?.remove();
+    layoutViews();
+    return;
+  }
+  if(d.type==='approval-resolved'){
+    document.querySelector(`.panvo-alert[data-approval-id="${CSS.escape(String(d.id||''))}"]`)?.remove();
+    layoutViews();
     return;
   }
   if(d.type==='takeover-requested'){
@@ -780,12 +904,12 @@ api.onMcpEvent?.(d=>{
       <button type="button" class="pri" data-tk-done>已完成，交还 AI</button>
     </div>`;
     card.querySelector('[data-tk-focus]')?.addEventListener('click',()=>{
-      const entry=[...windows.entries()].find(([,w])=>w.kind==='web'&&w.id===d.winId);
+      const entry=findAiWin(d.winId);
       if(entry){const [ek,ew]=entry;if(ew.aiPip)setAiPipMode(ew,false);if(ew.minimized)showWindow(ek);else focusWindow(ek);}
     });
     card.querySelector('[data-tk-done]')?.addEventListener('click',async()=>{
       await api.mcpTakeoverDone(d.id,'用户已完成人工接管并交还控制权').catch(()=>{});
-      const entry=[...windows.entries()].find(([,w])=>w.kind==='web'&&w.id===d.winId);
+      const entry=findAiWin(d.winId);
       if(entry&&!entry[1].aiPip)setAiPipMode(entry[1],true);
       card.remove();layoutViews();
       toast('已交还 AI 并恢复右上角小窗');
@@ -813,7 +937,7 @@ api.onMcpEvent?.(d=>{
     </div>`;
     card.querySelector('[data-lg-ignore]')?.addEventListener('click',()=>{card.remove();layoutViews();});
     card.querySelector('[data-lg-takeover]')?.addEventListener('click',()=>{card.remove();
-      const entry=[...windows.entries()].find(([,w])=>w.kind==='web'&&w.id===d.winId);
+      const entry=findAiWin(d.winId);
       if(entry){const [ek,ew]=entry;if(ew.aiPip)setAiPipMode(ew,false);if(ew.minimized)showWindow(ek);else focusWindow(ek);}
       layoutViews();
     });

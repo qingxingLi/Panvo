@@ -2112,11 +2112,26 @@ function initIpc(ctx) {
       return { ok: true };
     } catch (err) { return { ok: false, error: err?.message || '清理失败' }; }
   });
-  ipcMain.handle('mcp:status', (e) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.getStatus() : { enabled: false, running: false, aiWindows: [], pendingTakeovers: [] }; });
+  ipcMain.handle('mcp:status', (e) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.getStatus() : { enabled: false, running: false, aiWindows: [], pendingTakeovers: [], pendingApprovals: [], clients: [] }; });
   ipcMain.handle('mcp:update', (e, patch) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.updateConfig(patch) : { enabled: false, running: false }; });
   ipcMain.handle('mcp:regen-token', (e) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.regenerateToken() : { enabled: false, running: false }; });
-  ipcMain.handle('mcp:clear-data', (e) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.clearAiContainerData() : { ok: false }; });
+  ipcMain.handle('mcp:clear-data', (e, partition) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.clearAiContainerData(partition) : { ok: false }; });
   ipcMain.handle('mcp:takeover-done', (e, id, note) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.resolveTakeover(id, note) : { ok: false }; });
+  ipcMain.handle('mcp:add-client', (e, payload) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.addClient(payload) : { ok: false }; });
+  ipcMain.handle('mcp:update-client', (e, id, patch) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.updateClient(id, patch) : { ok: false }; });
+  ipcMain.handle('mcp:delete-client', (e, id) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.deleteClient(id) : { ok: false }; });
+  ipcMain.handle('mcp:release-owner', (e, winId) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.releaseWindowOwnership(winId) : { ok: false }; });
+  ipcMain.handle('mcp:approval-resolve', (e, id, decision, opts) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.resolveApproval(id, decision, opts) : { ok: false }; });
+  ipcMain.handle('mcp:audit-logs', (e, filter) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.getAuditLogs(filter) : []; });
+  ipcMain.handle('mcp:pick-download-dir', async (e) => {
+    ctx.assertMainSender(e);
+    if (!ctx.mcpManager) return { ok: false };
+    const r = await dialog.showOpenDialog(ctx.win, { title: '选择 AI 下载保存目录', properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths?.[0]) return { ok: false, canceled: true };
+    const dir = r.filePaths[0];
+    ctx.mcpManager.updateConfig({ aiDownloadDir: dir });
+    return { ok: true, dir };
+  });
   ipcMain.handle('mcp:focus-win', (e, winId) => {
     if (ctx.win && !ctx.win.isDestroyed()) ctx.win.webContents.send('mcp-event', { type: 'ai-window-focus', winId: Number(winId) });
     return { ok: true };

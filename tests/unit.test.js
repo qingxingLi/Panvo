@@ -222,9 +222,10 @@ test('MCP enforces Bearer auth, container isolation, privacy lock, default-off b
   assert.equal(mcp.checkAuth({ headers: { authorization: 'Bearer wrong_token' } }), false);
   assert.equal(mcp.checkAuth({ headers: { authorization: `Bearer ${st.token}` } }), true);
 
-  // 2. tools/list returns all 15 tools
+  // 2. tools/list returns all 30 AI-optimized tools
   const listRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  assert.equal(listRes.result.tools.length, 15);
+  assert.equal(listRes.result.tools.length, 30);
+  assert.ok(listRes.result.tools.every(t => typeof t.description === 'string' && t.description.length >= 40));
 
   // 3. browser_list_windows excludes user window (#1) and reports privacyLocked on AI window (#2)
   const winListRes = await mcp.handleJsonRpc({
@@ -274,6 +275,117 @@ test('MCP enforces Bearer auth, container isolation, privacy lock, default-off b
   assert.notEqual(rotated.token, oldToken);
   assert.equal(mcp.checkAuth({ headers: { authorization: `Bearer ${oldToken}` } }), false);
   assert.equal(mcp.checkAuth({ headers: { authorization: `Bearer ${rotated.token}` } }), true);
+});
+
+test('MCP 13-feature suite: AX diff, danger detect, multi-AI isolation/scopes/lock/audit, async takeover, alias, temp eval, downloads', async () => {
+  const { diffSnapshots, isDangerousAction } = require('../src/main/mcp-ax');
+  const { substituteVars } = require('../src/main/mcp-recorder');
+
+  // 1. AX diff & dangerous action detector
+  const diff = diffSnapshots(
+    { url: 'https://a.local', title: 'A', elements: [{ ref: 'e1', role: 'button', name: 'Save', value: '' }] },
+    { url: 'https://a.local/2', title: 'B', elements: [{ ref: 'e1', role: 'button', name: 'Save', value: '' }, { ref: 'e2', role: 'button', name: 'Pay Now', value: '' }] }
+  );
+  assert.equal(diff.urlChanged, true);
+  assert.equal(diff.added.length, 1);
+  assert.equal(diff.added[0].ref, 'e2');
+  assert.equal(isDangerousAction('browser_click', { role: 'button', name: '确认付款并提交订单' }).dangerous, true);
+  assert.equal(isDangerousAction('browser_click', { role: 'button', name: '展开详情' }).dangerous, false);
+
+  // 2. Recorder variable substitution
+  assert.equal(substituteVars('Hello {{name}} #{{id}}', { name: 'Panvo', id: 42 }), 'Hello Panvo #42');
+
+  // 3. Multi-AI clients, scopes, ownership lock, aliases, async tasks, temp eval, audit log, downloads
+  const fakeStore = { settings: { mcp: { enabled: true, port: 19527, token: 'panvo_master_tok_1234567890abcdef', allowEval: false } } };
+  const wins = new Map();
+  let nextWinId = 10;
+  const makeFakeWc = () => ({
+    isDestroyed: () => false,
+    executeJavaScript: async (code) => (code.includes('1+1') ? 2 : { ok: true }),
+    loadURL: async () => {},
+    getURL: () => HTTPS + 'app.local',
+    getTitle: () => 'App',
+    debugger: { isAttached: () => false, attach: () => {}, sendCommand: async () => ({ result: { value: 2 } }), on: () => {} },
+    on: () => {},
+    once: () => {},
+  });
+
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.1' },
+    wins,
+    getMainWin: () => null,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: (url, _a, _b, _c, _d, opts = {}) => {
+      const id = nextWinId++;
+      const w = { id, aiManaged: true, aiPip: true, humanTakeover: false, url, title: 'AI Win', partition: opts.partition, view: { webContents: makeFakeWc() } };
+      wins.set(id, w);
+      return id;
+    },
+    closeWin: (id) => wins.delete(id),
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+
+  const claude = mcp.addClient({ name: 'Claude', scopes: ['read', 'interact', 'downloads'] });
+  const gemini = mcp.addClient({ name: 'Gemini', scopes: ['read'] });
+  assert.equal(claude.ok, true);
+  assert.equal(gemini.ok, true);
+  assert.match(claude.client.partition, /^persist:ai_claude/);
+  assert.match(gemini.client.partition, /^persist:ai_gemini/);
+
+  const claudeCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${claude.client.token}` } });
+  const geminiCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${gemini.client.token}` } });
+  assert.equal(claudeCtx.name, 'Claude');
+  assert.equal(geminiCtx.name, 'Gemini');
+
+  // Read-only Gemini cannot open a window (requires 'interact')
+  const deniedOpen = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'browser_open', arguments: { url: HTTPS + 'app.local', waitForLoad: false } } }, geminiCtx);
+  assert.equal(deniedOpen.result.isError, true);
+  assert.match(deniedOpen.result.content[0].text, /PERMISSION_DENIED/);
+
+  // Claude opens a window with an alias
+  const openRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'browser_open', arguments: { url: HTTPS + 'app.local', alias: 'jira-board', waitForLoad: false } } }, claudeCtx);
+  assert.ok(!openRes.result.isError, openRes.result.content?.[0]?.text);
+  const openPayload = JSON.parse(openRes.result.content[0].text);
+  assert.equal(openPayload.alias, 'jira-board');
+  assert.equal(openPayload.partition, claude.client.partition);
+
+  // Give Gemini interact scope to verify ownership lock blocks Gemini from mutating Claude's window
+  mcp.updateClient(gemini.client.id, { scopes: ['read', 'interact'] });
+  const geminiCtx2 = mcp.authenticateRequest({ headers: { authorization: `Bearer ${gemini.client.token}` } });
+  const lockBlocked = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'browser_rename_window', arguments: { winId: 'jira-board', alias: 'hijacked' } } }, geminiCtx2);
+  assert.equal(lockBlocked.result.isError, true);
+  assert.match(lockBlocked.result.content[0].text, /WINDOW_OWNED_BY_OTHER/);
+
+  // Host releases ownership lock -> Gemini can now rename by alias
+  assert.equal(mcp.releaseWindowOwnership(openPayload.winId).ok, true);
+  const renameOk = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'browser_rename_window', arguments: { winId: 'jira-board', alias: 'shared-board' } } }, geminiCtx2);
+  assert.ok(!renameOk.result.isError, renameOk.result.content?.[0]?.text);
+
+  // Async takeover returns taskId immediately & completes on resolveTakeover
+  const tkRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'browser_request_human_takeover', arguments: { winId: 'shared-board', reason: 'Login', async: true } } }, claudeCtx);
+  const tkData = JSON.parse(tkRes.result.content[0].text);
+  assert.ok(tkData.taskId);
+  assert.ok(['waiting', 'pending', 'running'].includes(tkData.status));
+  mcp.resolveTakeover(tkData.takeoverId, 'done');
+  const stRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 15, method: 'tools/call', params: { name: 'browser_task_status', arguments: { taskId: tkData.taskId } } }, claudeCtx);
+  assert.equal(JSON.parse(stRes.result.content[0].text).status, 'completed');
+
+  // Temporary eval permission (async request -> user approves allow-once -> eval succeeds once -> next eval denied)
+  const evReq = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 16, method: 'tools/call', params: { name: 'browser_request_eval_permission', arguments: { winId: 'shared-board', reason: 'Inspect DOM', async: true } } }, claudeCtx);
+  const evData = JSON.parse(evReq.result.content[0].text);
+  assert.ok(evData.approvalId);
+  await mcp.resolveApproval(evData.approvalId, 'allow_once');
+  const evRun1 = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 17, method: 'tools/call', params: { name: 'browser_eval', arguments: { winId: 'shared-board', expression: '1+1' } } }, claudeCtx);
+  assert.ok(!evRun1.result.isError, evRun1.result.content?.[0]?.text);
+  const evRun2 = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 18, method: 'tools/call', params: { name: 'browser_eval', arguments: { winId: 'shared-board', expression: '1+1' } } }, claudeCtx);
+  assert.equal(evRun2.result.isError, true);
+
+  // Audit log records per-client actions
+  const claudeLogs = mcp.getAuditLogs({ clientId: claude.client.id });
+  assert.ok(claudeLogs.length >= 4);
+  assert.ok(claudeLogs.every(l => l.clientId === claude.client.id));
 });
 
 test('cert-trust isPrivateLanHost identifies RFC1918, loopback, and .local hosts accurately', () => {

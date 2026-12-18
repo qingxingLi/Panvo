@@ -553,23 +553,23 @@ function wireSettingsPane(body){
 
   if(setTab==='ai'&&!setSearchQuery.trim()){
     let lastMcpState=null;
-    const buildStdioCfg=st=>JSON.stringify({
+    const buildStdioCfg=(st,tok,srvName)=>JSON.stringify({
       mcpServers:{
-        'panvo':{
+        [srvName||'panvo']:{
           command:st.nodePath||'node',
           args:[st.bridgePath,'--port',String(st.port)],
           env:{
             ...(st.nodePath?{ELECTRON_RUN_AS_NODE:'1'}:{}),
-            PANVO_MCP_TOKEN:st.token,
+            PANVO_MCP_TOKEN:tok||st.token,
           },
         },
       },
     },null,2);
-    const buildHttpCfg=st=>JSON.stringify({
+    const buildHttpCfg=(st,tok,srvName)=>JSON.stringify({
       mcpServers:{
-        'panvo':{
+        [srvName||'panvo']:{
           url:st.endpoint,
-          headers:{Authorization:'Bearer '+st.token},
+          headers:{Authorization:'Bearer '+(tok||st.token)},
         },
       },
     },null,2);
@@ -578,14 +578,31 @@ function wireSettingsPane(body){
       if(!pre||!lastMcpState)return;
       pre.textContent=mcpCfgMode==='http'?buildHttpCfg(lastMcpState):buildStdioCfg(lastMcpState);
     };
+    const loadAuditLogs=async(clientId='')=>{
+      const box=main.querySelector('#mcp-audit-list');
+      if(!box)return;
+      const rows=await api.mcpAuditLogs?.({clientId:clientId||undefined,limit:100}).catch(()=>[])||[];
+      box.innerHTML=rows.length?rows.map(r=>{
+        const t=new Date(r.ts||Date.now());
+        const ts=String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0')+':'+String(t.getSeconds()).padStart(2,'0');
+        return `<div class="ai-audit-row ${r.ok===false?'is-err':''}">
+          <span style="color:var(--muted);font-family:ui-monospace,monospace">${esc(ts)}</span>
+          <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.clientName||r.clientId||'default')}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><code>${esc(r.tool||'')}</code> ${esc(r.summary||r.error||'')}</span>
+          <span class="perm-st ${r.ok===false?'err':'ok'}">${r.ok===false?'失败':'成功'}</span>
+        </div>`;
+      }).join(''):'<div class="setrow" style="color:var(--muted)">暂无操作审计记录</div>';
+    };
     const renderMcpStatus=st=>{
       lastMcpState=st;
-      if(store?.settings)store.settings.mcp={...(store.settings.mcp||{}),enabled:!!st.enabled,allowEval:!!st.allowEval,port:st.configuredPort||st.port||19527,idleCloseMin:st.idleCloseMin,token:st.token};
-      const enEl=main.querySelector('#mcp-enable'),evalEl=main.querySelector('#mcp-allow-eval'),stEl=main.querySelector('#mcp-status-val');
-      const portEl=main.querySelector('#mcp-port'),tokEl=main.querySelector('#mcp-token-txt');
-      const cntEl=main.querySelector('#mcp-ai-cnt'),winsEl=main.querySelector('#mcp-ai-wins'),idleEl=main.querySelector('#mcp-idle-close');
+      if(store?.settings)store.settings.mcp={...(store.settings.mcp||{}),enabled:!!st.enabled,allowEval:!!st.allowEval,confirmDangerousActions:st.confirmDangerousActions!==false,port:st.configuredPort||st.port||19527,idleCloseMin:st.idleCloseMin,token:st.token,aiDownloadDir:st.aiDownloadDir||''};
+      const enEl=main.querySelector('#mcp-enable'),evalEl=main.querySelector('#mcp-allow-eval'),dgEl=main.querySelector('#mcp-confirm-danger'),stEl=main.querySelector('#mcp-status-val');
+      const portEl=main.querySelector('#mcp-port'),tokEl=main.querySelector('#mcp-token-txt'),dlEl=main.querySelector('#mcp-dl-dir');
+      const cntEl=main.querySelector('#mcp-ai-cnt'),cliCntEl=main.querySelector('#mcp-clients-cnt'),winsEl=main.querySelector('#mcp-ai-wins'),idleEl=main.querySelector('#mcp-idle-close');
       if(enEl){enEl.classList.toggle('on',!!st.enabled);enEl.setAttribute('aria-checked',String(!!st.enabled));}
       if(evalEl){evalEl.classList.toggle('on',!!st.allowEval);evalEl.setAttribute('aria-checked',String(!!st.allowEval));}
+      if(dgEl){const dg=st.confirmDangerousActions!==false;dgEl.classList.toggle('on',dg);dgEl.setAttribute('aria-checked',String(dg));}
+      if(dlEl)dlEl.textContent=st.aiDownloadDir||st.defaultDownloadDir||'默认：~/Downloads/Panvo-AI';
       if(portEl&&document.activeElement!==portEl)portEl.value=st.configuredPort||st.port||19527;
       if(idleEl){idleEl.value=String(st.idleCloseMin??10);idleEl._gsSync?.();}
       if(stEl){
@@ -595,18 +612,69 @@ function wireSettingsPane(body){
       }
       if(tokEl)tokEl.textContent=st.token||'—';
       updateCfgCode();
+      const clients=st.clients||[];
+      if(cliCntEl)cliCntEl.textContent=`${clients.length} 个`;
+      const cliBox=main.querySelector('#mcp-clients-list');
+      if(cliBox){
+        cliBox.innerHTML=clients.length?clients.map(c=>`
+          <div class="ai-client-row">
+            <div class="ai-client-head">
+              <div style="display:flex;align-items:center;gap:7px;min-width:0">
+                <span class="ai-client-dot" style="background:${esc(c.color||'#06b6d4')}"></span>
+                <b style="font-size:13px">${esc(c.name)}</b>
+                <span class="perm-st ${c.enabled===false?'err':'ok'}">${c.enabled===false?'已停用':'已启用'}</span>
+                <span style="font-size:11px;color:var(--muted);font-family:ui-monospace,monospace">${esc(c.partition||'')}</span>
+              </div>
+              <div style="display:flex;gap:6px;flex:none">
+                <button class="btn sm" data-cli-copy="${esc(c.id)}">复制配置</button>
+                <button class="btn sm" data-cli-toggle="${esc(c.id)}">${c.enabled===false?'启用':'停用'}</button>
+                <button class="btn sm" data-cli-clear="${esc(c.partition||'')}">清缓存</button>
+                <button class="btn danger sm" data-cli-del="${esc(c.id)}">删除</button>
+              </div>
+            </div>
+            <div class="ai-scope-chips">${(c.scopes||[]).map(sc=>`<span class="ai-scope-chip">${esc(sc)}</span>`).join('')}</div>
+          </div>`).join(''):'<div class="setrow" style="color:var(--muted)">尚未创建专属 AI 客户端，当前所有接入共享默认主令牌</div>';
+        cliBox.querySelectorAll('[data-cli-copy]').forEach(btn=>btn.onclick=()=>{
+          const c=clients.find(x=>x.id===btn.dataset.cliCopy);if(!c)return;
+          const cfg=mcpCfgMode==='http'?buildHttpCfg(st,c.token,'panvo-'+c.slug):buildStdioCfg(st,c.token,'panvo-'+c.slug);
+          api.copyText(cfg);toast(`已复制 ${c.name} 专属 MCP 配置`);
+        });
+        cliBox.querySelectorAll('[data-cli-toggle]').forEach(btn=>btn.onclick=async()=>{
+          const c=clients.find(x=>x.id===btn.dataset.cliToggle);if(!c)return;
+          const next=await api.mcpUpdateClient(c.id,{enabled:c.enabled===false}).catch(()=>null);
+          if(next){renderMcpStatus(next);toast(c.enabled===false?`已启用 ${c.name}`:`已停用 ${c.name}`);}
+        });
+        cliBox.querySelectorAll('[data-cli-clear]').forEach(btn=>btn.onclick=()=>confirmDlg('清理专属容器','清空该 AI 客户端的 Cookie 与缓存？',async()=>{
+          const r=await api.mcpClearData(btn.dataset.cliClear).catch(()=>null);
+          toast(r?.ok?'已清空容器数据':'清理失败');
+        }));
+        cliBox.querySelectorAll('[data-cli-del]').forEach(btn=>btn.onclick=()=>confirmDlg('删除 AI 客户端','删除后该令牌立即失效，确定继续？',async()=>{
+          const next=await api.mcpDeleteClient(btn.dataset.cliDel).catch(()=>null);
+          if(next){renderMcpStatus(next);toast('已删除 AI 客户端');}
+        }));
+      }
+      const auditSel=main.querySelector('#mcp-audit-filter');
+      if(auditSel){
+        const cur=auditSel.value;
+        auditSel.innerHTML='<option value="">全部 AI 客户端</option><option value="legacy-default">默认主令牌</option>'+clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+        auditSel.value=cur;
+        auditSel._gsSync?.();
+        loadAuditLogs(cur);
+      }
       const list=st.aiWindows||[];
       if(cntEl)cntEl.textContent=`${list.length} 个`;
       if(winsEl){
         winsEl.innerHTML=list.length?list.map(w=>`
           <div class="setrow">
-            <span class="set-lbl">#${w.winId} · ${esc(w.title||'AI 协同窗口')}</span>
+            <span class="set-lbl">#${w.winId}${w.alias?' ['+esc(w.alias)+']':''} · ${esc(w.title||'AI 协同窗口')}<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">归属：${esc(w.ownerClientName||'未锁定（共享）')}${w.partition?' · '+esc(w.partition):''}</small></span>
             <div class="sp"></div>
             <div class="set-ctl">
               ${w.pendingTakeover?'<span class="perm-st warn">待接管</span>':''}
+              ${w.recording?'<span class="perm-st err">录制中</span>':''}
               <select class="set-sel" data-ai-act="${w.winId}" data-gs-action="1">
                 <option value="">窗口操作…</option>
                 <option value="focus">聚焦接管</option>
+                ${w.ownerClientId?'<option value="release">释放归属锁</option>':''}
                 <option value="close">关闭窗口</option>
               </select>
             </div>
@@ -617,6 +685,10 @@ function wireSettingsPane(body){
           if(sel.value==='focus'){
             await api.mcpFocusAiWin(wid);
             toast('已聚焦到 AI 窗口');
+          }else if(sel.value==='release'){
+            const r=await api.mcpReleaseOwner(wid).catch(()=>null);
+            toast(r?.ok?'已释放窗口归属锁，其他 AI 现在可操作':'释放失败');
+            const next=await api.mcpStatus().catch(()=>null);if(next)renderMcpStatus(next);
           }else if(sel.value==='close'){
             await api.mcpCloseAiWin(wid);
             const next=await api.mcpStatus().catch(()=>null);if(next)renderMcpStatus(next);
@@ -633,13 +705,21 @@ function wireSettingsPane(body){
       if(st)renderMcpStatus(st);
       toast(next?'本地 MCP 服务已开启':'本地 MCP 服务已停止');
     };
+    const dgSw=main.querySelector('#mcp-confirm-danger');
+    if(dgSw)dgSw.onclick=async()=>{
+      const next=!dgSw.classList.contains('on');
+      dgSw.classList.toggle('on',next);dgSw.setAttribute('aria-checked',String(next));
+      const st=await api.mcpUpdate({confirmDangerousActions:next}).catch(()=>null);
+      if(st)renderMcpStatus(st);
+      toast(next?'已开启高风险操作二次确认':'已关闭高风险操作二次确认');
+    };
     const evalSw=main.querySelector('#mcp-allow-eval');
     if(evalSw)evalSw.onclick=async()=>{
       const next=!evalSw.classList.contains('on');
       evalSw.classList.toggle('on',next);evalSw.setAttribute('aria-checked',String(next));
       const st=await api.mcpUpdate({allowEval:next}).catch(()=>null);
       if(st)renderMcpStatus(st);
-      toast(next?'已允许 AI 执行页面脚本 (browser_eval)':'已关闭 browser_eval 页面脚本执行');
+      toast(next?'已允许 AI 执行页面脚本 (browser_eval)':'已关闭永久 browser_eval（仍可按需临时申请）');
     };
     main.querySelector('#mcp-port-save')?.addEventListener('click',async()=>{
       const p=Number(main.querySelector('#mcp-port')?.value);
@@ -673,7 +753,31 @@ function wireSettingsPane(body){
       api.copyText(mcpCfgMode==='http'?buildHttpCfg(lastMcpState):buildStdioCfg(lastMcpState));
       toast(mcpCfgMode==='http'?'已复制 Streamable HTTP 配置':'已复制 Stdio 桥接配置');
     });
-    main.querySelector('#mcp-clear-data')?.addEventListener('click',()=>confirmDlg('清理 AI 隔离容器','清空 AI 容器内的 Cookie、登录态与缓存（不影响个人窗口）？',async()=>{
+    main.querySelector('#mcp-pick-dl')?.addEventListener('click',async()=>{
+      const r=await api.mcpPickDownloadDir?.().catch(()=>null);
+      if(r?.ok){
+        const st=await api.mcpStatus().catch(()=>null);
+        if(st)renderMcpStatus(st);
+        toast('已更新 AI 下载目录');
+      }
+    });
+    main.querySelector('#mcp-add-client')?.addEventListener('click',async()=>{
+      const nameIn=main.querySelector('#mcp-new-name');
+      const name=(nameIn?.value||'').trim();
+      if(!name){toast('请输入 AI 客户端名称');return}
+      const scopes=[...main.querySelectorAll('[data-mcp-scope]:checked')].map(x=>x.dataset.mcpScope);
+      if(!scopes.length){toast('请至少勾选一项权限');return}
+      const r=await api.mcpAddClient({name,scopes}).catch(()=>null);
+      if(r?.ok&&r.status){
+        if(nameIn)nameIn.value='';
+        renderMcpStatus(r.status);
+        toast(`已创建 ${name} 专属令牌与隔离容器`);
+      }else toast(r?.error||'创建失败');
+    });
+    const auditSel=main.querySelector('#mcp-audit-filter');
+    if(auditSel)auditSel.onchange=()=>loadAuditLogs(auditSel.value);
+    main.querySelector('#mcp-audit-refresh')?.addEventListener('click',()=>loadAuditLogs(auditSel?.value||''));
+    main.querySelector('#mcp-clear-data')?.addEventListener('click',()=>confirmDlg('清理 AI 隔离容器','清空 AI 默认容器内的 Cookie、登录态与缓存（不影响个人窗口）？',async()=>{
       const r=await api.mcpClearData().catch(()=>null);
       toast(r?.ok?'已清空 AI 隔离容器数据':'清理失败');
     }));

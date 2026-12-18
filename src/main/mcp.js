@@ -1,18 +1,25 @@
-// Panvo — 内置本地 MCP Server + AI 隔离容器自动化引擎（零第三方依赖）
-// 1. 仅监听 127.0.0.1，Bearer Token 鉴权，拒绝非本地 Origin，保障本地安全
-// 2. 所有 AI 窗口运行在独立持久化分区 persist:cayo_ai_agent，与用户主容器完全隔离
-// 3. 基于 Electron 原生 wc.debugger (CDP 1.3) 派发真实 isTrusted 事件，不抢焦点、不抢鼠标，实现人机并发协同
+// Panvo — 内置本地 MCP Server + 多 AI 隔离容器自动化引擎（零第三方依赖）
+// 1. 仅监听 127.0.0.1，支持主 Token 与多 AI 分级 Token 鉴权，拒绝非本地 Origin
+// 2. 多 AI 独立持久化容器（默认 persist:cayo_ai_agent，多 AI 按 persist:ai_<slug> 隔离）与窗口归属锁
+// 3. 无障碍树 + 稳定 ref 快照与 diff、异步任务队列、粘贴工具、网络日志/拦截、操作录制回放、
+//    临时 eval 权限申请、危险操作二次确认、页面变化订阅 (SSE/轮询)、AI 下载管理、实时 HUD 字幕
 
 const http = require('http');
 const crypto = require('crypto');
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
 const { validateAiUrl: _validateAiUrl } = require('./utils');
 const { app, session, Notification } = require('electron');
+const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, ALL_SCOPES, formatHudAction } = require('./mcp-tools');
+const { captureAxSnapshot, diffSnapshots, resolveRefPoint, focusRefNode, isDangerousAction } = require('./mcp-ax');
+const { buildRecorderInjectScript, buildMutationObserverScript, substituteVars } = require('./mcp-recorder');
 
 const AI_PARTITION = 'persist:cayo_ai_agent';
 const LOCAL_HOST = '127.0.0.1';
 const DEFAULT_PORT = 19527;
 const SUPPORTED_PROTOCOLS = ['2025-03-26', '2025-06-18', '2024-11-05'];
+const CLIENT_COLORS = ['#06b6d4', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899', '#3b82f6'];
 
 const KEY_DEFS = {
   Enter: { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r' },
@@ -34,218 +41,31 @@ const KEY_DEFS = {
 
 const MODIFIER_BITS = { Alt: 1, Control: 2, Ctrl: 2, Meta: 4, Command: 4, Cmd: 4, Shift: 8 };
 
-const TOOL_DEFINITIONS = [
-  {
-    name: 'browser_list_windows',
-    description: 'List all AI-managed isolated browser windows currently open in Panvo.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  },
-  {
-    name: 'browser_open',
-    description: 'Open a URL in the dedicated isolated AI browser window (persist:cayo_ai_agent). Reuses the existing AI window by default unless newWindow is true.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        url: { type: 'string', description: 'Target URL to open.' },
-        newWindow: { type: 'boolean', description: 'Create an additional AI window instead of reusing the active AI window (default false).' },
-        waitForLoad: { type: 'boolean', description: 'Wait for page load to finish (default true).' },
-        timeoutMs: { type: 'number', description: 'Max wait time in ms (default 15000).' },
-      },
-      required: ['url'],
-    },
-  },
-  {
-    name: 'browser_set_window_mode',
-    description: 'Switch an AI browser window between compact top-right PiP mode ("pip") and full interactive normal window mode ("normal").',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID.' },
-        mode: { type: 'string', enum: ['pip', 'normal'], description: 'Target display mode: "pip" (top-right mini AI window) or "normal" (expanded window).' },
-      },
-      required: ['winId', 'mode'],
-    },
-  },
-  {
-    name: 'browser_navigate',
-    description: 'Navigate an existing AI window to a new URL, or go back/forward/reload.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID.' },
-        url: { type: 'string', description: 'URL to navigate to (optional if using action).' },
-        action: { type: 'string', enum: ['goto', 'back', 'forward', 'reload'], description: 'Navigation action (default goto).' },
-        waitForLoad: { type: 'boolean', description: 'Wait for load to finish (default true).' },
-        timeoutMs: { type: 'number', description: 'Max wait time in ms (default 15000).' },
-      },
-      required: ['winId'],
-    },
-  },
-  {
-    name: 'browser_close',
-    description: 'Close an AI-managed browser window.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID.' },
-      },
-      required: ['winId'],
-    },
-  },
-  {
-    name: 'browser_snapshot',
-    description: 'Capture a structured interactive DOM snapshot of the AI window with short element refs (e1, e2, ...) and readable page text.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID.' },
-        maxElements: { type: 'number', description: 'Maximum interactive elements to return (default 150, max 300).' },
-        includeText: { type: 'boolean', description: 'Include readable page text excerpt (default true).' },
-      },
-      required: ['winId'],
-    },
-  },
-  {
-    name: 'browser_click',
-    description: 'Click an element by snapshot ref (e.g. "e5"), CSS selector, or viewport coordinates using native CDP mouse events without moving the OS cursor.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID.' },
-        ref: { type: 'string', description: 'Element ref from browser_snapshot (e.g. "e5").' },
-        selector: { type: 'string', description: 'CSS selector fallback if ref is not provided.' },
-        x: { type: 'number', description: 'Viewport X coordinate fallback.' },
-        y: { type: 'number', description: 'Viewport Y coordinate fallback.' },
-        button: { type: 'string', enum: ['left', 'right', 'middle'], description: 'Mouse button (default left).' },
-        clickCount: { type: 'number', description: '1 for single click, 2 for double click (default 1).' },
-      },
-      required: ['winId'],
-    },
-  },
-  {
-    name: 'browser_type',
-    description: 'Type text into an input or editable element via native CDP input events (supports Unicode/Chinese and React/Vue controlled inputs).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID.' },
-        text: { type: 'string', description: 'Text to type.' },
-        ref: { type: 'string', description: 'Element ref from browser_snapshot.' },
-        selector: { type: 'string', description: 'CSS selector fallback.' },
-        clear: { type: 'boolean', description: 'Clear existing text before typing (default false).' },
-        submit: { type: 'boolean', description: 'Press Enter after typing (default false).' },
-      },
-      required: ['winId', 'text'],
-    },
-  },
-  {
-    name: 'browser_press_key',
-    description: 'Press a keyboard key (e.g. Enter, Escape, Tab, ArrowDown, Backspace) with optional modifiers.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID.' },
-        key: { type: 'string', description: 'Key name (e.g. Enter, Escape, Tab, ArrowDown, a).' },
-        modifiers: {
-          type: 'array',
-          items: { type: 'string', enum: ['Alt', 'Control', 'Meta', 'Shift'] },
-          description: 'Optional modifier keys.',
-        },
-      },
-      required: ['winId', 'key'],
-    },
-  },
-  {
-    name: 'browser_scroll',
-    description: 'Scroll the page or scroll a specific element into view.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID.' },
-        direction: { type: 'string', enum: ['down', 'up', 'left', 'right', 'top', 'bottom'], description: 'Scroll direction (default down).' },
-        amount: { type: 'number', description: 'Scroll distance in pixels (default 600).' },
-        ref: { type: 'string', description: 'Optional element ref to scroll into view.' },
-        selector: { type: 'string', description: 'Optional CSS selector to scroll into view.' },
-      },
-      required: ['winId'],
-    },
-  },
-  {
-    name: 'browser_wait',
-    description: 'Wait for a duration, a CSS selector to appear, or specific text to appear on the page.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID.' },
-        ms: { type: 'number', description: 'Fixed wait duration in ms (100-30000).' },
-        selector: { type: 'string', description: 'CSS selector to wait for.' },
-        text: { type: 'string', description: 'Substring to wait for in document body text.' },
-        timeoutMs: { type: 'number', description: 'Max timeout in ms for selector/text wait (default 10000).' },
-      },
-      required: ['winId'],
-    },
-  },
-  {
-    name: 'browser_screenshot',
-    description: 'Capture a screenshot of the AI window (works even while backgrounded or behind user windows).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID.' },
-        format: { type: 'string', enum: ['jpeg', 'png'], description: 'Image format (default jpeg).' },
-        quality: { type: 'number', description: 'JPEG quality 1-100 (default 80).' },
-        fullPage: { type: 'boolean', description: 'Capture full scrollable page (default false).' },
-      },
-      required: ['winId'],
-    },
-  },
-  {
-    name: 'browser_get_console_logs',
-    description: 'Retrieve recent browser console logs from an AI window.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID.' },
-        level: { type: 'string', enum: ['all', 'error', 'warning', 'info', 'log'], description: 'Filter by log level (default all).' },
-        limit: { type: 'number', description: 'Max entries to return (default 50).' },
-        clear: { type: 'boolean', description: 'Clear buffer after reading (default false).' },
-      },
-      required: ['winId'],
-    },
-  },
-  {
-    name: 'browser_eval',
-    description: 'Evaluate a JavaScript expression in the AI window page context and return its JSON-serializable result.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID.' },
-        expression: { type: 'string', description: 'JavaScript expression or IIFE to evaluate.' },
-      },
-      required: ['winId', 'expression'],
-    },
-  },
-  {
-    name: 'browser_request_human_takeover',
-    description: 'Pause automation and ask the human user in Panvo to intervene (e.g. login, CAPTCHA, 2FA, payment). Resolves when the user clicks "已完成，交还 AI".',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        winId: { type: 'number', description: 'Target AI window ID requiring human help.' },
-        reason: { type: 'string', description: 'Clear message explaining what the user needs to do.' },
-        timeoutSec: { type: 'number', description: 'Seconds to wait before timing out (default 300, max 600).' },
-      },
-      required: ['winId', 'reason'],
-    },
-  },
-];
-
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-function generateToken() {
-  return 'panvo_' + crypto.randomBytes(24).toString('hex');
+function generateToken(prefix = 'panvo_') {
+  return prefix + crypto.randomBytes(24).toString('hex');
+}
+
+function slugifyClient(name) {
+  const raw = String(name || 'agent').trim().toLowerCase();
+  const s = raw.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24);
+  return s || ('ai_' + crypto.randomBytes(3).toString('hex'));
+}
+
+function timingSafeMatch(aStr, bStr) {
+  if (!aStr || !bStr) return false;
+  const a = Buffer.from(String(aStr));
+  const b = Buffer.from(String(bStr));
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function wildcardToRegExp(pattern) {
+  const escaped = String(pattern || '*').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp('^' + escaped + '$', 'i');
 }
 
 function isLocalOrigin(origin) {
@@ -266,7 +86,7 @@ function isLocalHostHeader(hostHeader) {
 
 function createMcpManager(deps) {
   const {
-    app,
+    app: appDep,
     wins,
     getMainWin,
     getStore,
@@ -276,22 +96,44 @@ function createMcpManager(deps) {
     normalizeInput,
     sendState,
   } = deps;
+  const appRef = appDep || app;
 
   let server = null;
   let runningPort = null;
   let lastError = '';
-  const consoleLogs = new Map(); // winId -> [{ level, message, sourceId, line, timestamp }]
+
+  const consoleLogs = new Map();      // winId -> [{ level, message, sourceId, line, timestamp }]
+  const networkLogs = new Map();      // winId -> [{ requestId, method, url, type, status, ... }]
+  const interceptRules = new Map();   // winId -> [{ id, urlPattern, regex, block, mock }]
+  const lastSnapshots = new Map();    // winId -> snapshot
+  const activeRecordings = new Map(); // winId -> { name, startedAt, steps, timer }
+  const subscriptions = new Map();    // subId -> { id, winId, clientId, events: Set, queue: [], waiters: [], domTimer }
+  const sseClients = new Set();       // { res, clientId, heartbeat }
+  const aiDownloads = [];             // ring buffer max 100
+  const auditLogs = [];               // ring buffer max 500
+  const tempEvalGrants = new Map();   // `${clientId}:${winId}` -> { mode, remaining, expiresAt }
+
+  const tasks = new Map();            // taskId -> { id, kind, status, clientId, clientName, winId, createdAt, updatedAt, result, error, waiters, onCancel }
+  const pendingTakeovers = new Map(); // takeoverId -> { id, taskId, winId, reason, createdAt, resolve, timer }
+  const pendingApprovals = new Map(); // approvalId -> { id, taskId, kind: 'eval'|'dangerous', winId, clientId, clientName, reason, label, createdAt, resolve, timer }
+
   const consoleHooked = new WeakSet();
-  const pendingTakeovers = new Map(); // id -> { id, winId, reason, createdAt, resolve, timer }
-  const loginAlertCooldown = new Map(); // origin -> timestamp
+  const loginAlertCooldown = new Map();
   const activeNotifications = new Set();
   const takeoverNotifications = new Map();
-  let takeoverSeq = 1;
+  const loadWaiters = new Map();
 
-  function closeTakeoverNotification(takeoverId) {
-    const n = takeoverNotifications.get(takeoverId);
+  let takeoverSeq = 1;
+  let approvalSeq = 1;
+  let taskSeq = 1;
+  let subSeq = 1;
+  let auditSeq = 1;
+  let ruleSeq = 1;
+
+  function closeTakeoverNotification(id) {
+    const n = takeoverNotifications.get(id);
     if (n) {
-      takeoverNotifications.delete(takeoverId);
+      takeoverNotifications.delete(id);
       activeNotifications.delete(n);
       try { n.close(); } catch {}
     }
@@ -307,30 +149,99 @@ function createMcpManager(deps) {
     emitToRenderer({ type: 'ai-window-focus', winId });
   }
 
+  function defaultAiDownloadBaseDir() {
+    try {
+      const dl = appRef?.getPath?.('downloads');
+      if (dl) return path.join(dl, 'Panvo-AI');
+    } catch {}
+    return path.join(os.tmpdir(), 'Panvo-AI');
+  }
+
   function getConfig() {
     const store = getStore();
     if (!store.settings) store.settings = {};
     if (!store.settings.mcp || typeof store.settings.mcp !== 'object') {
-      store.settings.mcp = { enabled: true, port: DEFAULT_PORT, token: generateToken(), idleCloseMin: 10, allowEval: false };
+      store.settings.mcp = {
+        enabled: true,
+        port: DEFAULT_PORT,
+        token: generateToken(),
+        idleCloseMin: 10,
+        allowEval: false,
+        confirmDangerousActions: true,
+        aiDownloadDir: '',
+        clients: [],
+        savedAiWindows: [],
+        recordings: {},
+      };
       saveStore();
     }
     const cfg = store.settings.mcp;
-    if (!cfg.token) {
-      cfg.token = generateToken();
-      saveStore();
-    }
-    if (cfg.idleCloseMin === undefined) {
-      cfg.idleCloseMin = 10;
-      saveStore();
-    }
-    if (typeof cfg.allowEval !== 'boolean') {
-      cfg.allowEval = false;
-      saveStore();
-    }
+    if (!cfg.token) { cfg.token = generateToken(); saveStore(); }
+    if (cfg.idleCloseMin === undefined) { cfg.idleCloseMin = 10; saveStore(); }
+    if (typeof cfg.allowEval !== 'boolean') { cfg.allowEval = false; saveStore(); }
+    if (typeof cfg.confirmDangerousActions !== 'boolean') { cfg.confirmDangerousActions = true; }
+    if (!Array.isArray(cfg.clients)) cfg.clients = [];
+    if (!Array.isArray(cfg.savedAiWindows)) cfg.savedAiWindows = [];
+    if (!cfg.recordings || typeof cfg.recordings !== 'object') cfg.recordings = {};
+    if (typeof cfg.aiDownloadDir !== 'string') cfg.aiDownloadDir = '';
     const port = Math.min(65535, Math.max(1024, Number(cfg.port) || DEFAULT_PORT));
     cfg.port = port;
     cfg.idleCloseMin = Math.max(0, Math.min(1440, Number(cfg.idleCloseMin) || 0));
     return cfg;
+  }
+
+  function defaultClientContext() {
+    const cfg = getConfig();
+    return {
+      clientId: 'default',
+      name: 'Default AI',
+      slug: 'default',
+      partition: AI_PARTITION,
+      scopes: cfg.allowEval ? [...ALL_SCOPES] : ['read', 'interact', 'network', 'downloads', 'admin'],
+      isLegacy: true,
+      color: CLIENT_COLORS[0],
+    };
+  }
+
+  function extractTokenFromReq(req) {
+    const auth = String(req?.headers?.authorization || '');
+    return auth.startsWith('Bearer ')
+      ? auth.slice(7).trim()
+      : String(req?.headers?.['x-panvo-token'] || req?.headers?.['x-cayo-token'] || '').trim();
+  }
+
+  function authenticateRequest(req) {
+    const cfg = getConfig();
+    const token = extractTokenFromReq(req);
+    if (!token) return null;
+    if (timingSafeMatch(token, cfg.token)) {
+      return defaultClientContext();
+    }
+    for (const c of (cfg.clients || [])) {
+      if (!c || c.enabled === false || !c.token) continue;
+      if (timingSafeMatch(token, c.token)) {
+        return {
+          clientId: c.id,
+          name: c.name || c.slug || 'AI',
+          slug: c.slug || slugifyClient(c.name),
+          partition: 'persist:ai_' + (c.slug || slugifyClient(c.name)),
+          scopes: Array.isArray(c.scopes) && c.scopes.length ? c.scopes : ['read', 'interact'],
+          isLegacy: false,
+          color: c.color || CLIENT_COLORS[1],
+        };
+      }
+    }
+    return null;
+  }
+
+  function checkAuth(req) {
+    return !!authenticateRequest(req);
+  }
+
+  function hasScope(client, scope) {
+    if (!scope) return true;
+    const scopes = client?.scopes || [];
+    return scopes.includes('admin') || scopes.includes(scope);
   }
 
   function touchAiWin(t) {
@@ -348,6 +259,124 @@ function createMcpManager(deps) {
     }
   }
 
+  function pushAuditLog(entry) {
+    auditLogs.push({ id: 'aud_' + (auditSeq++), ts: Date.now(), ...entry });
+    if (auditLogs.length > 500) auditLogs.splice(0, auditLogs.length - 500);
+  }
+
+  // --- Async Task Queue ---
+  function createTask(kind, meta = {}) {
+    const id = 'task_' + (taskSeq++);
+    const task = {
+      id,
+      kind,
+      status: meta.status || 'pending',
+      clientId: meta.clientId || 'default',
+      clientName: meta.clientName || 'Default AI',
+      winId: meta.winId ?? null,
+      summary: meta.summary || kind,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      result: null,
+      error: null,
+      waiters: [],
+      onCancel: meta.onCancel || null,
+    };
+    tasks.set(id, task);
+    if (tasks.size > 200) {
+      for (const [k, v] of tasks.entries()) {
+        if (!['pending', 'running'].includes(v.status)) { tasks.delete(k); break; }
+      }
+    }
+    return task;
+  }
+
+  function serializeTask(t) {
+    if (!t) return null;
+    return {
+      taskId: t.id,
+      kind: t.kind,
+      status: t.status,
+      winId: t.winId,
+      clientName: t.clientName,
+      summary: t.summary,
+      createdAt: t.createdAt,
+      updatedAt: t.updatedAt,
+      result: t.result,
+      error: t.error,
+    };
+  }
+
+  function finishTask(taskId, status, result = null, error = null) {
+    const t = tasks.get(taskId);
+    if (!t || !['pending', 'running'].includes(t.status)) return;
+    t.status = status;
+    t.updatedAt = Date.now();
+    t.result = result;
+    t.error = error;
+    const ws = t.waiters.splice(0, t.waiters.length);
+    for (const fn of ws) { try { fn(t); } catch {} }
+  }
+
+  function waitTaskChange(task, waitMs = 0) {
+    if (!task || !['pending', 'running'].includes(task.status) || !waitMs) {
+      return Promise.resolve(task);
+    }
+    const ms = Math.min(15000, Math.max(50, Number(waitMs) || 0));
+    return new Promise(resolve => {
+      const timer = setTimeout(() => {
+        const idx = task.waiters.indexOf(onDone);
+        if (idx >= 0) task.waiters.splice(idx, 1);
+        resolve(task);
+      }, ms);
+      const onDone = (t) => { clearTimeout(timer); resolve(t); };
+      task.waiters.push(onDone);
+    });
+  }
+
+  // --- Page Change Subscriptions & SSE ---
+  function publishPageEvent(winId, eventType, data = {}) {
+    const ev = {
+      type: eventType,
+      winId: Number(winId),
+      alias: wins.get(Number(winId))?.aiAlias || null,
+      ts: Date.now(),
+      ...data,
+    };
+    for (const sub of subscriptions.values()) {
+      if (sub.winId !== Number(winId) || !sub.events.has(eventType)) continue;
+      sub.queue.push(ev);
+      if (sub.queue.length > 200) sub.queue.shift();
+      const ws = sub.waiters.splice(0, sub.waiters.length);
+      for (const fn of ws) { try { fn(); } catch {} }
+    }
+    if (sseClients.size > 0) {
+      const payload = `event: page-change\ndata: ${JSON.stringify(ev)}\n\n`;
+      for (const client of sseClients) {
+        try { client.res.write(payload); } catch { sseClients.delete(client); }
+      }
+    }
+  }
+
+  function persistSavedAiWindows() {
+    const cfg = getConfig();
+    const list = [];
+    for (const [, t] of wins.entries()) {
+      if (!t || !t.aiManaged || t._closed) continue;
+      if (!t.aiAlias && (!t.url || t.url === 'about:blank')) continue;
+      list.push({
+        alias: t.aiAlias || '',
+        url: t.url || 'about:blank',
+        clientId: t.aiOwnerClientId || 'default',
+        clientName: t.aiOwnerClientName || 'Default AI',
+        partition: t.aiPartition || AI_PARTITION,
+        savedAt: Date.now(),
+      });
+    }
+    cfg.savedAiWindows = list.slice(0, 20);
+    saveStore();
+  }
+
   function hasPendingTakeover(id) {
     for (const item of pendingTakeovers.values()) {
       if (item.winId === id) return true;
@@ -359,15 +388,34 @@ function createMcpManager(deps) {
     return !!(t && (t.humanTakeover || hasPendingTakeover(id)));
   }
 
-  function getAiWin(winId, opts = {}) {
-    const id = Number(winId);
-    const t = wins.get(id);
-    if (!t) throw new Error(`Window ${winId} not found.`);
-    if (!t.aiManaged) throw new Error(`Window ${winId} is a user window and cannot be accessed by AI (container isolation enforced).`);
+  function resolveWinId(winIdOrAlias) {
+    if (winIdOrAlias === undefined || winIdOrAlias === null || winIdOrAlias === '') return null;
+    const asNum = Number(winIdOrAlias);
+    if (Number.isFinite(asNum) && wins.has(asNum)) return asNum;
+    const key = String(winIdOrAlias).trim().toLowerCase();
+    for (const [id, t] of wins.entries()) {
+      if (t && t.aiManaged && t.aiAlias && String(t.aiAlias).trim().toLowerCase() === key) {
+        return id;
+      }
+    }
+    return Number.isFinite(asNum) ? asNum : null;
+  }
+
+  function getAiWin(winIdOrAlias, opts = {}) {
+    const id = resolveWinId(winIdOrAlias);
+    const t = id !== null ? wins.get(id) : null;
+    if (!t) throw new Error(`Window "${winIdOrAlias}" not found.`);
+    if (!t.aiManaged) throw new Error(`Window ${id} is a user window and cannot be accessed by AI (container isolation enforced).`);
     const wc = t.view?.webContents;
-    if (!wc || wc.isDestroyed()) throw new Error(`Window ${winId} WebContents is destroyed.`);
+    if (!wc || wc.isDestroyed()) throw new Error(`Window ${id} WebContents is destroyed.`);
     if (!opts.allowDuringTakeover && isPrivacyLocked(id, t)) {
       throw new Error(`PRIVACY_LOCKED: Window #${id} is under human takeover. AI inspection, screenshot, eval, and input are blocked until the user returns control.`);
+    }
+    if (opts.requireWrite && opts.client) {
+      const ownerId = t.aiOwnerClientId;
+      if (ownerId && ownerId !== opts.client.clientId && !hasScope(opts.client, 'admin')) {
+        throw new Error(`WINDOW_OWNED_BY_OTHER: Window #${id}${t.aiAlias ? ` (${t.aiAlias})` : ''} is locked by "${t.aiOwnerClientName || ownerId}". Read-only access allowed until the owner or user releases it.`);
+      }
     }
     touchAiWin(t);
     return { id, t, wc };
@@ -458,12 +506,7 @@ function createMcpManager(deps) {
           }
           loginAlertCooldown.set(origin, Date.now());
           const pageTitle = wc.isDestroyed() ? '' : (wc.getTitle() || origin);
-          emitToRenderer({
-            type: 'login-detected',
-            winId: id,
-            url: curUrl,
-            title: pageTitle,
-          });
+          emitToRenderer({ type: 'login-detected', winId: id, url: curUrl, title: pageTitle });
           if (Notification.isSupported()) {
             try {
               const n = new Notification({
@@ -478,7 +521,7 @@ function createMcpManager(deps) {
               n.on('close', () => activeNotifications.delete(n));
               n.show();
               const mw = getMainWin();
-              if (mw && !mw.isDestroyed() && !mw.isFocused()) app?.dock?.bounce?.('informational');
+              if (mw && !mw.isDestroyed() && !mw.isFocused()) appRef?.dock?.bounce?.('informational');
             } catch {}
           }
         }
@@ -490,6 +533,7 @@ function createMcpManager(deps) {
     if (consoleHooked.has(wc)) return;
     consoleHooked.add(wc);
     if (!consoleLogs.has(id)) consoleLogs.set(id, []);
+    if (!networkLogs.has(id)) networkLogs.set(id, []);
     const levelNames = ['log', 'info', 'warning', 'error'];
     wc.on('console-message', (_e, level, message, line, sourceId) => {
       const list = consoleLogs.get(id) || [];
@@ -509,6 +553,23 @@ function createMcpManager(deps) {
         if (t) t._mcpRefVersion = (t._mcpRefVersion || 0) + 1;
       }
     });
+    wc.on('did-navigate', (_e, url) => {
+      publishPageEvent(id, 'url', { url });
+      const rec = activeRecordings.get(id);
+      if (rec && url && !url.startsWith('about:')) {
+        rec.steps.push({ type: 'navigate', url, ts: Date.now() });
+      }
+      persistSavedAiWindows();
+    });
+    wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+      if (isMainFrame) {
+        scheduleLoginCheck(id, wc);
+        publishPageEvent(id, 'url', { url, inPage: true });
+      }
+    });
+    wc.on('page-title-updated', (_e, title) => {
+      publishPageEvent(id, 'title', { title });
+    });
     wc.on('dom-ready', () => {
       const t = wins.get(id);
       if (t && t.aiManaged) {
@@ -524,25 +585,18 @@ function createMcpManager(deps) {
         t.zoom = z; t.effectiveZoom = z;
         try { if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z); } catch {}
         scheduleLoginCheck(id, wc);
-      }
-    });
-    wc.on('did-navigate-in-page', (_e, _u, isMainFrame) => {
-      if (isMainFrame) scheduleLoginCheck(id, wc);
-    });
-    wc.on('destroyed', () => {
-      const t = wins.get(id);
-      if (t) clearTimeout(t._loginCheckTimer);
-      consoleLogs.delete(id);
-      for (const [tid, item] of pendingTakeovers.entries()) {
-        if (item.winId === id) {
-          clearTimeout(item.timer);
-          pendingTakeovers.delete(tid);
-          closeTakeoverNotification(tid);
-          emitToRenderer({ type: 'takeover-resolved', id: tid, winId: id, status: 'window_closed' });
-          item.resolve({ status: 'window_closed', note: 'AI window was closed before takeover finished.' });
+        if (activeRecordings.has(id)) {
+          wc.executeJavaScript(buildRecorderInjectScript(), true).catch(() => {});
+        }
+        for (const sub of subscriptions.values()) {
+          if (sub.winId === id && sub.events.has('dom')) {
+            wc.executeJavaScript(buildMutationObserverScript(), true).catch(() => {});
+            break;
+          }
         }
       }
     });
+    wc.on('destroyed', () => onWindowClosed(id));
   }
 
   function detachDebugger(wc) {
@@ -554,7 +608,89 @@ function createMcpManager(deps) {
     if (wc) wc._panvoCdpEnabled = false;
   }
 
-  async function ensureDebugger(wc) {
+  function wireCdpEvents(id, wc) {
+    if (wc._panvoCdpMsgHooked) return;
+    wc._panvoCdpMsgHooked = true;
+    const byReqId = new Map();
+    wc.debugger.on('message', (_e, method, params) => {
+      if (method === 'Network.requestWillBeSent') {
+        const list = networkLogs.get(id) || [];
+        const entry = {
+          requestId: params.requestId,
+          method: params.request?.method || 'GET',
+          url: String(params.request?.url || '').slice(0, 500),
+          type: params.type || 'Other',
+          requestHeaders: params.request?.headers || {},
+          postData: params.request?.postData ? String(params.request.postData).slice(0, 2000) : undefined,
+          startTime: Date.now(),
+          status: null,
+          statusText: '',
+          mimeType: '',
+          durationMs: null,
+          failed: false,
+        };
+        list.push(entry);
+        if (list.length > 200) {
+          const dropped = list.shift();
+          if (dropped) byReqId.delete(dropped.requestId);
+        }
+        byReqId.set(params.requestId, entry);
+        networkLogs.set(id, list);
+      } else if (method === 'Network.responseReceived') {
+        const entry = byReqId.get(params.requestId);
+        if (entry) {
+          entry.status = params.response?.status ?? null;
+          entry.statusText = params.response?.statusText || '';
+          entry.mimeType = params.response?.mimeType || '';
+          entry.responseHeaders = params.response?.headers || {};
+        }
+      } else if (method === 'Network.loadingFinished') {
+        const entry = byReqId.get(params.requestId);
+        if (entry) {
+          entry.durationMs = Date.now() - entry.startTime;
+          entry.encodedDataLength = params.encodedDataLength || 0;
+          publishPageEvent(id, 'network', {
+            method: entry.method,
+            url: entry.url,
+            status: entry.status,
+            durationMs: entry.durationMs,
+          });
+        }
+      } else if (method === 'Network.loadingFailed') {
+        const entry = byReqId.get(params.requestId);
+        if (entry) {
+          entry.failed = true;
+          entry.errorText = params.errorText || 'Failed';
+          entry.durationMs = Date.now() - entry.startTime;
+        }
+      } else if (method === 'Fetch.requestPaused') {
+        const rules = interceptRules.get(id) || [];
+        const reqUrl = params.request?.url || '';
+        const matched = rules.find(r => r.regex.test(reqUrl));
+        if (matched && matched.block) {
+          wc.debugger.sendCommand('Fetch.failRequest', {
+            requestId: params.requestId,
+            errorReason: 'BlockedByClient',
+          }).catch(() => {});
+        } else if (matched && matched.mock) {
+          const bodyStr = String(matched.mock.body ?? '');
+          wc.debugger.sendCommand('Fetch.fulfillRequest', {
+            requestId: params.requestId,
+            responseCode: Number(matched.mock.status) || 200,
+            responseHeaders: [
+              { name: 'Content-Type', value: matched.mock.contentType || 'application/json; charset=utf-8' },
+              { name: 'X-Panvo-Mocked', value: '1' },
+            ],
+            body: Buffer.from(bodyStr, 'utf8').toString('base64'),
+          }).catch(() => {});
+        } else {
+          wc.debugger.sendCommand('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
+        }
+      }
+    });
+  }
+
+  async function ensureDebugger(wc, winId = null) {
     if (wc.isDestroyed()) throw new Error('WebContents is destroyed.');
     if (wc._panvoCdpPromise) return wc._panvoCdpPromise;
     wc._panvoCdpPromise = (async () => {
@@ -567,8 +703,9 @@ function createMcpManager(deps) {
         wc.debugger.on('detach', () => { wc._panvoCdpEnabled = false; });
         wc.once('destroyed', () => { wc._panvoCdpEnabled = false; });
       }
+      if (winId != null) wireCdpEvents(winId, wc);
       if (!wc._panvoCdpEnabled) {
-        for (const domain of ['Page', 'Runtime', 'Overlay']) {
+        for (const domain of ['Page', 'Runtime', 'Overlay', 'Network', 'DOM', 'Accessibility']) {
           try { await wc.debugger.sendCommand(`${domain}.enable`); } catch {}
         }
         wc._panvoCdpEnabled = true;
@@ -582,8 +719,8 @@ function createMcpManager(deps) {
     }
   }
 
-  async function cdpEval(wc, expression, awaitPromise = true) {
-    const dbg = await ensureDebugger(wc);
+  async function cdpEval(wc, expression, awaitPromise = true, winId = null) {
+    const dbg = await ensureDebugger(wc, winId);
     const res = await dbg.sendCommand('Runtime.evaluate', {
       expression,
       awaitPromise,
@@ -617,7 +754,6 @@ function createMcpManager(deps) {
     } catch {}
   }
 
-  const loadWaiters = new Map(); // winId -> Set<() => void>
   function waitForPageLoad(wc, timeoutMs = 15000, signal = null, winId = null) {
     return new Promise(resolve => {
       if (wc.isDestroyed() || signal?.aborted) return resolve({ loaded: false, reason: signal?.aborted ? 'aborted' : 'destroyed' });
@@ -652,38 +788,56 @@ function createMcpManager(deps) {
     });
   }
 
-  async function resolveElementCenter(wc, ref, selector) {
-    const expr = `(() => {
-      let el = null;
-      const refId = ${JSON.stringify(ref || '')};
-      const sel = ${JSON.stringify(selector || '')};
-      if (refId) {
-        el = window.__panvoRefs && window.__panvoRefs[refId];
-        if (!el || !el.isConnected) return { error: 'Element ref "' + refId + '" is stale or detached. Call browser_snapshot again.' };
-      } else if (sel) {
-        el = document.querySelector(sel);
-        if (!el) return { error: 'No element matches selector: ' + sel };
-      } else {
-        return { error: 'Either ref, selector, or x/y coordinates must be provided.' };
+  async function resolveTargetByRefOrSelector(id, wc, ref, selector) {
+    if (ref) {
+      const snap = lastSnapshots.get(id);
+      const refEntry = snap?.refMap?.get(ref);
+      if (refEntry) {
+        const dbg = await ensureDebugger(wc, id);
+        const cdpSend = (m, p) => dbg.sendCommand(m, p);
+        const pt = await resolveRefPoint(wc, cdpSend, refEntry);
+        if (pt) {
+          return {
+            x: pt.x,
+            y: pt.y,
+            rect: { x: pt.x - 16, y: pt.y - 12, width: 32, height: 24 },
+            meta: refEntry,
+            resolvedVia: pt.resolvedVia,
+          };
+        }
       }
-      try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
-      const r = el.getBoundingClientRect();
-      if (r.width === 0 && r.height === 0) return { error: 'Target element has zero size and is not visible.' };
-      return {
-        x: Math.round(r.left + r.width / 2),
-        y: Math.round(r.top + r.height / 2),
-        rect: { x: r.left, y: r.top, width: r.width, height: r.height },
-        tag: el.tagName.toLowerCase(),
-        text: (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 80),
-      };
-    })()`;
-    const info = await cdpEval(wc, expr, false);
-    if (!info || info.error) throw new Error(info?.error || 'Failed to resolve target element.');
-    return info;
+      throw new Error(`Element ref "${ref}" is stale or detached. Call browser_snapshot again.`);
+    }
+    if (selector) {
+      const expr = `(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) return { error: 'No element matches selector: ' + ${JSON.stringify(selector)} };
+        try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) return { error: 'Target element has zero size and is not visible.' };
+        const tag = el.tagName.toLowerCase();
+        return {
+          x: Math.round(r.left + r.width / 2),
+          y: Math.round(r.top + r.height / 2),
+          rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+          meta: {
+            role: el.getAttribute('role') || (tag === 'button' ? 'button' : tag === 'a' ? 'link' : tag),
+            tag,
+            isSubmit: (tag === 'button' && (!el.type || el.type === 'submit')) || (tag === 'input' && el.type === 'submit'),
+            name: (el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\\s+/g, ' ').trim().slice(0, 100),
+            selector: ${JSON.stringify(selector)},
+          },
+        };
+      })()`;
+      const info = await cdpEval(wc, expr, false, id);
+      if (!info || info.error) throw new Error(info?.error || 'Failed to resolve selector.');
+      return { ...info, resolvedVia: 'selector' };
+    }
+    return null;
   }
 
-  async function dispatchMouseClick(wc, x, y, button = 'left', clickCount = 1) {
-    const dbg = await ensureDebugger(wc);
+  async function dispatchMouseClick(wc, x, y, button = 'left', clickCount = 1, winId = null) {
+    const dbg = await ensureDebugger(wc, winId);
     const btn = ['left', 'right', 'middle'].includes(button) ? button : 'left';
     const count = Math.min(3, Math.max(1, Number(clickCount) || 1));
     await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', clickCount: 0 });
@@ -693,21 +847,25 @@ function createMcpManager(deps) {
     }
   }
 
-  async function dispatchKey(wc, keyName, modifiers = []) {
-    const dbg = await ensureDebugger(wc);
-    let modMask = 0;
-    for (const m of (Array.isArray(modifiers) ? modifiers : [])) {
-      modMask |= (MODIFIER_BITS[m] || 0);
+  async function dispatchKey(wc, keySpec, modifiers = [], winId = null) {
+    const dbg = await ensureDebugger(wc, winId);
+    let mods = Array.isArray(modifiers) ? [...modifiers] : [];
+    let keyName = String(keySpec || '');
+    if (keyName.includes('+') && keyName.length > 1) {
+      const parts = keyName.split('+');
+      keyName = parts.pop();
+      mods = mods.concat(parts);
     }
+    let modMask = 0;
+    for (const m of mods) modMask |= (MODIFIER_BITS[m] || 0);
     const def = KEY_DEFS[keyName];
-    const key = def ? def.key : String(keyName || '');
+    const key = def ? def.key : keyName;
     const code = def ? def.code : (key.length === 1 && /[a-zA-Z]/.test(key) ? 'Key' + key.toUpperCase() : '');
     const keyCode = def ? def.keyCode : (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
     const text = def?.text || (key.length === 1 && !modMask ? key : undefined);
     await dbg.sendCommand('Input.dispatchKeyEvent', {
       type: text ? 'keyDown' : 'rawKeyDown',
-      key,
-      code,
+      key, code,
       windowsVirtualKeyCode: keyCode,
       nativeVirtualKeyCode: keyCode,
       modifiers: modMask,
@@ -715,12 +873,113 @@ function createMcpManager(deps) {
     });
     await dbg.sendCommand('Input.dispatchKeyEvent', {
       type: 'keyUp',
-      key,
-      code,
+      key, code,
       windowsVirtualKeyCode: keyCode,
       nativeVirtualKeyCode: keyCode,
       modifiers: modMask,
     });
+  }
+
+  // --- Temp Eval Grant Helpers ---
+  function checkAndConsumeTempEvalGrant(clientId, winId) {
+    const keys = [`${clientId}:${winId}`, `${clientId}:*`];
+    const now = Date.now();
+    for (const k of keys) {
+      const g = tempEvalGrants.get(k);
+      if (!g) continue;
+      if (g.expiresAt && now > g.expiresAt) {
+        tempEvalGrants.delete(k);
+        continue;
+      }
+      if (g.mode === 'once') {
+        if (g.remaining <= 0) { tempEvalGrants.delete(k); continue; }
+        g.remaining -= 1;
+        if (g.remaining <= 0) tempEvalGrants.delete(k);
+        return true;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function grantTempEval(clientId, winId, mode = 'timed', durationSec = 300) {
+    const key = `${clientId}:${winId}`;
+    const dur = Math.min(1800, Math.max(30, Number(durationSec) || 300));
+    tempEvalGrants.set(key, {
+      mode: mode === 'once' ? 'once' : 'timed',
+      remaining: mode === 'once' ? 1 : Infinity,
+      expiresAt: Date.now() + dur * 1000,
+    });
+  }
+
+  // --- AI Download Management ---
+  function handleAiDownload(winObj, item) {
+    try {
+      const cfg = getConfig();
+      const baseDir = (cfg.aiDownloadDir && cfg.aiDownloadDir.trim()) || defaultAiDownloadBaseDir();
+      const clientSlug = slugifyClient(winObj?.aiOwnerClientName || 'default');
+      const targetDir = path.join(baseDir, clientSlug);
+      fs.mkdirSync(targetDir, { recursive: true });
+      const rawName = item.getFilename() || ('download-' + Date.now());
+      const safeName = path.basename(rawName).replace(/[\\/:*?"<>|]/g, '_');
+      const ext = path.extname(safeName);
+      const stem = path.basename(safeName, ext);
+      let savePath = path.join(targetDir, safeName);
+      let n = 1;
+      while (fs.existsSync(savePath) && n < 999) {
+        savePath = path.join(targetDir, `${stem} (${n++})${ext}`);
+      }
+      item.setSavePath(savePath);
+
+      let winId = null;
+      for (const [id, w] of wins.entries()) {
+        if (w === winObj) { winId = id; break; }
+      }
+      const rec = {
+        id: 'aid_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        winId,
+        alias: winObj?.aiAlias || null,
+        clientId: winObj?.aiOwnerClientId || 'default',
+        clientName: winObj?.aiOwnerClientName || 'Default AI',
+        filename: path.basename(savePath),
+        savePath,
+        url: item.getURL(),
+        mimeType: item.getMimeType?.() || '',
+        state: 'progressing',
+        receivedBytes: 0,
+        totalBytes: item.getTotalBytes?.() || 0,
+        startedAt: Date.now(),
+        completedAt: null,
+      };
+      aiDownloads.unshift(rec);
+      if (aiDownloads.length > 100) aiDownloads.length = 100;
+
+      item.on('updated', (_ev, state) => {
+        rec.receivedBytes = item.getReceivedBytes?.() || rec.receivedBytes;
+        rec.totalBytes = item.getTotalBytes?.() || rec.totalBytes;
+        rec.state = state === 'interrupted' ? 'interrupted' : 'progressing';
+      });
+      item.once('done', (_ev, state) => {
+        rec.state = state;
+        rec.receivedBytes = item.getReceivedBytes?.() || rec.receivedBytes;
+        rec.totalBytes = item.getTotalBytes?.() || rec.totalBytes;
+        rec.savePath = item.getSavePath?.() || rec.savePath;
+        rec.completedAt = Date.now();
+        if (winId != null) {
+          publishPageEvent(winId, 'download', {
+            downloadId: rec.id,
+            filename: rec.filename,
+            savePath: rec.savePath,
+            state: rec.state,
+            totalBytes: rec.totalBytes,
+          });
+        }
+        emitToRenderer({ type: 'ai-download-updated', download: rec });
+      });
+      return rec;
+    } catch {
+      return null;
+    }
   }
 
   function listAiWindows() {
@@ -730,16 +989,22 @@ function createMcpManager(deps) {
       let pendingTakeover = null;
       for (const item of pendingTakeovers.values()) {
         if (item.winId === id) {
-          pendingTakeover = { id: item.id, reason: item.reason, createdAt: item.createdAt };
+          pendingTakeover = { id: item.id, taskId: item.taskId, reason: item.reason, createdAt: item.createdAt };
           break;
         }
       }
       out.push({
         winId: id,
+        alias: t.aiAlias || null,
+        ownerClientId: t.aiOwnerClientId || null,
+        ownerClientName: t.aiOwnerClientName || '未锁定',
+        ownerColor: t.aiOwnerColor || CLIENT_COLORS[0],
+        partition: t.aiPartition || AI_PARTITION,
         url: t.url || '',
         title: t.title || 'AI 窗口',
         mode: t.aiPip ? 'pip' : 'normal',
         privacyLocked: isPrivacyLocked(id, t),
+        recording: activeRecordings.has(id),
         loading: !!t.loading,
         pendingTakeover,
       });
@@ -747,84 +1012,290 @@ function createMcpManager(deps) {
     return out;
   }
 
-  async function handleToolCall(name, args = {}) {
+  function emitHud(winId, client, text, active = true) {
+    if (winId == null) return;
+    emitToRenderer({
+      type: 'ai-action-hud',
+      winId: Number(winId),
+      clientName: client?.name || 'AI',
+      color: client?.color || CLIENT_COLORS[0],
+      text: String(text || ''),
+      active: !!active,
+    });
+  }
+
+  function createApprovalPrompt({ kind, winId, client, reason, label, taskId, onApproved, timeoutSec = 180 }) {
+    const approvalId = 'apr_' + (approvalSeq++);
+    const t = wins.get(winId);
+    const p = new Promise(resolve => {
+      const timer = setTimeout(() => {
+        pendingApprovals.delete(approvalId);
+        closeTakeoverNotification(approvalId);
+        emitToRenderer({ type: 'approval-resolved', id: approvalId, winId, kind, status: 'timeout' });
+        finishTask(taskId, 'timeout', null, `User did not respond within ${timeoutSec}s.`);
+        resolve({ status: 'timeout', approved: false });
+      }, timeoutSec * 1000);
+      pendingApprovals.set(approvalId, {
+        id: approvalId,
+        taskId,
+        kind,
+        winId,
+        clientId: client.clientId,
+        clientName: client.name,
+        reason,
+        label,
+        createdAt: Date.now(),
+        onApproved,
+        resolve,
+        timer,
+      });
+      emitToRenderer({
+        type: kind === 'eval' ? 'eval-permission-requested' : 'dangerous-action-requested',
+        id: approvalId,
+        taskId,
+        winId,
+        clientName: client.name,
+        reason,
+        label,
+        url: t?.url || '',
+        title: t?.title || 'AI 窗口',
+      });
+      if (Notification.isSupported()) {
+        try {
+          const n = new Notification({
+            title: kind === 'eval' ? `Panvo · ${client.name} 申请临时脚本权限` : `Panvo · ${client.name} 请求危险操作确认`,
+            subtitle: t?.title || 'AI 协同窗口',
+            body: `${label ? `「${label}」` : ''}${reason}`,
+          });
+          activeNotifications.add(n);
+          takeoverNotifications.set(approvalId, n);
+          n.on('click', () => focusAiWindowFromOs(winId));
+          n.on('close', () => {
+            activeNotifications.delete(n);
+            if (takeoverNotifications.get(approvalId) === n) takeoverNotifications.delete(approvalId);
+          });
+          n.show();
+          const mw = getMainWin();
+          if (mw && !mw.isDestroyed() && !mw.isFocused()) appRef?.dock?.bounce?.('informational');
+        } catch {}
+      }
+    });
+    return { approvalId, promise: p };
+  }
+
+  async function resolveApproval(approvalId, decision = 'deny', opts = {}) {
+    const item = pendingApprovals.get(approvalId);
+    if (!item) return { ok: false, error: 'Approval request not found or already resolved.' };
+    clearTimeout(item.timer);
+    pendingApprovals.delete(approvalId);
+    closeTakeoverNotification(approvalId);
+
+    const approved = decision === 'allow' || decision === 'allow_once' || decision === 'allow_timed';
+    if (!approved) {
+      emitToRenderer({ type: 'approval-resolved', id: approvalId, winId: item.winId, kind: item.kind, status: 'denied' });
+      finishTask(item.taskId, 'denied', { approved: false, decision }, 'User denied the request.');
+      item.resolve({ status: 'denied', approved: false });
+      return { ok: true, status: 'denied' };
+    }
+
+    let execResult = { approved: true, decision };
+    try {
+      if (item.kind === 'eval') {
+        const mode = decision === 'allow_once' ? 'once' : 'timed';
+        const dur = Number(opts.durationSec) || 300;
+        grantTempEval(item.clientId, item.winId, mode, dur);
+        execResult = { approved: true, mode, durationSec: mode === 'once' ? null : dur };
+      } else if (typeof item.onApproved === 'function') {
+        execResult = await item.onApproved();
+      }
+      emitToRenderer({ type: 'approval-resolved', id: approvalId, winId: item.winId, kind: item.kind, status: 'completed' });
+      finishTask(item.taskId, 'completed', execResult, null);
+      item.resolve({ status: 'completed', approved: true, result: execResult });
+      return { ok: true, status: 'completed', result: execResult };
+    } catch (err) {
+      const msg = String(err?.message || err);
+      emitToRenderer({ type: 'approval-resolved', id: approvalId, winId: item.winId, kind: item.kind, status: 'error' });
+      finishTask(item.taskId, 'error', null, msg);
+      item.resolve({ status: 'error', approved: true, error: msg });
+      return { ok: false, error: msg };
+    }
+  }
+
+  function resolveTakeover(takeoverId, note = 'User completed manual action.') {
+    const item = pendingTakeovers.get(takeoverId);
+    if (!item) return { ok: false, error: 'Takeover request not found or already resolved.' };
+    clearTimeout(item.timer);
+    pendingTakeovers.delete(takeoverId);
+    const t = wins.get(item.winId);
+    if (t) { t.humanTakeover = false; touchAiWin(t); }
+    closeTakeoverNotification(takeoverId);
+    emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: item.winId, status: 'completed' });
+    const resObj = { status: 'completed', note, winId: item.winId, url: t?.url || '', title: t?.title || '' };
+    if (item.taskId) finishTask(item.taskId, 'completed', resObj, null);
+    item.resolve(resObj);
+    return { ok: true };
+  }
+
+  // --- Tool Execution ---
+  async function handleToolCall(rawName, args = {}, clientCtx = null) {
+    const client = clientCtx || defaultClientContext();
+    // Backward-compatible legacy tool name mapping
+    const legacyMap = {
+      browser_press_key: 'browser_key',
+      browser_get_console_logs: 'browser_get_logs',
+      browser_request_human_takeover: 'browser_request_takeover',
+    };
+    const isLegacyTakeover = rawName === 'browser_request_human_takeover';
+    const name = legacyMap[rawName] || rawName;
+
+    // Scope enforcement (browser_eval also checks tempEvalGrant inside its handler)
+    const reqScope = TOOL_SCOPES[name] || (name === 'browser_set_window_mode' ? 'interact' : null);
+    if (reqScope && name !== 'browser_eval' && !hasScope(client, reqScope)) {
+      throw new Error(`PERMISSION_DENIED: Client "${client.name}" lacks "${reqScope}" scope required for ${name}.`);
+    }
+
+    const targetWinId = args.winId !== undefined ? resolveWinId(args.winId) : null;
+    const refMeta = (targetWinId != null && args.ref) ? lastSnapshots.get(targetWinId)?.refMap?.get(args.ref) : null;
+    const hudText = formatHudAction(name, args, refMeta);
+    const t0 = Date.now();
+    if (targetWinId != null && wins.get(targetWinId)?.aiManaged) {
+      emitHud(targetWinId, client, hudText, true);
+    }
+
+    try {
+      const result = await executeToolInner(name, args, client, isLegacyTakeover);
+      pushAuditLog({
+        clientId: client.clientId,
+        clientName: client.name,
+        winId: targetWinId,
+        alias: targetWinId != null ? (wins.get(targetWinId)?.aiAlias || null) : (args.alias || null),
+        tool: name,
+        summary: hudText,
+        status: 'ok',
+        durationMs: Date.now() - t0,
+      });
+      if (targetWinId != null && wins.get(targetWinId)?.aiManaged) {
+        emitHud(targetWinId, client, hudText, false);
+      }
+      return result;
+    } catch (err) {
+      pushAuditLog({
+        clientId: client.clientId,
+        clientName: client.name,
+        winId: targetWinId,
+        alias: targetWinId != null ? (wins.get(targetWinId)?.aiAlias || null) : null,
+        tool: name,
+        summary: hudText,
+        status: 'error',
+        error: String(err?.message || err).slice(0, 200),
+        durationMs: Date.now() - t0,
+      });
+      if (targetWinId != null && wins.get(targetWinId)?.aiManaged) {
+        emitHud(targetWinId, client, '', false);
+      }
+      throw err;
+    }
+  }
+
+  async function executeToolInner(name, args, client, isLegacyTakeover) {
+    const needWrite = WRITE_TOOLS.has(name);
+
     switch (name) {
       case 'browser_list_windows': {
-        return { content: [{ type: 'text', text: JSON.stringify({ windows: listAiWindows() }, null, 2) }] };
+        return { content: [{ type: 'text', text: JSON.stringify({ windows: listAiWindows(), currentClient: { id: client.clientId, name: client.name, partition: client.partition } }, null, 2) }] };
       }
 
       case 'browser_open': {
-        const rawUrl = String(args.url || '').trim();
-        if (!rawUrl) throw new Error('url is required.');
+        const rawUrl = String(args.url || 'about:blank').trim();
         const targetUrl = validateAiUrl(rawUrl);
+        const wantAlias = args.alias ? String(args.alias).trim().slice(0, 40) : '';
         let winId = null;
         let reused = false;
-        if (!args.newWindow) {
-          const existing = listAiWindows()[0];
-          if (existing) {
-            const et = wins.get(existing.winId);
+
+        if (wantAlias) {
+          const hit = resolveWinId(wantAlias);
+          if (hit !== null && wins.get(hit)?.aiManaged) {
+            winId = hit;
+            reused = true;
+          }
+        } else if (!args.newWindow) {
+          const ownExisting = listAiWindows().find(w => w.ownerClientId === client.clientId || (!w.ownerClientId && client.isLegacy));
+          if (ownExisting) {
+            const et = wins.get(ownExisting.winId);
             if (et && et.view && !et.view.webContents.isDestroyed()) {
-              winId = existing.winId;
+              winId = ownExisting.winId;
               reused = true;
             }
           }
         }
+
         if (reused) {
-          const { t, wc } = getAiWin(winId);
+          const { t, wc } = getAiWin(winId, { requireWrite: true, client });
           attachConsoleHook(winId, wc);
           const ac = new AbortController();
           const loadP = args.waitForLoad !== false ? waitForPageLoad(wc, args.timeoutMs || 15000, ac.signal, winId) : null;
-          try {
-            await wc.loadURL(targetUrl);
-          } catch (err) {
-            if (err && err.code !== 'ERR_ABORTED') {
-              ac.abort();
-              throw err;
-            }
+          try { await wc.loadURL(targetUrl); } catch (err) {
+            if (err && err.code !== 'ERR_ABORTED') { ac.abort(); throw err; }
           }
-          emitToRenderer({ type: 'ai-window-opened', winId, url: targetUrl, title: t.title || targetUrl, reused: true });
-          if (loadP) {
-            await loadP;
-            await sleep(150);
-          }
+          if (args.mode === 'normal' || args.mode === 'pip') setAiWindowMode(winId, args.mode, false);
+          emitToRenderer({ type: 'ai-window-opened', winId, url: targetUrl, title: t.title || targetUrl, reused: true, alias: t.aiAlias || null, ownerClientName: client.name, ownerColor: client.color });
+          if (loadP) { await loadP; await sleep(150); }
+          persistSavedAiWindows();
           return {
             content: [{
               type: 'text',
               text: JSON.stringify({
-                winId,
-                reused: true,
+                winId, alias: t.aiAlias || null, reused: true,
+                ownerClientName: t.aiOwnerClientName || client.name,
                 mode: t.aiPip ? 'pip' : 'normal',
                 url: wc.isDestroyed() ? targetUrl : (wc.getURL() || targetUrl),
                 title: wc.isDestroyed() ? '' : (wc.getTitle() || ''),
-                partition: AI_PARTITION,
+                partition: t.aiPartition || client.partition,
               }, null, 2),
             }],
           };
         }
-        winId = createWin(targetUrl, null, null, false, '', { aiManaged: true, partition: AI_PARTITION });
+
+        winId = createWin(targetUrl, null, null, false, '', { aiManaged: true, partition: client.partition });
         const { t, wc } = getAiWin(winId, { allowDuringTakeover: true });
-        t.aiPip = true;
+        t.aiPip = args.mode !== 'normal';
         t.humanTakeover = false;
+        t.aiOwnerClientId = client.clientId;
+        t.aiOwnerClientName = client.name;
+        t.aiOwnerColor = client.color;
+        t.aiPartition = client.partition;
+        if (wantAlias) t.aiAlias = wantAlias;
         touchAiWin(t);
-        try { wc.setZoomFactor(0.36); } catch {}
+        try { wc.setZoomFactor(t.aiPip ? 0.36 : 1); } catch {}
         attachConsoleHook(winId, wc);
-        emitToRenderer({ type: 'ai-window-opened', winId, url: targetUrl, title: t.title || targetUrl, pip: true });
-        if (args.waitForLoad !== false) {
+        emitToRenderer({
+          type: 'ai-window-opened',
+          winId,
+          url: targetUrl,
+          title: t.title || targetUrl,
+          pip: t.aiPip,
+          alias: t.aiAlias || null,
+          ownerClientName: client.name,
+          ownerColor: client.color,
+        });
+        if (args.waitForLoad !== false && targetUrl !== 'about:blank') {
           const loadRes = await waitForPageLoad(wc, args.timeoutMs || 15000, null, winId);
           if (loadRes?.reason === 'fail') throw new Error(`Failed to load URL: ${targetUrl}`);
           if (loadRes?.reason === 'destroyed') throw new Error(`Window #${winId} closed while loading.`);
           await sleep(150);
         }
+        persistSavedAiWindows();
+        sendState();
         return {
           content: [{
             type: 'text',
             text: JSON.stringify({
-              winId,
-              reused: false,
+              winId, alias: t.aiAlias || null, reused: false,
+              ownerClientName: client.name,
               mode: t.aiPip ? 'pip' : 'normal',
               url: wc.isDestroyed() ? targetUrl : (wc.getURL() || targetUrl),
               title: wc.isDestroyed() ? '' : (wc.getTitle() || ''),
-              partition: AI_PARTITION,
+              partition: client.partition,
             }, null, 2),
           }],
         };
@@ -836,8 +1307,76 @@ function createMcpManager(deps) {
         return { content: [{ type: 'text', text: JSON.stringify(res) }] };
       }
 
+      case 'browser_rename_window': {
+        const { id, t } = getAiWin(args.winId, { requireWrite: true, client });
+        const alias = String(args.alias || '').trim().slice(0, 40);
+        if (!alias) throw new Error('alias is required.');
+        for (const [otherId, other] of wins.entries()) {
+          if (otherId !== id && other?.aiManaged && other.aiAlias && other.aiAlias.toLowerCase() === alias.toLowerCase()) {
+            throw new Error(`Alias "${alias}" is already used by window #${otherId}.`);
+          }
+        }
+        t.aiAlias = alias;
+        persistSavedAiWindows();
+        emitToRenderer({ type: 'ai-window-updated', winId: id, alias, ownerClientName: t.aiOwnerClientName });
+        sendState();
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: true, winId: id, alias }) }] };
+      }
+
+      case 'browser_restore_windows': {
+        const cfg = getConfig();
+        const saved = Array.isArray(cfg.savedAiWindows) ? cfg.savedAiWindows : [];
+        const filterSet = Array.isArray(args.aliases) && args.aliases.length
+          ? new Set(args.aliases.map(a => String(a).trim().toLowerCase()))
+          : null;
+        const candidates = saved.filter(item => {
+          if (item.clientId && item.clientId !== client.clientId && !hasScope(client, 'admin')) return false;
+          if (filterSet && !filterSet.has(String(item.alias || '').toLowerCase())) return false;
+          return true;
+        });
+        const restored = [];
+        for (const item of candidates) {
+          if (item.alias && resolveWinId(item.alias) !== null) {
+            restored.push({ alias: item.alias, winId: resolveWinId(item.alias), alreadyOpen: true, url: item.url });
+            continue;
+          }
+          const res = await executeToolInner('browser_open', {
+            url: item.url || 'about:blank',
+            alias: item.alias || undefined,
+            newWindow: true,
+            waitForLoad: false,
+          }, client, false);
+          try { restored.push(JSON.parse(res.content[0].text)); } catch {}
+        }
+        return { content: [{ type: 'text', text: JSON.stringify({ restoredCount: restored.length, windows: restored }, null, 2) }] };
+      }
+
+      case 'browser_release_window': {
+        const action = args.action === 'claim' ? 'claim' : 'release';
+        const { id, t } = getAiWin(args.winId, { allowDuringTakeover: true });
+        if (action === 'release') {
+          if (t.aiOwnerClientId && t.aiOwnerClientId !== client.clientId && !hasScope(client, 'admin')) {
+            throw new Error(`Only the owner "${t.aiOwnerClientName}" or an admin can release window #${id}.`);
+          }
+          t.aiOwnerClientId = null;
+          t.aiOwnerClientName = null;
+          emitToRenderer({ type: 'ai-window-updated', winId: id, alias: t.aiAlias || null, ownerClientName: null });
+          sendState();
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: true, winId: id, action: 'released', ownerClientName: null }) }] };
+        }
+        if (t.aiOwnerClientId && t.aiOwnerClientId !== client.clientId && !hasScope(client, 'admin')) {
+          throw new Error(`Window #${id} is currently owned by "${t.aiOwnerClientName}".`);
+        }
+        t.aiOwnerClientId = client.clientId;
+        t.aiOwnerClientName = client.name;
+        t.aiOwnerColor = client.color;
+        emitToRenderer({ type: 'ai-window-updated', winId: id, alias: t.aiAlias || null, ownerClientName: client.name, ownerColor: client.color });
+        sendState();
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: true, winId: id, action: 'claimed', ownerClientName: client.name }) }] };
+      }
+
       case 'browser_navigate': {
-        const { id, wc } = getAiWin(args.winId);
+        const { id, wc } = getAiWin(args.winId, { requireWrite: needWrite, client });
         const action = args.action || 'goto';
         let loadP = null;
         if (action === 'back') {
@@ -858,21 +1397,17 @@ function createMcpManager(deps) {
           const targetUrl = validateAiUrl(args.url);
           const ac = new AbortController();
           loadP = args.waitForLoad !== false ? waitForPageLoad(wc, args.timeoutMs || 15000, ac.signal, id) : null;
-          try {
-            await wc.loadURL(targetUrl);
-          } catch (err) {
-            if (err && err.code !== 'ERR_ABORTED') {
-              ac.abort();
-              throw err;
-            }
+          try { await wc.loadURL(targetUrl); } catch (err) {
+            if (err && err.code !== 'ERR_ABORTED') { ac.abort(); throw err; }
           }
         }
         if (loadP) await loadP;
+        persistSavedAiWindows();
         return {
           content: [{
             type: 'text',
             text: JSON.stringify({
-              winId: Number(args.winId),
+              winId: id,
               url: wc.isDestroyed() ? '' : wc.getURL(),
               title: wc.isDestroyed() ? '' : wc.getTitle(),
             }, null, 2),
@@ -881,202 +1416,200 @@ function createMcpManager(deps) {
       }
 
       case 'browser_close': {
-        const { id } = getAiWin(args.winId, { allowDuringTakeover: true });
+        const { id } = getAiWin(args.winId, { allowDuringTakeover: true, requireWrite: true, client });
         closeWin(id);
         emitToRenderer({ type: 'ai-window-closed', winId: id });
+        persistSavedAiWindows();
         return { content: [{ type: 'text', text: JSON.stringify({ closed: true, winId: id }) }] };
       }
 
       case 'browser_snapshot': {
         const { id, wc } = getAiWin(args.winId);
         attachConsoleHook(id, wc);
-        const maxEl = Math.min(300, Math.max(10, Number(args.maxElements) || 150));
-        const includeText = args.includeText !== false;
-        const snapshotExpr = `(() => {
-          const maxEl = ${maxEl};
-          const includeText = ${includeText ? 'true' : 'false'};
-          const refs = Object.create(null);
-          window.__panvoRefs = refs;
-          const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
-          const vh = window.innerHeight || document.documentElement.clientHeight || 800;
-          const selector = [
-            'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select', 'summary',
-            '[role="button"]', '[role="link"]', '[role="textbox"]', '[role="searchbox"]',
-            '[role="checkbox"]', '[role="radio"]', '[role="combobox"]', '[role="tab"]',
-            '[role="menuitem"]', '[role="switch"]', '[role="option"]', '[contenteditable="true"]',
-            '[onclick]', '[tabindex]:not([tabindex="-1"])'
-          ].join(',');
-          const seen = new Set();
-          const candidates = document.querySelectorAll(selector);
-          const elements = [];
-          let idx = 0;
-          const clean = s => String(s || '').replace(/\\s+/g, ' ').trim();
-          const labelFor = el => {
-            const aria = clean(el.getAttribute('aria-label'));
-            if (aria) return aria;
-            const labelledBy = el.getAttribute('aria-labelledby');
-            if (labelledBy) {
-              const t = labelledBy.split(/\\s+/).map(x => clean(document.getElementById(x)?.innerText)).filter(Boolean).join(' ');
-              if (t) return t;
-            }
-            if (el.id) {
-              const lbl = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
-              if (lbl) { const t = clean(lbl.innerText); if (t) return t; }
-            }
-            const wrapLbl = el.closest && el.closest('label');
-            if (wrapLbl) { const t = clean(wrapLbl.innerText); if (t) return t; }
-            return clean(el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || el.innerText || el.textContent || '');
-          };
-          for (const el of candidates) {
-            if (seen.has(el)) continue;
-            seen.add(el);
-            const cs = getComputedStyle(el);
-            if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
-            const r = el.getBoundingClientRect();
-            if (r.width < 2 || r.height < 2) continue;
-            if (r.bottom < -200 || r.top > vh + 1200) continue;
-            const tag = el.tagName.toLowerCase();
-            const role = el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'button' ? 'button' : tag === 'input' ? (el.type || 'textbox') : tag);
-            const name = labelFor(el).slice(0, 100);
-            if (!name && tag !== 'input' && tag !== 'textarea' && tag !== 'select' && !el.isContentEditable) continue;
-            const ref = 'e' + (++idx);
-            refs[ref] = el;
-            const item = {
-              ref,
-              tag,
-              role,
-              name,
-              rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)],
-            };
-            if (tag === 'a') {
-              const hrefStr = typeof el.href === 'string' ? el.href : (el.href?.baseVal || el.getAttribute('href') || '');
-              if (hrefStr) item.href = hrefStr.slice(0, 180);
-            }
-            if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-              item.type = el.type || tag;
-              const ac = String(el.getAttribute('autocomplete') || '');
-              const nm = String(el.name || '') + ' ' + String(el.id || '');
-              const isSens = el.type === 'password' || el.type === 'email' || el.type === 'tel'
-                || /password|username|email|one-time-code|cc-/i.test(ac)
-                || /pass|pwd|user|login|email|phone|mobile|otp|code|token|secret/i.test(nm);
-              if (el.type === 'checkbox' || el.type === 'radio') item.checked = !!el.checked;
-              else if (isSens) item.sensitive = true;
-              else item.value = String(el.value || '').slice(0, 120);
-              if (el.disabled) item.disabled = true;
-            }
-            if (el.getAttribute('aria-expanded') != null) item.expanded = el.getAttribute('aria-expanded') === 'true';
-            elements.push(item);
-            if (elements.length >= maxEl) break;
-          }
-          let textPreview = '';
-          if (includeText && document.body) {
-            textPreview = String(document.body.innerText || '').replace(/[ \\t]+/g, ' ').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 4000);
-          }
-          return {
-            url: location.href,
-            title: document.title,
-            viewport: { width: vw, height: vh },
-            scroll: {
-              x: Math.round(window.scrollX),
-              y: Math.round(window.scrollY),
-              maxY: Math.max(0, Math.round((document.documentElement.scrollHeight || 0) - vh)),
-            },
-            elementCount: elements.length,
-            elements,
-            textPreview,
-          };
-        })()`;
-        const data = await cdpEval(wc, snapshotExpr, false);
-        return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
-      }
+        let cdpSend = null;
+        try {
+          const dbg = await ensureDebugger(wc, id);
+          cdpSend = (m, p) => dbg.sendCommand(m, p);
+        } catch {}
+        const prevSnap = lastSnapshots.get(id);
+        const snap = await captureAxSnapshot(wc, cdpSend, {
+          maxNodes: args.maxNodes || args.maxElements || 250,
+          includeText: args.includeText !== false,
+        });
+        lastSnapshots.set(id, snap);
 
-      case 'browser_click': {
-        const { wc } = getAiWin(args.winId);
-        let x, y, targetInfo = null;
-        if (args.ref || args.selector) {
-          targetInfo = await resolveElementCenter(wc, args.ref, args.selector);
-          x = targetInfo.x;
-          y = targetInfo.y;
-          await highlightRectBriefly(wc, targetInfo.rect);
-        } else if (typeof args.x === 'number' && typeof args.y === 'number') {
-          x = Math.round(args.x);
-          y = Math.round(args.y);
-          await highlightRectBriefly(wc, { x: x - 12, y: y - 12, width: 24, height: 24 });
-        } else {
-          throw new Error('Provide ref, selector, or x and y coordinates.');
+        if (args.diff) {
+          const diff = diffSnapshots(prevSnap, snap);
+          return {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                winId: id,
+                url: snap.url,
+                title: snap.title,
+                source: snap.source,
+                diff,
+                tree: snap.treeText.slice(0, 6000),
+              }, null, 2),
+            }],
+          };
         }
-        await dispatchMouseClick(wc, x, y, args.button || 'left', args.clickCount || 1);
-        await sleep(120);
         return {
           content: [{
             type: 'text',
             text: JSON.stringify({
-              clicked: true,
-              x,
-              y,
-              target: targetInfo ? { tag: targetInfo.tag, text: targetInfo.text } : null,
-              url: wc.isDestroyed() ? '' : wc.getURL(),
-            }),
+              winId: id,
+              url: snap.url,
+              title: snap.title,
+              source: snap.source,
+              elementCount: snap.elements.length,
+              tree: snap.treeText,
+              textPreview: snap.text || '',
+            }, null, 2),
           }],
         };
+      }
+
+      case 'browser_click': {
+        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        let x, y, targetMeta = null, rect = null, resolvedVia = 'coords';
+        if (args.ref || args.selector) {
+          const info = await resolveTargetByRefOrSelector(id, wc, args.ref, args.selector);
+          x = info.x; y = info.y; targetMeta = info.meta; rect = info.rect; resolvedVia = info.resolvedVia;
+        } else if (typeof args.x === 'number' && typeof args.y === 'number') {
+          x = Math.round(args.x); y = Math.round(args.y);
+          rect = { x: x - 12, y: y - 12, width: 24, height: 24 };
+        } else {
+          throw new Error('Provide ref, selector, or x and y coordinates.');
+        }
+
+        const doClick = async () => {
+          await highlightRectBriefly(wc, rect);
+          await dispatchMouseClick(wc, x, y, args.button || 'left', args.clickCount || 1, id);
+          await sleep(120);
+          return {
+            clicked: true, winId: id, x, y, resolvedVia,
+            target: targetMeta ? { ref: targetMeta.ref || null, role: targetMeta.role, name: targetMeta.name } : null,
+            url: wc.isDestroyed() ? '' : wc.getURL(),
+          };
+        };
+
+        const danger = isDangerousAction('browser_click', targetMeta, args);
+        const cfg = getConfig();
+        if (danger.dangerous && (args.requireConfirm === true || cfg.confirmDangerousActions !== false)) {
+          const task = createTask('dangerous_confirm', {
+            clientId: client.clientId,
+            clientName: client.name,
+            winId: id,
+            summary: `确认危险操作：${danger.label}`,
+          });
+          const { approvalId, promise } = createApprovalPrompt({
+            kind: 'dangerous',
+            winId: id,
+            client,
+            reason: danger.reason,
+            label: danger.label,
+            taskId: task.id,
+            onApproved: doClick,
+          });
+          task.onCancel = () => resolveApproval(approvalId, 'deny');
+          if (args.async !== false) {
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  requiresConfirmation: true,
+                  status: 'pending',
+                  taskId: task.id,
+                  approvalId,
+                  winId: id,
+                  label: danger.label,
+                  reason: danger.reason,
+                  hint: 'Dangerous action paused for user confirmation. Poll browser_task_status with taskId.',
+                }, null, 2),
+              }],
+            };
+          }
+          const outcome = await promise;
+          return { content: [{ type: 'text', text: JSON.stringify(outcome, null, 2) }] };
+        }
+
+        const clickRes = await doClick();
+        return { content: [{ type: 'text', text: JSON.stringify(clickRes) }] };
       }
 
       case 'browser_type': {
-        const { wc } = getAiWin(args.winId);
+        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
         const text = String(args.text ?? '');
-        if (args.ref || args.selector) {
-          const info = await resolveElementCenter(wc, args.ref, args.selector);
+        if (args.ref) {
+          const refEntry = lastSnapshots.get(id)?.refMap?.get(args.ref);
+          if (!refEntry) throw new Error(`Element ref "${args.ref}" not found. Call browser_snapshot first.`);
+          const dbg = await ensureDebugger(wc, id);
+          await focusRefNode(wc, (m, p) => dbg.sendCommand(m, p), refEntry);
+        } else if (args.selector) {
+          const info = await resolveTargetByRefOrSelector(id, wc, null, args.selector);
           await highlightRectBriefly(wc, info.rect);
-          await dispatchMouseClick(wc, info.x, info.y, 'left', 1);
-          await cdpEval(wc, `(() => {
-            const el = ${args.ref ? `window.__panvoRefs && window.__panvoRefs[${JSON.stringify(args.ref)}]` : `document.querySelector(${JSON.stringify(args.selector)})`};
-            if (el && el.focus) el.focus();
-          })()`, false);
+          await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
         }
         if (args.clear) {
-          await dispatchKey(wc, 'a', [process.platform === 'darwin' ? 'Meta' : 'Control']);
-          await dispatchKey(wc, 'Backspace', []);
+          await dispatchKey(wc, 'a', [process.platform === 'darwin' ? 'Meta' : 'Control'], id);
+          await dispatchKey(wc, 'Backspace', [], id);
         }
-        const dbg = await ensureDebugger(wc);
+        const dbg = await ensureDebugger(wc, id);
+        if (text) await dbg.sendCommand('Input.insertText', { text });
+        if (args.submit) await dispatchKey(wc, 'Enter', [], id);
+        return { content: [{ type: 'text', text: JSON.stringify({ typed: true, length: text.length, submitted: !!args.submit }) }] };
+      }
+
+      case 'browser_paste': {
+        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        const text = String(args.text ?? '');
+        if (args.ref) {
+          const refEntry = lastSnapshots.get(id)?.refMap?.get(args.ref);
+          if (!refEntry) throw new Error(`Element ref "${args.ref}" not found. Call browser_snapshot first.`);
+          const dbg = await ensureDebugger(wc, id);
+          await focusRefNode(wc, (m, p) => dbg.sendCommand(m, p), refEntry);
+        } else if (args.selector) {
+          const info = await resolveTargetByRefOrSelector(id, wc, null, args.selector);
+          await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
+        }
+        if (args.clear) {
+          await dispatchKey(wc, 'a', [process.platform === 'darwin' ? 'Meta' : 'Control'], id);
+          await dispatchKey(wc, 'Backspace', [], id);
+        }
+        const dbg = await ensureDebugger(wc, id);
+        // CDP Input.insertText inserts multi-line text atomically into Monaco, CodeMirror, ProseMirror, contenteditable, textarea, input
         if (text) {
           await dbg.sendCommand('Input.insertText', { text });
         }
-        if (args.submit) {
-          await dispatchKey(wc, 'Enter', []);
-        }
-        return {
-          content: [{
-            type: 'text',
-            text: JSON.stringify({ typed: true, length: text.length, submitted: !!args.submit }),
-          }],
-        };
+        return { content: [{ type: 'text', text: JSON.stringify({ pasted: true, length: text.length, lines: text.split('\n').length }) }] };
       }
 
-      case 'browser_press_key': {
-        const { wc } = getAiWin(args.winId);
+      case 'browser_key': {
+        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
         if (!args.key) throw new Error('key is required.');
-        await dispatchKey(wc, String(args.key), args.modifiers || []);
+        await dispatchKey(wc, String(args.key), args.modifiers || [], id);
         return { content: [{ type: 'text', text: JSON.stringify({ pressed: args.key, modifiers: args.modifiers || [] }) }] };
       }
 
       case 'browser_scroll': {
-        const { wc } = getAiWin(args.winId);
-        if (args.ref || args.selector) {
-          const info = await resolveElementCenter(wc, args.ref, args.selector);
+        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        if ((args.ref || args.selector) && !args.deltaY && !args.deltaX && !args.to) {
+          const info = await resolveTargetByRefOrSelector(id, wc, args.ref, args.selector);
           await highlightRectBriefly(wc, info.rect);
-          return { content: [{ type: 'text', text: JSON.stringify({ scrolledTo: info }) }] };
+          return { content: [{ type: 'text', text: JSON.stringify({ scrolledTo: info.meta || { x: info.x, y: info.y } }) }] };
         }
-        const dir = args.direction || 'down';
-        const amt = Math.min(5000, Math.max(50, Number(args.amount) || 600));
-        if (dir === 'top') {
-          await cdpEval(wc, 'window.scrollTo({ top: 0, behavior: "instant" }); window.scrollY;', false);
-        } else if (dir === 'bottom') {
-          await cdpEval(wc, 'window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }); window.scrollY;', false);
+        const to = args.to || args.direction;
+        if (to === 'top') {
+          await cdpEval(wc, 'window.scrollTo({ top: 0, behavior: "instant" }); window.scrollY;', false, id);
+        } else if (to === 'bottom') {
+          await cdpEval(wc, 'window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }); window.scrollY;', false, id);
         } else {
-          const dbg = await ensureDebugger(wc);
-          const vp = await cdpEval(wc, '({ w: window.innerWidth || 800, h: window.innerHeight || 600 })', false).catch(() => ({ w: 800, h: 600 }));
-          const dx = dir === 'right' ? amt : dir === 'left' ? -amt : 0;
-          const dy = dir === 'down' ? amt : dir === 'up' ? -amt : 0;
+          const dbg = await ensureDebugger(wc, id);
+          const vp = await cdpEval(wc, '({ w: window.innerWidth || 800, h: window.innerHeight || 600 })', false, id).catch(() => ({ w: 800, h: 600 }));
+          const amt = Math.min(5000, Math.max(50, Number(args.amount) || 500));
+          const dx = args.deltaX !== undefined ? Number(args.deltaX) : (to === 'right' ? amt : to === 'left' ? -amt : 0);
+          const dy = args.deltaY !== undefined ? Number(args.deltaY) : (to === 'up' ? -amt : to === 'left' || to === 'right' ? 0 : amt);
           await dbg.sendCommand('Input.dispatchMouseEvent', {
             type: 'mouseWheel',
             x: Math.max(10, Math.round((vp?.w || 800) / 2)),
@@ -1086,52 +1619,68 @@ function createMcpManager(deps) {
           });
         }
         await sleep(100);
-        const pos = await cdpEval(wc, '({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) })', false);
-        return { content: [{ type: 'text', text: JSON.stringify({ scrolled: true, direction: dir, position: pos }) }] };
+        const pos = await cdpEval(wc, '({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) })', false, id);
+        return { content: [{ type: 'text', text: JSON.stringify({ scrolled: true, position: pos }) }] };
       }
 
       case 'browser_wait': {
-        const { wc } = getAiWin(args.winId);
-        if (args.ms === undefined && !args.selector && !args.text) {
-          throw new Error('browser_wait requires at least one of ms, selector, or text.');
+        const { id } = getAiWin(args.winId);
+        if (args.ms === undefined && !args.selector && !args.text && !args.urlIncludes) {
+          throw new Error('browser_wait requires at least one of ms, selector, text, or urlIncludes.');
         }
-        if (args.ms !== undefined && !args.selector && !args.text) {
-          const msNum = Number(args.ms);
-          if (!Number.isFinite(msNum) || msNum < 0) throw new Error('Invalid ms parameter.');
-          const dur = Math.min(30000, Math.max(100, msNum));
-          await sleep(dur);
-          return { content: [{ type: 'text', text: JSON.stringify({ waitedMs: dur }) }] };
-        }
-        const timeoutMs = Math.min(30000, Math.max(500, Number(args.timeoutMs) || 10000));
-        const deadline = Date.now() + timeoutMs;
-        while (Date.now() < deadline) {
-          const { wc: curWc } = getAiWin(args.winId);
-          let matched = false;
-          try {
-            matched = await cdpEval(curWc, `(() => {
-              const sel = ${JSON.stringify(args.selector || '')};
-              const txt = ${JSON.stringify(args.text || '')};
-              if (sel && !document.querySelector(sel)) return false;
-              if (txt) {
-                const b = document.body;
-                if (!b || !(b.textContent || '').includes(txt)) return false;
-                if (!(b.innerText || '').includes(txt)) return false;
-              }
-              return true;
-            })()`, false);
-          } catch (err) {
-            const msg = String(err?.message || err || '');
-            if (/SyntaxError|not a valid selector/i.test(msg)) throw err;
+        const runWait = async (signal) => {
+          if (args.ms !== undefined && !args.selector && !args.text && !args.urlIncludes) {
+            const dur = Math.min(30000, Math.max(50, Number(args.ms) || 100));
+            await sleep(dur);
+            return { waitedMs: dur };
           }
-          if (matched) return { content: [{ type: 'text', text: JSON.stringify({ matched: true, selector: args.selector || null, text: args.text || null }) }] };
-          await sleep(250);
+          const timeoutMs = Math.min(60000, Math.max(500, Number(args.timeoutMs) || 10000));
+          const deadline = Date.now() + timeoutMs;
+          while (Date.now() < deadline) {
+            if (signal?.aborted) return { cancelled: true };
+            const { wc: curWc } = getAiWin(id);
+            if (args.urlIncludes && String(curWc.getURL() || '').includes(String(args.urlIncludes))) {
+              if (!args.selector && !args.text) return { matched: true, url: curWc.getURL() };
+            }
+            let matched = !args.selector && !args.text;
+            if (!matched) {
+              matched = await cdpEval(curWc, `(() => {
+                const sel = ${JSON.stringify(args.selector || '')};
+                const txt = ${JSON.stringify(args.text || '')};
+                if (sel && !document.querySelector(sel)) return false;
+                if (txt && !(document.body?.innerText || '').includes(txt)) return false;
+                return true;
+              })()`, false, id).catch(() => false);
+            }
+            const urlOk = !args.urlIncludes || String(curWc.getURL() || '').includes(String(args.urlIncludes));
+            if (matched && urlOk) return { matched: true, selector: args.selector || null, text: args.text || null, url: curWc.getURL() };
+            await sleep(250);
+          }
+          throw new Error(`Wait timed out after ${timeoutMs}ms.`);
+        };
+
+        if (args.async) {
+          const ac = new AbortController();
+          const task = createTask('wait', {
+            status: 'running',
+            clientId: client.clientId,
+            clientName: client.name,
+            winId: id,
+            summary: `等待页面条件`,
+            onCancel: () => ac.abort(),
+          });
+          runWait(ac.signal)
+            .then(r => finishTask(task.id, ac.signal.aborted ? 'cancelled' : 'completed', r, null))
+            .catch(e => finishTask(task.id, 'timeout', null, String(e?.message || e)));
+          return { content: [{ type: 'text', text: JSON.stringify({ taskId: task.id, status: 'running', winId: id }) }] };
         }
-        throw new Error(`Wait timed out after ${timeoutMs}ms.`);
+        const res = await runWait(null);
+        return { content: [{ type: 'text', text: JSON.stringify(res) }] };
       }
 
       case 'browser_screenshot': {
-        const { wc } = getAiWin(args.winId);
-        const dbg = await ensureDebugger(wc);
+        const { id, wc } = getAiWin(args.winId);
+        const dbg = await ensureDebugger(wc, id);
         const format = args.format === 'png' ? 'png' : 'jpeg';
         const quality = Math.min(100, Math.max(10, Number(args.quality) || 80));
         const params = { format, ...(format === 'jpeg' ? { quality } : {}) };
@@ -1141,17 +1690,18 @@ function createMcpManager(deps) {
         return {
           content: [
             { type: 'image', data: shot.data, mimeType: format === 'png' ? 'image/png' : 'image/jpeg' },
-            { type: 'text', text: JSON.stringify({ winId: Number(args.winId), url: wc.getURL(), title: wc.getTitle(), format }) },
+            { type: 'text', text: JSON.stringify({ winId: id, url: wc.getURL(), title: wc.getTitle(), format }) },
           ],
         };
       }
 
-      case 'browser_get_console_logs': {
+      case 'browser_get_logs': {
         const { id, wc } = getAiWin(args.winId);
         attachConsoleHook(id, wc);
         let logs = consoleLogs.get(id) || [];
         if (args.level && args.level !== 'all') {
-          logs = logs.filter(l => l.level === args.level);
+          const lv = args.level === 'warn' ? 'warning' : args.level;
+          logs = logs.filter(l => l.level === lv || l.level === args.level);
         }
         const limit = Math.min(200, Math.max(1, Number(args.limit) || 50));
         const result = logs.slice(-limit);
@@ -1159,55 +1709,187 @@ function createMcpManager(deps) {
         return { content: [{ type: 'text', text: JSON.stringify({ count: result.length, logs: result }, null, 2) }] };
       }
 
-      case 'browser_eval': {
-        if (!getConfig().allowEval) {
-          throw new Error('browser_eval is disabled by default for security. Enable "Allow page script execution (browser_eval)" in Panvo Settings -> AI Collab to opt in.');
+      case 'browser_get_network': {
+        const { id, wc } = getAiWin(args.winId);
+        attachConsoleHook(id, wc);
+        try { await ensureDebugger(wc, id); } catch {}
+        let list = (networkLogs.get(id) || []).slice();
+        if (args.urlIncludes) {
+          const sub = String(args.urlIncludes).toLowerCase();
+          list = list.filter(r => r.url.toLowerCase().includes(sub));
         }
-        const { wc } = getAiWin(args.winId);
+        if (args.method) {
+          const m = String(args.method).toUpperCase();
+          list = list.filter(r => r.method.toUpperCase() === m);
+        }
+        if (args.statusMin !== undefined) {
+          const min = Number(args.statusMin);
+          list = list.filter(r => r.status != null && r.status >= min);
+        }
+        const limit = Math.min(200, Math.max(1, Number(args.limit) || 40));
+        const slice = list.slice(-limit).map(r => ({ ...r }));
+        if (args.includeBody) {
+          try {
+            const dbg = await ensureDebugger(wc, id);
+            for (const item of slice.slice(-10)) {
+              try {
+                const bodyRes = await dbg.sendCommand('Network.getResponseBody', { requestId: item.requestId });
+                if (bodyRes && typeof bodyRes.body === 'string') {
+                  item.responseBody = bodyRes.base64Encoded ? '[base64 omitted]' : bodyRes.body.slice(0, 16384);
+                }
+              } catch {}
+            }
+          } catch {}
+        }
+        if (args.clear) networkLogs.set(id, []);
+        return { content: [{ type: 'text', text: JSON.stringify({ count: slice.length, requests: slice }, null, 2) }] };
+      }
+
+      case 'browser_intercept_network': {
+        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        const action = args.action || 'list';
+        const rules = interceptRules.get(id) || [];
+        if (action === 'list') {
+          return { content: [{ type: 'text', text: JSON.stringify({ count: rules.length, rules: rules.map(r => ({ id: r.id, urlPattern: r.urlPattern, block: !!r.block, hasMock: !!r.mock })) }, null, 2) }] };
+        }
+        if (action === 'clear') {
+          interceptRules.set(id, []);
+          try {
+            const dbg = await ensureDebugger(wc, id);
+            await dbg.sendCommand('Fetch.disable').catch(() => {});
+          } catch {}
+          return { content: [{ type: 'text', text: JSON.stringify({ cleared: true, winId: id }) }] };
+        }
+        if (action === 'add') {
+          if (!args.urlPattern) throw new Error('urlPattern is required when action is "add".');
+          const rule = {
+            id: 'rule_' + (ruleSeq++),
+            urlPattern: String(args.urlPattern),
+            regex: wildcardToRegExp(args.urlPattern),
+            block: !!args.block,
+            mock: args.mock || null,
+          };
+          rules.push(rule);
+          interceptRules.set(id, rules);
+          try {
+            const dbg = await ensureDebugger(wc, id);
+            await dbg.sendCommand('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+          } catch {}
+          return { content: [{ type: 'text', text: JSON.stringify({ added: true, ruleId: rule.id, totalRules: rules.length }) }] };
+        }
+        throw new Error(`Unsupported intercept action: ${action}`);
+      }
+
+      case 'browser_eval': {
+        const cfg = getConfig();
+        const winIdResolved = resolveWinId(args.winId);
+        const hasPermanent = cfg.allowEval && hasScope(client, 'eval');
+        const hasTemp = winIdResolved !== null && checkAndConsumeTempEvalGrant(client.clientId, winIdResolved);
+        if (!hasPermanent && !hasTemp) {
+          throw new Error(
+            'browser_eval is disabled by default for security. Enable "Allow page script execution (browser_eval)" in Panvo Settings -> AI Collab, or call browser_request_eval_permission to request temporary user approval.'
+          );
+        }
+        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
         if (!args.expression) throw new Error('expression is required.');
-        const val = await cdpEval(wc, String(args.expression), true);
+        const val = await cdpEval(wc, String(args.expression), true, id);
         return { content: [{ type: 'text', text: JSON.stringify({ result: val }, null, 2) }] };
       }
 
-      case 'browser_request_human_takeover': {
-        const { id, t, wc } = getAiWin(args.winId, { allowDuringTakeover: true });
+      case 'browser_request_eval_permission': {
+        const { id } = getAiWin(args.winId, { allowDuringTakeover: true });
+        const reason = String(args.reason || 'AI 申请临时执行页面脚本').trim();
+        const mode = args.mode === 'once' ? 'once' : 'timed';
+        const durationSec = Math.min(1800, Math.max(30, Number(args.durationSec) || 300));
+        const task = createTask('eval_permission', {
+          clientId: client.clientId,
+          clientName: client.name,
+          winId: id,
+          summary: `申请临时脚本权限 (${mode === 'once' ? '仅一次' : `${Math.round(durationSec / 60)}分钟`})`,
+        });
+        const { approvalId, promise } = createApprovalPrompt({
+          kind: 'eval',
+          winId: id,
+          client,
+          reason,
+          label: mode === 'once' ? '仅允许本次执行' : `临时允许 ${Math.round(durationSec / 60)} 分钟`,
+          taskId: task.id,
+        });
+        task.onCancel = () => resolveApproval(approvalId, 'deny');
+        if (args.async !== false) {
+          return {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                taskId: task.id,
+                approvalId,
+                status: 'pending',
+                winId: id,
+                mode,
+                durationSec,
+                hint: 'Eval permission request sent to user. Poll browser_task_status with taskId.',
+              }, null, 2),
+            }],
+          };
+        }
+        const outcome = await promise;
+        return { content: [{ type: 'text', text: JSON.stringify(outcome, null, 2) }] };
+      }
+
+      case 'browser_request_takeover': {
+        const { id, t, wc } = getAiWin(args.winId, { allowDuringTakeover: true, requireWrite: true, client });
         t.humanTakeover = true;
         detachDebugger(wc);
         const reason = String(args.reason || '需要人工协助完成当前操作').trim();
-        const timeoutSec = Math.min(600, Math.max(15, Number(args.timeoutSec) || 300));
+        const timeoutMs = args.timeoutMs ? Math.min(600000, Math.max(15000, Number(args.timeoutMs))) : Math.min(600, Math.max(15, Number(args.timeoutSec) || 300)) * 1000;
         const takeoverId = 'tk_' + (takeoverSeq++);
-        const result = await new Promise(resolve => {
+        const task = createTask('takeover', {
+          clientId: client.clientId,
+          clientName: client.name,
+          winId: id,
+          summary: `人工接管：${reason.slice(0, 40)}`,
+        });
+        const waitPromise = new Promise(resolve => {
           const timer = setTimeout(() => {
             pendingTakeovers.delete(takeoverId);
             const cur = wins.get(id);
             if (cur && cur.aiPip) cur.humanTakeover = false;
             closeTakeoverNotification(takeoverId);
             emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: id, status: 'timeout' });
+            finishTask(task.id, 'timeout', null, `User did not respond within ${Math.round(timeoutMs / 1000)}s.`);
             sendState();
-            resolve({ status: 'timeout', note: `User did not respond within ${timeoutSec}s.` });
-          }, timeoutSec * 1000);
-          pendingTakeovers.set(takeoverId, { id: takeoverId, winId: id, reason, createdAt: Date.now(), resolve, timer });
+            resolve({ status: 'timeout', note: `User did not respond within ${Math.round(timeoutMs / 1000)}s.` });
+          }, timeoutMs);
+          pendingTakeovers.set(takeoverId, { id: takeoverId, taskId: task.id, winId: id, reason, createdAt: Date.now(), resolve, timer });
+          task.onCancel = () => {
+            clearTimeout(timer);
+            pendingTakeovers.delete(takeoverId);
+            const cur = wins.get(id);
+            if (cur) cur.humanTakeover = false;
+            closeTakeoverNotification(takeoverId);
+            emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: id, status: 'cancelled' });
+            resolve({ status: 'cancelled' });
+          };
           emitToRenderer({
             type: 'takeover-requested',
             id: takeoverId,
+            taskId: task.id,
             winId: id,
+            clientName: client.name,
             reason,
             url: t.url || '',
             title: t.title || 'AI 窗口',
-            timeoutSec,
+            timeoutSec: Math.round(timeoutMs / 1000),
           });
           const mainWin = getMainWin();
           if (Notification.isSupported()) {
             try {
               const n = new Notification({
-                title: 'Panvo AI 协同请求人工接管',
+                title: `Panvo · ${client.name} 请求人工接管`,
                 subtitle: t.title || 'AI 协同窗口',
                 body: reason,
                 ...(process.platform === 'darwin' ? {
-                  actions: [
-                    { type: 'button', text: '前往接管' },
-                    { type: 'button', text: '已完成，交还 AI' },
-                  ],
+                  actions: [{ type: 'button', text: '前往接管' }, { type: 'button', text: '已完成，交还 AI' }],
                   closeButtonText: '关闭',
                 } : {}),
               });
@@ -1227,11 +1909,29 @@ function createMcpManager(deps) {
                 if (takeoverNotifications.get(takeoverId) === n) takeoverNotifications.delete(takeoverId);
               });
               n.show();
-              if (mainWin && !mainWin.isDestroyed() && !mainWin.isFocused()) app?.dock?.bounce?.('informational');
+              if (mainWin && !mainWin.isDestroyed() && !mainWin.isFocused()) appRef?.dock?.bounce?.('informational');
             } catch {}
           }
           sendState();
         });
+
+        const useAsync = args.async !== undefined ? !!args.async : !isLegacyTakeover;
+        if (useAsync) {
+          return {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                taskId: task.id,
+                takeoverId,
+                status: 'pending',
+                winId: id,
+                reason,
+                hint: 'Window handed to user. Poll browser_task_status with taskId until status === "completed".',
+              }, null, 2),
+            }],
+          };
+        }
+        const result = await waitPromise;
         return {
           content: [{
             type: 'text',
@@ -1245,25 +1945,241 @@ function createMcpManager(deps) {
         };
       }
 
+      case 'browser_task_status': {
+        if (!args.taskId) {
+          const recent = [...tasks.values()].slice(-20).map(serializeTask);
+          return { content: [{ type: 'text', text: JSON.stringify({ tasks: recent }, null, 2) }] };
+        }
+        const task = tasks.get(String(args.taskId));
+        if (!task) throw new Error(`Task "${args.taskId}" not found.`);
+        await waitTaskChange(task, args.waitMs || 0);
+        return { content: [{ type: 'text', text: JSON.stringify(serializeTask(task), null, 2) }] };
+      }
+
+      case 'browser_task_cancel': {
+        const task = tasks.get(String(args.taskId || ''));
+        if (!task) throw new Error(`Task "${args.taskId}" not found.`);
+        if (['pending', 'running'].includes(task.status)) {
+          try { if (typeof task.onCancel === 'function') task.onCancel(); } catch {}
+          finishTask(task.id, 'cancelled', null, 'Cancelled by AI client.');
+        }
+        return { content: [{ type: 'text', text: JSON.stringify(serializeTask(task), null, 2) }] };
+      }
+
+      case 'browser_start_recording': {
+        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        if (activeRecordings.has(id)) {
+          return { content: [{ type: 'text', text: JSON.stringify({ recording: true, winId: id, name: activeRecordings.get(id).name, alreadyActive: true }) }] };
+        }
+        const recName = String(args.name || `rec_${Date.now()}`).trim().slice(0, 60);
+        const rec = {
+          name: recName,
+          startedAt: Date.now(),
+          steps: [{ type: 'navigate', url: wc.getURL(), ts: Date.now() }],
+          timer: null,
+        };
+        await wc.executeJavaScript(buildRecorderInjectScript(), true).catch(() => {});
+        rec.timer = setInterval(async () => {
+          if (wc.isDestroyed()) return;
+          try {
+            const evs = await wc.executeJavaScript('window.__panvoRecDrain ? window.__panvoRecDrain() : []', true);
+            if (Array.isArray(evs) && evs.length) rec.steps.push(...evs);
+          } catch {}
+        }, 600);
+        if (rec.timer.unref) rec.timer.unref();
+        activeRecordings.set(id, rec);
+        emitToRenderer({ type: 'recording-state', winId: id, recording: true, name: recName });
+        return { content: [{ type: 'text', text: JSON.stringify({ recording: true, winId: id, name: recName }) }] };
+      }
+
+      case 'browser_stop_recording': {
+        const { id, wc } = getAiWin(args.winId, { allowDuringTakeover: true, requireWrite: true, client });
+        const rec = activeRecordings.get(id);
+        if (!rec) throw new Error(`Window #${id} is not currently recording.`);
+        clearInterval(rec.timer);
+        activeRecordings.delete(id);
+        try {
+          const tail = await wc.executeJavaScript('window.__panvoRecCleanup ? window.__panvoRecCleanup() : []', true);
+          if (Array.isArray(tail) && tail.length) rec.steps.push(...tail);
+        } catch {}
+        const saveName = String(args.name || rec.name).trim().slice(0, 60);
+        const cfg = getConfig();
+        cfg.recordings[saveName] = { name: saveName, savedAt: Date.now(), steps: rec.steps };
+        // Keep max 30 recordings
+        const rKeys = Object.keys(cfg.recordings);
+        if (rKeys.length > 30) delete cfg.recordings[rKeys[0]];
+        saveStore();
+        emitToRenderer({ type: 'recording-state', winId: id, recording: false, name: saveName, stepCount: rec.steps.length });
+        return { content: [{ type: 'text', text: JSON.stringify({ saved: true, name: saveName, stepCount: rec.steps.length, steps: rec.steps }, null, 2) }] };
+      }
+
+      case 'browser_replay_recording': {
+        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        const cfg = getConfig();
+        if (!args.name && !Array.isArray(args.steps)) {
+          const list = Object.values(cfg.recordings || {}).map(r => ({ name: r.name, stepCount: r.steps?.length || 0, savedAt: r.savedAt }));
+          return { content: [{ type: 'text', text: JSON.stringify({ recordings: list }, null, 2) }] };
+        }
+        const steps = Array.isArray(args.steps) ? args.steps : cfg.recordings?.[String(args.name)]?.steps;
+        if (!Array.isArray(steps) || !steps.length) throw new Error(`Recording "${args.name}" not found or empty.`);
+        const delayMs = Math.min(3000, Math.max(50, Number(args.stepDelayMs) || 350));
+        const vars = args.variables || {};
+        const executed = [];
+
+        const findLocatorPt = async (loc) => {
+          return cdpEval(wc, `(() => {
+            const loc = ${JSON.stringify(loc || {})};
+            let el = null;
+            if (loc.testId) el = document.querySelector('[data-testid="' + loc.testId.replace(/"/g, '\\\\"') + '"]');
+            if (!el && loc.css) { try { el = document.querySelector(loc.css); } catch {} }
+            if (!el && loc.ariaLabel) el = document.querySelector('[aria-label="' + loc.ariaLabel.replace(/"/g, '\\\\"') + '"]');
+            if (!el && loc.name) el = document.querySelector('[name="' + loc.name.replace(/"/g, '\\\\"') + '"]');
+            if (!el && loc.text) {
+              const all = document.querySelectorAll('a,button,input,[role="button"],[role="link"],[role="tab"],[role="menuitem"]');
+              for (const n of all) {
+                if ((n.innerText || n.value || '').replace(/\\s+/g, ' ').trim() === loc.text) { el = n; break; }
+              }
+            }
+            if (!el) return null;
+            el.scrollIntoView({ block: 'center', inline: 'center' });
+            const r = el.getBoundingClientRect();
+            return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+          })()`, false, id);
+        };
+
+        for (let i = 0; i < steps.length; i++) {
+          const st = steps[i];
+          if (st.type === 'navigate' && st.url) {
+            const u = validateAiUrl(substituteVars(st.url, vars));
+            if (wc.getURL() !== u) {
+              const loadP = waitForPageLoad(wc, 15000, null, id);
+              await wc.loadURL(u).catch(() => {});
+              await loadP;
+            }
+            executed.push({ index: i, type: 'navigate', ok: true });
+          } else if (st.type === 'click') {
+            const pt = await findLocatorPt(st.locator);
+            if (!pt) { executed.push({ index: i, type: 'click', ok: false, error: 'Element not found' }); break; }
+            await dispatchMouseClick(wc, pt.x, pt.y, 'left', 1, id);
+            executed.push({ index: i, type: 'click', ok: true });
+          } else if (st.type === 'input') {
+            const pt = await findLocatorPt(st.locator);
+            if (!pt) { executed.push({ index: i, type: 'input', ok: false, error: 'Element not found' }); break; }
+            await dispatchMouseClick(wc, pt.x, pt.y, 'left', 1, id);
+            await dispatchKey(wc, 'a', [process.platform === 'darwin' ? 'Meta' : 'Control'], id);
+            await dispatchKey(wc, 'Backspace', [], id);
+            const val = substituteVars(String(st.value ?? ''), vars);
+            const dbg = await ensureDebugger(wc, id);
+            if (val) await dbg.sendCommand('Input.insertText', { text: val });
+            executed.push({ index: i, type: 'input', ok: true });
+          } else if (st.type === 'key' && st.key) {
+            await dispatchKey(wc, st.key, [], id);
+            executed.push({ index: i, type: 'key', ok: true });
+          }
+          await sleep(delayMs);
+        }
+        return { content: [{ type: 'text', text: JSON.stringify({ replayed: true, totalSteps: steps.length, executed }, null, 2) }] };
+      }
+
+      case 'browser_subscribe_changes': {
+        const action = args.action || 'subscribe';
+        if (action === 'list') {
+          const list = [...subscriptions.values()].map(s => ({ subId: s.id, winId: s.winId, events: [...s.events], queued: s.queue.length }));
+          return { content: [{ type: 'text', text: JSON.stringify({ subscriptions: list }, null, 2) }] };
+        }
+        if (action === 'unsubscribe') {
+          const sub = subscriptions.get(String(args.subId || ''));
+          if (sub) {
+            if (sub.domTimer) clearInterval(sub.domTimer);
+            subscriptions.delete(sub.id);
+          }
+          return { content: [{ type: 'text', text: JSON.stringify({ unsubscribed: !!sub, subId: args.subId }) }] };
+        }
+        const { id, wc } = getAiWin(args.winId);
+        attachConsoleHook(id, wc);
+        const evs = new Set(Array.isArray(args.events) && args.events.length ? args.events : ['url', 'title', 'dom', 'download']);
+        const subId = 'sub_' + (subSeq++);
+        const sub = { id: subId, winId: id, clientId: client.clientId, events: evs, queue: [], waiters: [], domTimer: null };
+        if (evs.has('dom')) {
+          wc.executeJavaScript(buildMutationObserverScript(), true).catch(() => {});
+          sub.domTimer = setInterval(async () => {
+            if (wc.isDestroyed()) return;
+            try {
+              const delta = await wc.executeJavaScript('window.__panvoDomObsDrain ? window.__panvoDomObsDrain() : null', true);
+              if (delta && delta.count > 0) {
+                publishPageEvent(id, 'dom', { mutationCount: delta.count, sample: delta.sample || '' });
+              }
+            } catch {}
+          }, 1000);
+          if (sub.domTimer.unref) sub.domTimer.unref();
+        }
+        subscriptions.set(subId, sub);
+        return { content: [{ type: 'text', text: JSON.stringify({ subId, winId: id, events: [...evs], sseEndpoint: `GET http://${LOCAL_HOST}:${runningPort || getConfig().port}/mcp` }, null, 2) }] };
+      }
+
+      case 'browser_poll_events': {
+        const subId = args.subId ? String(args.subId) : null;
+        const winIdFilter = args.winId !== undefined ? resolveWinId(args.winId) : null;
+        const targetSubs = subId
+          ? (subscriptions.has(subId) ? [subscriptions.get(subId)] : [])
+          : [...subscriptions.values()].filter(s => winIdFilter === null || s.winId === winIdFilter);
+        if (!targetSubs.length) {
+          return { content: [{ type: 'text', text: JSON.stringify({ events: [], note: 'No matching active subscriptions.' }) }] };
+        }
+        const drain = () => {
+          const out = [];
+          for (const s of targetSubs) {
+            if (s.queue.length) out.push(...s.queue.splice(0, s.queue.length));
+          }
+          return out;
+        };
+        let events = drain();
+        const waitMs = Math.min(15000, Math.max(0, Number(args.waitMs) || 0));
+        if (!events.length && waitMs > 0) {
+          await new Promise(resolve => {
+            const timer = setTimeout(() => { cleanup(); resolve(); }, waitMs);
+            const onEv = () => { cleanup(); resolve(); };
+            const cleanup = () => {
+              clearTimeout(timer);
+              for (const s of targetSubs) {
+                const idx = s.waiters.indexOf(onEv);
+                if (idx >= 0) s.waiters.splice(idx, 1);
+              }
+            };
+            for (const s of targetSubs) s.waiters.push(onEv);
+          });
+          events = drain();
+        }
+        return { content: [{ type: 'text', text: JSON.stringify({ count: events.length, events }, null, 2) }] };
+      }
+
+      case 'browser_list_downloads': {
+        const winIdFilter = args.winId !== undefined ? resolveWinId(args.winId) : null;
+        const limit = Math.min(100, Math.max(1, Number(args.limit) || 20));
+        let list = aiDownloads.slice();
+        if (winIdFilter !== null) list = list.filter(d => d.winId === winIdFilter);
+        return { content: [{ type: 'text', text: JSON.stringify({ count: Math.min(limit, list.length), downloads: list.slice(0, limit) }, null, 2) }] };
+      }
+
+      case 'browser_get_audit_logs': {
+        const limit = Math.min(200, Math.max(1, Number(args.limit) || 50));
+        const winIdFilter = args.winId !== undefined ? resolveWinId(args.winId) : null;
+        let list = auditLogs.slice();
+        if (args.clientName) {
+          const q = String(args.clientName).toLowerCase();
+          list = list.filter(l => String(l.clientName || '').toLowerCase().includes(q));
+        }
+        if (winIdFilter !== null) list = list.filter(l => l.winId === winIdFilter);
+        if (args.tool) list = list.filter(l => l.tool === args.tool);
+        return { content: [{ type: 'text', text: JSON.stringify({ count: Math.min(limit, list.length), logs: list.slice(-limit) }, null, 2) }] };
+      }
+
       default:
         throw new Error(`Unknown tool: ${name}`);
     }
   }
 
-  function resolveTakeover(takeoverId, note = 'User completed manual action.') {
-    const item = pendingTakeovers.get(takeoverId);
-    if (!item) return { ok: false, error: 'Takeover request not found or already resolved.' };
-    clearTimeout(item.timer);
-    pendingTakeovers.delete(takeoverId);
-    const t = wins.get(item.winId);
-    if (t) { t.humanTakeover = false; touchAiWin(t); }
-    closeTakeoverNotification(takeoverId);
-    emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: item.winId, status: 'completed' });
-    item.resolve({ status: 'completed', note });
-    return { ok: true };
-  }
-
-  async function handleJsonRpc(msg) {
+  async function handleJsonRpc(msg, clientCtx = null) {
     if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0') {
       return { jsonrpc: '2.0', id: msg?.id ?? null, error: { code: -32600, message: 'Invalid Request' } };
     }
@@ -1282,21 +2198,17 @@ function createMcpManager(deps) {
           result: {
             protocolVersion,
             capabilities: { tools: { listChanged: false } },
-            serverInfo: { name: 'panvo-mcp', version: app.getVersion ? app.getVersion() : '0.9.0' },
+            serverInfo: { name: 'panvo-mcp', version: appRef?.getVersion ? appRef.getVersion() : '1.0.1' },
           },
         };
       }
-      if (method === 'ping') {
-        return { jsonrpc: '2.0', id, result: {} };
-      }
-      if (method === 'tools/list') {
-        return { jsonrpc: '2.0', id, result: { tools: TOOL_DEFINITIONS } };
-      }
+      if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
+      if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: TOOL_DEFINITIONS } };
       if (method === 'tools/call') {
         const toolName = params?.name;
         const toolArgs = params?.arguments || {};
         try {
-          const toolResult = await handleToolCall(toolName, toolArgs);
+          const toolResult = await handleToolCall(toolName, toolArgs, clientCtx);
           return { jsonrpc: '2.0', id, result: toolResult };
         } catch (toolErr) {
           return {
@@ -1335,12 +2247,8 @@ function createMcpManager(deps) {
         }
         chunks.push(chunk);
       });
-      req.on('end', () => {
-        if (!tooLarge) resolve(Buffer.concat(chunks).toString('utf8'));
-      });
-      req.on('error', err => {
-        if (!tooLarge) reject(err);
-      });
+      req.on('end', () => { if (!tooLarge) resolve(Buffer.concat(chunks).toString('utf8')); });
+      req.on('error', err => { if (!tooLarge) reject(err); });
     });
   }
 
@@ -1353,26 +2261,13 @@ function createMcpManager(deps) {
     }
   }
 
-  function checkAuth(req) {
-    const cfg = getConfig();
-    const auth = String(req.headers.authorization || '');
-    const headerToken = auth.startsWith('Bearer ') ? auth.slice(7).trim() : String(req.headers['x-panvo-token'] || req.headers['x-cayo-token'] || '').trim();
-    if (!headerToken || !cfg.token) return false;
-    const a = Buffer.from(headerToken);
-    const b = Buffer.from(cfg.token);
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
-  }
-
   async function start() {
     const cfg = getConfig();
     if (!cfg.enabled) {
       await stop();
       return getStatus();
     }
-    if (server && runningPort === cfg.port) {
-      return getStatus();
-    }
+    if (server && runningPort === cfg.port) return getStatus();
     await stop();
     lastError = '';
     return new Promise(resolve => {
@@ -1389,19 +2284,10 @@ function createMcpManager(deps) {
           return;
         }
         const urlPath = (req.url || '').split('?')[0];
-        if (req.method === 'OPTIONS') {
-          res.writeHead(204);
-          res.end();
-          return;
-        }
+        if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
         if (req.method === 'GET' && urlPath === '/health') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
-            ok: true,
-            service: 'panvo-mcp',
-            port: runningPort,
-            aiWindowCount: listAiWindows().length,
-          }));
+          res.end(JSON.stringify({ ok: true, service: 'panvo-mcp', port: runningPort, aiWindowCount: listAiWindows().length }));
           return;
         }
         if (urlPath !== '/mcp') {
@@ -1409,9 +2295,27 @@ function createMcpManager(deps) {
           res.end(JSON.stringify({ error: 'Not Found' }));
           return;
         }
-        if (!checkAuth(req)) {
+        const clientCtx = authenticateRequest(req);
+        if (!clientCtx) {
           res.writeHead(401, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Unauthorized: invalid or missing Bearer token' }));
+          return;
+        }
+        if (req.method === 'GET') {
+          // Real-time SSE stream for subscribed page-change events
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          });
+          res.write(`event: connected\ndata: ${JSON.stringify({ clientId: clientCtx.clientId, clientName: clientCtx.name })}\n\n`);
+          const heartbeat = setInterval(() => {
+            try { res.write(': keepalive\n\n'); } catch {}
+          }, 25000);
+          if (heartbeat.unref) heartbeat.unref();
+          const entry = { res, clientId: clientCtx.clientId, heartbeat };
+          sseClients.add(entry);
+          req.on('close', () => { clearInterval(heartbeat); sseClients.delete(entry); });
           return;
         }
         if (req.method === 'DELETE') {
@@ -1420,7 +2324,7 @@ function createMcpManager(deps) {
           return;
         }
         if (req.method !== 'POST') {
-          res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST, DELETE, OPTIONS' });
+          res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'GET, POST, DELETE, OPTIONS' });
           res.end(JSON.stringify({ error: 'Method Not Allowed' }));
           return;
         }
@@ -1430,23 +2334,15 @@ function createMcpManager(deps) {
           if (Array.isArray(payload)) {
             const responses = [];
             for (const msg of payload) {
-              const r = await handleJsonRpc(msg);
+              const r = await handleJsonRpc(msg, clientCtx);
               if (r) responses.push(r);
             }
-            if (!responses.length) {
-              res.writeHead(202);
-              res.end();
-              return;
-            }
+            if (!responses.length) { res.writeHead(202); res.end(); return; }
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify(responses));
           } else {
-            const response = await handleJsonRpc(payload);
-            if (!response) {
-              res.writeHead(202);
-              res.end();
-              return;
-            }
+            const response = await handleJsonRpc(payload, clientCtx);
+            if (!response) { res.writeHead(202); res.end(); return; }
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify(response));
           }
@@ -1482,6 +2378,17 @@ function createMcpManager(deps) {
   function onWindowClosed(winId) {
     const id = Number(winId);
     consoleLogs.delete(id);
+    networkLogs.delete(id);
+    interceptRules.delete(id);
+    lastSnapshots.delete(id);
+    const rec = activeRecordings.get(id);
+    if (rec) { clearInterval(rec.timer); activeRecordings.delete(id); }
+    for (const [subId, sub] of subscriptions.entries()) {
+      if (sub.winId === id) {
+        if (sub.domTimer) clearInterval(sub.domTimer);
+        subscriptions.delete(subId);
+      }
+    }
     const waiters = loadWaiters.get(id);
     if (waiters) {
       loadWaiters.delete(id);
@@ -1492,26 +2399,46 @@ function createMcpManager(deps) {
       clearTimeout(item.timer);
       pendingTakeovers.delete(tid);
       closeTakeoverNotification(tid);
+      if (item.taskId) finishTask(item.taskId, 'cancelled', null, 'AI window was closed.');
       item.resolve({ status: 'window_closed', note: 'AI window was closed.' });
       emitToRenderer({ type: 'takeover-resolved', id: tid, winId: id, status: 'window_closed' });
+    }
+    for (const [aid, item] of pendingApprovals.entries()) {
+      if (item.winId !== id) continue;
+      clearTimeout(item.timer);
+      pendingApprovals.delete(aid);
+      closeTakeoverNotification(aid);
+      finishTask(item.taskId, 'cancelled', null, 'AI window was closed.');
+      item.resolve({ status: 'window_closed', approved: false });
+      emitToRenderer({ type: 'approval-resolved', id: aid, winId: id, kind: item.kind, status: 'window_closed' });
     }
   }
 
   function stop() {
     return new Promise(resolve => {
+      for (const c of sseClients) {
+        clearInterval(c.heartbeat);
+        try { c.res.end(); } catch {}
+      }
+      sseClients.clear();
       for (const [tid, item] of pendingTakeovers.entries()) {
         clearTimeout(item.timer);
         pendingTakeovers.delete(tid);
         const cur = wins.get(item.winId);
         if (cur) cur.humanTakeover = false;
         closeTakeoverNotification(tid);
+        if (item.taskId) finishTask(item.taskId, 'cancelled', null, 'MCP server stopped.');
         item.resolve({ status: 'server_stopped', note: 'MCP server stopped.' });
         emitToRenderer({ type: 'takeover-resolved', id: tid, winId: item.winId, status: 'server_stopped' });
       }
-      if (!server) {
-        runningPort = null;
-        return resolve();
+      for (const [aid, item] of pendingApprovals.entries()) {
+        clearTimeout(item.timer);
+        pendingApprovals.delete(aid);
+        closeTakeoverNotification(aid);
+        finishTask(item.taskId, 'cancelled', null, 'MCP server stopped.');
+        item.resolve({ status: 'server_stopped', approved: false });
       }
+      if (!server) { runningPort = null; return resolve(); }
       const srv = server;
       server = null;
       runningPort = null;
@@ -1532,7 +2459,7 @@ function createMcpManager(deps) {
     const toClose = [];
     for (const [id, t] of wins.entries()) {
       if (!t || !t.aiManaged || t._closed) continue;
-      if (!t.aiPip || isPrivacyLocked(id, t)) continue;
+      if (!t.aiPip || isPrivacyLocked(id, t) || activeRecordings.has(id)) continue;
       const lastAt = t._aiLastActiveAt || t.lastActiveAt || 0;
       if (lastAt && (now - lastAt) >= idleMs) toClose.push(id);
     }
@@ -1567,9 +2494,9 @@ function createMcpManager(deps) {
       const m = Number(patch.idleCloseMin);
       if (Number.isFinite(m) && m >= 0 && m <= 1440) cfg.idleCloseMin = Math.round(m);
     }
-    if (typeof patch.allowEval === 'boolean') {
-      cfg.allowEval = patch.allowEval;
-    }
+    if (typeof patch.allowEval === 'boolean') cfg.allowEval = patch.allowEval;
+    if (typeof patch.confirmDangerousActions === 'boolean') cfg.confirmDangerousActions = patch.confirmDangerousActions;
+    if (typeof patch.aiDownloadDir === 'string') cfg.aiDownloadDir = patch.aiDownloadDir.trim();
     saveStore();
     if (cfg.enabled !== prevEnabled || cfg.port !== prevPort || (cfg.enabled && !server)) {
       if (cfg.enabled) { await start(); ensureIdleSweep(); } else { stopIdleSweep(); await stop(); }
@@ -1579,6 +2506,63 @@ function createMcpManager(deps) {
     return getStatus();
   }
 
+  // --- Multi-AI Client Token Management ---
+  function addClient({ name, scopes = ['read', 'interact', 'network', 'downloads'] } = {}) {
+    const cfg = getConfig();
+    const cleanName = String(name || 'AI Client').trim().slice(0, 32) || 'AI Client';
+    let slug = slugifyClient(cleanName);
+    let n = 1;
+    while (cfg.clients.some(c => c.slug === slug)) slug = `${slugifyClient(cleanName)}_${n++}`;
+    const validScopes = (Array.isArray(scopes) ? scopes : []).filter(s => ALL_SCOPES.includes(s));
+    const entry = {
+      id: 'cli_' + crypto.randomBytes(6).toString('hex'),
+      name: cleanName,
+      slug,
+      partition: 'persist:ai_' + slug,
+      token: generateToken(`panvo_${slug}_`),
+      scopes: validScopes.length ? validScopes : ['read', 'interact'],
+      enabled: true,
+      color: CLIENT_COLORS[(cfg.clients.length + 1) % CLIENT_COLORS.length],
+      createdAt: Date.now(),
+    };
+    cfg.clients.push(entry);
+    saveStore();
+    return { ok: true, client: entry, status: getStatus() };
+  }
+
+  function updateClient(clientId, patch = {}) {
+    const cfg = getConfig();
+    const c = cfg.clients.find(x => x.id === clientId);
+    if (!c) return { ok: false, error: 'Client not found' };
+    if (typeof patch.name === 'string' && patch.name.trim()) c.name = patch.name.trim().slice(0, 32);
+    if (typeof patch.enabled === 'boolean') c.enabled = patch.enabled;
+    if (Array.isArray(patch.scopes)) {
+      const valid = patch.scopes.filter(s => ALL_SCOPES.includes(s));
+      if (valid.length) c.scopes = valid;
+    }
+    if (patch.regenToken) c.token = generateToken(`panvo_${c.slug}_`);
+    saveStore();
+    return { ok: true, client: c, status: getStatus() };
+  }
+
+  function deleteClient(clientId) {
+    const cfg = getConfig();
+    const before = cfg.clients.length;
+    cfg.clients = cfg.clients.filter(x => x.id !== clientId);
+    saveStore();
+    return { ok: cfg.clients.length < before, status: getStatus() };
+  }
+
+  function releaseWindowOwnership(winId) {
+    const t = wins.get(Number(winId));
+    if (!t || !t.aiManaged) return { ok: false };
+    t.aiOwnerClientId = null;
+    t.aiOwnerClientName = null;
+    emitToRenderer({ type: 'ai-window-updated', winId: Number(winId), alias: t.aiAlias || null, ownerClientName: null });
+    sendState();
+    return { ok: true, status: getStatus() };
+  }
+
   function regenerateToken() {
     const cfg = getConfig();
     cfg.token = generateToken();
@@ -1586,11 +2570,22 @@ function createMcpManager(deps) {
     return getStatus();
   }
 
-  async function clearAiContainerData() {
-    const ses = session.fromPartition(AI_PARTITION);
+  async function clearAiContainerData(partition = AI_PARTITION) {
+    const ses = session.fromPartition(partition || AI_PARTITION);
     await ses.clearStorageData();
     await ses.clearCache();
     return { ok: true };
+  }
+
+  function getAuditLogs(filter = {}) {
+    const limit = Math.min(200, Math.max(1, Number(filter.limit) || 80));
+    let list = auditLogs.slice();
+    if (filter.clientId) list = list.filter(x => x.clientId === filter.clientId);
+    if (filter.clientName) {
+      const q = String(filter.clientName).toLowerCase();
+      list = list.filter(x => String(x.clientName || '').toLowerCase().includes(q));
+    }
+    return list.slice(-limit).reverse();
   }
 
   function getStatus() {
@@ -1603,13 +2598,19 @@ function createMcpManager(deps) {
       configuredPort: cfg.port,
       idleCloseMin: cfg.idleCloseMin,
       allowEval: !!cfg.allowEval,
+      confirmDangerousActions: cfg.confirmDangerousActions !== false,
+      aiDownloadDir: cfg.aiDownloadDir || defaultAiDownloadBaseDir(),
       token: cfg.token,
+      clients: cfg.clients || [],
+      recordings: Object.values(cfg.recordings || {}).map(r => ({ name: r.name, stepCount: r.steps?.length || 0, savedAt: r.savedAt })),
       endpoint: `http://${LOCAL_HOST}:${activePort}/mcp`,
       bridgePath: path.join(__dirname, 'panvo-mcp-bridge.js'),
       nodePath: process.execPath,
       lastError,
       aiWindows: listAiWindows(),
-      pendingTakeovers: [...pendingTakeovers.values()].map(x => ({ id: x.id, winId: x.winId, reason: x.reason, createdAt: x.createdAt })),
+      pendingTakeovers: [...pendingTakeovers.values()].map(x => ({ id: x.id, taskId: x.taskId, winId: x.winId, reason: x.reason, createdAt: x.createdAt })),
+      pendingApprovals: [...pendingApprovals.values()].map(x => ({ id: x.id, taskId: x.taskId, kind: x.kind, winId: x.winId, clientName: x.clientName, reason: x.reason, label: x.label, createdAt: x.createdAt })),
+      recentDownloads: aiDownloads.slice(0, 10),
     };
   }
 
@@ -1621,11 +2622,19 @@ function createMcpManager(deps) {
     updateConfig,
     regenerateToken,
     clearAiContainerData,
+    addClient,
+    updateClient,
+    deleteClient,
+    releaseWindowOwnership,
     resolveTakeover,
+    resolveApproval,
+    handleAiDownload,
+    getAuditLogs,
     setAiWindowMode,
     listAiWindows,
     onWindowClosed,
     handleJsonRpc,
+    authenticateRequest,
     checkAuth,
   };
 }
