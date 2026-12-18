@@ -1,0 +1,1400 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>新标签页</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{
+  width:100%;height:100%;
+  background:#ffffff;
+  color:#111318;
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+  -webkit-font-smoothing:antialiased;
+  overflow:hidden;
+  user-select:none;
+}
+
+/* Top-left Panvo icon only (no text) */
+.brand-corner{
+  position:fixed;
+  top:24px;
+  left:28px;
+  width:42px;
+  height:42px;
+  border-radius:11px;
+  object-fit:contain;
+  display:block;
+  pointer-events:none;
+  filter:drop-shadow(0 3px 10px rgba(0,0,0,0.08));
+  z-index:20;
+}
+.brand-corner.brand-dark{display:none}
+
+/* Main stage anchored slightly above optical center so downward expansion stays steady */
+.stage{
+  width:100%;
+  height:100%;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  padding:min(33vh,270px) 24px 32px;
+}
+
+/* LeiBox Liquid Glass Search Host */
+.gs-host{
+  position:relative;
+  width:min(580px,calc(100vw - 48px));
+  height:48px;
+  opacity:0;
+  transform:scale(1.06);
+  filter:blur(4px);
+  transition:opacity 180ms cubic-bezier(.2,.8,.2,1),transform 220ms cubic-bezier(.2,.8,.2,1),filter 180ms cubic-bezier(.2,.8,.2,1);
+}
+.gs-host.arrived{
+  opacity:1;
+  transform:scale(1);
+  filter:blur(0);
+}
+
+/* Gooey metaball liquid bridge layer (visible during budding / melting) */
+.gs-goo-layer{
+  position:absolute;
+  inset:-18px;
+  pointer-events:none;
+  z-index:0;
+  opacity:0;
+  transition:opacity 120ms ease;
+  filter:url(#gs-goo);
+}
+.gs-goo-layer.active{opacity:1}
+.gs-goo-bar,.gs-goo-drop{
+  position:absolute;
+  top:18px;
+  height:48px;
+  border-radius:24px;
+  background:rgba(232,237,244,0.72);
+}
+.gs-goo-drop{width:48px}
+
+/* Main Liquid Glass Pill / Expanding Panel */
+.gs-shell{
+  position:relative;
+  z-index:2;
+  width:100%;
+  height:48px;
+  border-radius:24px;
+  overflow:hidden;
+  background:linear-gradient(180deg,rgba(255,255,255,0.92) 0%,rgba(247,249,252,0.84) 55%,rgba(252,253,255,0.90) 100%);
+  backdrop-filter:blur(24px) saturate(200%);
+  -webkit-backdrop-filter:blur(24px) saturate(200%);
+  box-shadow:
+    0 0 0 0.85px rgba(0,0,0,0.13),
+    inset 0 1px 0.5px rgba(255,255,255,0.96),
+    inset 0 -1px 1px rgba(0,0,0,0.035),
+    inset 0 0 18px rgba(255,255,255,0.55),
+    0 12px 32px -8px rgba(0,0,0,0.11),
+    0 3px 10px -2px rgba(0,0,0,0.06);
+  transition:box-shadow 220ms cubic-bezier(.2,.8,.2,1);
+  will-change:width,height;
+}
+.gs-host:hover .gs-shell,
+.gs-host.focused .gs-shell,
+.gs-host.expanded .gs-shell{
+  box-shadow:
+    0 0 0 0.85px rgba(0,0,0,0.16),
+    inset 0 1px 0.5px rgba(255,255,255,0.98),
+    inset 0 -1px 1.5px rgba(0,0,0,0.045),
+    inset 0 0 22px rgba(255,255,255,0.68),
+    0 18px 42px -10px rgba(0,0,0,0.14),
+    0 5px 14px -3px rgba(0,0,0,0.07);
+}
+
+/* Specular rim & caustic highlight following cursor */
+.gs-shell::before{
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  background:radial-gradient(240px circle at var(--mx,50%) var(--my,0%),rgba(255,255,255,0.85),rgba(210,228,255,0.16) 42%,transparent 72%);
+  opacity:var(--rim,0);
+  transition:opacity 240ms ease;
+  z-index:1;
+}
+.gs-shell::after{
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  box-shadow:inset 0 0.85px 0 rgba(255,255,255,0.9),inset 0 -0.85px 0 rgba(0,0,0,0.05);
+  z-index:3;
+}
+
+/* Top Search Row (exact 48px height, 16px left padding, 10px gap) */
+.gs-row{
+  position:relative;
+  z-index:2;
+  height:48px;
+  padding:0 14px 0 16px;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  font-size:16px;
+  font-weight:500;
+}
+
+.gs-search-icon{
+  flex:0 0 auto;
+  width:18px;
+  height:18px;
+  color:rgba(17,19,24,0.58);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  transition:color 180ms ease;
+}
+.gs-host.focused .gs-search-icon{color:rgba(17,19,24,0.82)}
+
+/* Active Engine Chip inside bar (LeiBox layer chip: 28px height, pill, bg-current/10) */
+.gs-chip{
+  flex:0 0 auto;
+  height:28px;
+  padding:0 10px 0 8px;
+  border-radius:999px;
+  border:none;
+  background:rgba(17,19,24,0.08);
+  color:#111318;
+  font:500 13px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  cursor:pointer;
+  transition:background 140ms ease,transform 140ms ease;
+}
+.gs-chip:hover{background:rgba(17,19,24,0.13)}
+.gs-chip:active{transform:scale(0.96)}
+.gs-chip[hidden]{display:none}
+.gs-chip-ic{
+  width:15px;
+  height:15px;
+  border-radius:4px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  font-size:10px;
+  font-weight:700;
+  color:#fff;
+  flex:0 0 auto;
+}
+.gs-chip-x{
+  opacity:0.5;
+  font-size:13px;
+  line-height:1;
+  margin-left:1px;
+}
+
+/* Input Stack (real input + ghost inline completion + flowing placeholder) */
+.gs-input-wrap{
+  position:relative;
+  flex:1 1 auto;
+  min-width:0;
+  height:100%;
+  display:flex;
+  align-items:center;
+  overflow:hidden;
+}
+
+.gs-input{
+  position:relative;
+  z-index:2;
+  width:100%;
+  height:100%;
+  border:none;
+  outline:none;
+  background:transparent;
+  color:#111318;
+  caret-color:#111318;
+  font:500 16px/48px -apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","PingFang SC",sans-serif;
+  user-select:text;
+}
+.gs-input::placeholder{color:transparent}
+
+/* Custom flowing placeholder */
+.gs-placeholder{
+  position:absolute;
+  inset:0;
+  z-index:1;
+  display:flex;
+  align-items:center;
+  pointer-events:none;
+  color:rgba(17,19,24,0.42);
+  font-size:16px;
+  font-weight:500;
+  white-space:nowrap;
+  overflow:hidden;
+  transition:opacity 120ms ease;
+}
+.gs-placeholder.hidden{opacity:0}
+.gs-ph-track{
+  display:inline-flex;
+  align-items:center;
+  gap:40px;
+  will-change:transform;
+}
+.gs-ph-dup{display:none}
+.gs-placeholder.flowing .gs-ph-dup{display:inline}
+.gs-placeholder.flowing{
+  mask-image:linear-gradient(90deg,transparent 0%,#000 6%,#000 94%,transparent 100%);
+  -webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 6%,#000 94%,transparent 100%);
+}
+
+/* Inline Autocomplete Ghost Text */
+.gs-ghost{
+  position:absolute;
+  inset:0;
+  z-index:1;
+  display:flex;
+  align-items:center;
+  pointer-events:none;
+  font-size:16px;
+  font-weight:500;
+  white-space:pre;
+  overflow:hidden;
+}
+.gs-ghost-typed{visibility:hidden}
+.gs-ghost-comp{
+  border-radius:5px;
+  background:rgba(17,19,24,0.11);
+  color:rgba(17,19,24,0.62);
+  padding:1px 3px 1px 1px;
+}
+.gs-ghost-tag{
+  color:rgba(17,19,24,0.45);
+  font-size:14px;
+  font-weight:500;
+}
+
+/* Clear Button inside bar when typing */
+.gs-clear{
+  flex:0 0 auto;
+  width:24px;
+  height:24px;
+  border-radius:999px;
+  border:none;
+  background:rgba(17,19,24,0.08);
+  color:rgba(17,19,24,0.58);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  cursor:pointer;
+  opacity:0;
+  transform:scale(0.8);
+  pointer-events:none;
+  transition:opacity 140ms ease,transform 140ms ease,background 140ms ease;
+}
+.gs-clear.show{
+  opacity:1;
+  transform:scale(1);
+  pointer-events:auto;
+}
+.gs-clear:hover{background:rgba(17,19,24,0.14);color:#111318}
+
+/* Budding Liquid-Glass Droplets (48x48 circular pills on right) */
+.gs-droplets{
+  position:absolute;
+  top:0;
+  right:0;
+  height:48px;
+  pointer-events:none;
+  z-index:2;
+}
+.gs-drop{
+  position:absolute;
+  top:0;
+  width:48px;
+  height:48px;
+  border-radius:24px;
+  border:none;
+  padding:0;
+  cursor:pointer;
+  pointer-events:none;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  background:linear-gradient(180deg,rgba(255,255,255,0.92) 0%,rgba(247,249,252,0.84) 55%,rgba(252,253,255,0.90) 100%);
+  backdrop-filter:blur(22px) saturate(200%);
+  -webkit-backdrop-filter:blur(22px) saturate(200%);
+  box-shadow:
+    0 0 0 0.85px rgba(0,0,0,0.13),
+    inset 0 1px 0.5px rgba(255,255,255,0.96),
+    inset 0 -1px 1px rgba(0,0,0,0.035),
+    0 10px 24px -6px rgba(0,0,0,0.11),
+    0 2px 8px -2px rgba(0,0,0,0.06);
+  opacity:0;
+  transform:translate3d(0,0,0) scale(0.5);
+  will-change:transform,opacity;
+  transition:box-shadow 180ms ease;
+}
+.gs-drop.interactive{pointer-events:auto}
+.gs-drop:hover{
+  box-shadow:
+    0 0 0 0.85px rgba(0,0,0,0.18),
+    inset 0 1px 0.5px rgba(255,255,255,1),
+    0 14px 28px -6px rgba(0,0,0,0.15),
+    0 4px 10px -2px rgba(0,0,0,0.08);
+}
+.gs-drop:active .gs-drop-inner{transform:scale(0.90)}
+.gs-drop-inner{
+  width:24px;
+  height:24px;
+  border-radius:7px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  font-size:12px;
+  font-weight:700;
+  color:#fff;
+  will-change:transform,opacity,filter;
+  transition:transform 120ms ease;
+}
+/* Droplet hover tooltip */
+.gs-drop::after{
+  content:attr(data-tip);
+  position:absolute;
+  top:calc(100% + 8px);
+  left:50%;
+  transform:translateX(-50%) translateY(-3px);
+  padding:4px 9px;
+  border-radius:8px;
+  background:rgba(17,19,24,0.86);
+  color:#fff;
+  font-size:11.5px;
+  font-weight:500;
+  white-space:nowrap;
+  opacity:0;
+  pointer-events:none;
+  transition:opacity 140ms ease,transform 140ms ease;
+}
+.gs-drop.interactive:hover::after{
+  opacity:1;
+  transform:translateX(-50%) translateY(0);
+}
+
+/* Expanded Results Area inside the same glass shell */
+.gs-panel{
+  position:relative;
+  z-index:2;
+  opacity:0;
+  pointer-events:none;
+  transition:opacity 140ms ease;
+}
+.gs-host.expanded .gs-panel{
+  opacity:1;
+  pointer-events:auto;
+}
+.gs-divider{
+  height:1px;
+  margin:0 16px;
+  background:rgba(0,0,0,0.09);
+}
+
+/* Layer filter chips inside expanded panel */
+.gs-filters{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  padding:10px 12px 2px;
+  overflow-x:auto;
+  scrollbar-width:none;
+}
+.gs-filters::-webkit-scrollbar{display:none}
+.gs-filter-pill{
+  flex:0 0 auto;
+  height:26px;
+  padding:0 10px;
+  border-radius:999px;
+  border:none;
+  background:rgba(17,19,24,0.055);
+  color:rgba(17,19,24,0.68);
+  font:500 12.5px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  cursor:pointer;
+  transition:background 140ms ease,color 140ms ease;
+}
+.gs-filter-pill:hover{background:rgba(17,19,24,0.10);color:#111318}
+.gs-filter-pill.active{background:rgba(17,19,24,0.88);color:#ffffff}
+
+/* Results List (LeiBox: padding 6px, rows min-height 44px, radius 16px, gap 12px) */
+.gs-list{
+  padding:6px;
+  max-height:min(320px,54vh);
+  overflow-y:auto;
+  overscroll-behavior:contain;
+}
+.gs-list::-webkit-scrollbar{width:5px}
+.gs-list::-webkit-scrollbar-thumb{background:rgba(0,0,0,0.14);border-radius:99px}
+
+.gs-item{
+  min-height:44px;
+  border-radius:16px;
+  padding:6px 10px;
+  display:flex;
+  align-items:center;
+  gap:12px;
+  cursor:pointer;
+  transition:background 100ms ease;
+}
+.gs-item.active,
+.gs-item:hover{
+  background:rgba(17,19,24,0.075);
+}
+.gs-item-ic{
+  width:28px;
+  height:28px;
+  border-radius:9px;
+  background:rgba(17,19,24,0.06);
+  color:rgba(17,19,24,0.72);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex:0 0 auto;
+  font-size:12px;
+  font-weight:700;
+}
+.gs-item-body{
+  flex:1 1 auto;
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  gap:1px;
+}
+.gs-item-title{
+  font-size:15px;
+  font-weight:500;
+  color:#111318;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  line-height:1.3;
+}
+.gs-item-desc{
+  font-size:12px;
+  font-weight:400;
+  color:rgba(17,19,24,0.56);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  line-height:1.3;
+}
+.gs-item-tag{
+  flex:0 0 auto;
+  font-size:12px;
+  font-weight:500;
+  color:rgba(17,19,24,0.46);
+  padding-right:2px;
+}
+@media (prefers-color-scheme: dark){
+  html,body{background:#12141a;color:#f5f5f7}
+  .brand-corner.brand-light{display:none}
+  .brand-corner.brand-dark{display:block}
+  .gs-goo-bar,.gs-goo-drop{background:rgba(42,46,58,0.72)}
+  .gs-shell,.gs-drop{background:linear-gradient(180deg,rgba(42,45,56,0.92) 0%,rgba(30,32,40,0.86) 55%,rgba(36,39,48,0.90) 100%);box-shadow:0 0 0 0.85px rgba(255,255,255,0.16),inset 0 1px 0.5px rgba(255,255,255,0.18),0 14px 36px -8px rgba(0,0,0,0.5)}
+  .gs-shell::after{box-shadow:inset 0 0.85px 0 rgba(255,255,255,0.16),inset 0 -0.85px 0 rgba(0,0,0,0.35)}
+  .gs-search-icon{color:rgba(245,245,247,0.62)}
+  .gs-host.focused .gs-search-icon{color:rgba(245,245,247,0.9)}
+  .gs-chip{background:rgba(255,255,255,0.12);color:#f5f5f7}
+  .gs-chip:hover{background:rgba(255,255,255,0.18)}
+  .gs-input{color:#f5f5f7;caret-color:#3898ff}
+  .gs-placeholder{color:rgba(245,245,247,0.45)}
+  .gs-ghost-comp{background:rgba(255,255,255,0.16);color:rgba(245,245,247,0.75)}
+  .gs-ghost-tag{color:rgba(245,245,247,0.5)}
+  .gs-clear{background:rgba(255,255,255,0.12);color:rgba(245,245,247,0.72)}
+  .gs-clear:hover{background:rgba(255,255,255,0.2);color:#fff}
+  .gs-divider{background:rgba(255,255,255,0.1)}
+  .gs-filter-pill{background:rgba(255,255,255,0.08);color:rgba(245,245,247,0.72)}
+  .gs-filter-pill:hover{background:rgba(255,255,255,0.15);color:#fff}
+  .gs-filter-pill.active{background:#0a84ff;color:#fff}
+  .gs-item.active,.gs-item:hover{background:rgba(255,255,255,0.09)}
+  .gs-item-ic{background:rgba(255,255,255,0.1);color:rgba(245,245,247,0.8)}
+  .gs-item-title{color:#f5f5f7}
+  .gs-item-desc{color:rgba(245,245,247,0.6)}
+  .gs-item-tag{color:rgba(245,245,247,0.5)}
+}
+</style>
+</head>
+<body>
+<!-- Hidden SVG filter for liquid metaball budding/melting bridge -->
+<svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true">
+  <defs>
+    <filter id="gs-goo">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur"/>
+      <feColorMatrix in="blur" mode="matrix" values="
+        1 0 0 0 0
+        0 1 0 0 0
+        0 0 1 0 0
+        0 0 0 19 -8" result="goo"/>
+    </filter>
+  </defs>
+</svg>
+
+<img class="brand-corner brand-light" src="app-icon-light.png" alt="Panvo" draggable="false">
+<img class="brand-corner brand-dark" src="app-icon-dark.png" alt="Panvo" draggable="false">
+
+<main class="stage">
+  <div class="gs-host" id="gs-host">
+    <div class="gs-goo-layer" id="gs-goo">
+      <div class="gs-goo-bar" id="gs-goo-bar"></div>
+    </div>
+
+    <div class="gs-shell" id="gs-shell">
+      <div class="gs-row" id="gs-row">
+        <span class="gs-search-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7.5"/>
+            <path d="m20 20-3.8-3.8"/>
+          </svg>
+        </span>
+
+        <button type="button" class="gs-chip" id="gs-chip" hidden>
+          <span class="gs-chip-ic" id="gs-chip-ic"></span>
+          <span id="gs-chip-label"></span>
+          <span class="gs-chip-x" aria-hidden="true">×</span>
+        </button>
+
+        <div class="gs-input-wrap" id="gs-input-wrap">
+          <div class="gs-placeholder" id="gs-placeholder">
+            <span class="gs-ph-track" id="gs-ph-track">
+              <span id="gs-ph-text"></span>
+              <span class="gs-ph-dup" id="gs-ph-dup" aria-hidden="true"></span>
+            </span>
+          </div>
+          <div class="gs-ghost" id="gs-ghost" aria-hidden="true"></div>
+          <input class="gs-input" id="gs-input" type="text" autocomplete="off" spellcheck="false" autofocus>
+        </div>
+
+        <button type="button" class="gs-clear" id="gs-clear" aria-label="Clear">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="gs-panel" id="gs-panel">
+        <div class="gs-divider"></div>
+        <div class="gs-filters" id="gs-filters"></div>
+        <div class="gs-list" id="gs-list" role="listbox"></div>
+      </div>
+    </div>
+
+    <div class="gs-droplets" id="gs-droplets"></div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const qs = new URLSearchParams(location.search);
+  const lang = qs.get('lang') || 'zh-CN';
+  const defaultEngUrl = qs.get('eng') || '';
+  const defaultEngName = qs.get('engName') || 'Search';
+
+  const STR = lang === 'en-US' ? {
+    title: 'New Tab',
+    placeholder: 'Search or enter website URL',
+    searchWith: (n) => `Search with ${n}`,
+    visitUrl: 'Open website',
+    bookmark: 'Bookmark',
+    all: 'All',
+    bookmarks: 'Bookmarks',
+    searchTag: 'Search',
+    urlTag: 'URL',
+    pressEnter: 'Press Enter to search',
+  } : lang === 'zh-TW' ? {
+    title: '新分頁',
+    placeholder: '搜尋內容或輸入網址',
+    searchWith: (n) => `使用 ${n} 搜尋`,
+    visitUrl: '前往網站',
+    bookmark: '書籤',
+    all: '全部',
+    bookmarks: '書籤',
+    searchTag: '搜尋',
+    urlTag: '網址',
+    pressEnter: '按 Enter 搜尋',
+  } : {
+    title: '新标签页',
+    placeholder: '搜索内容或输入网址',
+    searchWith: (n) => `使用 ${n} 搜索`,
+    visitUrl: '访问网址',
+    bookmark: '书签',
+    all: '全部',
+    bookmarks: '书签',
+    searchTag: '搜索',
+    urlTag: '网址',
+    pressEnter: '按回车搜索',
+  };
+
+  document.title = STR.title;
+  document.documentElement.lang = lang;
+
+  // Parse passed search engines (up to 4 budding droplets) and bookmarks
+  let engines = [];
+  try {
+    const parsed = JSON.parse(qs.get('engines') || '[]');
+    if (Array.isArray(parsed)) {
+      engines = parsed.filter(e => e && e.name && e.url).slice(0, 4);
+    }
+  } catch {}
+  if (!engines.length && defaultEngUrl) {
+    engines = [{ id: 'default', name: defaultEngName, url: defaultEngUrl }];
+  }
+
+  let sites = [];
+  try {
+    const parsed = JSON.parse(qs.get('sites') || '[]');
+    if (Array.isArray(parsed)) {
+      sites = parsed.filter(s => s && s.u).map(s => {
+        let host = '';
+        try { host = new URL(s.u).hostname.replace(/^www\./, ''); } catch {}
+        return { t: s.t || host || s.u, u: s.u, host };
+      });
+    }
+  } catch {}
+
+  // Distinct crisp palette for engine droplet badges
+  const PALETTE = ['#2563EB', '#0EA5E9', '#10B981', '#8B5CF6', '#F59E0B', '#EC4899'];
+  function badgeColor(eng, idx) {
+    const id = String(eng.id || '').toLowerCase();
+    if (id.includes('google')) return '#4285F4';
+    if (id.includes('bing')) return '#008373';
+    if (id.includes('baidu')) return '#2932E1';
+    if (id.includes('github')) return '#181717';
+    if (id.includes('zhihu')) return '#0066FF';
+    if (id.includes('bili')) return '#FB7299';
+    if (id.includes('xhs')) return '#FF2442';
+    if (id.includes('ddg')) return '#DE5833';
+    if (id.includes('perplexity')) return '#1FB8CD';
+    if (id.includes('metaso')) return '#3B5BFF';
+    return PALETTE[idx % PALETTE.length];
+  }
+  function badgeGlyph(name) {
+    const clean = String(name || 'S').trim();
+    if (/^[\u4e00-\u9fff]/.test(clean)) return clean.slice(0, 1);
+    return clean.slice(0, 1).toUpperCase();
+  }
+
+  // DOM refs
+  const host = document.getElementById('gs-host');
+  const gooLayer = document.getElementById('gs-goo');
+  const gooBar = document.getElementById('gs-goo-bar');
+  const shell = document.getElementById('gs-shell');
+  const chipBtn = document.getElementById('gs-chip');
+  const chipIc = document.getElementById('gs-chip-ic');
+  const chipLabel = document.getElementById('gs-chip-label');
+  const inputWrap = document.getElementById('gs-input-wrap');
+  const input = document.getElementById('gs-input');
+  const phEl = document.getElementById('gs-placeholder');
+  const phTrack = document.getElementById('gs-ph-track');
+  const phText = document.getElementById('gs-ph-text');
+  const phDup = document.getElementById('gs-ph-dup');
+  const ghostEl = document.getElementById('gs-ghost');
+  const clearBtn = document.getElementById('gs-clear');
+  const panelEl = document.getElementById('gs-panel');
+  const filtersEl = document.getElementById('gs-filters');
+  const listEl = document.getElementById('gs-list');
+  const dropletsEl = document.getElementById('gs-droplets');
+
+  phText.textContent = STR.placeholder;
+  phDup.textContent = STR.placeholder;
+
+  // LeiBox Constants
+  const HEIGHT = 48;
+  const DROP_SIZE = 48;
+  const GAP = 8;
+  const BODY_MIN = 160;
+  const BUD = {
+    wait: 117,
+    stagger: 20,
+    meltMs: 91,
+    iconFrom: 0.62,
+    iconTo: 0.99,
+    iconScale: 0.4,
+    iconBlur: 7,
+    flowSpeed: 44,
+    flowGap: 40,
+  };
+
+  // State
+  let selectedEngine = null; // null = default active engine, or an engine object from `engines`
+  let filterMode = 'all';    // 'all' | 'bookmarks' | engine.id
+  let query = '';
+  let focused = false;
+  let hovered = false;
+  let apart = false;         // droplets budded out
+  let expanded = false;      // results panel open
+  let activeIndex = 0;
+  let results = [];
+  let inlineCompletion = null; // { typed, comp, tag, url, fill }
+  let budTimer = null;
+  let expandTimer = null;
+
+  // Build droplet DOM nodes (up to 4, only if >= 2 engines)
+  const dropletModels = engines.length > 1 ? engines.map((eng, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gs-drop';
+    btn.setAttribute('data-tip', eng.name);
+    btn.setAttribute('aria-label', eng.name);
+
+    const inner = document.createElement('span');
+    inner.className = 'gs-drop-inner';
+    inner.style.background = badgeColor(eng, i);
+    inner.textContent = badgeGlyph(eng.name);
+    btn.appendChild(inner);
+
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
+    btn.addEventListener('click', () => selectEngine(eng, i));
+    dropletsEl.appendChild(btn);
+
+    const gooDrop = document.createElement('div');
+    gooDrop.className = 'gs-goo-drop';
+    gooLayer.appendChild(gooDrop);
+
+    return {
+      eng,
+      idx: i,
+      btn,
+      inner,
+      gooDrop,
+      p: 0,      // 0 = merged inside bar, 1 = fully budded out
+      v: 0,      // velocity
+      target: 0,
+      delayUntil: 0,
+    };
+  }) : [];
+
+  // Spring physics state for shell width & height
+  const bodySpring = { p: 0, v: 0, target: 0 }; // 0 = full width, 1 = contracted for droplets
+  const heightSpring = { h: HEIGHT, v: 0, target: HEIGHT };
+  let rafId = null;
+  let lastTs = 0;
+
+  function stepSpringOmega(state, target, omega, zeta, dt) {
+    const disp = state.p - target;
+    const acc = -(omega * omega) * disp - 2 * zeta * omega * state.v;
+    state.v += acc * dt;
+    state.p += state.v * dt;
+    if (Math.abs(state.p - target) < 0.0008 && Math.abs(state.v) < 0.002) {
+      state.p = target;
+      state.v = 0;
+      return false;
+    }
+    return true;
+  }
+
+  function stepHeightSpring(dt) {
+    const opening = heightSpring.target > heightSpring.h;
+    // LeiBox SEARCH_QUICK springs: opening {m:1, k:545, c:47}, closing {m:1, k:841, c:58}
+    const k = opening ? 545 : 841;
+    const c = opening ? 47 : 58;
+    const disp = heightSpring.h - heightSpring.target;
+    const acc = -k * disp - c * heightSpring.v;
+    heightSpring.v += acc * dt;
+    heightSpring.h += heightSpring.v * dt;
+    if (heightSpring.h < HEIGHT) {
+      heightSpring.h = HEIGHT;
+      if (heightSpring.v < 0) heightSpring.v = 0;
+    }
+    if (Math.abs(heightSpring.h - heightSpring.target) < 0.35 && Math.abs(heightSpring.v) < 1.2) {
+      heightSpring.h = heightSpring.target;
+      heightSpring.v = 0;
+      return false;
+    }
+    return true;
+  }
+
+  function ensureAnim() {
+    if (!rafId) {
+      lastTs = performance.now();
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function tick(now) {
+    const dt = Math.min((now - lastTs) / 1000, 0.033);
+    lastTs = now;
+    let active = false;
+
+    const hostW = host.clientWidth || 580;
+    const count = dropletModels.length;
+    const totalDropsW = count > 0 ? count * (DROP_SIZE + GAP) : 0;
+    const contractedW = Math.max(BODY_MIN, hostW - totalDropsW);
+
+    // 1. Body contraction spring (budBody: omega 9, zeta 0.6; melt back faster)
+    if (count > 0) {
+      const omega = bodySpring.target > 0.5 ? 9.6 : 24;
+      const zeta = bodySpring.target > 0.5 ? 0.68 : 0.96;
+      if (stepSpringOmega(bodySpring, bodySpring.target, omega, zeta, dt)) active = true;
+    }
+
+    const barW = hostW - (hostW - contractedW) * Math.max(0, Math.min(1.06, bodySpring.p));
+    shell.style.width = `${barW.toFixed(2)}px`;
+    gooBar.style.left = '18px';
+    gooBar.style.width = `${barW.toFixed(2)}px`;
+
+    // 2. Droplets spring (budOut: omega 10.8, zeta 0.75; budIn: omega 31.46, zeta 1.0)
+    let anyInFlight = false;
+    for (let i = 0; i < count; i++) {
+      const d = dropletModels[i];
+      if (now >= d.delayUntil) {
+        const out = d.target > 0.5;
+        const omega = out ? 10.8 : 31.46;
+        const zeta = out ? 0.75 : 1.0;
+        if (stepSpringOmega(d, d.target, omega, zeta, dt)) active = true;
+      } else {
+        active = true;
+      }
+
+      const p = Math.max(0, d.p);
+      if (p > 0.02 && p < 0.95) anyInFlight = true;
+
+      // Final slot position from left of host
+      const slotLeft = contractedW + GAP + i * (DROP_SIZE + GAP);
+      const originLeft = Math.max(0, barW - DROP_SIZE);
+      const curLeft = originLeft + (slotLeft - originLeft) * p;
+      const scale = 0.5 + 0.5 * Math.min(1.06, p);
+      const opacity = Math.max(0, Math.min(1, p * 1.45));
+
+      // Position relative to .gs-droplets (anchored at right:0)
+      const tx = curLeft - hostW;
+      d.btn.style.transform = `translate3d(${tx.toFixed(2)}px,0,0) scale(${scale.toFixed(3)})`;
+      d.btn.style.opacity = opacity.toFixed(3);
+      d.btn.classList.toggle('interactive', d.target === 1 && p > 0.72);
+
+      // Icon blur-in & scale-up (LeiBox iconFrom: 0.62 -> iconTo: 0.99)
+      const ip = Math.max(0, Math.min(1, (p - BUD.iconFrom) / (BUD.iconTo - BUD.iconFrom)));
+      const iScale = BUD.iconScale + (1 - BUD.iconScale) * ip;
+      const iBlur = BUD.iconBlur * (1 - ip);
+      d.inner.style.opacity = ip.toFixed(3);
+      d.inner.style.transform = `scale(${iScale.toFixed(3)})`;
+      d.inner.style.filter = iBlur > 0.15 ? `blur(${iBlur.toFixed(2)}px)` : 'none';
+
+      // Gooey bridge shadow droplet
+      d.gooDrop.style.left = `${(18 + curLeft).toFixed(2)}px`;
+      d.gooDrop.style.transform = `scale(${scale.toFixed(3)})`;
+      d.gooDrop.style.opacity = opacity.toFixed(3);
+    }
+
+    gooLayer.classList.toggle('active', anyInFlight && !expanded);
+
+    // 3. Panel height spring
+    if (stepHeightSpring(dt)) active = true;
+    shell.style.height = `${heightSpring.h.toFixed(2)}px`;
+
+    if (active) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      rafId = null;
+      updatePlaceholderFlow();
+    }
+  }
+
+  // Smooth marquee flow for placeholder when bar narrows
+  let flowRaf = null;
+  let flowOffset = 0;
+  let flowLast = 0;
+  function updatePlaceholderFlow() {
+    if (query || !phText.offsetWidth) {
+      stopFlow();
+      return;
+    }
+    const avail = inputWrap.clientWidth - 4;
+    const textW = phText.offsetWidth;
+    if (textW > avail && avail > 40) {
+      if (!phEl.classList.contains('flowing')) {
+        phEl.classList.add('flowing');
+        flowOffset = 0;
+        flowLast = performance.now();
+        const step = (now) => {
+          if (!phEl.classList.contains('flowing')) { flowRaf = null; return; }
+          const dt = Math.min((now - flowLast) / 1000, 0.05);
+          flowLast = now;
+          const cycle = phText.offsetWidth + BUD.flowGap;
+          flowOffset = (flowOffset + BUD.flowSpeed * dt) % cycle;
+          phTrack.style.transform = `translate3d(${-flowOffset.toFixed(2)}px,0,0)`;
+          flowRaf = requestAnimationFrame(step);
+        };
+        flowRaf = requestAnimationFrame(step);
+      }
+    } else {
+      stopFlow();
+    }
+  }
+  function stopFlow() {
+    if (flowRaf) { cancelAnimationFrame(flowRaf); flowRaf = null; }
+    phEl.classList.remove('flowing');
+    phTrack.style.transform = 'translate3d(0,0,0)';
+  }
+
+  // Droplet budding state machine
+  function setApart(next) {
+    if (!dropletModels.length) return;
+    if (apart === next) return;
+    apart = next;
+    const now = performance.now();
+    bodySpring.target = next ? 1 : 0;
+    dropletModels.forEach((d, i) => {
+      d.target = next ? 1 : 0;
+      d.delayUntil = next ? (now + i * BUD.stagger) : now;
+    });
+    ensureAnim();
+  }
+
+  function scheduleBudCheck() {
+    clearTimeout(budTimer);
+    const shouldApart = dropletModels.length > 0 && !query && !selectedEngine && !expanded && (focused || hovered);
+    if (shouldApart) {
+      budTimer = setTimeout(() => {
+        if (!query && !selectedEngine && !expanded && (focused || hovered)) {
+          setApart(true);
+        }
+      }, BUD.wait);
+    } else {
+      setApart(false);
+    }
+  }
+
+  function activeEngine() {
+    return selectedEngine || engines[0] || { id: 'default', name: defaultEngName, url: defaultEngUrl };
+  }
+
+  function selectEngine(eng, idx) {
+    selectedEngine = eng;
+    filterMode = 'all';
+    chipIc.style.background = badgeColor(eng, idx);
+    chipIc.textContent = badgeGlyph(eng.name);
+    chipLabel.textContent = eng.name;
+    chipBtn.hidden = false;
+    setApart(false);
+    input.focus();
+    if (query) {
+      rebuildResults();
+      syncExpandedHeight();
+    } else {
+      updatePlaceholderFlow();
+    }
+  }
+
+  function clearSelectedEngine() {
+    selectedEngine = null;
+    chipBtn.hidden = true;
+    input.focus();
+    if (query) {
+      rebuildResults();
+      syncExpandedHeight();
+    } else {
+      scheduleBudCheck();
+    }
+  }
+
+  chipBtn.addEventListener('click', clearSelectedEngine);
+
+  // URL detection & navigation
+  function looksLikeUrl(s) {
+    const t = s.trim();
+    if (!t || /\s/.test(t)) return false;
+    if (/^(?:javascript|vbscript|data|file):/i.test(t)) return false;
+    if (/^https?:\/\//i.test(t)) return true;
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return false;
+    if (/^localhost(:\d+)?(\/.*)?$/i.test(t)) return true;
+    if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/.*)?$/.test(t)) return true;
+    return /^[a-z0-9-]+(\.[a-z0-9-]+)+([:/?#].*)?$/i.test(t);
+  }
+
+  function normalizeUrl(s) {
+    const t = s.trim();
+    return /^https?:\/\//i.test(t) ? t : ('https://' + t);
+  }
+
+  function buildSearchUrl(q, eng) {
+    const e = eng || activeEngine();
+    if (!e || !e.url) return '';
+    return e.url.replaceAll('{q}', encodeURIComponent(q));
+  }
+
+  function navigateTo(url) {
+    if (!url) return;
+    if (!/^https?:\/\//i.test(url)) return;
+    location.href = url;
+  }
+
+  // Results building + inline autocomplete
+  function rebuildResults() {
+    const q = query.trim();
+    results = [];
+    inlineCompletion = null;
+
+    if (!q) {
+      listEl.innerHTML = '';
+      filtersEl.innerHTML = '';
+      ghostEl.innerHTML = '';
+      return;
+    }
+
+    const ql = q.toLowerCase();
+    const eng = activeEngine();
+
+    // Filter pills inside expanded panel
+    const filterItems = [{ id: 'all', label: STR.all }];
+    if (sites.length) filterItems.push({ id: 'bookmarks', label: STR.bookmarks });
+    if (engines.length > 1) {
+      engines.forEach(e => filterItems.push({ id: `eng:${e.id}`, label: e.name, eng: e }));
+    }
+    filtersEl.innerHTML = '';
+    filterItems.forEach(f => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'gs-filter-pill' + (filterMode === f.id ? ' active' : '');
+      b.textContent = f.label;
+      b.addEventListener('mousedown', e => e.preventDefault());
+      b.addEventListener('click', () => {
+        filterMode = f.id;
+        activeIndex = 0;
+        rebuildResults();
+        syncExpandedHeight();
+      });
+      filtersEl.appendChild(b);
+    });
+
+    // Direct URL row
+    if (filterMode === 'all' && looksLikeUrl(q)) {
+      const fullUrl = normalizeUrl(q);
+      results.push({
+        type: 'url',
+        title: fullUrl,
+        desc: STR.visitUrl,
+        tag: STR.urlTag,
+        glyph: '↗',
+        color: '#111318',
+        url: fullUrl,
+      });
+    }
+
+    // Primary search row (either active engine or filtered engine)
+    if (filterMode !== 'bookmarks') {
+      const targetEng = filterMode.startsWith('eng:')
+        ? (engines.find(e => `eng:${e.id}` === filterMode) || eng)
+        : eng;
+      const eIdx = Math.max(0, engines.findIndex(e => e.id === targetEng.id));
+      results.push({
+        type: 'search',
+        title: q,
+        desc: STR.searchWith(targetEng.name),
+        tag: STR.searchTag,
+        glyph: badgeGlyph(targetEng.name),
+        color: badgeColor(targetEng, eIdx),
+        url: buildSearchUrl(q, targetEng),
+      });
+    }
+
+    // Matching bookmarks
+    if (filterMode === 'all' || filterMode === 'bookmarks') {
+      const matched = [];
+      for (const s of sites) {
+        const tl = s.t.toLowerCase();
+        const hl = s.host.toLowerCase();
+        const ul = s.u.toLowerCase();
+        let score = 0;
+        if (tl.startsWith(ql) || hl.startsWith(ql)) score = 3;
+        else if (tl.includes(ql)) score = 2;
+        else if (hl.includes(ql) || ul.includes(ql)) score = 1;
+        if (score > 0) matched.push({ s, score });
+      }
+      matched.sort((a, b) => b.score - a.score);
+      matched.slice(0, 6).forEach(({ s }, i) => {
+        results.push({
+          type: 'site',
+          title: s.t,
+          desc: s.host || s.u,
+          tag: STR.bookmark,
+          glyph: badgeGlyph(s.t || s.host),
+          color: PALETTE[(i + 1) % PALETTE.length],
+          url: s.u,
+        });
+      });
+
+      // Compute inline completion for first prefix-matching bookmark
+      if (matched.length && matched[0].score === 3) {
+        const top = matched[0].s;
+        if (top.t.toLowerCase().startsWith(ql) && top.t.length > q.length) {
+          inlineCompletion = {
+            typed: query,
+            comp: top.t.slice(q.length),
+            tag: STR.bookmark,
+            fill: top.t,
+            url: top.u,
+          };
+        } else if (top.host.toLowerCase().startsWith(ql) && top.host.length > q.length) {
+          inlineCompletion = {
+            typed: query,
+            comp: top.host.slice(q.length),
+            tag: STR.bookmark,
+            fill: top.host,
+            url: top.u,
+          };
+        }
+      }
+    }
+
+    // Render inline autocomplete ghost
+    if (inlineCompletion && document.activeElement === input) {
+      ghostEl.innerHTML = '';
+      const spTyped = document.createElement('span');
+      spTyped.className = 'gs-ghost-typed';
+      spTyped.textContent = inlineCompletion.typed;
+      const spComp = document.createElement('span');
+      spComp.className = 'gs-ghost-comp';
+      spComp.textContent = inlineCompletion.comp;
+      const spTag = document.createElement('span');
+      spTag.className = 'gs-ghost-tag';
+      spTag.textContent = ` — ${inlineCompletion.tag}`;
+      ghostEl.append(spTyped, spComp, spTag);
+    } else {
+      ghostEl.innerHTML = '';
+    }
+
+    // Clamp activeIndex
+    if (activeIndex >= results.length) activeIndex = 0;
+
+    // Render list rows
+    listEl.innerHTML = '';
+    results.forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = 'gs-item' + (idx === activeIndex ? ' active' : '');
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', idx === activeIndex ? 'true' : 'false');
+
+      const ic = document.createElement('span');
+      ic.className = 'gs-item-ic';
+      if (item.type === 'search' || item.type === 'site') {
+        ic.style.background = item.color;
+        ic.style.color = '#ffffff';
+      }
+      ic.textContent = item.glyph;
+
+      const body = document.createElement('div');
+      body.className = 'gs-item-body';
+      const title = document.createElement('div');
+      title.className = 'gs-item-title';
+      title.textContent = item.title;
+      const desc = document.createElement('div');
+      desc.className = 'gs-item-desc';
+      desc.textContent = item.desc;
+      body.append(title, desc);
+
+      const tag = document.createElement('span');
+      tag.className = 'gs-item-tag';
+      tag.textContent = item.tag;
+
+      row.append(ic, body, tag);
+      row.addEventListener('mouseenter', () => setActiveRow(idx));
+      row.addEventListener('mousedown', e => e.preventDefault());
+      row.addEventListener('click', () => navigateTo(item.url));
+      listEl.appendChild(row);
+    });
+  }
+
+  function setActiveRow(idx) {
+    activeIndex = idx;
+    const rows = listEl.querySelectorAll('.gs-item');
+    rows.forEach((r, i) => {
+      r.classList.toggle('active', i === activeIndex);
+      r.setAttribute('aria-selected', i === activeIndex ? 'true' : 'false');
+    });
+  }
+
+  function syncExpandedHeight() {
+    clearTimeout(expandTimer);
+    const shouldExpand = query.trim().length > 0 && results.length > 0;
+    if (shouldExpand) {
+      const needMeltWait = apart;
+      setApart(false);
+      const openNow = () => {
+        expanded = true;
+        host.classList.add('expanded');
+        const panelH = panelEl.scrollHeight;
+        heightSpring.target = HEIGHT + Math.min(panelH, 390);
+        ensureAnim();
+      };
+      if (needMeltWait) {
+        expandTimer = setTimeout(openNow, BUD.meltMs);
+      } else {
+        openNow();
+      }
+    } else {
+      expanded = false;
+      host.classList.remove('expanded');
+      heightSpring.target = HEIGHT;
+      ensureAnim();
+      scheduleBudCheck();
+    }
+  }
+
+  // Input events
+  input.addEventListener('input', () => {
+    query = input.value;
+    activeIndex = 0;
+    phEl.classList.toggle('hidden', query.length > 0);
+    clearBtn.classList.toggle('show', query.length > 0);
+    if (query.length > 0) stopFlow();
+    else updatePlaceholderFlow();
+    rebuildResults();
+    syncExpandedHeight();
+  });
+
+  input.addEventListener('focus', () => {
+    focused = true;
+    host.classList.add('focused');
+    if (query) {
+      rebuildResults();
+      syncExpandedHeight();
+    } else {
+      scheduleBudCheck();
+    }
+  });
+
+  input.addEventListener('blur', () => {
+    focused = false;
+    host.classList.remove('focused');
+    ghostEl.innerHTML = '';
+    if (!hovered) scheduleBudCheck();
+  });
+
+  let imeComposing = false;
+  let imeEndAt = 0;
+  input.addEventListener('compositionstart', () => { imeComposing = true; });
+  input.addEventListener('compositionend', () => { imeComposing = false; imeEndAt = Date.now(); });
+
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229 || imeComposing || (e.key === 'Enter' && Date.now() - imeEndAt < 80)) return;
+
+    if (e.key === 'Backspace' && !input.value && selectedEngine) {
+      e.preventDefault();
+      clearSelectedEngine();
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (input.value) {
+        input.value = '';
+        query = '';
+        phEl.classList.remove('hidden');
+        clearBtn.classList.remove('show');
+        rebuildResults();
+        syncExpandedHeight();
+      } else if (selectedEngine) {
+        clearSelectedEngine();
+      } else {
+        input.blur();
+      }
+      return;
+    }
+
+    if ((e.key === 'Tab' || (e.key === 'ArrowRight' && input.selectionStart === input.value.length)) && inlineCompletion) {
+      e.preventDefault();
+      input.value = inlineCompletion.fill;
+      query = input.value;
+      activeIndex = 0;
+      rebuildResults();
+      syncExpandedHeight();
+      return;
+    }
+
+    if (e.key === 'ArrowDown' && results.length) {
+      e.preventDefault();
+      setActiveRow((activeIndex + 1) % results.length);
+      return;
+    }
+
+    if (e.key === 'ArrowUp' && results.length) {
+      e.preventDefault();
+      setActiveRow((activeIndex - 1 + results.length) % results.length);
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const q = input.value.trim();
+      if (!q) return;
+      if (results[activeIndex]) {
+        navigateTo(results[activeIndex].url);
+      } else if (looksLikeUrl(q)) {
+        navigateTo(normalizeUrl(q));
+      } else {
+        navigateTo(buildSearchUrl(q));
+      }
+    }
+  });
+
+  clearBtn.addEventListener('mousedown', e => e.preventDefault());
+  clearBtn.addEventListener('click', () => {
+    input.value = '';
+    query = '';
+    filterMode = 'all';
+    phEl.classList.remove('hidden');
+    clearBtn.classList.remove('show');
+    rebuildResults();
+    syncExpandedHeight();
+    input.focus();
+  });
+
+  // Hover & cursor-reactive specular rim light
+  let shellRect = null;
+  let rimRaf = 0;
+  let lastPtr = null;
+  host.addEventListener('mouseenter', () => {
+    hovered = true;
+    shellRect = shell.getBoundingClientRect();
+    shell.style.setProperty('--rim', '1');
+    scheduleBudCheck();
+  });
+
+  host.addEventListener('mouseleave', () => {
+    hovered = false;
+    shellRect = null;
+    shell.style.setProperty('--rim', '0');
+    if (!focused) scheduleBudCheck();
+  });
+
+  host.addEventListener('pointermove', (e) => {
+    lastPtr = { x: e.clientX, y: e.clientY };
+    if (rimRaf) return;
+    rimRaf = requestAnimationFrame(() => {
+      rimRaf = 0;
+      if (!lastPtr) return;
+      const r = shellRect || (shellRect = shell.getBoundingClientRect());
+      shell.style.setProperty('--mx', `${(lastPtr.x - r.left).toFixed(1)}px`);
+      shell.style.setProperty('--my', `${(lastPtr.y - r.top).toFixed(1)}px`);
+    });
+  });
+
+  window.addEventListener('resize', () => {
+    shellRect = null;
+    ensureAnim();
+    updatePlaceholderFlow();
+  });
+
+  // Arrival animation + autofocus
+  requestAnimationFrame(() => {
+    host.classList.add('arrived');
+    input.focus();
+    ensureAnim();
+  });
+})();
+</script>
+</body>
+</html>

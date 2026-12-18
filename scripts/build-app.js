@@ -1,0 +1,203 @@
+// 组装 macOS Panvo.app（darwin-arm64）
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { execFileSync } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const DIST = path.join(ROOT, 'dist');
+const APP = path.join(DIST, 'Panvo.app');
+
+function findElectronZip() {
+  const cacheRoot = path.join(os.homedir(), 'Library', 'Caches', 'electron');
+  if (!fs.existsSync(cacheRoot)) return null;
+  const found = [];
+  for (const d of fs.readdirSync(cacheRoot)) {
+    const dir = path.join(cacheRoot, d);
+    try {
+      if (!fs.statSync(dir).isDirectory()) continue;
+      for (const f of fs.readdirSync(dir)) {
+        if (/^electron-v[\d.]+(?:\+wvcus)?-darwin-arm64\.zip$/.test(f)) {
+          found.push(path.join(dir, f));
+        }
+      }
+    } catch {}
+  }
+  const pinned = String(process.env.ELECTRON_VERSION || '').trim();
+  if (pinned) {
+    const exact = found.find(p => path.basename(p).includes(`v${pinned.replace(/^v/, '')}-`));
+    if (exact) return exact;
+    console.warn(`未在缓存中找到指定版本 ELECTRON_VERSION=${pinned}，将按版本降序自动选择`);
+  }
+  const parseVer = p => {
+    const m = path.basename(p).match(/^electron-v(\d+)\.(\d+)\.(\d+)/);
+    return m ? [+m[1], +m[2], +m[3]] : [0, 0, 0];
+  };
+  found.sort((a, b) => {
+    const va = parseVer(a), vb = parseVer(b);
+    for (let i = 0; i < 3; i++) {
+      if (va[i] !== vb[i]) return vb[i] - va[i];
+    }
+    const aw = a.includes('+wvcus') ? 1 : 0;
+    const bw = b.includes('+wvcus') ? 1 : 0;
+    if (aw !== bw) return bw - aw;
+    return fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs;
+  });
+  return found[0] || null;
+}
+
+const zipPath = findElectronZip();
+if (!zipPath) {
+  console.error('未找到本机 Electron darwin-arm64 缓存包（~/Library/Caches/electron）');
+  process.exit(1);
+}
+console.log('Using Electron archive:', zipPath);
+
+// 1. 解压 Electron.app 到 dist/Panvo.app
+const tmpDir = path.join(DIST, '.tmp-extract');
+fs.rmSync(tmpDir, { recursive: true, force: true });
+fs.rmSync(APP, { recursive: true, force: true });
+fs.mkdirSync(tmpDir, { recursive: true });
+
+execFileSync('ditto', ['-x', '-k', zipPath, tmpDir], { stdio: 'inherit' });
+fs.renameSync(path.join(tmpDir, 'Electron.app'), APP);
+fs.rmSync(tmpDir, { recursive: true, force: true });
+
+// 2. 放入应用源码，移除默认示例 default_app.asar
+const resDir = path.join(APP, 'Contents', 'Resources');
+fs.rmSync(path.join(resDir, 'default_app.asar'), { force: true });
+const appDir = path.join(resDir, 'app');
+fs.mkdirSync(appDir, { recursive: true });
+fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(appDir, 'package.json'));
+fs.cpSync(path.join(ROOT, 'src'), path.join(appDir, 'src'), { recursive: true });
+const customIcns = path.join(ROOT, 'build', 'icon.icns');
+if (fs.existsSync(customIcns)) {
+  fs.copyFileSync(customIcns, path.join(resDir, 'icon.icns'));
+  fs.rmSync(path.join(resDir, 'electron.icns'), { force: true });
+}
+if (fs.existsSync(path.join(ROOT, 'node_modules'))) {
+  fs.cpSync(path.join(ROOT, 'node_modules'), path.join(appDir, 'node_modules'), { recursive: true });
+}
+
+const crypto = require('crypto');
+
+// 改写 64-bit Mach-O 可执行文件的 LC_UUID（Apple TN3179）：
+// 原版 Electron 二进制共用同一个固定 LC_UUID，macOS 15/26 的本地网络权限会与 Electron.app 冲突并拦截内网访问。
+function patchMachoUuid(binPath, seed) {
+  const buf = fs.readFileSync(binPath);
+  if (buf.length < 32 || buf.readUInt32LE(0) !== 0xfeedfacf) return false;
+  const ncmds = buf.readUInt32LE(16);
+  let off = 32; // mach_header_64 固定 32 字节
+  for (let i = 0; i < ncmds && off + 8 <= buf.length; i++) {
+    const cmd = buf.readUInt32LE(off);
+    const cmdsize = buf.readUInt32LE(off + 4);
+    if (cmd === 0x1b && cmdsize === 24 && off + 24 <= buf.length) {
+      const uuid = crypto.createHash('sha256').update(seed).digest().subarray(0, 16);
+      uuid[6] = (uuid[6] & 0x0f) | 0x40;
+      uuid[8] = (uuid[8] & 0x3f) | 0x80;
+      uuid.copy(buf, off + 8);
+      fs.writeFileSync(binPath, buf);
+      return true;
+    }
+    if (cmdsize < 8) break;
+    off += cmdsize;
+  }
+  return false;
+}
+
+const setPlistStr = (plistFile, key, val) => {
+  try {
+    execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :${key} ${val}`, plistFile]);
+  } catch {
+    execFileSync('/usr/libexec/PlistBuddy', ['-c', `Add :${key} string ${val}`, plistFile]);
+  }
+};
+
+// 3. 更新 Info.plist（产品名、可执行文件名、Bundle ID、版本号、图标、权限声明）
+const macosDir = path.join(APP, 'Contents', 'MacOS');
+const oldExec = path.join(macosDir, 'Electron');
+const newExec = path.join(macosDir, 'Panvo');
+if (fs.existsSync(oldExec)) fs.renameSync(oldExec, newExec);
+patchMachoUuid(newExec, 'com.panvo.browser:main:v1');
+
+const plistPath = path.join(APP, 'Contents', 'Info.plist');
+const plistSet = (key, val) => setPlistStr(plistPath, key, val);
+plistSet('CFBundleExecutable', 'Panvo');
+plistSet('CFBundleName', 'Panvo');
+plistSet('CFBundleDisplayName', 'Panvo');
+plistSet('CFBundleIdentifier', 'com.panvo.browser');
+if (fs.existsSync(customIcns)) plistSet('CFBundleIconFile', 'icon.icns');
+plistSet('CFBundleShortVersionString', pkg.version || '0.8.0');
+plistSet('CFBundleVersion', pkg.version || '0.8.0');
+plistSet('CFBundleDevelopmentRegion', 'zh_CN');
+try { execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Delete :ElectronAsarIntegrity', plistPath]); } catch {}
+try { execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Delete :CFBundleLocalizations', plistPath]); } catch {}
+try {
+  execFileSync('/usr/libexec/PlistBuddy', [
+    '-c', 'Add :CFBundleLocalizations array',
+    '-c', 'Add :CFBundleLocalizations:0 string zh_CN',
+    '-c', 'Add :CFBundleLocalizations:1 string zh_TW',
+    '-c', 'Add :CFBundleLocalizations:2 string en',
+    plistPath,
+  ]);
+} catch {}
+const localNetDesc = 'Panvo 需要访问本地网络以打开局域网内的 NAS、路由器及其他内网网站。';
+plistSet('NSLocalNetworkUsageDescription', localNetDesc);
+plistSet('NSCameraUsageDescription', 'Panvo 需要访问摄像头以支持网页视频通话或拍照。');
+plistSet('NSMicrophoneUsageDescription', 'Panvo 需要访问麦克风以支持网页语音通话或录音。');
+plistSet('NSAudioCaptureUsageDescription', 'Panvo 需要访问音频捕获以支持网页录制或语音通话。');
+plistSet('NSBluetoothAlwaysUsageDescription', 'Panvo 需要访问蓝牙以连接网页蓝牙设备。');
+plistSet('NSBluetoothPeripheralUsageDescription', 'Panvo 需要访问蓝牙以连接网页蓝牙外设。');
+// 注册 http/https URL Scheme，使 macOS 默认浏览器外部调用能正常派发 open-url
+try { execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Delete :CFBundleURLTypes', plistPath]); } catch {}
+try {
+  execFileSync('/usr/libexec/PlistBuddy', [
+    '-c', 'Add :CFBundleURLTypes array',
+    '-c', 'Add :CFBundleURLTypes:0 dict',
+    '-c', 'Add :CFBundleURLTypes:0:CFBundleURLName string Web site URL',
+    '-c', 'Add :CFBundleURLTypes:0:CFBundleTypeRole string Viewer',
+    '-c', 'Add :CFBundleURLTypes:0:CFBundleURLSchemes array',
+    '-c', 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string http',
+    '-c', 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:1 string https',
+    plistPath,
+  ]);
+} catch {}
+
+// 同步重命名所有 Helper 包与可执行文件，并修正 Bundle ID / CFBundleName / LC_UUID
+const helpers = [
+  ['', 'com.panvo.browser.helper'],
+  [' (GPU)', 'com.panvo.browser.helper.GPU'],
+  [' (Plugin)', 'com.panvo.browser.helper.Plugin'],
+  [' (Renderer)', 'com.panvo.browser.helper.Renderer'],
+];
+const fwDir = path.join(APP, 'Contents', 'Frameworks');
+for (const [suffix, hId] of helpers) {
+  const oldBundle = path.join(fwDir, `Electron Helper${suffix}.app`);
+  const newName = `Panvo Helper${suffix}`;
+  const newBundle = path.join(fwDir, `${newName}.app`);
+  if (fs.existsSync(oldBundle) && !fs.existsSync(newBundle)) {
+    fs.renameSync(oldBundle, newBundle);
+  }
+  if (!fs.existsSync(newBundle)) continue;
+  const oldHBin = path.join(newBundle, 'Contents', 'MacOS', `Electron Helper${suffix}`);
+  const newHBin = path.join(newBundle, 'Contents', 'MacOS', newName);
+  if (fs.existsSync(oldHBin) && !fs.existsSync(newHBin)) {
+    fs.renameSync(oldHBin, newHBin);
+  }
+  if (fs.existsSync(newHBin)) patchMachoUuid(newHBin, `${hId}:v1`);
+  const hp = path.join(newBundle, 'Contents', 'Info.plist');
+  if (fs.existsSync(hp)) {
+    setPlistStr(hp, 'CFBundleIdentifier', hId);
+    setPlistStr(hp, 'CFBundleExecutable', newName);
+    setPlistStr(hp, 'CFBundleName', newName);
+    setPlistStr(hp, 'CFBundleDisplayName', newName);
+    setPlistStr(hp, 'NSLocalNetworkUsageDescription', localNetDesc);
+  }
+}
+
+// 4. 调用 sign-dev.sh 由内向外逐层签名（含 entitlements，避免已弃用的 --deep）
+console.log('Signing app bundle via scripts/sign-dev.sh...');
+execFileSync('bash', [path.join(ROOT, 'scripts', 'sign-dev.sh')], { stdio: 'inherit' });
+
+console.log('Built:', APP);
