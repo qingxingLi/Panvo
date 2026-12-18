@@ -55,7 +55,7 @@
 
 ### First Launch (No Apple Developer Certificate — How to Open)
 
-> **Important**: Panvo is an independent open-source project and is currently distributed **without an Apple Developer ID certificate or Apple notarization** (signed ad-hoc). On first launch, macOS Gatekeeper will block it with a warning such as *"Apple could not verify Panvo.app"* or *"Panvo.app is damaged and can't be opened"* — this is normal for unsigned/ad-hoc macOS builds and does **not** mean the file is corrupted.
+> **Important**: Panvo is an independent personal project (source-available, free for personal & non-commercial use) and is currently distributed **without an Apple Developer ID certificate or Apple notarization** (signed ad-hoc). On first launch, macOS Gatekeeper will block it with a warning such as *"Apple could not verify Panvo.app"* or *"Panvo.app is damaged and can't be opened"* — this is normal for unsigned/ad-hoc macOS builds and does **not** mean the file is corrupted.
 
 Choose either method below (one-time setup after installing to `/Applications`):
 

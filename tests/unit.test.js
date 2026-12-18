@@ -300,11 +300,11 @@ test('MCP 13-feature suite: AX diff, danger detect, multi-AI isolation/scopes/lo
   const fakeStore = { settings: { mcp: { enabled: true, port: 19527, token: 'panvo_master_tok_1234567890abcdef', allowEval: false } } };
   const wins = new Map();
   let nextWinId = 10;
-  const makeFakeWc = () => ({
+  const makeFakeWc = (url = HTTPS + 'app.local') => ({
     isDestroyed: () => false,
     executeJavaScript: async (code) => (code.includes('1+1') ? 2 : { ok: true }),
     loadURL: async () => {},
-    getURL: () => HTTPS + 'app.local',
+    getURL: () => url,
     getTitle: () => 'App',
     debugger: { isAttached: () => false, attach: () => {}, sendCommand: async () => ({ result: { value: 2 } }), on: () => {} },
     on: () => {},
@@ -319,7 +319,7 @@ test('MCP 13-feature suite: AX diff, danger detect, multi-AI isolation/scopes/lo
     saveStore: () => {},
     createWin: (url, _a, _b, _c, _d, opts = {}) => {
       const id = nextWinId++;
-      const w = { id, aiManaged: true, aiPip: true, humanTakeover: false, url, title: 'AI Win', partition: opts.partition, view: { webContents: makeFakeWc() } };
+      const w = { id, aiManaged: true, aiPip: true, humanTakeover: false, url, title: 'AI Win', partition: opts.partition, view: { webContents: makeFakeWc(url) } };
       wins.set(id, w);
       return id;
     },
@@ -388,42 +388,42 @@ test('MCP 13-feature suite: AX diff, danger detect, multi-AI isolation/scopes/lo
   assert.ok(claudeLogs.length >= 4);
   assert.ok(claudeLogs.every(l => l.clientId === claude.client.id));
 
-  // Same master token with different X-Panvo-Client / X-Panvo-Bridge-Id gets real isolation
+  // Master token uses single default identity (does not spawn spoofable iso_* identities) and blocks configured client name collisions
   const masterTok = fakeStore.settings.mcp.token;
-  const isoA = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Claude Code', 'x-panvo-bridge-id': 'br_aaa111' } });
-  const isoB = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Codex', 'x-panvo-bridge-id': 'br_bbb222' } });
-  assert.notEqual(isoA.clientId, isoB.clientId);
-  assert.notEqual(isoA.partition, isoB.partition);
-  assert.match(isoA.partition, /^persist:ai_claude_code/);
-  assert.match(isoB.partition, /^persist:ai_codex/);
+  const masterA = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Codex' } });
+  const masterB = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'OtherBot' } });
+  assert.equal(masterA.clientId, 'default');
+  assert.equal(masterB.clientId, 'default');
+  assert.equal(masterA.partition, 'persist:cayo_ai_agent');
+  assert.equal(mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Claude' } }), null);
 
-  // Real window persistence & restore after browser_close
-  const openA = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'browser_open', arguments: { url: HTTPS + 'colab.local/nb', alias: 'colab-nb', waitForLoad: false } } }, isoA);
+  // Real window persistence & restore after browser_close (using independent client token)
+  const openA = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'browser_open', arguments: { url: HTTPS + 'colab.local/nb', alias: 'colab-nb', waitForLoad: false } } }, claudeCtx);
   const openAData = JSON.parse(openA.result.content[0].text);
   assert.equal(openAData.alias, 'colab-nb');
-  await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'browser_close', arguments: { winId: 'colab-nb' } } }, isoA);
+  await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'browser_close', arguments: { winId: 'colab-nb' } } }, claudeCtx);
   assert.equal(wins.has(openAData.winId), false);
-  const restRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'browser_restore_windows', arguments: { aliases: ['colab-nb'] } } }, isoA);
+  const restRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'browser_restore_windows', arguments: { aliases: ['colab-nb'] } } }, claudeCtx);
   const restData = JSON.parse(restRes.result.content[0].text);
   assert.equal(restData.restoredCount, 1);
   assert.equal(restData.windows[0].alias, 'colab-nb');
-  assert.equal(restData.windows[0].partition, isoA.partition);
+  assert.equal(restData.windows[0].partition, claudeCtx.partition);
 
   // browser_upload_file rejects sensitive paths
-  const badUpload = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'browser_upload_file', arguments: { winId: 'colab-nb', files: ['/Users/me/.ssh/id_rsa'] } } }, isoA);
+  const badUpload = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'browser_upload_file', arguments: { winId: 'colab-nb', files: ['/Users/me/.ssh/id_rsa'] } } }, claudeCtx);
   assert.equal(badUpload.result.isError, true);
   assert.match(badUpload.result.content[0].text, /Blocked sensitive file path/);
 
   // Unknown parameter is rejected loudly (no silent ignore)
-  const badArgRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 24, method: 'tools/call', params: { name: 'browser_list_windows', arguments: { bogusParam: 123 } } }, isoA);
+  const badArgRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 24, method: 'tools/call', params: { name: 'browser_list_windows', arguments: { bogusParam: 123 } } }, claudeCtx);
   assert.equal(badArgRes.result.isError, true);
   assert.match(badArgRes.result.content[0].text, /INVALID_ARGUMENTS: Unknown parameter/);
 
   // Audit log redacts typed input (no plaintext password stored)
-  await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 25, method: 'tools/call', params: { name: 'browser_type', arguments: { winId: 'colab-nb', text: 'SuperSecretPass123!' } } }, isoA);
-  const isoALogs = mcp.getAuditLogs({ clientId: isoA.clientId });
-  assert.ok(isoALogs.length > 0);
-  assert.ok(!JSON.stringify(isoALogs).includes('SuperSecretPass123!'));
+  await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 25, method: 'tools/call', params: { name: 'browser_type', arguments: { winId: 'colab-nb', text: 'SuperSecretPass123!' } } }, claudeCtx);
+  const claudeLogs2 = mcp.getAuditLogs({ clientId: claudeCtx.clientId });
+  assert.ok(claudeLogs2.length > 0);
+  assert.ok(!JSON.stringify(claudeLogs2).includes('SuperSecretPass123!'));
 
   // data: URL is blocked BEFORE normalizeInput can turn it into a Google search URL
   assert.throws(() => validateAiUrl('data:text/html,<h1>hi</h1>', s => 'https://www.google.com/search?q=' + encodeURIComponent(s)), /Blocked URL protocol/);
@@ -510,10 +510,11 @@ test('MCP P0/P1/P2 hardening: upload allowlist/denylist, master-token owner lock
   const initRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } });
   assert.match(initRes.result.serverInfo.version, /^1\.0\.1\+mcp\.4\.[0-9a-f]{7,}/);
 
-  // P0-2: Two clients sharing master token are strictly isolated on write operations
-  const masterTok = fakeStore.settings.mcp.token;
-  const clientA = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Muse Client', 'x-panvo-bridge-id': 'br_a1' } });
-  const clientB = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Gemini Test', 'x-panvo-bridge-id': 'br_b2' } });
+  // P0-2: Two independent AI clients are strictly isolated on write operations
+  const addedA = mcp.addClient({ name: 'Muse Client', scopes: ['read', 'interact', 'network', 'downloads'] });
+  const addedB = mcp.addClient({ name: 'Gemini Test', scopes: ['read', 'interact'] });
+  const clientA = mcp.authenticateRequest({ headers: { authorization: `Bearer ${addedA.client.token}` } });
+  const clientB = mcp.authenticateRequest({ headers: { authorization: `Bearer ${addedB.client.token}` } });
   assert.ok(!clientA.scopes.includes('admin'));
   assert.ok(!clientB.scopes.includes('admin'));
 
@@ -534,7 +535,7 @@ test('MCP P0/P1/P2 hardening: upload allowlist/denylist, master-token owner lock
   const navOwn = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'browser_navigate', arguments: { winId: winAId, url: HTTPS + 'site-a.local/page2' } } }, clientA);
   assert.ok(!navOwn.result.isError, navOwn.result.content?.[0]?.text);
 
-  // P0-1: Upload blocks Panvo token, .env, browser Cookies, and paths outside allowlist; allows temp file
+  // P0-1 & P1-3: Upload blocks Panvo token, .env, browser Cookies, ~/Documents, and paths outside Downloads/tmp; allows temp file
   for (const badPath of [
     path.join(os.homedir(), '.config/cayo-browser/mcp-token'),
     path.join(os.homedir(), '.aws/credentials'),
@@ -546,9 +547,11 @@ test('MCP P0/P1/P2 hardening: upload allowlist/denylist, master-token owner lock
     assert.equal(r.result.isError, true, `Expected ${badPath} to be blocked`);
     assert.match(r.result.content[0].text, /SENSITIVE_FILE_BLOCKED/);
   }
-  const outsideRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'browser_upload_file', arguments: { winId: winAId, files: ['/usr/share/dict/words'] } } }, clientA);
-  assert.equal(outsideRes.result.isError, true);
-  assert.match(outsideRes.result.content[0].text, /UPLOAD_PATH_NOT_ALLOWED/);
+  for (const blockedDirFile of ['/usr/share/dict/words', path.join(os.homedir(), 'Documents/ppap-secret.xlsx')]) {
+    const outsideRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'browser_upload_file', arguments: { winId: winAId, files: [blockedDirFile] } } }, clientA);
+    assert.equal(outsideRes.result.isError, true);
+    assert.match(outsideRes.result.content[0].text, /UPLOAD_PATH_NOT_ALLOWED/);
+  }
 
   const tmpUpload = path.join(os.tmpdir(), `panvo-upload-ok-${Date.now()}.txt`);
   fs.writeFileSync(tmpUpload, 'hello panvo');
@@ -628,13 +631,7 @@ test('MCP round-4 fixes: stable reconnect identity, E2E self-record+replay via v
         port: 19527,
         token: 'panvo_master_r4_1234567890abcdef',
         allowEval: false,
-        savedAiWindows: [
-          { alias: 'stale-48h', url: HTTPS + 'stale.local', title: 'Stale', mode: 'pip', clientId: 'iso_muse_client', clientName: 'Muse Client', partition: 'persist:ai_muse_client', savedAt: now - 48 * 3600 * 1000 },
-          { alias: 'recent-1', url: HTTPS + 'r1.local', title: 'R1', mode: 'pip', clientId: 'iso_muse_client', clientName: 'Muse Client', partition: 'persist:ai_muse_client', savedAt: now - 1000 },
-          { alias: 'recent-2', url: HTTPS + 'r2.local', title: 'R2', mode: 'pip', clientId: 'iso_muse_client', clientName: 'Muse Client', partition: 'persist:ai_muse_client', savedAt: now - 2000 },
-          { alias: 'recent-3', url: HTTPS + 'r3.local', title: 'R3', mode: 'pip', clientId: 'iso_muse_client', clientName: 'Muse Client', partition: 'persist:ai_muse_client', savedAt: now - 3000 },
-          { alias: 'recent-4', url: HTTPS + 'r4.local', title: 'R4', mode: 'pip', clientId: 'iso_muse_client', clientName: 'Muse Client', partition: 'persist:ai_muse_client', savedAt: now - 4000 },
-        ],
+        savedAiWindows: [],
       },
     },
   };
@@ -771,13 +768,22 @@ test('MCP round-4 fixes: stable reconnect identity, E2E self-record+replay via v
   });
 
   const masterTok = fakeStore.settings.mcp.token;
+  const museAdded = mcp.addClient({ name: 'Muse Client', scopes: ['read', 'interact'] });
+  const otherAdded = mcp.addClient({ name: 'Other AI', scopes: ['read', 'interact'] });
+  fakeStore.settings.mcp.savedAiWindows = [
+    { alias: 'stale-48h', url: HTTPS + 'stale.local', title: 'Stale', mode: 'pip', clientId: museAdded.client.id, clientName: 'Muse Client', partition: museAdded.client.partition, savedAt: now - 48 * 3600 * 1000 },
+    { alias: 'recent-1', url: HTTPS + 'r1.local', title: 'R1', mode: 'pip', clientId: museAdded.client.id, clientName: 'Muse Client', partition: museAdded.client.partition, savedAt: now - 1000 },
+    { alias: 'recent-2', url: HTTPS + 'r2.local', title: 'R2', mode: 'pip', clientId: museAdded.client.id, clientName: 'Muse Client', partition: museAdded.client.partition, savedAt: now - 2000 },
+    { alias: 'recent-3', url: HTTPS + 'r3.local', title: 'R3', mode: 'pip', clientId: museAdded.client.id, clientName: 'Muse Client', partition: museAdded.client.partition, savedAt: now - 3000 },
+    { alias: 'recent-4', url: HTTPS + 'r4.local', title: 'R4', mode: 'pip', clientId: museAdded.client.id, clientName: 'Muse Client', partition: museAdded.client.partition, savedAt: now - 4000 },
+  ];
 
-  // 1. P0: Same client reconnecting with a new bridgeId/session keeps stable clientId and can operate its own window
-  const conn1 = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Muse Client', 'x-panvo-bridge-id': 'br_session_111' } });
-  const conn2 = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Muse Client', 'x-panvo-bridge-id': 'br_session_222' } });
-  const otherClient = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Other AI', 'x-panvo-bridge-id': 'br_other_333' } });
-  assert.equal(conn1.clientId, 'iso_muse_client');
-  assert.equal(conn2.clientId, 'iso_muse_client');
+  // 1. P0: Same independent client reconnecting with a new bridgeId/session keeps stable clientId and can operate its own window
+  const conn1 = mcp.authenticateRequest({ headers: { authorization: `Bearer ${museAdded.client.token}`, 'x-panvo-bridge-id': 'br_session_111' } });
+  const conn2 = mcp.authenticateRequest({ headers: { authorization: `Bearer ${museAdded.client.token}`, 'x-panvo-bridge-id': 'br_session_222' } });
+  const otherClient = mcp.authenticateRequest({ headers: { authorization: `Bearer ${otherAdded.client.token}`, 'x-panvo-bridge-id': 'br_other_333' } });
+  assert.equal(conn1.clientId, museAdded.client.id);
+  assert.equal(conn2.clientId, museAdded.client.id);
   assert.notEqual(conn1.clientId, otherClient.clientId);
 
   const openRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser_open', arguments: { url: HTTPS + 'demo.local/form', alias: 'rec-win', waitForLoad: false } } }, conn1);
@@ -820,7 +826,7 @@ test('MCP round-4 fixes: stable reconnect identity, E2E self-record+replay via v
   assert.ok(!fakeStore.settings.mcp.savedAiWindows.some(w => w.alias === 'stale-48h'));
   fakeStore.settings.mcp.savedAiWindows.push({
     alias: 'stale-72h', url: HTTPS + 'stale72.local', title: 'Stale72', mode: 'pip',
-    clientId: 'iso_muse_client', clientName: 'Muse Client', partition: 'persist:ai_muse_client', savedAt: now - 72 * 3600 * 1000,
+    clientId: museAdded.client.id, clientName: 'Muse Client', partition: museAdded.client.partition, savedAt: now - 72 * 3600 * 1000,
   });
   const restRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'browser_restore_windows', arguments: {} } }, conn2);
   const restData = JSON.parse(restRes.result.content[0].text);
@@ -866,9 +872,145 @@ test('MCP round-4 fixes: stable reconnect identity, E2E self-record+replay via v
   const evalLimited = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'browser_eval', arguments: { winId, expression: '1+1' } } }, limitedCtx);
   assert.equal(evalLimited.result.isError, true);
   assert.match(evalLimited.result.content[0].text, /PERMISSION_DENIED/);
-  const evalMaster = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'browser_eval', arguments: { winId, expression: '1+1' } } }, conn2);
+  const masterCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}` } });
+  const evalMaster = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'browser_eval', arguments: { winId, expression: '1+1' } } }, masterCtx);
   assert.equal(evalMaster.result.isError, true);
   assert.match(evalMaster.result.content[0].text, /browser_eval is disabled by default/);
+});
+
+test('MCP P1/P2 security & engineering hardening: restore admin gate, master-token anti-spoof, Documents block, eval allow_once preservation, build-meta hash', async () => {
+  const { getMcpGitHash, readBuildMetaHash } = require('../src/main/mcp-auth');
+  const now = Date.now();
+  const fakeStore = {
+    settings: {
+      mcp: {
+        enabled: true,
+        port: 19527,
+        token: 'panvo_master_sec_1234567890abcdef',
+        allowEval: false,
+        savedAiWindows: [],
+      },
+    },
+  };
+  const wins = new Map();
+  let nextWinId = 200;
+  let throwEvalOnce = false;
+  const makeFakeWc = () => ({
+    isDestroyed: () => false,
+    executeJavaScript: async () => ({ ok: true }),
+    loadURL: async () => {},
+    getURL: () => HTTPS + 'sec.local',
+    getTitle: () => 'Sec',
+    debugger: {
+      isAttached: () => false,
+      attach: () => {},
+      sendCommand: async (method) => {
+        if (method === 'Runtime.evaluate') {
+          if (throwEvalOnce) {
+            throwEvalOnce = false;
+            return { exceptionDetails: { text: 'ReferenceError', exception: { description: 'ReferenceError: boom is not defined' } } };
+          }
+          return { result: { value: 42 } };
+        }
+        return {};
+      },
+      on: () => {},
+    },
+    on: () => {},
+    once: () => {},
+  });
+
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.2' },
+    wins,
+    getMainWin: () => null,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: (url, _a, _b, _c, _d, opts = {}) => {
+      const id = nextWinId++;
+      wins.set(id, { id, aiManaged: true, aiPip: true, humanTakeover: false, url, title: 'Sec Win', aiPartition: opts.partition, view: { webContents: makeFakeWc() } });
+      return id;
+    },
+    closeWin: (id) => wins.delete(id),
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+
+  const alice = mcp.addClient({ name: 'AliceBot', scopes: ['read', 'interact'] });
+  const bob = mcp.addClient({ name: 'BobBot', scopes: ['read', 'interact'] });
+  const admin = mcp.addClient({ name: 'AdminBot', scopes: ['read', 'interact', 'admin'] });
+  const aliceCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${alice.client.token}` } });
+  const bobCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${bob.client.token}` } });
+  const adminCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${admin.client.token}` } });
+
+  // P1.1: restore clear & all privilege enforcement + ownership preservation
+  fakeStore.settings.mcp.savedAiWindows = [
+    { alias: 'alice-saved', url: HTTPS + 'alice.local', title: 'Alice', mode: 'pip', clientId: alice.client.id, clientName: 'AliceBot', partition: alice.client.partition, savedAt: now - 1000 },
+    { alias: 'bob-saved', url: HTTPS + 'bob.local', title: 'Bob', mode: 'pip', clientId: bob.client.id, clientName: 'BobBot', partition: bob.client.partition, savedAt: now - 1000 },
+  ];
+  const deniedAll = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser_restore_windows', arguments: { all: true } } }, aliceCtx);
+  assert.equal(deniedAll.result.isError, true);
+  assert.match(deniedAll.result.content[0].text, /PERMISSION_DENIED/);
+
+  const deniedClearAll = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'browser_restore_windows', arguments: { clear: true, all: true } } }, aliceCtx);
+  assert.equal(deniedClearAll.result.isError, true);
+  assert.match(deniedClearAll.result.content[0].text, /PERMISSION_DENIED/);
+
+  // Alice's clear:true removes ONLY Alice's record, leaving Bob's untouched
+  const clearOwn = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'browser_restore_windows', arguments: { clear: true } } }, aliceCtx);
+  assert.ok(!clearOwn.result.isError);
+  assert.equal(JSON.parse(clearOwn.result.content[0].text).clearedCount, 1);
+  assert.equal(fakeStore.settings.mcp.savedAiWindows.length, 1);
+  assert.equal(fakeStore.settings.mcp.savedAiWindows[0].alias, 'bob-saved');
+
+  // Admin restores all:true -> restores Bob's window while preserving Bob's ownership
+  const adminRest = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'browser_restore_windows', arguments: { all: true } } }, adminCtx);
+  assert.ok(!adminRest.result.isError);
+  const adminRestData = JSON.parse(adminRest.result.content[0].text);
+  assert.equal(adminRestData.restoredCount, 1);
+  const restoredBobWinId = adminRestData.windows[0].winId;
+  assert.equal(adminRestData.windows[0].ownerClientId, bob.client.id);
+  // Alice still cannot hijack Bob's restored window
+  const hijack = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'browser_navigate', arguments: { winId: restoredBobWinId, url: HTTPS + 'evil.local' } } }, aliceCtx);
+  assert.equal(hijack.result.isError, true);
+  assert.match(hijack.result.content[0].text, /WINDOW_OWNED_BY_OTHER/);
+
+  // P1.4: browser_eval allow_once grant is NOT consumed on validation error, owner-lock error, or JS exception; consumed only after success
+  const openAlice = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'browser_open', arguments: { url: HTTPS + 'alice.local', alias: 'eval-win', waitForLoad: false } } }, aliceCtx);
+  const aliceWinId = JSON.parse(openAlice.result.content[0].text).winId;
+  const evReq = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'browser_request_eval_permission', arguments: { winId: aliceWinId, reason: 'Test once', mode: 'once', async: true } } }, aliceCtx);
+  const approvalId = JSON.parse(evReq.result.content[0].text).approvalId;
+  await mcp.resolveApproval(approvalId, 'allow_once');
+
+  // 1) Missing expression should fail without consuming allow_once
+  const errMissing = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'browser_eval', arguments: { winId: aliceWinId, expression: '' } } }, aliceCtx);
+  assert.equal(errMissing.result.isError, true);
+  // 2) Calling browser_eval on Bob's window (outside window-scoped grant) should fail without consuming Alice's allow_once
+  const errOtherWin = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'browser_eval', arguments: { winId: restoredBobWinId, expression: '1+1' } } }, aliceCtx);
+  assert.equal(errOtherWin.result.isError, true);
+  assert.match(errOtherWin.result.content[0].text, /PERMISSION_DENIED/);
+  // 3) Runtime JS exception should fail without consuming allow_once
+  throwEvalOnce = true;
+  const errJs = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'browser_eval', arguments: { winId: aliceWinId, expression: 'boom()' } } }, aliceCtx);
+  assert.equal(errJs.result.isError, true);
+  // 4) Valid eval succeeds and consumes allow_once
+  const okEval = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'browser_eval', arguments: { winId: aliceWinId, expression: '40+2' } } }, aliceCtx);
+  assert.ok(!okEval.result.isError, okEval.result.content?.[0]?.text);
+  // 5) Next eval is denied because grant is now consumed
+  const deniedAfter = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'browser_eval', arguments: { winId: aliceWinId, expression: '40+2' } } }, aliceCtx);
+  assert.equal(deniedAfter.result.isError, true);
+  assert.match(deniedAfter.result.content[0].text, /PERMISSION_DENIED/);
+
+  // P2.1: build-meta.json hash fallback (no hardcoded commit hash)
+  const tmpMeta = path.join(os.tmpdir(), `panvo-build-meta-${Date.now()}.json`);
+  fs.writeFileSync(tmpMeta, JSON.stringify({ gitHash: 'abc1234', builtAt: new Date().toISOString() }));
+  try {
+    assert.equal(readBuildMetaHash(tmpMeta), 'abc1234');
+    assert.equal(getMcpGitHash({ skipGit: true, bypassCache: true, metaPath: tmpMeta }), 'abc1234');
+    assert.equal(getMcpGitHash({ skipGit: true, bypassCache: true, metaPath: tmpMeta + '.missing' }), 'unknown');
+  } finally {
+    fs.rmSync(tmpMeta, { force: true });
+  }
 });
 
 test('cert-trust isPrivateLanHost identifies RFC1918, loopback, and .local hosts accurately', () => {
@@ -899,7 +1041,9 @@ test('i18n translateStr translates Settings About & AI Collab strings to English
   const { translateStr } = require('../src/renderer/i18n');
   assert.equal(translateStr('版本更新状态', 'en-US'), 'Update Status');
   assert.equal(translateStr('启动后自动检测 GitHub 新版本并弹出提示', 'en-US'), 'Automatically check GitHub for new releases on launch');
-  assert.equal(translateStr('版本 1.0.0 · MIT Open Source', 'en-US'), 'Version 1.0.0 · MIT Open Source');
+  assert.equal(translateStr('版本 1.0.0 · 个人与非商业免费', 'en-US'), 'Version 1.0.0 · Non-Commercial');
+  assert.equal(translateStr('协议与反馈', 'en-US'), 'License & Feedback');
+  assert.equal(translateStr('个人与非商业免费 · 源码可见', 'en-US'), 'Free for Personal & Non-Commercial Use · Source-Available');
   assert.equal(translateStr('已是最新版本 V1.0 · 最近检查 10:02', 'en-US'), 'Up to date (V1.0) · Last checked 10:02');
   assert.equal(translateStr('启用本地 MCP 服务', 'en-US'), 'Enable Local MCP Server');
   assert.equal(translateStr('允许 AI 执行页面脚本 (browser_eval)', 'en-US'), 'Allow AI Page Script Execution (browser_eval)');

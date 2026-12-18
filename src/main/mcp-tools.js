@@ -141,7 +141,7 @@ const TOOL_DEFINITIONS = [
     description:
       'Reopen recently closed AI windows (within 24h, max 3 by default) that belong to YOUR AI client and are NOT already open. ' +
       'Stale entries older than 24 hours are automatically pruned. Use `listOnly: true` to inspect saved windows and `aliases` to pick specific ones. ' +
-      'Parameters: `aliases` (array of alias names), `limit` (max recent windows to restore, default 3, max 10), `listOnly: true` (inspect without opening), `all: true` (cross-client restore), `clear: true` (wipe saved history). ' +
+      'Parameters: `aliases` (array of alias names), `limit` (max recent windows to restore, default 3, max 10), `listOnly: true` (inspect without opening), `all: true` (cross-client restore; requires `admin` scope and preserves original window ownership), `clear: true` (wipe your own saved history; combine with `all: true` and `admin` scope to clear all clients). ' +
       'Examples: `{"listOnly": true}`, `{"aliases": ["github"]}`, `{"limit": 2}`, `{"clear": true}`.',
     inputSchema: {
       type: 'object',
@@ -152,9 +152,9 @@ const TOOL_DEFINITIONS = [
           description: 'Optional subset of aliases to restore selectively.',
         },
         limit: { type: 'number', description: 'Max recent closed windows to restore by default (default 3, max 10; windows older than 24h are pruned unless aliases or all: true is specified).' },
-        all: { type: 'boolean', description: 'Explicitly include saved windows from other AI clients/partitions (default false).' },
+        all: { type: 'boolean', description: 'Include saved windows from other AI clients/partitions (requires `admin` scope; preserves original client ownership; default false).' },
         listOnly: { type: 'boolean', description: 'Return the list of saved windows without opening them (default false).' },
-        clear: { type: 'boolean', description: 'Clear all saved AI window records (default false).' },
+        clear: { type: 'boolean', description: 'Clear your own saved AI window records (or all clients when combined with `all: true` and `admin` scope; default false).' },
       },
     },
   },
@@ -270,8 +270,8 @@ const TOOL_DEFINITIONS = [
     name: 'browser_upload_file',
     description:
       'Upload one or more local files directly to a web page `<input type="file">` element via Chrome DevTools Protocol (no native OS file dialog needed, works on hidden file inputs too). ' +
-      'SECURITY: Only files inside user data directories (Downloads, Desktop, Documents, Pictures, Movies, Music, or system tmp) are allowed; credential files (SSH/GPG/AWS keys, `.env*`, Keychains, Panvo/Cayo config & MCP tokens, browser Cookies/Login Data) are always blocked. ' +
-      'Example: `{"winId": "colab", "files": ["/Users/me/Desktop/demo.wav"], "selector": "input[type=\\"file\\"]"}` or `{"winId": "colab", "ref": "e14", "files": ["/Users/me/report.pdf"]}`.',
+      'SECURITY: Only files inside ~/Downloads (including the AI download directory) or system temporary directories (os.tmpdir / /tmp) are allowed; Documents, Desktop, media folders, and credential files (SSH/GPG/AWS keys, `.env*`, Keychains, Panvo/Cayo config & MCP tokens, browser Cookies/Login Data) are always blocked. ' +
+      'Example: `{"winId": "colab", "files": ["/Users/me/Downloads/demo.wav"], "selector": "input[type=\\"file\\"]"}` or `{"winId": "colab", "ref": "e14", "files": ["/Users/me/Downloads/report.pdf"]}`.',
     inputSchema: {
       type: 'object',
       properties: {

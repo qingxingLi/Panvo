@@ -94,7 +94,7 @@ const UI_DICT_EN={
   '软件更新':'Software Update','检查更新':'Check for Updates','检查中…':'Checking…','前往下载':'Download Update',
   '自动检查并提示更新':'Auto-check & Notify Updates','GitHub 更新源':'GitHub Update Source','保存':'Save',
   '日志与诊断':'Logs & Diagnostics','运行日志状态':'Runtime Logs','导出日志数据…':'Export Logs…','打开日志目录':'Open Logs Folder',
-  '开源与反馈':'Open Source & Feedback','开源协议':'License','GitHub 仓库':'GitHub Repository','问题反馈 (Issues)':'Report an Issue',
+  '协议与反馈':'License & Feedback','使用协议':'License','个人与非商业免费 · 源码可见':'Free for Personal & Non-Commercial Use · Source-Available','GitHub 仓库':'GitHub Repository','问题反馈 (Issues)':'Report an Issue',
   '全部':'All','书签':'Bookmarks','已打开':'Open','快捷命令':'Commands','取消':'Cancel','确定':'OK','保存':'Save','完成':'Done','添加':'Add',
   '全选':'Select All','立即锁定':'Lock Now','隐私空间已解锁':'Privacy Vault Unlocked','忘记密码？':'Forgot Passcode?',
   '编辑书签':'Edit Bookmark','更换图标':'Change Icon','移入回收站':'Move to Trash','移动到分组…':'Move to Group…','删除分组':'Delete Group',
@@ -233,7 +233,7 @@ const UI_DICT_EN={
   '暂无自定义引擎，在下方添加后即可在搜索框下拉选择':'No custom engines yet. Add one below to use it in the search bar.',
   '新窗口打开页面':'New Window Page','Panvo 起始页':'Panvo Start Page','指定网站首页':'Custom Homepage',
   '新窗口默认网址':'Homepage URL','输入完整网址，例如 https://…':'Enter URL, e.g. https://…',
-  '版本更新状态':'Update Status','正式版 · MIT Open Source':'Release · MIT Open Source',
+  '版本更新状态':'Update Status','正式版 · 个人与非商业免费':'Release · Personal & Non-Commercial',
   '基于 GitHub Releases 检查最新版本':'Check latest release via GitHub Releases',
   '启动后自动检测 GitHub 新版本并弹出提示':'Automatically check GitHub for new releases on launch',
   '填写 owner/repo 或 GitHub 仓库地址':'Enter owner/repo or GitHub repository URL',
@@ -365,7 +365,7 @@ const UI_DICT_TW={
   '软件更新':'軟體更新','检查更新':'檢查更新','检查中…':'檢查中…','前往下载':'前往下載',
   '自动检查并提示更新':'自動檢查並提示更新','GitHub 更新源':'GitHub 更新來源',
   '日志与诊断':'日誌與診斷','运行日志状态':'執行日誌狀態','导出日志数据…':'匯出日誌資料…','打开日志目录':'開啟日誌目錄',
-  '开源与反馈':'開源與回饋','开源协议':'開源授權','GitHub 仓库':'GitHub 儲存庫','问题反馈 (Issues)':'問題回報 (Issues)',
+  '协议与反馈':'授權與回饋','使用协议':'使用授權','个人与非商业免费 · 源码可见':'個人與非商業免費 · 原始碼可見','GitHub 仓库':'GitHub 儲存庫','问题反馈 (Issues)':'問題回報 (Issues)',
   '确定':'確定','保存':'儲存','添加':'新增','全选':'全選','取消':'取消','完成':'完成','编辑书签':'編輯書籤','更换图标':'更換圖示','移入回收站':'移至垃圾桶',
   '新建网页窗口':'新增網頁視窗','新建无痕窗口':'新增無痕視窗','新建书签':'新增書籤',
   '小组件':'小工具','桌面整理':'桌面整理','窗口管理':'視窗管理','全局搜索与命令 (⌘K)':'全域搜尋與指令 (⌘K)',
@@ -459,7 +459,7 @@ const UI_DICT_TW={
   '暂无自定义引擎，在下方添加后即可在搜索框下拉选择':'暫無自訂引擎，在下方新增後即可在搜尋框下拉選擇',
   '新窗口打开页面':'新視窗開啟頁面','Panvo 起始页':'Panvo 起始頁','指定网站首页':'指定網站首頁',
   '新窗口默认网址':'首頁網址','输入完整网址，例如 https://…':'輸入完整網址，例如 https://…',
-  '版本更新状态':'版本更新狀態','正式版 · MIT Open Source':'正式版 · MIT Open Source',
+  '版本更新状态':'版本更新狀態','正式版 · 个人与非商业免费':'正式版 · 個人與非商業免費',
   '基于 GitHub Releases 检查最新版本':'透過 GitHub Releases 檢查最新版本',
   '启动后自动检测 GitHub 新版本并弹出提示':'啟動後自動偵測 GitHub 新版本並彈出提示',
   '填写 owner/repo 或 GitHub 仓库地址':'填寫 owner/repo 或 GitHub 儲存庫網址',
@@ -588,7 +588,7 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^一键打开全部\s*\((\d+)\)$/)))return lead+'Open All ('+m[1]+')'+tail;
     if((m=trimmed.match(/^添加网站到「(.+)」$/)))return lead+'Add sites to "'+(UI_DICT_EN[m[1]]||m[1])+'"'+tail;
     if((m=trimmed.match(/^(办公套件|影音娱乐|日常购物)\s*\((\d+)\)$/)))return lead+(UI_DICT_EN[m[1]]||m[1])+' ('+m[2]+')'+tail;
-    if((m=trimmed.match(/^版本\s+([\d.\-\w]+)\s*·\s*MIT Open Source$/)))return lead+'Version '+m[1]+' · MIT Open Source'+tail;
+    if((m=trimmed.match(/^版本\s+([\d.\-\w]+)\s*·\s*(?:个人与非商业免费|非商业使用协议)$/)))return lead+'Version '+m[1]+' · Non-Commercial'+tail;
     if((m=trimmed.match(/^已是最新版本\s+([^·]+?)(?:\s*·\s*最近检查\s*(.+))?$/)))return lead+'Up to date ('+m[1].trim()+')'+(m[2]?' · Last checked '+m[2].trim():'')+tail;
     if((m=trimmed.match(/^发现新版本\s+(.+?)（当前\s*(.+?)）$/)))return lead+'Update available: '+m[1]+' (current '+m[2]+')'+tail;
     if((m=trimmed.match(/^发现新版本\s+(.+)$/)))return lead+'Update available: '+m[1]+tail;
