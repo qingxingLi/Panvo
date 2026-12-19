@@ -1186,7 +1186,7 @@ function settingsPane(){
         </div>
       </div>
       <div class="setrow" id="upd-notes-row" style="display:none;align-items:flex-start">
-        <div id="upd-notes-box" style="font-size:12px;line-height:1.55;color:var(--muted);white-space:pre-wrap;word-break:break-word;width:100%"></div>
+        <div id="upd-notes-box" class="upd-notes-md"></div>
       </div>
       <div class="setrow">
         <span class="set-lbl">自动检查更新</span>

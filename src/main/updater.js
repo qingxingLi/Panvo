@@ -266,7 +266,7 @@ function createUpdater({ currentVersion, defaultRepo, fetchImpl, logger, getStor
       const downloadUrl = (release && pickDownloadAsset(release.assets)) || releaseUrl;
       const checksumUrl = (release && pickChecksumAsset(release.assets, downloadUrl)) || '';
       const rawNotes = (release && typeof release.body === 'string') ? release.body.trim() : '';
-      const releaseNotes = rawNotes.length > 600 ? rawNotes.slice(0, 600).trim() + '…' : rawNotes;
+      const releaseNotes = rawNotes.length > 8000 ? rawNotes.slice(0, 8000).trim() + '\n…' : rawNotes;
       const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
 
       _state = {

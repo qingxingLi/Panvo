@@ -1997,5 +1997,31 @@ test('MCP destroyed-window guard: closing window mid-await during browser_open n
   assert.equal(touchedAfterDestroy, false, 'must not call debugger or loadURL after window destruction');
 });
 
+test('settings-actions: renderReleaseNotesMd renders GitHub release Markdown safely and escapes XSS', () => {
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-actions.js'), 'utf8');
+  const start = src.indexOf('function renderReleaseNotesMd(');
+  const end = src.indexOf('\nfunction refreshSettingsMain(', start);
+  assert.ok(start > 0 && end > start, 'renderReleaseNotesMd found');
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ctx = vm.createContext({ esc });
+  vm.runInContext(src.slice(start, end), ctx);
+
+  const commitUrl = HTTPS + 'example.local/commit/162c76f';
+  const md = [
+    '## Panvo v1.0.3 更新说明',
+    '### 🐛 问题修复',
+    `- **build**: 修复打包 ([\`162c76f\`](${commitUrl}))`,
+    '- <script>alert(1)</script> [bad](javascript:alert(2))',
+  ].join('\n');
+  const html = ctx.renderReleaseNotesMd(md);
+  assert.ok(html.includes('<h4>Panvo v1.0.3 更新说明</h4>'));
+  assert.ok(html.includes('<h5>🐛 问题修复</h5>'));
+  assert.ok(html.includes('<strong>build</strong>'));
+  assert.ok(html.includes(`<a href="${commitUrl}" data-ext-url="${commitUrl}"><code>162c76f</code></a>`));
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!html.includes('href="javascript:'));
+});
+
 
 

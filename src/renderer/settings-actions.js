@@ -1152,7 +1152,20 @@ function wireSettingsPane(body){
         txt.textContent=`发现新版本 ${verLabel}（当前 ${st.displayVersion||'V1.0'}）`;
         latestDownloadUrl=st.downloadUrl||st.releaseUrl||'';
         if(dlBtn)dlBtn.style.display=latestDownloadUrl?'':'none';
-        if(notesRow&&notesBox&&st.releaseNotes){notesRow.style.display='';notesBox.textContent=st.releaseNotes;}
+        if(notesRow&&notesBox&&st.releaseNotes){
+          notesRow.style.display='';
+          notesBox.innerHTML=renderReleaseNotesMd(st.releaseNotes);
+          if(!notesBox.dataset.extWired){
+            notesBox.dataset.extWired='1';
+            notesBox.addEventListener('click',ev=>{
+              const a=ev.target?.closest?.('a[data-ext-url]');
+              if(!a)return;
+              ev.preventDefault();
+              const u=a.dataset.extUrl;
+              if(u&&/^https?:\/\//i.test(u))api.openExternal?.(u);
+            });
+          }
+        }
       }else if(st.status==='up-to-date'){
         const tStr=st.checkedAt?new Date(st.checkedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}):'';
         txt.textContent=`已是最新版本 ${st.displayVersion||'V1.0'}${tStr?' · 最近检查 '+tStr:''}`;
@@ -1225,6 +1238,44 @@ function wireSettingsPane(body){
   }
   hydrateIcons(main);
   translateDOM(main);
+}
+function renderReleaseNotesMd(md){
+  const inline=s=>{
+    let out=esc(s);
+    out=out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,(_,lbl,url)=>{
+      const labelHtml=lbl.replace(/`([^`]+)`/g,'<code>$1</code>');
+      return `<a href="${url}" data-ext-url="${url}">${labelHtml}</a>`;
+    });
+    out=out.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
+    out=out.replace(/`([^`]+)`/g,'<code>$1</code>');
+    return out;
+  };
+  const lines=String(md||'').replace(/\r\n?/g,'\n').split('\n');
+  const html=[];
+  let inList=false;
+  const closeList=()=>{if(inList){html.push('</ul>');inList=false;}};
+  for(const raw of lines){
+    const line=raw.trim();
+    if(!line){closeList();continue;}
+    if(/^---+$/.test(line)){closeList();html.push('<hr>');continue;}
+    const hm=line.match(/^(#{1,4})\s+(.+)$/);
+    if(hm){
+      closeList();
+      const tag=hm[1].length<=2?'h4':'h5';
+      html.push(`<${tag}>${inline(hm[2])}</${tag}>`);
+      continue;
+    }
+    const lm=line.match(/^[-*•]\s+(.+)$/);
+    if(lm){
+      if(!inList){html.push('<ul>');inList=true;}
+      html.push(`<li>${inline(lm[1])}</li>`);
+      continue;
+    }
+    closeList();
+    html.push(`<p>${inline(line)}</p>`);
+  }
+  closeList();
+  return html.join('');
 }
 function refreshSettingsMain(body,animate=false,targetScroll=null){
   const main=body?.querySelector('#setmain');if(!main)return;
