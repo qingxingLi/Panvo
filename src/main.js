@@ -38,6 +38,7 @@ function sendMain(ch, ...args) {
   } catch {}
 }
 const wins = new Map(); // id -> {view,url,title,favicon,loading,canBack,canFwd,zoom,visible}
+const pendingExternalUrls = [];
 function normalizeExternalUrl(raw) {
   if (!raw || typeof raw !== 'string') return '';
   const u = raw.trim();
@@ -48,15 +49,17 @@ function normalizeExternalUrl(raw) {
 function handleExternalUrl(raw) {
   const u = normalizeExternalUrl(raw);
   if (!u) return;
-  if (app.isReady()) {
-    if (!ctx.win || ctx.win.isDestroyed()) ctx.createWindow();
-    if (ctx.win && !ctx.win.isDestroyed()) {
-      if (ctx.win.isMinimized()) ctx.win.restore();
-      ctx.win.show();
-      ctx.win.focus();
-    }
-    if (process.platform === 'darwin') app.focus({ steal: true });
+  if (!app.isReady()) {
+    pendingExternalUrls.push(u);
+    return;
   }
+  if (!ctx.win || ctx.win.isDestroyed()) ctx.createWindow();
+  if (ctx.win && !ctx.win.isDestroyed()) {
+    if (ctx.win.isMinimized()) ctx.win.restore();
+    ctx.win.show();
+    ctx.win.focus();
+  }
+  if (process.platform === 'darwin') app.focus({ steal: true });
   if (ctx.rendererExternalUrlReady && ctx.win && !ctx.win.isDestroyed()) {
     ctx.win.webContents.send('open-window', u);
   } else {
@@ -93,7 +96,7 @@ app.on('open-file', (event, filePath) => {
 });
 for (const arg of process.argv.slice(1)) {
   const u = normalizeExternalUrl(arg);
-  if (u) ctx.pendingExternalUrls.push(u);
+  if (u) pendingExternalUrls.push(u);
 }
 function exitHtmlFsInView(t) {
   const wc = t?.view?.webContents;
@@ -184,7 +187,7 @@ const ctx = {
   viewsHidden: false,
   htmlFsId: null,
   winWasFullScreenBeforeHtmlFs: false,
-  pendingExternalUrls: [],
+  pendingExternalUrls,
   rendererExternalUrlReady: false,
   chromeExts: null,
   mcpManager: null,
