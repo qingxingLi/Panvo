@@ -5,6 +5,30 @@ All notable changes to **Panvo** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **IPC & Test Suite Modularization**: Split monolithic `src/main/ipc.js` into 6 focused modules (`ipc-icons.js`, `ipc-widgets.js`, `ipc-settings.js`, `ipc-windows.js`, `ipc-extensions.js`, `ipc-system.js`) and split `tests/unit.test.js` into 5 modular test suites (`_electron-mock.js`, `core.test.js`, `mcp.test.js`, `main-boot.test.js`, `renderer.test.js`; 42 tests).
+- **Desktop Context Menu Refresh**: Changed desktop right-click **Refresh** to reload only desktop UI data (widgets, pinned extension bars, and desktop icons) without closing open user or AI windows, skipping disabled calendar/weather widgets with async rejection guards.
+- **Settings Feedback Contact**: Added feedback email entry in **Settings → About**.
+
+### Fixed
+- **macOS & Windows QA Audit (14 Fixes)**:
+  - **P0**: Fixed macOS Settings → Permissions `ReferenceError: calCache is not defined` in `ipc-settings.js`; fixed Windows Chrome extension unzip path-traversal regex (`\\.\\.`) that falsely rejected valid extensions.
+  - **P1**: Strictly isolated AI window `site:pref:set` / `site:pref:reset` from user site preferences; kept `pwdPromptView` and `extPopupView` overlays above always-on-top AI PiP supervisor windows; prevented repeated `powershell.exe` spawning on batteryless Windows desktops or network-stat timeouts; stored logical URLs instead of `data:text/html` error pages in `savedAiWindows`; cleaned up orphan windows and backfilled `winId`/`alias` audit fields when `browser_open` fails to load.
+  - **P2**: Returned logical URLs in `browser_snapshot`/`browser_screenshot` on error pages; aligned Windows LAN error button target to `windowsdefender://network/`; bypassed cross-site interception when reloading from built-in error pages; protected async-mounted SPAs from HTTP ≥ 400 blank-page false positives; clamped `#panvo-alerts` offset on narrow viewports; made Windows extension install path matching case-insensitive; improved Windows packaging (`scripts/build-ico.js` cross-platform fallback, NSIS `PerMonitorV2` DPI, `APP_VI_VERSION` numeric version, and `app:drag` multi-DPI bounds preservation).
+- **Error Pages & AI Window Isolation**: Added friendly diagnostic error pages for unreachable/failing sites, isolated AI windows from user window reuse and session snapshots, kept AI PiP supervisor windows above user web views, and unified level-1/level-2 context menu glass backdrop rendering (moving `.ctx-sub` blur to `::after` and syncing Dock submenu padding/radius).
+
+## [1.0.5] - 2026-12-18
+
+### Added
+- **Windows x64 / arm64 Support**: Added Windows build pipeline (`scripts/build-win.js`, `scripts/build-ico.js`, `build/installer.nsi`), Windows system stats/proxy/shortcut adaptation, and unified GitHub Actions release workflow with bilingual release notes.
+- **Per-Window Zoom Isolation & Settings Release Notes**: Isolated zoom levels per window and added safe Markdown rendering with full scrolling for GitHub release notes in **Settings → About**.
+
+### Changed & Fixed
+- **MCP Security & Modularization**: Split MCP into `mcp-auth.js`, `mcp-network.js`, `mcp-replay.js`, `mcp-tools.js`, `mcp-ax.js`, `mcp-recorder.js`, hardened upload/restore/auth/eval, and fixed 10 MCP QA issues plus blank-window CDP hang/crash.
+- **Windows Stability & Polish**: Fixed main-process TDZ crash on Windows external URL launch, optimized Windows open/close animations and shortcuts, enlarged Windows icon fill, and fixed NSIS UTF-8 mojibake & HiDPI font.
+
 ## [1.0.2] - 2026-12-18
 
 ### Added

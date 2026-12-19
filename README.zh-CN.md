@@ -12,12 +12,12 @@
   </p>
 
   <p>
-    <a href="#下载与安装macos"><strong>⬇ 下载 macOS V1.0.2 安装包 (.dmg)</strong></a>
+    <a href="#下载与安装macos"><strong>⬇ 下载 V1.0.5 安装包（macOS / Windows）</strong></a>
   </p>
 
   <p>
-    <code>V1.0.2 (1.0.2)</code> ·
-    <code>macOS 13+ (Apple Silicon)</code> ·
+    <code>V1.0.5 (1.0.5)</code> ·
+    <code>macOS 13+ &amp; Windows x64/arm64</code> ·
     <code>内置本地 MCP 服务</code> ·
     <code>非商业使用协议（禁止商用）</code>
   </p>
@@ -266,12 +266,27 @@ npm run build:dmg
 
 ```text
 panvo/
-├── .github/workflows/ci.yml      # Push / PR 自动运行语法检查与单元测试
+├── .github/workflows/            # CI（语法检查与单元测试）及 macOS / Windows 发布工作流
 ├── src/
-│   ├── main.js                   # 主进程入口、窗口/会话/存储/IPC 生命周期
+│   ├── main.js                   # 主进程入口与应用生命周期
 │   ├── preload.js                # Context-isolated IPC 桥接层
 │   ├── main/
+│   │   ├── store.js              # 本地 JSON 持久化与配置迁移
+│   │   ├── windows.js            # WebContentsView 生命周期、平铺、错误页与 AI PiP 层级
+│   │   ├── sessions.js           # 隔离容器、智能代理/PAC 与 UA 清理
+│   │   ├── downloads.js          # 下载管理与 AI 下载追踪
+│   │   ├── passwords.js          # safeStorage 密码库与钥匙串联动
+│   │   ├── cert-trust.js         # 局域网/NAS 自签证书指纹白名单
+│   │   ├── badges.js             # 未读角标轮询与解析
+│   │   ├── ipc.js                # IPC 注册聚合入口
+│   │   ├── ipc-icons.js          # 站点图标解析与 Favicon 缓存 IPC
+│   │   ├── ipc-widgets.js        # 日历、天气与小组件 IPC
+│   │   ├── ipc-settings.js       # 设置、权限、日志与更新检查 IPC
+│   │   ├── ipc-windows.js        # 窗口管理、站点偏好与 MCP 模式 IPC
+│   │   ├── ipc-extensions.js     # Chrome 扩展安装、目录与固定栏 IPC
+│   │   ├── ipc-system.js         # 系统监控、窗口拖拽、托盘与系统集成 IPC
 │   │   ├── mcp.js                # 本地 MCP HTTP 服务与 CDP 1.3 自动化引擎
+│   │   ├── mcp-*.js              # 模块化 MCP 鉴权、工具、AX 快照、网络、录制与回放
 │   │   ├── panvo-mcp-bridge.js   # 零依赖 MCP Stdio 桥接脚本
 │   │   ├── updater.js            # GitHub Releases 版本检测与 SHA-256 校验工具
 │   │   ├── logger.js             # 按日轮转结构化日志与脱敏导出模块
@@ -282,21 +297,32 @@ panvo/
 │   └── renderer/
 │       ├── core.js               # 核心状态、图标与渲染工具
 │       ├── desktop.js            # 空间桌面网格、文件夹与拖拽管理
-│       ├── windows.js            # 多标签网页窗口壳与分屏平铺管理
+│       ├── windows.js            # 多标签网页窗口壳、分屏平铺与 AI PiP 排版
 │       ├── widgets.js            # 时钟、天气、系统监控、媒体与待办小组件
 │       ├── launchpad.js          # 全屏启动台与书签搜索
-│       ├── system-apps.js        # 设置（关于/更新/日志/AI）、历史、下载、商店
-│       └── app.js                # 初始化引导、菜单及 MCP/更新交互钩子
+│       ├── i18n.js               # 多语言翻译（简体中文 / 繁體中文 / English）
+│       ├── history-downloads.js  # 分账号浏览历史与下载管理界面
+│       ├── settings-view.js      # 设置页视图（关于、更新、权限、AI 协同）
+│       ├── settings-actions.js   # 设置操作、更新日志 Markdown 渲染与日志导出
+│       ├── theme-wallpaper.js    # 浅色/深色主题同步与动态壁纸
+│       └── app.js                # 初始化引导、通知、右键菜单及 MCP/更新交互钩子
 ├── patches/                      # 纳入仓库的依赖补丁（由 postinstall 自动应用）
 ├── scripts/
 │   ├── postinstall.js            # npm install 自动补丁应用脚本
 │   ├── build-app.js              # macOS .app 打包与 Info.plist 生成脚本
 │   ├── build-dmg.sh              # macOS DMG + SHA-256 安装包构建脚本
+│   ├── build-win.js              # Windows x64/arm64 NSIS 安装包与便携 ZIP 构建脚本
+│   ├── build-ico.js              # 多分辨率 Windows .ico 图标生成脚本
+│   ├── gen-release-notes.js      # 中英文 GitHub Release 更新说明生成脚本
 │   ├── entitlements.mac.plist    # 带逐条说明的 macOS Hardened Runtime 权限配置
 │   └── sign-dev.sh               # 增量同步与签名脚本
 ├── tests/
-│   └── unit.test.js              # Node 原生单元测试套件
-└── build/                        # macOS 浅色/深色 .icns 图标与界面截图
+│   ├── _electron-mock.js         # 单元测试共享 Electron Mock 框架
+│   ├── core.test.js              # 核心工具、更新器、日志、构建与 Windows/IPC 回归测试
+│   ├── main-boot.test.js         # 主进程启动与核心 IPC 冒烟测试
+│   ├── mcp.test.js               # MCP 服务、安全加固与端到端回放测试
+│   └── renderer.test.js          # 渲染层多语言、PiP 布局、错误页与隔离回归测试
+└── build/                        # macOS .icns、Windows .ico / NSIS 脚本与界面截图
 ```
 
 ---

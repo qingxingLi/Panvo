@@ -12,12 +12,12 @@
   </p>
 
   <p>
-    <a href="#download--install-macos"><strong>⬇ Download V1.0.2 for macOS (.dmg)</strong></a>
+    <a href="#download--install-macos"><strong>⬇ Download V1.0.5 for macOS / Windows</strong></a>
   </p>
 
   <p>
-    <code>V1.0.2 (1.0.2)</code> ·
-    <code>macOS 13+ (Apple Silicon)</code> ·
+    <code>V1.0.5 (1.0.5)</code> ·
+    <code>macOS 13+ &amp; Windows x64/arm64</code> ·
     <code>Built-in Local MCP</code> ·
     <code>Non-Commercial License</code>
   </p>
@@ -266,12 +266,27 @@ npm run build:dmg
 
 ```text
 panvo/
-├── .github/workflows/ci.yml      # Automated syntax lint & unit tests on push/PR
+├── .github/workflows/            # CI (syntax lint & unit tests) & macOS/Windows release workflow
 ├── src/
-│   ├── main.js                   # Main process, window/session/store/IPC lifecycle
+│   ├── main.js                   # Main process entrypoint & app lifecycle
 │   ├── preload.js                # Context-isolated IPC bridge
 │   ├── main/
+│   │   ├── store.js              # Local JSON persistence & migration
+│   │   ├── windows.js            # WebContentsView lifecycle, tiling, error pages & AI PiP z-order
+│   │   ├── sessions.js           # Isolated containers, proxy/PAC & UA sanitization
+│   │   ├── downloads.js          # Download manager & AI download tracking
+│   │   ├── passwords.js          # safeStorage vault & Keychain integration
+│   │   ├── cert-trust.js         # LAN/NAS self-signed certificate fingerprint trust
+│   │   ├── badges.js             # Unread badge polling & parsing
+│   │   ├── ipc.js                # IPC registry aggregator
+│   │   ├── ipc-icons.js          # Site icon resolution & favicon cache IPC
+│   │   ├── ipc-widgets.js        # Calendar, weather & widget IPC
+│   │   ├── ipc-settings.js       # Settings, permissions, logs & updater IPC
+│   │   ├── ipc-windows.js        # Window management, site prefs & MCP mode IPC
+│   │   ├── ipc-extensions.js     # Chrome extension install, catalog & pin IPC
+│   │   ├── ipc-system.js         # System stats, drag, tray & OS integration IPC
 │   │   ├── mcp.js                # Local MCP HTTP server & CDP 1.3 automation engine
+│   │   ├── mcp-*.js              # Modular MCP auth, tools, AX snapshot, network, recorder & replay
 │   │   ├── panvo-mcp-bridge.js   # Zero-dependency stdio bridge for MCP clients
 │   │   ├── updater.js            # GitHub Releases checker & SHA-256 verification helper
 │   │   ├── logger.js             # Rotating structured logger & redacted diagnostic exporter
@@ -282,21 +297,32 @@ panvo/
 │   └── renderer/
 │       ├── core.js               # Core state, icons & rendering utilities
 │       ├── desktop.js            # Spatial desktop grid, folders & drag-and-drop
-│       ├── windows.js            # Multi-tab web window chrome & tiling manager
+│       ├── windows.js            # Multi-tab web window chrome, tiling & AI PiP reflow
 │       ├── widgets.js            # Clock, Weather, System Monitor, Media & To-Do widgets
 │       ├── launchpad.js          # Fullscreen Launchpad & bookmark search
-│       ├── system-apps.js        # Settings (About/Updates/Logs/AI), History, Downloads, Store
+│       ├── i18n.js               # Internationalization (zh-CN / zh-TW / en-US)
+│       ├── history-downloads.js  # Per-account history & downloads UI
+│       ├── settings-view.js      # Settings UI views (About, Updates, Permissions, AI Collab)
+│       ├── settings-actions.js   # Settings actions, release notes Markdown & log export
+│       ├── theme-wallpaper.js    # Light/Dark theme sync & dynamic wallpapers
 │       └── app.js                # Bootstrap, alerts, context menus & MCP/Update UI hooks
 ├── patches/                      # Vendored dependency patches applied via postinstall
 ├── scripts/
 │   ├── postinstall.js            # Automatic patch applier for npm install
 │   ├── build-app.js              # macOS .app bundle builder & Info.plist generator
 │   ├── build-dmg.sh              # macOS DMG + SHA-256 packager
+│   ├── build-win.js              # Windows x64/arm64 NSIS installer & portable ZIP builder
+│   ├── build-ico.js              # Multi-resolution Windows .ico generator
+│   ├── gen-release-notes.js      # Bilingual GitHub Release notes generator
 │   ├── entitlements.mac.plist    # Documented macOS Hardened Runtime entitlements
 │   └── sign-dev.sh               # Incremental sync & codesign script
 ├── tests/
-│   └── unit.test.js              # Node built-in test suite
-└── build/                        # macOS light/dark .icns & screenshots
+│   ├── _electron-mock.js         # Shared Electron mock harness for unit tests
+│   ├── core.test.js              # Core utilities, updater, logger, build & Windows/IPC regression tests
+│   ├── main-boot.test.js         # Main process boot & core IPC smoke test
+│   ├── mcp.test.js               # MCP server, security hardening & E2E replay tests
+│   └── renderer.test.js          # Renderer i18n, PiP layout, error pages & isolation tests
+└── build/                        # macOS .icns, Windows .ico / NSIS script & screenshots
 ```
 
 ---
