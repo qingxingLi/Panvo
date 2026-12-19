@@ -10,6 +10,132 @@ const { normHostOf, rootDomainOf } = require('../shared/site-key');
 const logger = require('./logger');
 
 const SRC_DIR = path.join(__dirname, '..');
+const CONNECT_TIMEOUT_MS = 15000;
+
+function describeLoadError(code, desc, opts = {}) {
+  const isLan = !!opts.isLan;
+  const platform = opts.platform || process.platform;
+  const httpStatus = Number(opts.httpStatus) || 0;
+  const httpStatusText = String(opts.httpStatusText || '').trim();
+  const rawDesc = String(desc || '').trim();
+
+  if (httpStatus >= 400) {
+    const suffix = httpStatusText ? `（${httpStatusText}）` : '';
+    if (httpStatus === 401) {
+      return { title: '需要身份验证（HTTP 401）', reason: '该网站要求登录或认证后才能访问，且未返回可显示的页面内容', codeLabel: `HTTP ${httpStatus}`, showProxyBtn: false, showLanBtn: false };
+    }
+    if (httpStatus === 403) {
+      return { title: '访问被拒绝（HTTP 403）', reason: '服务器拒绝了当前访问请求（可能受地区、IP 或权限限制）', codeLabel: `HTTP ${httpStatus}`, showProxyBtn: true, showLanBtn: false };
+    }
+    if (httpStatus === 404) {
+      return { title: '页面不存在（HTTP 404）', reason: '请求的页面不存在或已被移除，且服务器未返回页面内容', codeLabel: `HTTP ${httpStatus}`, showProxyBtn: false, showLanBtn: false };
+    }
+    if (httpStatus === 429) {
+      return { title: '请求过于频繁（HTTP 429）', reason: '当前请求频率过高，被网站临时限流，请稍后再试', codeLabel: `HTTP ${httpStatus}`, showProxyBtn: false, showLanBtn: false };
+    }
+    if (httpStatus >= 500) {
+      return { title: `服务器异常（HTTP ${httpStatus}）`, reason: `目标网站服务器返回错误状态${suffix}，请稍后重试`, codeLabel: `HTTP ${httpStatus}`, showProxyBtn: false, showLanBtn: false };
+    }
+    return { title: `页面加载异常（HTTP ${httpStatus}）`, reason: `服务器返回异常状态码${suffix}，未返回可显示的内容`, codeLabel: `HTTP ${httpStatus}`, showProxyBtn: false, showLanBtn: false };
+  }
+
+  const c = Number(code);
+  const codeLabel = rawDesc || (Number.isFinite(c) ? `ERR_CODE_${c}` : '');
+  if (c === -106) {
+    return { title: '无法打开此网页', reason: '当前设备似乎未连接互联网，请检查 Wi-Fi 或网络连接', codeLabel: codeLabel || 'ERR_INTERNET_DISCONNECTED', showProxyBtn: false, showLanBtn: false };
+  }
+  if (c === -105) {
+    return { title: '无法打开此网页', reason: '无法解析该网站域名，请检查网址拼写、DNS 或代理设置', codeLabel: codeLabel || 'ERR_NAME_NOT_RESOLVED', showProxyBtn: true, showLanBtn: false };
+  }
+  if (c === -109 && isLan) {
+    const reason = platform === 'win32'
+      ? 'Windows 防火墙或网络策略拦截了本地网络访问（ERR_ADDRESS_UNREACHABLE）：请打开「Windows 设置 → 隐私和安全性 → Windows 安全中心 → 防火墙和网络保护」允许 Panvo，再点击重新加载'
+      : 'macOS 拦截了本地网络访问（ERR_ADDRESS_UNREACHABLE）：请打开「系统设置 → 隐私与安全性 → 本地网络」允许 Panvo，再点击重新加载';
+    return { title: '无法访问本地网络', reason, codeLabel: codeLabel || 'ERR_ADDRESS_UNREACHABLE', showProxyBtn: false, showLanBtn: true };
+  }
+  if (c === -109) {
+    return { title: '无法打开此网页', reason: '无法访问该网络地址，请检查当前网络或代理设置', codeLabel: codeLabel || 'ERR_ADDRESS_UNREACHABLE', showProxyBtn: true, showLanBtn: false };
+  }
+  if (c === -118 || c === -7) {
+    return { title: '连接超时', reason: '连接该网站超时，网站无响应或部分海外站点需要配置代理', codeLabel: codeLabel || 'ERR_CONNECTION_TIMED_OUT', showProxyBtn: true, showLanBtn: false };
+  }
+  if (c === -102) {
+    return { title: '连接被拒绝', reason: '目标服务器拒绝了连接，请确认服务已启动或检查代理端口设置', codeLabel: codeLabel || 'ERR_CONNECTION_REFUSED', showProxyBtn: true, showLanBtn: false };
+  }
+  if (c === -101 || c === -100 || c === -104) {
+    return { title: '连接已中断', reason: '与服务器的连接被重置或意外关闭，部分海外或受限站点可能需要配置代理', codeLabel: codeLabel || 'ERR_CONNECTION_RESET', showProxyBtn: true, showLanBtn: false };
+  }
+  if (c === -111 || c === -130 || c === -131) {
+    return { title: '代理连接失败', reason: '无法通过当前代理服务器连接，请检查代理软件是否正在运行或调整代理设置', codeLabel: codeLabel || 'ERR_PROXY_CONNECTION_FAILED', showProxyBtn: true, showLanBtn: false };
+  }
+  if (c <= -200 && c >= -218) {
+    return { title: '安全证书异常', reason: '该网站的 SSL/TLS 安全证书验证失败，请检查系统时间或证书配置', codeLabel: codeLabel || 'ERR_CERT_INVALID', showProxyBtn: false, showLanBtn: false };
+  }
+  if (c === -310) {
+    return { title: '重定向次数过多', reason: '该网站产生了过多重定向循环，建议清除站点 Cookie 或稍后重试', codeLabel: codeLabel || 'ERR_TOO_MANY_REDIRECTS', showProxyBtn: false, showLanBtn: false };
+  }
+  if (c === -324) {
+    return { title: '服务器无响应数据', reason: '服务器未返回任何内容，请稍后重试或检查代理设置', codeLabel: codeLabel || 'ERR_EMPTY_RESPONSE', showProxyBtn: true, showLanBtn: false };
+  }
+  if (c === -21) {
+    return { title: '网络已切换', reason: '检测到网络环境发生变化导致连接中断，请点击重新加载', codeLabel: codeLabel || 'ERR_NETWORK_CHANGED', showProxyBtn: false, showLanBtn: false };
+  }
+  if (c === -27 || c === -20) {
+    return { title: '请求已被拦截', reason: '该页面的加载被安全策略或浏览器扩展拦截', codeLabel: codeLabel || 'ERR_BLOCKED_BY_RESPONSE', showProxyBtn: false, showLanBtn: false };
+  }
+  return {
+    title: '无法打开此网页',
+    reason: `无法连接到该网站${codeLabel ? `（${codeLabel}）` : ''}`,
+    codeLabel,
+    showProxyBtn: true,
+    showLanBtn: false,
+  };
+}
+
+function buildErrorPageHtml(opts = {}) {
+  const failedUrl = String(opts.failedUrl || '');
+  const dark = !!opts.dark;
+  const info = describeLoadError(opts.code, opts.desc, {
+    isLan: opts.isLan,
+    platform: opts.platform,
+    httpStatus: opts.httpStatus,
+    httpStatusText: opts.httpStatusText,
+  });
+  const escH = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const safeReloadHref = /^https?:\/\//i.test(failedUrl) ? escH(failedUrl) : 'about:blank';
+  const extraBtns = [
+    info.showLanBtn ? '<a class="sec" href="panvo-sys://open-local-network">前往系统设置</a>' : '',
+    info.showProxyBtn ? '<a class="sec" href="panvo-sys://open-proxy-settings">网络与代理设置</a>' : '',
+  ].filter(Boolean).join('');
+  const codeBadge = info.codeLabel ? `<div class="code">${escH(info.codeLabel)}</div>` : '';
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escH(info.title)}</title><style>
+    *{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+    body{height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
+      background:${dark ? '#16171b' : '#f5f6f9'};color:${dark ? '#f5f5f7' : '#1d1d1f'}}
+    .box{max-width:420px;width:100%;text-align:center;padding:34px 28px;border-radius:26px;
+      background:${dark ? 'rgba(38,40,48,.9)' : 'rgba(255,255,255,.92)'};
+      border:1px solid ${dark ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.08)'};
+      box-shadow:0 20px 50px rgba(0,0,0,${dark ? '.42' : '.08'})}
+    .ic{width:52px;height:52px;border-radius:16px;margin:0 auto 16px;display:flex;align-items:center;justify-content:center;
+      background:${dark ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.05)'}}
+    h3{font-size:17px;font-weight:600;margin-bottom:8px}
+    p{font-size:13px;opacity:.68;line-height:1.58;margin-bottom:8px;word-break:break-word}
+    .u{font-size:11.5px;opacity:.45;margin-bottom:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .code{font-size:11px;opacity:.38;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin-bottom:20px}
+    .acts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px}
+    a{display:inline-flex;align-items:center;justify-content:center;padding:9px 22px;border-radius:999px;font-size:13.5px;font-weight:600;
+      text-decoration:none;background:${dark ? '#f5f5f7' : '#1d1d1f'};color:${dark ? '#111' : '#fff'}}
+    a.sec{background:${dark ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.07)'};color:${dark ? '#f5f5f7' : '#1d1d1f'}}
+    a:hover{opacity:.88}
+  </style></head><body><div class="box">
+    <div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/></svg></div>
+    <h3>${escH(info.title)}</h3>
+    <p>${escH(info.reason)}</p>
+    <div class="u" title="${escH(failedUrl)}">${escH(failedUrl)}</div>
+    ${codeBadge}
+    <div class="acts"><a href="${safeReloadHref}">重新加载</a>${extraBtns}</div>
+  </div></body></html>`;
+}
 
 function initWindows(ctx) {
   const winsByWcId = new Map();
@@ -546,20 +672,76 @@ function initWindows(ctx) {
       try { wc.setBackgroundThrottling(false); } catch {}
       ctx.sendState();
     });
+    const clearLoadWatch = () => {
+      if (t._loadWatchTimer) { clearTimeout(t._loadWatchTimer); t._loadWatchTimer = null; }
+    };
+    const showLoadErrorPage = (failedUrl, errOpts = {}) => {
+      if (!failedUrl || String(failedUrl).startsWith('data:')) return;
+      clearLoadWatch();
+      t.loading = false;
+      t.failedUrl = failedUrl;
+      ctx.sendState();
+      const gen = t._navGen || 0;
+      let isLan = false;
+      try { isLan = ctx.isPrivateLanHost(new URL(failedUrl).hostname); } catch {}
+      const html = buildErrorPageHtml({
+        failedUrl,
+        code: errOpts.code,
+        desc: errOpts.desc,
+        httpStatus: errOpts.httpStatus,
+        httpStatusText: errOpts.httpStatusText,
+        dark: nativeTheme.shouldUseDarkColors,
+        isLan,
+      });
+      setImmediate(() => {
+        if (t._closed || wc.isDestroyed() || (t._navGen || 0) !== gen) return;
+        wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+      });
+    };
     wc.on('did-stop-loading', () => {
+      clearLoadWatch();
       t.loading = false;
       if (!t.visible && !t.aiManaged && !t.audible) { try { wc.setBackgroundThrottling(true); } catch {} }
       sync();
     });
     wc.on('did-finish-load', () => {
+      clearLoadWatch();
       applySiteExtensions(t);
       if (ctx.getSitePref(t.siteKey).browseMode === 'reader') applyReaderMode(t, true);
       clearTimeout(t.fitTimer);
       t.fitTimer = setTimeout(() => applyAutoFit(t), 200);
       clearTimeout(t.fitTimer2);
       t.fitTimer2 = setTimeout(() => applyAutoFit(t), 1100);
+      if (!t.aiManaged && t._lastHttpStatus >= 400) {
+        const curUrl = wc.getURL() || '';
+        const status = t._lastHttpStatus;
+        const statusText = t._lastHttpStatusText || '';
+        const gen = t._navGen || 0;
+        if (/^https?:/i.test(curUrl)) {
+          wc.executeJavaScript(`(() => {
+            const textLen = (document.body?.innerText || '').trim().length;
+            const imgs = document.querySelectorAll('img,canvas,video,svg').length;
+            const frames = document.querySelectorAll('iframe,webview').length;
+            const inputs = document.querySelectorAll('input:not([type="hidden"]),textarea,select,button,a[href]').length;
+            return { textLen, imgs, frames, inputs };
+          })()`).then(info => {
+            if (t._closed || wc.isDestroyed() || (t._navGen || 0) !== gen) return;
+            if (info && info.textLen === 0 && info.imgs === 0 && info.frames === 0 && info.inputs === 0) {
+              showLoadErrorPage(curUrl, { httpStatus: status, httpStatusText: statusText });
+            }
+          }).catch(() => {});
+        }
+      }
     });
-    wc.on('did-navigate', (e, u) => { t.naturalContentW = 0; t.pipContentW = 0; t._lastFitW = 0; t._fitResetCount = 0; t.isMobileViewport = false; sync(); if (!t.incognito) ctx.addHistory(u, wc.getTitle(), { aiManaged: !!t.aiManaged, aiClientName: t.aiOwnerClientName || '', profileId: t.profileId || '' }); });
+    wc.on('did-navigate', (e, u, httpResponseCode, httpStatusText) => {
+      clearLoadWatch();
+      t._navCommitted = true;
+      t._lastHttpStatus = Number(httpResponseCode) || 0;
+      t._lastHttpStatusText = String(httpStatusText || '');
+      t.naturalContentW = 0; t.pipContentW = 0; t._lastFitW = 0; t._fitResetCount = 0; t.isMobileViewport = false;
+      sync();
+      if (!t.incognito) ctx.addHistory(u, wc.getTitle(), { aiManaged: !!t.aiManaged, aiClientName: t.aiOwnerClientName || '', profileId: t.profileId || '' });
+    });
     wc.on('did-navigate-in-page', () => {
       sync();
       if (!t.naturalContentW || !t.bounds || t._lastFitW !== t.bounds.width) {
@@ -587,6 +769,7 @@ function initWindows(ctx) {
     });
     wc.on('did-fail-load', async (e, code, desc, failedUrl, isMainFrame) => {
       if (!isMainFrame || code === -3 || !failedUrl || failedUrl.startsWith('data:')) return;
+      clearLoadWatch();
       if (code === -107 && /^https:\/\//i.test(failedUrl) && !t._httpFallbackTried && ctx.store?.settings?.lanHttpFallback === true) {
         try {
           if (ctx.isPrivateLanHost(new URL(failedUrl).hostname)) {
@@ -621,44 +804,7 @@ function initWindows(ctx) {
           return;
         } catch {}
       }
-      t.loading = false; t.failedUrl = failedUrl; ctx.sendState();
-      const dark = nativeTheme.shouldUseDarkColors;
-      let isLanFail = false;
-      try { isLanFail = ctx.isPrivateLanHost(new URL(failedUrl).hostname); } catch {}
-      const reason = code === -106 ? '当前设备似乎未连接互联网'
-        : code === -105 ? '无法解析该网站域名'
-        : (code === -109 && isLanFail) ? (process.platform === 'win32'
-          ? 'Windows 防火墙或网络策略拦截了本地网络访问（ERR_ADDRESS_UNREACHABLE）：请打开「Windows 设置 → 隐私和安全性 → Windows 安全中心 → 防火墙和网络保护」允许 Panvo，再点击重新加载'
-          : 'macOS 拦截了本地网络访问（ERR_ADDRESS_UNREACHABLE）：请打开「系统设置 → 隐私与安全性 → 本地网络」允许 Panvo，再点击重新加载')
-        : code === -310 ? '重定向次数过多（建议刷新或切换域名）'
-        : code === -118 || code === -7 ? '连接超时，部分海外站点可能需要代理' : '无法连接到该网站（' + desc + '）';
-      const escH = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-      const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无法打开此网页</title><style>
-        *{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
-        body{height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
-          background:${dark ? '#16171b' : '#f5f6f9'};color:${dark ? '#f5f5f7' : '#1d1d1f'}}
-        .box{max-width:400px;width:100%;text-align:center;padding:34px 28px;border-radius:26px;
-          background:${dark ? 'rgba(38,40,48,.9)' : 'rgba(255,255,255,.92)'};
-          border:1px solid ${dark ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.08)'};
-          box-shadow:0 20px 50px rgba(0,0,0,${dark ? '.42' : '.08'})}
-        .ic{width:52px;height:52px;border-radius:16px;margin:0 auto 16px;display:flex;align-items:center;justify-content:center;
-          background:${dark ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.05)'}}
-        h3{font-size:17px;font-weight:600;margin-bottom:8px}
-        p{font-size:13px;opacity:.62;line-height:1.55;margin-bottom:8px;word-break:break-all}
-        .u{font-size:11.5px;opacity:.45;margin-bottom:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-        .acts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
-        a{display:inline-flex;align-items:center;justify-content:center;padding:9px 22px;border-radius:999px;font-size:13.5px;font-weight:600;
-          text-decoration:none;background:${dark ? '#f5f5f7' : '#1d1d1f'};color:${dark ? '#111' : '#fff'}}
-        a.sec{background:${dark ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.07)'};color:${dark ? '#f5f5f7' : '#1d1d1f'}}
-        a:hover{opacity:.88}
-      </style></head><body><div class="box">
-        <div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/></svg></div>
-        <h3>无法打开此网页</h3>
-        <p>${escH(reason)}</p>
-        <div class="u">${escH(failedUrl)}</div>
-        <div class="acts"><a href="${escH(failedUrl)}">重新加载</a>${(code === -109 && isLanFail) ? '<a class="sec" href="panvo-sys://open-local-network">前往系统设置</a>' : ''}</div>
-      </div></body></html>`;
-      wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+      showLoadErrorPage(failedUrl, { code, desc });
     });
     const isCrossSiteAuthOrPay = (u) => {
       try {
@@ -707,6 +853,11 @@ function initWindows(ctx) {
           ? 'ms-settings:network'
           : 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork';
         shell.openExternal(target).catch(() => {});
+        return;
+      }
+      if (navUrl === 'panvo-sys://open-proxy-settings') {
+        e.preventDefault();
+        ctx.sendMain('menu-action', 'settings-network');
         return;
       }
       handleCrossSiteNav(e, navUrl, true);
@@ -849,7 +1000,35 @@ function initWindows(ctx) {
       const meta = pendingPopupMeta;
       pendingPopupMeta = null;
       let showTimer = null;
+      let popupLoadTimer = null;
+      let popupNavGen = 0;
+      let popupCommitted = false;
       let redirectedToTab = false;
+      const clearPopupWatch = () => {
+        if (popupLoadTimer) { clearTimeout(popupLoadTimer); popupLoadTimer = null; }
+      };
+      const showPopupError = (failedUrl, errOpts = {}) => {
+        if (!failedUrl || String(failedUrl).startsWith('data:') || childWin.isDestroyed()) return;
+        clearPopupWatch();
+        if (showTimer) { clearTimeout(showTimer); showTimer = null; }
+        if (!childWin.isVisible()) childWin.show();
+        const gen = popupNavGen;
+        let isLan = false;
+        try { isLan = ctx.isPrivateLanHost(new URL(failedUrl).hostname); } catch {}
+        const html = buildErrorPageHtml({
+          failedUrl,
+          code: errOpts.code,
+          desc: errOpts.desc,
+          httpStatus: errOpts.httpStatus,
+          httpStatusText: errOpts.httpStatusText,
+          dark: nativeTheme.shouldUseDarkColors,
+          isLan,
+        });
+        setImmediate(() => {
+          if (childWin.isDestroyed() || childWin.webContents.isDestroyed() || popupNavGen !== gen) return;
+          childWin.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+        });
+      };
       try {
         childWin.setMenuBarVisibility(false);
         if (process.platform === 'darwin') {
@@ -862,6 +1041,46 @@ function initWindows(ctx) {
           try { app.dock?.show(); } catch {}
         }
         if (ctx.DESKTOP_UA) childWin.webContents.setUserAgent(ctx.DESKTOP_UA);
+        const cwc = childWin.webContents;
+        cwc.on('will-navigate', (e, navUrl) => {
+          if (navUrl === 'panvo-sys://open-local-network') {
+            e.preventDefault();
+            const target = process.platform === 'win32'
+              ? 'ms-settings:network'
+              : 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork';
+            shell.openExternal(target).catch(() => {});
+            return;
+          }
+          if (navUrl === 'panvo-sys://open-proxy-settings') {
+            e.preventDefault();
+            ctx.sendMain('menu-action', 'settings-network');
+            if (ctx.win && !ctx.win.isDestroyed()) ctx.win.focus();
+            return;
+          }
+        });
+        cwc.on('did-start-navigation', (e, navUrl, isInPlace, isMainFrame) => {
+          if (!isMainFrame || isInPlace) return;
+          clearPopupWatch();
+          if (navUrl && /^https?:/i.test(navUrl)) {
+            popupNavGen++;
+            popupCommitted = false;
+            const gen = popupNavGen;
+            popupLoadTimer = setTimeout(() => {
+              popupLoadTimer = null;
+              if (childWin.isDestroyed() || cwc.isDestroyed() || popupNavGen !== gen || popupCommitted) return;
+              if (!cwc.isLoading()) return;
+              try { cwc.stop(); } catch {}
+              showPopupError(navUrl, { code: -118, desc: 'ERR_CONNECTION_TIMED_OUT' });
+            }, CONNECT_TIMEOUT_MS);
+          }
+        });
+        cwc.on('did-navigate', () => { clearPopupWatch(); popupCommitted = true; });
+        cwc.on('did-finish-load', () => { clearPopupWatch(); });
+        cwc.on('did-stop-loading', () => { clearPopupWatch(); });
+        cwc.on('did-fail-load', (e, code, desc, failedUrl, isMainFrame) => {
+          if (!isMainFrame || code === -3 || !failedUrl || failedUrl.startsWith('data:')) return;
+          showPopupError(failedUrl, { code, desc });
+        });
         if (meta?.initialBlank && !meta.hasFeatures) {
           showTimer = setTimeout(() => {
             showTimer = null;
@@ -880,10 +1099,10 @@ function initWindows(ctx) {
             }
             if (!childWin.isDestroyed() && !childWin.isVisible()) childWin.show();
           };
-          childWin.webContents.on('will-navigate', handleBlankNav);
-          childWin.webContents.on('did-navigate', handleBlankNav);
+          cwc.on('will-navigate', handleBlankNav);
+          cwc.on('did-navigate', handleBlankNav);
         }
-        childWin.webContents.setWindowOpenHandler(({ url: cu }) => {
+        cwc.setWindowOpenHandler(({ url: cu }) => {
           if (cu && !cu.startsWith('javascript:') && cu !== 'about:blank' && ctx.win && !ctx.win.isDestroyed()) {
             ctx.win.webContents.send('open-window', { url: cu, fromId: id });
           }
@@ -891,6 +1110,7 @@ function initWindows(ctx) {
         });
         childWin.on('closed', () => {
           if (showTimer) { clearTimeout(showTimer); showTimer = null; }
+          clearPopupWatch();
           if (redirectedToTab) return;
           try {
             if (process.platform === 'darwin') {
@@ -919,6 +1139,24 @@ function initWindows(ctx) {
     t._isAuthTemp = isAuthUrl(url) && ctx.wins.size > 1;
     wc.on('did-start-navigation', (e, navUrl, isInPlace, isMainFrame) => {
       if (isMainFrame) clearTimeout(t._authCloseTimer);
+      if (!isMainFrame || isInPlace) return;
+      clearLoadWatch();
+      if (navUrl && /^https?:/i.test(navUrl)) {
+        t._navGen = (t._navGen || 0) + 1;
+        t._navCommitted = false;
+        t._lastHttpStatus = 0;
+        t._lastHttpStatusText = '';
+        if (!t.aiManaged) {
+          const gen = t._navGen;
+          t._loadWatchTimer = setTimeout(() => {
+            t._loadWatchTimer = null;
+            if (t._closed || wc.isDestroyed() || t._navGen !== gen || t._navCommitted) return;
+            if (!wc.isLoading()) return;
+            try { wc.stop(); } catch {}
+            showLoadErrorPage(navUrl, { code: -118, desc: 'ERR_CONNECTION_TIMED_OUT' });
+          }, CONNECT_TIMEOUT_MS);
+        }
+      }
     });
     wc.on('did-finish-load', () => {
       if (!t._isAuthTemp || t._closed || t.aiManaged || ctx.wins.size <= 1) return;
@@ -991,9 +1229,22 @@ function initWindows(ctx) {
     ctx.sendState();
     return id;
   }
+  function reloadWinContents(id, ignoreCache = false) {
+    const t = ctx.wins.get(id);
+    const wc = t?.view?.webContents;
+    if (!t || !wc || wc.isDestroyed()) return;
+    const raw = wc.getURL() || '';
+    if (raw.startsWith('data:text/html') && t.failedUrl) {
+      t._allowCrossNavUntil = Date.now() + 2500;
+      wc.loadURL(t.failedUrl).catch(() => {});
+      return;
+    }
+    if (ignoreCache) wc.reloadIgnoringCache();
+    else wc.reload();
+  }
   function closeWin(id) {
     const t = ctx.wins.get(id); if (!t) return;
-    clearTimeout(t.autoModeTimer); clearTimeout(t.fitTimer); clearTimeout(t.fitTimer2); clearTimeout(t._authCloseTimer); clearTimeout(t._aiZoomFallbackTimer); clearTimeout(t._aiPipZoomTimer);
+    clearTimeout(t.autoModeTimer); clearTimeout(t.fitTimer); clearTimeout(t.fitTimer2); clearTimeout(t._authCloseTimer); clearTimeout(t._aiZoomFallbackTimer); clearTimeout(t._aiPipZoomTimer); clearTimeout(t._loadWatchTimer);
     t._closed = true;
     const closedKey = t.siteKey;
     ctx.wins.delete(id);
@@ -1038,7 +1289,7 @@ function initWindows(ctx) {
     items.push({ type: 'separator' },
       { label: '后退', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
       { label: '前进', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
-      { label: '重新加载', click: () => wc.reload() },
+      { label: '重新加载', click: () => reloadWinContents(id, false) },
       { label: '检查元素', click: () => wc.inspectElement(p.x, p.y) });
     const menu = Menu.buildFromTemplate(items);
     if (ctx.chromeExts) {
@@ -1159,7 +1410,7 @@ function initWindows(ctx) {
     if (matchAccelerator(input, getShortcut('cmd-palette'))) return act(() => ctx.win.webContents.send('menu-action', 'cmd-palette'));
     if (matchAccelerator(input, getShortcut('focus-address'))) return act(() => ctx.win.webContents.send('focus-address', id));
     if (matchAccelerator(input, getShortcut('star-current'))) return act(() => ctx.win.webContents.send('star-current', id));
-    if (matchAccelerator(input, getShortcut('hard-reload'))) return act(() => wc?.reloadIgnoringCache());
+    if (matchAccelerator(input, getShortcut('hard-reload'))) return act(() => reloadWinContents(id, true));
     if (matchAccelerator(input, getShortcut('back'))) return act(() => wc?.navigationHistory.goBack());
     if (matchAccelerator(input, getShortcut('forward'))) return act(() => wc?.navigationHistory.goForward());
     if (!mod) return;
@@ -1821,7 +2072,7 @@ function initWindows(ctx) {
       ]},
       { label: M.view, submenu: [
         { label: M.reload, accelerator: getShortcut('reload'), click: act('reload') },
-        { label: M.hardReload, accelerator: getShortcut('hard-reload'), click: () => { const t = ctx.wins.get(ctx.focusedId); t?.view?.webContents?.reloadIgnoringCache(); } },
+        { label: M.hardReload, accelerator: getShortcut('hard-reload'), click: () => reloadWinContents(ctx.focusedId, true) },
         { type: 'separator' },
         { label: M.focus, accelerator: getShortcut('toggle-focus-mode'), click: act('toggle-focus-mode') },
         { label: M.cmd, accelerator: getShortcut('cmd-palette'), click: act('cmd-palette') },
@@ -2082,7 +2333,7 @@ function initWindows(ctx) {
     }
     return Math.max(56, Math.min(300, Math.ceil(w) + 46));
   }
-  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, openExtPopupView, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
+  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, openExtPopupView, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
 }
 
-module.exports = { initWindows };
+module.exports = { initWindows, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml };

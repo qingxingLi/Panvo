@@ -2029,5 +2029,51 @@ test('settings-actions: renderReleaseNotesMd renders GitHub release Markdown saf
   assert.ok(!html.includes('href="javascript:'));
 });
 
+test('windows: describeLoadError and buildErrorPageHtml diagnose network/HTTP failures and escape XSS', () => {
+  const { CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml } = require('../src/main/windows');
+  assert.equal(CONNECT_TIMEOUT_MS, 15000);
+
+  const timeoutInfo = describeLoadError(-118, 'ERR_CONNECTION_TIMED_OUT');
+  assert.equal(timeoutInfo.title, '连接超时');
+  assert.equal(timeoutInfo.showProxyBtn, true);
+
+  const proxyInfo = describeLoadError(-130, 'ERR_PROXY_CONNECTION_FAILED');
+  assert.equal(proxyInfo.title, '代理连接失败');
+  assert.equal(proxyInfo.showProxyBtn, true);
+
+  const certInfo = describeLoadError(-202, 'ERR_CERT_AUTHORITY_INVALID');
+  assert.equal(certInfo.title, '安全证书异常');
+  assert.equal(certInfo.showProxyBtn, false);
+
+  const lanInfo = describeLoadError(-109, 'ERR_ADDRESS_UNREACHABLE', { isLan: true, platform: 'darwin' });
+  assert.equal(lanInfo.showLanBtn, true);
+  assert.equal(lanInfo.showProxyBtn, false);
+
+  const http403 = describeLoadError(0, '', { httpStatus: 403, httpStatusText: 'Forbidden' });
+  assert.equal(http403.codeLabel, 'HTTP 403');
+  assert.equal(http403.showProxyBtn, true);
+
+  const http502 = describeLoadError(0, '', { httpStatus: 502, httpStatusText: 'Bad Gateway' });
+  assert.equal(http502.codeLabel, 'HTTP 502');
+  assert.ok(http502.title.includes('502'));
+
+  const targetUrl = HTTPS + 'blocked.example.local/login?next=%2Fapp';
+  const html = buildErrorPageHtml({ failedUrl: targetUrl, code: -118, desc: 'ERR_CONNECTION_TIMED_OUT', dark: true });
+  assert.ok(html.includes('连接超时'));
+  assert.ok(html.includes('panvo-sys://open-proxy-settings'));
+  assert.ok(html.includes(`href="${targetUrl}"`));
+
+  const xssHtml = buildErrorPageHtml({
+    failedUrl: 'javascript:alert(1)<script>bad()</script>',
+    code: -105,
+    desc: '<script>xss()</script>',
+    dark: false,
+  });
+  assert.ok(!xssHtml.includes('<script>'));
+  assert.ok(!xssHtml.includes('href="javascript:'));
+  assert.ok(xssHtml.includes('href="about:blank"'));
+});
+
+
 
 

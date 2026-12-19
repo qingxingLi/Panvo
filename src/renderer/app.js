@@ -593,6 +593,7 @@ api.onMenuAction(a=>{
   if(a==='switch-win-cancel'){cancelWinSwitcher();return}
   if(a.startsWith('switch-win-pick-')){commitWinSwitcher(+a.slice(16));return}
   if(a==='about'){setTab='about';openSystem('settings')}
+  else if(a==='settings-network'){setTab='network';openSystem('settings')}
   else if(a==='settings')openSystem('settings');
   else if(a==='store')openSystem('store');
   else if(a==='launchpad')showOverlay('launchpad');
