@@ -1235,6 +1235,10 @@ function wireSettingsPane(body){
       if(!clean||!clean.includes('/')){toast('请先在上方填写 GitHub 更新源（owner/repo）');return;}
       api.openExternal?.(`https://github.com/${clean}/issues`);
     });
+    main.querySelector('#set-copy-feedback-email')?.addEventListener('click',()=>{
+      api.copyText?.('qingxingli1219@gmail.com');
+      toast('已复制反馈邮箱');
+    });
   }
   hydrateIcons(main);
   translateDOM(main);
