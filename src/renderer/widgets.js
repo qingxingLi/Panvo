@@ -609,12 +609,12 @@ async function refreshWeatherFor(w,force){
   }catch{}
 }
 async function refreshAllWeathers(force){
-  const list=(store?.widgets||[]).filter(w=>w.id==='weather');
+  const list=(store?.widgets||[]).filter(w=>w&&w.id==='weather'&&w.enabled!==false);
   const seen=new Set();
   for(const w of list){
     const key=getWeatherCity(w)||'__auto__';
     if(seen.has(key))continue;seen.add(key);
-    refreshWeatherFor(w,force);
+    Promise.resolve(refreshWeatherFor(w,force)).catch(()=>{});
   }
 }
 let mediaState={active:false};

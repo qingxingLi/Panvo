@@ -5,6 +5,9 @@
 !ifndef APP_VERSION
   !define APP_VERSION "1.0.2"
 !endif
+!ifndef APP_VI_VERSION
+  !define APP_VI_VERSION "${APP_VERSION}.0"
+!endif
 !ifndef APP_ARCH
   !define APP_ARCH "x64"
 !endif
@@ -25,14 +28,14 @@
 Name "${APP_NAME} ${APP_VERSION} (${APP_ARCH})"
 OutFile "${OUT_FILE}"
 Unicode True
-ManifestDPIAware true
+ManifestDPIAwareness PerMonitorV2
 SetFont "Microsoft YaHei UI" 9
 InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
 InstallDirRegKey HKCU "${APP_REG_KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
-VIProductVersion "${APP_VERSION}.0"
+VIProductVersion "${APP_VI_VERSION}"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "CompanyName" "Panvo"
 VIAddVersionKey "FileDescription" "${APP_NAME} Installer (${APP_ARCH})"

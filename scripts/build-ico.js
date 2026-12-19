@@ -48,11 +48,47 @@ function buildIcoBuffer(entries) {
   return Buffer.concat([header, ...dirEntries, ...entries.map(x => x.data)]);
 }
 
+function tryCrossPlatformResize(srcPng, tmpDir) {
+  const srcDims = readPngDims(fs.readFileSync(srcPng));
+  const shouldCrop = !!(srcDims && srcDims.w === 1024 && srcDims.h === 1024);
+  // 1) Try Python Pillow (common on Windows/Linux CI and dev machines)
+  for (const py of (process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'])) {
+    try {
+      const script = [
+        'import sys, os; from PIL import Image;',
+        'im = Image.open(sys.argv[1]).convert("RGBA");',
+        shouldCrop ? 'im = im.crop((80, 82, 80 + 864, 82 + 864));' : '',
+        `for sz in ${JSON.stringify(SIZES)}:`,
+        '  im.resize((sz, sz), Image.LANCZOS).save(os.path.join(sys.argv[2], f"icon-{sz}.png"))',
+      ].filter(Boolean).join('\n');
+      execFileSync(py, ['-c', script, srcPng, tmpDir], { stdio: 'ignore' });
+      return SIZES.map(sz => ({ size: sz, data: fs.readFileSync(path.join(tmpDir, `icon-${sz}.png`)) }));
+    } catch {}
+  }
+  // 2) Try ImageMagick (`magick` or `convert`)
+  for (const bin of ['magick', 'convert']) {
+    try {
+      let workSrc = srcPng;
+      if (shouldCrop) {
+        const cropped = path.join(tmpDir, 'cropped.png');
+        execFileSync(bin, [srcPng, '-crop', '864x864+80+82', '+repage', cropped], { stdio: 'ignore' });
+        workSrc = cropped;
+      }
+      return SIZES.map(sz => {
+        const out = path.join(tmpDir, `icon-${sz}.png`);
+        execFileSync(bin, [workSrc, '-resize', `${sz}x${sz}`, out], { stdio: 'ignore' });
+        return { size: sz, data: fs.readFileSync(out) };
+      });
+    } catch {}
+  }
+  return null;
+}
+
 function generateFrames(srcPng) {
   const frames = [];
-  if (process.platform === 'darwin') {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-ico-'));
-    try {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-ico-'));
+  try {
+    if (process.platform === 'darwin') {
       // macOS app icons carry ~10% transparent margin per Apple's Big Sur+ grid (~80% fill).
       // Crop the excess padding for Windows so the icon fills ~94.5% of the canvas and matches
       // native Windows desktop/taskbar icons (Edge, Chrome, etc.) in optical size.
@@ -70,11 +106,13 @@ function generateFrames(srcPng) {
         frames.push({ size: sz, data });
       }
       return frames;
-    } catch {
-      // Fall through to raw PNG fallback
-    } finally {
-      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
     }
+    const xFrames = tryCrossPlatformResize(srcPng, tmpDir);
+    if (xFrames && xFrames.length === SIZES.length) return xFrames;
+  } catch {
+    // Fall through to raw PNG fallback
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
   const raw = fs.readFileSync(srcPng);
   const dims = readPngDims(raw);
@@ -82,12 +120,27 @@ function generateFrames(srcPng) {
   return [{ size: Math.min(256, Math.max(dims.w, dims.h)), data: raw }];
 }
 
+function readIcoFrameCount(filePath) {
+  try {
+    const buf = fs.readFileSync(filePath);
+    if (buf.length >= 6 && buf.readUInt16LE(0) === 0 && buf.readUInt16LE(2) === 1) {
+      return buf.readUInt16LE(4);
+    }
+  } catch {}
+  return 0;
+}
+
 function main() {
   if (!fs.existsSync(SRC_PNG)) {
     throw new Error('Source icon not found: ' + SRC_PNG);
   }
   fs.mkdirSync(path.dirname(OUT_ICO), { recursive: true });
+  const force = process.argv.includes('--force');
   const frames = generateFrames(SRC_PNG);
+  if (frames.length === 1 && !force && readIcoFrameCount(OUT_ICO) > 1) {
+    console.log(`[build:ico] Keeping existing multi-frame ${path.relative(ROOT, OUT_ICO)} (no local crop/resize tool found; pass --force to overwrite)`);
+    return;
+  }
   const ico = buildIcoBuffer(frames);
   fs.writeFileSync(OUT_ICO, ico);
   console.log(`[build:ico] Generated ${path.relative(ROOT, OUT_ICO)} (${frames.length} sizes: ${frames.map(f => f.size).join(', ')}px, ${(ico.length / 1024).toFixed(1)} KB)`);

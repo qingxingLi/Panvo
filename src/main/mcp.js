@@ -299,6 +299,14 @@ function createMcpManager(deps) {
     }
   }
 
+  function logicalUrlOf(t, wc) {
+    const raw = (wc && !wc.isDestroyed() && typeof wc.getURL === 'function' ? wc.getURL() : '') || '';
+    if (raw && !raw.startsWith('data:text/html')) return raw;
+    if (t?.failedUrl && !String(t.failedUrl).startsWith('data:text/html')) return t.failedUrl;
+    if (t?.url && !String(t.url).startsWith('data:text/html')) return t.url;
+    return raw.startsWith('data:text/html') ? 'about:blank' : (raw || 'about:blank');
+  }
+
   function persistSavedAiWindows() {
     const cfg = getConfig();
     const now = Date.now();
@@ -306,6 +314,7 @@ function createMcpManager(deps) {
     const byKey = new Map();
     for (const item of existing) {
       if (!item || (!item.alias && (!item.url || item.url === 'about:blank'))) continue;
+      if (String(item.url || '').startsWith('data:text/html')) continue;
       if (item.savedAt && (now - item.savedAt > SAVED_WINDOW_TTL_MS)) continue;
       const k = item.alias ? ('alias:' + String(item.alias).toLowerCase()) : ('url:' + (item.partition || AI_PARTITION) + '|' + item.url);
       byKey.set(k, item);
@@ -313,7 +322,7 @@ function createMcpManager(deps) {
     for (const [, t] of wins.entries()) {
       if (!t || !t.aiManaged || t._closed) continue;
       const wc = t.view && t.view.webContents && !t.view.webContents.isDestroyed() ? t.view.webContents : null;
-      const liveUrl = (wc && typeof wc.getURL === 'function' && wc.getURL()) || t.url || 'about:blank';
+      const liveUrl = logicalUrlOf(t, wc);
       const liveTitle = (wc && typeof wc.getTitle === 'function' && wc.getTitle()) || t.title || '';
       if (!t.aiAlias && (!liveUrl || liveUrl === 'about:blank')) continue;
       const rec = {
@@ -1238,11 +1247,15 @@ function createMcpManager(deps) {
       }
       return result;
     } catch (err) {
+      const errWinId = targetWinId != null ? targetWinId : (typeof err?.auditWinId === 'number' && Number.isFinite(err.auditWinId) ? err.auditWinId : null);
+      const errAlias = errWinId != null
+        ? (wins.get(errWinId)?.aiAlias || err?.auditAlias || args.alias || null)
+        : (err?.auditAlias || args.alias || null);
       pushAuditLog({
         clientId: client.clientId,
         clientName: client.name,
-        winId: targetWinId,
-        alias: targetWinId != null ? (wins.get(targetWinId)?.aiAlias || null) : null,
+        winId: errWinId,
+        alias: errAlias,
         tool: name,
         summary: auditSummary,
         status: 'error',
@@ -1344,6 +1357,16 @@ function createMcpManager(deps) {
           logger.debug('mcp', 'Pre-load debugger attach skipped', { winId, error: String(err?.message || err) });
         }
         if (isWinDestroyed(winId, wc)) throw new Error(`Window #${winId} closed while initializing.`);
+        const cleanupFailedOpen = (err) => {
+          const e = err instanceof Error ? err : new Error(String(err));
+          e.auditWinId = winId;
+          e.auditAlias = t.aiAlias || wantAlias || null;
+          if (!isWinDestroyed(winId, wc)) {
+            try { closeWin(winId); } catch {}
+            emitToRenderer({ type: 'ai-window-closed', winId });
+          }
+          throw e;
+        };
         const ac = new AbortController();
         const loadP = (args.waitForLoad !== false && targetUrl !== 'about:blank')
           ? waitForPageLoad(wc, args.timeoutMs || 15000, ac.signal, winId)
@@ -1352,10 +1375,10 @@ function createMcpManager(deps) {
           try {
             await wc.loadURL(targetUrl);
           } catch (err) {
-            if (err && err.code !== 'ERR_ABORTED') { ac.abort(); throw err; }
+            if (err && err.code !== 'ERR_ABORTED') { ac.abort(); cleanupFailedOpen(err); }
           }
         }
-        if (isWinDestroyed(winId, wc)) { ac.abort(); throw new Error(`Window #${winId} closed while loading.`); }
+        if (isWinDestroyed(winId, wc)) { ac.abort(); cleanupFailedOpen(new Error(`Window #${winId} closed while loading.`)); }
         emitToRenderer({
           type: 'ai-window-opened',
           winId,
@@ -1368,8 +1391,8 @@ function createMcpManager(deps) {
         });
         if (loadP) {
           const loadRes = await loadP;
-          if (loadRes?.reason === 'fail') throw new Error(`Failed to load URL: ${targetUrl}`);
-          if (loadRes?.reason === 'destroyed' || isWinDestroyed(winId, wc)) throw new Error(`Window #${winId} closed while loading.`);
+          if (loadRes?.reason === 'fail') cleanupFailedOpen(new Error(`Failed to load URL: ${targetUrl}`));
+          if (loadRes?.reason === 'destroyed' || isWinDestroyed(winId, wc)) cleanupFailedOpen(new Error(`Window #${winId} closed while loading.`));
           await sleep(150);
         }
         persistSavedAiWindows();
@@ -1381,7 +1404,7 @@ function createMcpManager(deps) {
               winId, alias: t.aiAlias || null, reused: false,
               ownerClientName: client.name,
               mode: t.aiPip ? 'pip' : 'normal',
-              url: wc.isDestroyed() ? targetUrl : (wc.getURL() || targetUrl),
+              url: wc.isDestroyed() ? targetUrl : (logicalUrlOf(t, wc) || targetUrl),
               title: wc.isDestroyed() ? '' : (wc.getTitle() || ''),
               partition: client.partition,
             }, null, 2),
@@ -1638,7 +1661,7 @@ function createMcpManager(deps) {
       }
 
       case 'browser_snapshot': {
-        const { id, wc } = getAiWin(args.winId);
+        const { id, t, wc } = getAiWin(args.winId);
         attachConsoleHook(id, wc);
         let cdpSend = null;
         try {
@@ -1652,6 +1675,8 @@ function createMcpManager(deps) {
           maxNodes: args.maxNodes || args.maxElements || 250,
           includeText: args.includeText !== false,
         });
+        const snapUrl = (snap.url && !String(snap.url).startsWith('data:text/html')) ? snap.url : logicalUrlOf(t, wc);
+        snap.url = snapUrl;
         lastSnapshots.set(id, snap);
 
         if (args.diff) {
@@ -1661,7 +1686,7 @@ function createMcpManager(deps) {
               type: 'text',
               text: JSON.stringify({
                 winId: id,
-                url: snap.url,
+                url: snapUrl,
                 title: snap.title,
                 source: snap.source,
                 diff,
@@ -1675,7 +1700,7 @@ function createMcpManager(deps) {
             type: 'text',
             text: JSON.stringify({
               winId: id,
-              url: snap.url,
+              url: snapUrl,
               title: snap.title,
               source: snap.source,
               elementCount: snap.elements.length,
@@ -2044,7 +2069,7 @@ function createMcpManager(deps) {
       }
 
       case 'browser_screenshot': {
-        const { id, wc } = getAiWin(args.winId);
+        const { id, t, wc } = getAiWin(args.winId);
         const dbg = await ensureDebugger(wc, id);
         const format = args.format === 'png' ? 'png' : 'jpeg';
         const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
@@ -2078,7 +2103,7 @@ function createMcpManager(deps) {
               type: 'text',
               text: JSON.stringify({
                 winId: id,
-                url: wc.getURL(),
+                url: logicalUrlOf(t, wc),
                 title: wc.getTitle(),
                 format,
                 mimeType,
