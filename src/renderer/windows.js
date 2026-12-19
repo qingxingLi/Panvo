@@ -186,7 +186,7 @@ function dockTargetEl(key){
     const items=dockItems();
     el=[...document.querySelectorAll('.dockitem')].find(d=>{
       const it=items.find(i=>i&&i.key===d.dataset.key);
-      return it&&(it.url===W.url||(wk&&it.siteKey&&it.siteKey===wk));
+      return it&&(!!it.isAi===!!W.aiManaged)&&(it.url===W.url||(wk&&it.siteKey&&it.siteKey===wk));
     });
   }
   return el;
@@ -337,7 +337,7 @@ function toggleWindow(key){
   else focusWindow(key);
 }
 function persistWinSize(W,w,h){
-  if(!W||W.kind!=='web'||!W.id||W.detached)return;
+  if(!W||W.kind!=='web'||!W.id||W.detached||W.aiManaged)return;
   const rw=Math.max(480,Math.round(w||W.el.offsetWidth||1160));
   const rh=Math.max(340,Math.round(h||W.el.offsetHeight||720));
   const sk=W.siteKey||hostKeyOf(W.url);
@@ -1280,7 +1280,7 @@ function closeWinTab(W,tabId){
 }
 async function reopenClosedTab(){
   const fw=focusedWin()?.[1];
-  let rec=(fw?.kind==='web'&&fw.closedTabs?.length)?fw.closedTabs.pop():null;
+  let rec=(fw?.kind==='web'&&!fw.aiManaged&&fw.closedTabs?.length)?fw.closedTabs.pop():null;
   if(rec){
     const gi=closedTabStack.lastIndexOf(rec);if(gi>=0)closedTabStack.splice(gi,1);
     await addTabToWindow(fw,rec.url,rec.title);
@@ -1395,7 +1395,7 @@ async function openWeb(url,title,forceNew,fromEl,fromId,exactUrl,opts){
   const sk=hostKeyOf(url);
   const isDeep=!!exactUrl||!isRootAppUrl(url);
   if(sk&&!isStandalone){
-    const exist=[...windows.entries()].find(([,w])=>w.kind==='web'&&!w.closing&&(!w.detached||!!w.profileId)&&winAppKeyOf(w)===sk&&(w.profileId||'')===profId);
+    const exist=[...windows.entries()].find(([,w])=>w.kind==='web'&&!w.closing&&!w.aiManaged&&(!w.detached||!!w.profileId)&&winAppKeyOf(w)===sk&&(w.profileId||'')===profId);
     if(exist){
       const[ek,ew]=exist;
       if(ew.minimized)showWindow(ek);else focusWindow(ek);
@@ -1953,7 +1953,7 @@ function syncWebWindows(){
       }));
       if(!isBlank&&!useLiveFav&&host)hydrateIcons(compact);
     }
-    if(st.siteKey&&st.pref){store.sitePrefs=store.sitePrefs||{};store.sitePrefs[st.siteKey]=st.pref}
+    if(!aiManaged&&st.siteKey&&st.pref){store.sitePrefs=store.sitePrefs||{};store.sitePrefs[st.siteKey]=st.pref}
     (W.tabs||[]).forEach(tab=>{
       const tst=winState.find(x=>x.id===tab.id);if(!tst)return;
       if(tab.id!==W.id&&tab.title&&tst.title&&tab.title!==tst.title&&!tst.loading)tab.unread=true;

@@ -2086,6 +2086,57 @@ test('build: Windows NSIS installer uses UTF-8 BOM, ManifestDPIAware, Microsoft 
   assert.ok(winBuildSrc.includes("'UTF8'"));
 });
 
+test('renderer: AI-managed windows are strictly isolated from user window reuse, dock matching, prefs, tab reopen, notifications, and session snapshot', () => {
+  const vm = require('node:vm');
+  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+
+  // 1. Verify openWeb reuse predicate via vm: AI window on github.com is never reused; user window on github.com is reused
+  const existMatch = winRenSrc.match(/const exist=(\[\.\.\.windows\.entries\(\)\]\.find\([^\n]+\));/);
+  assert.ok(existMatch, 'openWeb exist lookup found');
+  const findExpr = existMatch[1];
+
+  const ghUrl = HTTPS + 'github.com/qingxingLi/panvo';
+  const makeCtx = (entries) => {
+    const ctx = vm.createContext({
+      windows: new Map(entries),
+      winAppKeyOf: (w) => w.siteKey,
+      sk: 'github.com',
+      profId: '',
+    });
+    return vm.runInContext(findExpr, ctx);
+  };
+
+  // Only an AI window has github.com open -> must return undefined so user click opens a new user window
+  const aiOnly = makeCtx([
+    ['ai_101', { kind: 'web', closing: false, aiManaged: true, detached: true, profileId: '', siteKey: 'github.com', url: ghUrl }],
+  ]);
+  assert.equal(aiOnly, undefined, 'openWeb must not reuse AI-managed window even when siteKey matches');
+
+  // Even if detached were somehow false on an AI window, !w.aiManaged must still exclude it
+  const aiUndetached = makeCtx([
+    ['ai_102', { kind: 'web', closing: false, aiManaged: true, detached: false, profileId: '', siteKey: 'github.com', url: ghUrl }],
+  ]);
+  assert.equal(aiUndetached, undefined, 'openWeb must exclude aiManaged regardless of detached flag');
+
+  // When both AI window and user window have github.com open -> must match the user window
+  const withUserWin = makeCtx([
+    ['ai_101', { kind: 'web', closing: false, aiManaged: true, detached: true, profileId: '', siteKey: 'github.com', url: ghUrl }],
+    ['web_1', { kind: 'web', closing: false, aiManaged: false, detached: false, profileId: '', siteKey: 'github.com', url: ghUrl }],
+  ]);
+  assert.equal(withUserWin?.[0], 'web_1', 'openWeb still reuses existing user window');
+
+  // 2. Verify all remaining renderer isolation guards
+  assert.ok(winRenSrc.includes('(!!it.isAi===!!W.aiManaged)'), 'dockTargetEl isolates AI and user Dock items');
+  assert.ok(winRenSrc.includes("if(!W||W.kind!=='web'||!W.id||W.detached||W.aiManaged)return;"), 'persistWinSize skips AI windows');
+  assert.ok(winRenSrc.includes("fw?.kind==='web'&&!fw.aiManaged&&fw.closedTabs?.length"), 'reopenClosedTab skips AI windows');
+  assert.ok(winRenSrc.includes('if(!aiManaged&&st.siteKey&&st.pref)'), 'syncWebWindows does not write AI prefs to user sitePrefs');
+  assert.ok(appSrc.includes("w.kind==='web'&&!w.closing&&!w.aiManaged&&(siteKeyOf(w.url)===sk"), 'onNotifyFocusSite skips AI windows');
+  assert.ok(appSrc.includes('W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=true;'), 'ai-window-opened marks AI windows detached=true');
+  assert.ok(appSrc.includes("w.kind==='web'&&!w.closing&&!w.detached&&!w.aiManaged&&w.url"), 'saveSessionSnapshot excludes AI windows');
+});
+
+
 
 
 
