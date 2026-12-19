@@ -44,9 +44,9 @@ test('MCP enforces Bearer auth, container isolation, privacy lock, default-off b
   assert.equal(mcp.checkAuth({ headers: { authorization: 'Bearer wrong_token' } }), false);
   assert.equal(mcp.checkAuth({ headers: { authorization: `Bearer ${st.token}` } }), true);
 
-  // 2. tools/list returns all 31 AI-optimized tools (including browser_upload_file)
+  // 2. tools/list returns all 32 AI-optimized tools (including browser_upload_file & browser_set_window_location)
   const listRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  assert.equal(listRes.result.tools.length, 31);
+  assert.equal(listRes.result.tools.length, 32);
   assert.ok(listRes.result.tools.every(t => typeof t.description === 'string' && t.description.length >= 40));
 
   // 3. browser_list_windows excludes user window (#1) and reports privacyLocked on AI window (#2)

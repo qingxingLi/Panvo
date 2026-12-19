@@ -59,15 +59,53 @@ function registerWindowsIpc(ctx) {
     try {
       const res = ctx.mcpManager.setAiWindowMode(winId, mode, true, bounds || null);
       ctx.lastWinOrderKey = '';
-      if (mode === 'pip' && ctx.win && !ctx.win.isDestroyed()) {
-        const t = ctx.wins.get(Number(winId));
-        if (t && t.view && !t._closed && !t._closing) {
-          try { ctx.win.contentView.addChildView(t.view); } catch {}
-          ctx.raiseSystemOverlays?.();
+      if (mode === 'pip') {
+        if (ctx.focusedId === Number(winId)) ctx.focusedId = null;
+        if (ctx.win && !ctx.win.isDestroyed()) {
+          const t = ctx.wins.get(Number(winId));
+          if (t && t.view && !t._closed && !t._closing && t.aiLocation !== 'drawer') {
+            try { ctx.win.contentView.addChildView(t.view); } catch {}
+            ctx.raiseSystemOverlays?.();
+          }
         }
       }
       return res;
     } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+  });
+  ipcMain.handle('mcp:set-location', (e, winId, location, desktopBounds, opts) => {
+    ctx.assertMainSender(e);
+    if (!ctx.mcpManager) return { ok: false };
+    try {
+      const extra = (opts && typeof opts === 'object') ? opts : {};
+      const isOptsObj = desktopBounds && typeof desktopBounds === 'object' && ('temporary' in desktopBounds) && !('width' in desktopBounds);
+      const boundsVal = isOptsObj ? undefined : (desktopBounds === undefined ? undefined : desktopBounds);
+      const temporary = !!(extra.temporary || (isOptsObj && desktopBounds.temporary));
+      const res = ctx.mcpManager.setAiWindowLocation(winId, location, { fromRenderer: true, desktopBounds: boundsVal, temporary });
+      ctx.lastWinOrderKey = '';
+      return res;
+    } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+  });
+  ipcMain.handle('mcp:batch-location', (e, winIds, location) => {
+    ctx.assertMainSender(e);
+    if (!ctx.mcpManager) return { ok: false };
+    try {
+      const res = ctx.mcpManager.batchSetAiWindowLocation(winIds, location, { fromRenderer: true });
+      ctx.lastWinOrderKey = '';
+      return res;
+    } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+  });
+  ipcMain.handle('mcp:restore-active', async (e) => {
+    ctx.assertMainSender(e);
+    if (!ctx.mcpManager || typeof ctx.mcpManager.restoreActiveAiWindows !== 'function') return { ok: false, windows: [] };
+    try { return await ctx.mcpManager.restoreActiveAiWindows(); }
+    catch (err) { return { ok: false, error: String(err?.message || err), windows: [] }; }
+  });
+  ipcMain.on('desktop:focus', () => {
+    try {
+      if (ctx.win && !ctx.win.isDestroyed() && ctx.win.webContents && !ctx.win.webContents.isDestroyed()) {
+        ctx.win.webContents.focus();
+      }
+    } catch {}
   });
   ipcMain.on('win:close', (e, id) => ctx.closeWin(id));
   ipcMain.handle('win:hide-now', (e, ids, detach = false) => {
@@ -93,6 +131,7 @@ function registerWindowsIpc(ctx) {
   ipcMain.on('win:focus', (e, id) => {
     const t = ctx.wins.get(id);
     if (t && (t._closed || t._closing)) return;
+    if (t && t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) return;
     ctx.focusedId = id;
     if (t) {
       t.lastActiveAt = Date.now();
@@ -260,6 +299,13 @@ function registerWindowsIpc(ctx) {
     if (ctx.htmlFsId) return; // 视频全屏播放期间由主进程独占全屏 bounds，不被渲染层覆盖
     const t = ctx.wins.get(id);
     if (!t || t._closed || t._closing || !t.view || !t.view.webContents || t.view.webContents.isDestroyed()) return;
+    if (t.aiManaged && t.aiLocation === 'drawer') {
+      if (t.visible) {
+        try { t.view.setVisible(false); } catch {}
+        t.visible = false;
+      }
+      return;
+    }
     if (!b || ctx.viewsHidden) {
       if (t.visible) {
         t.view.setVisible(false);

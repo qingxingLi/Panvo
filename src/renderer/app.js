@@ -649,7 +649,7 @@ api.onWins(d=>{winState=d.wins;focusedId=d.focusedId;syncWebWindows()});
 api.onWinFocused(id=>{
   windows.forEach(W=>{if(W.kind==='web'&&W.el.querySelector('.sitepill.open'))expandAddr(W,false)});
   const e=[...windows.entries()].find(([,w])=>w.id===id);
-  if(e&&e[1].aiManaged&&e[1].aiPip&&!e[1].minimized)setAiPipMode(e[1],false);
+  if(e&&e[1].aiManaged&&(e[1].aiPip||e[1].aiLocation==='drawer'))return;
   if(e&&!e[1].el.classList.contains('focused')&&!e[1].minimized)focusWindow(e[0]);
 });
 api.onDownloads(list=>{store.downloads=list;renderDock();if(windows.has('sys:downloads'))fillSystem('downloads')});
@@ -741,6 +741,7 @@ api.onMcpEvent?.(d=>{
   const findAiWin=wid=>[...windows.entries()].find(([,w])=>w.kind==='web'&&w.id===wid);
   const idleHudLabel=w=>((w.aiOwnerClientName||'AI 协同')+(w.aiAlias?' · '+w.aiAlias:'')+' · 待命');
   if(d.type==='ai-window-opened'){
+    const loc=d.location==='drawer'?'drawer':'desktop';
     const existEntry=findAiWin(d.winId);
     if(existEntry){
       const [ek,ew]=existEntry;
@@ -749,26 +750,45 @@ api.onMcpEvent?.(d=>{
       if(d.alias!==undefined)ew.aiAlias=d.alias||'';
       if(d.ownerClientName!==undefined)ew.aiOwnerClientName=d.ownerClientName||'';
       if(d.ownerColor!==undefined)ew.aiOwnerColor=d.ownerColor||'';
-      if(ew.minimized)showWindow(ek);
+      ew.aiLocation=loc;
+      ew.el.classList.toggle('in-drawer',loc==='drawer');
+      if(loc!=='drawer'&&ew.minimized)showWindow(ek);
       syncWebWindows();layoutViews();renderDock();
+      window.panvoAiDrawer?.syncFromWindows?.();
       return;
     }
     const key='ai:'+d.winId+':'+Date.now();
     const initPr=aiPipRect();
     const W=makeWindow(key,{title:d.title||'AI 协同窗口',kind:'web',url:d.url||'about:blank',width:initPr.width,height:initPr.height,noFocus:true,onOpenDone:()=>reflowAiPipWindows()});
     W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=true;W.pinned=true;W.dockUrl=d.url||'';
+    W.aiLocation=loc;
     W.aiAlias=d.alias||'';W.aiOwnerClientName=d.ownerClientName||'';W.aiOwnerColor=d.ownerColor||'';
     W.tabs=[{id:d.winId,url:d.url||'',title:d.title||'AI 协同窗口',favicon:''}];
     W.el.classList.add('is-ai','ai-pip','pinned');
-    const pr=aiPipRect(W);
-    if(++zPinTop>255)zPinTop=155;
-    Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px',zIndex:zPinTop});
+    window.panvoWinElements?.registerElement?.(W.id,loc,{alias:W.aiAlias});
+    if(loc==='drawer'){
+      W.el.classList.add('in-drawer');
+      api.winBounds(W.id,null);
+    }else if(d.desktopBounds&&Number.isFinite(d.desktopBounds.x)&&Number.isFinite(d.desktopBounds.y)&&Number.isFinite(d.desktopBounds.width)&&Number.isFinite(d.desktopBounds.height)){
+      W._customDesktopBounds={...d.desktopBounds};
+      if(++zPinTop>255)zPinTop=155;
+      Object.assign(W.el.style,{left:d.desktopBounds.x+'px',top:d.desktopBounds.y+'px',width:d.desktopBounds.width+'px',height:d.desktopBounds.height+'px',zIndex:zPinTop});
+    }else{
+      const pr=aiPipRect(W);
+      if(++zPinTop>255)zPinTop=155;
+      Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px',zIndex:zPinTop});
+    }
     const hudTxt=W.el.querySelector('.ai-hud-txt');
     if(hudTxt)hudTxt.textContent=idleHudLabel(W);
     wireWebWindow(key,W);
     api.mcpSetMode?.(W.id,'pip').catch(()=>{});
     reflowAiPipWindows();
     syncWebWindows();renderDock();
+    window.panvoAiDrawer?.syncFromWindows?.();
+    return;
+  }
+  if(d.type==='ai-window-location'){
+    window.panvoAiDrawer?.onLocationChanged?.(d);
     return;
   }
   if(d.type==='ai-window-updated'){
@@ -785,10 +805,12 @@ api.onMcpEvent?.(d=>{
         if(t)t.textContent=idleHudLabel(ew);
       }
       syncWebWindows();renderDock();
+      window.panvoAiDrawer?.syncFromWindows?.();
     }
     return;
   }
   if(d.type==='ai-action-hud'){
+    window.panvoAiDrawer?.onActionHud?.({winId:d.winId,active:true,text:d.text||'运行中'});
     const entry=findAiWin(d.winId);
     if(entry){
       const [,ew]=entry;
@@ -802,6 +824,7 @@ api.onMcpEvent?.(d=>{
         ew._hudTimer=setTimeout(()=>{
           hud.classList.remove('active');
           txt.textContent=idleHudLabel(ew);
+          window.panvoAiDrawer?.onActionHud?.({winId:d.winId,active:false});
         },3200);
       }
     }
@@ -836,14 +859,33 @@ api.onMcpEvent?.(d=>{
   if(d.type==='ai-window-closed'){
     const entry=findAiWin(d.winId);
     if(entry)closeWindow(entry[0]);
+    else window.panvoAiDrawer?.onWindowClosed?.(d.winId);
     return;
   }
+  const revealAiWin=async(ek,ew)=>{
+    if(!ew||ew.closing)return;
+    if(ew.aiLocation==='drawer'){
+      if(window.panvoAiDrawer?.expandFromDrawer){
+        await window.panvoAiDrawer.expandFromDrawer(ew.id,ek);
+        return;
+      }
+      ew.aiReturnLocation='drawer';
+      await api.mcpSetLocation?.(ew.id,'desktop',{temporary:true}).catch(()=>{});
+      if(ew.closing)return;
+      window.panvoAiDrawer?.applyWindowLocation?.(ew,'desktop',undefined,'drawer');
+    }
+    if(ew.aiPip)setAiPipMode(ew,false);
+    if(ew.minimized)showWindow(ek);else focusWindow(ek);
+  };
   if(d.type==='ai-window-focus'){
     const entry=findAiWin(d.winId);
-    if(entry){
-      const [ek,ew]=entry;
-      if(ew.aiPip)setAiPipMode(ew,false);
-      if(ew.minimized)showWindow(ek);else focusWindow(ek);
+    if(entry)revealAiWin(entry[0],entry[1]);
+    return;
+  }
+  if(d.type==='ai-pip-clicked'){
+    const entry=findAiWin(d.winId);
+    if(entry&&!entry[1].closing&&entry[1].aiManaged&&entry[1].aiPip&&entry[1].aiLocation!=='drawer'){
+      setAiPipMode(entry[1],false,true);
     }
     return;
   }
@@ -854,6 +896,7 @@ api.onMcpEvent?.(d=>{
     card.dataset.approvalId=d.id;
     const who=d.clientName||'AI 客户端';
     const ttlMin=Math.max(1,Math.round((d.ttlMs||300000)/60000));
+    const preferOnce=d.mode==='once';
     card.innerHTML=`<div class="panvo-alert-top">
       <div class="panvo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#8b5cf6,#0891b2);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
       <div class="panvo-alert-txt">
@@ -864,8 +907,8 @@ api.onMcpEvent?.(d=>{
     </div>
     <div class="panvo-alert-btns">
       <button type="button" data-ap-deny>拒绝</button>
-      <button type="button" data-ap-once>允许一次</button>
-      <button type="button" class="pri" data-ap-ttl>允许 ${ttlMin} 分钟</button>
+      <button type="button"${preferOnce?' class="pri"':''} data-ap-once>允许一次</button>
+      <button type="button"${preferOnce?'':' class="pri"'} data-ap-ttl>允许 ${ttlMin} 分钟</button>
     </div>`;
     const evalEntry=findAiWin(d.winId);
     if(evalEntry){
@@ -906,7 +949,7 @@ api.onMcpEvent?.(d=>{
     </div>`;
     card.querySelector('[data-da-view]')?.addEventListener('click',()=>{
       const entry=findAiWin(d.winId);
-      if(entry){const [ek,ew]=entry;if(ew.aiPip)setAiPipMode(ew,false);if(ew.minimized)showWindow(ek);else focusWindow(ek);}
+      if(entry)revealAiWin(entry[0],entry[1]);
     });
     card.querySelector('[data-da-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast('已拦截该操作');});
     card.querySelector('[data-da-allow]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow').catch(()=>{});card.remove();layoutViews();toast('已确认放行操作');});
@@ -931,11 +974,13 @@ api.onMcpEvent?.(d=>{
     return;
   }
   if(d.type==='takeover-requested'){
+    window.panvoAiDrawer?.onTakeoverRequested?.(d);
     const host=$('#panvo-alerts');if(!host)return;
     const tkEntry=findAiWin(d.winId);
-    const alreadyExpanded=!!(tkEntry&&!tkEntry[1].aiPip&&!tkEntry[1].minimized);
+    const alreadyExpanded=!!(tkEntry&&!tkEntry[1].aiPip&&tkEntry[1].aiLocation!=='drawer'&&!tkEntry[1].minimized);
     if(tkEntry){
       const [ek,ew]=tkEntry;
+      if(d.locationBeforeTakeover==='drawer')ew.aiReturnLocation='drawer';
       ew.aiWaitingUser=true;
       ew.el.classList.add('is-waiting-user');
       const hud=ew.el.querySelector('.ai-pip-hud');
@@ -975,15 +1020,15 @@ api.onMcpEvent?.(d=>{
     card.querySelector('[data-tk-focus]')?.addEventListener('click',()=>{
       card.remove();
       const entry=findAiWin(d.winId);
-      if(entry){const [ek,ew]=entry;if(ew.aiPip)setAiPipMode(ew,false);if(ew.minimized)showWindow(ek);else focusWindow(ek);}
+      if(entry)revealAiWin(entry[0],entry[1]);
       layoutViews();
     });
     card.querySelector('[data-tk-done]')?.addEventListener('click',async()=>{
       await api.mcpTakeoverDone(d.id,'用户已完成人工接管并交还控制权','completed').catch(()=>{});
       const entry=findAiWin(d.winId);
-      if(entry&&!entry[1].aiPip)setAiPipMode(entry[1],true);
+      if(entry&&!entry[1].aiPip&&entry[1].aiLocation!=='drawer')setAiPipMode(entry[1],true);
       card.remove();layoutViews();
-      toast('已交还 AI 并恢复右上角小窗');
+      toast('已交还 AI');
     });
     host.prepend(card);layoutViews();
     return;
@@ -1009,7 +1054,7 @@ api.onMcpEvent?.(d=>{
     card.querySelector('[data-lg-ignore]')?.addEventListener('click',()=>{card.remove();layoutViews();});
     card.querySelector('[data-lg-takeover]')?.addEventListener('click',()=>{card.remove();
       const entry=findAiWin(d.winId);
-      if(entry){const [ek,ew]=entry;if(ew.aiPip)setAiPipMode(ew,false);if(ew.minimized)showWindow(ek);else focusWindow(ek);}
+      if(entry)revealAiWin(entry[0],entry[1]);
       layoutViews();
     });
     host.prepend(card);
@@ -1018,6 +1063,7 @@ api.onMcpEvent?.(d=>{
     return;
   }
   if(d.type==='takeover-resolved'){
+    window.panvoAiDrawer?.onTakeoverResolved?.(d);
     document.querySelector(`.panvo-alert[data-takeover-id="${CSS.escape(String(d.id||''))}"]`)?.remove();
     const entry=findAiWin(d.winId);
     if(entry){
@@ -1086,6 +1132,7 @@ document.addEventListener('click',e=>{
   if(api?.platform==='win32')document.body.classList.add('platform-win');
   store=await api.getStore();
   initAppTopbar();
+  window.panvoAiDrawer?.init?.();
   const th=await api.getTheme();applyTheme(th.dark);
   applySettings();renderDesktop();applyUILanguage();renderDock();
   api.getBadges?.().then(d=>{if(d){siteBadges=d.badges||{};badgeBgSites=d.bgSites||{};syncDesktopBadges();renderDock()}}).catch(()=>{});
@@ -1174,6 +1221,7 @@ document.addEventListener('click',e=>{
     }
   }
   window.addEventListener('resize',onAppResize);
+  setTimeout(()=>{api.mcpRestoreActive?.().catch(()=>{});},450);
   api.drainExternalUrls?.().then(urls=>{
     if(Array.isArray(urls)&&urls.length)urls.forEach((u,i)=>setTimeout(()=>openWeb(u,null,true),i*160));
   }).catch(()=>{});

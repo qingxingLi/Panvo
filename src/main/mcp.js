@@ -28,6 +28,8 @@ const {
 } = require('./mcp-auth');
 const { createMcpNetwork } = require('./mcp-network');
 const { createMcpReplay } = require('./mcp-replay');
+const { createWindowSurface } = require('./window-surface');
+const { createAiNotify } = require('./ai-notify');
 
 const SUPPORTED_PROTOCOLS = ['2025-03-26', '2025-06-18', '2024-11-05'];
 const SAVED_WINDOW_TTL_MS = 24 * 60 * 60 * 1000;
@@ -68,6 +70,7 @@ function createMcpManager(deps) {
     closeWin,
     normalizeInput,
     sendState,
+    raiseSystemOverlays,
   } = deps;
   const appRef = appDep || app;
 
@@ -82,7 +85,7 @@ function createMcpManager(deps) {
   const auditLogs = [];               // ring buffer max 500
 
   const tasks = new Map();            // taskId -> { id, kind, status, clientId, clientName, winId, createdAt, updatedAt, result, error, waiters, onCancel }
-  const pendingTakeovers = new Map(); // takeoverId -> { id, taskId, winId, reason, createdAt, resolve, timer }
+  const pendingTakeovers = new Map(); // takeoverId -> { id, taskId, winId, reason, createdAt, locationBeforeTakeover, resolve, timer }
   const pendingApprovals = new Map(); // approvalId -> { id, taskId, kind: 'eval'|'dangerous', winId, clientId, clientName, reason, label, createdAt, resolve, timer }
 
   const consoleHooked = new WeakSet();
@@ -108,9 +111,11 @@ function createMcpManager(deps) {
         idleCloseMin: 10,
         allowEval: false,
         confirmDangerousActions: true,
+        defaultWindowLocation: 'desktop',
         aiDownloadDir: '',
         clients: [],
         savedAiWindows: [],
+        activeAiWindows: [],
         recordings: {},
       };
       saveStore();
@@ -120,8 +125,10 @@ function createMcpManager(deps) {
     if (cfg.idleCloseMin === undefined) { cfg.idleCloseMin = 10; saveStore(); }
     if (typeof cfg.allowEval !== 'boolean') { cfg.allowEval = false; saveStore(); }
     if (typeof cfg.confirmDangerousActions !== 'boolean') { cfg.confirmDangerousActions = true; }
+    if (cfg.defaultWindowLocation !== 'desktop' && cfg.defaultWindowLocation !== 'drawer') { cfg.defaultWindowLocation = 'desktop'; }
     if (!Array.isArray(cfg.clients)) cfg.clients = [];
     if (!Array.isArray(cfg.savedAiWindows)) cfg.savedAiWindows = [];
+    if (!Array.isArray(cfg.activeAiWindows)) cfg.activeAiWindows = [];
     if (!cfg.recordings || typeof cfg.recordings !== 'object') cfg.recordings = {};
     if (typeof cfg.aiDownloadDir !== 'string') cfg.aiDownloadDir = '';
     const port = Math.min(65535, Math.max(1024, Number(cfg.port) || DEFAULT_PORT));
@@ -134,7 +141,29 @@ function createMcpManager(deps) {
     return _validateAiUrl(raw, normalizeInput);
   }
 
+  const aiNotify = createAiNotify({
+    appRef,
+    Notification,
+    getMainWin,
+    getStore,
+    emitToRenderer: payload => emitToRenderer(payload),
+    logger,
+  });
+
+  const windowSurface = createWindowSurface({
+    wins,
+    getMainWin,
+    getConfig,
+    saveStore,
+    emitToRenderer: payload => emitToRenderer(payload),
+    raiseSystemOverlays,
+    sendState,
+    hasPendingTakeover: id => hasPendingTakeover(id),
+    logger,
+  });
+
   function closeTakeoverNotification(id) {
+    aiNotify.closeNotification(id);
     const n = takeoverNotifications.get(id);
     if (n) {
       takeoverNotifications.delete(id);
@@ -144,13 +173,7 @@ function createMcpManager(deps) {
   }
 
   function focusAiWindowFromOs(winId) {
-    const mainWin = getMainWin();
-    if (mainWin && !mainWin.isDestroyed()) {
-      if (mainWin.isMinimized()) mainWin.restore();
-      mainWin.show();
-      mainWin.focus();
-    }
-    emitToRenderer({ type: 'ai-window-focus', winId });
+    aiNotify.focusAiWindowFromOs(winId);
   }
 
   function touchAiWin(t) {
@@ -330,6 +353,8 @@ function createMcpManager(deps) {
         url: liveUrl,
         title: liveTitle,
         mode: t.aiPip ? 'pip' : 'normal',
+        location: windowSurface.normalizeLocation(t.aiLocation, 'desktop'),
+        desktopBounds: t.aiDesktopBounds || (t.aiLocation !== 'drawer' && t.bounds ? { ...t.bounds } : null),
         clientId: t.aiOwnerClientId || 'default',
         clientName: t.aiOwnerClientName || '主令牌',
         partition: t.aiPartition || AI_PARTITION,
@@ -405,6 +430,16 @@ function createMcpManager(deps) {
     }
     return base;
   }
+  function releaseAiViewFocus(wc, force = false) {
+    try {
+      const isFocused = !!(wc && !wc.isDestroyed() && typeof wc.isFocused === 'function' && wc.isFocused());
+      if (!force && !isFocused) return;
+      const mw = getMainWin?.();
+      if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
+        mw.webContents.focus();
+      }
+    } catch { /* window destroyed */ }
+  }
   function setAiWindowMode(winId, mode, fromRenderer = false, bounds = null, client = null) {
     const { id, t, wc } = getAiWin(winId, { allowDuringTakeover: !!fromRenderer, requireWrite: !fromRenderer, client });
     const isPip = mode === 'pip';
@@ -412,21 +447,36 @@ function createMcpManager(deps) {
     t.naturalContentW = 0;
     t.pipContentW = 0;
     t._lastFitW = 0;
-    const targetZoom = isPip
-      ? calcPipZoom(t, (bounds && bounds.width) || t.bounds?.width)
-      : Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
-    t.zoom = targetZoom;
-    t.effectiveZoom = targetZoom;
     clearTimeout(t._aiZoomFallbackTimer);
     clearTimeout(t._aiPipZoomTimer);
     if (!isPip) detachDebugger(wc);
     if (fromRenderer) {
       t.humanTakeover = !isPip;
+      let returnedToDrawer = false;
       if (isPip) {
         for (const [tid, item] of pendingTakeovers.entries()) {
-          if (item.winId === id) resolveTakeover(tid, '用户点击交还 AI 完成接管', 'completed');
+          if (item.winId === id) {
+            const r = resolveTakeover(tid, '用户点击交还 AI 完成接管', 'completed');
+            if (r?.returnedToDrawer) returnedToDrawer = true;
+          }
+        }
+        if (!returnedToDrawer && t.aiReturnLocation === 'drawer') {
+          t.aiReturnLocation = null;
+          windowSurface.setLocation(id, 'drawer');
+          returnedToDrawer = true;
+        }
+        if (returnedToDrawer) {
+          t.aiReturnLocation = null;
+          releaseAiViewFocus(wc, true);
+          sendState();
+          return { ok: true, winId: id, mode: 'pip', location: 'drawer', returnedToDrawer: true, privacyLocked: isPrivacyLocked(id, t) };
         }
       }
+      const targetZoom = isPip
+        ? calcPipZoom(t, (bounds && bounds.width) || t.bounds?.width)
+        : Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+      t.zoom = targetZoom;
+      t.effectiveZoom = targetZoom;
       try { wc.setBackgroundThrottling(false); } catch { /* webContents destroyed */ }
       if (bounds && typeof bounds === 'object') {
         const nb = {
@@ -447,8 +497,10 @@ function createMcpManager(deps) {
       try {
         if (Math.abs((wc.getZoomFactor() || 1) - targetZoom) >= 0.01) wc.setZoomFactor(targetZoom);
       } catch { /* webContents destroyed */ }
+      if (isPip) releaseAiViewFocus(wc, true);
       sendState();
     } else {
+      if (isPip) releaseAiViewFocus(wc, false);
       emitToRenderer({ type: 'ai-window-mode', winId: id, mode: isPip ? 'pip' : 'normal' });
       t._aiZoomFallbackTimer = setTimeout(() => {
         if (wc.isDestroyed()) return;
@@ -965,6 +1017,8 @@ function createMcpManager(deps) {
         url: t.url || '',
         title: t.title || 'AI 窗口',
         mode: t.aiPip ? 'pip' : 'normal',
+        location: windowSurface.normalizeLocation(t.aiLocation, 'desktop'),
+        rendering: t.aiRendering !== false,
         privacyLocked: isPrivacyLocked(id, t),
         recording: replay.isRecording(id),
         loading: !!t.loading,
@@ -1105,14 +1159,21 @@ function createMcpManager(deps) {
     const liveTitle = (wc && !wc.isDestroyed() && typeof wc.getTitle === 'function' ? wc.getTitle() : '') || t?.title || '';
     const annotations = Array.isArray(t?.aiPendingAnnotations) ? t.aiPendingAnnotations.splice(0) : [];
     if (t) { t.humanTakeover = false; touchAiWin(t); }
+    const returnToDrawer = (item.locationBeforeTakeover === 'drawer' || t?.aiReturnLocation === 'drawer') && t && !t._closed;
+    if (returnToDrawer) {
+      t.aiPip = true;
+      t.aiReturnLocation = null;
+      windowSurface.setLocation(item.winId, 'drawer');
+    }
+    if (returnToDrawer || t?.aiPip) releaseAiViewFocus(wc, true);
     closeTakeoverNotification(takeoverId);
-    emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: item.winId, status: finalStatus });
+    emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: item.winId, status: finalStatus, returnedToDrawer: !!returnToDrawer });
     const durationMs = Math.max(0, Date.now() - (item.createdAt || Date.now()));
-    const resObj = { status: finalStatus, winId: item.winId, durationMs, url: liveUrl, title: liveTitle, annotations, note };
+    const resObj = { status: finalStatus, winId: item.winId, durationMs, url: liveUrl, title: liveTitle, annotations, note, location: t ? (t.aiLocation || 'desktop') : 'desktop' };
     if (item.taskId) finishTask(item.taskId, finalStatus, resObj, finalStatus === 'cancelled' ? (errorReason || 'User cancelled takeover.') : null);
     sendState();
     item.resolve(resObj);
-    return { ok: true, status: finalStatus };
+    return { ok: true, status: finalStatus, returnedToDrawer: !!returnToDrawer };
   }
 
   const toolSchemaMap = new Map(TOOL_DEFINITIONS.map(t => [t.name, t.inputSchema]));
@@ -1346,6 +1407,7 @@ function createMcpManager(deps) {
         t.aiOwnerColor = client.color;
         t.aiPartition = client.partition;
         if (wantAlias) t.aiAlias = wantAlias;
+        const initLocation = windowSurface.initAiWindowSurface(t);
         touchAiWin(t);
         const initZoom = t.aiPip ? calcPipZoom(t, t.bounds?.width) : (t.aiNormalZoom || 1);
         t.zoom = initZoom; t.effectiveZoom = initZoom;
@@ -1385,6 +1447,8 @@ function createMcpManager(deps) {
           url: targetUrl,
           title: t.title || targetUrl,
           pip: t.aiPip,
+          location: initLocation,
+          rendering: !!t.aiRendering,
           alias: t.aiAlias || null,
           ownerClientName: client.name,
           ownerColor: client.color,
@@ -1404,6 +1468,8 @@ function createMcpManager(deps) {
               winId, alias: t.aiAlias || null, reused: false,
               ownerClientName: client.name,
               mode: t.aiPip ? 'pip' : 'normal',
+              location: t.aiLocation || initLocation,
+              rendering: !!t.aiRendering,
               url: wc.isDestroyed() ? targetUrl : (logicalUrlOf(t, wc) || targetUrl),
               title: wc.isDestroyed() ? '' : (wc.getTitle() || ''),
               partition: client.partition,
@@ -1415,6 +1481,14 @@ function createMcpManager(deps) {
       case 'browser_set_window_mode': {
         const mode = args.mode === 'normal' ? 'normal' : 'pip';
         const res = setAiWindowMode(args.winId, mode, false, null, client);
+        return { content: [{ type: 'text', text: JSON.stringify(res) }] };
+      }
+
+      case 'browser_set_window_location': {
+        const { id } = getAiWin(args.winId, { requireWrite: true, client });
+        const loc = args.location === 'drawer' ? 'drawer' : 'desktop';
+        const res = windowSurface.setLocation(id, loc, { fromRenderer: false });
+        persistSavedAiWindows();
         return { content: [{ type: 'text', text: JSON.stringify(res) }] };
       }
 
@@ -1554,6 +1628,7 @@ function createMcpManager(deps) {
             wc.loadURL(targetUrl).catch(() => {});
           }
           if (isWinDestroyed(winId, wc)) continue;
+          if (t.aiPip) releaseAiViewFocus(wc, false);
           emitToRenderer({
             type: 'ai-window-opened',
             winId,
@@ -2070,48 +2145,54 @@ function createMcpManager(deps) {
 
       case 'browser_screenshot': {
         const { id, t, wc } = getAiWin(args.winId);
-        const dbg = await ensureDebugger(wc, id);
-        const format = args.format === 'png' ? 'png' : 'jpeg';
-        const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
-        const quality = Math.min(100, Math.max(10, Number(args.quality) || 80));
-        const params = { format, ...(format === 'jpeg' ? { quality } : {}) };
-        if (args.fullPage) params.captureBeyondViewport = true;
-        const vp = await cdpEval(wc, '({ width: window.innerWidth || 0, height: window.innerHeight || 0, devicePixelRatio: window.devicePixelRatio || 1 })', false, id)
-          .catch(() => ({ width: 0, height: 0, devicePixelRatio: 1 }));
-        const shot = await dbg.sendCommand('Page.captureScreenshot', params);
-        if (wc.isDestroyed()) throw new Error('Window closed during screenshot.');
-        let width = 0;
-        let height = 0;
-        try {
-          if (nativeImage && typeof nativeImage.createFromBuffer === 'function' && shot?.data) {
-            const sz = nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64')).getSize();
-            if (sz && sz.width > 0 && sz.height > 0) { width = sz.width; height = sz.height; }
+        const { result: shotOut, wakeMs } = await windowSurface.withSilentWake(id, async () => {
+          const dbg = await ensureDebugger(wc, id);
+          const format = args.format === 'png' ? 'png' : 'jpeg';
+          const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
+          const quality = Math.min(100, Math.max(10, Number(args.quality) || 80));
+          const params = { format, ...(format === 'jpeg' ? { quality } : {}) };
+          if (args.fullPage) params.captureBeyondViewport = true;
+          const vp = await cdpEval(wc, '({ width: window.innerWidth || 0, height: window.innerHeight || 0, devicePixelRatio: window.devicePixelRatio || 1 })', false, id)
+            .catch(() => ({ width: 0, height: 0, devicePixelRatio: 1 }));
+          const shot = await dbg.sendCommand('Page.captureScreenshot', params);
+          if (wc.isDestroyed()) throw new Error('Window closed during screenshot.');
+          let width = 0;
+          let height = 0;
+          try {
+            if (nativeImage && typeof nativeImage.createFromBuffer === 'function' && shot?.data) {
+              const sz = nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64')).getSize();
+              if (sz && sz.width > 0 && sz.height > 0) { width = sz.width; height = sz.height; }
+            }
+          } catch (err) {
+            logger.debug('mcp', 'Screenshot size inspection fallback', { error: String(err?.message || err) });
           }
-        } catch (err) {
-          logger.debug('mcp', 'Screenshot size inspection fallback', { error: String(err?.message || err) });
-        }
-        const dpr = Number(vp?.devicePixelRatio) || 1;
-        const vpW = Number(vp?.width) || 0;
-        const vpH = Number(vp?.height) || 0;
-        if (!width && vpW) width = Math.round(vpW * dpr);
-        if (!height && vpH) height = Math.round(vpH * dpr);
-        const zoomFactor = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
+          const dpr = Number(vp?.devicePixelRatio) || 1;
+          const vpW = Number(vp?.width) || 0;
+          const vpH = Number(vp?.height) || 0;
+          if (!width && vpW) width = Math.round(vpW * dpr);
+          if (!height && vpH) height = Math.round(vpH * dpr);
+          const zoomFactor = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
+          return { shot, format, mimeType, width, height, vpW, vpH, dpr, zoomFactor };
+        });
         return {
           content: [
-            { type: 'image', data: shot.data, mimeType },
+            { type: 'image', data: shotOut.shot.data, mimeType: shotOut.mimeType },
             {
               type: 'text',
               text: JSON.stringify({
                 winId: id,
                 url: logicalUrlOf(t, wc),
                 title: wc.getTitle(),
-                format,
-                mimeType,
-                width,
-                height,
-                viewport: { width: vpW, height: vpH },
-                devicePixelRatio: dpr,
-                zoomFactor,
+                format: shotOut.format,
+                mimeType: shotOut.mimeType,
+                width: shotOut.width,
+                height: shotOut.height,
+                viewport: { width: shotOut.vpW, height: shotOut.vpH },
+                devicePixelRatio: shotOut.dpr,
+                zoomFactor: shotOut.zoomFactor,
+                location: t.aiLocation || 'desktop',
+                rendering: !!t.aiRendering,
+                wakeMs,
               }),
             },
           ],
@@ -2243,6 +2324,7 @@ function createMcpManager(deps) {
 
       case 'browser_request_takeover': {
         const { id, t, wc } = getAiWin(args.winId, { allowDuringTakeover: true, requireWrite: true, client });
+        const locationBeforeTakeover = windowSurface.normalizeLocation(t.aiLocation, 'desktop');
         t.humanTakeover = true;
         detachDebugger(wc);
         const reason = String(args.reason || '需要人工协助完成当前操作').trim();
@@ -2270,7 +2352,12 @@ function createMcpManager(deps) {
             const annotations = Array.isArray(cur?.aiPendingAnnotations) ? cur.aiPendingAnnotations.splice(0) : [];
             if (onTimeout === 'return') {
               if (cur) { cur.humanTakeover = false; touchAiWin(cur); }
-              emitToRenderer({ type: 'ai-window-mode', winId: id, mode: 'pip' });
+              if (locationBeforeTakeover === 'drawer' && cur && !cur._closed) {
+                cur.aiPip = true;
+                windowSurface.setLocation(id, 'drawer');
+              } else {
+                emitToRenderer({ type: 'ai-window-mode', winId: id, mode: 'pip' });
+              }
             }
             closeTakeoverNotification(takeoverId);
             emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: id, status: 'timeout', onTimeout });
@@ -2281,7 +2368,7 @@ function createMcpManager(deps) {
             resolve(timeoutObj);
           }, timeoutMs);
           if (timer.unref) timer.unref();
-          pendingTakeovers.set(takeoverId, { id: takeoverId, taskId: task.id, winId: id, reason, createdAt: startedAt, onTimeout, resolve, timer });
+          pendingTakeovers.set(takeoverId, { id: takeoverId, taskId: task.id, winId: id, reason, createdAt: startedAt, onTimeout, locationBeforeTakeover, resolve, timer });
           task.onCancel = () => {
             resolveTakeover(takeoverId, 'Takeover cancelled by AI client.', 'cancelled', 'Cancelled by AI client.');
           };
@@ -2294,48 +2381,22 @@ function createMcpManager(deps) {
             reason,
             url: t.url || '',
             title: t.title || 'AI 窗口',
+            locationBeforeTakeover,
             timeoutSec: Math.round(timeoutMs / 1000),
             wait: waitMode,
             onTimeout,
           });
-          const mainWin = getMainWin();
-          if (Notification.isSupported()) {
-            try {
-              const lang = getStore()?.settings?.language || 'zh-CN';
-              const displayName = client.clientId === 'default' ? (lang === 'en-US' ? 'Master Token' : (lang === 'zh-TW' ? '主權杖' : '主令牌')) : client.name;
-              const n = new Notification({
-                title: lang === 'en-US' ? `Panvo · ${displayName} Requests Takeover` : (lang === 'zh-TW' ? `Panvo · ${displayName} 請求人工接管` : `Panvo · ${displayName} 请求人工接管`),
-                subtitle: t.title || (lang === 'en-US' ? 'AI Collab Window' : (lang === 'zh-TW' ? 'AI 協同視窗' : 'AI 协同窗口')),
-                body: reason,
-                ...(process.platform === 'darwin' ? {
-                  actions: [
-                    { type: 'button', text: lang === 'en-US' ? 'Take Over' : '前往接管' },
-                    { type: 'button', text: lang === 'en-US' ? 'Done, Return to AI' : (lang === 'zh-TW' ? '已完成，交還 AI' : '已完成，交还 AI') },
-                  ],
-                  closeButtonText: lang === 'en-US' ? 'Close' : (lang === 'zh-TW' ? '關閉' : '关闭'),
-                } : {}),
-              });
-              activeNotifications.add(n);
-              takeoverNotifications.set(takeoverId, n);
-              n.on('click', () => focusAiWindowFromOs(id));
-              n.on('action', (_ev, index) => {
-                if (index === 1) {
-                  resolveTakeover(takeoverId, '用户通过系统通知完成接管并交还控制权');
-                  emitToRenderer({ type: 'ai-window-mode', winId: id, mode: 'pip' });
-                } else {
-                  focusAiWindowFromOs(id);
-                }
-              });
-              n.on('close', () => {
-                activeNotifications.delete(n);
-                if (takeoverNotifications.get(takeoverId) === n) takeoverNotifications.delete(takeoverId);
-              });
-              n.show();
-              if (mainWin && !mainWin.isDestroyed() && !mainWin.isFocused()) appRef?.dock?.bounce?.('informational');
-            } catch (err) {
-              logger.debug('mcp', 'Takeover notification failed', { takeoverId, error: String(err?.message || err) });
-            }
-          }
+          aiNotify.notifyTakeover({
+            takeoverId,
+            winId: id,
+            client,
+            reason,
+            title: t.title || '',
+            onReturnToAi: () => {
+              const r = resolveTakeover(takeoverId, '用户通过系统通知完成接管并交还控制权');
+              if (!r?.returnedToDrawer) emitToRenderer({ type: 'ai-window-mode', winId: id, mode: 'pip' });
+            },
+          });
           sendState();
         });
 
@@ -2732,6 +2793,7 @@ function createMcpManager(deps) {
 
   function onWindowClosed(winId) {
     const id = Number(winId);
+    windowSurface.onWindowClosed(id);
     consoleLogs.delete(id);
     network.clearWindowNetwork(id);
     lastSnapshots.delete(id);
@@ -2849,6 +2911,9 @@ function createMcpManager(deps) {
     }
     if (typeof patch.allowEval === 'boolean') cfg.allowEval = patch.allowEval;
     if (typeof patch.confirmDangerousActions === 'boolean') cfg.confirmDangerousActions = patch.confirmDangerousActions;
+    if (patch.defaultWindowLocation === 'desktop' || patch.defaultWindowLocation === 'drawer') {
+      cfg.defaultWindowLocation = patch.defaultWindowLocation;
+    }
     if (typeof patch.aiDownloadDir === 'string') cfg.aiDownloadDir = patch.aiDownloadDir.trim();
     saveStore();
     if (cfg.enabled !== prevEnabled || cfg.port !== prevPort || (cfg.enabled && !server)) {
@@ -2857,6 +2922,71 @@ function createMcpManager(deps) {
       ensureIdleSweep();
     }
     return getStatus();
+  }
+
+  function setAiWindowLocation(winId, location, opts = {}) {
+    const res = windowSurface.setLocation(winId, location, opts);
+    if (res.ok) persistSavedAiWindows();
+    return res;
+  }
+
+  function batchSetAiWindowLocation(winIds, location, opts = {}) {
+    const res = windowSurface.batchSetLocation(winIds, location, opts);
+    if (res.ok) persistSavedAiWindows();
+    return res;
+  }
+
+  function snapshotActiveAiWindows() {
+    return windowSurface.snapshotActiveAiWindows(logicalUrlOf);
+  }
+
+  async function restoreActiveAiWindows(viewportOverride = null) {
+    const items = windowSurface.getRestorableActiveWindows(viewportOverride);
+    const restored = [];
+    for (const item of items) {
+      if (!item || !item.url) continue;
+      if (item.alias && resolveWinId(item.alias) !== null) continue;
+      const targetUrl = validateAiUrl(item.url || 'about:blank');
+      const part = item.partition || AI_PARTITION;
+      const ownerClientId = item.clientId || 'default';
+      const ownerClientName = item.clientName || '主令牌';
+      const ownerColor = auth.resolveOwnerColor(ownerClientId, ownerClientName);
+      const winId = createWin(targetUrl, null, null, false, '', { aiManaged: true, partition: part, deferLoad: true });
+      const { t, wc } = getAiWin(winId, { allowDuringTakeover: true });
+      t.aiPip = item.mode !== 'normal';
+      t.humanTakeover = false;
+      t.aiOwnerClientId = ownerClientId;
+      t.aiOwnerClientName = ownerClientName;
+      t.aiOwnerColor = ownerColor;
+      t.aiPartition = part;
+      if (item.alias) t.aiAlias = item.alias;
+      const loc = windowSurface.initAiWindowSurface(t, { location: item.location, desktopBounds: item.desktopBounds });
+      touchAiWin(t);
+      const initZoom = t.aiPip ? calcPipZoom(t, t.bounds?.width) : (t.aiNormalZoom || 1);
+      t.zoom = initZoom; t.effectiveZoom = initZoom;
+      try { wc.setZoomFactor(initZoom); } catch {}
+      await primeBlankRenderer(wc);
+      if (isWinDestroyed(winId, wc)) continue;
+      attachConsoleHook(winId, wc);
+      if (targetUrl !== 'about:blank') wc.loadURL(targetUrl).catch(() => {});
+      if (t.aiPip) releaseAiViewFocus(wc, false);
+      emitToRenderer({
+        type: 'ai-window-opened',
+        winId,
+        url: targetUrl,
+        title: item.title || targetUrl,
+        pip: t.aiPip,
+        location: loc,
+        rendering: !!t.aiRendering,
+        desktopBounds: t.aiDesktopBounds || null,
+        alias: t.aiAlias || null,
+        ownerClientName,
+        ownerColor,
+      });
+      restored.push({ winId, alias: t.aiAlias || null, url: targetUrl, location: loc, rendering: !!t.aiRendering, desktopBounds: t.aiDesktopBounds || null });
+    }
+    if (restored.length) sendState();
+    return { ok: true, restoredCount: restored.length, windows: restored };
   }
 
   function releaseWindowOwnership(winId) {
@@ -2898,6 +3028,7 @@ function createMcpManager(deps) {
       idleCloseMin: cfg.idleCloseMin,
       allowEval: !!cfg.allowEval,
       confirmDangerousActions: cfg.confirmDangerousActions !== false,
+      defaultWindowLocation: cfg.defaultWindowLocation || 'desktop',
       aiDownloadDir: cfg.aiDownloadDir || network.defaultAiDownloadBaseDir(),
       token: cfg.token,
       clients: cfg.clients || [],
@@ -2916,7 +3047,7 @@ function createMcpManager(deps) {
   return {
     AI_PARTITION,
     start: async () => { const r = await _origStart(); if (server) ensureIdleSweep(); return r; },
-    stop: async () => { stopIdleSweep(); return _origStop(); },
+    stop: async () => { stopIdleSweep(); aiNotify.closeAll(); return _origStop(); },
     getStatus,
     updateConfig,
     regenerateToken: auth.regenerateToken,
@@ -2931,6 +3062,11 @@ function createMcpManager(deps) {
     handleAiDownload: network.handleAiDownload,
     getAuditLogs,
     setAiWindowMode,
+    setAiWindowLocation,
+    batchSetAiWindowLocation,
+    snapshotActiveAiWindows,
+    restoreActiveAiWindows,
+    windowSurface,
     listAiWindows,
     onWindowClosed,
     handleJsonRpc,

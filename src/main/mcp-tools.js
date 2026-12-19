@@ -18,6 +18,7 @@ const TOOL_SCOPES = {
   browser_navigate: 'interact',
   browser_close: 'interact',
   browser_rename_window: 'interact',
+  browser_set_window_location: 'interact',
   browser_restore_windows: 'interact',
   browser_release_window: 'interact',
   browser_click: 'interact',
@@ -46,6 +47,7 @@ const WRITE_TOOLS = new Set([
   'browser_navigate',
   'browser_close',
   'browser_rename_window',
+  'browser_set_window_location',
   'browser_click',
   'browser_type',
   'browser_paste',
@@ -66,7 +68,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'browser_list_windows',
     description:
-      'List all open AI collaboration windows in Panvo, including each window\'s winId, alias, owner AI client, URL, title, container partition, display mode (pip/normal), takeover status, and recording state. ' +
+      'List all open AI collaboration windows in Panvo, including each window\'s winId, alias, owner AI client, URL, title, container partition, display mode (pip/normal), location (desktop/drawer), rendering state (boolean), takeover status, and recording state. ' +
       'OWNERSHIP LOCK: Read-only tools (browser_list_windows, browser_snapshot, browser_screenshot, browser_get_logs, browser_get_network) can inspect any AI window; all write/mutating tools (navigate, click, type, paste, close, eval, upload, etc.) are strictly locked to the window\'s owner client unless released via browser_release_window. ' +
       'WHEN TO USE: Call this first at the start of a session to see if a window you need is already open (especially by alias) before calling browser_open. ' +
       'WHEN NOT TO USE: Do not poll this repeatedly to detect page changes — use browser_subscribe_changes + browser_poll_events instead.',
@@ -134,6 +136,20 @@ const TOOL_DEFINITIONS = [
         alias: { type: 'string', description: 'New short alias (letters, numbers, hyphens, underscores, or Chinese characters).' },
       },
       required: ['winId', 'alias'],
+    },
+  },
+  {
+    name: 'browser_set_window_location',
+    description:
+      'Move an AI collaboration window between "desktop" (pinned on desktop, actively rendering) and "drawer" (stored in the side drawer, non-rendering sleep while keeping page state and CDP active). ' +
+      'Example: `{"winId": "github", "location": "drawer"}`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        winId: { type: 'string', description: 'Target window ID or alias.' },
+        location: { type: 'string', enum: ['desktop', 'drawer'], description: 'Target container: "desktop" (pinned & rendering) or "drawer" (sleeping in side drawer).' },
+      },
+      required: ['winId', 'location'],
     },
   },
   {
@@ -628,6 +644,7 @@ function formatHudAction(toolName, args = {}, refMeta = null) {
     case 'browser_start_recording': return '正在录制你的操作';
     case 'browser_stop_recording': return '已停止录制';
     case 'browser_replay_recording': return `正在回放「${shortText(args.name || '流程', 14)}」`;
+    case 'browser_set_window_location': return args.location === 'drawer' ? '正在收进抽屉' : '正在固定到桌面';
     case 'browser_subscribe_changes': return '已开启页面变化监听';
     case 'browser_list_downloads': return '正在检查下载文件';
     default: return `正在执行 ${toolName.replace(/^browser_/, '')}`;

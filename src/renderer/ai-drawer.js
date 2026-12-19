@@ -1,0 +1,385 @@
+// Panvo — AI PiP Side Drawer Controller
+// Two-layer semantics:
+//   1. Top-right toolbar button (#at-ai-drawer) ONLY toggles the side drawer panel.
+//   2. Drawer header button independently collapses desktop AI PiPs into the drawer
+//      (recording preCollapseDesktopIds) and restores ONLY those previously desktop-pinned windows.
+(function(){
+  let drawerOpen=false;
+  let preCollapseDesktopIds=[]; // snapshot of desktop AI winIds before "全部收进抽屉"
+  const pendingTakeoverWins=new Set();
+  const workingHudText=new Map(); // winId -> string
+
+  function getDrawerEl(){return document.getElementById('ai-drawer');}
+  function getBtnEl(){return document.getElementById('at-ai-drawer');}
+
+  function getAiWindowsList(){
+    if(typeof windows==='undefined')return [];
+    return [...windows.entries()]
+      .filter(([,w])=>w&&w.kind==='web'&&w.aiManaged&&!w.closing&&!w._closingPrep)
+      .map(([key,w])=>({key,w}));
+  }
+
+  function isOpen(){
+    return drawerOpen;
+  }
+
+  function getAvoidRect(){
+    if(!drawerOpen)return null;
+    const el=getDrawerEl();
+    if(!el||!el.classList.contains('open'))return null;
+    const w=el.offsetWidth||296;
+    const top=40,bottom=Math.max(top+200,innerHeight-86);
+    return {left:innerWidth-w-12,right:innerWidth-12,top,bottom,width:w,height:bottom-top};
+  }
+
+  function toggleDrawer(force){
+    const next=typeof force==='boolean'?force:!drawerOpen;
+    if(next===drawerOpen)return drawerOpen;
+    drawerOpen=next;
+    const el=getDrawerEl();
+    const btn=getBtnEl();
+    if(el)el.classList.toggle('open',drawerOpen);
+    if(btn)btn.classList.toggle('active',drawerOpen);
+    renderDrawer();
+    if(typeof reflowAiPipWindows==='function')reflowAiPipWindows({animate:true});
+    else if(typeof layoutViews==='function')layoutViews();
+    return drawerOpen;
+  }
+
+  function updateToolbarBadge(){
+    const btn=getBtnEl();
+    if(!btn)return;
+    const list=getAiWindowsList();
+    const drawerCount=list.filter(({w})=>w.aiLocation==='drawer').length;
+    const waitingCount=list.filter(({w})=>w.aiWaitingUser||pendingTakeoverWins.has(w.id)).length;
+    let badge=btn.querySelector('.at-ai-badge');
+    if(!badge){
+      badge=document.createElement('span');
+      badge.className='at-ai-badge';
+      btn.appendChild(badge);
+    }
+    if(waitingCount>0){
+      badge.textContent=waitingCount>9?'9+':String(waitingCount);
+      badge.className='at-ai-badge waiting show';
+    }else if(drawerCount>0){
+      badge.textContent=drawerCount>9?'9+':String(drawerCount);
+      badge.className='at-ai-badge count show';
+    }else{
+      badge.textContent='';
+      badge.className='at-ai-badge';
+    }
+  }
+
+  function statusMeta(w){
+    if(w.aiWaitingUser||pendingTakeoverWins.has(w.id)){
+      return {cls:'waiting',label:'等待用户'};
+    }
+    const hud=workingHudText.get(w.id);
+    if(hud){
+      return {cls:'working',label:hud};
+    }
+    return {cls:'idle',label:'待命'};
+  }
+
+  function renderDrawer(){
+    updateToolbarBadge();
+    const el=getDrawerEl();
+    if(!el)return;
+    const allAi=getAiWindowsList();
+    const drawerItems=allAi.filter(({w})=>w.aiLocation==='drawer');
+    const desktopItems=allAi.filter(({w})=>w.aiLocation!=='drawer');
+
+    // Prune closed windows from preCollapseDesktopIds
+    const openIds=new Set(allAi.map(({w})=>w.id));
+    preCollapseDesktopIds=preCollapseDesktopIds.filter(id=>openIds.has(id));
+    const canRestore=preCollapseDesktopIds.some(id=>{
+      const hit=allAi.find(({w})=>w.id===id);
+      return hit&&hit.w.aiLocation==='drawer';
+    });
+    const canCollapse=desktopItems.length>0;
+
+    const batchLabel=canCollapse?'全部收进抽屉':(canRestore?'恢复桌面固定窗':'全部收进抽屉');
+    const batchDisabled=!canCollapse&&!canRestore;
+
+    const escFn=typeof esc==='function'?esc:(s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
+
+    const cardsHtml=drawerItems.length
+      ? drawerItems.map(({key,w})=>{
+          const st=statusMeta(w);
+          const owner=w.aiOwnerClientName||'AI 协同';
+          const color=w.aiOwnerColor||'#06b6d4';
+          const title=w.aiAlias?`${w.aiAlias} · ${w.title||'AI 窗口'}`:(w.title||w.url||'AI 协同窗口');
+          const fav=w.favicon&&/^(https?:|data:|file:)/i.test(w.favicon)
+            ? `<img class="aid-fav" src="${escFn(w.favicon)}" alt="">`
+            : `<span class="aid-dot" style="background:${escFn(color)}"></span>`;
+          return `<div class="aid-card ${st.cls}${w._enteringDrawer?' is-entering':''}" data-win-id="${w.id}" data-win-key="${escFn(key)}">
+            <div class="aid-card-top">
+              <div class="aid-card-ic">${fav}</div>
+              <div class="aid-card-meta">
+                <div class="aid-card-title" title="${escFn(title)}">${escFn(title)}</div>
+                <div class="aid-card-sub">
+                  <span class="aid-owner" style="--ai-c:${escFn(color)}">${escFn(owner)}</span>
+                  <span class="aid-status ${st.cls}">${escFn(st.label)}</span>
+                </div>
+              </div>
+            </div>
+            <div class="aid-card-acts">
+              <button type="button" class="aid-act danger" data-aid-close="${w.id}" title="关闭 AI 窗口">×</button>
+            </div>
+          </div>`;
+        }).join('')
+      : `<div class="aid-empty">
+          <div class="aid-empty-title">抽屉里暂无 AI 窗口</div>
+          <div class="aid-empty-sub">${desktopItems.length?`当前有 ${desktopItems.length} 个 AI 小窗固定在桌面，可点上方按钮一键收进抽屉。`:'AI 打开窗口或收进抽屉后会显示在这里，休眠不占渲染资源且保持登录态。'}</div>
+        </div>`;
+
+    const nextHtml=`
+      <div class="aid-head">
+        <div class="aid-title-wrap">
+          <span class="aid-title">AI 抽屉</span>
+          <span class="aid-count">${drawerItems.length}</span>
+        </div>
+        <div class="aid-head-acts">
+          <button type="button" class="aid-batch-btn" id="aid-batch-toggle" ${batchDisabled?'disabled':''}>${escFn(batchLabel)}</button>
+          <button type="button" class="aid-close-btn" id="aid-close" title="收起抽屉">×</button>
+        </div>
+      </div>
+      <div class="aid-list" id="aid-list">${cardsHtml}</div>
+      <div class="aid-foot">
+        <span>桌面固定: ${desktopItems.length}</span>
+        <span>休眠保活中: ${drawerItems.length}</span>
+      </div>`;
+    if(el.dataset.lastHtml===nextHtml)return;
+    el.dataset.lastHtml=nextHtml;
+    el.innerHTML=nextHtml;
+
+    el.querySelector('#aid-close')?.addEventListener('click',()=>toggleDrawer(false));
+    el.querySelector('#aid-batch-toggle')?.addEventListener('click',async()=>{
+      if(canCollapse){
+        const ids=desktopItems.map(({w})=>w.id);
+        preCollapseDesktopIds=ids.slice();
+        await api.mcpBatchLocation?.(ids,'drawer').catch(()=>{});
+      }else if(canRestore){
+        const ids=preCollapseDesktopIds.slice();
+        preCollapseDesktopIds=[];
+        await api.mcpBatchLocation?.(ids,'desktop').catch(()=>{});
+      }
+      renderDrawer();
+    });
+
+    el.querySelectorAll('.aid-card').forEach(card=>{
+      const wid=Number(card.dataset.winId);
+      const wKey=card.dataset.winKey;
+      card.addEventListener('pointerdown',ev=>{
+        if(ev.target.closest('button'))return;
+        const entry=getAiWindowsList().find(({w})=>w.id===wid);
+        window.panvoWinElements?.startDrawerCardDrag(ev,wid,card,{
+          title:entry?.w?.aiAlias||entry?.w?.title||('AI #'+wid),
+          onDropToDesktop:(id,dropBounds)=>{
+            if(entry?.w)entry.w.aiReturnLocation=null;
+            api.mcpSetLocation?.(id,'desktop',dropBounds).catch(()=>{});
+          },
+        });
+      });
+      card.addEventListener('click',ev=>{
+        if(ev.target.closest('button'))return;
+        if(Number(card.dataset.dragSuppressedUntil||0)>Date.now())return;
+        expandFromDrawer(wid,wKey);
+      });
+      card.querySelector('[data-aid-close]')?.addEventListener('click',e=>{
+        e.stopPropagation();
+        api.mcpCloseAiWin?.(wid).catch(()=>{});
+      });
+    });
+  }
+
+  async function expandFromDrawer(winId,winKey){
+    const anim=window.panvoAiAnim;
+    const entry=getAiWindowsList().find(({w})=>w.id===winId);
+    if(!entry){
+      await api.mcpSetLocation?.(winId,'desktop',{temporary:true}).catch(()=>{});
+      if(winKey&&typeof focusWindow==='function')focusWindow(winKey);
+      return;
+    }
+    const {key,w:W}=entry;
+    const beforeCardRects=anim?.snapshotDrawerCardRects?.();
+    const sourceCardRect=anim?.getDrawerAnchorRect?.(winId)||null;
+
+    // Move DOM straight from drawer to normal expanded bounds in a single step (no PiP hop)
+    W.aiLocation='desktop';
+    W.aiReturnLocation='drawer';
+    W.aiPip=false;
+    W.pinned=false;
+    W.minimized=false;
+    window.panvoWinElements?.setElementContainer(W.id,'desktop');
+    W.el.classList.remove('in-drawer','ai-pip','pinned','minimized','maxed','win-fs');
+    if(typeof api!=='undefined'&&api.winBounds)api.winBounds(W.id,null);
+
+    const pipLay=typeof calcAiPipLayout==='function'?calcAiPipLayout():{pips:[],totalRightWidth:0};
+    const rightMargin=pipLay.pips.length&&innerWidth-pipLay.totalRightWidth-32>=640?(pipLay.totalRightWidth+14):12;
+    const availW=Math.max(640,innerWidth-12-rightMargin);
+    const maxH=Math.max(360,innerHeight-48-(typeof DOCK_SAFE==='number'?DOCK_SAFE:88));
+    const defW=Math.min(1120,availW),defH=Math.min(720,maxH);
+    const nr=W._aiNormalRect||{
+      left:Math.max(12,Math.round(12+(availW-defW)/2)),
+      top:Math.max(44,Math.round((innerHeight-(typeof DOCK_SAFE==='number'?DOCK_SAFE:88)-defH)/2)),
+      width:defW,height:defH,
+    };
+    const nw=Math.min(availW,Math.max(640,nr.width));
+    const nh=Math.min(maxH,Math.max(420,nr.height));
+    const nl=Math.max(12,Math.min(innerWidth-rightMargin-nw,nr.left));
+    const nt=Math.max(38,Math.min(innerHeight-(typeof DOCK_SAFE==='number'?DOCK_SAFE:88)-nh,nr.top));
+    Object.assign(W.el.style,{left:nl+'px',top:nt+'px',width:nw+'px',height:nh+'px'});
+
+    if(typeof bumpWinZ==='function')bumpWinZ(W);
+    if(typeof windows!=='undefined')windows.forEach((ow,ok)=>ow.el.classList.toggle('focused',ok===key));
+    if(typeof dismissAiAlertsForWin==='function')dismissAiAlertsForWin(W.id);
+    if(typeof renderDock==='function')renderDock();
+    renderDrawer();
+    if(beforeCardRects)anim?.animateDrawerCardsFlip?.(beforeCardRects,W.id);
+
+    const targetBounds=typeof calcBodyBounds==='function'?calcBodyBounds(W,{l:nl,t:nt,w:nw,h:nh},false):undefined;
+    if(sourceCardRect&&anim?.animateExtractToDesktop){
+      anim.animateExtractToDesktop(W,sourceCardRect,()=>{
+        if(typeof focusWindow==='function')focusWindow(key);
+      });
+    }else if(typeof focusWindow==='function'){
+      focusWindow(key);
+    }
+
+    await api.mcpSetLocation?.(winId,'desktop',{temporary:true}).catch(()=>{});
+    api.mcpSetMode?.(winId,'normal',targetBounds).catch(()=>{});
+  }
+
+  function applyWindowLocation(W,location,desktopBounds,returnLocation){
+    if(!W)return;
+    const anim=window.panvoAiAnim;
+    const prevLoc=W.aiLocation||'desktop';
+    const loc=location==='drawer'?'drawer':'desktop';
+    const changed=prevLoc!==loc;
+    const beforeCardRects=changed?anim?.snapshotDrawerCardRects?.():null;
+    const sourceCardRect=(changed&&loc==='desktop')?anim?.getDrawerAnchorRect?.(W.id):null;
+    let collapseFromRect=null;
+    if(changed&&loc==='drawer'&&!W.el.classList.contains('in-drawer')){
+      const r=W.el.getBoundingClientRect();
+      if(r.width>20&&r.height>20)collapseFromRect={left:r.left,top:r.top,width:r.width,height:r.height};
+    }
+
+    W.aiLocation=loc;
+    if(returnLocation!==undefined)W.aiReturnLocation=returnLocation==='drawer'?'drawer':null;
+    window.panvoWinElements?.setElementContainer(W.id,loc);
+    if(loc==='drawer'){
+      if(!W.aiPip){
+        const curW=W.el.offsetWidth||parseFloat(W.el.style.width)||0;
+        const curH=W.el.offsetHeight||parseFloat(W.el.style.height)||0;
+        if(curW>=640&&curH>=420){
+          W._aiNormalRect={left:W.el.offsetLeft||parseFloat(W.el.style.left)||0,top:W.el.offsetTop||parseFloat(W.el.style.top)||48,width:curW,height:curH};
+        }
+      }
+      W.aiPip=true;W.pinned=true;W.maxed=false;W.fullscreen=false;
+      W.aiReturnLocation=null;
+      W.el.classList.add('ai-pip','pinned','in-drawer');
+      W.el.classList.remove('maxed','focused','win-fs');
+      api.winBounds?.(W.id,null);
+    }else{
+      W.el.classList.remove('in-drawer');
+      if(desktopBounds&&desktopBounds.width>=120&&desktopBounds.height>=80){
+        W._customDesktopBounds={...desktopBounds};
+        if(W.aiPip){
+          Object.assign(W.el.style,{
+            left:Math.round(desktopBounds.x)+'px',
+            top:Math.round(desktopBounds.y)+'px',
+            width:Math.round(desktopBounds.width)+'px',
+            height:Math.round(desktopBounds.height)+'px',
+          });
+        }
+      }else if(desktopBounds===null){
+        W._customDesktopBounds=null;
+      }
+    }
+
+    if(typeof renderDock==='function')renderDock();
+    renderDrawer();
+    if(beforeCardRects)anim?.animateDrawerCardsFlip?.(beforeCardRects,W.id);
+
+    if(changed&&loc==='drawer'&&collapseFromRect){
+      const destRect=anim?.getDrawerAnchorRect?.(W.id);
+      anim?.animateCollapseToDrawer?.(collapseFromRect,destRect,{
+        winId:W.id,
+        title:W.aiAlias||W.title||('AI #'+W.id),
+        pulseBtn:!drawerOpen,
+      });
+      if(drawerOpen)anim?.animateCardEnter?.(W.id);
+    }
+
+    const shouldExtractAnim=changed&&loc==='desktop'&&W.aiPip&&W.aiReturnLocation!=='drawer'&&!!sourceCardRect;
+    if(typeof reflowAiPipWindows==='function'){
+      reflowAiPipWindows({animate:changed,skipAnimateWin:shouldExtractAnim?W:null});
+    }else if(typeof layoutViews==='function'){
+      layoutViews();
+    }
+    if(shouldExtractAnim){
+      anim?.animateExtractToDesktop?.(W,sourceCardRect);
+    }
+  }
+
+  function onLocationChanged(d){
+    if(!d||d.winId==null)return;
+    const entry=getAiWindowsList().find(({w})=>w.id===Number(d.winId));
+    if(entry)applyWindowLocation(entry.w,d.location,d.desktopBounds||null,d.returnLocation);
+    else renderDrawer();
+  }
+
+  function onActionHud(d){
+    if(!d||d.winId==null)return;
+    const id=Number(d.winId);
+    if(d.active&&d.text)workingHudText.set(id,String(d.text).slice(0,22));
+    else workingHudText.delete(id);
+    if(drawerOpen)renderDrawer();
+  }
+
+  function onTakeoverRequested(d){
+    if(!d||d.winId==null)return;
+    pendingTakeoverWins.add(Number(d.winId));
+    renderDrawer();
+  }
+
+  function onTakeoverResolved(d){
+    if(!d||d.winId==null)return;
+    pendingTakeoverWins.delete(Number(d.winId));
+    renderDrawer();
+  }
+
+  function onWindowClosed(winId){
+    const id=Number(winId);
+    pendingTakeoverWins.delete(id);
+    workingHudText.delete(id);
+    window.panvoWinElements?.unregisterElement(id);
+    preCollapseDesktopIds=preCollapseDesktopIds.filter(x=>x!==id);
+    renderDrawer();
+  }
+
+  function init(){
+    const btn=getBtnEl();
+    if(btn){
+      btn.innerHTML=`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/><path d="M8 10h3M8 14h2"/></svg>`;
+      btn.addEventListener('click',()=>toggleDrawer());
+    }
+    renderDrawer();
+  }
+
+  window.panvoAiDrawer={
+    init,
+    isOpen,
+    toggleDrawer,
+    expandFromDrawer,
+    getAvoidRect,
+    applyWindowLocation,
+    onLocationChanged,
+    onActionHud,
+    onTakeoverRequested,
+    onTakeoverResolved,
+    onWindowClosed,
+    syncFromWindows:renderDrawer,
+  };
+})();

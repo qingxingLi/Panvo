@@ -138,6 +138,7 @@ function buildWidgetEl(w){
     };
     inp.addEventListener('pointerdown',()=>{
       if(document.body.classList.contains('jiggle'))return;
+      api.focusDesktop?.();
       closeEngineDropdown();
       openSearchHistory(bar,inp);
     });
@@ -1432,4 +1433,9 @@ function dockFrame(now){
   };
   document.addEventListener('pointerover', e => preconnectFromEl(e.target), { passive: true });
   document.addEventListener('pointerdown', e => preconnectFromEl(e.target), { passive: true });
+  document.addEventListener('pointerdown', e => {
+    if (!document.body.classList.contains('jiggle') && e.target?.closest?.('#desktop input, #desktop textarea, #desktop [contenteditable]')) {
+      api.focusDesktop?.();
+    }
+  }, true);
 })();

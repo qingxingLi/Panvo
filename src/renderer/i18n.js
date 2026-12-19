@@ -299,6 +299,14 @@ const UI_DICT_EN={
   '已更新 AI 下载目录':'AI download folder updated','创建失败':'Failed to create',
   '清理 AI 隔离容器':'Clear AI Container','清空 AI 默认容器内的 Cookie、登录态与缓存（不影响个人窗口）？':'Clear cookies, sessions, and cache in the default AI container (personal windows unaffected)?',
   '退出批量':'Done','已删除所选历史记录':'Selected history deleted','删除此条':'Delete entry',
+  'AI 抽屉':'AI Drawer','全部收进抽屉':'Collapse All','恢复桌面固定窗':'Restore Pinned','收起抽屉':'Close Drawer','收入抽屉':'To Drawer','整理小窗':'Tidy Grid',
+  '固定到桌面':'Pin to Desktop','展开':'Expand','展开并接管':'Expand & Take Over','关闭 AI 窗口':'Close AI Window',
+  '等待用户':'Waiting','待命':'Standby','抽屉里暂无 AI 窗口':'No AI windows in drawer',
+  'AI 打开窗口或收进抽屉后会显示在这里，休眠不占渲染资源且保持登录态。':'AI windows opened or collapsed into the drawer appear here, sleeping with zero rendering overhead while keeping sessions alive.',
+  '默认开窗位置':'Default Window Location','桌面固定小窗':'Desktop Pinned PiP','收入侧边抽屉':'Side Drawer',
+  '新打开的 AI 窗口将默认收入侧边抽屉':'New AI windows will default to the side drawer',
+  '新打开的 AI 窗口将默认固定在桌面':'New AI windows will default to desktop pinned PiP',
+  '已交还 AI':'Returned to AI',
 };
 const UI_DICT_TW={
   '通用':'一般','外观与壁纸':'外觀與桌布','桌面与程序坞':'桌面與 Dock','网络与代理':'網路與代理',
@@ -527,6 +535,14 @@ const UI_DICT_TW={
   '已更新 AI 下载目录':'已更新 AI 下載目錄','创建失败':'建立失敗',
   '清理 AI 隔离容器':'清理 AI 隔離容器','清空 AI 默认容器内的 Cookie、登录态与缓存（不影响个人窗口）？':'清空 AI 預設容器內的 Cookie、登入狀態與快取（不影響個人視窗）？',
   '退出批量':'退出批次','已删除所选历史记录':'已刪除所選歷史記錄','删除此条':'刪除此筆',
+  'AI 抽屉':'AI 抽屜','全部收进抽屉':'全部收進抽屜','恢复桌面固定窗':'恢復桌面固定視窗','收起抽屉':'收起抽屜','收入抽屉':'收入抽屜','整理小窗':'整理小窗',
+  '固定到桌面':'釘選到桌面','展开':'展開','展开并接管':'展開並接管','关闭 AI 窗口':'關閉 AI 視窗',
+  '等待用户':'等待使用者','待命':'待命','抽屉里暂无 AI 窗口':'抽屜裡暫無 AI 視窗',
+  'AI 打开窗口或收进抽屉后会显示在这里，休眠不占渲染资源且保持登录态。':'AI 開啟視窗或收進抽屜後會顯示在這裡，休眠不佔渲染資源且保持登入狀態。',
+  '默认开窗位置':'預設開窗位置','桌面固定小窗':'桌面固定小窗','收入侧边抽屉':'收入側邊抽屜',
+  '新打开的 AI 窗口将默认收入侧边抽屉':'新開啟的 AI 視窗將預設收入側邊抽屜',
+  '新打开的 AI 窗口将默认固定在桌面':'新開啟的 AI 視窗將預設固定在桌面',
+  '已交还 AI':'已交還 AI',
 };
 function translateStr(raw,lang){
   if(!raw||lang==='zh-CN')return raw;
@@ -624,6 +640,9 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^删除所选\s*\((\d+)\)$/)))return lead+'Delete Selected ('+m[1]+')'+tail;
     if((m=trimmed.match(/^已创建容器「(.+)」$/)))return lead+'Created container "'+m[1]+'"'+tail;
     if((m=trimmed.match(/^已删除容器「(.+)」$/)))return lead+'Deleted container "'+m[1]+'"'+tail;
+    if((m=trimmed.match(/^桌面固定:\s*(\d+)$/)))return lead+'Pinned: '+m[1]+tail;
+    if((m=trimmed.match(/^休眠保活中:\s*(\d+)$/)))return lead+'Sleeping: '+m[1]+tail;
+    if((m=trimmed.match(/^当前有\s*(\d+)\s*个 AI 小窗固定在桌面，可点上方按钮一键收进抽屉。$/)))return lead+m[1]+' AI window(s) pinned on desktop. Click above to collapse all into the drawer.'+tail;
     if((m=trimmed.match(/^([^·]+?)\s*·\s*(.+)$/))){const rhs=translateStr(m[2],lang);if(rhs!==m[2])return lead+translateStr(m[1],lang)+' · '+rhs+tail;}
   }else if(lang==='zh-TW'){
     let m;
@@ -700,6 +719,9 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^删除所选\s*\((\d+)\)$/)))return lead+'刪除所選 ('+m[1]+')'+tail;
     if((m=trimmed.match(/^已创建容器「(.+)」$/)))return lead+'已建立容器「'+m[1]+'」'+tail;
     if((m=trimmed.match(/^已删除容器「(.+)」$/)))return lead+'已刪除容器「'+m[1]+'」'+tail;
+    if((m=trimmed.match(/^桌面固定:\s*(\d+)$/)))return lead+'桌面固定: '+m[1]+tail;
+    if((m=trimmed.match(/^休眠保活中:\s*(\d+)$/)))return lead+'休眠保活中: '+m[1]+tail;
+    if((m=trimmed.match(/^当前有\s*(\d+)\s*个 AI 小窗固定在桌面，可点上方按钮一键收进抽屉。$/)))return lead+'目前有 '+m[1]+' 個 AI 小窗固定在桌面，可點上方按鈕一鍵收進抽屜。'+tail;
     if((m=trimmed.match(/^([^·]+?)\s*·\s*(.+)$/))){const rhs=translateStr(m[2],lang);if(rhs!==m[2])return lead+translateStr(m[1],lang)+' · '+rhs+tail;}
   }
   return raw;
