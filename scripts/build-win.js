@@ -31,6 +31,7 @@ if (!['x64', 'arm64'].includes(ARCH)) {
 }
 const SKIP_ZIP = args.includes('--skip-zip');
 const SKIP_NSIS = args.includes('--skip-nsis');
+const REQUIRE_NSIS = args.includes('--require-nsis');
 
 const CACHE_DIR = path.join(ROOT, '.cache', 'electron');
 const DIST_DIR = path.join(ROOT, 'dist');
@@ -113,7 +114,22 @@ function extractZip(zipPath, destDir) {
 function createZip(srcDir, outZip) {
   if (fs.existsSync(outZip)) fs.unlinkSync(outZip);
   if (process.platform === 'win32') {
-    run('tar.exe', ['-a', '-cf', outZip, '-C', srcDir, '.']);
+    // Use .NET ZipFile directly so Windows Explorer extracts it cleanly (avoids bsdtar's `./`
+    // root entry bug and PowerShell 7 vs 5.1 Microsoft.PowerShell.Archive module conflicts).
+    let psBin = 'powershell.exe';
+    try {
+      execFileSync('pwsh.exe', ['-v'], { stdio: 'ignore' });
+      psBin = 'pwsh.exe';
+    } catch {}
+    run(psBin, [
+      '-NoProfile', '-NonInteractive', '-Command',
+      'Add-Type -AssemblyName System.IO.Compression.FileSystem; ' +
+      '[System.IO.Compression.ZipFile]::CreateFromDirectory(' +
+      '$env:PANVO_ZIP_SRC, $env:PANVO_ZIP_OUT, ' +
+      '[System.IO.Compression.CompressionLevel]::Optimal, $true)',
+    ], {
+      env: { ...process.env, PANVO_ZIP_SRC: srcDir, PANVO_ZIP_OUT: outZip },
+    });
   } else {
     run('zip', ['-rq', outZip, path.basename(srcDir)], { cwd: path.dirname(srcDir) });
   }
@@ -171,7 +187,12 @@ function tryPatchExeWithRcedit(exePath) {
 
 function findMakensis() {
   const candidates = process.platform === 'win32'
-    ? ['makensis.exe', 'C:\\Program Files (x86)\\NSIS\\makensis.exe', 'C:\\Program Files\\NSIS\\makensis.exe']
+    ? [
+        'makensis.exe',
+        'C:\\Program Files (x86)\\NSIS\\makensis.exe',
+        'C:\\Program Files\\NSIS\\makensis.exe',
+        'C:\\ProgramData\\chocolatey\\bin\\makensis.exe',
+      ]
     : ['makensis'];
   for (const bin of candidates) {
     try {
@@ -268,7 +289,12 @@ async function main() {
         `${d}ICON_FILE=${ICO_PATH}`,
         nsiScript,
       ]);
-      if (fs.existsSync(outExe)) writeSha256(outExe);
+      if (!fs.existsSync(outExe)) {
+        throw new Error(`NSIS finished without producing ${outExe}`);
+      }
+      writeSha256(outExe);
+    } else if (REQUIRE_NSIS) {
+      throw new Error('makensis not found (or build/installer.nsi missing) while --require-nsis is set.');
     } else {
       console.log('[build:win] makensis not found; skipped NSIS installer (.exe). Install NSIS or run via GitHub Actions.');
     }
