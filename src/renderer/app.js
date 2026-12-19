@@ -1032,7 +1032,7 @@ api.onUpdateAvailable?.(info=>{
   card.className='panvo-alert';
   card.dataset.updateAlert=info.latestVersion;
   const verLabel=info.latestDisplayVersion||info.tagName||info.latestVersion;
-  const notesPreview=(info.releaseNotes||'').split(/\r?\n/).filter(Boolean).slice(0,2).join(' · ').slice(0,110);
+  const notesPreview=(info.releaseNotes||'').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[*`#]/g,'').split(/\r?\n/).map(s=>s.replace(/^\s*[-*•]\s+/,'').trim()).filter(Boolean).slice(0,2).join(' · ').slice(0,110);
   card.innerHTML=`<div class="panvo-alert-top">
     <div class="panvo-alert-ic">${tileHTML('Panvo',null,'app-window')}</div>
     <div class="panvo-alert-txt">
