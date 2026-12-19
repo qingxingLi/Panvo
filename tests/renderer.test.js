@@ -1,0 +1,340 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { installElectronMock } = require('./_electron-mock');
+installElectronMock();
+
+const HTTPS = 'https' + '://';
+
+test('i18n translateStr translates Settings About & AI Collab strings to English and Traditional Chinese', () => {
+  const { translateStr } = require('../src/renderer/i18n');
+  assert.equal(translateStr('版本更新状态', 'en-US'), 'Update Status');
+  assert.equal(translateStr('启动后自动检测 GitHub 新版本并弹出提示', 'en-US'), 'Automatically check GitHub for new releases on launch');
+  assert.equal(translateStr('版本 1.0.0 · 个人与非商业免费', 'en-US'), 'Version 1.0.0 · Non-Commercial');
+  assert.equal(translateStr('协议与反馈', 'en-US'), 'License & Feedback');
+  assert.equal(translateStr('个人与非商业免费 · 源码可见', 'en-US'), 'Free for Personal & Non-Commercial Use · Source-Available');
+  assert.equal(translateStr('已是最新版本 V1.0 · 最近检查 10:02', 'en-US'), 'Up to date (V1.0) · Last checked 10:02');
+  assert.equal(translateStr('启用本地 MCP 服务', 'en-US'), 'Enable Local MCP Server');
+  assert.equal(translateStr('允许 AI 执行页面脚本 (browser_eval)', 'en-US'), 'Allow AI Page Script Execution (browser_eval)');
+  assert.equal(translateStr('闲置自动关闭', 'en-US'), 'Auto-Close When Idle');
+  assert.equal(translateStr('版本更新状态', 'zh-TW'), '版本更新狀態');
+  assert.equal(translateStr('启用本地 MCP 服务', 'zh-TW'), '啟用本機 MCP 服務');
+  assert.equal(translateStr('闲置自动关闭', 'zh-TW'), '閒置自動關閉');
+  assert.equal(translateStr('主令牌 · 待命', 'en-US'), 'Master Token · Standby');
+  assert.equal(translateStr('主令牌 · 待命', 'zh-TW'), '主權杖 · 待命');
+});
+
+test('AI PiP layout computeAiPipGrid produces uniform sizes, dynamic per-column count, and zero Dock/edge clipping', () => {
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const start = src.indexOf('function computeAiPipGrid(');
+  const end = src.indexOf('\nfunction calcAiPipLayout(', start);
+  assert.ok(start > 0 && end > start, 'computeAiPipGrid found in windows.js');
+  const ctx = vm.createContext({ DOCK_SAFE: 88, Math, Number });
+  vm.runInContext(src.slice(start, end), ctx);
+  const { computeAiPipGrid } = ctx;
+
+  for (const [vw, vh, expectedMaxPerCol] of [
+    [1280, 720, 3],
+    [1440, 900, 4],
+    [1920, 1080, 5],
+  ]) {
+    const dockTop = vh - 88;
+    for (let count = 1; count <= 8; count++) {
+      const g = computeAiPipGrid({ count, innerWidth: vw, innerHeight: vh, dockTop });
+      assert.equal(g.maxPerCol, expectedMaxPerCol, `${vw}x${vh} maxPerCol`);
+      assert.equal(g.items.length, count);
+      for (const it of g.items) {
+        assert.equal(it.width, g.w, 'all PiP cards have identical width');
+        assert.equal(it.height, g.h, 'all PiP cards have identical height');
+        assert.ok(it.top >= 38, 'never overlaps top bar');
+        assert.ok(it.top + it.height <= g.safeBottom, `bottom ${it.top + it.height} <= safeBottom ${g.safeBottom}`);
+        assert.ok(it.left >= 12, 'never overflows left edge');
+        assert.ok(it.left + it.width <= vw - 14, 'never overflows right edge');
+      }
+      if (count <= expectedMaxPerCol) {
+        assert.equal(g.cols, 1);
+        assert.equal(g.perCol, count);
+      } else {
+        assert.ok(g.cols >= 2);
+      }
+    }
+  }
+});
+
+test('settings-view: formatAccelDisplay adapts shortcut symbols for Windows vs macOS', () => {
+  const vm = require('vm');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-view.js'), 'utf8');
+  const start = src.indexOf('function formatAccelDisplay(');
+  const end = src.indexOf('\nconst SYSTEM_RESERVED_ACCELS=', start);
+  assert.ok(start > 0 && end > start, 'formatAccelDisplay found');
+  const winCtx = vm.createContext({ api: { platform: 'win32' } });
+  vm.runInContext(src.slice(start, end), winCtx);
+  assert.equal(winCtx.formatAccelDisplay('CmdOrCtrl+K'), 'Ctrl+K');
+  assert.equal(winCtx.formatAccelDisplay('Shift+CmdOrCtrl+W'), 'Shift+Ctrl+W');
+  assert.equal(winCtx.formatAccelDisplay('Alt+Tab'), 'Alt+Tab');
+
+  const macCtx = vm.createContext({ api: { platform: 'darwin' } });
+  vm.runInContext(src.slice(start, end), macCtx);
+  assert.equal(macCtx.formatAccelDisplay('CmdOrCtrl+K'), '⌘K');
+  assert.equal(macCtx.formatAccelDisplay('Shift+CmdOrCtrl+W'), '⇧⌘W');
+  assert.equal(macCtx.formatAccelDisplay('Alt+Tab'), '⌥Tab');
+});
+
+test('settings-view: SHORTCUT_DEFS and SYSTEM_RESERVED_ACCELS adapt for Windows vs macOS', () => {
+  const vm = require('vm');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-view.js'), 'utf8');
+  const start = src.indexOf('const _isWinPlatform=');
+  const end = src.indexOf('\nfunction eventToAccel(', start);
+  assert.ok(start > 0 && end > start, 'shortcut defs block found');
+  const snippet = src.slice(start, end) + '\nthis.__out = { SHORTCUT_DEFS, SYSTEM_RESERVED_ACCELS, checkShortcutOccupancy };';
+
+  const winCtx = vm.createContext({ api: { platform: 'win32' } });
+  vm.runInContext(snippet, winCtx);
+  const winDefs = Object.fromEntries(winCtx.__out.SHORTCUT_DEFS.map(([id, , def]) => [id, def]));
+  assert.equal(winDefs['switch-window'], 'CmdOrCtrl+Tab');
+  assert.equal(winDefs.back, 'Alt+ArrowLeft');
+  assert.equal(winDefs.forward, 'Alt+ArrowRight');
+  assert.equal(winCtx.__out.checkShortcutOccupancy('switch-window', 'Alt+Tab', {})?.type, 'system');
+  assert.equal(winCtx.__out.checkShortcutOccupancy('close-window', 'Alt+F4', {})?.type, 'system');
+  assert.equal(winCtx.__out.checkShortcutOccupancy('switch-window', 'CmdOrCtrl+Tab', {}), null);
+
+  const macCtx = vm.createContext({ api: { platform: 'darwin' } });
+  vm.runInContext(snippet, macCtx);
+  const macDefs = Object.fromEntries(macCtx.__out.SHORTCUT_DEFS.map(([id, , def]) => [id, def]));
+  assert.equal(macDefs['switch-window'], 'Alt+Tab');
+  assert.equal(macDefs.back, 'CmdOrCtrl+[');
+  assert.equal(macDefs.forward, 'CmdOrCtrl+]');
+  assert.equal(macCtx.__out.checkShortcutOccupancy('switch-window', 'CmdOrCtrl+Tab', {})?.type, 'system');
+  assert.equal(macCtx.__out.checkShortcutOccupancy('switch-window', 'Alt+Tab', {}), null);
+});
+
+test('app: parseCtxItem parses both macOS symbols and Windows mixed-case shortcuts', () => {
+  const vm = require('vm');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const start = src.indexOf('function parseCtxItem(');
+  const end = src.indexOf('\nfunction buildCtxList(', start);
+  assert.ok(start > 0 && end > start, 'parseCtxItem found');
+  const ctx = vm.createContext({ store: { settings: { language: 'zh-CN' } }, translateStr: s => s });
+  vm.runInContext(src.slice(start, end), ctx);
+
+  const winItem = ctx.parseCtxItem(['关闭所有窗口 (Ctrl+Shift+W)', () => {}]);
+  assert.equal(winItem.label, '关闭所有窗口');
+  assert.equal(winItem.kbd, 'Ctrl+Shift+W');
+
+  const winK = ctx.parseCtxItem(['全局搜索与命令 (Ctrl+K)', () => {}]);
+  assert.equal(winK.label, '全局搜索与命令');
+  assert.equal(winK.kbd, 'Ctrl+K');
+
+  const macItem = ctx.parseCtxItem(['关闭所有窗口 (⇧⌘W)', () => {}]);
+  assert.equal(macItem.label, '关闭所有窗口');
+  assert.equal(macItem.kbd, '⇧⌘W');
+});
+
+test('UA sanitization strips Electron and Panvo tokens and Windows disables enable-zero-copy', () => {
+  const mainSrc = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+  const ipcExtSrc = fs.readFileSync(path.join(__dirname, '../src/main/ipc-extensions.js'), 'utf8');
+  assert.match(mainSrc, /if \(process\.platform !== 'win32'\) app\.commandLine\.appendSwitch\('enable-zero-copy'\)/);
+  const uaRegex = /\s*(?:panvo|(?:perch|cayo)-browser)\/[^\s]+/gi;
+  assert.ok(mainSrc.includes('(?:panvo|(?:perch|cayo)-browser)'), 'main.js strips Panvo UA token');
+  assert.ok(ipcExtSrc.includes('(?:panvo|(?:perch|cayo)-browser)'), 'ipc-extensions.js strips Panvo UA token');
+  const sampleUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Panvo/1.0.3 Chrome/134.0.0.0 Electron/45.7.0 Safari/537.36';
+  const cleanUa = sampleUa.replace(/\s*Electron\/[^\s]+/g, '').replace(uaRegex, '');
+  assert.ok(!cleanUa.includes('Electron/'));
+  assert.ok(!cleanUa.includes('Panvo/'));
+  assert.ok(cleanUa.includes('Chrome/134.0.0.0'));
+});
+
+test('windows: auto-fit unlocks from 58% latch, render-process-gone caps crash reloads, and closeWindow uses WAAPI fade-out', () => {
+  const winMainSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
+  assert.ok(winMainSrc.includes('rootClipped'), 'MEASURE_CONTENT_W_JS checks root overflow-x clipping');
+  assert.ok(winMainSrc.includes('cw > 200 && cw + 12 < t.naturalContentW'), 'applyAutoFit shrinks naturalContentW when contentW drops');
+  assert.ok(winMainSrc.includes('t._crashTimes'), 'render-process-gone tracks crash timestamps in sliding window');
+  assert.ok(winMainSrc.includes('t._lastAutoModeReloadAt'), 'syncAutoBrowseMode applies reload cooldown');
+
+  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const closeStart = winRenSrc.indexOf('async function closeWindow(');
+  const closeEnd = winRenSrc.indexOf('\nfunction ensureWinResizeVeil(', closeStart);
+  assert.ok(closeStart > 0 && closeEnd > closeStart, 'closeWindow found');
+  const closeBody = winRenSrc.slice(closeStart, closeEnd);
+  assert.ok(closeBody.includes("if(typeof W.el.animate==='function')"), 'closeWindow uses WAAPI for both web and dom windows');
+  assert.ok(closeBody.includes('fallbackT=setTimeout(onDone,280)'), 'closeWindow has safety fallback timer');
+});
+
+test('windows: Windows animation optimizations (WAAPI open & FLIP rect, capture timeouts, CSS pill transition, platform-win blur relief)', () => {
+  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(__dirname, '../src/styles/windows-dock.css'), 'utf8');
+
+  // 1. makeWindow uses WAAPI for both web and dom windows with fallback timer
+  const makeStart = winRenSrc.indexOf('function makeWindow(');
+  const makeEnd = winRenSrc.indexOf('\nfunction bumpWinZ(', makeStart);
+  const makeBody = winRenSrc.slice(makeStart, makeEnd);
+  assert.ok(makeBody.includes("if(typeof el.animate==='function')"), 'makeWindow unifies WAAPI open for web & dom');
+  assert.ok(makeBody.includes('fallbackT=setTimeout(finishOpen,340)'), 'makeWindow has fallback timer');
+
+  // 2. animateRect uses FLIP + WAAPI transform instead of per-frame layout spring
+  const rectStart = winRenSrc.indexOf('async function animateRect(');
+  const rectEnd = winRenSrc.indexOf('\nfunction toggleMax(', rectStart);
+  const rectBody = winRenSrc.slice(rectStart, rectEnd);
+  assert.ok(rectBody.includes("transformOrigin:'top left'"), 'animateRect uses top-left FLIP transformOrigin');
+  assert.ok(rectBody.includes('scale(${sx.toFixed(4)},${sy.toFixed(4)})'), 'animateRect animates with GPU scale');
+  assert.ok(rectBody.includes('fallbackT=setTimeout(finishRect,300)'), 'animateRect has fallback timer');
+
+  // 3. Capture timeout raised on win32 + fresh thumb reuse in minimize/fullscreen/focus/freeze
+  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?220:110"), 'minimizeWindow raises win32 capture timeout');
+  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?(fast?90:180):(fast?45:100)"), 'freezeWin raises win32 capture timeout');
+
+  // 4. platform-win class & Windows backdrop-filter relief during animating/dragging/resizing
+  assert.ok(appSrc.includes("if(api?.platform==='win32')document.body.classList.add('platform-win')"), 'app.js adds platform-win body class');
+  assert.ok(cssSrc.includes('body.platform-win .win.animating .titlebar'), 'CSS disables backdrop-filter during Windows window animations');
+  assert.ok(cssSrc.includes('body.platform-win .win.resizing .win-resize-veil'), 'CSS disables backdrop-filter on resize veil on Windows');
+
+  // 5. expandAddr uses CSS width transition (.pill-animating) instead of per-frame JS spring
+  const addrStart = winRenSrc.indexOf('function expandAddr(');
+  const addrEnd = winRenSrc.indexOf('\nlet activePopWin=', addrStart);
+  const addrBody = winRenSrc.slice(addrStart, addrEnd);
+  assert.ok(addrBody.includes("pill.classList.add('pill-animating')"), 'expandAddr uses CSS pill-animating transition');
+  assert.ok(!addrBody.includes('springValues('), 'expandAddr no longer uses per-frame JS springValues');
+  assert.ok(cssSrc.includes('.sitepill.pill-animating{transition:width .22s'), 'CSS defines .sitepill.pill-animating width transition');
+});
+
+test('settings-actions: renderReleaseNotesMd renders GitHub release Markdown safely and escapes XSS', () => {
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-actions.js'), 'utf8');
+  const start = src.indexOf('function renderReleaseNotesMd(');
+  const end = src.indexOf('\nfunction refreshSettingsMain(', start);
+  assert.ok(start > 0 && end > start, 'renderReleaseNotesMd found');
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ctx = vm.createContext({ esc });
+  vm.runInContext(src.slice(start, end), ctx);
+
+  const commitUrl = HTTPS + 'example.local/commit/162c76f';
+  const md = [
+    '## Panvo v1.0.3 更新说明',
+    '### 🐛 问题修复',
+    `- **build**: 修复打包 ([\`162c76f\`](${commitUrl}))`,
+    '- <script>alert(1)</script> [bad](javascript:alert(2))',
+  ].join('\n');
+  const html = ctx.renderReleaseNotesMd(md);
+  assert.ok(html.includes('<h4>Panvo v1.0.3 更新说明</h4>'));
+  assert.ok(html.includes('<h5>🐛 问题修复</h5>'));
+  assert.ok(html.includes('<strong>build</strong>'));
+  assert.ok(html.includes(`<a href="${commitUrl}" data-ext-url="${commitUrl}"><code>162c76f</code></a>`));
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!html.includes('href="javascript:'));
+});
+
+test('windows: describeLoadError and buildErrorPageHtml diagnose network/HTTP failures and escape XSS', () => {
+  const { CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml } = require('../src/main/windows');
+  assert.equal(CONNECT_TIMEOUT_MS, 15000);
+
+  const timeoutInfo = describeLoadError(-118, 'ERR_CONNECTION_TIMED_OUT');
+  assert.equal(timeoutInfo.title, '连接超时');
+  assert.equal(timeoutInfo.showProxyBtn, true);
+
+  const proxyInfo = describeLoadError(-130, 'ERR_PROXY_CONNECTION_FAILED');
+  assert.equal(proxyInfo.title, '代理连接失败');
+  assert.equal(proxyInfo.showProxyBtn, true);
+
+  const certInfo = describeLoadError(-202, 'ERR_CERT_AUTHORITY_INVALID');
+  assert.equal(certInfo.title, '安全证书异常');
+  assert.equal(certInfo.showProxyBtn, false);
+
+  const lanInfo = describeLoadError(-109, 'ERR_ADDRESS_UNREACHABLE', { isLan: true, platform: 'darwin' });
+  assert.equal(lanInfo.showLanBtn, true);
+  assert.equal(lanInfo.showProxyBtn, false);
+
+  const http403 = describeLoadError(0, '', { httpStatus: 403, httpStatusText: 'Forbidden' });
+  assert.equal(http403.codeLabel, 'HTTP 403');
+  assert.equal(http403.showProxyBtn, true);
+
+  const http502 = describeLoadError(0, '', { httpStatus: 502, httpStatusText: 'Bad Gateway' });
+  assert.equal(http502.codeLabel, 'HTTP 502');
+  assert.ok(http502.title.includes('502'));
+
+  const targetUrl = HTTPS + 'blocked.example.local/login?next=%2Fapp';
+  const html = buildErrorPageHtml({ failedUrl: targetUrl, code: -118, desc: 'ERR_CONNECTION_TIMED_OUT', dark: true });
+  assert.ok(html.includes('连接超时'));
+  assert.ok(html.includes('panvo-sys://open-proxy-settings'));
+  assert.ok(html.includes(`href="${targetUrl}"`));
+
+  const xssHtml = buildErrorPageHtml({
+    failedUrl: 'javascript:alert(1)<script>bad()</script>',
+    code: -105,
+    desc: '<script>xss()</script>',
+    dark: false,
+  });
+  assert.ok(!xssHtml.includes('<script>'));
+  assert.ok(!xssHtml.includes('href="javascript:'));
+  assert.ok(xssHtml.includes('href="about:blank"'));
+});
+
+test('renderer: AI-managed windows are strictly isolated from user window reuse, dock matching, prefs, tab reopen, notifications, and session snapshot', () => {
+  const vm = require('node:vm');
+  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+
+  // 1. Verify openWeb reuse predicate via vm: AI window on github.com is never reused; user window on github.com is reused
+  const existMatch = winRenSrc.match(/const exist=(\[\.\.\.windows\.entries\(\)\]\.find\([^\n]+\));/);
+  assert.ok(existMatch, 'openWeb exist lookup found');
+  const findExpr = existMatch[1];
+
+  const ghUrl = HTTPS + 'github.com/qingxingLi/panvo';
+  const makeCtx = (entries) => {
+    const ctx = vm.createContext({
+      windows: new Map(entries),
+      winAppKeyOf: (w) => w.siteKey,
+      sk: 'github.com',
+      profId: '',
+    });
+    return vm.runInContext(findExpr, ctx);
+  };
+
+  // Only an AI window has github.com open -> must return undefined so user click opens a new user window
+  const aiOnly = makeCtx([
+    ['ai_101', { kind: 'web', closing: false, aiManaged: true, detached: true, profileId: '', siteKey: 'github.com', url: ghUrl }],
+  ]);
+  assert.equal(aiOnly, undefined, 'openWeb must not reuse AI-managed window even when siteKey matches');
+
+  // Even if detached were somehow false on an AI window, !w.aiManaged must still exclude it
+  const aiUndetached = makeCtx([
+    ['ai_102', { kind: 'web', closing: false, aiManaged: true, detached: false, profileId: '', siteKey: 'github.com', url: ghUrl }],
+  ]);
+  assert.equal(aiUndetached, undefined, 'openWeb must exclude aiManaged regardless of detached flag');
+
+  // When both AI window and user window have github.com open -> must match the user window
+  const withUserWin = makeCtx([
+    ['ai_101', { kind: 'web', closing: false, aiManaged: true, detached: true, profileId: '', siteKey: 'github.com', url: ghUrl }],
+    ['web_1', { kind: 'web', closing: false, aiManaged: false, detached: false, profileId: '', siteKey: 'github.com', url: ghUrl }],
+  ]);
+  assert.equal(withUserWin?.[0], 'web_1', 'openWeb still reuses existing user window');
+
+  // 2. Verify all remaining renderer isolation guards
+  assert.ok(winRenSrc.includes('(!!it.isAi===!!W.aiManaged)'), 'dockTargetEl isolates AI and user Dock items');
+  assert.ok(winRenSrc.includes("if(!W||W.kind!=='web'||!W.id||W.detached||W.aiManaged)return;"), 'persistWinSize skips AI windows');
+  assert.ok(winRenSrc.includes("fw?.kind==='web'&&!fw.aiManaged&&fw.closedTabs?.length"), 'reopenClosedTab skips AI windows');
+  assert.ok(winRenSrc.includes('if(!aiManaged&&st.siteKey&&st.pref)'), 'syncWebWindows does not write AI prefs to user sitePrefs');
+  assert.ok(appSrc.includes("w.kind==='web'&&!w.closing&&!w.aiManaged&&(siteKeyOf(w.url)===sk"), 'onNotifyFocusSite skips AI windows');
+  assert.ok(appSrc.includes('W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=true;'), 'ai-window-opened marks AI windows detached=true');
+  assert.ok(appSrc.includes("w.kind==='web'&&!w.closing&&!w.detached&&!w.aiManaged&&w.url"), 'saveSessionSnapshot excludes AI windows');
+});
+
+test('AI PiP supervisor window stays above user WebContentsViews and shifts alerts away from PiP column', () => {
+  const winMainSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
+  const ipcWinSrc = fs.readFileSync(path.join(__dirname, '../src/main/ipc-windows.js'), 'utf8');
+  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+
+  assert.ok(winMainSrc.includes('if (item.aiManaged && item.aiPip && item.visible'), 'createWin re-raises visible AI PiP views after adding a user view');
+  assert.ok(ipcWinSrc.includes('const list = [...normalIds, ...pipIds];'), 'win:order always places AI PiP views after normal user views');
+  assert.ok(ipcWinSrc.includes('pipIds.length === 0 &&'), 'win:order never uses single-raise shortcut when AI PiP views are present');
+  assert.ok(winRenSrc.includes('positionAlertsHost(lay);'), 'reflowAiPipWindows shifts #panvo-alerts left of AI PiP column with narrow-viewport clamp');
+
+  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  assert.ok(appSrc.includes("['刷新',()=>refreshDesktopUI(),'rotate-cw']"), 'desktop context menu Refresh uses non-destructive refreshDesktopUI');
+  assert.ok(!appSrc.includes("['刷新',()=>api.hardReload()"), 'desktop context menu Refresh never destroys open windows via hardReload');
+});
+

@@ -280,11 +280,14 @@ async function main() {
     const nsiScript = path.join(ROOT, 'build', 'installer.nsi');
     if (makensis && fs.existsSync(nsiScript)) {
       const outExe = path.join(DIST_DIR, `Panvo-Setup-${VERSION}-win-${ARCH}.exe`);
+      const viMatch = String(VERSION).match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?/);
+      const viVersion = viMatch ? `${viMatch[1]}.${viMatch[2] || '0'}.${viMatch[3] || '0'}.${viMatch[4] || '0'}` : '1.0.0.0';
       const d = process.platform === 'win32' ? '/D' : '-D';
       const flag = process.platform === 'win32' ? '/' : '-';
       run(makensis, [
         `${flag}INPUTCHARSET`, 'UTF8',
         `${d}APP_VERSION=${VERSION}`,
+        `${d}APP_VI_VERSION=${viVersion}`,
         `${d}APP_ARCH=${ARCH}`,
         `${d}SOURCE_DIR=${STAGE_DIR}`,
         `${d}OUT_FILE=${outExe}`,

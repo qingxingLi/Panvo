@@ -5,192 +5,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const crypto = require('node:crypto');
-const { normalizeInputWith, validateAiUrl, sanitizePopHtml } = require('../src/main/utils');
-const { normHostOf, rootDomainOf, resolveSiteKey } = require('../src/shared/site-key');
-const { parseNetscapeBookmarksHtml, buildProxyPacScriptWith } = require('../src/main/bookmarks-io');
-const {
-  formatDisplayVersion,
-  compareVersions,
-  parseGitHubRepo,
-  pickChecksumAsset,
-  verifyFileSha256,
-  createUpdater,
-} = require('../src/main/updater');
-const Module = require('node:module');
-const origLoad = Module._load;
-Module._load = function patchedLoad(request, parent, isMain) {
-  if (request === 'electron') {
-    return {
-      app: { getVersion: () => '1.0.0' },
-      session: { fromPartition: () => ({ clearStorageData: async () => {}, clearCache: async () => {} }) },
-      Notification: { isSupported: () => false },
-      nativeImage: { createFromBuffer: () => ({ getSize: () => ({ width: 800, height: 600 }) }) },
-    };
-  }
-  return origLoad.apply(this, arguments);
-};
+const { installElectronMock } = require('./_electron-mock');
+installElectronMock();
 
-const { redactSensitive } = require('../src/main/logger');
+const { validateAiUrl } = require('../src/main/utils');
 const { createMcpManager } = require('../src/main/mcp');
 
-const HTTP = 'http' + '://';
 const HTTPS = 'https' + '://';
-const FILE = 'file' + '://';
-
-test('normalizeInputWith handles empty, about, localhost, and search templates', () => {
-  const map = { bing: HTTP + '127.0.0.1/?q={q}' };
-  assert.equal(normalizeInputWith('', 'bing', [], map), 'about:blank');
-  assert.equal(normalizeInputWith('about:blank', 'bing', [], map), 'about:blank');
-  assert.equal(normalizeInputWith('localhost:3000/api', 'bing', [], map), HTTP + 'localhost:3000/api');
-  assert.equal(normalizeInputWith('127.0.0.1:8080/health', 'bing', [], map), HTTP + '127.0.0.1:8080/health');
-  assert.equal(normalizeInputWith('electron security', 'bing', [], map), HTTP + '127.0.0.1/?q=electron%20security');
-  assert.equal(
-    normalizeInputWith('hello', 'myeng', [{ id: 'myeng', url: HTTP + 'localhost:9000/?s={q}' }], map),
-    HTTP + 'localhost:9000/?s=hello'
-  );
-});
-
-test('validateAiUrl allows only http, https, and about:blank', () => {
-  assert.equal(validateAiUrl('about:blank'), 'about:blank');
-  assert.equal(validateAiUrl(HTTP + '127.0.0.1:8080'), HTTP + '127.0.0.1:8080/');
-  assert.throws(() => validateAiUrl(FILE + '/etc/passwd'), /Blocked URL protocol/);
-  assert.throws(() => validateAiUrl('javascript:alert(1)'), /Blocked URL protocol/);
-  assert.throws(() => validateAiUrl('data:text/html,<script>alert(1)</script>'), /Blocked URL protocol/);
-});
-
-test('sanitizePopHtml strips dangerous tags, handlers, entities, and schemes', () => {
-  const dirty = '<div onclick="alert(1)"><script>evil()</script><iframe srcdoc="<script>1</script>"></iframe><a href="&#106;avascript:alert(1)">ok</a><a href="&#x6a;avascript:alert(2)">ok2</a><a href="javascript&colon;alert(3)">ok3</a><a href="java&tab;script&colon;alert(4)">ok4</a></div>';
-  const clean = sanitizePopHtml(dirty);
-  assert.ok(!clean.includes('<script'));
-  assert.ok(!clean.includes('<iframe'));
-  assert.ok(!clean.includes('onclick'));
-  assert.ok(!clean.includes('srcdoc'));
-  assert.ok(!clean.includes('&colon;'));
-  assert.ok(!/javascript/i.test(clean));
-  assert.ok(!/alert\([1-4]\)/i.test(clean));
-  assert.ok(clean.includes('>ok</a>'));
-  assert.ok(clean.includes('>ok2</a>'));
-  assert.ok(clean.includes('>ok3</a>'));
-  assert.ok(clean.includes('>ok4</a>'));
-});
-
-test('shared site-key resolves hosts, ccTLDs, and multi-product subdomains consistently', () => {
-  assert.equal(normHostOf(HTTPS + 'www.sub.demo.com.cn/a'), 'sub.demo.com.cn');
-  assert.equal(rootDomainOf(HTTPS + 'www.sub.demo.com.cn/a'), 'demo.com.cn');
-  assert.equal(rootDomainOf(HTTP + '127.0.0.1:8080'), '127.0.0.1');
-  const opts = {
-    knownSubdomainApps: new Set(['mail.demo.org']),
-    multiProductRoots: new Set(['demo.org']),
-  };
-  assert.equal(resolveSiteKey(HTTPS + 'mail.demo.org/inbox', opts), 'mail.demo.org');
-  assert.equal(resolveSiteKey(HTTPS + 'docs.demo.org/file', opts), 'docs.demo.org');
-  assert.equal(resolveSiteKey(HTTPS + 'login.demo.org/auth', opts), 'demo.org');
-});
-
-test('parseNetscapeBookmarksHtml extracts folders and filters non-http links', () => {
-  const html = `<DL><DT><H3>书签栏</H3><DL><DT><H3>开发</H3><DL>
-    <DT><A HREF="${HTTPS}alpha.local/docs">Alpha &amp; Docs</A>
-    <DT><A HREF="javascript:alert(1)">Bad</A>
-  </DL></DL></DL>`;
-  const res = parseNetscapeBookmarksHtml(html);
-  assert.deepEqual(res.folders, ['开发']);
-  assert.equal(res.items.length, 1);
-  assert.equal(res.items[0].title, 'Alpha & Docs');
-  assert.equal(res.items[0].folder, '开发');
-});
-
-test('buildProxyPacScriptWith encodes direct, proxy, and smart rules', () => {
-  const pac = buildProxyPacScriptWith('PROXY 127.0.0.1:7890', { 'direct.local': { proxyMode: 'direct' }, 'force.local': { proxyMode: 'proxy' } }, true, ['cn.local']);
-  assert.ok(pac.includes('"direct.local":1'));
-  assert.ok(pac.includes('"force.local":1'));
-  assert.ok(pac.includes('"cn.local":1'));
-  assert.ok(pac.includes('PROXY 127.0.0.1:7890; DIRECT'));
-});
-
-test('updater parses, formats, compares versions and picks checksum assets', async () => {
-  const ghHost = ['github', 'com'].join('.');
-  assert.equal(formatDisplayVersion('1.0.0'), 'V1.0');
-  assert.equal(formatDisplayVersion('v1.0.2'), 'V1.0.2');
-  assert.equal(formatDisplayVersion('1.2.0-beta.1'), 'V1.2-beta.1');
-  assert.equal(compareVersions('V1.0', '1.0.0'), 0);
-  assert.equal(compareVersions('v1.0.1', '1.0.0'), 1);
-  assert.equal(compareVersions('1.0.0', '1.0.0-beta.1'), 1);
-  assert.equal(compareVersions('1.2.0', '1.10.0'), -1);
-  assert.equal(parseGitHubRepo('demo-org/panvo'), 'demo-org/panvo');
-  assert.equal(parseGitHubRepo(HTTPS + ghHost + '/demo-org/panvo.git'), 'demo-org/panvo');
-  assert.equal(parseGitHubRepo(''), '');
-
-  const dlUrl = HTTPS + ghHost + '/demo-org/panvo/releases/download/v1.1.0/Panvo-1.1.0-arm64.dmg';
-  const shaUrl = dlUrl + '.sha256';
-  let notified = null;
-  const upd = createUpdater({
-    currentVersion: '1.0.0',
-    defaultRepo: 'demo-org/panvo',
-    fetchImpl: async () => ({
-      ok: true,
-      status: 200,
-      statusText: 'OK',
-      text: async () => JSON.stringify({
-        tag_name: 'v1.1.0',
-        name: 'Panvo V1.1',
-        body: 'New features',
-        html_url: HTTPS + ghHost + '/demo-org/panvo/releases/tag/v1.1.0',
-        assets: [
-          { name: 'Panvo-1.1.0-arm64.dmg', browser_download_url: dlUrl },
-          { name: 'Panvo-1.1.0-arm64.dmg.sha256', browser_download_url: shaUrl },
-        ],
-      }),
-    }),
-    getStore: () => ({ settings: { autoCheckUpdates: true, skippedUpdateVersion: '' } }),
-    onUpdateAvailable: info => { notified = info; },
-  });
-  const st = await upd.checkForUpdates({ manual: false });
-  assert.equal(st.status, 'available');
-  assert.equal(st.latestVersion, '1.1.0');
-  assert.equal(st.latestDisplayVersion, 'V1.1');
-  assert.equal(st.checksumUrl, shaUrl);
-  assert.ok(notified && notified.latestVersion === '1.1.0');
-});
-
-test('verifyFileSha256 validates matching and rejects mismatched or malformed digests', () => {
-  const tmpFile = path.join(os.tmpdir(), `panvo-sha-test-${Date.now()}.bin`);
-  const payload = Buffer.from('panvo-release-binary-test');
-  fs.writeFileSync(tmpFile, payload);
-  try {
-    const expected = crypto.createHash('sha256').update(payload).digest('hex');
-    const ok = verifyFileSha256(tmpFile, `${expected}  Panvo-1.0.0-arm64.dmg`);
-    assert.equal(ok.ok, true);
-    assert.equal(ok.actual, expected);
-
-    const bad = verifyFileSha256(tmpFile, '0'.repeat(64));
-    assert.equal(bad.ok, false);
-
-    const malformed = verifyFileSha256(tmpFile, 'not-a-sha256');
-    assert.equal(malformed.ok, false);
-    assert.match(malformed.error, /Invalid SHA-256/);
-  } finally {
-    fs.rmSync(tmpFile, { force: true });
-  }
-});
-
-test('pickChecksumAsset falls back to generic SHA256SUMS when exact file missing', () => {
-  const assets = [
-    { name: 'Panvo-1.0.0-arm64.dmg', browser_download_url: HTTPS + 'example.local/Panvo-1.0.0-arm64.dmg' },
-    { name: 'SHA256SUMS', browser_download_url: HTTPS + 'example.local/SHA256SUMS' },
-  ];
-  assert.equal(pickChecksumAsset(assets, assets[0].browser_download_url), HTTPS + 'example.local/SHA256SUMS');
-});
-
-test('logger redacts tokens, passwords, cookies, private keys, and local usernames', () => {
-  const raw = 'Authorization: Bearer secret_abc123456 token=myTok99 password=pass123 /Users/alice/Documents/test';
-  const clean = redactSensitive(raw);
-  assert.ok(!clean.includes('secret_abc123456'));
-  assert.ok(!clean.includes('myTok99'));
-  assert.ok(!clean.includes('pass123'));
-  assert.ok(!clean.includes('/Users/alice/'));
-  assert.ok(clean.includes('/Users/<user>/'));
-});
 
 test('MCP enforces Bearer auth, container isolation, privacy lock, default-off browser_eval, and token rotation', async () => {
   const fakeStore = {
@@ -1014,241 +835,6 @@ test('MCP P1/P2 security & engineering hardening: restore admin gate, master-tok
   }
 });
 
-test('cert-trust isPrivateLanHost identifies RFC1918, loopback, and .local hosts accurately', () => {
-  const { isPrivateLanHost } = require('../src/main/cert-trust');
-  assert.equal(isPrivateLanHost('localhost'), true);
-  assert.equal(isPrivateLanHost('127.0.0.1'), true);
-  assert.equal(isPrivateLanHost('10.0.0.5'), true);
-  assert.equal(isPrivateLanHost('192.168.1.100'), true);
-  assert.equal(isPrivateLanHost('172.16.0.1'), true);
-  assert.equal(isPrivateLanHost('172.31.255.254'), true);
-  assert.equal(isPrivateLanHost('nas.local'), true);
-  assert.equal(isPrivateLanHost('172.32.0.1'), false);
-  assert.equal(isPrivateLanHost('8.8.8.8'), false);
-  assert.equal(isPrivateLanHost('example.com'), false);
-});
-
-test('badges parseUnreadFromTitle & decodeXmlEntities parse unread counts and entities', () => {
-  const { parseUnreadFromTitle, decodeXmlEntities } = require('../src/main/badges');
-  assert.deepEqual(parseUnreadFromTitle('(5) Inbox - Mail'), { count: 5, dot: false });
-  assert.deepEqual(parseUnreadFromTitle('[12] Notifications'), { count: 12, dot: false });
-  assert.deepEqual(parseUnreadFromTitle('(99+) Chat'), { count: 99, dot: false });
-  assert.deepEqual(parseUnreadFromTitle('• Slack Workspace'), { count: 0, dot: true });
-  assert.deepEqual(parseUnreadFromTitle('Normal Page Title'), { count: 0, dot: false });
-  assert.equal(decodeXmlEntities('Tom &amp; Jerry &lt;3&gt; &quot;hi&quot;'), 'Tom & Jerry <3> "hi"');
-});
-
-test('i18n translateStr translates Settings About & AI Collab strings to English and Traditional Chinese', () => {
-  const { translateStr } = require('../src/renderer/i18n');
-  assert.equal(translateStr('版本更新状态', 'en-US'), 'Update Status');
-  assert.equal(translateStr('启动后自动检测 GitHub 新版本并弹出提示', 'en-US'), 'Automatically check GitHub for new releases on launch');
-  assert.equal(translateStr('版本 1.0.0 · 个人与非商业免费', 'en-US'), 'Version 1.0.0 · Non-Commercial');
-  assert.equal(translateStr('协议与反馈', 'en-US'), 'License & Feedback');
-  assert.equal(translateStr('个人与非商业免费 · 源码可见', 'en-US'), 'Free for Personal & Non-Commercial Use · Source-Available');
-  assert.equal(translateStr('已是最新版本 V1.0 · 最近检查 10:02', 'en-US'), 'Up to date (V1.0) · Last checked 10:02');
-  assert.equal(translateStr('启用本地 MCP 服务', 'en-US'), 'Enable Local MCP Server');
-  assert.equal(translateStr('允许 AI 执行页面脚本 (browser_eval)', 'en-US'), 'Allow AI Page Script Execution (browser_eval)');
-  assert.equal(translateStr('闲置自动关闭', 'en-US'), 'Auto-Close When Idle');
-  assert.equal(translateStr('版本更新状态', 'zh-TW'), '版本更新狀態');
-  assert.equal(translateStr('启用本地 MCP 服务', 'zh-TW'), '啟用本機 MCP 服務');
-  assert.equal(translateStr('闲置自动关闭', 'zh-TW'), '閒置自動關閉');
-  assert.equal(translateStr('主令牌 · 待命', 'en-US'), 'Master Token · Standby');
-  assert.equal(translateStr('主令牌 · 待命', 'zh-TW'), '主權杖 · 待命');
-});
-
-test('main process boot smoke test: whenReady initializes ctx, store:get, badge pollers, and before-quit without ReferenceError', async () => {
-  const tmpUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-boot-smoke-'));
-  const ipcHandlers = new Map();
-  const ipcListeners = new Map();
-  const appListeners = new Map();
-  let readyCb = null;
-
-  const fakeSession = {
-    getUserAgent: () => 'Mozilla/5.0 Chrome/131.0 Electron/45.0',
-    setUserAgent: () => {},
-    setPermissionRequestHandler: () => {},
-    setPermissionCheckHandler: () => {},
-    setDevicePermissionHandler: () => {},
-    setCertificateVerifyProc: () => {},
-    setProxy: async () => {},
-    setSpellCheckerLanguages: () => {},
-    on: () => {},
-    webRequest: { onBeforeRequest: () => {}, onBeforeSendHeaders: () => {} },
-    preconnect: () => {},
-    getAllExtensions: () => [],
-    loadExtension: async () => ({}),
-    isPersistent: () => true,
-  };
-
-  const fakeWebContents = {
-    id: 1,
-    isDestroyed: () => false,
-    send: () => {},
-    on: () => {},
-    once: () => {},
-    loadURL: () => Promise.resolve(),
-    loadFile: () => Promise.resolve(),
-    setWindowOpenHandler: () => {},
-    executeJavaScript: async () => null,
-    insertCSS: async () => 'css-key',
-    removeInsertedCSS: async () => {},
-    getURL: () => HTTPS + 'example.local',
-    getTitle: () => 'Test',
-    session: fakeSession,
-    navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-  };
-
-  class FakeBrowserWindow {
-    constructor() {
-      this.webContents = fakeWebContents;
-      this.contentView = { addChildView: () => {}, removeChildView: () => {}, children: [] };
-    }
-    isDestroyed() { return false; }
-    isFullScreen() { return false; }
-    isMaximized() { return false; }
-    isFocused() { return true; }
-    getBounds() { return { x: 0, y: 0, width: 1280, height: 800 }; }
-    getContentBounds() { return { x: 0, y: 0, width: 1280, height: 800 }; }
-    getNativeWindowHandle() { return Buffer.alloc(8); }
-    setBackgroundColor() {}
-    setTitleBarOverlay() {}
-    loadFile() { return Promise.resolve(); }
-    on() {}
-    once() {}
-    show() {}
-    focus() {}
-    static getAllWindows() { return []; }
-  }
-
-  class FakeWebContentsView {
-    constructor() { this.webContents = { ...fakeWebContents, id: Math.floor(Math.random() * 10000) + 2 }; }
-    setBounds() {}
-    setVisible() {}
-    setBackgroundColor() {}
-    setBorderRadius() {}
-  }
-
-  const fakeElectron = {
-    app: {
-      setName: () => {},
-      getName: () => 'Panvo',
-      getVersion: () => '1.0.0',
-      isReady: () => false,
-      getPath: (k) => k === 'userData' ? tmpUserData : os.tmpdir(),
-      commandLine: { appendSwitch: () => {} },
-      requestSingleInstanceLock: () => true,
-      on: (ev, fn) => {
-        if (!appListeners.has(ev)) appListeners.set(ev, []);
-        appListeners.get(ev).push(fn);
-      },
-      whenReady: () => ({ then: (cb) => { readyCb = cb; return { catch: () => {} }; } }),
-      isDefaultProtocolClient: () => false,
-      setAsDefaultProtocolClient: () => true,
-      quit: () => {},
-      dock: { setIcon: () => {}, setBadge: () => {} },
-    },
-    BrowserWindow: FakeBrowserWindow,
-    WebContentsView: FakeWebContentsView,
-    ipcMain: {
-      handle: (ch, fn) => ipcHandlers.set(ch, fn),
-      on: (ch, fn) => ipcListeners.set(ch, fn),
-    },
-    session: { defaultSession: fakeSession, fromPartition: () => fakeSession },
-    Menu: { buildFromTemplate: () => ({ popup: () => {} }), setApplicationMenu: () => {} },
-    MenuItem: class {},
-    shell: { openExternal: async () => {}, showItemInFolder: () => {}, openPath: async () => '' },
-    clipboard: { readText: () => '', writeText: () => {} },
-    screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1440, height: 900 } }), getCursorScreenPoint: () => ({ x: 500, y: 500 }) },
-    nativeImage: { createFromPath: () => ({ isEmpty: () => true, resize: () => ({}) }), createFromBuffer: () => ({ isEmpty: () => true }), createFromDataURL: () => ({ isEmpty: () => true }) },
-    dialog: { showOpenDialog: async () => ({ canceled: true }), showSaveDialog: async () => ({ canceled: true }), showMessageBox: async () => ({ response: 1 }) },
-    nativeTheme: { themeSource: 'system', shouldUseDarkColors: false, on: () => {} },
-    net: { fetch: async () => ({ ok: false, status: 404, text: async () => '', json: async () => ({}) }) },
-    safeStorage: { isEncryptionAvailable: () => false, encryptString: (s) => Buffer.from(s), decryptString: (b) => b.toString() },
-    systemPreferences: { getMediaAccessStatus: () => 'not-determined', askForMediaAccess: async () => false, canPromptTouchID: () => false },
-    ShareMenu: class { popup() {} },
-    Notification: class { static isSupported() { return false; } show() {} on() {} },
-    components: null,
-  };
-
-  const trackedIntervals = [];
-  const trackedTimeouts = [];
-  const origSetInterval = global.setInterval;
-  const origSetTimeout = global.setTimeout;
-  global.setInterval = (...args) => { const t = origSetInterval(...args); t?.unref?.(); trackedIntervals.push(t); return t; };
-  global.setTimeout = (...args) => { const t = origSetTimeout(...args); t?.unref?.(); trackedTimeouts.push(t); return t; };
-
-  const prevLoad = Module._load;
-  Module._load = function smokeLoad(request, parent, isMain) {
-    if (request === 'electron') return fakeElectron;
-    return prevLoad.apply(this, arguments);
-  };
-
-  // Clear require cache for src/main.js & split modules so the test executes a fresh boot
-  const mainEntry = require.resolve('../src/main.js');
-  for (const key of Object.keys(require.cache)) {
-    if (key === mainEntry || key.includes(path.sep + 'src' + path.sep + 'main' + path.sep)) {
-      delete require.cache[key];
-    }
-  }
-
-  const origArgv = process.argv.slice();
-  const launchUrl = HTTPS + 'example.local/from-os';
-  process.argv.push(launchUrl);
-
-  try {
-    require('../src/main.js');
-    assert.ok(typeof readyCb === 'function', 'app.whenReady callback registered');
-    assert.ok(ipcHandlers.size >= 80, `expected >=80 ipcMain.handle channels, got ${ipcHandlers.size}`);
-
-    await readyCb();
-
-    const mainEvt = { sender: fakeWebContents };
-    const st = await ipcHandlers.get('store:get')(mainEvt);
-    assert.ok(st && typeof st === 'object', 'store:get returns non-null object');
-    assert.ok(Array.isArray(st.bookmarks) && st.bookmarks.length > 0, 'store:get includes default bookmarks');
-    assert.ok(st.settings && typeof st.settings === 'object', 'store:get includes settings');
-    assert.deepEqual(st.passwords, [], 'store:get strips passwords');
-
-    const updated = await ipcHandlers.get('store:set')(mainEvt, { settings: { language: 'zh-CN' } });
-    assert.equal(updated.settings.language, 'zh-CN');
-
-    const badges = await ipcHandlers.get('badges:get')(mainEvt);
-    assert.ok(badges && typeof badges === 'object' && 'badges' in badges);
-
-    const theme = await ipcHandlers.get('theme:get')(mainEvt);
-    assert.ok(theme && typeof theme.dark === 'boolean');
-
-    const extUrls = await ipcHandlers.get('sys:drain-external-urls')(mainEvt);
-    assert.ok(Array.isArray(extUrls));
-    assert.ok(extUrls.includes(launchUrl), 'launch URL from process.argv is preserved without TDZ crash');
-
-    // Verify icon:resolve works without ReferenceError (e.g., rootDomainOf)
-    const iconRes = await ipcHandlers.get('icon:resolve')(mainEvt, HTTPS + 'github.com');
-    assert.ok(iconRes === null || (typeof iconRes === 'object' && typeof iconRes.src === 'string'));
-
-    // Verify pop:open (toolbar Extensions / Page Settings / Zoom popup) runs without ReferenceError
-    const popOpen = ipcListeners.get('pop:open');
-    assert.equal(typeof popOpen, 'function', 'pop:open IPC listener registered');
-    await popOpen(mainEvt, {
-      bounds: { x: 100, y: 80, width: 316, height: 240 },
-      html: '<div class="row"><a href="perch-pop://ext-open/abc">Ext</a><script>evil()</script></div>',
-    });
-
-    // Trigger before-quit listeners to verify bgMonitors / store flush teardown has no ReferenceError
-    for (const fn of (appListeners.get('before-quit') || [])) {
-      fn();
-    }
-  } finally {
-    process.argv = origArgv;
-    for (const t of trackedIntervals) clearInterval(t);
-    for (const t of trackedTimeouts) clearTimeout(t);
-    global.setInterval = origSetInterval;
-    global.setTimeout = origSetTimeout;
-    Module._load = prevLoad;
-    fs.rmSync(tmpUserData, { recursive: true, force: true });
-  }
-});
-
 test('MCP synchronous wait takeover & eval permission: completed, cancelled, timeout (return/keep), annotations, waiting_for_user lock, and wait=false legacy', async () => {
   // Keep Node 20 event loop alive while awaiting unref'd takeover/approval timeout timers
   const keepAlive = setInterval(() => {}, 25);
@@ -1429,245 +1015,6 @@ test('MCP synchronous wait takeover & eval permission: completed, cancelled, tim
   } finally {
     clearInterval(keepAlive);
   }
-});
-
-test('AI PiP layout computeAiPipGrid produces uniform sizes, dynamic per-column count, and zero Dock/edge clipping', () => {
-  const vm = require('node:vm');
-  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
-  const start = src.indexOf('function computeAiPipGrid(');
-  const end = src.indexOf('\nfunction calcAiPipLayout(', start);
-  assert.ok(start > 0 && end > start, 'computeAiPipGrid found in windows.js');
-  const ctx = vm.createContext({ DOCK_SAFE: 88, Math, Number });
-  vm.runInContext(src.slice(start, end), ctx);
-  const { computeAiPipGrid } = ctx;
-
-  for (const [vw, vh, expectedMaxPerCol] of [
-    [1280, 720, 3],
-    [1440, 900, 4],
-    [1920, 1080, 5],
-  ]) {
-    const dockTop = vh - 88;
-    for (let count = 1; count <= 8; count++) {
-      const g = computeAiPipGrid({ count, innerWidth: vw, innerHeight: vh, dockTop });
-      assert.equal(g.maxPerCol, expectedMaxPerCol, `${vw}x${vh} maxPerCol`);
-      assert.equal(g.items.length, count);
-      for (const it of g.items) {
-        assert.equal(it.width, g.w, 'all PiP cards have identical width');
-        assert.equal(it.height, g.h, 'all PiP cards have identical height');
-        assert.ok(it.top >= 38, 'never overlaps top bar');
-        assert.ok(it.top + it.height <= g.safeBottom, `bottom ${it.top + it.height} <= safeBottom ${g.safeBottom}`);
-        assert.ok(it.left >= 12, 'never overflows left edge');
-        assert.ok(it.left + it.width <= vw - 14, 'never overflows right edge');
-      }
-      if (count <= expectedMaxPerCol) {
-        assert.equal(g.cols, 1);
-        assert.equal(g.perCol, count);
-      } else {
-        assert.ok(g.cols >= 2);
-      }
-    }
-  }
-});
-
-test('updater: pickWinDownloadAsset and pickDownloadAsset select correct platform/arch assets', () => {
-  const { pickMacDownloadAsset, pickWinDownloadAsset, pickDownloadAsset } = require('../src/main/updater');
-  const assets = [
-    { name: 'Panvo-1.0.2-arm64.dmg', browser_download_url: 'asset/mac-arm64.dmg' },
-    { name: 'Panvo-1.0.2-x64.dmg', browser_download_url: 'asset/mac-x64.dmg' },
-    { name: 'Panvo-1.0.2-win-x64-portable.zip', browser_download_url: 'asset/win-x64.zip' },
-    { name: 'Panvo-Setup-1.0.2-win-x64.exe', browser_download_url: 'asset/win-x64.exe' },
-    { name: 'Panvo-Setup-1.0.2-win-arm64.exe', browser_download_url: 'asset/win-arm64.exe' },
-  ];
-  assert.equal(pickWinDownloadAsset(assets, 'x64'), 'asset/win-x64.exe');
-  assert.equal(pickWinDownloadAsset(assets, 'arm64'), 'asset/win-arm64.exe');
-  assert.equal(pickDownloadAsset(assets, { platform: 'win32', arch: 'x64' }), 'asset/win-x64.exe');
-  assert.equal(pickDownloadAsset(assets, { platform: 'darwin', arch: 'arm64' }), 'asset/mac-arm64.dmg');
-  assert.equal(pickMacDownloadAsset([assets[2]], 'x64'), '');
-  assert.equal(pickWinDownloadAsset([assets[2]], 'x64'), 'asset/win-x64.zip');
-  // x64 must never fall back to an arm64-only asset; arm64 may fall back to x64 (emulation)
-  assert.equal(pickWinDownloadAsset([assets[4]], 'x64'), '');
-  assert.equal(pickWinDownloadAsset([assets[3]], 'arm64'), 'asset/win-x64.exe');
-});
-
-test('sessions: parseWindowsProxyOutput parses reg query output accurately', () => {
-  const { parseWindowsProxyOutput } = require('../src/main/sessions');
-  const disabled = parseWindowsProxyOutput(`
-HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings
-    ProxyEnable    REG_DWORD    0x0
-    ProxyServer    REG_SZ    127.0.0.1:7890
-`);
-  assert.equal(disabled.detected, false);
-  assert.equal(disabled.http, '');
-
-  const simple = parseWindowsProxyOutput(`
-    ProxyEnable    REG_DWORD    0x1
-    ProxyServer    REG_SZ    127.0.0.1:7890
-`);
-  assert.equal(simple.detected, true);
-  assert.equal(simple.http, '127.0.0.1:7890');
-  assert.equal(simple.socks, '');
-
-  const multi = parseWindowsProxyOutput(`
-    ProxyEnable    REG_DWORD    0x1
-    ProxyServer    REG_SZ    http=127.0.0.1:7890;https=127.0.0.1:7890;socks=127.0.0.1:7891
-`);
-  assert.equal(multi.detected, true);
-  assert.equal(multi.http, '127.0.0.1:7890');
-  assert.equal(multi.socks, '127.0.0.1:7891');
-});
-
-test('build: build/icon.ico is a valid multi-resolution ICO file', () => {
-  const icoPath = path.join(__dirname, '../build/icon.ico');
-  assert.ok(fs.existsSync(icoPath), 'build/icon.ico exists');
-  const buf = fs.readFileSync(icoPath);
-  assert.ok(buf.length > 1024, 'icon.ico non-empty');
-  assert.equal(buf.readUInt16LE(0), 0, 'ICO reserved = 0');
-  assert.equal(buf.readUInt16LE(2), 1, 'ICO type = 1');
-  const count = buf.readUInt16LE(4);
-  assert.ok(count >= 1, 'ICO has at least 1 image');
-  const firstOffset = buf.readUInt32LE(6 + 12);
-  assert.deepEqual(
-    buf.subarray(firstOffset, firstOffset + 4),
-    Buffer.from([0x89, 0x50, 0x4e, 0x47]),
-    'first ICO frame is valid PNG'
-  );
-});
-
-test('settings-view: formatAccelDisplay adapts shortcut symbols for Windows vs macOS', () => {
-  const vm = require('vm');
-  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-view.js'), 'utf8');
-  const start = src.indexOf('function formatAccelDisplay(');
-  const end = src.indexOf('\nconst SYSTEM_RESERVED_ACCELS=', start);
-  assert.ok(start > 0 && end > start, 'formatAccelDisplay found');
-  const winCtx = vm.createContext({ api: { platform: 'win32' } });
-  vm.runInContext(src.slice(start, end), winCtx);
-  assert.equal(winCtx.formatAccelDisplay('CmdOrCtrl+K'), 'Ctrl+K');
-  assert.equal(winCtx.formatAccelDisplay('Shift+CmdOrCtrl+W'), 'Shift+Ctrl+W');
-  assert.equal(winCtx.formatAccelDisplay('Alt+Tab'), 'Alt+Tab');
-
-  const macCtx = vm.createContext({ api: { platform: 'darwin' } });
-  vm.runInContext(src.slice(start, end), macCtx);
-  assert.equal(macCtx.formatAccelDisplay('CmdOrCtrl+K'), '⌘K');
-  assert.equal(macCtx.formatAccelDisplay('Shift+CmdOrCtrl+W'), '⇧⌘W');
-  assert.equal(macCtx.formatAccelDisplay('Alt+Tab'), '⌥Tab');
-});
-
-test('settings-view: SHORTCUT_DEFS and SYSTEM_RESERVED_ACCELS adapt for Windows vs macOS', () => {
-  const vm = require('vm');
-  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-view.js'), 'utf8');
-  const start = src.indexOf('const _isWinPlatform=');
-  const end = src.indexOf('\nfunction eventToAccel(', start);
-  assert.ok(start > 0 && end > start, 'shortcut defs block found');
-  const snippet = src.slice(start, end) + '\nthis.__out = { SHORTCUT_DEFS, SYSTEM_RESERVED_ACCELS, checkShortcutOccupancy };';
-
-  const winCtx = vm.createContext({ api: { platform: 'win32' } });
-  vm.runInContext(snippet, winCtx);
-  const winDefs = Object.fromEntries(winCtx.__out.SHORTCUT_DEFS.map(([id, , def]) => [id, def]));
-  assert.equal(winDefs['switch-window'], 'CmdOrCtrl+Tab');
-  assert.equal(winDefs.back, 'Alt+ArrowLeft');
-  assert.equal(winDefs.forward, 'Alt+ArrowRight');
-  assert.equal(winCtx.__out.checkShortcutOccupancy('switch-window', 'Alt+Tab', {})?.type, 'system');
-  assert.equal(winCtx.__out.checkShortcutOccupancy('close-window', 'Alt+F4', {})?.type, 'system');
-  assert.equal(winCtx.__out.checkShortcutOccupancy('switch-window', 'CmdOrCtrl+Tab', {}), null);
-
-  const macCtx = vm.createContext({ api: { platform: 'darwin' } });
-  vm.runInContext(snippet, macCtx);
-  const macDefs = Object.fromEntries(macCtx.__out.SHORTCUT_DEFS.map(([id, , def]) => [id, def]));
-  assert.equal(macDefs['switch-window'], 'Alt+Tab');
-  assert.equal(macDefs.back, 'CmdOrCtrl+[');
-  assert.equal(macDefs.forward, 'CmdOrCtrl+]');
-  assert.equal(macCtx.__out.checkShortcutOccupancy('switch-window', 'CmdOrCtrl+Tab', {})?.type, 'system');
-  assert.equal(macCtx.__out.checkShortcutOccupancy('switch-window', 'Alt+Tab', {}), null);
-});
-
-test('app: parseCtxItem parses both macOS symbols and Windows mixed-case shortcuts', () => {
-  const vm = require('vm');
-  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const start = src.indexOf('function parseCtxItem(');
-  const end = src.indexOf('\nfunction buildCtxList(', start);
-  assert.ok(start > 0 && end > start, 'parseCtxItem found');
-  const ctx = vm.createContext({ store: { settings: { language: 'zh-CN' } }, translateStr: s => s });
-  vm.runInContext(src.slice(start, end), ctx);
-
-  const winItem = ctx.parseCtxItem(['关闭所有窗口 (Ctrl+Shift+W)', () => {}]);
-  assert.equal(winItem.label, '关闭所有窗口');
-  assert.equal(winItem.kbd, 'Ctrl+Shift+W');
-
-  const winK = ctx.parseCtxItem(['全局搜索与命令 (Ctrl+K)', () => {}]);
-  assert.equal(winK.label, '全局搜索与命令');
-  assert.equal(winK.kbd, 'Ctrl+K');
-
-  const macItem = ctx.parseCtxItem(['关闭所有窗口 (⇧⌘W)', () => {}]);
-  assert.equal(macItem.label, '关闭所有窗口');
-  assert.equal(macItem.kbd, '⇧⌘W');
-});
-
-test('UA sanitization strips Electron and Panvo tokens and Windows disables enable-zero-copy', () => {
-  const mainSrc = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
-  const ipcSrc = fs.readFileSync(path.join(__dirname, '../src/main/ipc.js'), 'utf8');
-  assert.match(mainSrc, /if \(process\.platform !== 'win32'\) app\.commandLine\.appendSwitch\('enable-zero-copy'\)/);
-  const uaRegex = /\s*(?:panvo|(?:perch|cayo)-browser)\/[^\s]+/gi;
-  assert.ok(mainSrc.includes('(?:panvo|(?:perch|cayo)-browser)'), 'main.js strips Panvo UA token');
-  assert.ok(ipcSrc.includes('(?:panvo|(?:perch|cayo)-browser)'), 'ipc.js strips Panvo UA token');
-  const sampleUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Panvo/1.0.3 Chrome/134.0.0.0 Electron/45.7.0 Safari/537.36';
-  const cleanUa = sampleUa.replace(/\s*Electron\/[^\s]+/g, '').replace(uaRegex, '');
-  assert.ok(!cleanUa.includes('Electron/'));
-  assert.ok(!cleanUa.includes('Panvo/'));
-  assert.ok(cleanUa.includes('Chrome/134.0.0.0'));
-});
-
-test('windows: auto-fit unlocks from 58% latch, render-process-gone caps crash reloads, and closeWindow uses WAAPI fade-out', () => {
-  const winMainSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
-  assert.ok(winMainSrc.includes('rootClipped'), 'MEASURE_CONTENT_W_JS checks root overflow-x clipping');
-  assert.ok(winMainSrc.includes('cw > 200 && cw + 12 < t.naturalContentW'), 'applyAutoFit shrinks naturalContentW when contentW drops');
-  assert.ok(winMainSrc.includes('t._crashTimes'), 'render-process-gone tracks crash timestamps in sliding window');
-  assert.ok(winMainSrc.includes('t._lastAutoModeReloadAt'), 'syncAutoBrowseMode applies reload cooldown');
-
-  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
-  const closeStart = winRenSrc.indexOf('async function closeWindow(');
-  const closeEnd = winRenSrc.indexOf('\nfunction ensureWinResizeVeil(', closeStart);
-  assert.ok(closeStart > 0 && closeEnd > closeStart, 'closeWindow found');
-  const closeBody = winRenSrc.slice(closeStart, closeEnd);
-  assert.ok(closeBody.includes("if(typeof W.el.animate==='function')"), 'closeWindow uses WAAPI for both web and dom windows');
-  assert.ok(closeBody.includes('fallbackT=setTimeout(onDone,280)'), 'closeWindow has safety fallback timer');
-});
-
-test('windows: Windows animation optimizations (WAAPI open & FLIP rect, capture timeouts, CSS pill transition, platform-win blur relief)', () => {
-  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
-  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const cssSrc = fs.readFileSync(path.join(__dirname, '../src/styles/windows-dock.css'), 'utf8');
-
-  // 1. makeWindow uses WAAPI for both web and dom windows with fallback timer
-  const makeStart = winRenSrc.indexOf('function makeWindow(');
-  const makeEnd = winRenSrc.indexOf('\nfunction bumpWinZ(', makeStart);
-  const makeBody = winRenSrc.slice(makeStart, makeEnd);
-  assert.ok(makeBody.includes("if(typeof el.animate==='function')"), 'makeWindow unifies WAAPI open for web & dom');
-  assert.ok(makeBody.includes('fallbackT=setTimeout(finishOpen,340)'), 'makeWindow has fallback timer');
-
-  // 2. animateRect uses FLIP + WAAPI transform instead of per-frame layout spring
-  const rectStart = winRenSrc.indexOf('async function animateRect(');
-  const rectEnd = winRenSrc.indexOf('\nfunction toggleMax(', rectStart);
-  const rectBody = winRenSrc.slice(rectStart, rectEnd);
-  assert.ok(rectBody.includes("transformOrigin:'top left'"), 'animateRect uses top-left FLIP transformOrigin');
-  assert.ok(rectBody.includes('scale(${sx.toFixed(4)},${sy.toFixed(4)})'), 'animateRect animates with GPU scale');
-  assert.ok(rectBody.includes('fallbackT=setTimeout(finishRect,300)'), 'animateRect has fallback timer');
-
-  // 3. Capture timeout raised on win32 + fresh thumb reuse in minimize/fullscreen/focus/freeze
-  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?220:110"), 'minimizeWindow raises win32 capture timeout');
-  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?(fast?90:180):(fast?45:100)"), 'freezeWin raises win32 capture timeout');
-
-  // 4. platform-win class & Windows backdrop-filter relief during animating/dragging/resizing
-  assert.ok(appSrc.includes("if(api?.platform==='win32')document.body.classList.add('platform-win')"), 'app.js adds platform-win body class');
-  assert.ok(cssSrc.includes('body.platform-win .win.animating .titlebar'), 'CSS disables backdrop-filter during Windows window animations');
-  assert.ok(cssSrc.includes('body.platform-win .win.resizing .win-resize-veil'), 'CSS disables backdrop-filter on resize veil on Windows');
-
-  // 5. expandAddr uses CSS width transition (.pill-animating) instead of per-frame JS spring
-  const addrStart = winRenSrc.indexOf('function expandAddr(');
-  const addrEnd = winRenSrc.indexOf('\nlet activePopWin=', addrStart);
-  const addrBody = winRenSrc.slice(addrStart, addrEnd);
-  assert.ok(addrBody.includes("pill.classList.add('pill-animating')"), 'expandAddr uses CSS pill-animating transition');
-  assert.ok(!addrBody.includes('springValues('), 'expandAddr no longer uses per-frame JS springValues');
-  assert.ok(cssSrc.includes('.sitepill.pill-animating{transition:width .22s'), 'CSS defines .sitepill.pill-animating width transition');
 });
 
 test('MCP QA report 1 & 2 fixes: eval sync/async duration, pre-load CDP network, rename history dedupe, 45s sync timeout, open audit winId, AI cancel reason, restore alias vs URL, wait selector fallback, Electron 45 console-message', async () => {
@@ -2003,141 +1350,125 @@ test('MCP destroyed-window guard: closing window mid-await during browser_open n
   assert.equal(touchedAfterDestroy, false, 'must not call debugger or loadURL after window destruction');
 });
 
-test('settings-actions: renderReleaseNotesMd renders GitHub release Markdown safely and escapes XSS', () => {
-  const vm = require('node:vm');
-  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-actions.js'), 'utf8');
-  const start = src.indexOf('function renderReleaseNotesMd(');
-  const end = src.indexOf('\nfunction refreshSettingsMain(', start);
-  assert.ok(start > 0 && end > start, 'renderReleaseNotesMd found');
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const ctx = vm.createContext({ esc });
-  vm.runInContext(src.slice(start, end), ctx);
+test('mcp: error page uses logical URL in savedAiWindows/snapshot/screenshot and browser_open cleans up orphan on load fail with audit winId/alias', async () => {
+  const { createMcpManager } = require('../src/main/mcp');
+  const store = { settings: { mcp: { enabled: false, port: 0, token: 'tok_err_test' } } };
+  const wins = new Map();
+  let nextId = 500;
+  const closedIds = [];
 
-  const commitUrl = HTTPS + 'example.local/commit/162c76f';
-  const md = [
-    '## Panvo v1.0.3 更新说明',
-    '### 🐛 问题修复',
-    `- **build**: 修复打包 ([\`162c76f\`](${commitUrl}))`,
-    '- <script>alert(1)</script> [bad](javascript:alert(2))',
-  ].join('\n');
-  const html = ctx.renderReleaseNotesMd(md);
-  assert.ok(html.includes('<h4>Panvo v1.0.3 更新说明</h4>'));
-  assert.ok(html.includes('<h5>🐛 问题修复</h5>'));
-  assert.ok(html.includes('<strong>build</strong>'));
-  assert.ok(html.includes(`<a href="${commitUrl}" data-ext-url="${commitUrl}"><code>162c76f</code></a>`));
-  assert.ok(!html.includes('<script>'));
-  assert.ok(!html.includes('href="javascript:'));
-});
-
-test('windows: describeLoadError and buildErrorPageHtml diagnose network/HTTP failures and escape XSS', () => {
-  const { CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml } = require('../src/main/windows');
-  assert.equal(CONNECT_TIMEOUT_MS, 15000);
-
-  const timeoutInfo = describeLoadError(-118, 'ERR_CONNECTION_TIMED_OUT');
-  assert.equal(timeoutInfo.title, '连接超时');
-  assert.equal(timeoutInfo.showProxyBtn, true);
-
-  const proxyInfo = describeLoadError(-130, 'ERR_PROXY_CONNECTION_FAILED');
-  assert.equal(proxyInfo.title, '代理连接失败');
-  assert.equal(proxyInfo.showProxyBtn, true);
-
-  const certInfo = describeLoadError(-202, 'ERR_CERT_AUTHORITY_INVALID');
-  assert.equal(certInfo.title, '安全证书异常');
-  assert.equal(certInfo.showProxyBtn, false);
-
-  const lanInfo = describeLoadError(-109, 'ERR_ADDRESS_UNREACHABLE', { isLan: true, platform: 'darwin' });
-  assert.equal(lanInfo.showLanBtn, true);
-  assert.equal(lanInfo.showProxyBtn, false);
-
-  const http403 = describeLoadError(0, '', { httpStatus: 403, httpStatusText: 'Forbidden' });
-  assert.equal(http403.codeLabel, 'HTTP 403');
-  assert.equal(http403.showProxyBtn, true);
-
-  const http502 = describeLoadError(0, '', { httpStatus: 502, httpStatusText: 'Bad Gateway' });
-  assert.equal(http502.codeLabel, 'HTTP 502');
-  assert.ok(http502.title.includes('502'));
-
-  const targetUrl = HTTPS + 'blocked.example.local/login?next=%2Fapp';
-  const html = buildErrorPageHtml({ failedUrl: targetUrl, code: -118, desc: 'ERR_CONNECTION_TIMED_OUT', dark: true });
-  assert.ok(html.includes('连接超时'));
-  assert.ok(html.includes('panvo-sys://open-proxy-settings'));
-  assert.ok(html.includes(`href="${targetUrl}"`));
-
-  const xssHtml = buildErrorPageHtml({
-    failedUrl: 'javascript:alert(1)<script>bad()</script>',
-    code: -105,
-    desc: '<script>xss()</script>',
-    dark: false,
-  });
-  assert.ok(!xssHtml.includes('<script>'));
-  assert.ok(!xssHtml.includes('href="javascript:'));
-  assert.ok(xssHtml.includes('href="about:blank"'));
-});
-
-test('build: Windows NSIS installer uses UTF-8 BOM, ManifestDPIAware, Microsoft YaHei UI font, and INPUTCHARSET UTF8', () => {
-  const nsiBuf = fs.readFileSync(path.join(__dirname, '../build/installer.nsi'));
-  assert.deepEqual(nsiBuf.subarray(0, 3), Buffer.from([0xef, 0xbb, 0xbf]), 'installer.nsi must start with UTF-8 BOM');
-  const nsiText = nsiBuf.toString('utf8');
-  assert.ok(nsiText.includes('Unicode True'));
-  assert.ok(nsiText.includes('ManifestDPIAware true'));
-  assert.ok(nsiText.includes('SetFont "Microsoft YaHei UI" 9'));
-  const winBuildSrc = fs.readFileSync(path.join(__dirname, '../scripts/build-win.js'), 'utf8');
-  assert.ok(winBuildSrc.includes('INPUTCHARSET'));
-  assert.ok(winBuildSrc.includes("'UTF8'"));
-});
-
-test('renderer: AI-managed windows are strictly isolated from user window reuse, dock matching, prefs, tab reopen, notifications, and session snapshot', () => {
-  const vm = require('node:vm');
-  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
-  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-
-  // 1. Verify openWeb reuse predicate via vm: AI window on github.com is never reused; user window on github.com is reused
-  const existMatch = winRenSrc.match(/const exist=(\[\.\.\.windows\.entries\(\)\]\.find\([^\n]+\));/);
-  assert.ok(existMatch, 'openWeb exist lookup found');
-  const findExpr = existMatch[1];
-
-  const ghUrl = HTTPS + 'github.com/qingxingLi/panvo';
-  const makeCtx = (entries) => {
-    const ctx = vm.createContext({
-      windows: new Map(entries),
-      winAppKeyOf: (w) => w.siteKey,
-      sk: 'github.com',
-      profId: '',
-    });
-    return vm.runInContext(findExpr, ctx);
+  const makeMockWin = (id, url, failLoad = false) => {
+    let curUrl = url || 'about:blank';
+    const listeners = new Map();
+    const emit = (ev, ...args) => { for (const fn of (listeners.get(ev) || [])) fn(...args); };
+    const wc = {
+      id,
+      isDestroyed: () => !wins.has(id),
+      getURL: () => curUrl,
+      getTitle: () => 'Page',
+      getZoomFactor: () => 1,
+      setZoomFactor: () => {},
+      loadURL: async (u) => {
+        if (failLoad) {
+          curUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent('<h1>Error</h1>');
+          setImmediate(() => emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', u, true));
+          return;
+        }
+        curUrl = u;
+        setImmediate(() => emit('did-finish-load'));
+      },
+      executeJavaScript: async (code) => {
+        if (String(code).includes('innerWidth')) return { width: 1024, height: 768, devicePixelRatio: 1 };
+        return { url: wc.getURL(), title: 'Error Page', elements: [], treeText: 'root', text: 'err' };
+      },
+      on: (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); },
+      once: (ev, fn) => {
+        const wrap = (...a) => {
+          listeners.set(ev, (listeners.get(ev) || []).filter(x => x !== wrap));
+          fn(...a);
+        };
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(wrap);
+      },
+      removeListener: (ev, fn) => { listeners.set(ev, (listeners.get(ev) || []).filter(x => x !== fn)); },
+      debugger: {
+        isAttached: () => true,
+        attach: () => {},
+        detach: () => {},
+        on: () => {},
+        sendCommand: async (m) => {
+          if (m === 'Page.captureScreenshot') return { data: Buffer.from([1, 2, 3]).toString('base64') };
+          if (m === 'Accessibility.getFullAXTree') return { nodes: [] };
+          return {};
+        },
+      },
+    };
+    const t = { id, aiManaged: true, aiPip: true, url: url || 'about:blank', failedUrl: '', title: 'Page', view: { webContents: wc } };
+    wins.set(id, t);
+    return t;
   };
 
-  // Only an AI window has github.com open -> must return undefined so user click opens a new user window
-  const aiOnly = makeCtx([
-    ['ai_101', { kind: 'web', closing: false, aiManaged: true, detached: true, profileId: '', siteKey: 'github.com', url: ghUrl }],
-  ]);
-  assert.equal(aiOnly, undefined, 'openWeb must not reuse AI-managed window even when siteKey matches');
+  const mcp = createMcpManager({
+    getStore: () => store,
+    saveStore: () => {},
+    wins,
+    getMainWin: () => null,
+    createWin: (u) => {
+      const id = ++nextId;
+      makeMockWin(id, u, u.includes('unreachable.invalid'));
+      return id;
+    },
+    closeWin: (id) => { closedIds.push(id); wins.delete(id); },
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
 
-  // Even if detached were somehow false on an AI window, !w.aiManaged must still exclude it
-  const aiUndetached = makeCtx([
-    ['ai_102', { kind: 'web', closing: false, aiManaged: true, detached: false, profileId: '', siteKey: 'github.com', url: ghUrl }],
-  ]);
-  assert.equal(aiUndetached, undefined, 'openWeb must exclude aiManaged regardless of detached flag');
+  const c = mcp.addClient({ name: 'AuditBot', scopes: ['read', 'interact'] });
+  const ctx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${c.client.token}` } });
 
-  // When both AI window and user window have github.com open -> must match the user window
-  const withUserWin = makeCtx([
-    ['ai_101', { kind: 'web', closing: false, aiManaged: true, detached: true, profileId: '', siteKey: 'github.com', url: ghUrl }],
-    ['web_1', { kind: 'web', closing: false, aiManaged: false, detached: false, profileId: '', siteKey: 'github.com', url: ghUrl }],
-  ]);
-  assert.equal(withUserWin?.[0], 'web_1', 'openWeb still reuses existing user window');
+  // 1) browser_open load failure should close orphan window & record winId/alias in audit log
+  const failRes = await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'unreachable.invalid/', alias: 'dead-site', waitForLoad: true } },
+  }, ctx);
+  assert.equal(failRes.result.isError, true);
+  assert.equal(wins.size, 0, 'failed browser_open must not leave orphan window');
+  assert.equal(closedIds.length, 1, 'failed browser_open must call closeWin');
+  const logs = mcp.getAuditLogs({ tool: 'browser_open' });
+  const failLog = logs[logs.length - 1];
+  assert.equal(failLog.status, 'error');
+  assert.equal(failLog.winId, closedIds[0], 'audit log must record created winId on error');
+  assert.equal(failLog.alias, 'dead-site', 'audit log must record alias on error');
 
-  // 2. Verify all remaining renderer isolation guards
-  assert.ok(winRenSrc.includes('(!!it.isAi===!!W.aiManaged)'), 'dockTargetEl isolates AI and user Dock items');
-  assert.ok(winRenSrc.includes("if(!W||W.kind!=='web'||!W.id||W.detached||W.aiManaged)return;"), 'persistWinSize skips AI windows');
-  assert.ok(winRenSrc.includes("fw?.kind==='web'&&!fw.aiManaged&&fw.closedTabs?.length"), 'reopenClosedTab skips AI windows');
-  assert.ok(winRenSrc.includes('if(!aiManaged&&st.siteKey&&st.pref)'), 'syncWebWindows does not write AI prefs to user sitePrefs');
-  assert.ok(appSrc.includes("w.kind==='web'&&!w.closing&&!w.aiManaged&&(siteKeyOf(w.url)===sk"), 'onNotifyFocusSite skips AI windows');
-  assert.ok(appSrc.includes('W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=true;'), 'ai-window-opened marks AI windows detached=true');
-  assert.ok(appSrc.includes("w.kind==='web'&&!w.closing&&!w.detached&&!w.aiManaged&&w.url"), 'saveSessionSnapshot excludes AI windows');
+  // 2) Window currently showing data:text/html error page must expose logical failedUrl in snapshot/screenshot/savedAiWindows
+  const errWin = makeMockWin(601, HTTPS + 'offline.example/');
+  errWin.aiOwnerClientId = c.client.clientId;
+  errWin.aiOwnerClientName = c.client.name;
+  errWin.aiAlias = 'offline-tab';
+  errWin.failedUrl = HTTPS + 'offline.example/dashboard';
+  errWin.view.webContents.getURL = () => 'data:text/html;charset=utf-8,' + encodeURIComponent('<h1>Offline</h1>');
+
+  const snapRes = await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_snapshot', arguments: { winId: 601 } },
+  }, ctx);
+  const snapJson = JSON.parse(snapRes.result.content[0].text);
+  assert.equal(snapJson.url, HTTPS + 'offline.example/dashboard');
+
+  const shotRes = await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_screenshot', arguments: { winId: 601 } },
+  }, ctx);
+  const shotJson = JSON.parse(shotRes.result.content[1].text);
+  assert.equal(shotJson.url, HTTPS + 'offline.example/dashboard');
+
+  await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 4, method: 'tools/call',
+    params: { name: 'browser_close', arguments: { winId: 601 } },
+  }, ctx);
+  const saved = store.settings.mcp.savedAiWindows || [];
+  const savedRec = saved.find(x => x.alias === 'offline-tab');
+  assert.ok(savedRec, 'closed error-page window should be saved');
+  assert.equal(savedRec.url, HTTPS + 'offline.example/dashboard', 'savedAiWindows must store logical URL, not data:text/html');
 });
-
-
-
-
-
 

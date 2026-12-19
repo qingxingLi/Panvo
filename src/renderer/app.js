@@ -438,7 +438,7 @@ $('#desktop').addEventListener('contextmenu',async e=>{
 
   ctxMenu(e,[
     ...clipItems,
-    ['刷新',()=>api.hardReload(),'rotate-cw'],
+    ['刷新',()=>refreshDesktopUI(),'rotate-cw'],
     ['新建网页窗口',()=>{const nw=getNewWindowTarget();openWeb(nw.url,nw.title,true,null,null,false,{newWindow:true})},'app-window'],
     ['新建无痕窗口',()=>{const nw=getNewWindowTarget();openWeb(nw.url,'无痕窗口',true,null,null,false,{incognito:true});toast('已打开无痕窗口（内存隔离，不记录历史与 Cookie）')},'shield'],
     ['新建书签',()=>{const b={id:'b'+Date.now(),title:'新书签',url:'https://',onDesktop:true};
@@ -451,6 +451,18 @@ $('#desktop').addEventListener('contextmenu',async e=>{
     ['关于 Panvo',()=>{setTab='about';openSystem('settings')},'info']
   ]);
 });
+function refreshDesktopUI(){
+  const hasEnabledWidget=kind=>Array.isArray(store?.widgets)&&store.widgets.some(w=>w&&(w.id===kind||w.kind===kind)&&w.enabled!==false);
+  try{renderDesktop(true);}catch{}
+  try{renderDock();}catch{}
+  try{if(hasEnabledWidget('weather')&&typeof refreshAllWeathers==='function')Promise.resolve(refreshAllWeathers(true)).catch(()=>{});}catch{}
+  try{if(hasEnabledWidget('clock')&&typeof refreshCalendar==='function')Promise.resolve(refreshCalendar(true)).catch(()=>{});}catch{}
+  try{if(typeof refreshAllWorkspaceCards==='function')refreshAllWorkspaceCards();}catch{}
+  try{syncWebWindows();}catch{}
+  try{reflowAiPipWindows();}catch{}
+  try{if(typeof refreshAllPinnedExtBars==='function')Promise.resolve(refreshAllPinnedExtBars()).catch(()=>{});}catch{}
+  toast('桌面已刷新');
+}
 function focusedWin(){return [...windows.entries()].find(([,w])=>w.el.classList.contains('focused'))}
 function focusWindowByIndex(idx){
   const list=[...windows.entries()].filter(([,w])=>!w.closing);

@@ -621,6 +621,15 @@ function initWindows(ctx) {
     view.setBorderRadius(12); // 与渲染层内嵌网页卡片圆角（12px）严格同心对齐
     try { view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#18191d' : '#ffffff'); } catch {}
     ctx.win.contentView.addChildView(view);
+    ctx.lastWinOrderKey = '';
+    if (!isAi) {
+      for (const item of ctx.wins.values()) {
+        if (item.aiManaged && item.aiPip && item.visible && item.view && !item._closed && !item._closing) {
+          try { ctx.win.contentView.addChildView(item.view); } catch {}
+        }
+      }
+    }
+    raiseSystemOverlays();
     view.setVisible(false);
     if (opts?.initialBounds && opts.initialBounds.width >= 200 && opts.initialBounds.height >= 160) {
       const ib = {
@@ -717,19 +726,24 @@ function initWindows(ctx) {
         const status = t._lastHttpStatus;
         const statusText = t._lastHttpStatusText || '';
         const gen = t._navGen || 0;
+        clearTimeout(t._httpErrTimer);
         if (/^https?:/i.test(curUrl)) {
-          wc.executeJavaScript(`(() => {
-            const textLen = (document.body?.innerText || '').trim().length;
-            const imgs = document.querySelectorAll('img,canvas,video,svg').length;
-            const frames = document.querySelectorAll('iframe,webview').length;
-            const inputs = document.querySelectorAll('input:not([type="hidden"]),textarea,select,button,a[href]').length;
-            return { textLen, imgs, frames, inputs };
-          })()`).then(info => {
+          t._httpErrTimer = setTimeout(() => {
             if (t._closed || wc.isDestroyed() || (t._navGen || 0) !== gen) return;
-            if (info && info.textLen === 0 && info.imgs === 0 && info.frames === 0 && info.inputs === 0) {
-              showLoadErrorPage(curUrl, { httpStatus: status, httpStatusText: statusText });
-            }
-          }).catch(() => {});
+            wc.executeJavaScript(`(() => {
+              const textLen = (document.body?.innerText || '').trim().length;
+              const imgs = document.querySelectorAll('img,canvas,video,svg').length;
+              const frames = document.querySelectorAll('iframe,webview').length;
+              const inputs = document.querySelectorAll('input:not([type="hidden"]),textarea,select,button,a[href]').length;
+              const hasSpaRoot = !!document.querySelector('#app,#root,#__next,#__nuxt,[data-reactroot]') && document.querySelectorAll('script[src],script[type="module"]').length > 0;
+              return { textLen, imgs, frames, inputs, hasSpaRoot };
+            })()`).then(info => {
+              if (t._closed || wc.isDestroyed() || (t._navGen || 0) !== gen) return;
+              if (info && !info.hasSpaRoot && info.textLen === 0 && info.imgs === 0 && info.frames === 0 && info.inputs === 0) {
+                showLoadErrorPage(curUrl, { httpStatus: status, httpStatusText: statusText });
+              }
+            }).catch(() => {});
+          }, 900);
         }
       }
     });
@@ -822,7 +836,8 @@ function initWindows(ctx) {
       if (t.aiManaged) return false;
       if (!isMainFrame || !navUrl || !/^https?:/i.test(navUrl)) return false;
       if (t._allowCrossNavUntil && Date.now() < t._allowCrossNavUntil) return false;
-      if (!t.siteKey || t.url === 'about:blank' || String(t.url || '').startsWith('data:')) return false;
+      const liveUrl = (() => { try { return wc.getURL() || ''; } catch { return ''; } })();
+      if (!t.siteKey || t.url === 'about:blank' || String(t.url || '').startsWith('data:') || liveUrl.startsWith('data:') || (t.failedUrl && navUrl === t.failedUrl)) return false;
       const curRoot = rootDomainOf(t.url || ('https://' + t.siteKey));
       const nextRoot = rootDomainOf(navUrl);
       if (curRoot && nextRoot && curRoot === nextRoot) return false;
@@ -849,10 +864,11 @@ function initWindows(ctx) {
     wc.on('will-navigate', (e, navUrl) => {
       if (navUrl === 'panvo-sys://open-local-network') {
         e.preventDefault();
-        const target = process.platform === 'win32'
-          ? 'ms-settings:network'
-          : 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork';
-        shell.openExternal(target).catch(() => {});
+        if (process.platform === 'win32') {
+          shell.openExternal('windowsdefender://network/').catch(() => shell.openExternal('ms-settings:network').catch(() => {}));
+        } else {
+          shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork').catch(() => {});
+        }
         return;
       }
       if (navUrl === 'panvo-sys://open-proxy-settings') {
@@ -1045,10 +1061,11 @@ function initWindows(ctx) {
         cwc.on('will-navigate', (e, navUrl) => {
           if (navUrl === 'panvo-sys://open-local-network') {
             e.preventDefault();
-            const target = process.platform === 'win32'
-              ? 'ms-settings:network'
-              : 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork';
-            shell.openExternal(target).catch(() => {});
+            if (process.platform === 'win32') {
+              shell.openExternal('windowsdefender://network/').catch(() => shell.openExternal('ms-settings:network').catch(() => {}));
+            } else {
+              shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork').catch(() => {});
+            }
             return;
           }
           if (navUrl === 'panvo-sys://open-proxy-settings') {
@@ -1665,6 +1682,14 @@ function initWindows(ctx) {
     ctx.win?.webContents.send('pop-closed');
   }
   let extPopupView = null;
+  function raiseSystemOverlays() {
+    if (!ctx.win || ctx.win.isDestroyed()) return;
+    for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, extPopupView, ctx.switcherView, ctx.dockTipView]) {
+      if (v) {
+        try { ctx.win.contentView.addChildView(v); } catch {}
+      }
+    }
+  }
   function closeExtPopupView() {
     ctx.extPopupMeta = null;
     if (extPopupView) {
@@ -2333,7 +2358,7 @@ function initWindows(ctx) {
     }
     return Math.max(56, Math.min(300, Math.ceil(w) + 46));
   }
-  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, openExtPopupView, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
+  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, openExtPopupView, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
 }
 
 module.exports = { initWindows, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml };

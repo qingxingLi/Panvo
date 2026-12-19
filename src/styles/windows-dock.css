@@ -708,22 +708,26 @@ body.lp-settled #desktop,body.lp-settled #winlayer{visibility:hidden!important;c
 #launchpad input[type=search]{text-align:center;backdrop-filter:none}
 
 /* Liquid Glass Context Menu (#ctx) */
+/* Render #ctx glass on ::before so #ctx does not create a Chromium backdrop-root that disables backdrop-filter on nested .ctx-sub */
 #ctx{position:fixed;z-index:460;min-width:206px;max-width:300px;padding:6px;border-radius:14px;display:none;
+ opacity:0;transform:translate3d(0,-3px,0) scale(.97);transform-origin:top left;
+ transition:opacity .12s cubic-bezier(.22,1,.36,1),transform .14s cubic-bezier(.22,1,.36,1);user-select:none}
+#ctx::before{content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;
  background:linear-gradient(180deg,rgba(252,253,255,.88),rgba(242,246,252,.82));
  backdrop-filter:blur(20px) saturate(1.85);-webkit-backdrop-filter:blur(20px) saturate(1.85);
  border:1px solid rgba(255,255,255,.78);
- box-shadow:0 20px 48px rgba(18,24,42,.19),0 4px 14px rgba(18,24,42,.08),0 0 0 .5px rgba(20,24,40,.10),inset 0 1px 0 rgba(255,255,255,.95);
- opacity:0;transform:translate3d(0,-3px,0) scale(.97);transform-origin:top left;
- transition:opacity .12s cubic-bezier(.22,1,.36,1),transform .14s cubic-bezier(.22,1,.36,1);user-select:none}
+ box-shadow:0 20px 48px rgba(18,24,42,.19),0 4px 14px rgba(18,24,42,.08),0 0 0 .5px rgba(20,24,40,.10),inset 0 1px 0 rgba(255,255,255,.95)}
 #ctx.open{display:block}
-#ctx.show{opacity:1;transform:translate3d(0,0,0) scale(1)}
+#ctx.show{opacity:1;transform:none}
 #ctx.dock-ctx{min-width:176px;max-width:260px;padding:5px;border-radius:12px;
+ transform:translate3d(0,4px,0) scale(.97);transform-origin:var(--caret-x,50%) bottom}
+#ctx.dock-ctx .ctx-sub{padding:5px;border-radius:12px}
+#ctx.dock-ctx::before,#ctx.dock-ctx .ctx-sub::after{
  background:rgba(246,248,252,.86);
  backdrop-filter:blur(28px) saturate(1.9);-webkit-backdrop-filter:blur(28px) saturate(1.9);
  border:0.5px solid rgba(0,0,0,.14);
- box-shadow:0 16px 40px rgba(0,0,0,.18),0 2px 8px rgba(0,0,0,.08),inset 0 0.5px 0 rgba(255,255,255,.9);
- transform:translate3d(0,4px,0) scale(.97);transform-origin:var(--caret-x,50%) bottom}
-#ctx.dock-ctx.show{opacity:1;transform:translate3d(0,0,0) scale(1)}
+ box-shadow:0 16px 40px rgba(0,0,0,.18),0 2px 8px rgba(0,0,0,.08),inset 0 0.5px 0 rgba(255,255,255,.9)}
+#ctx.dock-ctx.show{opacity:1;transform:none}
 #ctx.dock-ctx .ctx-sep{height:1px;margin:4px 9px;background:rgba(0,0,0,.1)}
 #ctx.dock-ctx .ctx-it{min-height:25px;padding:3px 10px;border-radius:6px;gap:6px;font-size:13px;font-weight:450;line-height:1.25}
 #ctx.dock-ctx .ctx-it > .ctx-ic{width:14px;height:14px}
@@ -758,17 +762,18 @@ body.lp-settled #desktop,body.lp-settled #winlayer{visibility:hidden!important;c
 #ctx .ctx-it.danger.kbd-act:not(.disabled){background:#ff3b30;color:#fff}
 .ctx-sub{position:absolute;top:-6px;left:calc(100% + 4px);min-width:196px;max-width:280px;padding:6px;border-radius:14px;
  display:none;z-index:462;opacity:0;transform:translate3d(-4px,0,0) scale(.98);transform-origin:top left;
- transition:opacity .11s cubic-bezier(.22,1,.36,1),transform .13s cubic-bezier(.22,1,.36,1);
- background:linear-gradient(180deg,rgba(252,253,255,.92),rgba(242,246,252,.86));
+ transition:opacity .11s cubic-bezier(.22,1,.36,1),transform .13s cubic-bezier(.22,1,.36,1)}
+.ctx-sub::after{content:"";position:absolute;inset:0;border-radius:inherit;z-index:-1;pointer-events:none;
+ background:linear-gradient(180deg,rgba(252,253,255,.88),rgba(242,246,252,.82));
  backdrop-filter:blur(20px) saturate(1.85);-webkit-backdrop-filter:blur(20px) saturate(1.85);
  border:1px solid rgba(255,255,255,.78);
- box-shadow:0 20px 48px rgba(18,24,42,.20),0 4px 14px rgba(18,24,42,.08),0 0 0 .5px rgba(20,24,40,.10),inset 0 1px 0 rgba(255,255,255,.95)}
+ box-shadow:0 20px 48px rgba(18,24,42,.19),0 4px 14px rgba(18,24,42,.08),0 0 0 .5px rgba(20,24,40,.10),inset 0 1px 0 rgba(255,255,255,.95)}
 .ctx-sub::before{content:"";position:absolute;top:0;bottom:0;left:-8px;width:10px}
 .ctx-sub.flip-l{left:auto;right:calc(100% + 4px);transform:translate3d(4px,0,0) scale(.98);transform-origin:top right}
 .ctx-sub.flip-l::before{left:auto;right:-8px}
 .ctx-sub.flip-u{top:auto;bottom:-6px}
 .ctx-it.sub-open > .ctx-sub{display:block}
-.ctx-it.sub-open > .ctx-sub.show{opacity:1;transform:translate3d(0,0,0) scale(1)}
+.ctx-it.sub-open > .ctx-sub.show{opacity:1;transform:none}
 
 /* Desktop Edit Toolbar (#desk-editbar) & Multi-Select */
 #desk-editbar{position:fixed;top:44px;left:50%;transform:translateX(-50%) translateY(-14px) scale(.96);z-index:440;
