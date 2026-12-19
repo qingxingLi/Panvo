@@ -124,7 +124,7 @@ const SET_SEARCH_INDEX=[
   {tab:'privacy',title:'启动台隐私空间密码',desc:'设置或修改隐私分组访问密码',kw:'隐私 空间 密码 锁 pin'},
   {tab:'permissions',title:'本地网络权限（内网 NAS）',desc:'访问局域网路由器 / 飞牛 NAS 等内网服务',kw:'权限 本地网络 内网 nas 192.168 局域网'},
   {tab:'permissions',title:'日历 / 摄像头 / 麦克风 / 录屏 / Touch ID',desc:'集中检测并跳转授权 macOS 系统权限',kw:'系统 权限 日历 摄像头 麦克风 录屏 屏幕录制 touchid 通知 文件'},
-  {tab:'about',title:'关于 Panvo',desc:'正式版本号 V1.0、GitHub 检查更新、导出日志数据与内核信息',kw:'关于 版本 v1.0 更新 检查更新 自动更新 github 日志 导出日志 诊断 electron 数据目录 about panvo update log'},
+  {tab:'about',title:'关于 Panvo',desc:'正式版本号 V1.0、GitHub 检查更新、导出日志数据、问题反馈邮箱与内核信息',kw:'关于 版本 v1.0 更新 检查更新 自动更新 github 日志 导出日志 诊断 反馈 邮箱 email electron 数据目录 about panvo update log'},
 ];
 function settingsHTML(){
   const sideHTML=SET_GROUPS.map(grp=>grp.map(it=>
@@ -1212,6 +1212,7 @@ function settingsPane(){
       <div class="setrow"><span class="set-lbl">使用协议</span><div class="sp"></div><div class="set-ctl"><span class="set-val">个人与非商业免费 · 源码可见</span></div></div>
       <div class="setrow link" id="set-open-repo"><span class="set-lbl">GitHub 仓库</span><div class="sp"></div><div class="set-ctl"><span class="set-val" id="set-repo-hint"></span><span class="chev">${svg('chevron-right',15)}</span></div></div>
       <div class="setrow link" id="set-open-issues"><span class="set-lbl">问题反馈 (Issues)</span><div class="sp"></div><div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div></div>
+      <div class="setrow"><span class="set-lbl">问题反馈邮箱</span><div class="sp"></div><div class="set-ctl" style="gap:8px"><span class="set-val" style="user-select:text">qingxingli1219@gmail.com</span><button class="btn sm" id="set-copy-feedback-email">复制</button></div></div>
     </div>`;
 }
 function positionSegLens(seg,instant){
