@@ -2484,7 +2484,7 @@ function initIpc(ctx) {
     t._allowCrossNavUntil = Date.now() + 2500;
     t.view.webContents.navigationHistory.goForward();
   });
-  ipcMain.on('win:reload', (e, id) => { const wc = ctx.wins.get(id)?.view?.webContents; if (wc && !wc.isDestroyed()) wc.reload(); });
+  ipcMain.on('win:reload', (e, id) => { ctx.reloadWinContents(id, false); });
   ipcMain.on('win:stop', (e, id) => { const wc = ctx.wins.get(id)?.view?.webContents; if (wc && !wc.isDestroyed()) wc.stop(); });
   ipcMain.on('win:mute', (e, id, muted) => {
     const t = ctx.wins.get(id); if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) return;
