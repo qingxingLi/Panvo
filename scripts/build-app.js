@@ -10,19 +10,24 @@ const DIST = path.join(ROOT, 'dist');
 const APP = path.join(DIST, 'Panvo.app');
 
 function findElectronZip() {
-  const cacheRoot = path.join(os.homedir(), 'Library', 'Caches', 'electron');
-  if (!fs.existsSync(cacheRoot)) return null;
+  const cacheRoots = [
+    path.join(os.homedir(), 'Library', 'Caches', 'electron'),
+    path.join(os.homedir(), '.cache', 'electron'),
+  ];
   const found = [];
-  for (const d of fs.readdirSync(cacheRoot)) {
-    const dir = path.join(cacheRoot, d);
-    try {
-      if (!fs.statSync(dir).isDirectory()) continue;
-      for (const f of fs.readdirSync(dir)) {
-        if (/^electron-v[\d.]+(?:\+wvcus)?-darwin-arm64\.zip$/.test(f)) {
-          found.push(path.join(dir, f));
+  for (const cacheRoot of cacheRoots) {
+    if (!fs.existsSync(cacheRoot)) continue;
+    for (const d of fs.readdirSync(cacheRoot)) {
+      const dir = path.join(cacheRoot, d);
+      try {
+        if (!fs.statSync(dir).isDirectory()) continue;
+        for (const f of fs.readdirSync(dir)) {
+          if (/^electron-v[\d.]+(?:\+wvcus)?-darwin-arm64\.zip$/.test(f)) {
+            found.push(path.join(dir, f));
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
   }
   const pinned = String(process.env.ELECTRON_VERSION || '').trim();
   if (pinned) {
@@ -48,21 +53,28 @@ function findElectronZip() {
 }
 
 const zipPath = findElectronZip();
-if (!zipPath) {
-  console.error('未找到本机 Electron darwin-arm64 缓存包（~/Library/Caches/electron）');
+const localElectronApp = path.join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app');
+if (!zipPath && !fs.existsSync(localElectronApp)) {
+  console.error('未找到 Electron darwin-arm64 缓存包（~/Library/Caches/electron）或 node_modules/electron/dist/Electron.app');
   process.exit(1);
 }
-console.log('Using Electron archive:', zipPath);
 
-// 1. 解压 Electron.app 到 dist/Panvo.app
+// 1. 解压或复制 Electron.app 到 dist/Panvo.app
 const tmpDir = path.join(DIST, '.tmp-extract');
 fs.rmSync(tmpDir, { recursive: true, force: true });
 fs.rmSync(APP, { recursive: true, force: true });
-fs.mkdirSync(tmpDir, { recursive: true });
+fs.mkdirSync(DIST, { recursive: true });
 
-execFileSync('ditto', ['-x', '-k', zipPath, tmpDir], { stdio: 'inherit' });
-fs.renameSync(path.join(tmpDir, 'Electron.app'), APP);
-fs.rmSync(tmpDir, { recursive: true, force: true });
+if (zipPath) {
+  console.log('Using Electron archive:', zipPath);
+  fs.mkdirSync(tmpDir, { recursive: true });
+  execFileSync('ditto', ['-x', '-k', zipPath, tmpDir], { stdio: 'inherit' });
+  fs.renameSync(path.join(tmpDir, 'Electron.app'), APP);
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+} else {
+  console.log('Using installed Electron.app:', localElectronApp);
+  execFileSync('ditto', [localElectronApp, APP], { stdio: 'inherit' });
+}
 
 // 写入当前 Git 短提交号到 build-meta.json，避免打包环境硬编码旧 hash
 let gitHash = 'unknown';

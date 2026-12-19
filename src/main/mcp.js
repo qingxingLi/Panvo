@@ -1671,7 +1671,7 @@ function createMcpManager(deps) {
           /\/NTUSER\.DAT$/i,
           /(^|\/)(Cookies|Login Data|Local State|Web Data|store\.json|mcp-token|id_rsa|id_ed25519|id_ecdsa|credentials|\.npmrc|\.pypirc|\.netrc)$/i,
           /(^|\/)\.env(\.[^/]+)?$/i,
-          /^\/etc\/(shadow|passwd|sudoers)$/i,
+          /^(?:[a-z]:)?\/etc\/(shadow|passwd|sudoers)$/i,
         ];
         const isSensitivePath = (p) => {
           const norm = String(p || '').replace(/\\/g, '/');
