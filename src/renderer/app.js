@@ -689,7 +689,7 @@ api.onBadgesUpdated?.(d=>{siteBadges=d?.badges||{};badgeBgSites=d?.bgSites||{};i
 api.onNotifyFocusSite?.(d=>{
   if(!d)return;
   const sk=d.siteKey||siteKeyOf(d.url||'');
-  const entry=[...windows.entries()].find(([,w])=>w.kind==='web'&&!w.closing&&(siteKeyOf(w.url)===sk||(w.tabs||[]).some(t=>siteKeyOf(t.url)===sk)));
+  const entry=[...windows.entries()].find(([,w])=>w.kind==='web'&&!w.closing&&!w.aiManaged&&(siteKeyOf(w.url)===sk||(w.tabs||[]).some(t=>siteKeyOf(t.url)===sk)));
   if(entry){
     const [ek,ew]=entry;
     if(ew.minimized)showWindow(ek);else focusWindow(ek);
@@ -744,7 +744,7 @@ api.onMcpEvent?.(d=>{
     const key='ai:'+d.winId+':'+Date.now();
     const initPr=aiPipRect();
     const W=makeWindow(key,{title:d.title||'AI 协同窗口',kind:'web',url:d.url||'about:blank',width:initPr.width,height:initPr.height,noFocus:true,onOpenDone:()=>reflowAiPipWindows()});
-    W.id=d.winId;W.aiManaged=true;W.aiPip=true;W.pinned=true;W.dockUrl=d.url||'';
+    W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=true;W.pinned=true;W.dockUrl=d.url||'';
     W.aiAlias=d.alias||'';W.aiOwnerClientName=d.ownerClientName||'';W.aiOwnerColor=d.ownerColor||'';
     W.tabs=[{id:d.winId,url:d.url||'',title:d.title||'AI 协同窗口',favicon:''}];
     W.el.classList.add('is-ai','ai-pip','pinned');
@@ -1136,7 +1136,7 @@ document.addEventListener('click',e=>{
   let lastSnapJson=JSON.stringify(store.lastSessionWindows||[]);
   const saveSessionSnapshot=()=>{
     const list=[...windows.values()]
-      .filter(w=>w.kind==='web'&&!w.closing&&!w.detached&&w.url&&/^https?:\/\//i.test(w.url))
+      .filter(w=>w.kind==='web'&&!w.closing&&!w.detached&&!w.aiManaged&&w.url&&/^https?:\/\//i.test(w.url))
       .slice(0,8)
       .map(w=>({url:w.url,title:w.title||w.url}));
     const nextJson=JSON.stringify(list);
