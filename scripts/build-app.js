@@ -114,8 +114,37 @@ if (fs.existsSync(customIcns)) {
   fs.copyFileSync(customIcns, path.join(resDir, 'icon.icns'));
   fs.rmSync(path.join(resDir, 'electron.icns'), { force: true });
 }
-if (fs.existsSync(path.join(ROOT, 'node_modules'))) {
-  fs.cpSync(path.join(ROOT, 'node_modules'), path.join(appDir, 'node_modules'), { recursive: true });
+function collectRuntimeDeps(rootNodeModules, initialDeps) {
+  const visited = new Set();
+  const queue = [...initialDeps];
+  while (queue.length) {
+    const dep = queue.shift();
+    if (!dep || visited.has(dep)) continue;
+    const depDir = path.join(rootNodeModules, dep);
+    if (!fs.existsSync(depDir)) continue;
+    visited.add(dep);
+    try {
+      const depPkg = JSON.parse(fs.readFileSync(path.join(depDir, 'package.json'), 'utf8'));
+      const nextDeps = Object.keys({ ...(depPkg.dependencies || {}), ...(depPkg.optionalDependencies || {}) });
+      for (const next of nextDeps) {
+        if (!visited.has(next)) queue.push(next);
+      }
+    } catch {}
+  }
+  return [...visited];
+}
+
+const rootNodeModules = path.join(ROOT, 'node_modules');
+const runtimeDeps = collectRuntimeDeps(rootNodeModules, Object.keys(pkg.dependencies || {}));
+if (runtimeDeps.length) {
+  const destNodeModules = path.join(appDir, 'node_modules');
+  fs.mkdirSync(destNodeModules, { recursive: true });
+  for (const dep of runtimeDeps) {
+    fs.cpSync(path.join(rootNodeModules, dep), path.join(destNodeModules, dep), {
+      recursive: true,
+      dereference: true,
+    });
+  }
 }
 
 const crypto = require('crypto');

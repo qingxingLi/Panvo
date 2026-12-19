@@ -226,15 +226,23 @@ async function main() {
   };
   fs.writeFileSync(path.join(RESOURCES_APP, 'package.json'), JSON.stringify(prodPkg, null, 2) + '\n', 'utf8');
 
-  // Copy runtime dependencies (electron-chrome-extensions, etc.) if present
-  const runtimeDeps = Object.keys(PKG.dependencies || {});
-  if (runtimeDeps.length && fs.existsSync(path.join(ROOT, 'node_modules'))) {
-    for (const dep of runtimeDeps) {
-      const depSrc = path.join(ROOT, 'node_modules', dep);
-      if (fs.existsSync(depSrc)) {
-        copyFiltered(depSrc, path.join(RESOURCES_APP, 'node_modules', dep));
+  // Copy runtime dependencies (including transitive deps like debug/ms) if present
+  const rootNodeModules = path.join(ROOT, 'node_modules');
+  const visitedDeps = new Set();
+  const depQueue = Object.keys(PKG.dependencies || {});
+  while (depQueue.length) {
+    const dep = depQueue.shift();
+    if (!dep || visitedDeps.has(dep)) continue;
+    const depSrc = path.join(rootNodeModules, dep);
+    if (!fs.existsSync(depSrc)) continue;
+    visitedDeps.add(dep);
+    copyFiltered(depSrc, path.join(RESOURCES_APP, 'node_modules', dep));
+    try {
+      const depPkg = JSON.parse(fs.readFileSync(path.join(depSrc, 'package.json'), 'utf8'));
+      for (const next of Object.keys({ ...(depPkg.dependencies || {}), ...(depPkg.optionalDependencies || {}) })) {
+        if (!visitedDeps.has(next)) depQueue.push(next);
       }
-    }
+    } catch {}
   }
 
   tryPatchExeWithRcedit(panvoExe);
@@ -251,12 +259,13 @@ async function main() {
     const nsiScript = path.join(ROOT, 'build', 'installer.nsi');
     if (makensis && fs.existsSync(nsiScript)) {
       const outExe = path.join(DIST_DIR, `Panvo-Setup-${VERSION}-win-${ARCH}.exe`);
+      const d = process.platform === 'win32' ? '/D' : '-D';
       run(makensis, [
-        `/DAPP_VERSION=${VERSION}`,
-        `/DAPP_ARCH=${ARCH}`,
-        `/DSOURCE_DIR=${STAGE_DIR}`,
-        `/DOUT_FILE=${outExe}`,
-        `/DICON_FILE=${ICO_PATH}`,
+        `${d}APP_VERSION=${VERSION}`,
+        `${d}APP_ARCH=${ARCH}`,
+        `${d}SOURCE_DIR=${STAGE_DIR}`,
+        `${d}OUT_FILE=${outExe}`,
+        `${d}ICON_FILE=${ICO_PATH}`,
         nsiScript,
       ]);
       if (fs.existsSync(outExe)) writeSha256(outExe);
