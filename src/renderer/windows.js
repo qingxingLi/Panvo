@@ -20,7 +20,7 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
        <div class="lights">
          <div class="light r" title="关闭"><svg viewBox="0 0 12 12"><path d="M3.4 3.4L8.6 8.6M8.6 3.4L3.4 8.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>
          <div class="light y" title="最小化"><svg viewBox="0 0 12 12"><path d="M2.6 6H9.4" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/></svg></div>
-         <div class="light g" title="进入全屏幕（按住 ⌥ 填充，悬停平铺）"><svg class="g-fs" viewBox="0 0 12 12"><path d="M2.8 9.2V4.9L7.1 9.2H2.8ZM9.2 2.8V7.1L4.9 2.8H9.2Z" fill="currentColor"/></svg><svg class="g-plus" viewBox="0 0 12 12"><path d="M6 2.6V9.4M2.6 6H9.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>
+         <div class="light g" title="进入全屏幕（按住 ${api?.platform==='win32'?'Alt':'⌥'} 填充，悬停平铺）"><svg class="g-fs" viewBox="0 0 12 12"><path d="M2.8 9.2V4.9L7.1 9.2H2.8ZM9.2 2.8V7.1L4.9 2.8H9.2Z" fill="currentColor"/></svg><svg class="g-plus" viewBox="0 0 12 12"><path d="M6 2.6V9.4M2.6 6H9.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>
        </div>
        ${kind==='web'?`<div class="tab-scroll-wrap empty">
          <button class="ts-nav prev off" title="向左滚动标签">${svg('chevron-left',14)}</button>
@@ -41,17 +41,17 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
      <div class="win-tools">
        <button class="tbtn wt-ai-pip" title="隐私接管中（AI 无法读取或截屏）；点击收起小窗并交还 AI"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>交还 AI</span></button>
        <button class="tbtn zbtn wt-zoom" title="页面缩放与自适应"><span class="zval">100%</span></button>
-       <button class="tbtn wt-focus" title="退出专注模式 (⇧⌘F)">${svg('eye-off',15)}</button>
+       <button class="tbtn wt-focus" title="退出专注模式 (${api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F'})">${svg('eye-off',15)}</button>
        <button class="tbtn wt-pin" title="取消置顶窗口">${svg('pin',15)}</button>
        <div class="wt-ext-pins"></div>
        <button class="tbtn wt-ext" title="拓展程序">${svg('blocks',15)}</button>
        <div class="tsep"></div>
-       <button class="tbtn wt-star" title="收藏网页到桌面 (⌘D)">${svg('star',15)}</button>
-       <button class="tbtn wt-reload" title="刷新 (⌘R)">${svg('rotate-cw',15)}</button>
+       <button class="tbtn wt-star" title="收藏网页到桌面 (${api?.platform==='win32'?'Ctrl+D':'⌘D'})">${svg('star',15)}</button>
+       <button class="tbtn wt-reload" title="刷新 (${api?.platform==='win32'?'Ctrl+R':'⌘R'})">${svg('rotate-cw',15)}</button>
        <button class="tbtn wt-prefs" title="网页设置">${svg('tune',15)}</button>
        <div class="tsep"></div>
-       <button class="tbtn wt-back off" title="后退 (⌘[)">${svg('chevron-left',16)}</button>
-       <button class="tbtn wt-fwd off" title="前进 (⌘])">${svg('chevron-right',16)}</button>
+       <button class="tbtn wt-back off" title="后退 (${api?.platform==='win32'?'Alt+←':'⌘['})">${svg('chevron-left',16)}</button>
+       <button class="tbtn wt-fwd off" title="前进 (${api?.platform==='win32'?'Alt+→':'⌘]'})">${svg('chevron-right',16)}</button>
      </div>`
      :`<div class="tb-sys-title">${esc(title)}</div>`}
    </div>
@@ -73,17 +73,19 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
   }
   W.animating=true;
   el.classList.add('animating');
-  if(kind==='dom'&&typeof el.animate==='function'){
+  if(typeof el.animate==='function'){
     el.style.opacity='0';
-    const startDomOpen=()=>{
+    const startOpen=()=>{
       if(W.closing||!windows.has(key))return;
       const wa=el.animate([
         {transform:`translate3d(${Math.round(sx)}px,${Math.round(sy)}px,0) scale(.92)`,opacity:0},
         {transform:'translate3d(0,0,0) scale(1)',opacity:1}
-      ],{duration:280,easing:'cubic-bezier(0.22, 1.04, 0.36, 1)',fill:'both'});
+      ],{duration:kind==='dom'?280:260,easing:'cubic-bezier(0.22, 1.04, 0.36, 1)',fill:'both'});
       let doneCalled=false;
+      let fallbackT=null;
       const finishOpen=()=>{
         if(doneCalled)return;doneCalled=true;
+        clearTimeout(fallbackT);
         try{wa.cancel()}catch{}
         el.classList.remove('animating');
         el.style.transform='';el.style.opacity='';
@@ -94,10 +96,12 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
         }
       };
       wa.onfinish=finishOpen;
-      wa.oncancel=()=>{el.classList.remove('animating');el.style.transform='';el.style.opacity='';W.animating=false;W.anim=null};
-      W.anim={cancel:()=>{doneCalled=true;try{wa.cancel()}catch{}}};
+      wa.oncancel=()=>{clearTimeout(fallbackT);el.classList.remove('animating');el.style.transform='';el.style.opacity='';W.animating=false;W.anim=null};
+      fallbackT=setTimeout(finishOpen,340);
+      W.anim={cancel:()=>{doneCalled=true;clearTimeout(fallbackT);try{wa.cancel()}catch{}}};
     };
-    freezeOverlappedWebViews({left,top,right:left+w,bottom:top+h},initZ).then(startDomOpen);
+    if(kind==='dom')freezeOverlappedWebViews({left,top,right:left+w,bottom:top+h},initZ).then(startOpen);
+    else startOpen();
   }else{
     el.style.opacity='0';
     W.anim=springValues({s:.89,x:sx,y:sy,o:0},{s:1,x:0,y:0,o:1},MOTION.windowSpring,v=>{
@@ -200,10 +204,12 @@ async function minimizeWindow(key){
   W.animating=true;W._animDir='min';
   W.el.classList.add('animating');
   if(W.kind==='web'&&W.id){
-    if(!W.thumb){
-      W.thumb=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),90))]).catch(()=>'');
+    const reuseThumb=W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<1500;
+    if(!reuseThumb){
+      const capMs=api?.platform==='win32'?220:110;
+      const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),capMs))]).catch(()=>'');
       if(W._animGen!==gen||W.closing||!windows.has(key))return;
-      if(W.thumb)W._thumbAt=Date.now();
+      if(snap){W.thumb=snap;W._thumbAt=Date.now();}
     }
     if(W.thumb&&!W.el.querySelector('img.thumb')){
       const img=document.createElement('img');img.className='thumb';img.src=W.thumb;
@@ -374,8 +380,12 @@ async function closeWindow(key){
     return;
   }
   if(W.kind==='web'&&W.id&&!W.frozen){
-    const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),140))]).catch(()=>'');
-    if(snap)W.thumb=snap;
+    const reuseThumb=W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<1500;
+    if(!reuseThumb){
+      const capMs=api?.platform==='win32'?220:140;
+      const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),capMs))]).catch(()=>'');
+      if(snap){W.thumb=snap;W._thumbAt=Date.now();}
+    }
     if(W.thumb&&W.el.isConnected){
       W.el.querySelector('img.thumb')?.remove();
       const img=document.createElement('img');img.className='thumb';img.src=W.thumb;
@@ -400,17 +410,20 @@ async function closeWindow(key){
     if(!W.el.isConnected){finishClose();return}
   }
   W.el.classList.add('closing','animating');
-  if(W.kind==='dom'&&typeof W.el.animate==='function'){
+  if(typeof W.el.animate==='function'){
     const wa=W.el.animate([
       {transform:'translate3d(0,0,0) scale(1)',opacity:1},
-      {transform:'translate3d(0,10px,0) scale(.94)',opacity:0}
-    ],{duration:220,easing:'cubic-bezier(0.32, 0, 0.67, 1)',fill:'forwards'});
+      {transform:'translate3d(0,10px,0) scale(.95)',opacity:0}
+    ],{duration:220,easing:'cubic-bezier(0.32, 0, 0.2, 1)',fill:'forwards'});
     let closed=false;
-    const onDone=()=>{if(closed)return;closed=true;finishClose()};
+    let fallbackT=null;
+    const onDone=()=>{if(closed)return;closed=true;clearTimeout(fallbackT);finishClose()};
     wa.onfinish=onDone;
-    W.anim={cancel:()=>{closed=true;try{wa.cancel()}catch{}}};
+    wa.oncancel=onDone;
+    fallbackT=setTimeout(onDone,280);
+    W.anim={cancel:()=>{closed=true;clearTimeout(fallbackT);try{wa.cancel()}catch{}}};
   }else{
-    W.anim=springValues({s:1,y:0,o:1},{s:.93,y:12,o:0},MOTION.closeSpring,v=>{
+    W.anim=springValues({s:1,y:0,o:1},{s:.94,y:10,o:0},MOTION.closeSpring,v=>{
       W.el.style.transform=`translate3d(0,${v.y}px,0) scale(${v.s})`;W.el.style.opacity=Math.max(0,v.o);
     },finishClose);
   }
@@ -433,24 +446,57 @@ function calcBodyBounds(W,rect,isFs){
   return {x,y,width:w,height:h};
 }
 async function animateRect(W,to,done){
-  W.anim?.cancel();
-  const from={l:W.el.offsetLeft,t:W.el.offsetTop,w:W.el.offsetWidth,h:W.el.offsetHeight};
+  const gen=(W._animGen=(W._animGen||0)+1);
+  W.anim?.cancel();W.anim=null;
+  const from={l:W.el.offsetLeft,t:W.el.offsetTop,w:Math.max(1,W.el.offsetWidth),h:Math.max(1,W.el.offsetHeight)};
   clearTimeout(W._rvt);
   ensureWinResizeVeil(W);
   W.animating=true;
-  W.el.classList.add('resizing');
+  W.el.classList.add('animating','resizing');
   if(W.kind==='web'&&W.id){
     W.el.querySelector('img.thumb')?.remove();
     api.winBounds(W.id,null);
     api.winPreAdapt(W.id,calcBodyBounds(W,to,false),{immediate:true,allowReload:true});
   }
-  W.anim=springValues(from,to,MOTION.windowSpring,v=>{
-    Object.assign(W.el.style,{left:Math.round(v.l)+'px',top:Math.round(v.t)+'px',width:Math.round(v.w)+'px',height:Math.round(v.h)+'px'});
-  },()=>{
-    W.animating=false;W.anim=null;
-    layoutViews();done&&done();
-    W._rvt=setTimeout(()=>{if(!W.resizing&&!W.animating)W.el.classList.remove('resizing')},120);
-  });
+  if(typeof W.el.animate==='function'&&to.w>0&&to.h>0){
+    Object.assign(W.el.style,{
+      left:Math.round(to.l)+'px',top:Math.round(to.t)+'px',
+      width:Math.round(to.w)+'px',height:Math.round(to.h)+'px',
+      transformOrigin:'top left'
+    });
+    const dx=Math.round(from.l-to.l),dy=Math.round(from.t-to.t);
+    const sx=Math.max(0.05,from.w/to.w),sy=Math.max(0.05,from.h/to.h);
+    const wa=W.el.animate([
+      {transform:`translate3d(${dx}px,${dy}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`},
+      {transform:'translate3d(0,0,0) scale(1,1)'}
+    ],{duration:240,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'both'});
+    let doneCalled=false;
+    let fallbackT=null;
+    const finishRect=()=>{
+      if(doneCalled)return;doneCalled=true;
+      clearTimeout(fallbackT);
+      try{wa.cancel()}catch{}
+      W.el.classList.remove('animating');
+      W.el.style.transform='';W.el.style.transformOrigin='';
+      if(W._animGen!==gen)return;
+      W.animating=false;W.anim=null;
+      layoutViews();done&&done();
+      W._rvt=setTimeout(()=>{if(!W.resizing&&!W.animating)W.el.classList.remove('resizing')},120);
+    };
+    wa.onfinish=finishRect;
+    wa.oncancel=()=>{clearTimeout(fallbackT);W.el.classList.remove('animating');W.el.style.transform='';W.el.style.transformOrigin='';};
+    fallbackT=setTimeout(finishRect,300);
+    W.anim={cancel:()=>{doneCalled=true;clearTimeout(fallbackT);try{wa.cancel()}catch{}W.el.classList.remove('animating');W.el.style.transform='';W.el.style.transformOrigin='';}};
+  }else{
+    W.anim=springValues(from,to,MOTION.windowSpring,v=>{
+      Object.assign(W.el.style,{left:Math.round(v.l)+'px',top:Math.round(v.t)+'px',width:Math.round(v.w)+'px',height:Math.round(v.h)+'px'});
+    },()=>{
+      W.el.classList.remove('animating');
+      W.animating=false;W.anim=null;
+      layoutViews();done&&done();
+      W._rvt=setTimeout(()=>{if(!W.resizing&&!W.animating)W.el.classList.remove('resizing')},120);
+    });
+  }
 }
 function toggleMax(key){
   const W=windows.get(key);if(!W||W.closing)return;
@@ -473,8 +519,13 @@ async function toggleFullScreen(key){
   clearTimeout(W._fst);
   W.animating=true;
   if(W.kind==='web'&&W.id){
-    const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),150))]).catch(()=>'');
-    if(snap){W.thumb=snap;setWinThumb(W,snap,false)}
+    const reuseThumb=W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<1500;
+    if(!reuseThumb){
+      const capMs=api?.platform==='win32'?220:150;
+      const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),capMs))]).catch(()=>'');
+      if(snap){W.thumb=snap;W._thumbAt=Date.now();}
+    }
+    if(W.thumb)setWinThumb(W,W.thumb,false);
     W.frozen=false;W.freezing=null;
     api.winBounds(W.id,null);
   }
@@ -563,7 +614,7 @@ function openGreenPop(key,anchor){
       ${tileBtn('br','右下四分屏','right:2px;bottom:2px;width:calc(50% - 3px);height:calc(50% - 3px)')}
     </div>
     <div class="gp-div"></div>
-    <button class="gp-act" data-gp="fill"><span>填充</span><span class="gp-k">⌥点击</span></button>
+    <button class="gp-act" data-gp="fill"><span>填充</span><span class="gp-k">${api?.platform==='win32'?'Alt+点击':'⌥点击'}</span></button>
     <button class="gp-act" data-gp="center"><span>居中</span></button>
     <div class="gp-div"></div>
     <button class="gp-act" data-gp="fullscreen"><span>${W.fullscreen?'退出全屏幕':'进入全屏幕'}</span><span class="gp-k">点击绿灯</span></button>`;
@@ -590,15 +641,20 @@ async function toggleFocusMode(W){
   clearTimeout(W._ftDwell);W._ftDwell=null;
   W.animating=true;
   if(W.id){
-    const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),150))]).catch(()=>'');
-    if(snap){W.thumb=snap;setWinThumb(W,snap,false)}
+    const reuseThumb=W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<1500;
+    if(!reuseThumb){
+      const capMs=api?.platform==='win32'?220:150;
+      const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),capMs))]).catch(()=>'');
+      if(snap){W.thumb=snap;W._thumbAt=Date.now();}
+    }
+    if(W.thumb)setWinThumb(W,W.thumb,false);
     api.winBounds(W.id,null);
   }
   W.focusMode=!W.focusMode;
   W.el.classList.toggle('focus-mode',W.focusMode);
   if(!W.focusMode)W.el.classList.remove('focus-reveal');
   W.el.querySelector('.wt-focus')?.classList.toggle('on',W.focusMode);
-  toast(W.focusMode?'已开启专注模式（移至顶边悬浮显示，⇧⌘F 退出）':'已退出专注模式');
+  toast(W.focusMode?`已开启专注模式（移至顶边悬浮显示，${api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F'} 退出）`:'已退出专注模式');
   clearTimeout(W._fmt);
   W._fmt=setTimeout(()=>{
     W.animating=false;
@@ -636,7 +692,8 @@ function freezeWin(W,fast=true,isResize=false){
     api.winBounds(W.id,null);
     return Promise.resolve();
   }
-  W.freezing=Promise.race([api.capture(W.id,fast),new Promise(r=>setTimeout(()=>r(''),fast?45:100))])
+  const capMs=api?.platform==='win32'?(fast?90:180):(fast?45:100);
+  W.freezing=Promise.race([api.capture(W.id,fast),new Promise(r=>setTimeout(()=>r(''),capMs))])
     .catch(()=>'')
     .then(async snap=>{
       if(W._freezeGen!==gen)return;
@@ -1398,33 +1455,48 @@ function expandAddr(W,show,focusInput=false){
   const isOpen=pill.classList.contains('open');
   const on=show!==undefined?show:!isOpen;
   if(on===isOpen){if(on&&focusInput){const a=pill.querySelector('.addr');a.focus();a.select()}return}
-  W._pillAnim?.cancel();
+  W._pillAnim?.cancel();W._pillAnim=null;
+  const runWidthTransition=(fromW,toW,onFinish)=>{
+    let finished=false,fallbackT=null;
+    const cleanup=()=>{
+      pill.removeEventListener('transitionend',onEnd);
+      clearTimeout(fallbackT);
+      pill.classList.remove('pill-animating');
+    };
+    const done=()=>{
+      if(finished)return;finished=true;
+      cleanup();
+      W._pillAnim=null;
+      onFinish&&onFinish();
+    };
+    const onEnd=e=>{if(e.target===pill&&e.propertyName==='width')done()};
+    pill.style.width=Math.round(fromW)+'px';
+    pill.classList.add('pill-animating');
+    void pill.offsetWidth;
+    pill.addEventListener('transitionend',onEnd);
+    pill.style.width=Math.round(toW)+'px';
+    fallbackT=setTimeout(done,260);
+    W._pillAnim={cancel:()=>{if(finished)return;finished=true;cleanup();}};
+  };
   if(on){
     const actTab=W.el.querySelector('.tab-strip .bg-tab.active');
     const w0=pill.offsetWidth||actTab?.offsetWidth||200;
     W._compactW=w0;
     const targetW=Math.round(Math.min(580,Math.max(360,W.el.offsetWidth-180)));
-    pill.style.width=w0+'px';
     pill.classList.add('open');
     refreshPillIp(W);
     requestAnimationFrame(()=>pill.classList.add('ready'));
-    W._pillAnim=springValues({w:w0},{w:targetW},MOTION.toolbarSpring,v=>{
-      pill.style.width=Math.max(120,v.w)+'px';
-    },()=>{W._pillAnim=null});
+    runWidthTransition(Math.max(120,w0),targetW,null);
     if(focusInput){const a=pill.querySelector('.addr');setTimeout(()=>{a.focus();a.select()},40)}
   }else{
     const w0=pill.offsetWidth;
     pill.classList.remove('ready');
     const w1=Math.max(96,W._compactW||180);
-    pill.style.width=w0+'px';
-    W._pillAnim=springValues({w:w0},{w:w1},MOTION.toolbarSpring,v=>{
-      pill.style.width=Math.max(88,v.w)+'px';
-    },()=>{
+    runWidthTransition(w0,Math.max(88,w1),()=>{
       pill.classList.remove('open');
       pill.style.width='';
       pill.classList.add('just-closed');
       setTimeout(()=>pill.classList.remove('just-closed'),200);
-      W._pillAnim=null;
     });
   }
 }
@@ -1485,7 +1557,7 @@ async function renderWinPop(W){
       ['adBlock','shield','广告与弹窗净化','隐藏常见横幅与悬浮广告','linear-gradient(135deg,#ef4444,#dc2626)'],
       ['allowCopy','clipboard-check','解除复制限制','恢复选中文本与右键复制','linear-gradient(135deg,#3b82f6,#2563eb)'],
       ['darkAdapt','moon','网页深色阅读','智能反色适配亮色网页','linear-gradient(135deg,#6366f1,#4f46e5)'],
-      ['videoBoost','play-circle','视频倍速与画中画','[ / ] 调倍速，⌥P 画中画','linear-gradient(135deg,#10b981,#059669)'],
+      ['videoBoost','play-circle','视频倍速与画中画',`[ / ] 调倍速，${api?.platform==='win32'?'Alt+P':'⌥P'} 画中画`,'linear-gradient(135deg,#10b981,#059669)'],
       ['pageTranslate','languages','网页双语翻译','自动翻译外文网页段落（双语对照）','linear-gradient(135deg,#0ea5e9,#0284c7)'],
     ];
     h=292+chromeExts.length*38;
@@ -1553,18 +1625,18 @@ async function renderWinPop(W){
         <div class="rl">${ic('volume-x')}<span>静音此网站</span></div>
         <a class="sw ${pref.muted?'on':''}" href="perch-pop://pref?id=${wid}&k=muted&v=${pref.muted?'0':'1'}"><i></i></a>
       </div>
-      <div class="row" title="自动隐藏标题栏，移至顶边浮现 (⇧⌘F)">
+      <div class="row" title="自动隐藏标题栏，移至顶边浮现 (${api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F'})">
         <div class="rl">${ic('eye-off')}<span>专注模式</span></div>
         <a class="sw ${W.focusMode?'on':''}" href="perch-pop://cmd?id=${wid}&k=focusmode"><i></i></a>
       </div>
       <div class="div"></div>
-      <a class="row act" href="perch-pop://cmd?id=${wid}&k=print"><span class="rl">${ic('printer')}<span>打印</span></span><span style="opacity:.5;font-size:11.5px">⌘P</span></a>
+      <a class="row act" href="perch-pop://cmd?id=${wid}&k=print"><span class="rl">${ic('printer')}<span>打印</span></span><span style="opacity:.5;font-size:11.5px">${api?.platform==='win32'?'Ctrl+P':'⌘P'}</span></a>
       <a class="row act" href="perch-pop://cmd?id=${wid}&k=pdf"><span class="rl">${ic('file-text')}<span>另存为 PDF</span></span></a>
       <a class="row act" href="perch-pop://cmd?id=${wid}&k=html"><span class="rl">${ic('file-code')}<span>保存 HTML 网页</span></span></a>
       <a class="row act" href="perch-pop://cmd?id=${wid}&k=cast"><span class="rl">${ic('cast')}<span>投屏</span></span></a>
       <a class="row act" href="perch-pop://cmd?id=${wid}&k=share"><span class="rl">${ic('share-2')}<span>分享</span></span></a>
       <div class="div"></div>
-      <a class="row act" href="perch-pop://cmd?id=${wid}&k=find"><span class="rl">${ic('search')}<span>页内查找</span></span><span style="opacity:.5;font-size:11.5px">⌘F</span></a>
+      <a class="row act" href="perch-pop://cmd?id=${wid}&k=find"><span class="rl">${ic('search')}<span>页内查找</span></span><span style="opacity:.5;font-size:11.5px">${api?.platform==='win32'?'Ctrl+F':'⌘F'}</span></a>
       <a class="row act" href="perch-pop://cmd?id=${wid}&k=devtools"><span class="rl">${ic('code-2')}<span>开发者工具</span></span></a>
       <a class="row act danger" href="perch-pop://cmd?id=${wid}&k=reset"><span class="rl">${ic('rotate-ccw')}<span>恢复默认基础配置</span></span></a>`;
   }
@@ -1868,7 +1940,7 @@ function syncWebWindows(){
         +(bm==='mobile'?`<span class="mode-badge mb-mobile" title="当前处于手机浏览模式">${svg('smartphone',11)}<span class="mb-txt">手机</span></span>`:'')
         +(bm==='reader'?`<span class="mode-badge mb-reader" title="当前处于阅读模式">${svg('book-open',11)}<span class="mb-txt">阅读</span></span>`:'');
       const audHTML=(st.audible||st.muted)?`<button class="tab-audio ${st.muted?'muted':'playing'}" data-mute-tid="${W.id}" title="${st.muted?'取消静音':'静音当前标签'}">${svg(st.muted?'volume-x':'volume-2',11)}</button>`:'';
-      const closeHTML=hasMulti?`<button class="pill-x" data-close-tid="${W.id}" title="关闭当前标签 (⌘W)">×</button>`:'';
+      const closeHTML=hasMulti?`<button class="pill-x" data-close-tid="${W.id}" title="关闭当前标签 (${api?.platform==='win32'?'Ctrl+W':'⌘W'})">×</button>`:'';
       compact.innerHTML=`<div class="spin"></div>${icHTML}<span class="pill-name">${esc(name)}</span>${modeBadges}${audHTML}${closeHTML}`;
       compact.querySelectorAll('img.raw-fav').forEach(img=>img.addEventListener('error',()=>{
         if(host){

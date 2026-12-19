@@ -1378,7 +1378,7 @@ function buildCmdList(q){
     {title:'打开下载管理',sub:'查看已下载与进行中的文件',tag:'快捷命令',tagCls:'t-act',icon:'download',kw:'download 下载',fn:()=>openSystem('downloads')},
     {title:'打开网页商店',sub:'浏览并添加 700+ 精选网站到桌面',tag:'快捷命令',tagCls:'t-act',icon:'store',kw:'store 商店 网页 应用',fn:()=>openSystem('store')},
     {title:'编辑桌面布局',sub:'长按抖动模式，自由调整图标与小组件位置',tag:'快捷命令',tagCls:'t-act',icon:'layout-grid',kw:'edit layout 编辑 布局 桌面',fn:()=>{setJiggle(true);toast('已进入桌面编辑模式，点空白处退出')}},
-    {title:'关闭所有窗口',sub:'一键关闭全部已打开的网页与系统窗口 (⇧⌘W)',tag:'快捷命令',tagCls:'t-act',icon:'x',kw:'close all 关闭 所有 全部 窗口',fn:()=>closeAllWindows()},
+    {title:'关闭所有窗口',sub:`一键关闭全部已打开的网页与系统窗口 (${api?.platform==='win32'?'Ctrl+Shift+W':'⇧⌘W'})`,tag:'快捷命令',tagCls:'t-act',icon:'x',kw:'close all 关闭 所有 全部 窗口',fn:()=>closeAllWindows()},
     {title:'打开系统设置',sub:'外观、搜索引擎与浏览器偏好设置',tag:'快捷命令',tagCls:'t-act',icon:'settings',kw:'settings 设置',fn:()=>openSystem('settings')},
   ];
   const pushQuickCmds=(maxLen)=>{

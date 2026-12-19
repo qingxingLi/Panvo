@@ -114,7 +114,7 @@ function buildWidgetEl(w){
       <div class="ws-bar">
         <button class="ws-eng" title="${esc(curEng.name)} · 下拉切换或自定义搜索引擎" aria-label="${esc(curEng.name)}">${tileHTML(curEng.name,engOrigin,null,'ed-ic')}</button>
         <input placeholder="搜索内容或输入网址">
-        <span class="ws-kbd" title="打开全局命令面板">⌘K</span>
+        <span class="ws-kbd" title="打开全局命令面板">${api?.platform==='win32'?'Ctrl+K':'⌘K'}</span>
       </div>
       <div class="ws-orbs">
         <button class="ws-orb" data-sact="new" title="新建页面">${svg('plus',18)}</button>

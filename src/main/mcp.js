@@ -542,13 +542,27 @@ function createMcpManager(deps) {
     if (!consoleLogs.has(id)) consoleLogs.set(id, []);
     network.ensureWindowLog(id);
     const levelNames = ['log', 'info', 'warning', 'error'];
-    wc.on('console-message', (_e, level, message, line, sourceId) => {
+    const normalizeConsoleLevel = (raw) => {
+      if (typeof raw === 'number') return levelNames[raw] || 'log';
+      const s = String(raw || '').toLowerCase();
+      if (s === 'warn' || s === 'warning') return 'warning';
+      if (s === 'error') return 'error';
+      if (s === 'info') return 'info';
+      if (s === 'debug' || s === 'verbose') return 'debug';
+      return 'log';
+    };
+    wc.on('console-message', (e, legacyLevel, legacyMessage, legacyLine, legacySourceId) => {
+      const isEventObj = legacyMessage === undefined && e && typeof e === 'object' && ('message' in e || 'level' in e);
+      const rawLevel = isEventObj ? e.level : legacyLevel;
+      const rawMessage = isEventObj ? e.message : legacyMessage;
+      const rawLine = isEventObj ? (e.lineNumber ?? e.line) : legacyLine;
+      const rawSourceId = isEventObj ? e.sourceId : legacySourceId;
       const list = consoleLogs.get(id) || [];
       const entry = {
-        level: levelNames[level] || 'log',
-        message: String(message || '').slice(0, 1000),
-        sourceId: String(sourceId || ''),
-        line: Number(line) || 0,
+        level: normalizeConsoleLevel(rawLevel),
+        message: String(rawMessage || '').slice(0, 1000),
+        sourceId: String(rawSourceId || ''),
+        line: Number(rawLine) || 0,
         timestamp: Date.now(),
       };
       list.push(entry);
@@ -639,30 +653,86 @@ function createMcpManager(deps) {
     if (wc) wc._panvoCdpEnabled = false;
   }
 
+  async function primeBlankRenderer(wc) {
+    if (!wc || wc.isDestroyed()) return;
+    let curUrl = '';
+    try { curUrl = typeof wc.getURL === 'function' ? String(wc.getURL() || '') : ''; } catch { curUrl = ''; }
+    if (curUrl) return;
+    let timer = null;
+    try {
+      await Promise.race([
+        Promise.resolve(wc.loadURL('about:blank')).catch(() => {}),
+        new Promise(resolve => {
+          timer = setTimeout(resolve, 1500);
+          if (timer.unref) timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function sendCdpWithTimeout(dbg, method, params = undefined, timeoutMs = 3000) {
+    let timer = null;
+    return Promise.race([
+      params === undefined ? dbg.sendCommand(method) : dbg.sendCommand(method, params),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`)), timeoutMs);
+        if (timer.unref) timer.unref();
+      }),
+    ]).finally(() => { if (timer) clearTimeout(timer); });
+  }
+
+  function isWinDestroyed(winId, wc) {
+    if (!wc || wc.isDestroyed()) return true;
+    if (winId != null) {
+      const w = wins.get(winId);
+      if (!w || w._closed) return true;
+    }
+    return false;
+  }
+
   async function ensureDebugger(wc, winId = null) {
-    if (wc.isDestroyed()) throw new Error('WebContents is destroyed.');
+    if (isWinDestroyed(winId, wc)) throw new Error('WebContents is destroyed.');
     if (wc._panvoCdpPromise) return wc._panvoCdpPromise;
     wc._panvoCdpPromise = (async () => {
+      await primeBlankRenderer(wc);
+      if (isWinDestroyed(winId, wc)) throw new Error('WebContents is destroyed.');
       if (!wc.debugger.isAttached()) {
         wc.debugger.attach('1.3');
         wc._panvoCdpEnabled = false;
       }
+      wc._panvoCdpDetached = false;
       if (!wc._panvoCdpHooked) {
         wc._panvoCdpHooked = true;
-        wc.debugger.on('detach', () => { wc._panvoCdpEnabled = false; });
-        wc.once('destroyed', () => { wc._panvoCdpEnabled = false; });
+        wc.debugger.on('detach', () => { wc._panvoCdpEnabled = false; wc._panvoCdpDetached = true; });
+        wc.once('destroyed', () => { wc._panvoCdpEnabled = false; wc._panvoCdpDetached = true; });
       }
-      if (winId != null) network.wireCdpEvents(winId, wc);
+      let resolvedWinId = winId;
+      if (resolvedWinId == null) {
+        for (const [wid, w] of wins.entries()) {
+          if (w?.view?.webContents === wc) { resolvedWinId = wid; break; }
+        }
+      }
+      if (isWinDestroyed(resolvedWinId, wc) || wc._panvoCdpDetached) throw new Error('WebContents is destroyed.');
+      if (resolvedWinId != null) network.wireCdpEvents(resolvedWinId, wc);
       if (!wc._panvoCdpEnabled) {
+        let anyEnabled = false;
         for (const domain of ['Page', 'Runtime', 'Overlay', 'Network', 'DOM', 'Accessibility']) {
+          if (isWinDestroyed(resolvedWinId, wc) || wc._panvoCdpDetached) {
+            throw new Error('WebContents is destroyed.');
+          }
           try {
-            await wc.debugger.sendCommand(`${domain}.enable`);
+            await sendCdpWithTimeout(wc.debugger, `${domain}.enable`, undefined, 3000);
+            anyEnabled = true;
           } catch (err) {
-            logger.debug('mcp', `CDP ${domain}.enable skipped`, { winId, error: String(err?.message || err) });
+            logger.debug('mcp', `CDP ${domain}.enable skipped`, { winId: resolvedWinId, error: String(err?.message || err) });
           }
         }
-        wc._panvoCdpEnabled = true;
+        if (isWinDestroyed(resolvedWinId, wc) || wc._panvoCdpDetached) throw new Error('WebContents is destroyed.');
+        if (anyEnabled) wc._panvoCdpEnabled = true;
       }
+      if (isWinDestroyed(resolvedWinId, wc) || wc._panvoCdpDetached) throw new Error('WebContents is destroyed.');
       return wc.debugger;
     })();
     try {
@@ -982,10 +1052,13 @@ function createMcpManager(deps) {
 
     const approved = decision === 'allow' || decision === 'allow_once' || decision === 'allow_timed';
     if (!approved) {
-      emitToRenderer({ type: 'approval-resolved', id: approvalId, winId: item.winId, kind: item.kind, status: 'denied' });
-      finishTask(item.taskId, 'denied', { approved: false, decision }, 'User denied the request.');
-      item.resolve({ status: 'denied', approved: false });
-      return { ok: true, status: 'denied' };
+      const byClient = !!opts.cancelledByClient;
+      const finalStatus = byClient ? 'cancelled' : 'denied';
+      const errMsg = byClient ? 'Cancelled by AI client.' : 'User denied the request.';
+      emitToRenderer({ type: 'approval-resolved', id: approvalId, winId: item.winId, kind: item.kind, status: finalStatus });
+      finishTask(item.taskId, finalStatus, { approved: false, decision: byClient ? 'cancelled' : decision, ...(byClient ? { cancelledBy: 'client' } : {}) }, errMsg);
+      item.resolve({ status: finalStatus, approved: false });
+      return { ok: true, status: finalStatus };
     }
 
     let execResult = { approved: true, decision };
@@ -1011,7 +1084,7 @@ function createMcpManager(deps) {
     }
   }
 
-  function resolveTakeover(takeoverId, note = 'User completed manual action.', status = 'completed') {
+  function resolveTakeover(takeoverId, note = 'User completed manual action.', status = 'completed', errorReason = null) {
     const item = pendingTakeovers.get(takeoverId);
     if (!item) return { ok: false, error: 'Takeover request not found or already resolved.' };
     clearTimeout(item.timer);
@@ -1027,7 +1100,7 @@ function createMcpManager(deps) {
     emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: item.winId, status: finalStatus });
     const durationMs = Math.max(0, Date.now() - (item.createdAt || Date.now()));
     const resObj = { status: finalStatus, winId: item.winId, durationMs, url: liveUrl, title: liveTitle, annotations, note };
-    if (item.taskId) finishTask(item.taskId, finalStatus, resObj, finalStatus === 'cancelled' ? 'User cancelled takeover.' : null);
+    if (item.taskId) finishTask(item.taskId, finalStatus, resObj, finalStatus === 'cancelled' ? (errorReason || 'User cancelled takeover.') : null);
     sendState();
     item.resolve(resObj);
     return { ok: true, status: finalStatus };
@@ -1139,11 +1212,22 @@ function createMcpManager(deps) {
 
     try {
       const result = await executeToolInner(name, args, client, isLegacyTakeover);
+      let auditWinId = targetWinId;
+      let auditAlias = targetWinId != null ? (wins.get(targetWinId)?.aiAlias || null) : (args.alias || null);
+      if (auditWinId == null && result?.content?.[0]?.text) {
+        try {
+          const parsed = JSON.parse(result.content[0].text);
+          if (typeof parsed?.winId === 'number' && Number.isFinite(parsed.winId)) {
+            auditWinId = parsed.winId;
+            if (!auditAlias && parsed.alias) auditAlias = parsed.alias;
+          }
+        } catch { /* non-JSON tool output */ }
+      }
       pushAuditLog({
         clientId: client.clientId,
         clientName: client.name,
-        winId: targetWinId,
-        alias: targetWinId != null ? (wins.get(targetWinId)?.aiAlias || null) : (args.alias || null),
+        winId: auditWinId,
+        alias: auditAlias,
         tool: name,
         summary: auditSummary,
         status: 'ok',
@@ -1207,14 +1291,23 @@ function createMcpManager(deps) {
         if (reused) {
           const { t, wc } = getAiWin(winId, { requireWrite: true, client });
           attachConsoleHook(winId, wc);
+          try { await ensureDebugger(wc, winId); } catch (err) {
+            logger.debug('mcp', 'Pre-load debugger attach skipped (reused)', { winId, error: String(err?.message || err) });
+          }
+          if (isWinDestroyed(winId, wc)) throw new Error(`Window #${winId} closed while opening.`);
           const ac = new AbortController();
           const loadP = args.waitForLoad !== false ? waitForPageLoad(wc, args.timeoutMs || 15000, ac.signal, winId) : null;
           try { await wc.loadURL(targetUrl); } catch (err) {
             if (err && err.code !== 'ERR_ABORTED') { ac.abort(); throw err; }
           }
+          if (isWinDestroyed(winId, wc)) { ac.abort(); throw new Error(`Window #${winId} closed while loading.`); }
           if (args.mode === 'normal' || args.mode === 'pip') setAiWindowMode(winId, args.mode, false, null, client);
           emitToRenderer({ type: 'ai-window-opened', winId, url: targetUrl, title: t.title || targetUrl, reused: true, alias: t.aiAlias || null, ownerClientName: client.name, ownerColor: client.color });
-          if (loadP) { await loadP; await sleep(150); }
+          if (loadP) {
+            const loadRes = await loadP;
+            if (loadRes?.reason === 'destroyed' || isWinDestroyed(winId, wc)) throw new Error(`Window #${winId} closed while loading.`);
+            await sleep(150);
+          }
           persistSavedAiWindows();
           return {
             content: [{
@@ -1223,15 +1316,15 @@ function createMcpManager(deps) {
                 winId, alias: t.aiAlias || null, reused: true,
                 ownerClientName: t.aiOwnerClientName || client.name,
                 mode: t.aiPip ? 'pip' : 'normal',
-                url: wc.isDestroyed() ? targetUrl : (wc.getURL() || targetUrl),
-                title: wc.isDestroyed() ? '' : (wc.getTitle() || ''),
+                url: isWinDestroyed(winId, wc) ? targetUrl : (wc.getURL() || targetUrl),
+                title: isWinDestroyed(winId, wc) ? '' : (wc.getTitle() || ''),
                 partition: t.aiPartition || client.partition,
               }, null, 2),
             }],
           };
         }
 
-        winId = createWin(targetUrl, null, null, false, '', { aiManaged: true, partition: client.partition });
+        winId = createWin(targetUrl, null, null, false, '', { aiManaged: true, partition: client.partition, deferLoad: true });
         const { t, wc } = getAiWin(winId, { allowDuringTakeover: true });
         t.aiPip = args.mode !== 'normal';
         t.humanTakeover = false;
@@ -1244,7 +1337,25 @@ function createMcpManager(deps) {
         const initZoom = t.aiPip ? calcPipZoom(t, t.bounds?.width) : (t.aiNormalZoom || 1);
         t.zoom = initZoom; t.effectiveZoom = initZoom;
         try { wc.setZoomFactor(initZoom); } catch { /* webContents destroyed */ }
+        await primeBlankRenderer(wc);
+        if (isWinDestroyed(winId, wc)) throw new Error(`Window #${winId} closed while initializing.`);
         attachConsoleHook(winId, wc);
+        try { await ensureDebugger(wc, winId); } catch (err) {
+          logger.debug('mcp', 'Pre-load debugger attach skipped', { winId, error: String(err?.message || err) });
+        }
+        if (isWinDestroyed(winId, wc)) throw new Error(`Window #${winId} closed while initializing.`);
+        const ac = new AbortController();
+        const loadP = (args.waitForLoad !== false && targetUrl !== 'about:blank')
+          ? waitForPageLoad(wc, args.timeoutMs || 15000, ac.signal, winId)
+          : null;
+        if (targetUrl !== 'about:blank' || (typeof wc.getURL === 'function' && wc.getURL() !== 'about:blank')) {
+          try {
+            await wc.loadURL(targetUrl);
+          } catch (err) {
+            if (err && err.code !== 'ERR_ABORTED') { ac.abort(); throw err; }
+          }
+        }
+        if (isWinDestroyed(winId, wc)) { ac.abort(); throw new Error(`Window #${winId} closed while loading.`); }
         emitToRenderer({
           type: 'ai-window-opened',
           winId,
@@ -1255,10 +1366,10 @@ function createMcpManager(deps) {
           ownerClientName: client.name,
           ownerColor: client.color,
         });
-        if (args.waitForLoad !== false && targetUrl !== 'about:blank') {
-          const loadRes = await waitForPageLoad(wc, args.timeoutMs || 15000, null, winId);
+        if (loadP) {
+          const loadRes = await loadP;
           if (loadRes?.reason === 'fail') throw new Error(`Failed to load URL: ${targetUrl}`);
-          if (loadRes?.reason === 'destroyed') throw new Error(`Window #${winId} closed while loading.`);
+          if (loadRes?.reason === 'destroyed' || isWinDestroyed(winId, wc)) throw new Error(`Window #${winId} closed while loading.`);
           await sleep(150);
         }
         persistSavedAiWindows();
@@ -1293,7 +1404,16 @@ function createMcpManager(deps) {
             throw new Error(`Alias "${alias}" is already used by window #${otherId}.`);
           }
         }
+        const oldAlias = t.aiAlias ? String(t.aiAlias).trim().toLowerCase() : '';
         t.aiAlias = alias;
+        if (oldAlias && oldAlias !== alias.toLowerCase()) {
+          const cfg = getConfig();
+          if (Array.isArray(cfg.savedAiWindows)) {
+            cfg.savedAiWindows = cfg.savedAiWindows.filter(
+              item => String(item?.alias || '').trim().toLowerCase() !== oldAlias
+            );
+          }
+        }
         persistSavedAiWindows();
         emitToRenderer({ type: 'ai-window-updated', winId: id, alias, ownerClientName: t.aiOwnerClientName });
         sendState();
@@ -1348,12 +1468,14 @@ function createMcpManager(deps) {
           if (item.alias) {
             const byAlias = resolveWinId(item.alias);
             if (byAlias !== null && wins.get(byAlias)?.aiManaged && !wins.get(byAlias)?._closed) return byAlias;
+            return null;
           }
           const itemPart = item.partition || client.partition;
           const itemUrl = String(item.url || '').trim();
           if (itemUrl && itemUrl !== 'about:blank') {
             for (const [wid, w] of wins.entries()) {
               if (!w || !w.aiManaged || w._closed) continue;
+              if (w.aiAlias) continue;
               const wPart = w.aiPartition || AI_PARTITION;
               if (wPart !== itemPart) continue;
               const wc = w.view?.webContents;
@@ -1385,7 +1507,7 @@ function createMcpManager(deps) {
           const ownerClientId = item.clientId || client.clientId;
           const ownerClientName = item.clientName || (item.clientId ? item.clientId : client.name);
           const ownerColor = auth.resolveOwnerColor(ownerClientId, ownerClientName);
-          const winId = createWin(targetUrl, null, null, false, '', { aiManaged: true, partition: part });
+          const winId = createWin(targetUrl, null, null, false, '', { aiManaged: true, partition: part, deferLoad: true });
           const { t, wc } = getAiWin(winId, { allowDuringTakeover: true });
           t.aiPip = item.mode !== 'normal';
           t.humanTakeover = false;
@@ -1398,7 +1520,17 @@ function createMcpManager(deps) {
           const initZoom = t.aiPip ? calcPipZoom(t, t.bounds?.width) : (t.aiNormalZoom || 1);
           t.zoom = initZoom; t.effectiveZoom = initZoom;
           try { wc.setZoomFactor(initZoom); } catch { /* webContents destroyed */ }
+          await primeBlankRenderer(wc);
+          if (isWinDestroyed(winId, wc)) continue;
           attachConsoleHook(winId, wc);
+          try { await ensureDebugger(wc, winId); } catch (err) {
+            logger.debug('mcp', 'Pre-load debugger attach skipped (restore)', { winId, error: String(err?.message || err) });
+          }
+          if (isWinDestroyed(winId, wc)) continue;
+          if (targetUrl !== 'about:blank' || (typeof wc.getURL === 'function' && wc.getURL() !== 'about:blank')) {
+            wc.loadURL(targetUrl).catch(() => {});
+          }
+          if (isWinDestroyed(winId, wc)) continue;
           emitToRenderer({
             type: 'ai-window-opened',
             winId,
@@ -1450,6 +1582,11 @@ function createMcpManager(deps) {
 
       case 'browser_navigate': {
         const { id, wc } = getAiWin(args.winId, { requireWrite: needWrite, client });
+        attachConsoleHook(id, wc);
+        try { await ensureDebugger(wc, id); } catch (err) {
+          logger.debug('mcp', 'Pre-navigate debugger attach skipped', { winId: id, error: String(err?.message || err) });
+        }
+        if (isWinDestroyed(id, wc)) throw new Error(`Window #${id} closed before navigation.`);
         const action = args.action || 'goto';
         let loadP = null;
         if (action === 'back') {
@@ -1473,16 +1610,20 @@ function createMcpManager(deps) {
           try { await wc.loadURL(targetUrl); } catch (err) {
             if (err && err.code !== 'ERR_ABORTED') { ac.abort(); throw err; }
           }
+          if (isWinDestroyed(id, wc)) { ac.abort(); throw new Error(`Window #${id} closed while navigating.`); }
         }
-        if (loadP) await loadP;
+        if (loadP) {
+          const loadRes = await loadP;
+          if (loadRes?.reason === 'destroyed' || isWinDestroyed(id, wc)) throw new Error(`Window #${id} closed while navigating.`);
+        }
         persistSavedAiWindows();
         return {
           content: [{
             type: 'text',
             text: JSON.stringify({
               winId: id,
-              url: wc.isDestroyed() ? '' : wc.getURL(),
-              title: wc.isDestroyed() ? '' : wc.getTitle(),
+              url: isWinDestroyed(id, wc) ? '' : wc.getURL(),
+              title: isWinDestroyed(id, wc) ? '' : wc.getTitle(),
             }, null, 2),
           }],
         };
@@ -1587,7 +1728,7 @@ function createMcpManager(deps) {
             taskId: task.id,
             onApproved: doClick,
           });
-          task.onCancel = () => resolveApproval(approvalId, 'deny');
+          task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
           if (args.async !== false) {
             return {
               content: [{
@@ -1821,13 +1962,60 @@ function createMcpManager(deps) {
             }
             let matched = !args.selector && !args.text;
             if (!matched) {
-              matched = await cdpEval(curWc, `(() => {
+              const checkExpr = `(() => {
                 const sel = ${JSON.stringify(args.selector || '')};
                 const txt = ${JSON.stringify(args.text || '')};
-                if (sel && !document.querySelector(sel)) return false;
-                if (txt && !(document.body?.innerText || '').includes(txt)) return false;
-                return true;
-              })()`, false, id).catch(() => false);
+                const queryDeep = (root, s) => {
+                  if (!root || typeof root.querySelector !== 'function') return null;
+                  const direct = root.querySelector(s);
+                  if (direct) return direct;
+                  const all = typeof root.querySelectorAll === 'function' ? root.querySelectorAll('*') : [];
+                  for (let i = 0; i < all.length; i++) {
+                    const node = all[i];
+                    if (node.shadowRoot) {
+                      const hit = queryDeep(node.shadowRoot, s);
+                      if (hit) return hit;
+                    }
+                    if (node.tagName === 'IFRAME') {
+                      try {
+                        if (node.contentDocument) {
+                          const hit = queryDeep(node.contentDocument, s);
+                          if (hit) return hit;
+                        }
+                      } catch {}
+                    }
+                  }
+                  return null;
+                };
+                if (sel) {
+                  try {
+                    if (!queryDeep(document, sel)) return { matched: false };
+                  } catch (e) {
+                    return { invalidSelector: String(e && e.message ? e.message : e) };
+                  }
+                }
+                if (txt) {
+                  const bodyText = (document.body && document.body.innerText) || (document.documentElement && document.documentElement.textContent) || '';
+                  if (!bodyText.includes(txt)) return { matched: false };
+                }
+                return { matched: true };
+              })()`;
+              let evalRes = null;
+              try {
+                evalRes = await cdpEval(curWc, checkExpr, false, id);
+              } catch (cdpErr) {
+                logger.debug('mcp', 'browser_wait cdpEval fallback to executeJavaScript', { winId: id, error: String(cdpErr?.message || cdpErr) });
+                try {
+                  evalRes = await curWc.executeJavaScript(checkExpr, true);
+                } catch (jsErr) {
+                  logger.debug('mcp', 'browser_wait executeJavaScript failed', { winId: id, error: String(jsErr?.message || jsErr) });
+                  evalRes = null;
+                }
+              }
+              if (evalRes && evalRes.invalidSelector) {
+                throw new Error(`Invalid CSS selector "${args.selector}": ${evalRes.invalidSelector}`);
+              }
+              matched = evalRes === true || evalRes?.matched === true;
             }
             const urlOk = !args.urlIncludes || String(curWc.getURL() || '').includes(String(args.urlIncludes));
             if (matched && urlOk) return { matched: true, selector: args.selector || null, text: args.text || null, url: curWc.getURL() };
@@ -1910,8 +2098,13 @@ function createMcpManager(deps) {
         attachConsoleHook(id, wc);
         let logs = consoleLogs.get(id) || [];
         if (args.level && args.level !== 'all') {
-          const lv = args.level === 'warn' ? 'warning' : args.level;
-          logs = logs.filter(l => l.level === lv || l.level === args.level);
+          if (args.level === 'log') {
+            logs = logs.filter(l => l.level === 'log' || l.level === 'info' || l.level === 'debug');
+          } else if (args.level === 'warn') {
+            logs = logs.filter(l => l.level === 'warning' || l.level === 'warn');
+          } else {
+            logs = logs.filter(l => l.level === args.level);
+          }
         }
         const limit = Math.min(200, Math.max(1, Number(args.limit) || 50));
         const result = logs.slice(-limit);
@@ -1963,9 +2156,10 @@ function createMcpManager(deps) {
         const mode = args.mode === 'once' ? 'once' : 'timed';
         const durationSec = Math.min(1800, Math.max(30, Number(args.durationSec) || 300));
         const waitMode = args.wait === true || (args.wait === undefined && args.async === false);
+        const defaultTimeoutSec = waitMode ? 45 : 300;
         const timeoutSec = args.timeoutSec !== undefined
-          ? Math.min(600, Math.max(0.05, Number(args.timeoutSec) || 300))
-          : 300;
+          ? Math.min(600, Math.max(0.05, Number(args.timeoutSec) || defaultTimeoutSec))
+          : defaultTimeoutSec;
         const startedAt = Date.now();
         const task = createTask('eval_permission', {
           clientId: client.clientId,
@@ -1982,7 +2176,7 @@ function createMcpManager(deps) {
           taskId: task.id,
           timeoutSec,
         });
-        task.onCancel = () => resolveApproval(approvalId, 'deny');
+        task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
         if (!waitMode) {
           return {
             content: [{
@@ -1993,7 +2187,7 @@ function createMcpManager(deps) {
                 status: 'pending',
                 winId: id,
                 mode,
-                durationSec,
+                durationSec: mode === 'once' ? null : durationSec,
                 hint: 'Eval permission request sent to user. Poll browser_task_status with taskId.',
               }, null, 2),
             }],
@@ -2001,6 +2195,10 @@ function createMcpManager(deps) {
         }
         const outcome = await promise;
         const approved = !!outcome?.approved;
+        const finalMode = approved ? (outcome?.result?.mode || mode) : mode;
+        const finalDurationSec = finalMode === 'once'
+          ? null
+          : (approved ? (outcome?.result?.durationSec ?? durationSec) : durationSec);
         return {
           content: [{
             type: 'text',
@@ -2008,8 +2206,8 @@ function createMcpManager(deps) {
               approved,
               status: approved ? 'approved' : (outcome?.status || 'denied'),
               winId: id,
-              mode,
-              durationSec: mode === 'once' ? null : durationSec,
+              mode: finalMode,
+              durationSec: finalDurationSec,
               durationMs: Math.max(0, Date.now() - startedAt),
               approvalId,
               taskId: task.id,
@@ -2024,9 +2222,10 @@ function createMcpManager(deps) {
         detachDebugger(wc);
         const reason = String(args.reason || '需要人工协助完成当前操作').trim();
         const waitMode = args.wait === true || (args.wait === undefined && (args.async === false || (args.async === undefined && isLegacyTakeover)));
+        const defaultTimeoutSec = waitMode ? 45 : 300;
         const timeoutMs = args.timeoutSec !== undefined
-          ? Math.round(Math.min(600, Math.max(0.05, Number(args.timeoutSec) || 300)) * 1000)
-          : (args.timeoutMs !== undefined ? Math.min(600000, Math.max(50, Number(args.timeoutMs) || 300000)) : 300000);
+          ? Math.round(Math.min(600, Math.max(0.05, Number(args.timeoutSec) || defaultTimeoutSec)) * 1000)
+          : (args.timeoutMs !== undefined ? Math.min(600000, Math.max(50, Number(args.timeoutMs) || (defaultTimeoutSec * 1000))) : (defaultTimeoutSec * 1000));
         const onTimeout = args.onTimeout === 'keep' ? 'keep' : 'return';
         const startedAt = Date.now();
         const takeoverId = 'tk_' + (takeoverSeq++);
@@ -2059,7 +2258,7 @@ function createMcpManager(deps) {
           if (timer.unref) timer.unref();
           pendingTakeovers.set(takeoverId, { id: takeoverId, taskId: task.id, winId: id, reason, createdAt: startedAt, onTimeout, resolve, timer });
           task.onCancel = () => {
-            resolveTakeover(takeoverId, 'Takeover cancelled.', 'cancelled');
+            resolveTakeover(takeoverId, 'Takeover cancelled by AI client.', 'cancelled', 'Cancelled by AI client.');
           };
           emitToRenderer({
             type: 'takeover-requested',

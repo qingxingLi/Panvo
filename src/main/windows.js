@@ -13,6 +13,74 @@ const SRC_DIR = path.join(__dirname, '..');
 
 function initWindows(ctx) {
   const winsByWcId = new Map();
+  let htmlFsEnteredAt = 0;
+  let htmlFsApplyTimers = [];
+  let htmlFsWatchTimer = null;
+  let htmlFsWatchChecking = false;
+  function clearHtmlFsTimers() {
+    for (const tm of htmlFsApplyTimers) clearTimeout(tm);
+    htmlFsApplyTimers = [];
+    if (htmlFsWatchTimer) { clearInterval(htmlFsWatchTimer); htmlFsWatchTimer = null; }
+    htmlFsWatchChecking = false;
+  }
+  function checkHtmlFsAlive(id, forceExitIfStillFs = false) {
+    if (!id || ctx.htmlFsId !== id || htmlFsWatchChecking) return;
+    const t = ctx.wins.get(id);
+    const wc = t?.view?.webContents;
+    if (!t || !wc || wc.isDestroyed()) { exitHtmlFullscreen(id, { reason: 'missing-view' }); return; }
+    htmlFsWatchChecking = true;
+    wc.executeJavaScript('Boolean(document.fullscreenElement || document.webkitFullscreenElement)')
+      .then(inDomFs => {
+        htmlFsWatchChecking = false;
+        if (ctx.htmlFsId !== id) return;
+        if (!inDomFs && (Date.now() - htmlFsEnteredAt > 600 || forceExitIfStillFs)) {
+          exitHtmlFullscreen(id, { reason: 'dom-fs-ended' });
+        } else if (inDomFs && forceExitIfStillFs) {
+          ctx.exitHtmlFsInView(t);
+          setTimeout(() => checkHtmlFsAlive(id, false), 180);
+        }
+      })
+      .catch(() => { htmlFsWatchChecking = false; });
+  }
+  function startHtmlFsWatch(id) {
+    if (htmlFsWatchTimer) { clearInterval(htmlFsWatchTimer); htmlFsWatchTimer = null; }
+    htmlFsWatchTimer = setInterval(() => {
+      if (ctx.htmlFsId !== id) { clearHtmlFsTimers(); return; }
+      checkHtmlFsAlive(id, false);
+    }, 300);
+  }
+  function exitHtmlFullscreen(id, opts = {}) {
+    const targetId = id || ctx.htmlFsId;
+    if (!targetId) return;
+    const wasActive = ctx.htmlFsId === targetId;
+    if (wasActive || !id) {
+      ctx.htmlFsId = null;
+      clearHtmlFsTimers();
+    }
+    ctx.lastWinOrderKey = '';
+    ctx.viewsHidden = false;
+    const t = ctx.wins.get(targetId);
+    if (t && t.view && !t.view.webContents.isDestroyed()) {
+      try { t.view.setBorderRadius(12); } catch {}
+      if (t._preFsBounds && t._preFsBounds.width >= 100 && t._preFsBounds.height >= 80) {
+        try { t.view.setBounds(t._preFsBounds); } catch {}
+      }
+      t._preFsBounds = null;
+      t.bounds = null;
+      if (opts.exitDom) ctx.exitHtmlFsInView(t);
+    }
+    ctx.sendMain('html-fullscreen', { id: targetId, full: false });
+    if (!opts.fromLeaveWinFs && ctx.win && !ctx.win.isDestroyed() && ctx.win.isFullScreen() && !ctx.winWasFullScreenBeforeHtmlFs) {
+      ctx.winWasFullScreenBeforeHtmlFs = false;
+      ctx.win.setFullScreen(false);
+    } else {
+      ctx.winWasFullScreenBeforeHtmlFs = false;
+    }
+    ctx.sendMain('relayout');
+    setTimeout(() => ctx.sendMain('relayout'), 80);
+    setTimeout(() => ctx.sendMain('relayout'), 260);
+    setTimeout(() => ctx.sendMain('relayout'), 600);
+  }
 
   function isMobileActive(t, pref) {
     const p = pref || ctx.getSitePref(t?.siteKey);
@@ -75,16 +143,23 @@ function initWindows(ctx) {
     const de = document.documentElement, bd = document.body;
     const vpMeta = document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '';
     const hasMobileVp = /width\\s*=\\s*device-width/i.test(vpMeta);
-    let sw = Math.max(de ? de.scrollWidth : 0, bd ? bd.scrollWidth : 0);
+    const deOx = de ? getComputedStyle(de).overflowX : '';
+    const bdOx = bd ? getComputedStyle(bd).overflowX : '';
+    const rootClipped = deOx === 'hidden' || deOx === 'clip' || bdOx === 'hidden' || bdOx === 'clip';
+    let sw = rootClipped ? vw : Math.max(de ? de.scrollWidth : 0, bd ? bd.scrollWidth : 0);
+    let contentW = 0;
     const sels = 'body > *, #app > *, #i_cecream > *, header, nav, main, [class*="header"], [class*="layout"], [class*="container"], [class*="wrapper"]';
     const nodes = document.querySelectorAll(sels);
     const cap = Math.min(nodes.length, 60);
     for (let i = 0; i < cap; i++) {
       const el = nodes[i];
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 200 || r.height < 20) continue;
-      const st = getComputedStyle(el);
+      if (r.right <= 0 || r.left >= vw) continue;
       if (st.position === 'fixed' && r.width <= vw) continue;
+      if (st.position === 'absolute' && r.width > vw * 1.8) continue;
       let clipped = false, p = el.parentElement;
       while (p && p !== de && p !== bd) {
         const ox = getComputedStyle(p).overflowX;
@@ -93,9 +168,13 @@ function initWindows(ctx) {
       }
       if (clipped) continue;
       const mw = parseFloat(st.minWidth) || 0;
-      sw = Math.max(sw, Math.ceil(r.right), Math.ceil(mw));
+      const validMw = (mw > 200 && mw <= 2200) ? Math.ceil(mw) : 0;
+      if (!rootClipped) sw = Math.max(sw, Math.ceil(r.right), validMw);
+      else if (validMw > vw) sw = Math.max(sw, validMw);
+      if (validMw) contentW = Math.max(contentW, validMw);
+      if (r.width < vw - 16) contentW = Math.max(contentW, Math.ceil(r.width));
     }
-    return { vw, sw, hasMobileVp };
+    return { vw, sw, contentW, hasMobileVp };
   })()`;
   async function applyAutoFit(t) {
     if (!t || !t.view || t.view.webContents.isDestroyed()) return;
@@ -166,8 +245,16 @@ function initWindows(ctx) {
         const availW = t.bounds.width;
         if (m.sw > m.vw + 12) {
           t.naturalContentW = Math.ceil(m.sw);
-        } else if (t.naturalContentW && m.vw >= t.naturalContentW && Math.abs(curZoom - baseZoom) < 0.03) {
-          t.naturalContentW = 0;
+        } else if (t.naturalContentW) {
+          const cw = Number(m.contentW) || 0;
+          if (cw > 200 && cw + 12 < t.naturalContentW) {
+            t.naturalContentW = cw * baseZoom <= availW + 12 ? 0 : Math.ceil(cw);
+          } else if (m.vw >= t.naturalContentW && availW >= t.naturalContentW * baseZoom - 12) {
+            t.naturalContentW = 0;
+          } else if (cw === 0 && curZoom < baseZoom - 0.03 && (t._fitResetCount || 0) < 2) {
+            t._fitResetCount = (t._fitResetCount || 0) + 1;
+            t.naturalContentW = 0;
+          }
         }
         t._lastFitW = availW;
         const neededW = (t.naturalContentW || 0) * baseZoom;
@@ -472,7 +559,7 @@ function initWindows(ctx) {
       clearTimeout(t.fitTimer2);
       t.fitTimer2 = setTimeout(() => applyAutoFit(t), 1100);
     });
-    wc.on('did-navigate', (e, u) => { t.naturalContentW = 0; t.pipContentW = 0; t._lastFitW = 0; t.isMobileViewport = false; sync(); if (!t.incognito) ctx.addHistory(u, wc.getTitle(), { aiManaged: !!t.aiManaged, aiClientName: t.aiOwnerClientName || '', profileId: t.profileId || '' }); });
+    wc.on('did-navigate', (e, u) => { t.naturalContentW = 0; t.pipContentW = 0; t._lastFitW = 0; t._fitResetCount = 0; t.isMobileViewport = false; sync(); if (!t.incognito) ctx.addHistory(u, wc.getTitle(), { aiManaged: !!t.aiManaged, aiClientName: t.aiOwnerClientName || '', profileId: t.profileId || '' }); });
     wc.on('did-navigate-in-page', () => {
       sync();
       if (!t.naturalContentW || !t.bounds || t._lastFitW !== t.bounds.width) {
@@ -634,8 +721,14 @@ function initWindows(ctx) {
       }
     });
     wc.on('enter-html-full-screen', () => {
+      clearHtmlFsTimers();
       if (ctx.htmlFsId !== id) ctx.winWasFullScreenBeforeHtmlFs = !!(ctx.win && !ctx.win.isDestroyed() && ctx.win.isFullScreen());
+      if (!t._preFsBounds && t.bounds && t.bounds.width >= 100 && t.bounds.height >= 80) {
+        t._preFsBounds = { ...t.bounds };
+      }
       ctx.htmlFsId = id;
+      htmlFsEnteredAt = Date.now();
+      ctx.viewsHidden = false;
       closePopView();
       closeFindView();
       if (ctx.edgeView) ctx.edgeView.setVisible(false);
@@ -656,31 +749,31 @@ function initWindows(ctx) {
         if (!t.visible) { t.view.setVisible(true); t.visible = true; }
       };
       applyFullBounds();
-      setTimeout(applyFullBounds, 120);
-      setTimeout(applyFullBounds, 450);
-      ctx.win?.webContents.send('html-fullscreen', { id, full: true });
+      htmlFsApplyTimers.push(setTimeout(applyFullBounds, 120), setTimeout(applyFullBounds, 450));
+      startHtmlFsWatch(id);
+      ctx.sendMain('html-fullscreen', { id, full: true });
     });
     wc.on('leave-html-full-screen', () => {
-      if (ctx.htmlFsId === id) ctx.htmlFsId = null;
-      ctx.lastWinOrderKey = '';
-      t.view.setBorderRadius(12);
-      t.bounds = null;
-      ctx.win?.webContents.send('html-fullscreen', { id, full: false });
-      if (ctx.win && !ctx.win.isDestroyed() && ctx.win.isFullScreen() && !ctx.winWasFullScreenBeforeHtmlFs) {
-        ctx.winWasFullScreenBeforeHtmlFs = false;
-        ctx.win.setFullScreen(false);
-      } else {
-        ctx.winWasFullScreenBeforeHtmlFs = false;
-      }
-      setTimeout(() => ctx.win?.webContents.send('relayout'), 120);
-      setTimeout(() => ctx.win?.webContents.send('relayout'), 450);
-      setTimeout(() => ctx.win?.webContents.send('relayout'), 800);
+      exitHtmlFullscreen(id, { reason: 'leave-html-full-screen' });
     });
     wc.on('render-process-gone', (e, details) => {
       if (details?.reason && details.reason !== 'clean-exit') {
         console.error('[render-process-gone]', id, details.reason, t.url);
         if (t.url && !t.url.startsWith('data:')) {
-          setTimeout(() => { try { if (!wc.isDestroyed()) wc.reload(); } catch {} }, 120);
+          const now = Date.now();
+          t._crashTimes = (t._crashTimes || []).filter(ts => now - ts < 15000);
+          t._crashTimes.push(now);
+          if (t._crashTimes.length <= 2) {
+            const delay = t._crashTimes.length === 1 ? 400 : 1200;
+            setTimeout(() => { try { if (!t._closed && !wc.isDestroyed()) wc.reload(); } catch {} }, delay);
+          } else {
+            const dark = nativeTheme.shouldUseDarkColors;
+            const failedUrl = t.url;
+            t.loading = false; t.failedUrl = failedUrl; ctx.sendState();
+            const escH = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+            const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>页面渲染异常</title><style>*{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}body{height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:${dark ? '#16171b' : '#f5f6f9'};color:${dark ? '#f5f5f7' : '#1d1d1f'}}.box{max-width:400px;width:100%;text-align:center;padding:32px 26px;border-radius:24px;background:${dark ? 'rgba(38,40,48,.92)' : 'rgba(255,255,255,.94)'};border:1px solid ${dark ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.08)'}}h3{font-size:17px;font-weight:600;margin-bottom:8px}p{font-size:13px;opacity:.65;line-height:1.55;margin-bottom:18px}a{display:inline-flex;align-items:center;justify-content:center;padding:9px 22px;border-radius:999px;font-size:13.5px;font-weight:600;text-decoration:none;background:${dark ? '#f5f5f7' : '#1d1d1f'};color:${dark ? '#111' : '#fff'}}</style></head><body><div class="box"><h3>页面渲染进程异常</h3><p>该网页连续崩溃已暂停自动刷新（${escH(details.reason)}），请点击下方按钮手动重新加载。</p><a href="${escH(failedUrl)}">重新加载</a></div></body></html>`;
+            wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+          }
         }
       }
     });
@@ -894,7 +987,7 @@ function initWindows(ctx) {
       try { ctx.chromeExts.addTab(wc, ctx.win); ctx.chromeExts.selectTab(wc); } catch (err) { console.warn('[ext] addTab:', err.message); }
     }
     if (!isIncog && initialKey && ctx.bgMonitors.has(initialKey)) ctx.stopBgMonitor(initialKey);
-    wc.loadURL(ctx.normalizeInput(url || 'about:blank')).catch(() => {});
+    if (!opts?.deferLoad) wc.loadURL(ctx.normalizeInput(url || 'about:blank')).catch(() => {});
     ctx.sendState();
     return id;
   }
@@ -907,10 +1000,7 @@ function initWindows(ctx) {
     ctx.mediaClock.delete(id);
     if (t.wcId) winsByWcId.delete(t.wcId);
     if (ctx.htmlFsId === id) {
-      ctx.htmlFsId = null;
-      ctx.lastWinOrderKey = '';
-      ctx.sendMain('html-fullscreen', { id, full: false });
-      ctx.sendMain('relayout');
+      exitHtmlFullscreen(id, { reason: 'close-win' });
     }
     if (ctx.findTargetId === id) closeFindView();
     if (ctx.popOpenState) closePopView();
@@ -962,15 +1052,16 @@ function initWindows(ctx) {
     }
     menu.popup({ window: ctx.win });
   }
+  const isWinPlatform = process.platform === 'win32';
   const DEFAULT_SHORTCUTS = {
     'cmd-palette': 'CmdOrCtrl+K',
     'focus-address': 'CmdOrCtrl+L',
     'new-window': 'CmdOrCtrl+N',
     'close-window': 'CmdOrCtrl+W',
     'close-all-windows': 'Shift+CmdOrCtrl+W',
-    'switch-window': 'Alt+Tab',
-    'back': 'CmdOrCtrl+[',
-    'forward': 'CmdOrCtrl+]',
+    'switch-window': isWinPlatform ? 'CmdOrCtrl+Tab' : 'Alt+Tab',
+    'back': isWinPlatform ? 'Alt+ArrowLeft' : 'CmdOrCtrl+[',
+    'forward': isWinPlatform ? 'Alt+ArrowRight' : 'CmdOrCtrl+]',
     'reload': 'CmdOrCtrl+R',
     'hard-reload': 'Shift+CmdOrCtrl+R',
     'toggle-focus-mode': 'Shift+CmdOrCtrl+F',
@@ -1046,6 +1137,9 @@ function initWindows(ctx) {
     const k = (input.key || '').toLowerCase(), wc = ctx.wins.get(id)?.view.webContents;
     const act = fn => { e.preventDefault(); fn(); };
     if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'escape') return act(() => { stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win.webContents.send('menu-action', 'switch-win-cancel'); });
+    if (ctx.htmlFsId === id && k === 'escape') {
+      setTimeout(() => checkHtmlFsAlive(id, true), 180);
+    }
     if ((ctx.switcherArmed || ctx.switcherVisible) && (k === 'enter' || k === ' ')) return act(() => { stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win.webContents.send('menu-action', 'switch-win-commit'); });
     if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowright') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-next'));
     if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowleft') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-prev'));
@@ -1136,6 +1230,10 @@ function initWindows(ctx) {
     }
     ctx.win.on('resize', () => {
       if (ctx.htmlFsId && ctx.wins.has(ctx.htmlFsId)) {
+        if (!ctx.win.isFullScreen() && Date.now() - htmlFsEnteredAt > 600) {
+          checkHtmlFsAlive(ctx.htmlFsId, false);
+          return;
+        }
         const t = ctx.wins.get(ctx.htmlFsId);
         const cb = ctx.win.getContentBounds();
         t.view.setBounds({ x: 0, y: 0, width: cb.width, height: cb.height });
@@ -1152,19 +1250,12 @@ function initWindows(ctx) {
       }
     });
     ctx.win.on('leave-full-screen', () => {
-      ctx.winWasFullScreenBeforeHtmlFs = false;
-      let targetFt = ctx.focusedId ? ctx.wins.get(ctx.focusedId) : null;
       if (ctx.htmlFsId) {
-        const oldFsId = ctx.htmlFsId;
-        ctx.htmlFsId = null;
-        const ft = ctx.wins.get(oldFsId);
-        if (ft) targetFt = ft;
-        if (ft && ft.view && !ft.view.webContents.isDestroyed()) {
-          ft.view.setBorderRadius(12);
-          ft.bounds = null;
-        }
-        ctx.win?.webContents.send('html-fullscreen', { id: oldFsId, full: false });
+        exitHtmlFullscreen(ctx.htmlFsId, { fromLeaveWinFs: true, exitDom: true });
+        return;
       }
+      ctx.winWasFullScreenBeforeHtmlFs = false;
+      const targetFt = ctx.focusedId ? ctx.wins.get(ctx.focusedId) : null;
       ctx.exitHtmlFsInView(targetFt);
       ctx.lastWinOrderKey = '';
       setTimeout(() => ctx.sendMain('relayout'), 60);
@@ -1186,6 +1277,7 @@ function initWindows(ctx) {
     ctx.win.on('focus', () => { if (ctx.edgeView && !edgeGuideTimer) startEdgeGuideLoop(); });
     ctx.win.on('closed', () => {
       ctx.rendererExternalUrlReady = false;
+      clearHtmlFsTimers();
       stopSwitcherModWatch();
       if (edgeGuideTimer) { clearInterval(edgeGuideTimer); edgeGuideTimer = null; }
       ctx.flushStoreSave();
@@ -1743,7 +1835,7 @@ function initWindows(ctx) {
       ]},
       { label: M.window, submenu: [
         { label: M.nextWin, click: act('switch-win-next') },
-        { label: M.min, accelerator: 'CmdOrCtrl+M', click: act('minimize') },
+        { label: M.min, ...(isMac ? { accelerator: 'CmdOrCtrl+M' } : {}), click: act('minimize') },
         { type: 'separator' },
         { label: M.fill, click: act('tile-fill') },
         { label: M.left, click: act('tile-left') },
@@ -1818,7 +1910,12 @@ function initWindows(ctx) {
       t.effectiveZoom = baseZoom;
       try { wc.setZoomFactor(baseZoom); } catch {}
       wc.setUserAgent(wantUA);
-      if (allowReload && t.url && !t.url.startsWith('about:')) { wc.reload(); reloaded = true; }
+      const now = Date.now();
+      if (allowReload && t.url && !t.url.startsWith('about:') && now - (t._lastAutoModeReloadAt || 0) >= 1500) {
+        t._lastAutoModeReloadAt = now;
+        wc.reload();
+        reloaded = true;
+      }
     }
     if (changed) ctx.sendState();
     return reloaded;

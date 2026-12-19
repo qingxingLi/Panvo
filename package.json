@@ -1,7 +1,7 @@
 {
   "name": "panvo",
   "productName": "Panvo",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Panvo — 以 Chrome 内核为核心、桌面为表达方式的 macOS Web OS 浏览器",
   "main": "src/main.js",
   "license": "SEE LICENSE IN LICENSE",
