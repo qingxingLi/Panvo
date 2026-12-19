@@ -1217,17 +1217,21 @@ function initWindows(ctx) {
     wc.on('input-event', (_e, ev) => {
       if (ev?.type === 'mouseDown' && t.visible && !t._closed) {
         t._lastMouseDownAt = Date.now();
-        if (t.aiManaged && t.aiPip) {
-          if (isCursorInAiBounds()) ctx.win.webContents.send('win-focused', id);
-        } else {
-          closePopView();
-          if (ctx.focusedId !== id) ctx.win.webContents.send('win-focused', id);
+        if (t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) {
+          if (t.aiPip && t.aiLocation !== 'drawer' && isCursorInAiBounds()) {
+            closePopView();
+            wc.executeJavaScript('window.getSelection?.()?.removeAllRanges?.()').catch(() => {});
+            ctx.win.webContents.send('mcp-event', { type: 'ai-pip-clicked', winId: id });
+          }
+          return;
         }
+        closePopView();
+        if (ctx.focusedId !== id) ctx.win.webContents.send('win-focused', id);
       }
     });
     wc.on('focus', () => {
       if (!t.visible || t._closed) return;
-      if (t.aiManaged && t.aiPip && !isCursorInAiBounds()) return;
+      if (t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) return;
       const recentClick = Date.now() - (t._lastMouseDownAt || 0) < 400;
       if (ctx.focusedId !== id && !recentClick) return;
       if (recentClick) closePopView();

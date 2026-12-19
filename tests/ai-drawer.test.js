@@ -1,0 +1,735 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const path = require('node:path');
+const { installElectronMock } = require('./_electron-mock');
+installElectronMock();
+
+const { createMcpManager } = require('../src/main/mcp');
+const { createWindowSurface, clampDesktopBounds, DEFAULT_LOGICAL_BOUNDS } = require('../src/main/window-surface');
+
+const HTTPS = 'https' + '://';
+
+function makeDrawerTestEnv({ viewport = { width: 1440, height: 900 }, defaultWindowLocation = 'drawer' } = {}) {
+  const fakeStore = {
+    settings: {
+      mcp: {
+        enabled: true,
+        port: 19527,
+        token: 'panvo_drawer_test_token_1234567890',
+        allowEval: false,
+        defaultWindowLocation,
+        savedAiWindows: [],
+        activeAiWindows: [],
+      },
+    },
+  };
+  const wins = new Map();
+  let nextWinId = 700;
+  let raiseSystemOverlaysCalls = 0;
+  let mainWinFocusCalls = 0;
+  const rendererEvents = [];
+  const childViews = new Set();
+
+  const fakeMainWin = {
+    isDestroyed: () => false,
+    isFocused: () => true,
+    isMinimized: () => false,
+    show: () => {},
+    focus: () => {},
+    restore: () => {},
+    getContentBounds: () => ({ x: 0, y: 0, width: viewport.width, height: viewport.height }),
+    contentView: {
+      addChildView: (v) => childViews.add(v),
+      removeChildView: (v) => childViews.delete(v),
+    },
+    webContents: {
+      isDestroyed: () => false,
+      send: (_ch, payload) => rendererEvents.push(payload),
+      focus: () => { mainWinFocusCalls++; },
+    },
+  };
+
+  function makeView(id, initialUrl, hooks = {}) {
+    let curUrl = initialUrl || 'about:blank';
+    let curBounds = { ...DEFAULT_LOGICAL_BOUNDS };
+    let visible = true;
+    let bgThrottling = false;
+    let typedText = '';
+    let clickedCoords = null;
+    const listeners = new Map();
+    const onceListeners = new Map();
+    const emit = (ev, ...a) => {
+      for (const fn of (listeners.get(ev) || [])) fn(...a);
+      const o = onceListeners.get(ev) || [];
+      onceListeners.delete(ev);
+      for (const fn of o) fn(...a);
+    };
+
+    const wc = {
+      id,
+      isDestroyed: () => !wins.has(id),
+      getURL: () => curUrl,
+      getTitle: () => 'Drawer Test Page',
+      getZoomFactor: () => 1,
+      setZoomFactor: () => {},
+      setBackgroundThrottling: (val) => { bgThrottling = !!val; },
+      loadURL: async (u) => {
+        curUrl = u;
+        setImmediate(() => emit('did-stop-loading'));
+      },
+      executeJavaScript: async (code) => {
+        const s = String(code || '');
+        if (s.includes('queryDeep') || s.includes('querySelector')) return { found: true, matched: true };
+        if (s.includes('devicePixelRatio')) {
+          return { width: curBounds.width, height: curBounds.height, devicePixelRatio: 1 };
+        }
+        return { ok: true };
+      },
+      on: (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); },
+      once: (ev, fn) => { if (!onceListeners.has(ev)) onceListeners.set(ev, []); onceListeners.get(ev).push(fn); },
+      removeListener: (ev, fn) => { listeners.set(ev, (listeners.get(ev) || []).filter(x => x !== fn)); },
+      debugger: {
+        isAttached: () => true,
+        attach: () => {},
+        detach: () => {},
+        on: () => {},
+        sendCommand: async (method, params) => {
+          if (method === 'Page.captureScreenshot') {
+            if (typeof hooks.onScreenshot === 'function') {
+              await hooks.onScreenshot({ id, curBounds, visible });
+            }
+            return { data: Buffer.from('fakepng').toString('base64') };
+          }
+          if (method === 'Accessibility.getFullAXTree') {
+            return {
+              nodes: [
+                {
+                  nodeId: '0',
+                  role: { value: 'RootWebArea' },
+                  childIds: ['1', '2'],
+                },
+                {
+                  nodeId: '1',
+                  backendDOMNodeId: 101,
+                  role: { value: 'button' },
+                  name: { value: 'Next' },
+                },
+                {
+                  nodeId: '2',
+                  backendDOMNodeId: 102,
+                  role: { value: 'textbox' },
+                  name: { value: 'Query' },
+                },
+              ],
+            };
+          }
+          if (method === 'DOM.getBoxModel') {
+            assert.ok(curBounds.width > 0 && curBounds.height > 0, 'Sleeping view bounds must NEVER be 0x0');
+            return { model: { content: [10, 10, 110, 10, 110, 40, 10, 40] } };
+          }
+          if (method === 'Input.dispatchMouseEvent' && params?.type === 'mousePressed') {
+            clickedCoords = { x: params.x, y: params.y };
+          }
+          if (method === 'Input.insertText') {
+            typedText += String(params?.text || '');
+          }
+          if (method === 'Runtime.evaluate') {
+            const expr = String(params?.expression || '');
+            if (expr.includes('devicePixelRatio')) {
+              return { result: { value: { width: curBounds.width, height: curBounds.height, devicePixelRatio: 1 } } };
+            }
+            if (expr.includes('queryDeep') || expr.includes('#ready')) {
+              return { result: { value: true } };
+            }
+            return { result: { value: { x: 60, y: 25, ok: true } } };
+          }
+          return {};
+        },
+      },
+    };
+
+    const view = {
+      webContents: wc,
+      setBounds: (b) => { curBounds = { ...b }; },
+      getBounds: () => ({ ...curBounds }),
+      setVisible: (v) => { visible = !!v; },
+      _inspect: () => ({ curBounds, visible, bgThrottling, typedText, clickedCoords }),
+    };
+    return view;
+  }
+
+  let screenshotHook = null;
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.6' },
+    wins,
+    getMainWin: () => fakeMainWin,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    raiseSystemOverlays: () => { raiseSystemOverlaysCalls++; },
+    createWin: (url, _a, _b, _c, _d, opts = {}) => {
+      const id = nextWinId++;
+      const view = makeView(id, url, {
+        onScreenshot: async (info) => {
+          if (screenshotHook) await screenshotHook(info);
+        },
+      });
+      const w = {
+        id,
+        aiManaged: true,
+        aiPip: true,
+        humanTakeover: false,
+        url,
+        title: 'AI Win',
+        bounds: { ...DEFAULT_LOGICAL_BOUNDS },
+        aiPartition: opts.partition,
+        view,
+      };
+      wins.set(id, w);
+      return id;
+    },
+    closeWin: (id) => wins.delete(id),
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+
+  const bot = mcp.addClient({ name: 'DrawerBot', scopes: ['read', 'interact'] });
+  const ctx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${bot.client.token}` } });
+
+  return {
+    mcp,
+    ctx,
+    wins,
+    fakeStore,
+    rendererEvents,
+    getRaiseOverlayCalls: () => raiseSystemOverlaysCalls,
+    getMainWinFocusCalls: () => mainWinFocusCalls,
+    setScreenshotHook: (fn) => { screenshotHook = fn; },
+  };
+}
+
+// Regression 1: Screenshot wake race
+test('Regression 1: browser_screenshot on drawer window + concurrent browser_set_window_location(desktop) keeps desktop rendering:true', async () => {
+  const env = makeDrawerTestEnv({ defaultWindowLocation: 'drawer' });
+  const openRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'race.local/', alias: 'race-win', waitForLoad: false } },
+  }, env.ctx);
+  const { winId } = JSON.parse(openRes.result.content[0].text);
+  const t = env.wins.get(winId);
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiRendering, false);
+
+  let releaseShot;
+  let shotStarted;
+  const shotStartedP = new Promise(r => { shotStarted = r; });
+  env.setScreenshotHook(async () => {
+    shotStarted();
+    await new Promise(r => { releaseShot = r; });
+  });
+
+  const shotP = env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_screenshot', arguments: { winId } },
+  }, env.ctx);
+
+  await shotStartedP;
+  // Mid-screenshot: move window to desktop
+  const moveRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_set_window_location', arguments: { winId, location: 'desktop' } },
+  }, env.ctx);
+  assert.ok(!moveRes.result.isError, moveRes.result.content?.[0]?.text);
+  releaseShot();
+
+  const shotRes = await shotP;
+  assert.ok(!shotRes.result.isError, shotRes.result.content?.[0]?.text);
+
+  // After screenshot finally runs, window MUST stay on desktop with rendering: true
+  assert.equal(t.aiLocation, 'desktop');
+  assert.equal(t.aiRendering, true);
+  assert.equal(t.view._inspect().visible, true);
+
+  const listRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 4, method: 'tools/call',
+    params: { name: 'browser_list_windows', arguments: {} },
+  }, env.ctx);
+  const winInfo = JSON.parse(listRes.result.content[0].text).windows.find(w => w.winId === winId);
+  assert.equal(winInfo.location, 'desktop');
+  assert.equal(winInfo.rendering, true);
+});
+
+// Regression 2: Full drawer-state MCP pipeline
+test('Regression 2: drawer window full pipeline navigate -> wait -> snapshot -> click -> type -> screenshot keeps non-zero bounds, returns to rendering:false, wakeMs < 500', async () => {
+  const env = makeDrawerTestEnv({ defaultWindowLocation: 'drawer' });
+  const openRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'pipe.local/start', alias: 'pipe-win', waitForLoad: false } },
+  }, env.ctx);
+  const { winId } = JSON.parse(openRes.result.content[0].text);
+  const t = env.wins.get(winId);
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiRendering, false);
+  // Logical bounds preserved (never 0x0) and background throttling NOT forced on
+  assert.equal(t.view._inspect().curBounds.width, 1280);
+  assert.equal(t.view._inspect().curBounds.height, 800);
+  assert.equal(t.view._inspect().bgThrottling, false);
+
+  const navRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_navigate', arguments: { winId, url: HTTPS + 'pipe.local/form' } },
+  }, env.ctx);
+  assert.ok(!navRes.result.isError, navRes.result.content?.[0]?.text);
+
+  const waitRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_wait', arguments: { winId, selector: '#ready', timeoutMs: 2000 } },
+  }, env.ctx);
+  assert.ok(!waitRes.result.isError, waitRes.result.content?.[0]?.text);
+
+  const snapRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 4, method: 'tools/call',
+    params: { name: 'browser_snapshot', arguments: { winId } },
+  }, env.ctx);
+  assert.ok(!snapRes.result.isError, snapRes.result.content?.[0]?.text);
+  const snapData = JSON.parse(snapRes.result.content[0].text);
+  assert.ok(snapData.elementCount >= 2);
+
+  const clickRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 5, method: 'tools/call',
+    params: { name: 'browser_click', arguments: { winId, ref: 'e1' } },
+  }, env.ctx);
+  assert.ok(!clickRes.result.isError, clickRes.result.content?.[0]?.text);
+  assert.ok(t.view._inspect().clickedCoords, 'click dispatched to non-zero coords');
+
+  const typeRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 6, method: 'tools/call',
+    params: { name: 'browser_type', arguments: { winId, text: 'hello drawer' } },
+  }, env.ctx);
+  assert.ok(!typeRes.result.isError, typeRes.result.content?.[0]?.text);
+  assert.equal(t.view._inspect().typedText, 'hello drawer');
+
+  const shotRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 7, method: 'tools/call',
+    params: { name: 'browser_screenshot', arguments: { winId } },
+  }, env.ctx);
+  assert.ok(!shotRes.result.isError, shotRes.result.content?.[0]?.text);
+  const shotMeta = JSON.parse(shotRes.result.content[1].text);
+  assert.equal(typeof shotMeta.wakeMs, 'number');
+  assert.ok(shotMeta.wakeMs < 500, `Expected wakeMs < 500ms, got ${shotMeta.wakeMs}`);
+  // After screenshot finishes, drawer window returns cleanly to sleeping state
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiRendering, false);
+  assert.equal(t.view._inspect().visible, false);
+});
+
+// Regression 3: Takeover round-trip from drawer
+test('Regression 3: drawer window takeover expands to desktop, completed handback returns to drawer sleep, cancelled clears state', async () => {
+  const env = makeDrawerTestEnv({ defaultWindowLocation: 'drawer' });
+  const openRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'login.local/', alias: 'login-win', waitForLoad: false } },
+  }, env.ctx);
+  const { winId } = JSON.parse(openRes.result.content[0].text);
+  const t = env.wins.get(winId);
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiRendering, false);
+
+  // Start synchronous takeover on drawer window
+  const tkP = env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_request_takeover', arguments: { winId, reason: '需要扫码登录', wait: true, timeoutSec: 10 } },
+  }, env.ctx);
+  await new Promise(r => setImmediate(r));
+
+  // Window stays in drawer with red badge / takeover lock until user clicks "前往接管" or drawer card
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiRendering, false);
+  assert.equal(t.humanTakeover, true);
+  assert.ok(env.rendererEvents.some(e => e.type === 'takeover-requested' && e.winId === winId && e.locationBeforeTakeover === 'drawer'));
+
+  // Simulate user clicking "前往接管" / expanding drawer card
+  env.mcp.setAiWindowLocation(winId, 'desktop', { temporary: true });
+  assert.equal(t.aiLocation, 'desktop');
+  assert.equal(t.aiRendering, true);
+
+  const pending = env.mcp.getStatus().pendingTakeovers;
+  assert.equal(pending.length, 1);
+
+  // User completes takeover -> returns automatically to drawer sleep & resolves sync wait
+  env.mcp.resolveTakeover(pending[0].id, '已登录', 'completed');
+  const tkOut = JSON.parse((await tkP).result.content[0].text);
+  assert.equal(tkOut.status, 'completed');
+  assert.equal(t.humanTakeover, false);
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiRendering, false);
+  assert.equal(t.view._inspect().visible, false);
+
+  // Second takeover -> cancelled also returns cleanly to drawer & emits takeover-resolved
+  const tkP2 = env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_request_takeover', arguments: { winId, reason: '二次确认', wait: true, timeoutSec: 10 } },
+  }, env.ctx);
+  await new Promise(r => setImmediate(r));
+  const pending2 = env.mcp.getStatus().pendingTakeovers;
+  env.mcp.cancelTakeover(pending2[0].id, '用户取消');
+  const tkOut2 = JSON.parse((await tkP2).result.content[0].text);
+  assert.equal(tkOut2.status, 'cancelled');
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiRendering, false);
+  assert.ok(env.rendererEvents.some(e => e.type === 'takeover-resolved' && e.winId === winId));
+});
+
+// Regression 4: Out-of-bounds desktop coordinate clamping on smaller viewport restore
+test('Regression 4: saved large-monitor desktop coordinates are clamped inside 1000x700 viewport on restore', () => {
+  const clamped = clampDesktopBounds(
+    { x: 2400, y: 1200, width: 360, height: 260 },
+    { width: 1000, height: 700 }
+  );
+  assert.ok(clamped.x >= 12 && clamped.x + clamped.width <= 1000 - 12, `x out of bounds: ${JSON.stringify(clamped)}`);
+  assert.ok(clamped.y >= 48 && clamped.y + clamped.height <= 700 - 88, `y out of bounds: ${JSON.stringify(clamped)}`);
+
+  const fakeConfig = {
+    activeAiWindows: [
+      {
+        alias: 'big-screen-win',
+        url: HTTPS + 'monitor.local/',
+        location: 'desktop',
+        desktopBounds: { x: 2900, y: 1500, width: 400, height: 300 },
+      },
+    ],
+  };
+  const surface = createWindowSurface({
+    wins: new Map(),
+    getMainWin: () => ({ isDestroyed: () => false, getContentBounds: () => ({ x: 0, y: 0, width: 1000, height: 700 }) }),
+    getConfig: () => fakeConfig,
+    saveStore: () => {},
+  });
+  const restorable = surface.getRestorableActiveWindows();
+  assert.equal(restorable.length, 1);
+  const b = restorable[0].desktopBounds;
+  assert.ok(b.x >= 12 && b.x + b.width <= 1000 - 12);
+  assert.ok(b.y >= 48 && b.y + b.height <= 700 - 88);
+});
+
+// Regression 5: Multi-layer z-order & drawer avoidance layout
+test('Regression 5: open drawer avoidance shifts AI PiP grid left and location transitions always invoke raiseSystemOverlays()', async () => {
+  const env = makeDrawerTestEnv({ defaultWindowLocation: 'drawer' });
+  const openRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'zorder.local/', alias: 'z-win', waitForLoad: false } },
+  }, env.ctx);
+  const { winId } = JSON.parse(openRes.result.content[0].text);
+
+  const before = env.getRaiseOverlayCalls();
+  await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_set_window_location', arguments: { winId, location: 'desktop' } },
+  }, env.ctx);
+  const afterDesktop = env.getRaiseOverlayCalls();
+  assert.ok(afterDesktop > before, 'moving AI window to desktop must call raiseSystemOverlays()');
+
+  await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_set_window_location', arguments: { winId, location: 'drawer' } },
+  }, env.ctx);
+  assert.ok(env.getRaiseOverlayCalls() > afterDesktop, 'moving AI window to drawer must call raiseSystemOverlays()');
+
+  // Verify computeAiPipGrid respects rightOffset when side drawer (width 330px) is open
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const m = src.match(/function computeAiPipGrid\([\s\S]*?\n\}/);
+  assert.ok(m, 'computeAiPipGrid found in windows.js');
+  const sandbox = { DOCK_SAFE: 88, Math, Number };
+  vm.runInNewContext(m[0], sandbox);
+  const noDrawer = sandbox.computeAiPipGrid({ count: 2, innerWidth: 1440, innerHeight: 900, dockTop: 812, rightOffset: 0 });
+  const withDrawer = sandbox.computeAiPipGrid({ count: 2, innerWidth: 1440, innerHeight: 900, dockTop: 812, rightOffset: 330 });
+  const drawerLeft = 1440 - 330;
+  for (const item of withDrawer.items) {
+    assert.ok(item.left + item.width <= drawerLeft - 10, `PiP overlaps open drawer: ${JSON.stringify(item)} vs drawerLeft=${drawerLeft}`);
+  }
+  assert.ok(withDrawer.items[0].left < noDrawer.items[0].left, 'PiP shifts left when drawer opens');
+});
+
+// Regression 6: Auto-grid desktop PiPs do not solidify stale bounds when collapsed into drawer
+test('Regression 6: collapsing auto-grid AI window to drawer preserves null desktopBounds; explicit manual bounds persist and can be cleared', async () => {
+  const env = makeDrawerTestEnv({ defaultWindowLocation: 'desktop' });
+  const openRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'grid.local/', alias: 'grid-win', waitForLoad: false } },
+  }, env.ctx);
+  const { winId } = JSON.parse(openRes.result.content[0].text);
+  const t = env.wins.get(winId);
+  t.bounds = { x: 1120, y: 40, width: 280, height: 220 };
+
+  // Collapse auto-grid window to drawer -> must NOT turn WebContentsView t.bounds into custom aiDesktopBounds
+  const toDrawer = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_set_window_location', arguments: { winId, location: 'drawer' } },
+  }, env.ctx);
+  assert.ok(!toDrawer.result.isError);
+  assert.equal(t.aiDesktopBounds || null, null);
+
+  // Restore to desktop -> desktopBounds stays null so renderer places it in computeAiPipGrid()
+  const backDesktop = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_set_window_location', arguments: { winId, location: 'desktop' } },
+  }, env.ctx);
+  const backData = JSON.parse(backDesktop.result.content[0].text);
+  assert.equal(backData.desktopBounds, null);
+
+  // Explicit manual drag bounds persist and can be cleared with null
+  const manualRes = env.mcp.setAiWindowLocation(winId, 'desktop', { desktopBounds: { x: 200, y: 120, width: 260, height: 240 } });
+  assert.equal(manualRes.ok, true);
+  assert.deepEqual(manualRes.desktopBounds, { x: 200, y: 120, width: 260, height: 240 });
+
+  const clearedRes = env.mcp.setAiWindowLocation(winId, 'desktop', { desktopBounds: null });
+  assert.equal(clearedRes.ok, true);
+  assert.equal(clearedRes.desktopBounds, null);
+});
+
+// Regression 7: Temporary expansion from drawer (approval view / card expand / login / notification) returns to drawer on handback
+test('Regression 7: temporary drawer expansion returns to drawer sleep on handback; explicit pin stays on desktop', async () => {
+  const env = makeDrawerTestEnv({ defaultWindowLocation: 'drawer' });
+  const openRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'approve.local/', alias: 'apr-win', waitForLoad: false } },
+  }, env.ctx);
+  const { winId } = JSON.parse(openRes.result.content[0].text);
+  const t = env.wins.get(winId);
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiRendering, false);
+
+  // Temporary expand (e.g. approval "查看窗口" or drawer card "展开")
+  const tempRes = env.mcp.setAiWindowLocation(winId, 'desktop', { fromRenderer: true, temporary: true });
+  assert.equal(tempRes.ok, true);
+  assert.equal(tempRes.location, 'desktop');
+  assert.equal(tempRes.returnLocation, 'drawer');
+  assert.equal(t.aiReturnLocation, 'drawer');
+
+  // Switch to normal expanded mode (1120x720)
+  env.mcp.setAiWindowMode(winId, 'normal', true, { x: 100, y: 80, width: 1108, height: 670 });
+  assert.equal(t.aiPip, false);
+  assert.equal(t.bounds.width, 1108);
+
+  // User clicks "交还 AI" -> returns directly to drawer sleep & preserves logical bounds (never shrunk to PiP size)
+  const handback = env.mcp.setAiWindowMode(winId, 'pip', true, { x: 1100, y: 40, width: 240, height: 180 });
+  assert.equal(handback.ok, true);
+  assert.equal(handback.returnedToDrawer, true);
+  assert.equal(handback.location, 'drawer');
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiRendering, false);
+  assert.equal(t.aiReturnLocation, null);
+  assert.equal(t.view._inspect().visible, false);
+  assert.equal(t.bounds.width, 1108, 'returning to drawer must NOT overwrite logical viewport with PiP bounds');
+
+  // Explicit pin to desktop (temporary: false) -> expand -> "交还 AI" stays on desktop PiP
+  const pinRes = env.mcp.setAiWindowLocation(winId, 'desktop', { fromRenderer: true });
+  assert.equal(pinRes.returnLocation, null);
+  assert.equal(t.aiReturnLocation, null);
+  env.mcp.setAiWindowMode(winId, 'normal', true, { x: 100, y: 80, width: 1108, height: 670 });
+  const pipRes = env.mcp.setAiWindowMode(winId, 'pip', true, { x: 1100, y: 40, width: 240, height: 180 });
+  assert.equal(pipRes.ok, true);
+  assert.ok(!pipRes.returnedToDrawer);
+  assert.equal(t.aiLocation, 'desktop');
+  assert.equal(t.aiRendering, true);
+  assert.equal(t.bounds.width, 240);
+});
+
+// Regression 8: browser_request_takeover from drawer -> user clicks "交还 AI" preserves logical viewport
+test('Regression 8: drawer takeover handback via setAiWindowMode skips PiP bounds overwrite and keeps logical viewport', async () => {
+  const env = makeDrawerTestEnv({ defaultWindowLocation: 'drawer' });
+  const openRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'tk-bounds.local/', alias: 'tkb-win', waitForLoad: false } },
+  }, env.ctx);
+  const { winId } = JSON.parse(openRes.result.content[0].text);
+  const t = env.wins.get(winId);
+  assert.equal(t.bounds.width, 1280);
+  assert.equal(t.bounds.height, 800);
+
+  const tkP = env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_request_takeover', arguments: { winId, reason: '登录确认', wait: true, timeoutSec: 10 } },
+  }, env.ctx);
+  await new Promise(r => setImmediate(r));
+  // Window stays in drawer until user explicitly clicks "前往接管"
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.humanTakeover, true);
+
+  env.mcp.setAiWindowLocation(winId, 'desktop', { temporary: true });
+  assert.equal(t.aiLocation, 'desktop');
+  assert.equal(t.aiReturnLocation, 'drawer');
+
+  // Renderer clicks "交还 AI" (even if PiP bounds were passed)
+  const handback = env.mcp.setAiWindowMode(winId, 'pip', true, { x: 1150, y: 40, width: 240, height: 180 });
+  assert.equal(handback.returnedToDrawer, true);
+  const tkOut = JSON.parse((await tkP).result.content[0].text);
+  assert.equal(tkOut.status, 'completed');
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiRendering, false);
+  assert.equal(t.bounds.width, 1280, 'drawer sleep logical width must remain 1280, not 240');
+  assert.equal(t.bounds.height, 800, 'drawer sleep logical height must remain 800, not 180');
+});
+
+// Regression 9: Takeover handback + browser_restore_windows must not leave privacyLocked=true or native focus trapped on PiP view
+test('Regression 9: takeover handback and browser_restore_windows keep privacyLocked=false, release focus, and onWinFocused never auto-expands PiP', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const env = makeDrawerTestEnv({ defaultWindowLocation: 'desktop' });
+  const openRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'takeover-focus.local/', alias: 'tkf-win', waitForLoad: false } },
+  }, env.ctx);
+  const { winId } = JSON.parse(openRes.result.content[0].text);
+  const t = env.wins.get(winId);
+  assert.equal(t.humanTakeover, false);
+
+  // Request takeover -> user takes over -> hands back via setAiWindowMode('pip', true)
+  const tkP = env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_request_takeover', arguments: { winId, reason: '人工确认', wait: true, timeoutSec: 10 } },
+  }, env.ctx);
+  await new Promise(r => setImmediate(r));
+  env.mcp.setAiWindowMode(winId, 'normal', true, { x: 100, y: 80, width: 1000, height: 700 });
+  assert.equal(t.humanTakeover, true);
+
+  const beforeFocusCalls = env.getMainWinFocusCalls();
+  const handback = env.mcp.setAiWindowMode(winId, 'pip', true, { x: 1100, y: 40, width: 240, height: 180 });
+  assert.equal(handback.ok, true);
+  assert.equal(handback.privacyLocked, false, 'handback to PiP must clear privacyLocked');
+  assert.equal(t.humanTakeover, false);
+  assert.ok(env.getMainWinFocusCalls() > beforeFocusCalls, 'handback to PiP must shift native focus back to mainWin.webContents');
+  const tkOut = JSON.parse((await tkP).result.content[0].text);
+  assert.equal(tkOut.status, 'completed');
+
+  // browser_restore_windows restores saved PiP window unlocked
+  env.fakeStore.settings.mcp.savedAiWindows = [{
+    alias: 'restored-pip',
+    url: HTTPS + 'restored-pip.local/',
+    title: 'Restored PiP',
+    mode: 'pip',
+    clientId: env.ctx.clientId,
+    clientName: env.ctx.name,
+    partition: env.ctx.partition,
+    savedAt: Date.now(),
+  }];
+  const restoreRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_restore_windows', arguments: { aliases: ['restored-pip'] } },
+  }, env.ctx);
+  const restoreData = JSON.parse(restoreRes.result.content[0].text);
+  assert.equal(restoreData.restoredCount, 1);
+  const restoredWin = env.wins.get(restoreData.windows[0].winId);
+  assert.equal(restoredWin.aiPip, true);
+  assert.equal(restoredWin.humanTakeover, false, 'restored PiP window must not be privacy-locked');
+
+  // Static guard: onWinFocused in renderer/app.js must NOT auto-expand PiP windows
+  const appJs = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const onWinFocusedBlock = appJs.slice(appJs.indexOf('api.onWinFocused('), appJs.indexOf('api.onDownloads('));
+  assert.ok(!onWinFocusedBlock.includes('setAiPipMode'), 'api.onWinFocused must not auto-call setAiPipMode');
+  assert.ok(onWinFocusedBlock.includes("aiLocation==='drawer'"), 'api.onWinFocused must ignore PiP and drawer AI windows');
+
+  // Static guard: ai-pip-clicked is decoupled from focus events and gated on mouseDown + isCursorInAiBounds()
+  const mainWinJs = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
+  const inputEventBlock = mainWinJs.slice(mainWinJs.indexOf("wc.on('input-event'"), mainWinJs.indexOf("wc.on('focus'"));
+  const focusBlock = mainWinJs.slice(mainWinJs.indexOf("wc.on('focus'"), mainWinJs.indexOf('if (!isAi) ctx.focusedId'));
+  assert.ok(inputEventBlock.includes("ev?.type === 'mouseDown'"), 'ai-pip-clicked must be triggered on mouseDown');
+  assert.ok(inputEventBlock.includes('isCursorInAiBounds()'), 'ai-pip-clicked must verify cursor is inside AI window bounds');
+  assert.ok(inputEventBlock.includes("type: 'ai-pip-clicked'"), 'input-event must emit ai-pip-clicked via mcp-event');
+  assert.ok(focusBlock.includes("if (t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) return;"), 'wc.on(focus) must remain blocked for PiP/drawer');
+  assert.ok(!focusBlock.includes('ai-pip-clicked'), 'wc.on(focus) must never emit ai-pip-clicked');
+  const pipClickBlock = appJs.slice(appJs.indexOf("d.type==='ai-pip-clicked'"), appJs.indexOf("d.type==='eval-permission-requested'"));
+  assert.ok(pipClickBlock.includes('setAiPipMode(entry[1],false,true)'), 'app.js must expand desktop PiP on ai-pip-clicked');
+});
+
+// Regression 10: Collapse to drawer decouples manual expand from active pending takeover
+test('Regression 10: drawer collapse clears humanTakeover only when no pending takeover, preserves active takeover/privacyLock, resize delegates to reflowAiPipWindows, and eval card highlights once mode', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const env = makeDrawerTestEnv({ defaultWindowLocation: 'desktop' });
+  const openRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'drag-drawer-unlock.local/', alias: 'ddu-win', waitForLoad: false } },
+  }, env.ctx);
+  const { winId } = JSON.parse(openRes.result.content[0].text);
+  const t = env.wins.get(winId);
+
+  // Case A: NO pending takeover — user manually expanded and dragged back into drawer -> clears humanTakeover
+  env.mcp.setAiWindowMode(winId, 'normal', true, { x: 100, y: 80, width: 1000, height: 700 });
+  assert.equal(t.aiPip, false);
+  assert.equal(t.humanTakeover, true);
+  const moveResA = env.mcp.setAiWindowLocation(winId, 'drawer', { fromRenderer: true, desktopBounds: null });
+  assert.equal(moveResA.ok, true);
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiPip, true, 'moving expanded AI window to drawer must reset aiPip=true');
+  assert.equal(t.humanTakeover, false, 'without pending takeover, moving to drawer clears humanTakeover');
+
+  // Case B: ACTIVE pending takeover — collapsing into drawer MUST keep pendingTakeovers & privacyLocked
+  const tkP = env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_request_takeover', arguments: { winId, reason: '登录', wait: true, timeoutSec: 10 } },
+  }, env.ctx);
+  await new Promise(r => setImmediate(r));
+  env.mcp.setAiWindowLocation(winId, 'desktop', { temporary: true });
+  env.mcp.setAiWindowMode(winId, 'normal', true, { x: 100, y: 80, width: 1000, height: 700 });
+  assert.equal(env.mcp.getStatus().pendingTakeovers.length, 1);
+
+  const moveResB = env.mcp.setAiWindowLocation(winId, 'drawer', { fromRenderer: true, desktopBounds: null });
+  assert.equal(moveResB.ok, true);
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiPip, true);
+  assert.equal(t.humanTakeover, true, 'with active pending takeover, collapsing to drawer must keep humanTakeover');
+  assert.equal(env.mcp.getStatus().pendingTakeovers.length, 1, 'pending takeover must remain active until user finishes or cancels');
+
+  // Explicitly finish takeover to resolve cleanly
+  const tid = env.mcp.getStatus().pendingTakeovers[0].id;
+  env.mcp.resolveTakeover(tid, '完成接管', 'completed');
+  const tkOut = JSON.parse((await tkP).result.content[0].text);
+  assert.equal(tkOut.status, 'completed');
+  assert.equal(t.humanTakeover, false);
+
+  const winJs = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const adaptBlock = winJs.slice(winJs.indexOf('function adaptWindowsOnViewportResize()'), winJs.indexOf('function hostKeyOf('));
+  assert.ok(adaptBlock.includes('reflowAiPipWindows()'), 'adaptWindowsOnViewportResize must delegate PiP reflow to reflowAiPipWindows');
+  assert.ok(!adaptBlock.includes('pipLay.rects.get'), 'adaptWindowsOnViewportResize must not overwrite custom PiP positions with grid rects');
+
+  const appJs = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const evalBlock = appJs.slice(appJs.indexOf("d.type==='eval-permission-requested'"), appJs.indexOf("d.type==='dangerous-action-requested'"));
+  assert.ok(evalBlock.includes("d.mode==='once'"), 'eval permission card must dynamically highlight primary button based on d.mode');
+});
+
+// Regression 11: AI drawer & PiP animation choreography wiring
+test('Regression 11: AI animations module loads before ai-drawer, drawer uses full edge slide, single expand button, smooth shrink, no arrange button, and safe glide', () => {
+  const indexHtml = fs.readFileSync(path.join(__dirname, '../src/index.html'), 'utf8');
+  const animIdx = indexHtml.indexOf('renderer/ai-animations.js');
+  const drawerIdx = indexHtml.indexOf('renderer/ai-drawer.js');
+  assert.ok(animIdx > 0 && drawerIdx > animIdx, 'ai-animations.js must load before ai-drawer.js in index.html');
+
+  const drawerCss = fs.readFileSync(path.join(__dirname, '../src/styles/ai-drawer.css'), 'utf8');
+  assert.ok(drawerCss.includes('translate3d(calc(100%'), '#ai-drawer must slide fully off-screen from the right edge');
+  assert.ok(drawerCss.includes('.ai-transfer-ghost') && drawerCss.includes('.ai-ribbon-anim'), 'ribbon extract/collapse CSS classes must exist');
+  assert.ok(drawerCss.includes('.ai-shrink-ghost'), 'smooth GPU shrink ghost style must exist');
+  assert.ok(drawerCss.includes('white-space:nowrap'), 'drawer header text and buttons must not wrap');
+
+  const drawerJs = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-drawer.js'), 'utf8');
+  assert.ok(drawerJs.includes('animateExtractToDesktop') && drawerJs.includes('animateCollapseToDrawer'), 'ai-drawer.js must trigger extract and collapse ribbon animations');
+  assert.ok(drawerJs.includes('animateDrawerCardsFlip'), 'ai-drawer.js must trigger FLIP upward glide for remaining drawer cards');
+  assert.ok(drawerJs.includes('reflowAiPipWindows({animate:true})'), 'toggleDrawer must animate PiP reflow when drawer slides open/closed');
+  assert.ok(!drawerJs.includes('data-aid-pin'), 'drawer card must not have separate pin button');
+  assert.ok(!drawerJs.includes('data-aid-expand'), 'drawer card must not have redundant expand button');
+  assert.ok(!drawerJs.includes('aid-arrange'), 'drawer header must not include redundant arrange button');
+  assert.ok(!drawerJs.includes("'is-fullscreen'") && drawerJs.includes("'win-fs'"), 'ai-drawer.js must clear win-fs rather than is-fullscreen');
+
+  const animJs = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-animations.js'), 'utf8');
+  assert.ok(animJs.includes('animateSmoothShrink'), 'ai-animations.js must define animateSmoothShrink');
+  assert.ok(animJs.includes('activeGlideMap'), 'glidePipWindows must use single module-level activeGlideMap');
+
+  const winJs = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  assert.ok(winJs.includes('glidePipWindows'), 'reflowAiPipWindows must use glidePipWindows for lockstep DOM + WebContentsView glide');
+  assert.ok(winJs.includes('W._pipFlipping'), '_layoutViewsNow guard must include W._pipFlipping');
+  assert.ok(winJs.includes('animateSmoothShrink'), 'setAiPipMode must trigger smooth GPU shrink animation on handback');
+  assert.ok(!winJs.includes("'is-fullscreen'"), 'windows.js must not reference stale is-fullscreen class');
+});

@@ -330,6 +330,7 @@ app.whenReady().then(async () => {
   ctx.mcpManager = createMcpManager({
     app, wins, getMainWin: () => ctx.win, getStore: () => ctx.store, saveStore: ctx.saveStore,
     createWin: ctx.createWin, closeWin: ctx.closeWin, normalizeInput: ctx.normalizeInput, sendState,
+    raiseSystemOverlays: ctx.raiseSystemOverlays,
   });
   ctx.mcpManager.start().catch(err => console.warn('[mcp] start failed:', err?.message || err));
   ctx.appUpdater = createUpdater({
@@ -401,6 +402,7 @@ app.whenReady().then(async () => {
     if (sleptThisTick > 0) sendState();
   }, 25000);
   app.on('before-quit', () => {
+    try { ctx.mcpManager?.snapshotActiveAiWindows?.(); } catch {}
     ctx.flushStoreSave();
     if (ctx.appUpdater) ctx.appUpdater.stopAutoSchedule();
     for (const sk of [...ctx.bgMonitors.keys()]) ctx.stopBgMonitor(sk);

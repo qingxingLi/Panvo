@@ -596,16 +596,17 @@ function wireSettingsPane(body){
     };
     const renderMcpStatus=st=>{
       lastMcpState=st;
-      if(store?.settings)store.settings.mcp={...(store.settings.mcp||{}),enabled:!!st.enabled,allowEval:!!st.allowEval,confirmDangerousActions:st.confirmDangerousActions!==false,port:st.configuredPort||st.port||19527,idleCloseMin:st.idleCloseMin,token:st.token,aiDownloadDir:st.aiDownloadDir||''};
+      if(store?.settings)store.settings.mcp={...(store.settings.mcp||{}),enabled:!!st.enabled,allowEval:!!st.allowEval,confirmDangerousActions:st.confirmDangerousActions!==false,port:st.configuredPort||st.port||19527,idleCloseMin:st.idleCloseMin,defaultWindowLocation:st.defaultWindowLocation||'desktop',token:st.token,aiDownloadDir:st.aiDownloadDir||''};
       const enEl=main.querySelector('#mcp-enable'),evalEl=main.querySelector('#mcp-allow-eval'),dgEl=main.querySelector('#mcp-confirm-danger'),stEl=main.querySelector('#mcp-status-val');
       const portEl=main.querySelector('#mcp-port'),tokEl=main.querySelector('#mcp-token-txt'),dlEl=main.querySelector('#mcp-dl-dir');
-      const cntEl=main.querySelector('#mcp-ai-cnt'),cliCntEl=main.querySelector('#mcp-clients-cnt'),winsEl=main.querySelector('#mcp-ai-wins'),idleEl=main.querySelector('#mcp-idle-close');
+      const cntEl=main.querySelector('#mcp-ai-cnt'),cliCntEl=main.querySelector('#mcp-clients-cnt'),winsEl=main.querySelector('#mcp-ai-wins'),idleEl=main.querySelector('#mcp-idle-close'),locEl=main.querySelector('#mcp-default-location');
       if(enEl){enEl.classList.toggle('on',!!st.enabled);enEl.setAttribute('aria-checked',String(!!st.enabled));}
       if(evalEl){evalEl.classList.toggle('on',!!st.allowEval);evalEl.setAttribute('aria-checked',String(!!st.allowEval));}
       if(dgEl){const dg=st.confirmDangerousActions!==false;dgEl.classList.toggle('on',dg);dgEl.setAttribute('aria-checked',String(dg));}
       if(dlEl)dlEl.textContent=st.aiDownloadDir||st.defaultDownloadDir||'~/Downloads/Panvo-AI';
       if(portEl&&document.activeElement!==portEl)portEl.value=st.configuredPort||st.port||19527;
       if(idleEl){idleEl.value=String(st.idleCloseMin??10);idleEl._gsSync?.();}
+      if(locEl){locEl.value=st.defaultWindowLocation==='drawer'?'drawer':'desktop';locEl._gsSync?.();}
       if(stEl){
         if(st.lastError)stEl.innerHTML=`<span style="color:#ff3b30">${esc(st.lastError)}</span>`;
         else if(st.running)stEl.innerHTML=`<span style="color:#16a34a">● 运行中</span> · ${esc(st.endpoint)}`;
@@ -743,6 +744,13 @@ function wireSettingsPane(body){
       const st=await api.mcpUpdate({port:p}).catch(()=>null);
       if(st){renderMcpStatus(st);toast(st.lastError?st.lastError:`MCP 端口已更新为 ${p}`)}
     });
+    const locSel=main.querySelector('#mcp-default-location');
+    if(locSel)locSel.onchange=async()=>{
+      const v=locSel.value==='drawer'?'drawer':'desktop';
+      const st=await api.mcpUpdate({defaultWindowLocation:v}).catch(()=>null);
+      if(st)renderMcpStatus(st);
+      toast(v==='drawer'?'新打开的 AI 窗口将默认收入侧边抽屉':'新打开的 AI 窗口将默认固定在桌面');
+    };
     const idleSel=main.querySelector('#mcp-idle-close');
     if(idleSel)idleSel.onchange=async()=>{
       const m=Number(idleSel.value);

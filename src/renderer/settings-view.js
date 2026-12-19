@@ -777,6 +777,15 @@ function settingsPane(){
           </div>
         </div>
         <div class="setrow">
+          <span class="set-lbl">默认开窗位置</span><div class="sp"></div>
+          <div class="set-ctl">
+            <select class="set-sel" id="mcp-default-location">
+              <option value="desktop">桌面固定小窗</option>
+              <option value="drawer">收入侧边抽屉</option>
+            </select>
+          </div>
+        </div>
+        <div class="setrow">
           <span class="set-lbl">闲置自动关闭</span><div class="sp"></div>
           <div class="set-ctl">
             <select class="set-sel" id="mcp-idle-close">
