@@ -116,7 +116,7 @@ function createMcpAuth({ getConfig, saveStore, getStatus }) {
     const cfg = getConfig();
     return {
       clientId: 'default',
-      name: 'Default AI',
+      name: '主令牌',
       slug: 'default',
       partition: AI_PARTITION,
       scopes: cfg.allowEval

@@ -202,7 +202,7 @@ function createMcpNetwork({ appRef, wins, getConfig, ensureDebugger, publishPage
     try {
       const cfg = getConfig();
       const baseDir = (cfg.aiDownloadDir && cfg.aiDownloadDir.trim()) || defaultAiDownloadBaseDir();
-      const clientSlug = slugifyClient(winObj?.aiOwnerClientName || 'default');
+      const clientSlug = (!winObj?.aiOwnerClientId || winObj.aiOwnerClientId === 'default') ? 'default' : slugifyClient(winObj?.aiOwnerClientName || 'default');
       const targetDir = path.join(baseDir, clientSlug);
       fs.mkdirSync(targetDir, { recursive: true });
       const rawName = item.getFilename() || ('download-' + Date.now());
@@ -225,7 +225,7 @@ function createMcpNetwork({ appRef, wins, getConfig, ensureDebugger, publishPage
         winId,
         alias: winObj?.aiAlias || null,
         clientId: winObj?.aiOwnerClientId || 'default',
-        clientName: winObj?.aiOwnerClientName || 'Default AI',
+        clientName: winObj?.aiOwnerClientName || '主令牌',
         filename: path.basename(savePath),
         savePath,
         url: item.getURL(),

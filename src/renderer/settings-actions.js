@@ -230,13 +230,14 @@ function wireSettingsPane(body){
     window._panvoDefBrFocusCleanup=()=>{window.removeEventListener('focus',onDefBrFocus);document.removeEventListener('visibilitychange',onDefBrFocus);};
     if(defBrBtn)defBrBtn.onclick=async()=>{
       const r=await api.setDefaultBrowser().catch(()=>null);
+      const isWin=api?.platform==='win32';
       if(r?.ok){
-        defBrTxt.textContent='请在系统弹窗确认';
-        toast('已请求设为默认浏览器');
+        defBrTxt.textContent=r.openedSettings?'请在系统设置中选择':'请在系统弹窗确认';
+        toast(r.openedSettings?'已打开 Windows 默认应用设置，请选择 Panvo':'已请求设为默认浏览器');
         setTimeout(syncDefBr,800);
         setTimeout(syncDefBr,2200);
         setTimeout(syncDefBr,4500);
-      }else toast('请在 macOS「系统设置 → 桌面与程序坞 → 默认网页浏览器」中切换');
+      }else toast(isWin?'请在 Windows「设置 → 应用 → 默认应用」中将 Panvo 设为默认浏览器':'请在 macOS「系统设置 → 桌面与程序坞 → 默认网页浏览器」中切换');
     };
   }
   const dlAct=main.querySelector('#set-dl-act');
@@ -587,7 +588,7 @@ function wireSettingsPane(body){
         const ts=String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0')+':'+String(t.getSeconds()).padStart(2,'0');
         return `<div class="ai-audit-row ${r.ok===false?'is-err':''}">
           <span style="color:var(--muted);font-family:ui-monospace,monospace">${esc(ts)}</span>
-          <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.clientName||r.clientId||'default')}</span>
+          <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.clientName||(r.clientId==='default'?'主令牌':r.clientId)||'主令牌')}</span>
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><code>${esc(r.tool||'')}</code> ${esc(r.summary||r.error||'')}</span>
           <span class="perm-st ${r.ok===false?'err':'ok'}">${r.ok===false?'失败':'成功'}</span>
         </div>`;
@@ -671,7 +672,7 @@ function wireSettingsPane(body){
       const auditSel=main.querySelector('#mcp-audit-filter');
       if(auditSel){
         const cur=auditSel.value;
-        auditSel.innerHTML='<option value="">全部 AI 客户端</option><option value="legacy-default">默认主令牌</option>'+clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+        auditSel.innerHTML='<option value="">全部 AI 客户端</option><option value="default">主令牌</option>'+clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
         auditSel.value=cur;
         auditSel._gsSync?.();
         loadAuditLogs(cur);
@@ -997,10 +998,10 @@ function wireSettingsPane(body){
         const r=await api.testNotification?.({title:'Panvo · 测试通知',body:'实时通知已生效，点击可直接切换回对应网站。'}).catch(()=>null);
         if(r?.suppressed&&r.reason==='style-none')toast('当前提醒方式为「无」，请切换为横幅或提醒后再测试');
         else if(r?.ok)toast('已发送测试通知');
-        else toast('发送失败，请检查 macOS 系统通知权限');
+        else toast(`发送失败，请检查 ${api?.platform==='win32'?'Windows':'macOS'} 系统通知权限`);
       }else if(qAct.value==='mac'){
         await api.requestSysPerm('notifications').catch(()=>{});
-        toast('已打开 macOS 系统通知设置');
+        toast(`已打开 ${api?.platform==='win32'?'Windows':'macOS'} 系统通知设置`);
       }
     };
     const bindNSw=(sel,key)=>{
@@ -1124,7 +1125,7 @@ function wireSettingsPane(body){
       if(k==='touchId'){
         if(r?.ok)toast('Touch ID 验证通过');
         else if(!r?.canceled)toast('当前设备不支持或未启用 Touch ID');
-      }else if(r?.opened){toast('已打开 macOS 系统设置');}
+      }else if(r?.opened){toast(`已打开 ${api?.platform==='win32'?'Windows':'macOS'} 系统设置`);}
       else if(r?.status==='granted'){toast('权限已授予');}
       refreshPerms();
     });
@@ -1170,7 +1171,7 @@ function wireSettingsPane(body){
       if(c)c.textContent='Chromium '+info.chrome;
       if(e)e.textContent='Electron '+info.electron;
       if(a)a.textContent=info.displayVersion||('V'+info.version);
-      if(rt)rt.textContent=`${info.platform==='darwin'?'macOS':info.platform} (${info.arch})`;
+      if(rt)rt.textContent=`${info.platform==='darwin'?'macOS':(info.platform==='win32'?'Windows':info.platform)} (${info.arch})`;
       activeRepo=info.defaultRepo||'qingxingLi/panvo';
       if(rh)rh.textContent=activeRepo;
     });

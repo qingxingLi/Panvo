@@ -145,11 +145,17 @@ function bumpWinZ(W){
     W.el.style.zIndex=zTop;
   }
 }
+function dismissAiAlertsForWin(winId){
+  if(winId===undefined||winId===null||winId==='')return;
+  const escId=CSS.escape(String(winId));
+  document.querySelectorAll(`.panvo-alert[data-login-win="${escId}"],.panvo-alert[data-takeover-win="${escId}"]`).forEach(el=>el.remove());
+}
 function focusWindow(key){
   const W=windows.get(key);if(!W)return;
   closeSearchHistory();closeEngineDropdown();
   bumpWinZ(W);
   windows.forEach((w,k)=>w.el.classList.toggle('focused',k===key));
+  if(W.kind==='web'&&W.aiManaged&&!W.aiPip&&W.id)dismissAiAlertsForWin(W.id);
   if(_layoutViewsRaf){cancelAnimationFrame(_layoutViewsRaf);_layoutViewsRaf=0;}
   _layoutViewsNow();
   if(W.kind==='web'&&W.id)api.focusWin(W.id);
@@ -338,6 +344,7 @@ function persistWinSize(W,w,h){
 async function closeWindow(key){
   const W=windows.get(key);if(!W||W.closing||W._closingPrep)return;
   W._closingPrep=true;
+  if(W.aiManaged&&W.aiPip)reflowAiPipWindows();
   W._freezeGen=(W._freezeGen||0)+1;W.freezing=null;
   persistWinSize(W,W.fullscreen?innerWidth:W.el.offsetWidth,W.fullscreen?(innerHeight-34-DOCK_SAFE):W.el.offsetHeight);
   W.anim?.cancel();
@@ -897,43 +904,58 @@ function _layoutViewsNow(){
 }
 function rectsOverlap(a,b){return a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top}
 function rectContains(o,i){return o.left<=i.left+1&&o.right>=i.right-1&&o.top<=i.top+1&&o.bottom>=i.bottom-1}
-function calcAiPipLayout(){
-  const pips=[...windows.values()].filter(x=>x.kind==='web'&&x.aiManaged&&x.aiPip&&!x.minimized&&!x.closing&&!x._closingPrep);
-  const w=Math.round(Math.min(280,Math.max(210,innerWidth*0.14)));
-  const topStart=38,gap=8,colGap=10;
-  const dockEl=$('#dock');
-  const dockTop=dockEl?dockEl.getBoundingClientRect().top:(innerHeight-DOCK_SAFE);
-  const availH=Math.max(150,Math.floor(dockTop-topStart-10));
-  const minH=124;
-  const maxH=Math.round(Math.min(300,Math.max(220,innerHeight*0.29)));
-  const cnt=Math.max(1,pips.length);
+function computeAiPipGrid({count,innerWidth:vw,innerHeight:vh,dockTop,dockSafe=DOCK_SAFE}){
+  const cnt=Math.max(1,Math.floor(Number(count)||1));
+  const topStart=38,gap=8,colGap=10,rightMargin=14,leftSafe=12;
+  const rawDockTop=(Number.isFinite(dockTop)&&dockTop>0)?dockTop:(vh-dockSafe);
+  const safeBottom=Math.min(rawDockTop,vh-dockSafe)-8;
+  const availH=Math.max(168,Math.floor(safeBottom-topStart));
+  const minH=168;
   const maxPerCol=Math.max(1,Math.floor((availH+gap)/(minH+gap)));
   const cols=Math.max(1,Math.ceil(cnt/maxPerCol));
   const perCol=Math.ceil(cnt/cols);
-  const h=Math.min(maxH,Math.max(minH,Math.floor((availH-gap*(perCol-1))/perCol)));
-  const rects=new Map();
-  pips.forEach((p,idx)=>{
+  const baseW=Math.round(Math.min(280,Math.max(220,vw*0.15)));
+  const maxAvailW=Math.max(160,vw-rightMargin-leftSafe);
+  const maxWForCols=Math.floor((maxAvailW-(cols-1)*colGap)/cols);
+  const w=Math.max(150,Math.min(baseW,maxWForCols));
+  const slotH=Math.max(120,Math.floor((availH-gap*(perCol-1))/perCol));
+  const maxH=cnt===1?Math.min(340,Math.round(w*1.25)):Math.min(440,Math.round(w*1.65));
+  const h=Math.min(slotH,Math.max(minH,maxH));
+  const items=[];
+  for(let idx=0;idx<cnt;idx++){
     const col=Math.floor(idx/perCol);
     const row=idx%perCol;
-    const left=Math.max(12,innerWidth-(col+1)*w-14-col*colGap);
+    const left=Math.max(leftSafe,vw-(col+1)*w-rightMargin-col*colGap);
     const top=topStart+row*(h+gap);
-    rects.set(p,{left,top,width:w,height:h});
+    items.push({left,top,width:w,height:h,col,row});
+  }
+  const totalRightWidth=cols*w+(cols-1)*colGap+rightMargin;
+  return {w,h,cols,perCol,maxPerCol,availH,safeBottom,items,totalRightWidth};
+}
+function calcAiPipLayout(extraCount=0){
+  const pips=[...windows.values()].filter(x=>x.kind==='web'&&x.aiManaged&&x.aiPip&&!x.minimized&&!x.closing&&!x._closingPrep);
+  const dockEl=$('#dock');
+  const dockRect=dockEl?dockEl.getBoundingClientRect():null;
+  const dockTop=(dockRect&&dockRect.height>0&&dockRect.top>0)?dockRect.top:NaN;
+  const grid=computeAiPipGrid({count:Math.max(1,pips.length+(extraCount||0)),innerWidth,innerHeight,dockTop,dockSafe:DOCK_SAFE});
+  const rects=new Map();
+  pips.forEach((p,idx)=>{
+    const it=grid.items[idx];
+    if(it)rects.set(p,{left:it.left,top:it.top,width:it.width,height:it.height});
   });
-  const totalRightWidth=pips.length?(cols*w+(cols-1)*colGap+14):0;
-  return {pips,w,h,cols,perCol,rects,totalRightWidth};
+  const totalRightWidth=pips.length?grid.totalRightWidth:0;
+  return {pips,w:grid.w,h:grid.h,cols:grid.cols,perCol:grid.perCol,rects,items:grid.items,totalRightWidth};
 }
 function aiPipRect(targetW){
-  const lay=calcAiPipLayout();
+  const lay=calcAiPipLayout(targetW?0:1);
   if(targetW&&lay.rects.has(targetW))return lay.rects.get(targetW);
-  const idx=lay.pips.length;
-  const col=Math.floor(idx/Math.max(1,lay.perCol));
-  const row=idx%Math.max(1,lay.perCol);
-  return {left:Math.max(12,innerWidth-(col+1)*lay.w-14-col*10),top:38+row*(lay.h+8),width:lay.w,height:lay.h};
+  const it=lay.items[lay.pips.length]||lay.items[0];
+  return {left:it.left,top:it.top,width:it.width,height:it.height};
 }
 function reflowAiPipWindows(){
   const lay=calcAiPipLayout();
   lay.rects.forEach((pr,p)=>{
-    if(p.dragging||p.animating)return;
+    if(p.dragging||p._pipFlipping)return;
     Object.assign(p.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px'});
   });
   layoutViews();
@@ -949,6 +971,7 @@ async function animateAiPipFlip(W,to,done,opts){
   };
   ensureWinResizeVeil(W);
   W.animating=true;
+  W._pipFlipping=true;
   W._flipCapturing=false;
   W.el.classList.add('animating','resizing');
   const animBox={
@@ -962,7 +985,7 @@ async function animateAiPipFlip(W,to,done,opts){
     W.el.querySelector('img.thumb')?.remove();
     if(api.hideWinNow)await Promise.all([api.hideWinNow([W.id]).catch(()=>{}),freezeP]);
     else{api.winBounds(W.id,null);await freezeP;}
-    if(W._animGen!==gen||W.closing||!W.el.isConnected)return;
+    if(W._animGen!==gen||W.closing||!W.el.isConnected){W._pipFlipping=false;return;}
     const targetBounds=calcBodyBounds(W,to,false);
     if(opts?.syncMcp&&opts?.mode){
       api.mcpSetMode?.(W.id,opts.mode,targetBounds).catch(()=>{});
@@ -971,7 +994,7 @@ async function animateAiPipFlip(W,to,done,opts){
     }
   }else{
     await freezeP;
-    if(W._animGen!==gen||W.closing||!W.el.isConnected)return;
+    if(W._animGen!==gen||W.closing||!W.el.isConnected){W._pipFlipping=false;return;}
   }
   Object.assign(W.el.style,{
     left:Math.round(to.l)+'px',top:Math.round(to.t)+'px',
@@ -980,7 +1003,7 @@ async function animateAiPipFlip(W,to,done,opts){
   });
   const finishFlip=()=>{
     if(W._animGen!==gen)return;
-    W.animating=false;W.anim=null;
+    W.animating=false;W._pipFlipping=false;W.anim=null;
     W.el.classList.remove('animating');
     W.el.style.transform='';W.el.style.transformOrigin='';
     if(W.kind==='web'&&W.id&&!W.aiPip)api.focusWin(W.id);
@@ -996,7 +1019,7 @@ async function animateAiPipFlip(W,to,done,opts){
       {transform:'translate3d(0,0,0) scale(1,1)'}
     ],{duration:260,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'both'});
     wa.onfinish=()=>{try{wa.cancel()}catch{}finishFlip()};
-    W.anim={cancel:()=>{try{wa.cancel()}catch{}W.el.style.transform='';W.el.style.transformOrigin='';}};
+    W.anim={cancel:()=>{W._pipFlipping=false;try{wa.cancel()}catch{}W.el.style.transform='';W.el.style.transformOrigin='';}};
   }else{
     finishFlip();
   }
@@ -1035,13 +1058,16 @@ function setAiPipMode(W,isPip,fromUser=true){
     W.el.classList.remove('ai-pip','pinned');
     bumpWinZ(W);
     windows.forEach(w=>w.el.classList.toggle('focused',w===W));
-    document.querySelector(`.panvo-alert[data-login-win="${CSS.escape(String(W.id||''))}"]`)?.remove();
+    dismissAiAlertsForWin(W.id);
+    const pipLay=calcAiPipLayout();
+    const rightMargin=pipLay.pips.length&&innerWidth-pipLay.totalRightWidth-32>=640?(pipLay.totalRightWidth+14):12;
+    const availW=Math.max(640,innerWidth-12-rightMargin);
     const maxH=Math.max(360,innerHeight-48-DOCK_SAFE);
-    const defW=Math.min(1120,innerWidth-48),defH=Math.min(720,maxH);
-    const nr=W._aiNormalRect||{left:Math.max(24,Math.round((innerWidth-defW)/2)),top:Math.max(44,Math.round((innerHeight-DOCK_SAFE-defH)/2)),width:defW,height:defH};
-    const nw=Math.min(innerWidth-24,Math.max(640,nr.width));
+    const defW=Math.min(1120,availW),defH=Math.min(720,maxH);
+    const nr=W._aiNormalRect||{left:Math.max(12,Math.round(12+(availW-defW)/2)),top:Math.max(44,Math.round((innerHeight-DOCK_SAFE-defH)/2)),width:defW,height:defH};
+    const nw=Math.min(availW,Math.max(640,nr.width));
     const nh=Math.min(maxH,Math.max(420,nr.height));
-    const nl=Math.max(12,Math.min(innerWidth-nw-12,nr.left));
+    const nl=Math.max(12,Math.min(innerWidth-rightMargin-nw,nr.left));
     const nt=Math.max(38,Math.min(innerHeight-DOCK_SAFE-nh,nr.top));
     const to={l:nl,t:nt,w:nw,h:nh};
     if(W.minimized||W.el.offsetWidth<10){
@@ -1060,10 +1086,11 @@ function adaptWindowsOnViewportResize(){
   const vw=innerWidth,vh=innerHeight;
   const maxAvailH=Math.max(340,vh-32-DOCK_SAFE);
   const sx=prevVW>0?vw/prevVW:1,sy=prevVH>0?vh/prevVH:1;
+  const pipLay=calcAiPipLayout();
   windows.forEach(W=>{
     if(W.closing)return;
     if(W.aiManaged&&W.aiPip){
-      const pr=aiPipRect(W);
+      const pr=pipLay.rects.get(W)||aiPipRect(W);
       Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px'});
       return;
     }
@@ -1817,10 +1844,11 @@ function syncWebWindows(){
     el.classList.toggle('is-incog',incog);
     el.classList.toggle('is-ai',aiManaged);
     el.classList.toggle('is-recording',!!W.aiRecording);
+    el.classList.toggle('is-waiting-user',!!W.aiWaitingUser);
     const hasMulti=(W.tabs||[]).length>1;
     const aiOwner=W.aiOwnerClientName||'';
     const aiAlias=W.aiAlias||'';
-    const pillKey=(host||'')+'|'+name+'|'+(st.favicon||'')+'|'+(st.audible?1:0)+'|'+(st.muted?1:0)+'|'+bm+'|'+am+'|'+(incog?1:0)+'|'+(aiManaged?1:0)+'|'+aiOwner+'|'+aiAlias+'|'+(W.aiRecording?1:0)+'|'+(profId||'')+'|'+(prof?.name||'')+'|'+(hasMulti?1:0);
+    const pillKey=(host||'')+'|'+name+'|'+(st.favicon||'')+'|'+(st.audible?1:0)+'|'+(st.muted?1:0)+'|'+bm+'|'+am+'|'+(incog?1:0)+'|'+(aiManaged?1:0)+'|'+aiOwner+'|'+aiAlias+'|'+(W.aiRecording?1:0)+'|'+(W.aiWaitingUser?1:0)+'|'+(profId||'')+'|'+(prof?.name||'')+'|'+(hasMulti?1:0);
     if(compact.dataset.pkey!==pillKey&&!compact.querySelector('.pill-x:active,.tab-audio:active')){
       compact.dataset.pkey=pillKey;
       const isBlank=st.url.startsWith('about:');
@@ -1832,9 +1860,10 @@ function syncWebWindows(){
       const profBadge=prof?`<span class="mode-badge mb-prof" style="background:${esc(profColor)}18;color:${esc(profColor)}" title="独立账号容器：${esc(prof.name)}">${svg('user',11)}</span>`:'';
       const aiLabel=(aiOwner||'AI 协同')+(aiAlias?' · '+aiAlias:'');
       const aiBadge=aiManaged?`<span class="mode-badge mb-ai" title="AI 隔离容器协同窗口（${esc(aiLabel)}）"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg><span class="mb-txt">${esc(aiLabel)}</span></span>`:'';
+      const waitBadge=W.aiWaitingUser?`<span class="mode-badge mb-wait" title="AI 正在等待你完成操作"><span class="mb-txt">AI 等待你操作</span></span>`:'';
       const recBadge=W.aiRecording?`<span class="mode-badge mb-rec" title="正在录制操作步骤"><span class="mb-txt">● 录制中</span></span>`:'';
       const modeBadges=(incog?`<span class="mode-badge mb-incog" title="当前处于无痕模式">${svg('shield',11)}<span class="mb-txt">无痕</span></span>`:'')
-        +aiBadge+recBadge+profBadge
+        +aiBadge+waitBadge+recBadge+profBadge
         +(bm==='auto'?`<span class="mode-badge mb-auto" title="自动模式：窄窗自动切手机版，宽窗自动切电脑版">${svg(am==='mobile'?'smartphone':'monitor',11)}<span class="mb-txt">${am==='mobile'?'自动·手机':'自动'}</span></span>`:'')
         +(bm==='mobile'?`<span class="mode-badge mb-mobile" title="当前处于手机浏览模式">${svg('smartphone',11)}<span class="mb-txt">手机</span></span>`:'')
         +(bm==='reader'?`<span class="mode-badge mb-reader" title="当前处于阅读模式">${svg('book-open',11)}<span class="mb-txt">阅读</span></span>`:'');

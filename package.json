@@ -1,7 +1,7 @@
 {
   "name": "panvo",
   "productName": "Panvo",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Panvo — 以 Chrome 内核为核心、桌面为表达方式的 macOS Web OS 浏览器",
   "main": "src/main.js",
   "license": "SEE LICENSE IN LICENSE",
@@ -25,6 +25,11 @@
     "test": "node --test tests/unit.test.js",
     "lint:syntax": "node --check src/main.js && node --check src/main/store.js && node --check src/main/cert-trust.js && node --check src/main/badges.js && node --check src/main/passwords.js && node --check src/main/windows.js && node --check src/main/sessions.js && node --check src/main/downloads.js && node --check src/main/ipc.js && node --check src/main/mcp.js && node --check src/main/mcp-auth.js && node --check src/main/mcp-network.js && node --check src/main/mcp-replay.js && node --check src/main/mcp-tools.js && node --check src/main/mcp-ax.js && node --check src/main/mcp-recorder.js && node --check src/main/utils.js && node --check src/main/bookmarks-io.js && node --check src/main/logger.js && node --check src/main/updater.js && node --check src/shared/site-key.js && node --check src/preload.js && node --check src/renderer/core.js && node --check src/renderer/windows.js && node --check src/renderer/desktop.js && node --check src/renderer/widgets.js && node --check src/renderer/launchpad.js && node --check src/renderer/i18n.js && node --check src/renderer/history-downloads.js && node --check src/renderer/settings-view.js && node --check src/renderer/settings-actions.js && node --check src/renderer/theme-wallpaper.js && node --check src/renderer/app.js",
     "build:app": "node scripts/build-app.js",
+    "build:ico": "node scripts/build-ico.js",
+    "build:win": "node scripts/build-win.js",
+    "build:win:x64": "node scripts/build-win.js --arch=x64",
+    "build:win:arm64": "node scripts/build-win.js --arch=arm64",
+    "build:win:all": "node scripts/build-win.js --arch=x64 && node scripts/build-win.js --arch=arm64",
     "sign:dev": "bash scripts/sign-dev.sh",
     "build:dmg": "bash scripts/build-dmg.sh"
   },

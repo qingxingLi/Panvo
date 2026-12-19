@@ -393,6 +393,7 @@ test('MCP 13-feature suite: AX diff, danger detect, multi-AI isolation/scopes/lo
   const masterA = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Codex' } });
   const masterB = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'OtherBot' } });
   assert.equal(masterA.clientId, 'default');
+  assert.equal(masterA.name, '主令牌');
   assert.equal(masterB.clientId, 'default');
   assert.equal(masterA.partition, 'persist:cayo_ai_agent');
   assert.equal(mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Claude' } }), null);
@@ -1051,6 +1052,8 @@ test('i18n translateStr translates Settings About & AI Collab strings to English
   assert.equal(translateStr('版本更新状态', 'zh-TW'), '版本更新狀態');
   assert.equal(translateStr('启用本地 MCP 服务', 'zh-TW'), '啟用本機 MCP 服務');
   assert.equal(translateStr('闲置自动关闭', 'zh-TW'), '閒置自動關閉');
+  assert.equal(translateStr('主令牌 · 待命', 'en-US'), 'Master Token · Standby');
+  assert.equal(translateStr('主令牌 · 待命', 'zh-TW'), '主權杖 · 待命');
 });
 
 test('main process boot smoke test: whenReady initializes ctx, store:get, badge pollers, and before-quit without ReferenceError', async () => {
@@ -1239,3 +1242,301 @@ test('main process boot smoke test: whenReady initializes ctx, store:get, badge 
     fs.rmSync(tmpUserData, { recursive: true, force: true });
   }
 });
+
+test('MCP synchronous wait takeover & eval permission: completed, cancelled, timeout (return/keep), annotations, waiting_for_user lock, and wait=false legacy', async () => {
+  const fakeStore = {
+    settings: {
+      mcp: { enabled: true, port: 19527, token: 'panvo_master_sync_wait_1234567890', allowEval: false },
+    },
+  };
+  const wins = new Map();
+  let nextWinId = 200;
+  let currentUrl = HTTPS + 'douyin.local/login';
+  let currentTitle = '抖音登录';
+
+  const makeWc = () => ({
+    isDestroyed: () => false,
+    executeJavaScript: async () => ({ ok: true }),
+    loadURL: async (u) => { currentUrl = u; },
+    getURL: () => currentUrl,
+    getTitle: () => currentTitle,
+    getZoomFactor: () => 1,
+    debugger: { isAttached: () => false, attach: () => {}, detach: () => {}, sendCommand: async () => ({}), on: () => {} },
+    on: () => {},
+    once: () => {},
+    removeListener: () => {},
+  });
+
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.2' },
+    wins,
+    getMainWin: () => null,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: (url, _a, _b, _c, _d, opts = {}) => {
+      const id = nextWinId++;
+      currentUrl = url;
+      wins.set(id, { id, aiManaged: true, aiPip: true, humanTakeover: false, url, title: currentTitle, aiPartition: opts.partition, view: { webContents: makeWc() } });
+      return id;
+    },
+    closeWin: (id) => wins.delete(id),
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+
+  const clientA = mcp.addClient({ name: 'AgentA', scopes: ['read', 'interact'] });
+  const clientB = mcp.addClient({ name: 'AgentB', scopes: ['read', 'interact'] });
+  const ctxA = mcp.authenticateRequest({ headers: { authorization: `Bearer ${clientA.client.token}` } });
+  const ctxB = mcp.authenticateRequest({ headers: { authorization: `Bearer ${clientB.client.token}` } });
+
+  const openRes = await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'douyin.local/login', alias: 'douyin', waitForLoad: false } },
+  }, ctxA);
+  const winId = JSON.parse(openRes.result.content[0].text).winId;
+  const winObj = wins.get(winId);
+
+  // 1. wait=true -> completed path (user logs in, URL updates, annotation added, clicks Done)
+  const completedPromise = mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_request_takeover', arguments: { winId, reason: '请点击获取验证码并登录', wait: true, timeoutSec: 10 } },
+  }, ctxA);
+  await new Promise(r => setImmediate(r));
+  const pending1 = mcp.getStatus().pendingTakeovers;
+  assert.equal(pending1.length, 1);
+
+  // Multi-AI isolation while waiting: AgentB write op must fail with WINDOW_OWNED_BY_OTHER + waiting_for_user
+  const otherBlocked = await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_navigate', arguments: { winId, url: HTTPS + 'evil.local' } },
+  }, ctxB);
+  assert.equal(otherBlocked.result.isError, true);
+  assert.match(otherBlocked.result.content[0].text, /WINDOW_OWNED_BY_OTHER/);
+  assert.match(otherBlocked.result.content[0].text, /waiting_for_user/);
+
+  // Simulate user finishing login + leaving an element annotation
+  currentUrl = HTTPS + 'douyin.local/home';
+  currentTitle = '抖音首页';
+  winObj.aiPendingAnnotations = [{ selector: 'img.avatar', prompt: '转成 WebP' }];
+  mcp.resolveTakeover(pending1[0].id, '登录完成', 'completed');
+
+  const completedRes = await completedPromise;
+  assert.ok(!completedRes.result.isError, completedRes.result.content?.[0]?.text);
+  const completedData = JSON.parse(completedRes.result.content[0].text);
+  assert.equal(completedData.status, 'completed');
+  assert.equal(completedData.winId, winId);
+  assert.equal(typeof completedData.durationMs, 'number');
+  assert.equal(completedData.url, HTTPS + 'douyin.local/home');
+  assert.equal(completedData.title, '抖音首页');
+  assert.deepEqual(completedData.annotations, [{ selector: 'img.avatar', prompt: '转成 WebP' }]);
+  assert.equal(winObj.humanTakeover, false);
+
+  // 2. wait=true -> cancelled path
+  const cancelPromise = mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 4, method: 'tools/call',
+    params: { name: 'browser_request_takeover', arguments: { winId, reason: '需要确认', wait: true, timeoutSec: 10 } },
+  }, ctxA);
+  await new Promise(r => setImmediate(r));
+  const pending2 = mcp.getStatus().pendingTakeovers;
+  assert.equal(pending2.length, 1);
+  mcp.cancelTakeover(pending2[0].id, '用户取消');
+  const cancelRes = await cancelPromise;
+  const cancelData = JSON.parse(cancelRes.result.content[0].text);
+  assert.equal(cancelData.status, 'cancelled');
+  assert.equal(cancelData.winId, winId);
+  assert.deepEqual(cancelData.annotations, []);
+  assert.equal(winObj.humanTakeover, false);
+
+  // 3. wait=true -> timeout with onTimeout='return' (default)
+  const timeoutReturnRes = await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 5, method: 'tools/call',
+    params: { name: 'browser_request_takeover', arguments: { winId, reason: '超时交还测试', wait: true, timeoutSec: 0.06, onTimeout: 'return' } },
+  }, ctxA);
+  const timeoutReturnData = JSON.parse(timeoutReturnRes.result.content[0].text);
+  assert.equal(timeoutReturnData.status, 'timeout');
+  assert.equal(timeoutReturnData.winId, winId);
+  assert.equal(winObj.humanTakeover, false);
+
+  // 4. wait=true -> timeout with onTimeout='keep'
+  const timeoutKeepRes = await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 6, method: 'tools/call',
+    params: { name: 'browser_request_takeover', arguments: { winId, reason: '超时保持测试', wait: true, timeoutSec: 0.06, onTimeout: 'keep' } },
+  }, ctxA);
+  const timeoutKeepData = JSON.parse(timeoutKeepRes.result.content[0].text);
+  assert.equal(timeoutKeepData.status, 'timeout');
+  assert.equal(winObj.humanTakeover, true);
+  winObj.humanTakeover = false;
+
+  // 5. wait=false (default) keeps legacy async behavior unchanged
+  const asyncRes = await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 7, method: 'tools/call',
+    params: { name: 'browser_request_takeover', arguments: { winId, reason: '异步兼容测试', wait: false } },
+  }, ctxA);
+  const asyncData = JSON.parse(asyncRes.result.content[0].text);
+  assert.equal(asyncData.status, 'pending');
+  assert.ok(asyncData.taskId && asyncData.takeoverId);
+  mcp.resolveTakeover(asyncData.takeoverId, 'done');
+
+  // 6. browser_request_eval_permission with wait=true (approved, denied, timeout) & wait=false
+  const evalApproveP = mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 8, method: 'tools/call',
+    params: { name: 'browser_request_eval_permission', arguments: { winId, reason: '读取表格', mode: 'once', wait: true, timeoutSec: 10 } },
+  }, ctxA);
+  await new Promise(r => setImmediate(r));
+  const pendingAp1 = mcp.getStatus().pendingApprovals;
+  assert.equal(pendingAp1.length, 1);
+  await mcp.resolveApproval(pendingAp1[0].id, 'allow_once');
+  const evalApproveData = JSON.parse((await evalApproveP).result.content[0].text);
+  assert.equal(evalApproveData.approved, true);
+  assert.equal(evalApproveData.status, 'approved');
+
+  const evalDenyP = mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 9, method: 'tools/call',
+    params: { name: 'browser_request_eval_permission', arguments: { winId, reason: '拒绝测试', wait: true, timeoutSec: 10 } },
+  }, ctxA);
+  await new Promise(r => setImmediate(r));
+  const pendingAp2 = mcp.getStatus().pendingApprovals;
+  await mcp.resolveApproval(pendingAp2[0].id, 'deny');
+  const evalDenyData = JSON.parse((await evalDenyP).result.content[0].text);
+  assert.equal(evalDenyData.approved, false);
+  assert.equal(evalDenyData.status, 'denied');
+
+  const evalTimeoutRes = await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 10, method: 'tools/call',
+    params: { name: 'browser_request_eval_permission', arguments: { winId, reason: '超时测试', wait: true, timeoutSec: 0.06 } },
+  }, ctxA);
+  const evalTimeoutData = JSON.parse(evalTimeoutRes.result.content[0].text);
+  assert.equal(evalTimeoutData.approved, false);
+  assert.equal(evalTimeoutData.status, 'timeout');
+
+  const evalAsyncRes = await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 11, method: 'tools/call',
+    params: { name: 'browser_request_eval_permission', arguments: { winId, reason: '异步测试', wait: false } },
+  }, ctxA);
+  const evalAsyncData = JSON.parse(evalAsyncRes.result.content[0].text);
+  assert.equal(evalAsyncData.status, 'pending');
+  assert.ok(evalAsyncData.taskId && evalAsyncData.approvalId);
+  await mcp.resolveApproval(evalAsyncData.approvalId, 'deny');
+});
+
+test('AI PiP layout computeAiPipGrid produces uniform sizes, dynamic per-column count, and zero Dock/edge clipping', () => {
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const start = src.indexOf('function computeAiPipGrid(');
+  const end = src.indexOf('\nfunction calcAiPipLayout(', start);
+  assert.ok(start > 0 && end > start, 'computeAiPipGrid found in windows.js');
+  const ctx = vm.createContext({ DOCK_SAFE: 88, Math, Number });
+  vm.runInContext(src.slice(start, end), ctx);
+  const { computeAiPipGrid } = ctx;
+
+  for (const [vw, vh, expectedMaxPerCol] of [
+    [1280, 720, 3],
+    [1440, 900, 4],
+    [1920, 1080, 5],
+  ]) {
+    const dockTop = vh - 88;
+    for (let count = 1; count <= 8; count++) {
+      const g = computeAiPipGrid({ count, innerWidth: vw, innerHeight: vh, dockTop });
+      assert.equal(g.maxPerCol, expectedMaxPerCol, `${vw}x${vh} maxPerCol`);
+      assert.equal(g.items.length, count);
+      for (const it of g.items) {
+        assert.equal(it.width, g.w, 'all PiP cards have identical width');
+        assert.equal(it.height, g.h, 'all PiP cards have identical height');
+        assert.ok(it.top >= 38, 'never overlaps top bar');
+        assert.ok(it.top + it.height <= g.safeBottom, `bottom ${it.top + it.height} <= safeBottom ${g.safeBottom}`);
+        assert.ok(it.left >= 12, 'never overflows left edge');
+        assert.ok(it.left + it.width <= vw - 14, 'never overflows right edge');
+      }
+      if (count <= expectedMaxPerCol) {
+        assert.equal(g.cols, 1);
+        assert.equal(g.perCol, count);
+      } else {
+        assert.ok(g.cols >= 2);
+      }
+    }
+  }
+});
+
+test('updater: pickWinDownloadAsset and pickDownloadAsset select correct platform/arch assets', () => {
+  const { pickMacDownloadAsset, pickWinDownloadAsset, pickDownloadAsset } = require('../src/main/updater');
+  const assets = [
+    { name: 'Panvo-1.0.2-arm64.dmg', browser_download_url: 'asset/mac-arm64.dmg' },
+    { name: 'Panvo-1.0.2-x64.dmg', browser_download_url: 'asset/mac-x64.dmg' },
+    { name: 'Panvo-1.0.2-win-x64-portable.zip', browser_download_url: 'asset/win-x64.zip' },
+    { name: 'Panvo-Setup-1.0.2-win-x64.exe', browser_download_url: 'asset/win-x64.exe' },
+    { name: 'Panvo-Setup-1.0.2-win-arm64.exe', browser_download_url: 'asset/win-arm64.exe' },
+  ];
+  assert.equal(pickWinDownloadAsset(assets, 'x64'), 'asset/win-x64.exe');
+  assert.equal(pickWinDownloadAsset(assets, 'arm64'), 'asset/win-arm64.exe');
+  assert.equal(pickDownloadAsset(assets, { platform: 'win32', arch: 'x64' }), 'asset/win-x64.exe');
+  assert.equal(pickDownloadAsset(assets, { platform: 'darwin', arch: 'arm64' }), 'asset/mac-arm64.dmg');
+  assert.equal(pickMacDownloadAsset([assets[2]], 'x64'), '');
+  assert.equal(pickWinDownloadAsset([assets[2]], 'x64'), 'asset/win-x64.zip');
+  // x64 must never fall back to an arm64-only asset; arm64 may fall back to x64 (emulation)
+  assert.equal(pickWinDownloadAsset([assets[4]], 'x64'), '');
+  assert.equal(pickWinDownloadAsset([assets[3]], 'arm64'), 'asset/win-x64.exe');
+});
+
+test('sessions: parseWindowsProxyOutput parses reg query output accurately', () => {
+  const { parseWindowsProxyOutput } = require('../src/main/sessions');
+  const disabled = parseWindowsProxyOutput(`
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings
+    ProxyEnable    REG_DWORD    0x0
+    ProxyServer    REG_SZ    127.0.0.1:7890
+`);
+  assert.equal(disabled.detected, false);
+  assert.equal(disabled.http, '');
+
+  const simple = parseWindowsProxyOutput(`
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    127.0.0.1:7890
+`);
+  assert.equal(simple.detected, true);
+  assert.equal(simple.http, '127.0.0.1:7890');
+  assert.equal(simple.socks, '');
+
+  const multi = parseWindowsProxyOutput(`
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    http=127.0.0.1:7890;https=127.0.0.1:7890;socks=127.0.0.1:7891
+`);
+  assert.equal(multi.detected, true);
+  assert.equal(multi.http, '127.0.0.1:7890');
+  assert.equal(multi.socks, '127.0.0.1:7891');
+});
+
+test('build: build/icon.ico is a valid multi-resolution ICO file', () => {
+  const icoPath = path.join(__dirname, '../build/icon.ico');
+  assert.ok(fs.existsSync(icoPath), 'build/icon.ico exists');
+  const buf = fs.readFileSync(icoPath);
+  assert.ok(buf.length > 1024, 'icon.ico non-empty');
+  assert.equal(buf.readUInt16LE(0), 0, 'ICO reserved = 0');
+  assert.equal(buf.readUInt16LE(2), 1, 'ICO type = 1');
+  const count = buf.readUInt16LE(4);
+  assert.ok(count >= 1, 'ICO has at least 1 image');
+  const firstOffset = buf.readUInt32LE(6 + 12);
+  assert.deepEqual(
+    buf.subarray(firstOffset, firstOffset + 4),
+    Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    'first ICO frame is valid PNG'
+  );
+});
+
+test('settings-view: formatAccelDisplay adapts shortcut symbols for Windows vs macOS', () => {
+  const vm = require('vm');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-view.js'), 'utf8');
+  const start = src.indexOf('function formatAccelDisplay(');
+  const end = src.indexOf('\nconst SYSTEM_RESERVED_ACCELS=', start);
+  assert.ok(start > 0 && end > start, 'formatAccelDisplay found');
+  const winCtx = vm.createContext({ api: { platform: 'win32' } });
+  vm.runInContext(src.slice(start, end), winCtx);
+  assert.equal(winCtx.formatAccelDisplay('CmdOrCtrl+K'), 'Ctrl+K');
+  assert.equal(winCtx.formatAccelDisplay('Shift+CmdOrCtrl+W'), 'Shift+Ctrl+W');
+  assert.equal(winCtx.formatAccelDisplay('Alt+Tab'), 'Alt+Tab');
+
+  const macCtx = vm.createContext({ api: { platform: 'darwin' } });
+  vm.runInContext(src.slice(start, end), macCtx);
+  assert.equal(macCtx.formatAccelDisplay('CmdOrCtrl+K'), '⌘K');
+  assert.equal(macCtx.formatAccelDisplay('Shift+CmdOrCtrl+W'), '⇧⌘W');
+  assert.equal(macCtx.formatAccelDisplay('Alt+Tab'), '⌥Tab');
+});
+

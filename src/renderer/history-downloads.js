@@ -360,7 +360,7 @@ function downloadsHTML(list){
             <button class="dl-btn danger" data-dl-act="cancel" data-dl-id="${esc(d.id)}" title="取消下载">${svg('x',13)}<span>取消</span></button>`;
     }else if(isDone){
       acts=`${d.path?`<button class="dl-btn primary" data-dl-act="open" data-dl-id="${esc(d.id)}" data-dl-path="${esc(d.path)}" title="打开本地文件">${svg('external-link',13)}<span>打开</span></button>
-            <button class="dl-btn" data-dl-act="show" data-dl-id="${esc(d.id)}" data-dl-path="${esc(d.path)}" title="在访达中显示">${svg('folder-open',13)}<span>访达</span></button>`:''}
+            <button class="dl-btn" data-dl-act="show" data-dl-id="${esc(d.id)}" data-dl-path="${esc(d.path)}" title="${api?.platform==='win32'?'在资源管理器中显示':'在访达中显示'}">${svg('folder-open',13)}<span>${api?.platform==='win32'?'文件夹':'访达'}</span></button>`:''}
             <button class="dl-btn" data-dl-act="remove" data-dl-id="${esc(d.id)}" title="仅删除此条下载记录，保留本地文件"><span>删记录</span></button>
             ${d.path?`<button class="dl-btn danger" data-dl-act="delete-file" data-dl-id="${esc(d.id)}" title="删除下载记录并将本地文件移至系统废纸篓">${svg('trash-2',13)}<span>删文件</span></button>`:''}`;
     }else{

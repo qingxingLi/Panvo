@@ -209,7 +209,7 @@ function createMcpManager(deps) {
       kind,
       status: meta.status || 'pending',
       clientId: meta.clientId || 'default',
-      clientName: meta.clientName || 'Default AI',
+      clientName: meta.clientName || '主令牌',
       winId: meta.winId ?? null,
       summary: meta.summary || kind,
       createdAt: Date.now(),
@@ -322,7 +322,7 @@ function createMcpManager(deps) {
         title: liveTitle,
         mode: t.aiPip ? 'pip' : 'normal',
         clientId: t.aiOwnerClientId || 'default',
-        clientName: t.aiOwnerClientName || 'Default AI',
+        clientName: t.aiOwnerClientName || '主令牌',
         partition: t.aiPartition || AI_PARTITION,
         savedAt: Date.now(),
       };
@@ -359,6 +359,14 @@ function createMcpManager(deps) {
     return Number.isFinite(asNum) ? asNum : null;
   }
 
+  function isWaitingForUser(id) {
+    if (hasPendingTakeover(id)) return true;
+    for (const item of pendingApprovals.values()) {
+      if (item.winId === id) return true;
+    }
+    return false;
+  }
+
   function getAiWin(winIdOrAlias, opts = {}) {
     const id = resolveWinId(winIdOrAlias);
     const t = id !== null ? wins.get(id) : null;
@@ -366,30 +374,50 @@ function createMcpManager(deps) {
     if (!t.aiManaged) throw new Error(`Window ${id} is a user window and cannot be accessed by AI (container isolation enforced).`);
     const wc = t.view?.webContents;
     if (!wc || wc.isDestroyed()) throw new Error(`Window ${id} WebContents is destroyed.`);
-    if (!opts.allowDuringTakeover && isPrivacyLocked(id, t)) {
-      throw new Error(`PRIVACY_LOCKED: Window #${id} is under human takeover. AI inspection, screenshot, eval, and input are blocked until the user returns control.`);
-    }
     if (opts.requireWrite && opts.client) {
       const ownerId = t.aiOwnerClientId;
       if (ownerId && ownerId !== opts.client.clientId) {
-        throw new Error(`WINDOW_OWNED_BY_OTHER: Window #${id}${t.aiAlias ? ` (${t.aiAlias})` : ''} is locked by "${t.aiOwnerClientName || ownerId}". Read-only access allowed until the owner or user releases it.`);
+        const waiting = isWaitingForUser(id) || !!t.humanTakeover;
+        throw new Error(`WINDOW_OWNED_BY_OTHER${waiting ? ' (waiting_for_user)' : ''}: Window #${id}${t.aiAlias ? ` (${t.aiAlias})` : ''} is locked by "${t.aiOwnerClientName || ownerId}"${waiting ? ' and is currently waiting_for_user' : ''}. Read-only access allowed until the owner or user releases it.`);
       }
+    }
+    if (!opts.allowDuringTakeover && isPrivacyLocked(id, t)) {
+      throw new Error(`PRIVACY_LOCKED: Window #${id} is under human takeover. AI inspection, screenshot, eval, and input are blocked until the user returns control.`);
     }
     touchAiWin(t);
     return { id, t, wc };
   }
 
+  function calcPipZoom(t, availW) {
+    const w = Math.max(120, Number(availW || t?.bounds?.width || 240));
+    const base = Math.max(0.24, Math.min(0.36, +(w / 760).toFixed(3)));
+    if (t && t.pipContentW && t.pipContentW > 300 && t.pipContentW * base > w + 8) {
+      return Math.max(0.18, Math.min(base, +((w - 2) / t.pipContentW).toFixed(3)));
+    }
+    return base;
+  }
   function setAiWindowMode(winId, mode, fromRenderer = false, bounds = null, client = null) {
     const { id, t, wc } = getAiWin(winId, { allowDuringTakeover: !!fromRenderer, requireWrite: !fromRenderer, client });
     const isPip = mode === 'pip';
-    const targetZoom = isPip ? 0.36 : 1;
     t.aiPip = isPip;
+    t.naturalContentW = 0;
+    t.pipContentW = 0;
+    t._lastFitW = 0;
+    const targetZoom = isPip
+      ? calcPipZoom(t, (bounds && bounds.width) || t.bounds?.width)
+      : Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
     t.zoom = targetZoom;
     t.effectiveZoom = targetZoom;
     clearTimeout(t._aiZoomFallbackTimer);
+    clearTimeout(t._aiPipZoomTimer);
     if (!isPip) detachDebugger(wc);
     if (fromRenderer) {
       t.humanTakeover = !isPip;
+      if (isPip) {
+        for (const [tid, item] of pendingTakeovers.entries()) {
+          if (item.winId === id) resolveTakeover(tid, '用户点击交还 AI 完成接管', 'completed');
+        }
+      }
       try { wc.setBackgroundThrottling(false); } catch { /* webContents destroyed */ }
       if (bounds && typeof bounds === 'object') {
         const nb = {
@@ -415,10 +443,23 @@ function createMcpManager(deps) {
       emitToRenderer({ type: 'ai-window-mode', winId: id, mode: isPip ? 'pip' : 'normal' });
       t._aiZoomFallbackTimer = setTimeout(() => {
         if (wc.isDestroyed()) return;
-        const z = t.aiPip ? 0.36 : 1;
-        try {
-          if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z);
-        } catch { /* webContents destroyed */ }
+        if (t.aiPip) {
+          const pz = calcPipZoom(t, t.bounds?.width);
+          try {
+            if ((wc.getZoomFactor() || 1) > 0.45) {
+              t.zoom = pz; t.effectiveZoom = pz;
+              wc.setZoomFactor(pz);
+            }
+          } catch { /* webContents destroyed */ }
+        } else {
+          const nz = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+          try {
+            if ((wc.getZoomFactor() || 1) < 0.5) {
+              t.zoom = nz; t.effectiveZoom = nz;
+              wc.setZoomFactor(nz);
+            }
+          } catch { /* webContents destroyed */ }
+        }
       }, 140);
     }
     return { ok: true, winId: id, mode: isPip ? 'pip' : 'normal', privacyLocked: isPrivacyLocked(id, t) };
@@ -547,9 +588,19 @@ function createMcpManager(deps) {
     wc.on('dom-ready', () => {
       const t = wins.get(id);
       if (t && t.aiManaged) {
-        const z = t.aiPip ? 0.36 : 1;
-        t.zoom = z; t.effectiveZoom = z;
-        try { if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z); } catch { /* webContents destroyed */ }
+        if (t.aiPip) {
+          const pz = calcPipZoom(t, t.bounds?.width);
+          try {
+            if ((wc.getZoomFactor() || 1) > 0.45) {
+              t.zoom = pz; t.effectiveZoom = pz;
+              wc.setZoomFactor(pz);
+            }
+          } catch { /* webContents destroyed */ }
+        } else if ((wc.getZoomFactor() || 1) < 0.5) {
+          const nz = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+          t.zoom = nz; t.effectiveZoom = nz;
+          try { wc.setZoomFactor(nz); } catch { /* webContents destroyed */ }
+        }
       }
       reinjectHelpers();
     });
@@ -559,9 +610,19 @@ function createMcpManager(deps) {
       publishPageEvent(id, 'load', { url, title });
       const t = wins.get(id);
       if (t && t.aiManaged) {
-        const z = t.aiPip ? 0.36 : 1;
-        t.zoom = z; t.effectiveZoom = z;
-        try { if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z); } catch { /* webContents destroyed */ }
+        if (t.aiPip) {
+          const pz = calcPipZoom(t, t.bounds?.width);
+          try {
+            if ((wc.getZoomFactor() || 1) > 0.45) {
+              t.zoom = pz; t.effectiveZoom = pz;
+              wc.setZoomFactor(pz);
+            }
+          } catch { /* webContents destroyed */ }
+        } else if ((wc.getZoomFactor() || 1) < 0.5) {
+          const nz = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+          t.zoom = nz; t.effectiveZoom = nz;
+          try { wc.setZoomFactor(nz); } catch { /* webContents destroyed */ }
+        }
         scheduleLoginCheck(id, wc);
       }
       reinjectHelpers();
@@ -856,7 +917,8 @@ function createMcpManager(deps) {
         emitToRenderer({ type: 'approval-resolved', id: approvalId, winId, kind, status: 'timeout' });
         finishTask(taskId, 'timeout', null, `User did not respond within ${timeoutSec}s.`);
         resolve({ status: 'timeout', approved: false });
-      }, timeoutSec * 1000);
+      }, Math.round(timeoutSec * 1000));
+      if (timer.unref) timer.unref();
       pendingApprovals.set(approvalId, {
         id: approvalId,
         taskId,
@@ -885,10 +947,11 @@ function createMcpManager(deps) {
       if (Notification.isSupported()) {
         try {
           const lang = getStore()?.settings?.language || 'zh-CN';
+          const displayName = client.clientId === 'default' ? (lang === 'en-US' ? 'Master Token' : (lang === 'zh-TW' ? '主權杖' : '主令牌')) : client.name;
           const n = new Notification({
             title: kind === 'eval'
-              ? (lang === 'en-US' ? `Panvo · ${client.name} Requests Script Access` : (lang === 'zh-TW' ? `Panvo · ${client.name} 申請暫時指令碼權限` : `Panvo · ${client.name} 申请临时脚本权限`))
-              : (lang === 'en-US' ? `Panvo · ${client.name} Requests Action Confirmation` : (lang === 'zh-TW' ? `Panvo · ${client.name} 請求危險操作確認` : `Panvo · ${client.name} 请求危险操作确认`)),
+              ? (lang === 'en-US' ? `Panvo · ${displayName} Requests Script Access` : (lang === 'zh-TW' ? `Panvo · ${displayName} 申請暫時指令碼權限` : `Panvo · ${displayName} 申请临时脚本权限`))
+              : (lang === 'en-US' ? `Panvo · ${displayName} Requests Action Confirmation` : (lang === 'zh-TW' ? `Panvo · ${displayName} 請求危險操作確認` : `Panvo · ${displayName} 请求危险操作确认`)),
             subtitle: t?.title || (lang === 'en-US' ? 'AI Collab Window' : (lang === 'zh-TW' ? 'AI 協同視窗' : 'AI 协同窗口')),
             body: `${label ? (lang === 'en-US' ? `[${label}] ` : `「${label}」`) : ''}${reason}`,
           });
@@ -948,19 +1011,26 @@ function createMcpManager(deps) {
     }
   }
 
-  function resolveTakeover(takeoverId, note = 'User completed manual action.') {
+  function resolveTakeover(takeoverId, note = 'User completed manual action.', status = 'completed') {
     const item = pendingTakeovers.get(takeoverId);
     if (!item) return { ok: false, error: 'Takeover request not found or already resolved.' };
     clearTimeout(item.timer);
     pendingTakeovers.delete(takeoverId);
+    const finalStatus = status === 'cancelled' ? 'cancelled' : 'completed';
     const t = wins.get(item.winId);
+    const wc = t?.view?.webContents;
+    const liveUrl = (wc && !wc.isDestroyed() && typeof wc.getURL === 'function' ? wc.getURL() : '') || t?.url || '';
+    const liveTitle = (wc && !wc.isDestroyed() && typeof wc.getTitle === 'function' ? wc.getTitle() : '') || t?.title || '';
+    const annotations = Array.isArray(t?.aiPendingAnnotations) ? t.aiPendingAnnotations.splice(0) : [];
     if (t) { t.humanTakeover = false; touchAiWin(t); }
     closeTakeoverNotification(takeoverId);
-    emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: item.winId, status: 'completed' });
-    const resObj = { status: 'completed', note, winId: item.winId, url: t?.url || '', title: t?.title || '' };
-    if (item.taskId) finishTask(item.taskId, 'completed', resObj, null);
+    emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: item.winId, status: finalStatus });
+    const durationMs = Math.max(0, Date.now() - (item.createdAt || Date.now()));
+    const resObj = { status: finalStatus, winId: item.winId, durationMs, url: liveUrl, title: liveTitle, annotations, note };
+    if (item.taskId) finishTask(item.taskId, finalStatus, resObj, finalStatus === 'cancelled' ? 'User cancelled takeover.' : null);
+    sendState();
     item.resolve(resObj);
-    return { ok: true };
+    return { ok: true, status: finalStatus };
   }
 
   const toolSchemaMap = new Map(TOOL_DEFINITIONS.map(t => [t.name, t.inputSchema]));
@@ -1171,7 +1241,9 @@ function createMcpManager(deps) {
         t.aiPartition = client.partition;
         if (wantAlias) t.aiAlias = wantAlias;
         touchAiWin(t);
-        try { wc.setZoomFactor(t.aiPip ? 0.36 : 1); } catch { /* webContents destroyed */ }
+        const initZoom = t.aiPip ? calcPipZoom(t, t.bounds?.width) : (t.aiNormalZoom || 1);
+        t.zoom = initZoom; t.effectiveZoom = initZoom;
+        try { wc.setZoomFactor(initZoom); } catch { /* webContents destroyed */ }
         attachConsoleHook(winId, wc);
         emitToRenderer({
           type: 'ai-window-opened',
@@ -1323,7 +1395,9 @@ function createMcpManager(deps) {
           t.aiPartition = part;
           if (item.alias) t.aiAlias = item.alias;
           touchAiWin(t);
-          try { wc.setZoomFactor(t.aiPip ? 0.36 : 1); } catch { /* webContents destroyed */ }
+          const initZoom = t.aiPip ? calcPipZoom(t, t.bounds?.width) : (t.aiNormalZoom || 1);
+          t.zoom = initZoom; t.effectiveZoom = initZoom;
+          try { wc.setZoomFactor(initZoom); } catch { /* webContents destroyed */ }
           attachConsoleHook(winId, wc);
           emitToRenderer({
             type: 'ai-window-opened',
@@ -1592,11 +1666,17 @@ function createMcpManager(deps) {
           /(^|\/)\.config\/(cayo-browser|panvo)(\/|$)/i,
           /\/Library\/Keychains(\/|$)/i,
           /\/Library\/Application Support\/(Panvo|cayo-browser|Google\/Chrome|Chromium|Microsoft Edge|BraveSoftware|Arc|Firefox)(\/|$)/i,
+          /\/AppData\/(Roaming|Local)\/(Panvo|cayo-browser|Google\/Chrome|Chromium|Microsoft\/Edge|BraveSoftware|Mozilla\/Firefox)(\/|$)/i,
+          /^[a-z]:\/Windows\/(System32|SysWOW64)\/config\/(SAM|SYSTEM|SECURITY)(\/|$)/i,
+          /\/NTUSER\.DAT$/i,
           /(^|\/)(Cookies|Login Data|Local State|Web Data|store\.json|mcp-token|id_rsa|id_ed25519|id_ecdsa|credentials|\.npmrc|\.pypirc|\.netrc)$/i,
           /(^|\/)\.env(\.[^/]+)?$/i,
           /^\/etc\/(shadow|passwd|sudoers)$/i,
         ];
-        const isSensitivePath = (p) => sensitivePatterns.some(re => re.test(p));
+        const isSensitivePath = (p) => {
+          const norm = String(p || '').replace(/\\/g, '/');
+          return sensitivePatterns.some(re => re.test(norm));
+        };
         const cfg = getConfig();
         const home = os.homedir();
         // 默认上传白名单仅放行 Downloads、AI 下载目录与系统临时目录，防止 Documents 等工作目录被误传
@@ -1605,8 +1685,7 @@ function createMcpManager(deps) {
           cfg.aiDownloadDir ? cfg.aiDownloadDir.trim() : '',
           network.defaultAiDownloadBaseDir(),
           os.tmpdir(),
-          '/tmp',
-          '/private/tmp',
+          ...(process.platform !== 'win32' ? ['/tmp', '/private/tmp'] : []),
         ].filter(Boolean);
         const allowedRoots = new Set();
         for (const r of rawRoots) {
@@ -1615,8 +1694,11 @@ function createMcpManager(deps) {
           try { allowedRoots.add(fs.realpathSync(resolved)); } catch { /* directory may not exist yet */ }
         }
         const isAllowedPath = (p) => {
+          const isWin = process.platform === 'win32';
+          const pCmp = isWin ? p.toLowerCase() : p;
           for (const root of allowedRoots) {
-            if (p === root || p.startsWith(root + path.sep)) return true;
+            const rCmp = isWin ? root.toLowerCase() : root;
+            if (pCmp === rCmp || pCmp.startsWith(rCmp + path.sep)) return true;
           }
           return false;
         };
@@ -1876,10 +1958,15 @@ function createMcpManager(deps) {
       }
 
       case 'browser_request_eval_permission': {
-        const { id } = getAiWin(args.winId, { allowDuringTakeover: true });
+        const { id } = getAiWin(args.winId, { allowDuringTakeover: true, requireWrite: true, client });
         const reason = String(args.reason || 'AI 申请临时执行页面脚本').trim();
         const mode = args.mode === 'once' ? 'once' : 'timed';
         const durationSec = Math.min(1800, Math.max(30, Number(args.durationSec) || 300));
+        const waitMode = args.wait === true || (args.wait === undefined && args.async === false);
+        const timeoutSec = args.timeoutSec !== undefined
+          ? Math.min(600, Math.max(0.05, Number(args.timeoutSec) || 300))
+          : 300;
+        const startedAt = Date.now();
         const task = createTask('eval_permission', {
           clientId: client.clientId,
           clientName: client.name,
@@ -1893,9 +1980,10 @@ function createMcpManager(deps) {
           reason,
           label: mode === 'once' ? '仅允许本次执行' : `临时允许 ${Math.round(durationSec / 60)} 分钟`,
           taskId: task.id,
+          timeoutSec,
         });
         task.onCancel = () => resolveApproval(approvalId, 'deny');
-        if (args.async !== false) {
+        if (!waitMode) {
           return {
             content: [{
               type: 'text',
@@ -1912,7 +2000,22 @@ function createMcpManager(deps) {
           };
         }
         const outcome = await promise;
-        return { content: [{ type: 'text', text: JSON.stringify(outcome, null, 2) }] };
+        const approved = !!outcome?.approved;
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              approved,
+              status: approved ? 'approved' : (outcome?.status || 'denied'),
+              winId: id,
+              mode,
+              durationSec: mode === 'once' ? null : durationSec,
+              durationMs: Math.max(0, Date.now() - startedAt),
+              approvalId,
+              taskId: task.id,
+            }, null, 2),
+          }],
+        };
       }
 
       case 'browser_request_takeover': {
@@ -1920,7 +2023,12 @@ function createMcpManager(deps) {
         t.humanTakeover = true;
         detachDebugger(wc);
         const reason = String(args.reason || '需要人工协助完成当前操作').trim();
-        const timeoutMs = args.timeoutMs ? Math.min(600000, Math.max(15000, Number(args.timeoutMs))) : Math.min(600, Math.max(15, Number(args.timeoutSec) || 300)) * 1000;
+        const waitMode = args.wait === true || (args.wait === undefined && (args.async === false || (args.async === undefined && isLegacyTakeover)));
+        const timeoutMs = args.timeoutSec !== undefined
+          ? Math.round(Math.min(600, Math.max(0.05, Number(args.timeoutSec) || 300)) * 1000)
+          : (args.timeoutMs !== undefined ? Math.min(600000, Math.max(50, Number(args.timeoutMs) || 300000)) : 300000);
+        const onTimeout = args.onTimeout === 'keep' ? 'keep' : 'return';
+        const startedAt = Date.now();
         const takeoverId = 'tk_' + (takeoverSeq++);
         const task = createTask('takeover', {
           clientId: client.clientId,
@@ -1932,22 +2040,26 @@ function createMcpManager(deps) {
           const timer = setTimeout(() => {
             pendingTakeovers.delete(takeoverId);
             const cur = wins.get(id);
-            if (cur && cur.aiPip) cur.humanTakeover = false;
+            const curWc = cur?.view?.webContents;
+            const liveUrl = (curWc && !curWc.isDestroyed() && typeof curWc.getURL === 'function' ? curWc.getURL() : '') || cur?.url || '';
+            const liveTitle = (curWc && !curWc.isDestroyed() && typeof curWc.getTitle === 'function' ? curWc.getTitle() : '') || cur?.title || '';
+            const annotations = Array.isArray(cur?.aiPendingAnnotations) ? cur.aiPendingAnnotations.splice(0) : [];
+            if (onTimeout === 'return') {
+              if (cur) { cur.humanTakeover = false; touchAiWin(cur); }
+              emitToRenderer({ type: 'ai-window-mode', winId: id, mode: 'pip' });
+            }
             closeTakeoverNotification(takeoverId);
-            emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: id, status: 'timeout' });
-            finishTask(task.id, 'timeout', null, `User did not respond within ${Math.round(timeoutMs / 1000)}s.`);
+            emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: id, status: 'timeout', onTimeout });
+            const durationMs = Math.max(0, Date.now() - startedAt);
+            const timeoutObj = { status: 'timeout', winId: id, durationMs, url: liveUrl, title: liveTitle, annotations, onTimeout };
+            finishTask(task.id, 'timeout', timeoutObj, `User did not respond within ${Math.round(timeoutMs / 1000)}s.`);
             sendState();
-            resolve({ status: 'timeout', note: `User did not respond within ${Math.round(timeoutMs / 1000)}s.` });
+            resolve(timeoutObj);
           }, timeoutMs);
-          pendingTakeovers.set(takeoverId, { id: takeoverId, taskId: task.id, winId: id, reason, createdAt: Date.now(), resolve, timer });
+          if (timer.unref) timer.unref();
+          pendingTakeovers.set(takeoverId, { id: takeoverId, taskId: task.id, winId: id, reason, createdAt: startedAt, onTimeout, resolve, timer });
           task.onCancel = () => {
-            clearTimeout(timer);
-            pendingTakeovers.delete(takeoverId);
-            const cur = wins.get(id);
-            if (cur) cur.humanTakeover = false;
-            closeTakeoverNotification(takeoverId);
-            emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: id, status: 'cancelled' });
-            resolve({ status: 'cancelled' });
+            resolveTakeover(takeoverId, 'Takeover cancelled.', 'cancelled');
           };
           emitToRenderer({
             type: 'takeover-requested',
@@ -1959,13 +2071,16 @@ function createMcpManager(deps) {
             url: t.url || '',
             title: t.title || 'AI 窗口',
             timeoutSec: Math.round(timeoutMs / 1000),
+            wait: waitMode,
+            onTimeout,
           });
           const mainWin = getMainWin();
           if (Notification.isSupported()) {
             try {
               const lang = getStore()?.settings?.language || 'zh-CN';
+              const displayName = client.clientId === 'default' ? (lang === 'en-US' ? 'Master Token' : (lang === 'zh-TW' ? '主權杖' : '主令牌')) : client.name;
               const n = new Notification({
-                title: lang === 'en-US' ? `Panvo · ${client.name} Requests Takeover` : (lang === 'zh-TW' ? `Panvo · ${client.name} 請求人工接管` : `Panvo · ${client.name} 请求人工接管`),
+                title: lang === 'en-US' ? `Panvo · ${displayName} Requests Takeover` : (lang === 'zh-TW' ? `Panvo · ${displayName} 請求人工接管` : `Panvo · ${displayName} 请求人工接管`),
                 subtitle: t.title || (lang === 'en-US' ? 'AI Collab Window' : (lang === 'zh-TW' ? 'AI 協同視窗' : 'AI 协同窗口')),
                 body: reason,
                 ...(process.platform === 'darwin' ? {
@@ -2000,8 +2115,7 @@ function createMcpManager(deps) {
           sendState();
         });
 
-        const useAsync = args.async !== undefined ? !!args.async : !isLegacyTakeover;
-        if (useAsync) {
+        if (!waitMode) {
           return {
             content: [{
               type: 'text',
@@ -2017,14 +2131,18 @@ function createMcpManager(deps) {
           };
         }
         const result = await waitPromise;
+        const finalUrl = result.url || (wc.isDestroyed() ? '' : wc.getURL());
+        const finalTitle = result.title || (wc.isDestroyed() ? '' : wc.getTitle());
         return {
           content: [{
             type: 'text',
             text: JSON.stringify({
-              ...result,
+              status: result.status,
               winId: id,
-              url: wc.isDestroyed() ? '' : wc.getURL(),
-              title: wc.isDestroyed() ? '' : wc.getTitle(),
+              durationMs: result.durationMs ?? Math.max(0, Date.now() - startedAt),
+              url: finalUrl,
+              title: finalTitle,
+              annotations: Array.isArray(result.annotations) ? result.annotations : [],
             }, null, 2),
           }],
         };
@@ -2584,6 +2702,7 @@ function createMcpManager(deps) {
     deleteClient: auth.deleteClient,
     releaseWindowOwnership,
     resolveTakeover,
+    cancelTakeover: (id, note) => resolveTakeover(id, note || 'User cancelled takeover.', 'cancelled'),
     resolveApproval,
     handleAiDownload: network.handleAiDownload,
     getAuditLogs,

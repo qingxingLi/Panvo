@@ -22,16 +22,23 @@ const SHORTCUT_DEFS=[
 ];
 function formatAccelDisplay(accel){
   if(!accel)return '未设置';
+  if(api?.platform==='win32'){
+    return String(accel)
+      .replace(/CmdOrCtrl\+|Cmd\+|Command\+|Control\+|Ctrl\+/gi,'Ctrl+')
+      .replace(/Alt\+|Option\+/gi,'Alt+')
+      .replace(/Shift\+/gi,'Shift+')
+      .replace(/ArrowUp/gi,'↑').replace(/ArrowDown/gi,'↓').replace(/ArrowLeft/gi,'←').replace(/ArrowRight/gi,'→');
+  }
   return String(accel)
+    .replace(/CmdOrCtrl\+|Cmd\+|Command\+/gi,'⌘')
     .replace(/Shift\+/gi,'⇧')
     .replace(/Control\+|Ctrl\+/gi,'⌃')
     .replace(/Alt\+|Option\+/gi,'⌥')
-    .replace(/CmdOrCtrl\+|Cmd\+|Command\+/gi,'⌘')
     .replace(/ArrowUp/gi,'↑').replace(/ArrowDown/gi,'↓').replace(/ArrowLeft/gi,'←').replace(/ArrowRight/gi,'→');
 }
 const SYSTEM_RESERVED_ACCELS={
-  'cmdorctrl+q':'macOS 退出应用','cmdorctrl+h':'macOS 隐藏应用','cmdorctrl+tab':'macOS 系统切换应用',
-  'cmdorctrl+space':'macOS 聚焦搜索','cmdorctrl+c':'系统复制','cmdorctrl+v':'系统粘贴',
+  'cmdorctrl+q':'系统退出应用','cmdorctrl+h':'系统隐藏应用','cmdorctrl+tab':'系统切换应用',
+  'cmdorctrl+space':'系统搜索','cmdorctrl+c':'系统复制','cmdorctrl+v':'系统粘贴',
   'cmdorctrl+x':'系统剪切','cmdorctrl+z':'系统撤销','cmdorctrl+a':'系统全选',
   'cmdorctrl+m':'窗口最小化','cmdorctrl+,':'打开设置','cmdorctrl+p':'打印页面',
 };
@@ -47,11 +54,19 @@ function eventToAccel(e){
   const k=e.key;
   if(['Meta','Control','Shift','Alt','CapsLock'].includes(k))return null;
   if(!e.metaKey&&!e.ctrlKey&&!e.altKey)return null;
+  const isWin=api?.platform==='win32';
   const parts=[];
-  if(e.ctrlKey)parts.push('Control');
-  if(e.altKey)parts.push('Alt');
-  if(e.shiftKey)parts.push('Shift');
-  if(e.metaKey)parts.push('CmdOrCtrl');
+  if(isWin){
+    if(e.ctrlKey)parts.push('CmdOrCtrl');
+    if(e.altKey)parts.push('Alt');
+    if(e.shiftKey)parts.push('Shift');
+  }else{
+    if(e.ctrlKey)parts.push('Control');
+    if(e.altKey)parts.push('Alt');
+    if(e.shiftKey)parts.push('Shift');
+    if(e.metaKey)parts.push('CmdOrCtrl');
+  }
+  if(!parts.length)return null;
   let key=k.length===1?k.toUpperCase():k;
   if(key===' ')key='Space';
   parts.push(key);
@@ -286,7 +301,7 @@ function settingsPane(){
             <select class="set-sel" id="set-dl-act" data-gs-action="1">
               <option value="">目录操作…</option>
               <option value="pick">更改保存目录…</option>
-              <option value="open">在访达中打开</option>
+              <option value="open">${api?.platform==='win32'?'在资源管理器中打开':'在访达中打开'}</option>
             </select>
           </div>
         </div>
@@ -953,7 +968,7 @@ function settingsPane(){
             <select class="set-sel" id="n-quick-act" data-gs-action="1">
               <option value="">选择操作…</option>
               <option value="test">发送测试通知</option>
-              <option value="mac">macOS 通知设置</option>
+              <option value="mac">${api?.platform==='win32'?'Windows 通知设置':'macOS 通知设置'}</option>
             </select>
           </div>
         </div>
@@ -1004,7 +1019,7 @@ function settingsPane(){
     }
     if(setSubPage==='privacy-passwords'){
       return `${setSubHeader('隐私与安全','已保存的密码')}
-        <div class="set-sec">自动填充与钥匙串</div>
+        <div class="set-sec">${api?.platform==='win32'?'自动填充':'自动填充与钥匙串'}</div>
         <div class="setgroup">
           <div class="setrow">
             <span class="set-lbl">允许保存网站密码</span><div class="sp"></div>
@@ -1014,10 +1029,10 @@ function settingsPane(){
             <span class="set-lbl">自动填写已保存密码</span><div class="sp"></div>
             <div class="set-ctl"><div class="gswitch ${s.passwordAutofill!==false?'on':''}" id="sw-pwd-auto" role="switch" aria-checked="${s.passwordAutofill!==false}"><i></i></div></div>
           </div>
-          <div class="setrow">
+          ${api?.platform!=='win32'?`<div class="setrow">
             <span class="set-lbl">同步至 macOS 系统钥匙串</span><div class="sp"></div>
             <div class="set-ctl"><div class="gswitch ${s.passwordKeychainSync!==false?'on':''}" id="sw-pwd-kc" role="switch" aria-checked="${s.passwordKeychainSync!==false}"><i></i></div></div>
-          </div>
+          </div>`:''}
         </div>
         <div class="set-sec">手动添加密码</div>
         <div class="setgroup">
@@ -1027,10 +1042,10 @@ function settingsPane(){
             <input class="set-in" id="pwd-pass" type="password" placeholder="密码" style="flex:1;min-width:100px">
             <button class="btn pri sm" id="pwd-add">保存密码</button>
           </div>
-          <div class="setrow">
+          ${api?.platform!=='win32'?`<div class="setrow">
             <span class="set-lbl">从 macOS 钥匙串导入</span><div class="sp"></div>
             <div class="set-ctl"><button class="btn sm" id="pwd-kc-find">读取导入</button></div>
-          </div>
+          </div>`:''}
         </div>
         <div class="set-sec">密码列表</div>
         <div class="setgroup" id="pwd-list">
@@ -1113,19 +1128,19 @@ function settingsPane(){
           <span class="set-lbl">麦克风</span><div class="sp"></div>
           <div class="set-ctl"><span class="perm-st sys" id="pst-microphone">检测中…</span><button class="btn sm" id="pbtn-microphone" data-preq="microphone">授权</button></div>
         </div>
-        <div class="setrow">
+        ${api?.platform!=='win32'?`<div class="setrow">
           <span class="perm-ic" style="background:linear-gradient(180deg,#818cf8,#4f46e5)">${svg('cast',15)}</span>
           <span class="set-lbl">屏幕录制</span><div class="sp"></div>
           <div class="set-ctl"><span class="perm-st sys" id="pst-screen">检测中…</span><button class="btn sm" data-preq="screen">前往设置</button></div>
-        </div>
+        </div>`:''}
       </div>
-      <div class="set-sec">身份认证与文件</div>
+      <div class="set-sec">${api?.platform==='win32'?'通知与文件':'身份认证与文件'}</div>
       <div class="setgroup">
-        <div class="setrow">
+        ${api?.platform!=='win32'?`<div class="setrow">
           <span class="perm-ic" style="background:linear-gradient(180deg,#c084fc,#9333ea)">${svg('shield',15)}</span>
           <span class="set-lbl">Touch ID 认证</span><div class="sp"></div>
           <div class="set-ctl"><span class="perm-st sys" id="pst-touchId">检测中…</span><button class="btn sm" data-preq="touchId">测试验证</button></div>
-        </div>
+        </div>`:''}
         <div class="setrow">
           <span class="perm-ic" style="background:linear-gradient(180deg,#ff453a,#e11d48)">${svg('bell',15)}</span>
           <span class="set-lbl">系统通知权限</span><div class="sp"></div>
