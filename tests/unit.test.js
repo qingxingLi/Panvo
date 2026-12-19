@@ -1244,6 +1244,9 @@ test('main process boot smoke test: whenReady initializes ctx, store:get, badge 
 });
 
 test('MCP synchronous wait takeover & eval permission: completed, cancelled, timeout (return/keep), annotations, waiting_for_user lock, and wait=false legacy', async () => {
+  // Keep Node 20 event loop alive while awaiting unref'd takeover/approval timeout timers
+  const keepAlive = setInterval(() => {}, 25);
+  try {
   const fakeStore = {
     settings: {
       mcp: { enabled: true, port: 19527, token: 'panvo_master_sync_wait_1234567890', allowEval: false },
@@ -1417,6 +1420,9 @@ test('MCP synchronous wait takeover & eval permission: completed, cancelled, tim
   assert.equal(evalAsyncData.status, 'pending');
   assert.ok(evalAsyncData.taskId && evalAsyncData.approvalId);
   await mcp.resolveApproval(evalAsyncData.approvalId, 'deny');
+  } finally {
+    clearInterval(keepAlive);
+  }
 });
 
 test('AI PiP layout computeAiPipGrid produces uniform sizes, dynamic per-column count, and zero Dock/edge clipping', () => {
