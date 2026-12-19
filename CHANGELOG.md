@@ -5,7 +5,7 @@ All notable changes to **Panvo** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.6] - 2026-12-19
 
 ### Changed
 - **IPC & Test Suite Modularization**: Split monolithic `src/main/ipc.js` into 6 focused modules (`ipc-icons.js`, `ipc-widgets.js`, `ipc-settings.js`, `ipc-windows.js`, `ipc-extensions.js`, `ipc-system.js`) and split `tests/unit.test.js` into 5 modular test suites (`_electron-mock.js`, `core.test.js`, `mcp.test.js`, `main-boot.test.js`, `renderer.test.js`; 42 tests).
