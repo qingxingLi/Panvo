@@ -12,11 +12,11 @@
   </p>
 
   <p>
-    <a href="#下载与安装macos"><strong>⬇ 下载 V1.0.6 安装包（macOS / Windows）</strong></a>
+    <a href="#下载与安装macos"><strong>⬇ 下载 V1.0.7 安装包（macOS / Windows）</strong></a>
   </p>
 
   <p>
-    <code>V1.0.6 (1.0.6)</code> ·
+    <code>V1.0.7 (1.0.7)</code> ·
     <code>macOS 13+ &amp; Windows x64/arm64</code> ·
     <code>内置本地 MCP 服务</code> ·
     <code>非商业使用协议（禁止商用）</code>

@@ -12,11 +12,11 @@
   </p>
 
   <p>
-    <a href="#download--install-macos"><strong>⬇ Download V1.0.6 for macOS / Windows</strong></a>
+    <a href="#download--install-macos"><strong>⬇ Download V1.0.7 for macOS / Windows</strong></a>
   </p>
 
   <p>
-    <code>V1.0.6 (1.0.6)</code> ·
+    <code>V1.0.7 (1.0.7)</code> ·
     <code>macOS 13+ &amp; Windows x64/arm64</code> ·
     <code>Built-in Local MCP</code> ·
     <code>Non-Commercial License</code>

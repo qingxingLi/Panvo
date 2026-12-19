@@ -5,6 +5,16 @@ All notable changes to **Panvo** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.7] - 2026-12-19
+
+### Added
+- **AI PiP Side Drawer & Liquid Glass UI**: Added `window-surface.js`, `ai-notify.js`, `ai-drawer.js`, `ai-animations.js`, `window-elements.js`, and `ai-drawer.css` with Liquid Glass styling, single-line drawer header, full-card click-to-expand, and 11 regression tests (`tests/ai-drawer.test.js`).
+- **Smooth AI Window Choreography**: Replaced CRT power-off effect with pure GPU `transform + opacity` shrink-and-glide (`animateSmoothShrink`), added ribbon extract/collapse transitions, drawer card FLIP reflow, HTML diff caching with `is-entering` anti-flash arrival, and module-level `activeGlideMap` for concurrent PiP glides.
+
+### Fixed
+- **Desktop PiP Body Click-to-Expand**: Decoupled `ai-pip-clicked` (real `mouseDown` inside AI bounds via `input-event`) from `wc.on('focus')` so clicking a desktop PiP web body expands smoothly without triggering text selection or violating focus-isolation guards.
+- **Takeover & Drawer Decoupling**: Decoupled drawer collapse from active pending takeovers (keeping `humanTakeover` / privacy lock active until explicit completion/cancel), fixed stale `is-fullscreen` class cleanup to `win-fs`, guarded `_layoutViewsNow` against `_pipFlipping`, and highlighted `eval` permission card primary buttons based on `mode`.
+
 ## [1.0.6] - 2026-12-19
 
 ### Changed
