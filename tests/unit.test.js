@@ -1191,6 +1191,10 @@ test('main process boot smoke test: whenReady initializes ctx, store:get, badge 
     }
   }
 
+  const origArgv = process.argv.slice();
+  const launchUrl = HTTPS + 'example.local/from-os';
+  process.argv.push(launchUrl);
+
   try {
     require('../src/main.js');
     assert.ok(typeof readyCb === 'function', 'app.whenReady callback registered');
@@ -1216,6 +1220,7 @@ test('main process boot smoke test: whenReady initializes ctx, store:get, badge 
 
     const extUrls = await ipcHandlers.get('sys:drain-external-urls')(mainEvt);
     assert.ok(Array.isArray(extUrls));
+    assert.ok(extUrls.includes(launchUrl), 'launch URL from process.argv is preserved without TDZ crash');
 
     // Verify icon:resolve works without ReferenceError (e.g., rootDomainOf)
     const iconRes = await ipcHandlers.get('icon:resolve')(mainEvt, HTTPS + 'github.com');
@@ -1234,6 +1239,7 @@ test('main process boot smoke test: whenReady initializes ctx, store:get, badge 
       fn();
     }
   } finally {
+    process.argv = origArgv;
     for (const t of trackedIntervals) clearInterval(t);
     for (const t of trackedTimeouts) clearTimeout(t);
     global.setInterval = origSetInterval;
