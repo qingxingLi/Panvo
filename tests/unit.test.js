@@ -1546,3 +1546,456 @@ test('settings-view: formatAccelDisplay adapts shortcut symbols for Windows vs m
   assert.equal(macCtx.formatAccelDisplay('Alt+Tab'), '⌥Tab');
 });
 
+test('settings-view: SHORTCUT_DEFS and SYSTEM_RESERVED_ACCELS adapt for Windows vs macOS', () => {
+  const vm = require('vm');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-view.js'), 'utf8');
+  const start = src.indexOf('const _isWinPlatform=');
+  const end = src.indexOf('\nfunction eventToAccel(', start);
+  assert.ok(start > 0 && end > start, 'shortcut defs block found');
+  const snippet = src.slice(start, end) + '\nthis.__out = { SHORTCUT_DEFS, SYSTEM_RESERVED_ACCELS, checkShortcutOccupancy };';
+
+  const winCtx = vm.createContext({ api: { platform: 'win32' } });
+  vm.runInContext(snippet, winCtx);
+  const winDefs = Object.fromEntries(winCtx.__out.SHORTCUT_DEFS.map(([id, , def]) => [id, def]));
+  assert.equal(winDefs['switch-window'], 'CmdOrCtrl+Tab');
+  assert.equal(winDefs.back, 'Alt+ArrowLeft');
+  assert.equal(winDefs.forward, 'Alt+ArrowRight');
+  assert.equal(winCtx.__out.checkShortcutOccupancy('switch-window', 'Alt+Tab', {})?.type, 'system');
+  assert.equal(winCtx.__out.checkShortcutOccupancy('close-window', 'Alt+F4', {})?.type, 'system');
+  assert.equal(winCtx.__out.checkShortcutOccupancy('switch-window', 'CmdOrCtrl+Tab', {}), null);
+
+  const macCtx = vm.createContext({ api: { platform: 'darwin' } });
+  vm.runInContext(snippet, macCtx);
+  const macDefs = Object.fromEntries(macCtx.__out.SHORTCUT_DEFS.map(([id, , def]) => [id, def]));
+  assert.equal(macDefs['switch-window'], 'Alt+Tab');
+  assert.equal(macDefs.back, 'CmdOrCtrl+[');
+  assert.equal(macDefs.forward, 'CmdOrCtrl+]');
+  assert.equal(macCtx.__out.checkShortcutOccupancy('switch-window', 'CmdOrCtrl+Tab', {})?.type, 'system');
+  assert.equal(macCtx.__out.checkShortcutOccupancy('switch-window', 'Alt+Tab', {}), null);
+});
+
+test('app: parseCtxItem parses both macOS symbols and Windows mixed-case shortcuts', () => {
+  const vm = require('vm');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const start = src.indexOf('function parseCtxItem(');
+  const end = src.indexOf('\nfunction buildCtxList(', start);
+  assert.ok(start > 0 && end > start, 'parseCtxItem found');
+  const ctx = vm.createContext({ store: { settings: { language: 'zh-CN' } }, translateStr: s => s });
+  vm.runInContext(src.slice(start, end), ctx);
+
+  const winItem = ctx.parseCtxItem(['关闭所有窗口 (Ctrl+Shift+W)', () => {}]);
+  assert.equal(winItem.label, '关闭所有窗口');
+  assert.equal(winItem.kbd, 'Ctrl+Shift+W');
+
+  const winK = ctx.parseCtxItem(['全局搜索与命令 (Ctrl+K)', () => {}]);
+  assert.equal(winK.label, '全局搜索与命令');
+  assert.equal(winK.kbd, 'Ctrl+K');
+
+  const macItem = ctx.parseCtxItem(['关闭所有窗口 (⇧⌘W)', () => {}]);
+  assert.equal(macItem.label, '关闭所有窗口');
+  assert.equal(macItem.kbd, '⇧⌘W');
+});
+
+test('UA sanitization strips Electron and Panvo tokens and Windows disables enable-zero-copy', () => {
+  const mainSrc = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+  const ipcSrc = fs.readFileSync(path.join(__dirname, '../src/main/ipc.js'), 'utf8');
+  assert.match(mainSrc, /if \(process\.platform !== 'win32'\) app\.commandLine\.appendSwitch\('enable-zero-copy'\)/);
+  const uaRegex = /\s*(?:panvo|(?:perch|cayo)-browser)\/[^\s]+/gi;
+  assert.ok(mainSrc.includes('(?:panvo|(?:perch|cayo)-browser)'), 'main.js strips Panvo UA token');
+  assert.ok(ipcSrc.includes('(?:panvo|(?:perch|cayo)-browser)'), 'ipc.js strips Panvo UA token');
+  const sampleUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Panvo/1.0.3 Chrome/134.0.0.0 Electron/45.7.0 Safari/537.36';
+  const cleanUa = sampleUa.replace(/\s*Electron\/[^\s]+/g, '').replace(uaRegex, '');
+  assert.ok(!cleanUa.includes('Electron/'));
+  assert.ok(!cleanUa.includes('Panvo/'));
+  assert.ok(cleanUa.includes('Chrome/134.0.0.0'));
+});
+
+test('windows: auto-fit unlocks from 58% latch, render-process-gone caps crash reloads, and closeWindow uses WAAPI fade-out', () => {
+  const winMainSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
+  assert.ok(winMainSrc.includes('rootClipped'), 'MEASURE_CONTENT_W_JS checks root overflow-x clipping');
+  assert.ok(winMainSrc.includes('cw > 200 && cw + 12 < t.naturalContentW'), 'applyAutoFit shrinks naturalContentW when contentW drops');
+  assert.ok(winMainSrc.includes('t._crashTimes'), 'render-process-gone tracks crash timestamps in sliding window');
+  assert.ok(winMainSrc.includes('t._lastAutoModeReloadAt'), 'syncAutoBrowseMode applies reload cooldown');
+
+  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const closeStart = winRenSrc.indexOf('async function closeWindow(');
+  const closeEnd = winRenSrc.indexOf('\nfunction ensureWinResizeVeil(', closeStart);
+  assert.ok(closeStart > 0 && closeEnd > closeStart, 'closeWindow found');
+  const closeBody = winRenSrc.slice(closeStart, closeEnd);
+  assert.ok(closeBody.includes("if(typeof W.el.animate==='function')"), 'closeWindow uses WAAPI for both web and dom windows');
+  assert.ok(closeBody.includes('fallbackT=setTimeout(onDone,280)'), 'closeWindow has safety fallback timer');
+});
+
+test('windows: Windows animation optimizations (WAAPI open & FLIP rect, capture timeouts, CSS pill transition, platform-win blur relief)', () => {
+  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(__dirname, '../src/styles/windows-dock.css'), 'utf8');
+
+  // 1. makeWindow uses WAAPI for both web and dom windows with fallback timer
+  const makeStart = winRenSrc.indexOf('function makeWindow(');
+  const makeEnd = winRenSrc.indexOf('\nfunction bumpWinZ(', makeStart);
+  const makeBody = winRenSrc.slice(makeStart, makeEnd);
+  assert.ok(makeBody.includes("if(typeof el.animate==='function')"), 'makeWindow unifies WAAPI open for web & dom');
+  assert.ok(makeBody.includes('fallbackT=setTimeout(finishOpen,340)'), 'makeWindow has fallback timer');
+
+  // 2. animateRect uses FLIP + WAAPI transform instead of per-frame layout spring
+  const rectStart = winRenSrc.indexOf('async function animateRect(');
+  const rectEnd = winRenSrc.indexOf('\nfunction toggleMax(', rectStart);
+  const rectBody = winRenSrc.slice(rectStart, rectEnd);
+  assert.ok(rectBody.includes("transformOrigin:'top left'"), 'animateRect uses top-left FLIP transformOrigin');
+  assert.ok(rectBody.includes('scale(${sx.toFixed(4)},${sy.toFixed(4)})'), 'animateRect animates with GPU scale');
+  assert.ok(rectBody.includes('fallbackT=setTimeout(finishRect,300)'), 'animateRect has fallback timer');
+
+  // 3. Capture timeout raised on win32 + fresh thumb reuse in minimize/fullscreen/focus/freeze
+  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?220:110"), 'minimizeWindow raises win32 capture timeout');
+  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?(fast?90:180):(fast?45:100)"), 'freezeWin raises win32 capture timeout');
+
+  // 4. platform-win class & Windows backdrop-filter relief during animating/dragging/resizing
+  assert.ok(appSrc.includes("if(api?.platform==='win32')document.body.classList.add('platform-win')"), 'app.js adds platform-win body class');
+  assert.ok(cssSrc.includes('body.platform-win .win.animating .titlebar'), 'CSS disables backdrop-filter during Windows window animations');
+  assert.ok(cssSrc.includes('body.platform-win .win.resizing .win-resize-veil'), 'CSS disables backdrop-filter on resize veil on Windows');
+
+  // 5. expandAddr uses CSS width transition (.pill-animating) instead of per-frame JS spring
+  const addrStart = winRenSrc.indexOf('function expandAddr(');
+  const addrEnd = winRenSrc.indexOf('\nlet activePopWin=', addrStart);
+  const addrBody = winRenSrc.slice(addrStart, addrEnd);
+  assert.ok(addrBody.includes("pill.classList.add('pill-animating')"), 'expandAddr uses CSS pill-animating transition');
+  assert.ok(!addrBody.includes('springValues('), 'expandAddr no longer uses per-frame JS springValues');
+  assert.ok(cssSrc.includes('.sitepill.pill-animating{transition:width .22s'), 'CSS defines .sitepill.pill-animating width transition');
+});
+
+test('MCP QA report 1 & 2 fixes: eval sync/async duration, pre-load CDP network, rename history dedupe, 45s sync timeout, open audit winId, AI cancel reason, restore alias vs URL, wait selector fallback, Electron 45 console-message', async () => {
+  const vm = require('node:vm');
+  const fakeStore = {
+    settings: {
+      mcp: {
+        enabled: true,
+        port: 19527,
+        token: 'panvo_master_qa_fixes_1234567890ab',
+        allowEval: false,
+        savedAiWindows: [],
+      },
+    },
+  };
+  const wins = new Map();
+  let nextWinId = 300;
+  const rendererEvents = [];
+  const fakeMainWin = {
+    isDestroyed: () => false,
+    isFocused: () => true,
+    webContents: {
+      isDestroyed: () => false,
+      send: (_ch, payload) => rendererEvents.push(payload),
+    },
+  };
+
+  let failCdpWait = false;
+  const makeQaWc = (initialUrl, deferLoad = false) => {
+    let curUrl = deferLoad ? '' : initialUrl;
+    let cdpAttached = false;
+    let networkEnabled = false;
+    const wcListeners = new Map();
+    const wcOnce = new Map();
+    const dbgListeners = new Map();
+    const order = [];
+    const emitWc = (ev, ...args) => {
+      for (const fn of (wcListeners.get(ev) || [])) fn(...args);
+      const o = wcOnce.get(ev) || [];
+      wcOnce.delete(ev);
+      for (const fn of o) fn(...args);
+    };
+    const emitDbg = (method, params) => {
+      for (const fn of (dbgListeners.get('message') || [])) fn({}, method, params);
+    };
+
+    const h1El = { tagName: 'H1', innerText: 'Example Domain', textContent: 'Example Domain' };
+    const evalDom = (code) => {
+      const ctx = vm.createContext({
+        document: {
+          body: { innerText: 'Example Domain body' },
+          documentElement: { textContent: 'Example Domain body' },
+          querySelector: (sel) => {
+            if (sel === 'h1') return h1El;
+            if (sel.includes('[')) throw new Error('SyntaxError: invalid selector');
+            return null;
+          },
+          querySelectorAll: () => [h1El],
+        },
+        String, JSON,
+      });
+      return vm.runInContext(code, ctx);
+    };
+
+    return {
+      _order: order,
+      _emitWc: emitWc,
+      _emitDbg: emitDbg,
+      isDestroyed: () => false,
+      getURL: () => curUrl,
+      getTitle: () => 'Example Domain',
+      getZoomFactor: () => 1,
+      setZoomFactor: () => {},
+      executeJavaScript: async (code) => evalDom(code),
+      loadURL: async (u) => {
+        curUrl = u;
+        order.push('loadURL:' + u);
+        if (networkEnabled) {
+          emitDbg('Network.requestWillBeSent', {
+            requestId: 'req_' + order.length,
+            request: { url: u, method: 'GET' },
+            type: 'Document',
+          });
+          emitDbg('Network.responseReceived', {
+            requestId: 'req_' + order.length,
+            response: { status: 200, mimeType: 'text/html' },
+          });
+          emitDbg('Network.loadingFinished', { requestId: 'req_' + order.length, encodedDataLength: 1256 });
+        }
+        setImmediate(() => emitWc('did-stop-loading'));
+      },
+      debugger: {
+        isAttached: () => cdpAttached,
+        attach: () => { cdpAttached = true; order.push('debugger.attach'); },
+        detach: () => { cdpAttached = false; },
+        sendCommand: async (method, params) => {
+          if (!curUrl) throw new Error('CDP sendCommand called on unprimed blank renderer');
+          if (method === 'Network.enable') {
+            networkEnabled = true;
+            order.push('Network.enable');
+          }
+          if (method === 'Runtime.evaluate') {
+            if (failCdpWait && String(params?.expression || '').includes('queryDeep')) {
+              throw new Error('CDP Runtime.evaluate unavailable');
+            }
+            return { result: { value: evalDom(params.expression) } };
+          }
+          return {};
+        },
+        on: (ev, fn) => {
+          if (!dbgListeners.has(ev)) dbgListeners.set(ev, []);
+          dbgListeners.get(ev).push(fn);
+        },
+      },
+      on: (ev, fn) => {
+        if (!wcListeners.has(ev)) wcListeners.set(ev, []);
+        wcListeners.get(ev).push(fn);
+      },
+      once: (ev, fn) => {
+        if (!wcOnce.has(ev)) wcOnce.set(ev, []);
+        wcOnce.get(ev).push(fn);
+      },
+      removeListener: () => {},
+    };
+  };
+
+  let lastCreateOpts = null;
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.3' },
+    wins,
+    getMainWin: () => fakeMainWin,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: (url, _a, _b, _c, _d, opts = {}) => {
+      lastCreateOpts = opts;
+      const id = nextWinId++;
+      const wc = makeQaWc(url, !!opts.deferLoad);
+      wins.set(id, { id, aiManaged: true, aiPip: true, humanTakeover: false, url, title: 'Example Domain', aiPartition: opts.partition, view: { webContents: wc } });
+      return id;
+    },
+    closeWin: (id) => wins.delete(id),
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+
+  const qaClient = mcp.addClient({ name: 'QaBot', scopes: ['read', 'interact', 'network'] });
+  const ctx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${qaClient.client.token}` } });
+
+  // #2 & #10: browser_open primes about:blank first (never calls CDP on empty url=''), enables CDP Network, then loads targetUrl
+  const openRes = await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'example.local/', alias: 'panvo-test', waitForLoad: true } },
+  }, ctx);
+  assert.ok(!openRes.result.isError, openRes.result.content?.[0]?.text);
+  assert.equal(lastCreateOpts?.deferLoad, true);
+  const winId = JSON.parse(openRes.result.content[0].text).winId;
+  const wc = wins.get(winId).view.webContents;
+  const idxBlank = wc._order.indexOf('loadURL:about:blank');
+  const idxNet = wc._order.indexOf('Network.enable');
+  const idxTarget = wc._order.indexOf('loadURL:' + HTTPS + 'example.local/');
+  assert.ok(idxBlank >= 0 && idxBlank < idxNet && idxNet < idxTarget, `expected about:blank -> Network.enable -> targetUrl, got ${JSON.stringify(wc._order)}`);
+
+  const netRes = await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_get_network', arguments: { winId } },
+  }, ctx);
+  const netData = JSON.parse(netRes.result.content[0].text);
+  assert.ok(netData.count >= 1, 'initial navigation request captured in browser_get_network');
+  assert.equal(netData.requests[0].url, HTTPS + 'example.local/');
+
+  // #5: browser_open audit log has numeric winId & alias populated (not null)
+  const openAudit = mcp.getAuditLogs({ clientId: ctx.clientId }).find(l => l.tool === 'browser_open');
+  assert.ok(openAudit, 'browser_open audit entry exists');
+  assert.equal(openAudit.winId, winId);
+  assert.equal(openAudit.alias, 'panvo-test');
+
+  // #9: browser_get_logs captures Electron 45 object-style console-message events & maps info under level:'log'
+  wc._emitWc('console-message', { level: 'info', message: 'hello from console.log', lineNumber: 12, sourceId: HTTPS + 'example.local/app.js' });
+  wc._emitWc('console-message', { level: 'warning', message: 'warn msg', lineNumber: 20, sourceId: HTTPS + 'example.local/app.js' });
+  const allLogs = JSON.parse((await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'browser_get_logs', arguments: { winId } } }, ctx)).result.content[0].text);
+  assert.equal(allLogs.count, 2);
+  assert.equal(allLogs.logs[0].message, 'hello from console.log');
+  assert.equal(allLogs.logs[0].line, 12);
+  const logOnly = JSON.parse((await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'browser_get_logs', arguments: { winId, level: 'log' } } }, ctx)).result.content[0].text);
+  assert.equal(logOnly.count, 1);
+  assert.equal(logOnly.logs[0].message, 'hello from console.log');
+
+  // #8: browser_wait selector succeeds via CDP, falls back to executeJavaScript when CDP throws, and fails fast on invalid selector
+  const waitCdp = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'browser_wait', arguments: { winId, selector: 'h1', timeoutMs: 2000 } } }, ctx);
+  assert.ok(!waitCdp.result.isError, waitCdp.result.content?.[0]?.text);
+  assert.equal(JSON.parse(waitCdp.result.content[0].text).matched, true);
+
+  failCdpWait = true;
+  const waitFallback = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'browser_wait', arguments: { winId, selector: 'h1', timeoutMs: 2000 } } }, ctx);
+  failCdpWait = false;
+  assert.ok(!waitFallback.result.isError, waitFallback.result.content?.[0]?.text);
+  assert.equal(JSON.parse(waitFallback.result.content[0].text).matched, true);
+
+  const waitInvalid = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'browser_wait', arguments: { winId, selector: 'div[bad', timeoutMs: 2000 } } }, ctx);
+  assert.equal(waitInvalid.result.isError, true);
+  assert.match(waitInvalid.result.content[0].text, /Invalid CSS selector/);
+
+  // #1: eval permission sync returns actual user choice (once -> allow_timed 300s), async once returns durationSec: null
+  const evAsyncOnce = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 8, method: 'tools/call',
+    params: { name: 'browser_request_eval_permission', arguments: { winId, reason: 'async once', mode: 'once', wait: false } },
+  }, ctx)).result.content[0].text);
+  assert.equal(evAsyncOnce.mode, 'once');
+  assert.equal(evAsyncOnce.durationSec, null);
+  // #6: AI cancelling pending eval approval marks status='cancelled' & error='Cancelled by AI client.'
+  const evCancel = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 9, method: 'tools/call',
+    params: { name: 'browser_task_cancel', arguments: { taskId: evAsyncOnce.taskId } },
+  }, ctx)).result.content[0].text);
+  assert.equal(evCancel.status, 'cancelled');
+  assert.equal(evCancel.error, 'Cancelled by AI client.');
+
+  const evSyncPromise = mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 10, method: 'tools/call',
+    params: { name: 'browser_request_eval_permission', arguments: { winId, reason: 'sync once upgraded to timed', mode: 'once', wait: true, timeoutSec: 10 } },
+  }, ctx);
+  await new Promise(r => setImmediate(r));
+  const pendingEv = mcp.getStatus().pendingApprovals[0];
+  await mcp.resolveApproval(pendingEv.id, 'allow_timed', { durationSec: 300 });
+  const evSyncData = JSON.parse((await evSyncPromise).result.content[0].text);
+  assert.equal(evSyncData.approved, true);
+  assert.equal(evSyncData.mode, 'timed');
+  assert.equal(evSyncData.durationSec, 300);
+
+  // #4 & #6: omitted timeoutSec in sync takeover defaults to 45s; AI cancel distinguishes from user cancel
+  const tkSyncP = mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 11, method: 'tools/call',
+    params: { name: 'browser_request_takeover', arguments: { winId, reason: 'default 45s test', wait: true } },
+  }, ctx);
+  await new Promise(r => setImmediate(r));
+  const tkReqEvt = [...rendererEvents].reverse().find(e => e.type === 'takeover-requested');
+  assert.equal(tkReqEvt?.timeoutSec, 45);
+  const pendingTk = mcp.getStatus().pendingTakeovers[0];
+  const tkCancelRes = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 12, method: 'tools/call',
+    params: { name: 'browser_task_cancel', arguments: { taskId: pendingTk.taskId } },
+  }, ctx)).result.content[0].text);
+  assert.equal(tkCancelRes.status, 'cancelled');
+  assert.equal(tkCancelRes.error, 'Cancelled by AI client.');
+  const tkSyncOut = JSON.parse((await tkSyncP).result.content[0].text);
+  assert.equal(tkSyncOut.status, 'cancelled');
+
+  // #3: browser_rename_window prunes old alias from savedAiWindows
+  await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 13, method: 'tools/call',
+    params: { name: 'browser_rename_window', arguments: { winId: 'panvo-test', alias: 'panvo-demo' } },
+  }, ctx);
+  assert.ok(!fakeStore.settings.mcp.savedAiWindows.some(w => w.alias === 'panvo-test'), 'old alias removed from savedAiWindows');
+  assert.ok(fakeStore.settings.mcp.savedAiWindows.some(w => w.alias === 'panvo-demo'), 'new alias present in savedAiWindows');
+
+  // #7: browser_restore_windows by alias restores closed alias even when another open window has the exact same URL
+  await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'browser_close', arguments: { winId: 'panvo-demo' } } }, ctx);
+  await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 15, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'example.local/', alias: 'other-same-url', waitForLoad: false } },
+  }, ctx);
+  const restoreAliasRes = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 16, method: 'tools/call',
+    params: { name: 'browser_restore_windows', arguments: { aliases: ['panvo-demo'] } },
+  }, ctx)).result.content[0].text);
+  assert.equal(restoreAliasRes.restoredCount, 1);
+  assert.equal(restoreAliasRes.windows[0].alias, 'panvo-demo');
+});
+
+test('MCP destroyed-window guard: closing window mid-await during browser_open never touches destroyed webContents/debugger', async () => {
+  const fakeStore = { settings: { mcp: { enabled: true, port: 19527, token: 'panvo_master_destroy_guard_123456', allowEval: false, savedAiWindows: [] } } };
+  const wins = new Map();
+  let destroyed = false;
+  let touchedAfterDestroy = false;
+  let resolvePrime = null;
+
+  const wc = {
+    isDestroyed: () => destroyed,
+    getURL: () => '',
+    getTitle: () => '',
+    loadURL: async (u) => {
+      if (destroyed) { touchedAfterDestroy = true; throw new Error('UAF loadURL'); }
+      if (u === 'about:blank') {
+        await new Promise(r => { resolvePrime = r; });
+        return;
+      }
+      touchedAfterDestroy = true;
+    },
+    debugger: {
+      isAttached: () => false,
+      attach: () => { if (destroyed) touchedAfterDestroy = true; },
+      sendCommand: async () => { if (destroyed) touchedAfterDestroy = true; return {}; },
+      on: () => {},
+    },
+    on: () => {},
+    once: () => {},
+    removeListener: () => {},
+  };
+
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.3' },
+    wins,
+    getMainWin: () => null,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: (url, _a, _b, _c, _d, opts = {}) => {
+      wins.set(401, { id: 401, aiManaged: true, aiPip: true, humanTakeover: false, url, title: '', aiPartition: opts.partition, view: { webContents: wc } });
+      return 401;
+    },
+    closeWin: (id) => { destroyed = true; wins.delete(id); },
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+
+  const c = mcp.addClient({ name: 'CrashGuardBot', scopes: ['read', 'interact'] });
+  const ctx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${c.client.token}` } });
+
+  const openP = mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: HTTPS + 'example.local/', alias: 'mid-close', waitForLoad: true } },
+  }, ctx);
+
+  await new Promise(r => setImmediate(r));
+  assert.equal(typeof resolvePrime, 'function', 'browser_open awaiting about:blank prime');
+
+  destroyed = true;
+  wins.delete(401);
+  resolvePrime();
+
+  const res = await openP;
+  assert.equal(res.result.isError, true);
+  assert.match(res.result.content[0].text, /closed while initializing/i);
+  assert.equal(touchedAfterDestroy, false, 'must not call debugger or loadURL after window destruction');
+});
+
+
+

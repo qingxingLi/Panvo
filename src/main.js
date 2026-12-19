@@ -126,7 +126,7 @@ app.commandLine.appendSwitch('enable-features', 'OverscrollHistoryNavigation,Par
 app.commandLine.appendSwitch('enable-quic');
 app.commandLine.appendSwitch('disk-cache-size', String(384 * 1024 * 1024));
 app.commandLine.appendSwitch('enable-gpu-rasterization');
-app.commandLine.appendSwitch('enable-zero-copy');
+if (process.platform !== 'win32') app.commandLine.appendSwitch('enable-zero-copy');
 // Require user activation before media with audio can auto-play
 app.commandLine.appendSwitch('autoplay-policy', 'document-user-activation-required');
 app.commandLine.appendSwitch('lang', 'zh-CN');
@@ -267,7 +267,7 @@ app.whenReady().then(async () => {
   });
   ctx.buildMenu();
   const ses = session.fromPartition(PARTITION);
-  ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:perch|cayo)-browser\/[^\s]+/gi, '');
+  ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:panvo|(?:perch|cayo)-browser)\/[^\s]+/gi, '');
   ses.setUserAgent(ctx.DESKTOP_UA);
   if (ElectronChromeExtensions) {
     try {

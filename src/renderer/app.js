@@ -19,7 +19,7 @@ function parseCtxItem(it){
   if(raw.startsWith('✓ ')){checked=true;raw=raw.slice(2);}
   else if(raw.startsWith('   ')){raw=raw.slice(3);}
   let kbd='';
-  const m=raw.match(/\s*\(([⌘⇧⌥⌃A-Z0-9+]+)\)\s*$/);
+  const m=raw.match(/\s*\(([⌘⇧⌥⌃A-Za-z0-9+]+)\)\s*$/);
   if(m){kbd=m[1];raw=raw.slice(0,m.index);}
   const opts=it[3]||{};
   const danger=opts.danger!==undefined?!!opts.danger:/^(移入回收站|删除|清空|关闭窗口|关闭 AI 窗口|解散文件夹|移出桌面|从桌面移除)/.test(raw);
@@ -418,11 +418,12 @@ $('#desktop').addEventListener('contextmenu',async e=>{
     '-',
     ['恢复默认布局',()=>confirmDlg('恢复默认布局','将恢复默认小组件与图标排列位置，已收藏的书签不会丢失。确定继续吗？',()=>resetDesktopLayout()),'rotate-ccw']
   ];
+  const isWin=api?.platform==='win32';
   const windowSubmenu=[
     ['全部最小化（显示桌面）',()=>minimizeAllWindows(),'minus',{enabled:visibleWinCount>0}],
-    ['关闭所有窗口 (⇧⌘W)',()=>closeAllWindows(),'x',{enabled:totalWinCount>0,danger:true}],
+    [`关闭所有窗口 (${isWin?'Ctrl+Shift+W':'⇧⌘W'})`,()=>closeAllWindows(),'x',{enabled:totalWinCount>0,danger:true}],
     '-',
-    ['恢复刚关闭的标签页 (⇧⌘T)',()=>reopenClosedTab(),'history',{enabled:hasClosedTabs}],
+    [`恢复刚关闭的标签页 (${isWin?'Ctrl+Shift+T':'⇧⌘T'})`,()=>reopenClosedTab(),'history',{enabled:hasClosedTabs}],
   ];
   const clipItems=clip?[
     [`打开剪贴板链接（${clip.host.length>20?clip.host.slice(0,20)+'…':clip.host}）`,()=>openWeb(clip.url,clip.host,true,null,null,true),'globe'],
@@ -446,7 +447,7 @@ $('#desktop').addEventListener('contextmenu',async e=>{
     ['桌面整理',organizeSubmenu,'move'],
     ['窗口管理',windowSubmenu,'layers'],
     '-',
-    ['全局搜索与命令 (⌘K)',()=>openCmdPalette(),'search'],
+    [`全局搜索与命令 (${isWin?'Ctrl+K':'⌘K'})`,()=>openCmdPalette(),'search'],
     ['关于 Panvo',()=>{setTab='about';openSystem('settings')},'info']
   ]);
 });
@@ -485,6 +486,7 @@ addEventListener('keydown',e=>{
   if(mod&&k==='l'&&FW?.kind==='web'){e.preventDefault();expandAddr(FW,true,true)}
   if(mod&&k==='['&&FW?.kind==='web'){e.preventDefault();api.back(FW.id)}
   if(mod&&k===']'&&FW?.kind==='web'){e.preventDefault();api.fwd(FW.id)}
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&FW?.kind==='web'){if(k==='arrowleft'){e.preventDefault();api.back(FW.id)}if(k==='arrowright'){e.preventDefault();api.fwd(FW.id)}}
   if(mod&&k==='d'&&FW?.kind==='web'){e.preventDefault();starWindow(FW.id)}
   if(mod&&k==='p'&&FW?.kind==='web'){e.preventDefault();api.winAction(FW.id,'print')}
 });
@@ -654,10 +656,17 @@ api.onFocusAddress(id=>{const W=[...windows.values()].find(w=>w.id===id);
   if(W)expandAddr(W,true,true)});
 api.onOpenFind(id=>{const W=[...windows.values()].find(w=>w.id===id);if(W)openFindForWin(W)});
 api.onHtmlFullscreen(({id,full})=>{
+  if(!full){
+    windows.forEach(w=>w.el?.classList?.remove('html-fs'));
+    appResizing=false;
+    document.body.classList.remove('resizing');
+    layoutViews();
+    setTimeout(layoutViews,160);
+    return;
+  }
   const W=[...windows.values()].find(w=>w.kind==='web'&&(w.id===id||(w.tabs||[]).some(t=>t.id===id)));
   if(!W)return;
-  W.el.classList.toggle('html-fs',!!full);
-  if(!full)layoutViews();
+  W.el.classList.add('html-fs');
 });
 api.onFocusReveal(({id,show})=>{
   const W=[...windows.values()].find(w=>w.kind==='web'&&(w.id===id||(w.tabs||[]).some(t=>t.id===id)));
@@ -1061,6 +1070,7 @@ document.addEventListener('click',e=>{
   sw._morphT=setTimeout(()=>sw.classList.remove('morphing'),240);
 },true);
 (async()=>{
+  if(api?.platform==='win32')document.body.classList.add('platform-win');
   store=await api.getStore();
   initAppTopbar();
   const th=await api.getTheme();applyTheme(th.dark);
@@ -1092,10 +1102,11 @@ document.addEventListener('click',e=>{
   const onAppResize=()=>{
     if(innerWidth===lastRW&&innerHeight===lastRH)return;
     lastRW=innerWidth;lastRH=innerHeight;
+    const inHtmlFs=[...windows.values()].some(w=>w.el?.classList?.contains('html-fs'));
     if(!appResizing){
       appResizing=true;
       document.body.classList.add('resizing');
-      if([...windows.values()].some(w=>w.kind==='web'&&!w.minimized&&!w.closing)){
+      if(!inHtmlFs&&[...windows.values()].some(w=>w.kind==='web'&&!w.minimized&&!w.closing)){
         hidViewsForResize=true;
         api.viewsHidden(true);
       }

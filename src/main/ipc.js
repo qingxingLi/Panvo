@@ -2691,7 +2691,7 @@ function initIpc(ctx) {
   }
   ipcMain.handle('ext:list', async (e, siteKey) => {
     const ses = session.fromPartition(ctx.PARTITION);
-    ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:perch|cayo)-browser\/[^\s]+/gi, '');
+    ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:panvo|(?:perch|cayo)-browser)\/[^\s]+/gi, '');
     ses.setUserAgent(ctx.DESKTOP_UA, ctx.getAcceptLanguages());
     const extApi = ses.extensions || ses;
     if (extApi && extApi.getAllExtensions && extApi.loadExtension) {
@@ -2768,7 +2768,7 @@ function initIpc(ctx) {
     const dir = findManifestDir(r.filePaths[0]) || r.filePaths[0];
     try {
       const ses = session.fromPartition(ctx.PARTITION);
-      ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:perch|cayo)-browser\/[^\s]+/gi, '');
+      ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:panvo|(?:perch|cayo)-browser)\/[^\s]+/gi, '');
       ses.setUserAgent(ctx.DESKTOP_UA, ctx.getAcceptLanguages());
       const extApi = ses.extensions || ses;
       if (!extApi || !extApi.loadExtension) return { ok: false, error: '当前内核不支持扩展加载' };

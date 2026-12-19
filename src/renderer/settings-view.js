@@ -5,14 +5,15 @@ let setSubReturnScroll=0;
 let mcpCfgMode='stdio';
 let notifyOpenKey='';
 let setSearchQuery='';
+const _isWinPlatform=typeof api!=='undefined'&&api?.platform==='win32';
 const SHORTCUT_DEFS=[
   ['cmd-palette','聚焦搜索 / 命令','CmdOrCtrl+K'],
   ['focus-address','地址栏编辑','CmdOrCtrl+L'],
   ['new-window','新建窗口','CmdOrCtrl+N'],
   ['close-window','关闭当前标签','CmdOrCtrl+W'],
-  ['switch-window','快速切换窗口','Alt+Tab'],
-  ['back','后退','CmdOrCtrl+['],
-  ['forward','前进','CmdOrCtrl+]'],
+  ['switch-window','快速切换窗口',_isWinPlatform?'CmdOrCtrl+Tab':'Alt+Tab'],
+  ['back','后退',_isWinPlatform?'Alt+ArrowLeft':'CmdOrCtrl+['],
+  ['forward','前进',_isWinPlatform?'Alt+ArrowRight':'CmdOrCtrl+]'],
   ['reload','刷新页面','CmdOrCtrl+R'],
   ['hard-reload','强制刷新','Shift+CmdOrCtrl+R'],
   ['toggle-focus-mode','专注模式','Shift+CmdOrCtrl+F'],
@@ -36,7 +37,12 @@ function formatAccelDisplay(accel){
     .replace(/Alt\+|Option\+/gi,'⌥')
     .replace(/ArrowUp/gi,'↑').replace(/ArrowDown/gi,'↓').replace(/ArrowLeft/gi,'←').replace(/ArrowRight/gi,'→');
 }
-const SYSTEM_RESERVED_ACCELS={
+const SYSTEM_RESERVED_ACCELS=_isWinPlatform?{
+  'alt+tab':'系统切换窗口','alt+f4':'关闭应用','alt+space':'窗口系统菜单',
+  'cmdorctrl+c':'系统复制','cmdorctrl+v':'系统粘贴','cmdorctrl+x':'系统剪切',
+  'cmdorctrl+z':'系统撤销','cmdorctrl+a':'系统全选','cmdorctrl+,':'打开设置',
+  'cmdorctrl+p':'打印页面',
+}:{
   'cmdorctrl+q':'系统退出应用','cmdorctrl+h':'系统隐藏应用','cmdorctrl+tab':'系统切换应用',
   'cmdorctrl+space':'系统搜索','cmdorctrl+c':'系统复制','cmdorctrl+v':'系统粘贴',
   'cmdorctrl+x':'系统剪切','cmdorctrl+z':'系统撤销','cmdorctrl+a':'系统全选',
