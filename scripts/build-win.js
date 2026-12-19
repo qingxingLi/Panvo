@@ -104,10 +104,7 @@ async function ensureElectronZip() {
 function extractZip(zipPath, destDir) {
   fs.mkdirSync(destDir, { recursive: true });
   if (process.platform === 'win32') {
-    run('powershell.exe', [
-      '-NoProfile', '-NonInteractive', '-Command',
-      `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
-    ]);
+    run('tar.exe', ['-xf', zipPath, '-C', destDir]);
   } else {
     run('unzip', ['-q', '-o', zipPath, '-d', destDir]);
   }
@@ -116,10 +113,7 @@ function extractZip(zipPath, destDir) {
 function createZip(srcDir, outZip) {
   if (fs.existsSync(outZip)) fs.unlinkSync(outZip);
   if (process.platform === 'win32') {
-    run('powershell.exe', [
-      '-NoProfile', '-NonInteractive', '-Command',
-      `Compress-Archive -Path '${srcDir.replace(/'/g, "''")}\\*' -DestinationPath '${outZip.replace(/'/g, "''")}' -Force`,
-    ]);
+    run('tar.exe', ['-a', '-cf', outZip, '-C', srcDir, '.']);
   } else {
     run('zip', ['-rq', outZip, path.basename(srcDir)], { cwd: path.dirname(srcDir) });
   }

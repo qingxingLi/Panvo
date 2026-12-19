@@ -11,6 +11,7 @@ const APP = path.join(DIST, 'Panvo.app');
 
 function findElectronZip() {
   const cacheRoots = [
+    path.join(ROOT, '.cache', 'electron'),
     path.join(os.homedir(), 'Library', 'Caches', 'electron'),
     path.join(os.homedir(), '.cache', 'electron'),
   ];
@@ -18,12 +19,17 @@ function findElectronZip() {
   for (const cacheRoot of cacheRoots) {
     if (!fs.existsSync(cacheRoot)) continue;
     for (const d of fs.readdirSync(cacheRoot)) {
-      const dir = path.join(cacheRoot, d);
+      const p = path.join(cacheRoot, d);
       try {
-        if (!fs.statSync(dir).isDirectory()) continue;
-        for (const f of fs.readdirSync(dir)) {
-          if (/^electron-v[\d.]+(?:\+wvcus)?-darwin-arm64\.zip$/.test(f)) {
-            found.push(path.join(dir, f));
+        const st = fs.statSync(p);
+        if (st.isFile() && /^electron-v[\d.]+(?:\+wvcus)?-darwin-arm64\.zip$/.test(d) && st.size > 10 * 1024 * 1024) {
+          found.push(p);
+        } else if (st.isDirectory()) {
+          for (const f of fs.readdirSync(p)) {
+            const fp = path.join(p, f);
+            if (/^electron-v[\d.]+(?:\+wvcus)?-darwin-arm64\.zip$/.test(f) && fs.statSync(fp).size > 10 * 1024 * 1024) {
+              found.push(fp);
+            }
           }
         }
       } catch {}
@@ -52,11 +58,20 @@ function findElectronZip() {
   return found[0] || null;
 }
 
-const zipPath = findElectronZip();
+let zipPath = findElectronZip();
 const localElectronApp = path.join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app');
 if (!zipPath && !fs.existsSync(localElectronApp)) {
-  console.error('未找到 Electron darwin-arm64 缓存包（~/Library/Caches/electron）或 node_modules/electron/dist/Electron.app');
-  process.exit(1);
+  const electronVer = String(process.env.ELECTRON_VERSION || pkg.devDependencies?.electron || '45.7.0').replace(/^[^0-9]*/, '');
+  const cacheDir = path.join(ROOT, '.cache', 'electron');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const zipName = `electron-v${electronVer}-darwin-arm64.zip`;
+  const dlTarget = path.join(cacheDir, zipName);
+  const mirrorBase = (process.env.ELECTRON_MIRROR || 'https://github.com/electron/electron/releases/download').replace(/\/$/, '');
+  const url = `${mirrorBase}/v${electronVer}/${zipName}`;
+  console.log('Downloading Electron archive:', url);
+  execFileSync('curl', ['-fSL', '--retry', '3', '-o', dlTarget + '.part', url], { stdio: 'inherit' });
+  fs.renameSync(dlTarget + '.part', dlTarget);
+  zipPath = dlTarget;
 }
 
 // 1. 解压或复制 Electron.app 到 dist/Panvo.app
