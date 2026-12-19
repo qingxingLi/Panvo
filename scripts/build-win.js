@@ -281,7 +281,9 @@ async function main() {
     if (makensis && fs.existsSync(nsiScript)) {
       const outExe = path.join(DIST_DIR, `Panvo-Setup-${VERSION}-win-${ARCH}.exe`);
       const d = process.platform === 'win32' ? '/D' : '-D';
+      const flag = process.platform === 'win32' ? '/' : '-';
       run(makensis, [
+        `${flag}INPUTCHARSET`, 'UTF8',
         `${d}APP_VERSION=${VERSION}`,
         `${d}APP_ARCH=${ARCH}`,
         `${d}SOURCE_DIR=${STAGE_DIR}`,

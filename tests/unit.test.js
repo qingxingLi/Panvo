@@ -2074,6 +2074,19 @@ test('windows: describeLoadError and buildErrorPageHtml diagnose network/HTTP fa
   assert.ok(xssHtml.includes('href="about:blank"'));
 });
 
+test('build: Windows NSIS installer uses UTF-8 BOM, ManifestDPIAware, Microsoft YaHei UI font, and INPUTCHARSET UTF8', () => {
+  const nsiBuf = fs.readFileSync(path.join(__dirname, '../build/installer.nsi'));
+  assert.deepEqual(nsiBuf.subarray(0, 3), Buffer.from([0xef, 0xbb, 0xbf]), 'installer.nsi must start with UTF-8 BOM');
+  const nsiText = nsiBuf.toString('utf8');
+  assert.ok(nsiText.includes('Unicode True'));
+  assert.ok(nsiText.includes('ManifestDPIAware true'));
+  assert.ok(nsiText.includes('SetFont "Microsoft YaHei UI" 9'));
+  const winBuildSrc = fs.readFileSync(path.join(__dirname, '../scripts/build-win.js'), 'utf8');
+  assert.ok(winBuildSrc.includes('INPUTCHARSET'));
+  assert.ok(winBuildSrc.includes("'UTF8'"));
+});
+
+
 
 
 

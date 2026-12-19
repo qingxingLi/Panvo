@@ -1,4 +1,4 @@
-; Panvo Browser Windows NSIS Installer (Per-User, Modern UI 2)
+﻿; Panvo Browser Windows NSIS Installer (Per-User, Modern UI 2)
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 
@@ -25,6 +25,8 @@
 Name "${APP_NAME} ${APP_VERSION} (${APP_ARCH})"
 OutFile "${OUT_FILE}"
 Unicode True
+ManifestDPIAware true
+SetFont "Microsoft YaHei UI" 9
 InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
 InstallDirRegKey HKCU "${APP_REG_KEY}" "InstallLocation"
 RequestExecutionLevel user
