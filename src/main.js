@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const dns = require('dns');
 const crypto = require('crypto');
+const { pathToFileURL } = require('url');
 const { execFile } = require('child_process');
 const { createMcpManager, AI_PARTITION } = require('./main/mcp');
 const { normalizeInputWith, sanitizePopHtml } = require('./main/utils');
@@ -17,6 +18,9 @@ const { createUpdater, formatDisplayVersion, parseGitHubRepo } = require('./main
 const pkgMeta = (() => { try { return require('../package.json'); } catch { return { version: '1.0.0', repository: '' }; } })();
 
 app.setName('Panvo');
+if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
+  app.setAppUserModelId('com.panvo.browser');
+}
 app.commandLine.appendSwitch('disable-blink-features', 'WebAuthentication,AutomationControlled');
 
 const isMac = process.platform === 'darwin';
@@ -38,7 +42,7 @@ function normalizeExternalUrl(raw) {
   if (!raw || typeof raw !== 'string') return '';
   const u = raw.trim();
   if (/^https?:\/\//i.test(u) || /^file:\/\//i.test(u)) return u;
-  if (/\.html?$/i.test(u) && fs.existsSync(u)) return 'file://' + encodeURI(path.resolve(u));
+  if (/\.html?$/i.test(u) && fs.existsSync(u)) return pathToFileURL(path.resolve(u)).href;
   return '';
 }
 function handleExternalUrl(raw) {

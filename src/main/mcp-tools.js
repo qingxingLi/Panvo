@@ -357,8 +357,8 @@ const TOOL_DEFINITIONS = [
     name: 'browser_request_eval_permission',
     description:
       'Request temporary JavaScript `eval` permission from the user when permanent `eval` is disabled or not in your token scopes. ' +
-      'Shows an approval card in Panvo (Allow Once / Allow 5 min / Deny) and returns a `taskId` immediately (default `async: true`) so you can poll browser_task_status without timing out. ' +
-      'Example: `{"winId": "app", "reason": "提取表格中隐藏的订单编号", "mode": "timed", "durationSec": 300}`.',
+      'Shows an approval card in Panvo (Allow Once / Allow 5 min / Deny). Pass `wait: true` to block synchronously until the user responds and directly return `{approved: true|false, status, ...}`; otherwise returns a `taskId` immediately (default `wait: false`). ' +
+      'Example: `{"winId": "app", "reason": "提取表格中隐藏的订单编号", "mode": "timed", "durationSec": 300, "wait": true}`.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -366,7 +366,9 @@ const TOOL_DEFINITIONS = [
         reason: { type: 'string', description: 'Clear explanation shown to the user of why eval is needed.' },
         mode: { type: 'string', enum: ['once', 'timed'], description: '"once" for a single browser_eval call, or "timed" for a temporary time window (default "timed").' },
         durationSec: { type: 'number', description: 'Grant duration in seconds when mode is "timed" (default 300, max 1800).' },
-        async: { type: 'boolean', description: 'Return taskId immediately (default true). Set false to wait synchronously.' },
+        wait: { type: 'boolean', description: 'Wait synchronously until user approves, denies, or times out, returning `{approved: true|false, status, ...}` (default false).' },
+        timeoutSec: { type: 'number', description: 'Wait timeout in seconds (default 300, max 600).' },
+        async: { type: 'boolean', description: 'Legacy alias (inverse of wait). Prefer `wait: true` for synchronous mode.' },
       },
       required: ['winId', 'reason'],
     },
@@ -375,15 +377,19 @@ const TOOL_DEFINITIONS = [
     name: 'browser_request_takeover',
     description:
       'Temporarily hand control of an AI window to the human user (expanding it to a full window and pausing CDP) for login, 2FA, CAPTCHA, or sensitive steps. ' +
-      'By default (`async: true`) returns a `taskId` immediately so your MCP call never hangs — poll browser_task_status until `status === "completed"` (user clicked "交还 AI"). ' +
-      'Example: `{"winId": "github", "reason": "请完成 GitHub 双重验证登录"}`.',
+      'Pass `wait: true` to wait synchronously in the same turn until the user clicks Done/Return, Cancel, or timeout — returning `{status: "completed"|"cancelled"|"timeout", winId, durationMs, url, title, annotations}`. If `status === "cancelled"`, do NOT re-prompt the user. ' +
+      'Default `wait: false` returns a `taskId` immediately for async polling via browser_task_status. ' +
+      'Example: `{"winId": "douyin", "reason": "请点击获取验证码并完成登录", "wait": true, "timeoutSec": 300}`.',
     inputSchema: {
       type: 'object',
       properties: {
         winId: { type: 'string', description: 'Target window ID or alias.' },
         reason: { type: 'string', description: 'Clear instruction shown to the user (e.g. "请完成登录和验证码").' },
-        async: { type: 'boolean', description: 'Return taskId immediately (default true). Set false only if your client supports long blocking calls.' },
-        timeoutMs: { type: 'number', description: 'Optional timeout in ms (default 600000 = 10 min).' },
+        wait: { type: 'boolean', description: 'Wait synchronously until user completes, cancels, or times out (default false for backward compatibility).' },
+        timeoutSec: { type: 'number', description: 'Timeout in seconds (default 300, max 600).' },
+        onTimeout: { type: 'string', enum: ['return', 'keep'], description: 'Action on timeout: "return" (default) returns window control to AI; "keep" keeps human takeover active.' },
+        async: { type: 'boolean', description: 'Legacy alias (inverse of wait). Prefer `wait: true` for synchronous mode.' },
+        timeoutMs: { type: 'number', description: 'Legacy timeout in ms (prefer `timeoutSec`).' },
       },
       required: ['winId', 'reason'],
     },
@@ -613,8 +619,8 @@ function formatHudAction(toolName, args = {}, refMeta = null) {
     case 'browser_scroll': return '正在滚动页面';
     case 'browser_wait': return args.text ? `等待「${shortText(args.text, 14)}」` : '正在等待页面就绪';
     case 'browser_eval': return '正在执行页面脚本';
-    case 'browser_request_eval_permission': return '正在申请脚本执行权限';
-    case 'browser_request_takeover': return '等待你接管操作';
+    case 'browser_request_eval_permission': return args.wait ? 'AI 等待你操作' : '正在申请脚本执行权限';
+    case 'browser_request_takeover': return 'AI 等待你操作';
     case 'browser_get_network': return '正在查看网络请求';
     case 'browser_intercept_network': return '正在配置网络拦截';
     case 'browser_start_recording': return '正在录制你的操作';

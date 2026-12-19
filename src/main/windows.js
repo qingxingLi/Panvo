@@ -3,6 +3,7 @@ const { app, BrowserWindow, WebContentsView, session, Menu, MenuItem, shell, cli
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { fileURLToPath } = require('url');
 const { AI_PARTITION } = require('./mcp');
 const { sanitizePopHtml } = require('./utils');
 const { normHostOf, rootDomainOf } = require('../shared/site-key');
@@ -17,20 +18,49 @@ function initWindows(ctx) {
     const p = pref || ctx.getSitePref(t?.siteKey);
     return p.browseMode === 'mobile' || (p.browseMode === 'auto' && t?.autoMode === 'mobile');
   }
+  function calcAiPipZoom(t, availW) {
+    const w = Math.max(120, Number(availW || t?.bounds?.width || 240));
+    const basePipZoom = Math.max(0.24, Math.min(0.36, +(w / 760).toFixed(3)));
+    if (t && t.pipContentW && t.pipContentW > 300 && t.pipContentW * basePipZoom > w + 8) {
+      return Math.max(0.18, Math.min(basePipZoom, +((w - 2) / t.pipContentW).toFixed(3)));
+    }
+    return basePipZoom;
+  }
   function applyInstantFit(t, availW) {
-    if (!t || !t.view || t.view.webContents.isDestroyed() || availW < 200) return;
-    if (t.aiManaged) return;
-    const pref = ctx.getSitePref(t.siteKey);
-    if (!pref.autoFit) return;
-    const baseZoom = Math.min(2.5, Math.max(0.5, Number(pref.zoom) || 1));
-    if (isMobileActive(t, pref) && t.isMobileViewport) {
+    if (!t || !t.view || t.view.webContents.isDestroyed()) return;
+    if (t.aiManaged && t.aiPip) {
+      if (availW < 80) return;
+      const targetZoom = calcAiPipZoom(t, availW);
+      t.zoom = targetZoom;
+      t.effectiveZoom = targetZoom;
+      try {
+        if (Math.abs((t.view.webContents.getZoomFactor() || 1) - targetZoom) >= 0.01) {
+          t.view.webContents.setZoomFactor(targetZoom);
+        }
+      } catch {}
+      return;
+    }
+    if (availW < 200) return;
+    const isAiExpanded = !!(t.aiManaged && !t.aiPip);
+    const pref = isAiExpanded ? { autoFit: t.aiAutoFit !== false, zoom: t.aiNormalZoom || 1, browseMode: 'desktop' } : ctx.getSitePref(t.siteKey);
+    const autoFit = isAiExpanded ? (t.aiAutoFit !== false) : (t.autoFit !== false);
+    if (!autoFit) return;
+    const baseZoom = Math.min(2.5, Math.max(0.5, Number(isAiExpanded ? (t.aiNormalZoom || 1) : (t.zoom || 1)) || 1));
+    if (!isAiExpanded && isMobileActive(t, pref) && t.isMobileViewport) {
       if (Math.abs((t.effectiveZoom || t.zoom || 1) - baseZoom) >= 0.015) {
         t.effectiveZoom = baseZoom;
         try { t.view.webContents.setZoomFactor(baseZoom); } catch {}
       }
       return;
     }
-    if (!t.naturalContentW) return;
+    if (!t.naturalContentW) {
+      if (isAiExpanded && (t.view.webContents.getZoomFactor() || 1) < 0.5) {
+        t.zoom = baseZoom;
+        t.effectiveZoom = baseZoom;
+        try { t.view.webContents.setZoomFactor(baseZoom); } catch {}
+      }
+      return;
+    }
     const neededW = t.naturalContentW * baseZoom;
     const targetZoom = neededW > availW + 12
       ? Math.max(0.58, Math.min(baseZoom, +((availW - 4) / t.naturalContentW).toFixed(2)))
@@ -40,57 +70,91 @@ function initWindows(ctx) {
       try { t.view.webContents.setZoomFactor(targetZoom); } catch {}
     }
   }
+  const MEASURE_CONTENT_W_JS = `(() => {
+    const vw = window.innerWidth || 0;
+    const de = document.documentElement, bd = document.body;
+    const vpMeta = document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '';
+    const hasMobileVp = /width\\s*=\\s*device-width/i.test(vpMeta);
+    let sw = Math.max(de ? de.scrollWidth : 0, bd ? bd.scrollWidth : 0);
+    const sels = 'body > *, #app > *, #i_cecream > *, header, nav, main, [class*="header"], [class*="layout"], [class*="container"], [class*="wrapper"]';
+    const nodes = document.querySelectorAll(sels);
+    const cap = Math.min(nodes.length, 60);
+    for (let i = 0; i < cap; i++) {
+      const el = nodes[i];
+      const r = el.getBoundingClientRect();
+      if (r.width < 200 || r.height < 20) continue;
+      const st = getComputedStyle(el);
+      if (st.position === 'fixed' && r.width <= vw) continue;
+      let clipped = false, p = el.parentElement;
+      while (p && p !== de && p !== bd) {
+        const ox = getComputedStyle(p).overflowX;
+        if (ox === 'hidden' || ox === 'clip' || ox === 'auto' || ox === 'scroll') { clipped = true; break; }
+        p = p.parentElement;
+      }
+      if (clipped) continue;
+      const mw = parseFloat(st.minWidth) || 0;
+      sw = Math.max(sw, Math.ceil(r.right), Math.ceil(mw));
+    }
+    return { vw, sw, hasMobileVp };
+  })()`;
   async function applyAutoFit(t) {
     if (!t || !t.view || t.view.webContents.isDestroyed()) return;
     const wc = t.view.webContents;
-    if (t.aiManaged) {
-      const z = t.aiPip ? 0.36 : 1;
-      t.zoom = z; t.effectiveZoom = z;
+    if (t.aiManaged && t.aiPip) {
+      const availW = t.bounds?.width || 0;
+      if (availW < 80) {
+        const z = calcAiPipZoom(t, 240);
+        t.zoom = z; t.effectiveZoom = z;
+        try { if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z); } catch {}
+        return;
+      }
       try {
-        if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z);
+        let curZoom = wc.getZoomFactor() || 1;
+        if (curZoom > 0.45) {
+          const initZ = calcAiPipZoom(t, availW);
+          curZoom = initZ;
+          t.zoom = initZ; t.effectiveZoom = initZ;
+          wc.setZoomFactor(initZ);
+        }
+        const m = await wc.executeJavaScript(MEASURE_CONTENT_W_JS).catch(() => null);
+        if (t._closed || !t.aiPip || wc.isDestroyed()) return;
+        if (m && m.vw > 120) {
+          if (m.sw > m.vw + 12) t.pipContentW = Math.ceil(m.sw);
+          else if (t.pipContentW && m.vw >= t.pipContentW && curZoom >= calcAiPipZoom({ pipContentW: 0 }, availW) - 0.01) t.pipContentW = 0;
+          t._lastFitW = availW;
+        }
+        const nextZoom = calcAiPipZoom(t, availW);
+        t.zoom = nextZoom; t.effectiveZoom = nextZoom;
+        if (Math.abs(nextZoom - (wc.getZoomFactor() || 1)) >= 0.015) {
+          wc.setZoomFactor(nextZoom);
+        }
+        ctx.sendState();
       } catch {}
       return;
     }
-    const pref = ctx.getSitePref(t.siteKey);
-    const baseZoom = Math.min(2.5, Math.max(0.5, Number(pref.zoom) || 1));
-    if (!pref.autoFit || !t.bounds || t.bounds.width < 200) {
+    const isAiExpanded = !!(t.aiManaged && !t.aiPip);
+    const pref = isAiExpanded ? { autoFit: t.aiAutoFit !== false, zoom: t.aiNormalZoom || 1, browseMode: 'desktop' } : ctx.getSitePref(t.siteKey);
+    const autoFit = isAiExpanded ? (t.aiAutoFit !== false) : (t.autoFit !== false);
+    const baseZoom = Math.min(2.5, Math.max(0.5, Number(isAiExpanded ? (t.aiNormalZoom || 1) : (t.zoom || 1)) || 1));
+    if (!autoFit || !t.bounds || t.bounds.width < 200) {
       t.effectiveZoom = baseZoom;
       try { wc.setZoomFactor(baseZoom); } catch {}
       ctx.sendState();
       return;
     }
     try {
-      const curZoom = wc.getZoomFactor() || 1;
-      const m = await wc.executeJavaScript(`(() => {
-        const vw = window.innerWidth || 0;
-        const de = document.documentElement, bd = document.body;
-        const vpMeta = document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '';
-        const hasMobileVp = /width\\s*=\\s*device-width/i.test(vpMeta);
-        let sw = Math.max(de ? de.scrollWidth : 0, bd ? bd.scrollWidth : 0);
-        const sels = 'body > *, #app > *, #i_cecream > *, header, nav, main, [class*="header"], [class*="layout"], [class*="container"], [class*="wrapper"]';
-        const nodes = document.querySelectorAll(sels);
-        const cap = Math.min(nodes.length, 60);
-        for (let i = 0; i < cap; i++) {
-          const el = nodes[i];
-          const r = el.getBoundingClientRect();
-          if (r.width < 200 || r.height < 20) continue;
-          const st = getComputedStyle(el);
-          if (st.position === 'fixed' && r.width <= vw) continue;
-          let clipped = false, p = el.parentElement;
-          while (p && p !== de && p !== bd) {
-            const ox = getComputedStyle(p).overflowX;
-            if (ox === 'hidden' || ox === 'clip' || ox === 'auto' || ox === 'scroll') { clipped = true; break; }
-            p = p.parentElement;
-          }
-          if (clipped) continue;
-          const mw = parseFloat(st.minWidth) || 0;
-          sw = Math.max(sw, Math.ceil(r.right), Math.ceil(mw));
-        }
-        return { vw, sw, hasMobileVp };
-      })()`).catch(() => null);
+      let curZoom = wc.getZoomFactor() || 1;
+      if (isAiExpanded && curZoom < 0.5) {
+        curZoom = baseZoom;
+        t.zoom = baseZoom;
+        t.effectiveZoom = baseZoom;
+        try { wc.setZoomFactor(baseZoom); } catch {}
+      }
+      const m = await wc.executeJavaScript(MEASURE_CONTENT_W_JS).catch(() => null);
+      if (t._closed || (t.aiManaged && t.aiPip) || wc.isDestroyed()) return;
       if (m && m.vw > 200) {
         t.isMobileViewport = !!m.hasMobileVp;
-        if (isMobileActive(t, pref) && m.hasMobileVp) {
+        if (!isAiExpanded && isMobileActive(t, pref) && m.hasMobileVp) {
           t.naturalContentW = 0;
           if (Math.abs(curZoom - baseZoom) >= 0.02) {
             t.effectiveZoom = baseZoom;
@@ -99,13 +163,16 @@ function initWindows(ctx) {
           ctx.sendState();
           return;
         }
-        const naturalContentW = Math.round(m.sw * curZoom);
-        t.naturalContentW = naturalContentW;
-        t._lastFitW = t.bounds.width;
         const availW = t.bounds.width;
-        const neededW = naturalContentW * baseZoom;
-        if (neededW > availW + 12) {
-          const nextZoom = Math.max(0.58, Math.min(baseZoom, +((availW - 4) / naturalContentW).toFixed(2)));
+        if (m.sw > m.vw + 12) {
+          t.naturalContentW = Math.ceil(m.sw);
+        } else if (t.naturalContentW && m.vw >= t.naturalContentW && Math.abs(curZoom - baseZoom) < 0.03) {
+          t.naturalContentW = 0;
+        }
+        t._lastFitW = availW;
+        const neededW = (t.naturalContentW || 0) * baseZoom;
+        if (t.naturalContentW && neededW > availW + 12) {
+          const nextZoom = Math.max(0.58, Math.min(baseZoom, +((availW - 4) / t.naturalContentW).toFixed(2)));
           if (Math.abs(nextZoom - curZoom) >= 0.03) {
             t.effectiveZoom = nextZoom;
             wc.setZoomFactor(nextZoom);
@@ -320,15 +387,19 @@ function initWindows(ctx) {
     const profId = (!isAi && !isIncog && profileId && profileId !== 'default') ? String(profileId).replace(/[^a-zA-Z0-9_-]/g, '') : '';
     // Keep legacy persist:cayo_prof_* and AI_PARTITION (persist:cayo_ai_agent) names unchanged for backward compatibility (avoiding session/cookie loss)
     const part = isAi ? (opts?.partition || AI_PARTITION) : (isIncog ? ('incognito-' + id + '-' + Date.now()) : (profId ? ('persist:cayo_prof_' + profId) : ctx.PARTITION));
-    const view = new WebContentsView({ webPreferences: { partition: part, contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(SRC_DIR, 'web-preload.js') } });
+    const view = new WebContentsView({ webPreferences: { partition: part, contextIsolation: true, nodeIntegration: false, sandbox: true, zoomMode: 'isolated', preload: path.join(SRC_DIR, 'web-preload.js') } });
     ctx.installSessionHandlers(view.webContents.session);
     ctx.installLanCertTrust(view.webContents.session);
     ctx.installNetAdBlock(view.webContents.session);
     if (part !== ctx.PARTITION) ctx.applyProxyToSession(view.webContents.session);
     const wc = view.webContents;
+    try { if (typeof wc.setZoomMode === 'function') wc.setZoomMode('isolated'); } catch {}
+    const initZoom = isAi ? 1 : (pref.zoom || 1);
     const t = {
       view, wcId: wc.id, url: '', title: isAi ? 'AI 协同窗口' : '新窗口', favicon: '', loading: false, canBack: false, canFwd: false,
-      zoom: pref.zoom || 1, effectiveZoom: pref.zoom || 1, muted: !!pref.muted, audible: false,
+      zoom: initZoom, effectiveZoom: initZoom, autoFit: isAi ? true : (pref.autoFit !== false),
+      aiNormalZoom: 1, aiAutoFit: true, pipContentW: 0,
+      muted: !!pref.muted, audible: false,
       incognito: isIncog, profileId: profId, aiManaged: isAi, lastActiveAt: Date.now(), sleeping: false, sleepingUrl: '',
       siteKey: initialKey, visible: false, bounds: null, cssKeys: [], fitTimer: null,
     };
@@ -401,7 +472,7 @@ function initWindows(ctx) {
       clearTimeout(t.fitTimer2);
       t.fitTimer2 = setTimeout(() => applyAutoFit(t), 1100);
     });
-    wc.on('did-navigate', (e, u) => { t.naturalContentW = 0; t._lastFitW = 0; t.isMobileViewport = false; sync(); if (!t.incognito) ctx.addHistory(u, wc.getTitle(), { aiManaged: !!t.aiManaged, aiClientName: t.aiOwnerClientName || '', profileId: t.profileId || '' }); });
+    wc.on('did-navigate', (e, u) => { t.naturalContentW = 0; t.pipContentW = 0; t._lastFitW = 0; t.isMobileViewport = false; sync(); if (!t.incognito) ctx.addHistory(u, wc.getTitle(), { aiManaged: !!t.aiManaged, aiClientName: t.aiOwnerClientName || '', profileId: t.profileId || '' }); });
     wc.on('did-navigate-in-page', () => {
       sync();
       if (!t.naturalContentW || !t.bounds || t._lastFitW !== t.bounds.width) {
@@ -469,12 +540,14 @@ function initWindows(ctx) {
       try { isLanFail = ctx.isPrivateLanHost(new URL(failedUrl).hostname); } catch {}
       const reason = code === -106 ? '当前设备似乎未连接互联网'
         : code === -105 ? '无法解析该网站域名'
-        : (code === -109 && isLanFail) ? 'macOS 拦截了本地网络访问（ERR_ADDRESS_UNREACHABLE）：请打开「系统设置 → 隐私与安全性 → 本地网络」允许 Panvo，再点击重新加载'
+        : (code === -109 && isLanFail) ? (process.platform === 'win32'
+          ? 'Windows 防火墙或网络策略拦截了本地网络访问（ERR_ADDRESS_UNREACHABLE）：请打开「Windows 设置 → 隐私和安全性 → Windows 安全中心 → 防火墙和网络保护」允许 Panvo，再点击重新加载'
+          : 'macOS 拦截了本地网络访问（ERR_ADDRESS_UNREACHABLE）：请打开「系统设置 → 隐私与安全性 → 本地网络」允许 Panvo，再点击重新加载')
         : code === -310 ? '重定向次数过多（建议刷新或切换域名）'
         : code === -118 || code === -7 ? '连接超时，部分海外站点可能需要代理' : '无法连接到该网站（' + desc + '）';
       const escH = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
       const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无法打开此网页</title><style>
-        *{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","PingFang SC",sans-serif}
+        *{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
         body{height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
           background:${dark ? '#16171b' : '#f5f6f9'};color:${dark ? '#f5f5f7' : '#1d1d1f'}}
         .box{max-width:400px;width:100%;text-align:center;padding:34px 28px;border-radius:26px;
@@ -543,7 +616,10 @@ function initWindows(ctx) {
     wc.on('will-navigate', (e, navUrl) => {
       if (navUrl === 'panvo-sys://open-local-network') {
         e.preventDefault();
-        shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork').catch(() => {});
+        const target = process.platform === 'win32'
+          ? 'ms-settings:network'
+          : 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork';
+        shell.openExternal(target).catch(() => {});
         return;
       }
       handleCrossSiteNav(e, navUrl, true);
@@ -824,7 +900,7 @@ function initWindows(ctx) {
   }
   function closeWin(id) {
     const t = ctx.wins.get(id); if (!t) return;
-    clearTimeout(t.autoModeTimer); clearTimeout(t.fitTimer); clearTimeout(t.fitTimer2); clearTimeout(t._authCloseTimer);
+    clearTimeout(t.autoModeTimer); clearTimeout(t.fitTimer); clearTimeout(t.fitTimer2); clearTimeout(t._authCloseTimer); clearTimeout(t._aiZoomFallbackTimer); clearTimeout(t._aiPipZoomTimer);
     t._closed = true;
     const closedKey = t.siteKey;
     ctx.wins.delete(id);
@@ -997,30 +1073,57 @@ function initWindows(ctx) {
     if (k === 'p' && !input.shift && !input.alt) act(() => ctx.win.webContents.send('menu-action', 'print'));
   }
   function setZoom(id, delta, reset, absolute) {
-    const t = ctx.wins.get(id); if (!t) return;
-    t.zoom = reset ? 1 : (typeof absolute === 'number' ? Math.min(2.5, Math.max(0.5, +absolute.toFixed(2))) : Math.min(2.5, Math.max(0.5, +(t.zoom + delta).toFixed(2))));
-    t.effectiveZoom = t.zoom;
-    t.view.webContents.setZoomFactor(t.zoom);
-    if (t.siteKey) ctx.patchSitePref(t.siteKey, { zoom: t.zoom, autoFit: reset ? true : false });
+    const t = ctx.wins.get(id); if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) return;
+    if (t.aiManaged && t.aiPip) return;
+    const baseCur = t.aiManaged ? (Number(t.aiNormalZoom) || 1) : (Number(t.zoom) || 1);
+    const nextZoom = reset ? 1 : (typeof absolute === 'number' ? Math.min(2.5, Math.max(0.5, +absolute.toFixed(2))) : Math.min(2.5, Math.max(0.5, +(baseCur + delta).toFixed(2))));
+    if (t.aiManaged) {
+      t.aiNormalZoom = nextZoom;
+      t.aiAutoFit = !!reset;
+      t.zoom = nextZoom;
+      t.effectiveZoom = nextZoom;
+      t.view.webContents.setZoomFactor(nextZoom);
+      if (reset) applyAutoFit(t);
+      else ctx.sendState();
+      return;
+    }
+    t.zoom = nextZoom;
+    t.autoFit = !!reset;
+    t.effectiveZoom = nextZoom;
+    t.view.webContents.setZoomFactor(nextZoom);
+    if (t.siteKey) ctx.patchSitePref(t.siteKey, { zoom: nextZoom, autoFit: !!reset });
     if (reset) applyAutoFit(t);
     else ctx.sendState();
   }
   function createWindow() {
+    const isWin = process.platform === 'win32';
+    const isMac = process.platform === 'darwin';
+    const winIconIco = path.join(SRC_DIR, '..', 'build', 'icon.ico');
+    const winIconFallback = path.join(SRC_DIR, 'app-icon-light.png');
     ctx.win = new BrowserWindow({
       width: 1440, height: 900, minWidth: 900, minHeight: 600,
       title: 'Panvo',
-      titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
-      trafficLightPosition: { x: 14, y: 10 }, // macOS 原生红绿灯 + 透明沉浸顶栏
+      titleBarStyle: (isMac || isWin) ? 'hidden' : 'default',
+      autoHideMenuBar: !isMac,
+      ...(isMac ? { trafficLightPosition: { x: 14, y: 10 } } : {}),
+      ...(isWin ? { icon: fs.existsSync(winIconIco) ? winIconIco : winIconFallback } : {}),
       roundedCorners: true,
       hasShadow: true,
       fullscreenable: true,
       backgroundColor: nativeTheme.shouldUseDarkColors ? '#111216' : '#e8ecf2',
       webPreferences: { preload: path.join(SRC_DIR, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
+    if (isWin) { try { ctx.win.setMenuBarVisibility(false); } catch {} }
     ctx.win.webContents.on('will-navigate', (ev, navUrl) => {
       try {
         const u = new URL(navUrl);
-        if (u.protocol !== 'file:' || !decodeURIComponent(u.pathname).startsWith(SRC_DIR)) ev.preventDefault();
+        if (u.protocol !== 'file:') { ev.preventDefault(); return; }
+        const fp = path.resolve(fileURLToPath(u));
+        const root = path.resolve(SRC_DIR);
+        const ok = isWin
+          ? fp.toLowerCase().startsWith(root.toLowerCase())
+          : fp.startsWith(root);
+        if (!ok) ev.preventDefault();
       } catch { ev.preventDefault(); }
     });
     ctx.win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -1164,7 +1267,7 @@ function initWindows(ctx) {
   }
   function findHTML(dark) {
     return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
-      *{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","PingFang SC",sans-serif}
+      *{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
       html,body{width:100%;height:100%;background:transparent;overflow:hidden}
       .bar{width:100%;height:100%;display:flex;align-items:center;gap:4px;padding:0 8px 0 12px;border-radius:999px;
         background:${dark ? 'rgba(38,40,48,.96)' : 'rgba(255,255,255,.96)'};
@@ -1329,7 +1432,7 @@ function initWindows(ctx) {
   function popHTML(bodyHtml, dark) {
     const nonce = crypto.randomBytes(8).toString('hex');
     return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data: https: http:; font-src data:;"><style>
-      *{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","PingFang SC",sans-serif;-webkit-user-select:none}
+      *{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-user-select:none}
       html,body{width:100%;height:100%;background:transparent;overflow:hidden;overscroll-behavior:none;padding:0;margin:0}
       .card{width:100%;height:100%;border-radius:18px;padding:13px 14px;overflow-y:auto;overscroll-behavior:none;
         background:${dark ? 'rgba(34,36,44,.97)' : 'rgba(252,252,254,.97)'};
@@ -1443,7 +1546,7 @@ function initWindows(ctx) {
       wrap.id = '__perch_reader';
       wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483647;overflow-y:auto;padding:56px 24px 96px;'
         + 'background:${dark ? '#16171b' : '#fbfaf8'};color:${dark ? '#ececef' : '#1d1d1f'};'
-        + 'font-family:-apple-system,"SF Pro Text","PingFang SC",serif;line-height:1.85;font-size:17px;';
+        + 'font-family:-apple-system,"SF Pro Text","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",serif;line-height:1.85;font-size:17px;';
       const inner = document.createElement('div');
       inner.style.cssText = 'max-width:720px;margin:0 auto;';
       const h = document.createElement('h1');
@@ -1590,8 +1693,9 @@ function initWindows(ctx) {
       window:'窗口', nextWin:'切换下一个窗口', min:'最小化', fill:'填充', left:'左半屏平铺', right:'右半屏平铺',
       history:'历史记录', downloads:'下载', front:'前置全部窗口',
     };
+    const isMac = process.platform === 'darwin';
     const tpl = [
-      { label: 'Panvo', submenu: [
+      ...(isMac ? [{ label: 'Panvo', submenu: [
         { label: M.about, click: act('about') },
         { type: 'separator' },
         { label: M.settings, accelerator: 'CmdOrCtrl+,', click: act('settings') },
@@ -1601,12 +1705,19 @@ function initWindows(ctx) {
         { role: 'unhide', label: M.unhide },
         { type: 'separator' },
         { role: 'quit', label: M.quit },
-      ]},
+      ]}] : []),
       { label: M.file, submenu: [
         { label: M.newWin, accelerator: getShortcut('new-window'), click: act('new-window') },
         { label: M.reopen, accelerator: getShortcut('reopen-tab'), click: act('reopen-tab') },
         { label: M.closeWin, accelerator: getShortcut('close-window'), click: act('close-window') },
         { label: M.closeAllWin || 'Close All Windows', accelerator: getShortcut('close-all-windows'), click: act('close-all-windows') },
+        ...(!isMac ? [
+          { type: 'separator' },
+          { label: M.settings, accelerator: 'CmdOrCtrl+,', click: act('settings') },
+          { label: M.about, click: act('about') },
+          { type: 'separator' },
+          { role: 'quit', label: M.quit },
+        ] : []),
       ]},
       { label: M.edit, submenu: [
         { role: 'undo', label: M.undo }, { role: 'redo', label: M.redo },
@@ -1640,8 +1751,7 @@ function initWindows(ctx) {
         { type: 'separator' },
         { label: M.history, click: act('history') },
         { label: M.downloads, click: act('downloads') },
-        { type: 'separator' },
-        { role: 'front', label: M.front },
+        ...(isMac ? [{ type: 'separator' }, { role: 'front', label: M.front }] : []),
       ]},
     ];
     Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
@@ -1719,7 +1829,7 @@ function initWindows(ctx) {
     if (!raw || !String(raw).startsWith('file://')) return raw || '';
     if (swIconDataCache.has(raw)) return swIconDataCache.get(raw);
     try {
-      const fp = decodeURIComponent(new URL(raw).pathname);
+      const fp = fileURLToPath(raw);
       if (!fs.existsSync(fp)) return '';
       const buf = fs.readFileSync(fp);
       const ext = path.extname(fp).toLowerCase();
@@ -1759,7 +1869,7 @@ function initWindows(ctx) {
       }
     });
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-      *{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","PingFang SC",sans-serif;user-select:none}
+      *{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;user-select:none}
       html,body{width:100%;height:100%;overflow:hidden;background:transparent}
       #box{width:100%;height:100%;padding:12px 14px;border-radius:22px;display:flex;align-items:center;justify-content:safe center;gap:10px;
         overflow-x:auto;overflow-y:hidden;scrollbar-width:none;
@@ -1850,7 +1960,7 @@ function initWindows(ctx) {
     ctx.dockTipView.setVisible(false);
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>
       *{box-sizing:border-box;margin:0;padding:0;user-select:none}
-      html,body{width:100%;height:100%;overflow:hidden;background:transparent;display:flex;align-items:flex-end;justify-content:center;padding-bottom:8px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif}
+      html,body{width:100%;height:100%;overflow:hidden;background:transparent;display:flex;align-items:flex-end;justify-content:center;padding-bottom:8px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
       #tip{position:relative;max-width:calc(100% - 16px);padding:5px 12px;border-radius:8px;font-size:12px;font-weight:500;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
         background:rgba(255,255,255,.94);color:#1d1d1f;border:1px solid rgba(0,0,0,.1);box-shadow:0 6px 18px rgba(0,0,0,.16)}
       #tip::after{content:"";position:absolute;top:100%;left:50%;transform:translateX(-50%);border:5px solid transparent;border-top-color:rgba(255,255,255,.94);filter:drop-shadow(0 1px 0 rgba(0,0,0,.08))}
@@ -1875,7 +1985,7 @@ function initWindows(ctx) {
     }
     return Math.max(56, Math.min(300, Math.ceil(w) + 46));
   }
-  Object.assign(ctx, { winsByWcId, isMobileActive, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, openExtPopupView, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
+  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, openExtPopupView, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
 }
 
 module.exports = { initWindows };

@@ -1,5 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('api', {
+  platform: process.platform,
   getStore: () => ipcRenderer.invoke('store:get'),
   setStore: p => ipcRenderer.invoke('store:set', p),
   getTheme: () => ipcRenderer.invoke('theme:get'),
@@ -130,7 +131,7 @@ contextBridge.exposeInMainWorld('api', {
   mcpUpdate: patch => ipcRenderer.invoke('mcp:update', patch),
   mcpRegenToken: () => ipcRenderer.invoke('mcp:regen-token'),
   mcpClearData: partition => ipcRenderer.invoke('mcp:clear-data', partition),
-  mcpTakeoverDone: (id, note) => ipcRenderer.invoke('mcp:takeover-done', id, note),
+  mcpTakeoverDone: (id, note, status) => ipcRenderer.invoke('mcp:takeover-done', id, note, status),
   mcpAddClient: payload => ipcRenderer.invoke('mcp:add-client', payload),
   mcpUpdateClient: (id, patch) => ipcRenderer.invoke('mcp:update-client', id, patch),
   mcpDeleteClient: id => ipcRenderer.invoke('mcp:delete-client', id),

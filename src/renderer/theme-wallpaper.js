@@ -305,6 +305,9 @@ function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
   rafId=requestAnimationFrame(step);
 }
 function initAppTopbar(){
+  const isWin=api?.platform==='win32';
+  document.body.classList.toggle('platform-win',isWin);
+  document.body.classList.toggle('platform-mac',!isWin);
   const nb=$('#at-new');
   if(nb){nb.innerHTML=svg('plus',13);nb.onclick=()=>{const nw=getNewWindowTarget();openWeb(nw.url,nw.title,true,nb,null,false,{newWindow:true})}}
   const wmb=$('#at-winmgr');
@@ -319,18 +322,25 @@ function initAppTopbar(){
       const totalWinCount=[...windows.values()].filter(w=>!w.closing).length;
       const hasClosedTabs=closedTabStack.length>0;
       wmb._menuOpen=true;
+      const kCloseAll=isWin?'Ctrl+Shift+W':'⇧⌘W';
+      const kReopen=isWin?'Ctrl+Shift+T':'⇧⌘T';
+      const kCmd=isWin?'Ctrl+K':'⌘K';
       ctxMenu({clientX:r.left,clientY:r.bottom+6},[
         ['全部最小化（显示桌面）',()=>minimizeAllWindows(),'minus',{enabled:visibleWinCount>0}],
-        ['关闭所有窗口 (⇧⌘W)',()=>closeAllWindows(),'x',{enabled:totalWinCount>0,danger:true}],
+        [`关闭所有窗口 (${kCloseAll})`,()=>closeAllWindows(),'x',{enabled:totalWinCount>0,danger:true}],
         '-',
-        ['恢复刚关闭的标签页 (⇧⌘T)',()=>reopenClosedTab(),'history',{enabled:hasClosedTabs}],
+        [`恢复刚关闭的标签页 (${kReopen})`,()=>reopenClosedTab(),'history',{enabled:hasClosedTabs}],
         ['新建无痕窗口',()=>{const nw=getNewWindowTarget();openWeb(nw.url,'无痕窗口',true,wmb,null,false,{incognito:true});toast('已打开无痕窗口（内存隔离，不记录历史与 Cookie）')},'shield'],
         '-',
-        ['全局搜索与命令 (⌘K)',()=>openCmdPalette(),'search'],
+        [`全局搜索与命令 (${kCmd})`,()=>openCmdPalette(),'search'],
       ],false);
       setTimeout(()=>{wmb._menuOpen=false},200);
     };
   }
+  const winMin=$('#at-win-min'),winMax=$('#at-win-max'),winCls=$('#at-win-close');
+  if(winMin){winMin.innerHTML='<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2"><line x1="1" y1="5" x2="9" y2="5"/></svg>';winMin.onclick=()=>api?.appWin?.('min');}
+  if(winMax){winMax.innerHTML='<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="1.5" y="1.5" width="7" height="7" rx="1"/></svg>';winMax.onclick=()=>api?.appWin?.('max');}
+  if(winCls){winCls.innerHTML='<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.25"><line x1="1.5" y1="1.5" x2="8.5" y2="8.5"/><line x1="8.5" y1="1.5" x2="1.5" y2="8.5"/></svg>';winCls.onclick=()=>api?.appWin?.('close');}
   const sb=$('#at-store');
   if(sb){sb.innerHTML=svg('store',13);sb.onclick=()=>openSystem('store',sb)}
   const db=$('#at-downloads');

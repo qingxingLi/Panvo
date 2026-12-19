@@ -91,7 +91,7 @@ function initIpc(ctx) {
     return { ok: true, items };
   });
 
-  const { pathToFileURL } = require('url');
+  const { pathToFileURL, fileURLToPath } = require('url');
   const ICON_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
   const DASH_CDN = 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons';
   const DASH_MAP = { 'youtu.be':'youtube','twitter.com':'x','t.me':'telegram','mail.google.com':'gmail',
@@ -656,8 +656,8 @@ function initIpc(ctx) {
     const b = bundledIcon(host, true);
     if (b && b.src) {
       try {
-        const fp = new URL(b.src).pathname;
-        const buf = fs.readFileSync(decodeURIComponent(fp));
+        const fp = fileURLToPath(b.src);
+        const buf = fs.readFileSync(fp);
         const sz = imageSize(buf) || { w: b.w || 512, h: b.h || 512, kind: /\.svg$/i.test(fp) ? 'svg' : 'png' };
         pushBuf(buf, sz, '内置高清', sz.kind === 'svg' ? 'SVG 矢量' : `${sz.w}×${sz.h}`, 'bundled');
       } catch {}
@@ -1439,7 +1439,7 @@ function initIpc(ctx) {
       const dir = wallpaperCacheDir();
       const dest = path.join(dir, 'custom-wallpaper' + ext);
       fs.copyFileSync(srcPath, dest);
-      return { ok: true, src: 'file://' + encodeURI(dest).replace(/#/g, '%23') + '?t=' + Date.now(), name: path.basename(srcPath) };
+      return { ok: true, src: pathToFileURL(dest).href + '?t=' + Date.now(), name: path.basename(srcPath) };
     } catch (err) {
       return { ok: false, error: err.message };
     }
@@ -1473,6 +1473,14 @@ function initIpc(ctx) {
     screen: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
     files: 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
     notifications: 'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
+  };
+  const WIN_PRIVACY_PANES = {
+    localNetwork: 'ms-settings:network',
+    calendar: 'ms-settings:privacy-calendar',
+    camera: 'ms-settings:privacy-webcam',
+    microphone: 'ms-settings:privacy-microphone',
+    files: 'ms-settings:privacy-broadfilesystemaccess',
+    notifications: 'ms-settings:notifications',
   };
   function probeLocalNetworkPerm() {
     return new Promise(resolve => {
@@ -1522,7 +1530,19 @@ function initIpc(ctx) {
     });
   }
   ipcMain.handle('sys:perms:status', async () => {
-    const isMac = process.platform === 'darwin';
+    if (process.platform === 'win32') {
+      return {
+        platform: process.platform,
+        camera: 'system',
+        microphone: 'system',
+        screen: 'unsupported',
+        touchId: 'unsupported',
+        localNetwork: 'system',
+        calendar: 'system',
+        notifications: 'system',
+        files: 'system',
+      };
+    }
     const media = k => {
       if (!ctx.isMac || !systemPreferences.getMediaAccessStatus) return 'unsupported';
       try { return systemPreferences.getMediaAccessStatus(k) || 'not-determined'; } catch { return 'unknown'; }
@@ -1545,7 +1565,14 @@ function initIpc(ctx) {
     };
   });
   ipcMain.handle('sys:perms:request', async (e, kind) => {
-    const isMac = process.platform === 'darwin';
+    if (process.platform === 'win32') {
+      const uri = WIN_PRIVACY_PANES[kind];
+      if (uri) {
+        await shell.openExternal(uri).catch(() => {});
+        return { ok: true, opened: true };
+      }
+      return { ok: false, unsupported: true };
+    }
     if (!ctx.isMac) return { ok: false, unsupported: true };
     if (kind === 'camera' || kind === 'microphone') {
       const cur = systemPreferences.getMediaAccessStatus?.(kind);
@@ -1694,11 +1721,16 @@ function initIpc(ctx) {
   ipcMain.handle('sys:default-browser:status', () => ({
     isDefault: app.isDefaultProtocolClient('http') || app.isDefaultProtocolClient('https'),
   }));
-  ipcMain.handle('sys:default-browser:set', () => {
+  ipcMain.handle('sys:default-browser:set', async () => {
     try {
       const a = app.setAsDefaultProtocolClient('http');
       const b = app.setAsDefaultProtocolClient('https');
-      return { ok: a || b, isDefault: app.isDefaultProtocolClient('http') || app.isDefaultProtocolClient('https') };
+      const isDefault = app.isDefaultProtocolClient('http') || app.isDefaultProtocolClient('https');
+      if (process.platform === 'win32' && !isDefault) {
+        await shell.openExternal('ms-settings:defaultapps').catch(() => {});
+        return { ok: true, openedSettings: true, isDefault: false };
+      }
+      return { ok: a || b, isDefault };
     } catch (err) {
       return { ok: false, error: String(err?.message || err) };
     }
@@ -2116,7 +2148,7 @@ function initIpc(ctx) {
   ipcMain.handle('mcp:update', (e, patch) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.updateConfig(patch) : { enabled: false, running: false }; });
   ipcMain.handle('mcp:regen-token', (e) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.regenerateToken() : { enabled: false, running: false }; });
   ipcMain.handle('mcp:clear-data', (e, partition) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.clearAiContainerData(partition) : { ok: false }; });
-  ipcMain.handle('mcp:takeover-done', (e, id, note) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.resolveTakeover(id, note) : { ok: false }; });
+  ipcMain.handle('mcp:takeover-done', (e, id, note, status) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.resolveTakeover(id, note, status) : { ok: false }; });
   ipcMain.handle('mcp:add-client', (e, payload) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.addClient(payload) : { ok: false }; });
   ipcMain.handle('mcp:update-client', (e, id, patch) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.updateClient(id, patch) : { ok: false }; });
   ipcMain.handle('mcp:delete-client', (e, id) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.deleteClient(id) : { ok: false }; });
@@ -2279,21 +2311,36 @@ function initIpc(ctx) {
     const ob = t.bounds;
     if (t.aiManaged) {
       clearTimeout(t._aiZoomFallbackTimer);
+      clearTimeout(t._aiPipZoomTimer);
       clearTimeout(t.autoModeTimer);
       clearTimeout(t.fitTimer);
       try { t.view.webContents.setBackgroundThrottling(false); } catch {}
+      const widthChanged = !ob || ob.width !== nb.width;
+      if (!t.aiPip && widthChanged) ctx.applyInstantFit(t, nb.width);
       if (!ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
         t.view.setBounds(nb);
         t.bounds = nb;
       }
-      const targetZoom = t.aiPip ? 0.36 : 1;
-      t.zoom = targetZoom;
-      t.effectiveZoom = targetZoom;
-      try {
-        if (Math.abs((t.view.webContents.getZoomFactor() || 1) - targetZoom) >= 0.01) {
-          t.view.webContents.setZoomFactor(targetZoom);
+      if (t.aiPip) {
+        const pipZ = ctx.calcAiPipZoom(t, nb.width);
+        t.zoom = pipZ;
+        t.effectiveZoom = pipZ;
+        try {
+          if (Math.abs((t.view.webContents.getZoomFactor() || 1) - pipZ) >= 0.01) {
+            t.view.webContents.setZoomFactor(pipZ);
+          }
+        } catch {}
+        t.fitTimer = setTimeout(() => ctx.applyAutoFit(t), opts.immediate ? 60 : 140);
+      } else {
+        const baseZ = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+        if ((t.view.webContents.getZoomFactor() || 1) < 0.5) {
+          const z = (t.effectiveZoom && t.effectiveZoom >= 0.58) ? t.effectiveZoom : baseZ;
+          t.zoom = baseZ;
+          t.effectiveZoom = z;
+          try { t.view.webContents.setZoomFactor(z); } catch {}
         }
-      } catch {}
+        t.fitTimer = setTimeout(() => ctx.applyAutoFit(t), opts.immediate ? 60 : 140);
+      }
       t.preAdaptedW = nb.width;
       t.preAdaptedAt = Date.now();
       ctx.sendState();
@@ -2353,6 +2400,54 @@ function initIpc(ctx) {
       t.view.setBounds(nb);
       t.bounds = nb;
     }
+    if (t.aiManaged) {
+      const wc = t.view.webContents;
+      if (t.aiPip) {
+        const pipZ = ctx.calcAiPipZoom(t, nb.width);
+        t.zoom = pipZ;
+        t.effectiveZoom = pipZ;
+        try {
+          if (Math.abs((wc.getZoomFactor() || 1) - pipZ) >= 0.01) wc.setZoomFactor(pipZ);
+        } catch {}
+        if (wasHidden || widthChanged) {
+          clearTimeout(t._aiPipZoomTimer);
+          t._aiPipZoomTimer = setTimeout(() => {
+            if (!t._closed && t.aiPip && t.view && !t.view.webContents.isDestroyed()) {
+              const z2 = ctx.calcAiPipZoom(t, t.bounds?.width || nb.width);
+              t.zoom = z2;
+              t.effectiveZoom = z2;
+              try {
+                if (Math.abs((t.view.webContents.getZoomFactor() || 1) - z2) >= 0.01) {
+                  t.view.webContents.setZoomFactor(z2);
+                }
+              } catch {}
+            }
+          }, 120);
+          clearTimeout(t.fitTimer);
+          t.fitTimer = setTimeout(() => ctx.applyAutoFit(t), wasHidden ? 140 : 220);
+        }
+      } else if (wasHidden || widthChanged) {
+        const baseZ = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+        try {
+          if ((wc.getZoomFactor() || 1) < 0.5) {
+            const z = (t.effectiveZoom && t.effectiveZoom >= 0.58) ? t.effectiveZoom : baseZ;
+            t.zoom = baseZ;
+            t.effectiveZoom = z;
+            wc.setZoomFactor(z);
+          }
+        } catch {}
+        if (wasHidden) {
+          wc.executeJavaScript('try{window.dispatchEvent(new Event("resize"))}catch{}').catch(() => {});
+        }
+        clearTimeout(t.fitTimer);
+        t.fitTimer = setTimeout(() => ctx.applyAutoFit(t), wasHidden ? 120 : 280);
+        if (wasHidden) {
+          clearTimeout(t.fitTimer2);
+          t.fitTimer2 = setTimeout(() => ctx.applyAutoFit(t), 480);
+        }
+      }
+      return;
+    }
     if (!t.aiManaged && widthChanged && !recentlyPreAdapted && nb.width > 0 && ctx.getSitePref(t.siteKey).browseMode === 'auto') {
       clearTimeout(t.autoModeTimer);
       if (ctx.resolveAutoBrowseMode(t, nb.width) !== t.autoMode) {
@@ -2402,11 +2497,25 @@ function initIpc(ctx) {
     const t = ctx.wins.get(id);
     const key = (t && t.siteKey) || ctx.siteKeyOf(t?.url);
     if (!key) return null;
-    const next = ctx.patchSitePref(key, patch);
+    const isAi = !!(t && t.aiManaged);
+    const sitePatch = isAi ? { ...patch } : patch;
+    if (isAi) { delete sitePatch.zoom; delete sitePatch.autoFit; }
+    const next = Object.keys(sitePatch).length ? ctx.patchSitePref(key, sitePatch) : ctx.getSitePref(key);
     if (t && t.view?.webContents && !t.view.webContents.isDestroyed()) {
       if (patch.muted !== undefined) { t.muted = !!next.muted; t.view.webContents.setAudioMuted(t.muted); }
-      if (patch.zoom !== undefined) { t.zoom = next.zoom; t.effectiveZoom = next.zoom; t.view.webContents.setZoomFactor(t.zoom); }
-      if (patch.autoFit !== undefined) ctx.applyAutoFit(t);
+      if (isAi) {
+        if (!t.aiPip) {
+          if (patch.zoom !== undefined) {
+            const nz = Math.min(2.5, Math.max(0.5, Number(patch.zoom) || 1));
+            t.aiNormalZoom = nz; t.zoom = nz; t.effectiveZoom = nz;
+            t.view.webContents.setZoomFactor(nz);
+          }
+          if (patch.autoFit !== undefined) { t.aiAutoFit = !!patch.autoFit; ctx.applyAutoFit(t); }
+        }
+      } else {
+        if (patch.zoom !== undefined) { t.zoom = next.zoom; t.effectiveZoom = next.zoom; t.view.webContents.setZoomFactor(t.zoom); }
+        if (patch.autoFit !== undefined) { t.autoFit = !!next.autoFit; ctx.applyAutoFit(t); }
+      }
       if (patch.extensions) ctx.applySiteExtensions(t);
       if (patch.proxyMode !== undefined) {
         ctx.applyProxyRules().then(() => {
@@ -2503,7 +2612,8 @@ function initIpc(ctx) {
         if (v && document.pictureInPictureEnabled) { v.requestPictureInPicture().catch(()=>{}); return 'pip'; }
         return 'none';
       })()`).catch(() => 'none');
-      return { ok: true, msg: hit === 'airplay' ? '已打开隔空播放选择' : hit === 'pip' ? '已开启画中画（可在 macOS 控制中心投屏）' : '请在 macOS 顶部控制中心选择「屏幕镜像」投屏' };
+      const isWin = process.platform === 'win32';
+      return { ok: true, msg: hit === 'airplay' ? '已打开隔空播放选择' : hit === 'pip' ? (isWin ? '已开启画中画（可按 Win+K 进行无线投屏）' : '已开启画中画（可在 macOS 控制中心投屏）') : (isWin ? '请按 Win+K 打开 Windows 无线投屏菜单' : '请在 macOS 顶部控制中心选择「屏幕镜像」投屏') };
     }
     return { ok: false };
   });
@@ -2512,9 +2622,19 @@ function initIpc(ctx) {
     const key = (t && t.siteKey) || ctx.siteKeyOf(t?.url);
     if (key && ctx.store.sitePrefs) { delete ctx.store.sitePrefs[key]; ctx.saveStore(); }
     if (t) {
-      t.zoom = 1; t.effectiveZoom = 1; t.muted = false;
+      t.muted = false;
       t.view.webContents.setAudioMuted(false);
-      t.view.webContents.setZoomFactor(1);
+      if (t.aiManaged && t.aiPip) {
+        t.pipContentW = 0;
+        const pipZ = ctx.calcAiPipZoom(t, t.bounds?.width);
+        t.zoom = pipZ; t.effectiveZoom = pipZ;
+        t.view.webContents.setZoomFactor(pipZ);
+      } else {
+        if (t.aiManaged) { t.aiNormalZoom = 1; t.aiAutoFit = true; }
+        else { t.autoFit = true; }
+        t.zoom = 1; t.effectiveZoom = 1;
+        t.view.webContents.setZoomFactor(1);
+      }
       ctx.applySiteExtensions(t);
       ctx.applyAutoFit(t);
       ctx.sendState();
@@ -2708,6 +2828,32 @@ function initIpc(ctx) {
   }
   function unzipArchive(zipPath, destDir) {
     return new Promise((resolve, reject) => {
+      if (process.platform === 'win32') {
+        const ps = [
+          'Add-Type -AssemblyName System.IO.Compression.FileSystem;',
+          '$zip = [System.IO.Compression.ZipFile]::OpenRead($env:PANVO_ZIP_PATH);',
+          'try {',
+          '  foreach ($e in $zip.Entries) {',
+          '    $n = $e.FullName;',
+          '    if ($n.StartsWith("/") -or $n.StartsWith("\\") -or $n -match "^[A-Za-z]:" -or $n -match "(^|[\\/])\.\.([\\/]|$)") { throw ("UNSAFE_PATH:" + $n) }',
+          '  }',
+          '} finally { $zip.Dispose() }',
+          'if (Test-Path -LiteralPath $env:PANVO_DEST_DIR) { Remove-Item -LiteralPath $env:PANVO_DEST_DIR -Recurse -Force }',
+          'New-Item -ItemType Directory -Path $env:PANVO_DEST_DIR -Force | Out-Null;',
+          'Expand-Archive -LiteralPath $env:PANVO_ZIP_PATH -DestinationPath $env:PANVO_DEST_DIR -Force;'
+        ].join(' ');
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+          timeout: 30000,
+          windowsHide: true,
+          env: { ...process.env, PANVO_ZIP_PATH: zipPath, PANVO_DEST_DIR: destDir },
+        }, (err, _out, stderr) => {
+          if (!err) return resolve();
+          const detail = String(stderr || err.message || '');
+          if (detail.includes('UNSAFE_PATH:')) return reject(new Error('压缩包包含不安全路径'));
+          reject(err);
+        });
+        return;
+      }
       execFile('/usr/bin/unzip', ['-Z1', zipPath], { timeout: 15000, maxBuffer: 8 * 1024 * 1024 }, (listErr, stdout) => {
         if (listErr || !stdout) return reject(new Error('无法校验压缩包内容'));
         const entries = String(stdout).split(/\r?\n/).filter(Boolean);
@@ -3310,9 +3456,29 @@ function initIpc(ctx) {
   }
   let _battPending = null;
   function readBattery() {
-    if (process.platform !== 'darwin') return Promise.resolve({ pct: null, charging: false });
+    if (process.platform !== 'darwin' && process.platform !== 'win32') return Promise.resolve({ pct: null, charging: false });
     if (Date.now() - battCache.at < 60e3) return Promise.resolve({ pct: battCache.pct, charging: battCache.charging });
     if (_battPending) return _battPending;
+    if (process.platform === 'win32') {
+      _battPending = new Promise(resolve => {
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Battery | Select-Object -First 1 EstimatedChargeRemaining,BatteryStatus | ConvertTo-Json -Compress'], { timeout: 2500, windowsHide: true }, (err, out) => {
+          _battPending = null;
+          if (err || !String(out || '').trim()) { resolve({ pct: battCache.pct, charging: battCache.charging }); return; }
+          try {
+            const raw = JSON.parse(String(out).trim());
+            const item = Array.isArray(raw) ? raw[0] : raw;
+            const pct = Number.isFinite(Number(item?.EstimatedChargeRemaining)) ? Math.min(100, Math.max(0, Number(item.EstimatedChargeRemaining))) : null;
+            const st = Number(item?.BatteryStatus);
+            const charging = [2, 6, 7, 8, 9].includes(st);
+            battCache = { at: Date.now(), pct, charging };
+            resolve({ pct, charging });
+          } catch {
+            resolve({ pct: battCache.pct, charging: battCache.charging });
+          }
+        });
+      });
+      return _battPending;
+    }
     _battPending = new Promise(resolve => {
       execFile('pmset', ['-g', 'batt'], { timeout: 1500 }, (err, out) => {
         _battPending = null;
@@ -3365,6 +3531,26 @@ function initIpc(ctx) {
   let _diskPending = null;
   function readDiskStats() {
     if (Date.now() - diskCache.at < 60e3 && diskCache.totalGB > 0) return Promise.resolve(diskCache);
+    if (typeof fs.statfsSync === 'function') {
+      try {
+        const target = process.platform === 'win32' ? ((process.env.SystemDrive || 'C:') + '\\') : '/';
+        const st = fs.statfsSync(target);
+        const totalBytes = Number(st.blocks) * Number(st.bsize);
+        const availBytes = Number(st.bavail) * Number(st.bsize);
+        if (totalBytes > 0) {
+          const usedBytes = Math.max(0, totalBytes - availBytes);
+          diskCache = {
+            at: Date.now(),
+            pct: Math.round((usedBytes / totalBytes) * 100),
+            usedGB: Math.round(usedBytes / 1073741824),
+            totalGB: Math.round(totalBytes / 1073741824),
+            freeGB: Math.round(availBytes / 1073741824),
+          };
+          return Promise.resolve(diskCache);
+        }
+      } catch {}
+    }
+    if (process.platform === 'win32') return Promise.resolve(diskCache);
     if (_diskPending) return _diskPending;
     _diskPending = new Promise(resolve => {
       execFile('/bin/df', ['-k', '/'], { timeout: 1500 }, (err, out) => {
@@ -3392,9 +3578,40 @@ function initIpc(ctx) {
   let prevNet = null, netCache = { at: 0, rxKB: 0, txKB: 0 };
   let _netPending = null;
   function readNetStats() {
-    if (process.platform !== 'darwin') return Promise.resolve(netCache);
+    if (process.platform !== 'darwin' && process.platform !== 'win32') return Promise.resolve(netCache);
     if (Date.now() - netCache.at < 8000) return Promise.resolve(netCache);
     if (_netPending) return _netPending;
+    if (process.platform === 'win32') {
+      _netPending = new Promise(resolve => {
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-NetAdapterStatistics | Measure-Object -Property ReceivedBytes,SentBytes -Sum) | Select-Object Property,Sum | ConvertTo-Json -Compress'], { timeout: 2500, windowsHide: true }, (err, out) => {
+          _netPending = null;
+          if (err || !String(out || '').trim()) { resolve(netCache); return; }
+          try {
+            const parsed = JSON.parse(String(out).trim());
+            const list = Array.isArray(parsed) ? parsed : [parsed];
+            let rx = 0, tx = 0;
+            for (const row of list) {
+              if (row?.Property === 'ReceivedBytes') rx = Number(row.Sum) || 0;
+              if (row?.Property === 'SentBytes') tx = Number(row.Sum) || 0;
+            }
+            const now = Date.now();
+            if (prevNet && now > prevNet.at) {
+              const dt = (now - prevNet.at) / 1000;
+              netCache = {
+                at: now,
+                rxKB: Math.max(0, Math.round((rx - prevNet.rx) / 1024 / dt)),
+                txKB: Math.max(0, Math.round((tx - prevNet.tx) / 1024 / dt)),
+              };
+            } else {
+              netCache = { at: now, rxKB: 0, txKB: 0 };
+            }
+            prevNet = { at: now, rx, tx };
+            resolve(netCache);
+          } catch { resolve(netCache); }
+        });
+      });
+      return _netPending;
+    }
     _netPending = new Promise(resolve => {
       execFile('/usr/sbin/netstat', ['-ibn'], { timeout: 1500 }, (err, out) => {
         _netPending = null;

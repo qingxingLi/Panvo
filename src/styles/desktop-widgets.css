@@ -10,7 +10,7 @@
  --dock-base:48px;
  --icon-radius:26.5%;
 }
-*{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","PingFang SC",sans-serif;-webkit-user-select:none}
+*{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","PingFang SC","Segoe UI Variable","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-user-select:none}
 body{height:100vh;overflow:hidden;background:#fff;color:var(--ink);color-scheme:light}
 body.dark{color-scheme:dark}
 
@@ -54,6 +54,13 @@ html,body,#wall,#desktop,#winlayer,.win,.win .titlebar,.wcard,.w-search,.ws-bar,
 #app-topbar .at-btn:active{transform:scale(.93)}
 #app-topbar .at-sep{width:1px;height:12px;background:rgba(255,255,255,.24);margin:0 2px;flex:none}
 #app-topbar .at-clock{font-size:12.5px;font-weight:600;line-height:1;display:inline-flex;align-items:center;margin-left:3px;font-variant-numeric:tabular-nums;letter-spacing:.01em;opacity:.95}
+#app-topbar .at-win-ctls{display:none;align-items:stretch;height:32px;margin-left:6px}
+body.platform-win #app-topbar{padding:0 0 0 14px}
+body.platform-win #app-topbar .at-win-ctls{display:flex}
+#app-topbar .at-wbtn{width:44px;height:32px;border:0;background:transparent;color:inherit;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:background .12s,color .12s}
+#app-topbar .at-wbtn:hover{background:rgba(255,255,255,.16)}
+#app-topbar .at-wbtn.close:hover{background:#e81123;color:#fff}
+#app-topbar .at-wbtn svg{display:block}
 
 #desktop{position:fixed;inset:36px 14px 86px;z-index:2;--gs:1;-webkit-app-region:no-drag;
  display:grid;grid-template-columns:repeat(16,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));
@@ -67,7 +74,7 @@ html,body,#wall,#desktop,#winlayer,.win,.win .titlebar,.wcard,.w-search,.ws-bar,
 #grid-ghost.invalid{border-color:rgba(255,95,86,.88);background:rgba(255,95,86,.18)}
 
  .wcard{position:relative;width:100%;height:100%;border-radius:calc(26px * var(--gs));padding:calc(16px * var(--gs)) calc(18px * var(--gs));color:#111318;
-  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","PingFang SC",sans-serif;
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","PingFang SC","Segoe UI Variable","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
   -webkit-font-smoothing:antialiased;
   display:flex;flex-direction:column;overflow:visible;cursor:default;
   background:linear-gradient(180deg,rgba(255,255,255,.86) 0%,rgba(248,250,253,.78) 100%);
@@ -263,7 +270,7 @@ body.dark .w-clock[data-size="L"] .wc-left{border-bottom-color:rgba(255,255,255,
 .w-clock .wc-wk{font-size:calc(11.5px * var(--gs));font-weight:600;letter-spacing:.02em;color:#e53935}
 body.dark .w-clock .wc-wk{color:#ff6961}
 .w-clock .wc-day{font-size:calc(26px * var(--gs));font-weight:600;line-height:1;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
-.w-clock .wc-time{font-family:-apple-system,"SF Pro Display","PingFang SC",sans-serif;
+.w-clock .wc-time{font-family:-apple-system,"SF Pro Display","PingFang SC","Segoe UI Variable","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
  font-size:calc(38px * var(--gs));font-weight:500;letter-spacing:-.045em;line-height:1.02;font-variant-numeric:tabular-nums}
 .w-clock[data-size="L"] .wc-time{font-size:calc(46px * var(--gs))}
 .w-clock .wc-wall{font-size:calc(10.5px * var(--gs));font-weight:400;color:rgba(17,19,24,.48);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -320,7 +327,7 @@ body.dark .wcard.w-weather[data-kind="sun"]{
  max-width:68%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .w-weather .ww-city:hover{text-decoration:underline}
 .w-weather .ww-hero{display:flex;align-items:baseline;justify-content:space-between;gap:calc(10px * var(--gs));margin:calc(4px * var(--gs)) 0;min-width:0}
-.w-weather .ww-temp{flex:none;font-family:-apple-system,"SF Pro Display","PingFang SC",sans-serif;
+.w-weather .ww-temp{flex:none;font-family:-apple-system,"SF Pro Display","PingFang SC","Segoe UI Variable","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
  font-size:calc(42px * var(--gs));font-weight:500;letter-spacing:-.045em;line-height:.96;font-variant-numeric:tabular-nums}
 .w-weather[data-size="L"] .ww-temp{font-size:calc(62px * var(--gs))}
 .w-weather .ww-cond{flex:1;display:flex;flex-direction:column;align-items:flex-end;gap:calc(3px * var(--gs));min-width:0;max-width:100%;align-self:center}
@@ -489,7 +496,7 @@ body.dark .wcard.w-pomodoro{
 .w-pomodoro .pm-ring circle{fill:none;stroke-width:5.5;stroke-linecap:round}
 .w-pomodoro .pm-ring .bg{stroke:rgba(17,19,24,.075)} body.dark .w-pomodoro .pm-ring .bg{stroke:rgba(255,255,255,.11)}
 .w-pomodoro .pm-time{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
-.w-pomodoro .pm-time b{font-family:-apple-system,"SF Pro Display","PingFang SC",sans-serif;font-size:calc(22px * var(--gs));font-weight:500;letter-spacing:-.035em;font-variant-numeric:tabular-nums;line-height:1}
+.w-pomodoro .pm-time b{font-family:-apple-system,"SF Pro Display","PingFang SC","Segoe UI Variable","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-size:calc(22px * var(--gs));font-weight:500;letter-spacing:-.035em;font-variant-numeric:tabular-nums;line-height:1}
 .w-pomodoro[data-size="L"] .pm-time b{font-size:calc(36px * var(--gs))}
 .w-pomodoro .pm-time small{font-size:calc(10.5px * var(--gs));font-weight:500;color:rgba(17,19,24,.50);margin-top:calc(4px * var(--gs))}
 body.dark .w-pomodoro .pm-time small{color:rgba(245,245,247,.50)}
@@ -523,7 +530,7 @@ body.dark .wcard.w-notes[data-tone="mint"]{background:radial-gradient(115% 90% a
 .w-notes .wn-dot{width:11px;height:11px;border-radius:50%;border:1.5px solid rgba(0,0,0,.12);cursor:pointer;transition:transform .15s}
 .w-notes .wn-dot:hover{transform:scale(1.2)}
 .w-notes textarea{flex:1;width:100%;min-height:0;border:0;outline:0!important;box-shadow:none!important;resize:none;background:transparent;color:inherit;
- font:400 calc(13px * var(--gs))/1.62 -apple-system,"SF Pro Text","PingFang SC",sans-serif;letter-spacing:.005em;-webkit-user-select:text}
+ font:400 calc(13px * var(--gs))/1.62 -apple-system,"SF Pro Text","PingFang SC","Segoe UI Variable","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;letter-spacing:.005em;-webkit-user-select:text}
 .w-notes textarea::placeholder{color:rgba(17,19,24,.38)}
 body.dark .w-notes textarea::placeholder{color:rgba(245,245,247,.38)}
 

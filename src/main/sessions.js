@@ -7,6 +7,35 @@ const { rootDomainOf } = require('../shared/site-key');
 
 const SRC_DIR = path.join(__dirname, '..');
 
+function parseWindowsProxyOutput(stdout) {
+  const s = String(stdout || '');
+  const enableMatch = s.match(/\bProxyEnable\s+REG_DWORD\s+(0x[0-9a-f]+|\d+)/i);
+  const enabled = enableMatch ? (parseInt(enableMatch[1], enableMatch[1].startsWith('0x') ? 16 : 10) !== 0) : false;
+  const serverMatch = s.match(/\bProxyServer\s+REG_SZ\s+([^\r\n]+)/i);
+  const rawServer = serverMatch ? serverMatch[1].trim() : '';
+  let http = '', socks = '';
+  if (enabled && rawServer) {
+    if (rawServer.includes('=')) {
+      for (const part of rawServer.split(';')) {
+        const idx = part.indexOf('=');
+        if (idx <= 0) continue;
+        const k = part.slice(0, idx).trim().toLowerCase();
+        const v = part.slice(idx + 1).trim();
+        if (!v) continue;
+        if ((k === 'http' || k === 'https') && !http) http = v;
+        else if (k.startsWith('socks') && !socks) socks = v;
+      }
+    } else {
+      http = rawServer;
+    }
+  }
+  const detected = !!(http || socks);
+  const summary = detected
+    ? [http ? `HTTP ${http}` : '', socks ? `SOCKS5 ${socks}` : ''].filter(Boolean).join(' / ')
+    : '未检测到系统 HTTP/SOCKS 代理（直连或 TUN 模式）';
+  return { detected, http, socks, summary };
+}
+
 function initSessions(ctx) {
   const installedSessionHandlers = new WeakSet();
   const pendingPermPrompts = new Map();
@@ -202,8 +231,16 @@ function initSessions(ctx) {
   let cachedSysProxy = { detected: false, http: '', socks: '', summary: '未检测到系统代理' };
   function detectSystemProxy() {
     return new Promise(resolve => {
+      if (process.platform === 'win32') {
+        execFile('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'], { timeout: 1500, windowsHide: true }, (err, out) => {
+          if (err) { resolve(cachedSysProxy); return; }
+          cachedSysProxy = parseWindowsProxyOutput(out);
+          resolve(cachedSysProxy);
+        });
+        return;
+      }
       if (process.platform !== 'darwin') {
-        cachedSysProxy = { detected: false, http: '', socks: '', summary: '仅 macOS 自动检测' };
+        cachedSysProxy = { detected: false, http: '', socks: '', summary: '仅 macOS / Windows 自动检测' };
         resolve(cachedSysProxy);
         return;
       }
@@ -335,4 +372,4 @@ function initSessions(ctx) {
   Object.assign(ctx, { installSessionHandlers, preconnectForUrl, installNetAdBlock, refreshNetAdBlockSessions, applyProxyToSession, applyProxyRules, getAcceptLanguages, applyWebLanguage, applyWebTypographyToWC, broadcastWebTypography });
 }
 
-module.exports = { initSessions };
+module.exports = { initSessions, parseWindowsProxyOutput };

@@ -92,7 +92,7 @@ function isPlaceholderRepo(slug) {
 
 function pickMacDownloadAsset(assets, arch = process.arch) {
   if (!Array.isArray(assets) || !assets.length) return '';
-  const macAssets = assets.filter(a => a && a.browser_download_url && /\.(dmg|zip|pkg)$/i.test(a.name || ''));
+  const macAssets = assets.filter(a => a && a.browser_download_url && /\.(dmg|zip|pkg)$/i.test(a.name || '') && !/win(?:32|64)?[-_.]/i.test(a.name || ''));
   if (!macAssets.length) return '';
   const archPatterns = arch === 'arm64'
     ? [/arm64|apple-?silicon|aarch64/i, /universal/i]
@@ -105,6 +105,37 @@ function pickMacDownloadAsset(assets, arch = process.arch) {
   }
   const anyDmg = macAssets.find(a => /\.dmg$/i.test(a.name));
   return (anyDmg || macAssets[0]).browser_download_url || '';
+}
+
+function pickWinDownloadAsset(assets, arch = process.arch) {
+  if (!Array.isArray(assets) || !assets.length) return '';
+  const winAssets = assets.filter(a => {
+    const n = a && a.browser_download_url ? String(a.name || '') : '';
+    if (!n || /\.(dmg|pkg)$/i.test(n)) return false;
+    if (/\.(exe|msi)$/i.test(n)) return true;
+    return /\.zip$/i.test(n) && /win(?:32|64)?|windows/i.test(n);
+  });
+  if (!winAssets.length) return '';
+  const archPatterns = arch === 'arm64'
+    ? [/arm64|aarch64/i]
+    : [/x64|win64|x86_64|amd64/i];
+  for (const rx of archPatterns) {
+    const inst = winAssets.find(a => /\.(exe|msi)$/i.test(a.name) && rx.test(a.name));
+    if (inst) return inst.browser_download_url;
+    const zip = winAssets.find(a => /\.zip$/i.test(a.name) && rx.test(a.name));
+    if (zip) return zip.browser_download_url;
+  }
+  const compatible = arch === 'arm64'
+    ? winAssets
+    : winAssets.filter(a => !/arm64|aarch64/i.test(a.name || ''));
+  if (!compatible.length) return '';
+  const anyInst = compatible.find(a => /\.(exe|msi)$/i.test(a.name));
+  return (anyInst || compatible[0]).browser_download_url || '';
+}
+
+function pickDownloadAsset(assets, { platform = process.platform, arch = process.arch } = {}) {
+  if (platform === 'win32') return pickWinDownloadAsset(assets, arch);
+  return pickMacDownloadAsset(assets, arch);
 }
 
 function pickChecksumAsset(assets, downloadUrl = '') {
@@ -232,7 +263,7 @@ function createUpdater({ currentVersion, defaultRepo, fetchImpl, logger, getStor
       const latestVersion = parsedLatest.normalized;
       const latestDisplayVersion = formatDisplayVersion(latestVersion);
       const releaseUrl = release?.html_url || `https://github.com/${repo}/releases/tag/${encodeURIComponent(tagName)}`;
-      const downloadUrl = (release && pickMacDownloadAsset(release.assets)) || releaseUrl;
+      const downloadUrl = (release && pickDownloadAsset(release.assets)) || releaseUrl;
       const checksumUrl = (release && pickChecksumAsset(release.assets, downloadUrl)) || '';
       const rawNotes = (release && typeof release.body === 'string') ? release.body.trim() : '';
       const releaseNotes = rawNotes.length > 600 ? rawNotes.slice(0, 600).trim() + '…' : rawNotes;
@@ -325,6 +356,8 @@ module.exports = {
   parseGitHubRepo,
   isPlaceholderRepo,
   pickMacDownloadAsset,
+  pickWinDownloadAsset,
+  pickDownloadAsset,
   pickChecksumAsset,
   verifyFileSha256,
   createUpdater,
