@@ -3,8 +3,10 @@ const { app, ipcMain, session, dialog, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
+const { registerExtMcpBridge } = require('./ext-mcp-bridge');
 
 function registerExtensionsIpc(ctx) {
+  registerExtMcpBridge(ctx);
   function resolveExtDisplayName(x) {
     const raw = String(x?.name || x?.manifest?.name || '').trim();
     const m = raw.match(/^__MSG_(.+)__$/);
@@ -67,7 +69,7 @@ function registerExtensionsIpc(ctx) {
     const globalSet = new Set(ctx.store.pinnedExtensions || []);
     const loaded = extApi && extApi.getAllExtensions ? extApi.getAllExtensions().map(x => {
       const m = x.manifest || {};
-      const rawPopup = m.action?.default_popup || m.browser_action?.default_popup || m.page_action?.default_popup || '';
+      const rawPopup = m.action?.default_popup || m.browser_action?.default_popup || m.page_action?.default_popup || m.side_panel?.default_path || '';
       const rawOpts = m.options_ui?.page || m.options_page || '';
       const toUrl = p => p ? `chrome-extension://${x.id}/${String(p).replace(/^\/+/, '')}` : '';
       return {
@@ -121,7 +123,9 @@ function registerExtensionsIpc(ctx) {
     const ok = ctx.openExtPopupView(opts || {});
     return { ok, nativePopup: ok };
   });
-  ipcMain.on('ext:close-popup', () => ctx.closeExtPopupView());
+  ipcMain.on('ext:close-popup', () => (ctx.dismissExtPopupView ? ctx.dismissExtPopupView() : ctx.closeExtPopupView()));
+  ipcMain.handle('ext:toggle-drawer', (e, opts = {}) => ctx.toggleExtDrawer(opts || {}));
+  ipcMain.handle('ext:send-context-to-muse', (e, opts = {}) => ctx.sendContextToMuse(opts || {}));
   ipcMain.handle('ext:load-dir', async () => {
     const r = await dialog.showOpenDialog(ctx.win, { title: '选择解压后的 Chrome 扩展目录（含 manifest.json）', properties: ['openDirectory'] });
     if (r.canceled || !r.filePaths[0]) return { ok: false };

@@ -12,9 +12,10 @@ const os = require('os');
 const logger = require('./logger');
 const { validateAiUrl: _validateAiUrl } = require('./utils');
 const { app, session, Notification, nativeImage } = require('electron');
-const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, formatHudAction } = require('./mcp-tools');
+const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, TOOL_PERMISSION_STATES, TOOL_PERMISSION_GROUPS, DEFAULT_TOOL_PERMISSIONS, formatHudAction } = require('./mcp-tools');
 const { captureAxSnapshot, diffSnapshots, resolveRefPoint, focusRefNode, isDangerousAction } = require('./mcp-ax');
 const { buildMutationObserverScript } = require('./mcp-recorder');
+const { showMuseHud, showMuseTakeoverHud, hideMuseHud, syncAiPipWheelGuard, setAiPipCdpWheelBypass, withMuseHudHidden } = require('./muse-hud');
 const {
   AI_PARTITION,
   LOCAL_HOST,
@@ -100,6 +101,27 @@ function createMcpManager(deps) {
   let subSeq = 1;
   let auditSeq = 1;
 
+  const TOOL_LABEL_MAP = new Map();
+  for (const grp of TOOL_PERMISSION_GROUPS) {
+    for (const item of grp.tools) TOOL_LABEL_MAP.set(item.name, item.label);
+  }
+
+  function getEffectiveToolPermission(toolName) {
+    const cfg = getConfig();
+    const raw = cfg.toolPermissions && cfg.toolPermissions[toolName];
+    if (TOOL_PERMISSION_STATES.includes(raw)) return raw;
+    if (toolName === 'browser_eval' && cfg.allowEval) return 'allow';
+    return DEFAULT_TOOL_PERMISSIONS[toolName] || 'ask';
+  }
+
+  function getEffectiveToolPermissions() {
+    const out = {};
+    for (const name of Object.keys(DEFAULT_TOOL_PERMISSIONS)) {
+      out[name] = getEffectiveToolPermission(name);
+    }
+    return out;
+  }
+
   function getConfig() {
     const store = getStore();
     if (!store.settings) store.settings = {};
@@ -111,6 +133,7 @@ function createMcpManager(deps) {
         idleCloseMin: 10,
         allowEval: false,
         confirmDangerousActions: true,
+        toolPermissions: {},
         defaultWindowLocation: 'desktop',
         aiDownloadDir: '',
         clients: [],
@@ -125,6 +148,7 @@ function createMcpManager(deps) {
     if (cfg.idleCloseMin === undefined) { cfg.idleCloseMin = 10; saveStore(); }
     if (typeof cfg.allowEval !== 'boolean') { cfg.allowEval = false; saveStore(); }
     if (typeof cfg.confirmDangerousActions !== 'boolean') { cfg.confirmDangerousActions = true; }
+    if (!cfg.toolPermissions || typeof cfg.toolPermissions !== 'object' || Array.isArray(cfg.toolPermissions)) { cfg.toolPermissions = {}; }
     if (cfg.defaultWindowLocation !== 'desktop' && cfg.defaultWindowLocation !== 'drawer') { cfg.defaultWindowLocation = 'desktop'; }
     if (!Array.isArray(cfg.clients)) cfg.clients = [];
     if (!Array.isArray(cfg.savedAiWindows)) cfg.savedAiWindows = [];
@@ -201,7 +225,8 @@ function createMcpManager(deps) {
   }
 
   // --- Submodules ---
-  const auth = createMcpAuth({ getConfig, saveStore, getStatus: () => getStatus() });
+  const hudCtx = { wins, get store() { return typeof getStore === 'function' ? getStore() : null; } };
+  const auth = createMcpAuth({ getConfig, getStore, saveStore, getStatus: () => getStatus() });
   const network = createMcpNetwork({
     appRef,
     wins,
@@ -444,14 +469,33 @@ function createMcpManager(deps) {
     const { id, t, wc } = getAiWin(winId, { allowDuringTakeover: !!fromRenderer, requireWrite: !fromRenderer, client });
     const isPip = mode === 'pip';
     t.aiPip = isPip;
+    syncAiPipWheelGuard(t);
     t.naturalContentW = 0;
     t.pipContentW = 0;
     t._lastFitW = 0;
     clearTimeout(t._aiZoomFallbackTimer);
     clearTimeout(t._aiPipZoomTimer);
-    if (!isPip) detachDebugger(wc);
+    const hasPendingTakeover = [...pendingTakeovers.values()].some(item => item && item.winId === id);
+    if (!isPip && (t.humanTakeover || hasPendingTakeover)) detachDebugger(wc);
     if (fromRenderer) {
-      t.humanTakeover = !isPip;
+      if (isPip) {
+        t.humanTakeover = false;
+        hideMuseHud(hudCtx, t);
+        emitToRenderer({ type: 'ai-takeover-state', winId: id, active: false });
+      } else {
+        t.humanTakeover = !!hasPendingTakeover;
+        emitToRenderer({ type: 'ai-takeover-state', winId: id, active: !!t.humanTakeover });
+        if (t.humanTakeover) {
+          showMuseTakeoverHud(hudCtx, t);
+        } else {
+          showMuseHud(hudCtx, t, {
+            actionKey: t._museHudState?.actionKey || 'default',
+            detail: t._museHudState?.detail || '',
+            watchOnly: true,
+            holdMs: 0,
+          });
+        }
+      }
       let returnedToDrawer = false;
       if (isPip) {
         for (const [tid, item] of pendingTakeovers.entries()) {
@@ -778,20 +822,18 @@ function createMcpManager(deps) {
       if (isWinDestroyed(resolvedWinId, wc) || wc._panvoCdpDetached) throw new Error('WebContents is destroyed.');
       if (resolvedWinId != null) network.wireCdpEvents(resolvedWinId, wc);
       if (!wc._panvoCdpEnabled) {
-        let anyEnabled = false;
-        for (const domain of ['Page', 'Runtime', 'Overlay', 'Network', 'DOM', 'Accessibility']) {
-          if (isWinDestroyed(resolvedWinId, wc) || wc._panvoCdpDetached) {
-            throw new Error('WebContents is destroyed.');
-          }
-          try {
-            await sendCdpWithTimeout(wc.debugger, `${domain}.enable`, undefined, 3000);
-            anyEnabled = true;
-          } catch (err) {
-            logger.debug('mcp', `CDP ${domain}.enable skipped`, { winId: resolvedWinId, error: String(err?.message || err) });
-          }
-        }
+        const results = await Promise.allSettled(
+          ['Page', 'Runtime', 'Overlay', 'Network', 'DOM', 'Accessibility'].map(domain =>
+            sendCdpWithTimeout(wc.debugger, `${domain}.enable`, undefined, 3000)
+              .then(() => true)
+              .catch(err => {
+                logger.debug('mcp', `CDP ${domain}.enable skipped`, { winId: resolvedWinId, error: String(err?.message || err) });
+                return false;
+              })
+          )
+        );
         if (isWinDestroyed(resolvedWinId, wc) || wc._panvoCdpDetached) throw new Error('WebContents is destroyed.');
-        if (anyEnabled) wc._panvoCdpEnabled = true;
+        if (results.some(r => r.status === 'fulfilled' && r.value === true)) wc._panvoCdpEnabled = true;
       }
       if (isWinDestroyed(resolvedWinId, wc) || wc._panvoCdpDetached) throw new Error('WebContents is destroyed.');
       return wc.debugger;
@@ -1030,17 +1072,29 @@ function createMcpManager(deps) {
 
   function emitHud(winId, client, text, active = true) {
     if (winId == null) return;
+    const numId = Number(winId);
     emitToRenderer({
       type: 'ai-action-hud',
-      winId: Number(winId),
+      winId: numId,
       clientName: client?.name || 'AI',
       color: client?.color || CLIENT_COLORS[0],
       text: String(text || ''),
       active: !!active,
     });
+    const t = wins.get(numId);
+    if (t && !t._closed && !t.humanTakeover) {
+      showMuseHud(hudCtx, t, {
+        actionKey: 'mcp',
+        detail: String(text || ''),
+        agentName: client?.name || t.aiOwnerClientName || 'AI',
+        accentColor: client?.color || t.aiOwnerColor || CLIENT_COLORS[0],
+        avatar: client?.avatar || '',
+        holdMs: active ? 15000 : 4500,
+      });
+    }
   }
 
-  function createApprovalPrompt({ kind, winId, client, reason, label, taskId, onApproved, timeoutSec = 180 }) {
+  function createApprovalPrompt({ kind, winId, client, reason, label, toolName, taskId, onApproved, onAllowAlways, timeoutSec = 180 }) {
     const approvalId = 'apr_' + (approvalSeq++);
     const t = wins.get(winId);
     const p = new Promise(resolve => {
@@ -1056,6 +1110,7 @@ function createMcpManager(deps) {
         id: approvalId,
         taskId,
         kind,
+        toolName: toolName || null,
         winId,
         clientId: client.clientId,
         clientName: client.name,
@@ -1063,14 +1118,17 @@ function createMcpManager(deps) {
         label,
         createdAt: Date.now(),
         onApproved,
+      onAllowAlways,
         resolve,
         timer,
       });
+      const eventType = kind === 'eval' ? 'eval-permission-requested' : (kind === 'tool' ? 'tool-permission-requested' : 'dangerous-action-requested');
       emitToRenderer({
-        type: kind === 'eval' ? 'eval-permission-requested' : 'dangerous-action-requested',
+        type: eventType,
         id: approvalId,
         taskId,
         winId,
+        toolName: toolName || null,
         clientName: client.name,
         reason,
         label,
@@ -1084,7 +1142,9 @@ function createMcpManager(deps) {
           const n = new Notification({
             title: kind === 'eval'
               ? (lang === 'en-US' ? `Panvo · ${displayName} Requests Script Access` : (lang === 'zh-TW' ? `Panvo · ${displayName} 申請暫時指令碼權限` : `Panvo · ${displayName} 申请临时脚本权限`))
-              : (lang === 'en-US' ? `Panvo · ${displayName} Requests Action Confirmation` : (lang === 'zh-TW' ? `Panvo · ${displayName} 請求危險操作確認` : `Panvo · ${displayName} 请求危险操作确认`)),
+              : kind === 'tool'
+                ? (lang === 'en-US' ? `Panvo · ${displayName} Requests Tool Permission` : (lang === 'zh-TW' ? `Panvo · ${displayName} 請求工具權限` : `Panvo · ${displayName} 请求工具权限`))
+                : (lang === 'en-US' ? `Panvo · ${displayName} Requests Action Confirmation` : (lang === 'zh-TW' ? `Panvo · ${displayName} 請求危險操作確認` : `Panvo · ${displayName} 请求危险操作确认`)),
             subtitle: t?.title || (lang === 'en-US' ? 'AI Collab Window' : (lang === 'zh-TW' ? 'AI 協同視窗' : 'AI 协同窗口')),
             body: `${label ? (lang === 'en-US' ? `[${label}] ` : `「${label}」`) : ''}${reason}`,
           });
@@ -1113,7 +1173,7 @@ function createMcpManager(deps) {
     pendingApprovals.delete(approvalId);
     closeTakeoverNotification(approvalId);
 
-    const approved = decision === 'allow' || decision === 'allow_once' || decision === 'allow_timed';
+    const approved = decision === 'allow' || decision === 'allow_once' || decision === 'allow_timed' || decision === 'allow_always';
     if (!approved) {
       const byClient = !!opts.cancelledByClient;
       const finalStatus = byClient ? 'cancelled' : 'denied';
@@ -1131,8 +1191,21 @@ function createMcpManager(deps) {
         const dur = Number(opts.durationSec) || 300;
         auth.grantTempEval(item.clientId, item.winId, mode, dur);
         execResult = { approved: true, mode, durationSec: mode === 'once' ? null : dur };
-      } else if (typeof item.onApproved === 'function') {
-        execResult = await item.onApproved();
+      } else {
+        if (item.kind === 'tool' && decision === 'allow_always') {
+          if (typeof item.onAllowAlways === 'function') {
+            await item.onAllowAlways();
+          } else if (item.toolName) {
+            const cfg = getConfig();
+            cfg.toolPermissions[item.toolName] = 'allow';
+            if (item.toolName === 'browser_eval') cfg.allowEval = true;
+            saveStore();
+            emitToRenderer({ type: 'tool-permission-updated', toolName: item.toolName, state: 'allow' });
+          }
+        }
+        if (typeof item.onApproved === 'function') {
+          execResult = await item.onApproved();
+        }
       }
       emitToRenderer({ type: 'approval-resolved', id: approvalId, winId: item.winId, kind: item.kind, status: 'completed' });
       finishTask(item.taskId, 'completed', execResult, null);
@@ -1158,7 +1231,7 @@ function createMcpManager(deps) {
     const liveUrl = (wc && !wc.isDestroyed() && typeof wc.getURL === 'function' ? wc.getURL() : '') || t?.url || '';
     const liveTitle = (wc && !wc.isDestroyed() && typeof wc.getTitle === 'function' ? wc.getTitle() : '') || t?.title || '';
     const annotations = Array.isArray(t?.aiPendingAnnotations) ? t.aiPendingAnnotations.splice(0) : [];
-    if (t) { t.humanTakeover = false; touchAiWin(t); }
+    if (t) { t.humanTakeover = false; hideMuseHud(hudCtx, t); touchAiWin(t); }
     const returnToDrawer = (item.locationBeforeTakeover === 'drawer' || t?.aiReturnLocation === 'drawer') && t && !t._closed;
     if (returnToDrawer) {
       t.aiPip = true;
@@ -1275,6 +1348,38 @@ function createMcpManager(deps) {
     const refMeta = (targetWinId != null && args.ref) ? lastSnapshots.get(targetWinId)?.refMap?.get(args.ref) : null;
     const hudText = formatHudAction(name, args, refMeta);
     const auditSummary = sanitizeAuditSummary(name, args, hudText);
+
+    if (name !== 'browser_eval' && name in DEFAULT_TOOL_PERMISSIONS) {
+      const permState = getEffectiveToolPermission(name);
+      if (permState === 'deny') {
+        throw new Error(`TOOL_DISABLED: Tool "${name}" is disabled in Panvo Settings -> Privacy & Security -> AI Permissions.`);
+      }
+      if (permState === 'ask') {
+        const toolLabel = TOOL_LABEL_MAP.get(name) || name;
+        const task = createTask('tool_permission', {
+          clientId: client.clientId,
+          clientName: client.name,
+          winId: targetWinId,
+          summary: `请求工具权限：${toolLabel}`,
+        });
+        const { approvalId, promise } = createApprovalPrompt({
+          kind: 'tool',
+          toolName: name,
+          winId: targetWinId,
+          client,
+          reason: auditSummary || `请求调用工具 ${name}`,
+          label: toolLabel,
+          taskId: task.id,
+        });
+        task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
+        const outcome = await promise;
+        if (!outcome?.approved) {
+          throw new Error(outcome?.status === 'timeout'
+            ? `TOOL_PERMISSION_TIMEOUT: User did not approve "${name}" in time.`
+            : `TOOL_PERMISSION_DENIED: User denied permission to call "${name}".`);
+        }
+      }
+    }
     const t0 = Date.now();
     if (targetWinId != null && wins.get(targetWinId)?.aiManaged) {
       emitHud(targetWinId, client, hudText, true);
@@ -1398,7 +1503,7 @@ function createMcpManager(deps) {
           };
         }
 
-        winId = createWin(targetUrl, null, null, false, '', { aiManaged: true, partition: client.partition, deferLoad: true });
+        winId = createWin(targetUrl, null, null, false, client.profileId || '', { aiManaged: true, partition: client.partition, deferLoad: true });
         const { t, wc } = getAiWin(winId, { allowDuringTakeover: true });
         t.aiPip = args.mode !== 'normal';
         t.humanTakeover = false;
@@ -1406,6 +1511,7 @@ function createMcpManager(deps) {
         t.aiOwnerClientName = client.name;
         t.aiOwnerColor = client.color;
         t.aiPartition = client.partition;
+        if (client.profileId) t.profileId = client.profileId;
         if (wantAlias) t.aiAlias = wantAlias;
         const initLocation = windowSurface.initAiWindowSurface(t);
         touchAiWin(t);
@@ -1746,10 +1852,10 @@ function createMcpManager(deps) {
           logger.debug('mcp', 'Snapshot falling back to DOM mode without CDP', { winId: id, error: String(err?.message || err) });
         }
         const prevSnap = lastSnapshots.get(id);
-        const snap = await captureAxSnapshot(wc, cdpSend, {
+        const snap = await withMuseHudHidden(wc, () => captureAxSnapshot(wc, cdpSend, {
           maxNodes: args.maxNodes || args.maxElements || 250,
           includeText: args.includeText !== false,
-        });
+        }));
         const snapUrl = (snap.url && !String(snap.url).startsWith('data:text/html')) ? snap.url : logicalUrlOf(t, wc);
         snap.url = snapUrl;
         lastSnapshots.set(id, snap);
@@ -2028,13 +2134,18 @@ function createMcpManager(deps) {
           const amt = Math.min(5000, Math.max(50, Number(args.amount) || 500));
           const dx = args.deltaX !== undefined ? Number(args.deltaX) : (to === 'right' ? amt : to === 'left' ? -amt : 0);
           const dy = args.deltaY !== undefined ? Number(args.deltaY) : (to === 'up' ? -amt : to === 'left' || to === 'right' ? 0 : amt);
-          await dbg.sendCommand('Input.dispatchMouseEvent', {
-            type: 'mouseWheel',
-            x: Math.max(10, Math.round((vp?.w || 800) / 2)),
-            y: Math.max(10, Math.round((vp?.h || 600) / 2)),
-            deltaX: dx,
-            deltaY: dy,
-          });
+          await setAiPipCdpWheelBypass(wc, true);
+          try {
+            await dbg.sendCommand('Input.dispatchMouseEvent', {
+              type: 'mouseWheel',
+              x: Math.max(10, Math.round((vp?.w || 800) / 2)),
+              y: Math.max(10, Math.round((vp?.h || 600) / 2)),
+              deltaX: dx,
+              deltaY: dy,
+            });
+          } finally {
+            await setAiPipCdpWheelBypass(wc, false);
+          }
         }
         await sleep(100);
         const pos = await cdpEval(wc, '({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) })', false, id);
@@ -2154,7 +2265,7 @@ function createMcpManager(deps) {
           if (args.fullPage) params.captureBeyondViewport = true;
           const vp = await cdpEval(wc, '({ width: window.innerWidth || 0, height: window.innerHeight || 0, devicePixelRatio: window.devicePixelRatio || 1 })', false, id)
             .catch(() => ({ width: 0, height: 0, devicePixelRatio: 1 }));
-          const shot = await dbg.sendCommand('Page.captureScreenshot', params);
+          const shot = await withMuseHudHidden(wc, () => dbg.sendCommand('Page.captureScreenshot', params));
           if (wc.isDestroyed()) throw new Error('Window closed during screenshot.');
           let width = 0;
           let height = 0;
@@ -2232,7 +2343,6 @@ function createMcpManager(deps) {
       }
 
       case 'browser_eval': {
-        const cfg = getConfig();
         const winIdResolved = resolveWinId(args.winId);
         // 前置只读检查临时授权；参数/窗口锁/执行失败均不提前消耗 allow_once
         const hasTemp = winIdResolved !== null && auth.hasTempEvalGrant(client.clientId, winIdResolved);
@@ -2240,13 +2350,39 @@ function createMcpManager(deps) {
           if (!client.isLegacy && !auth.hasScope(client, 'eval')) {
             throw new Error(`PERMISSION_DENIED: Client "${client.name}" lacks "eval" scope required for browser_eval.`);
           }
-          if (!cfg.allowEval) {
+          const evalPerm = getEffectiveToolPermission('browser_eval');
+          if (evalPerm === 'deny') {
             throw new Error(
-              'browser_eval is disabled by default for security. Enable "Allow page script execution (browser_eval)" in Panvo Settings -> AI Collab, or call browser_request_eval_permission to request temporary user approval.'
+              'browser_eval is disabled by default for security. Enable "Allow page script execution (browser_eval)" in Panvo Settings -> Privacy & Security -> AI Permissions, or call browser_request_eval_permission to request temporary user approval.'
             );
           }
           if (!auth.hasScope(client, 'eval')) {
             throw new Error(`PERMISSION_DENIED: Client "${client.name}" lacks "eval" scope required for browser_eval.`);
+          }
+          if (evalPerm === 'ask') {
+            const toolLabel = TOOL_LABEL_MAP.get('browser_eval') || '执行页面脚本 (JS)';
+            const task = createTask('tool_permission', {
+              clientId: client.clientId,
+              clientName: client.name,
+              winId: winIdResolved,
+              summary: `请求工具权限：${toolLabel}`,
+            });
+            const { approvalId, promise } = createApprovalPrompt({
+              kind: 'tool',
+              toolName: 'browser_eval',
+              winId: winIdResolved,
+              client,
+              reason: `执行脚本 [已脱敏, ${String(args.expression ?? '').length}字]`,
+              label: toolLabel,
+              taskId: task.id,
+            });
+            task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
+            const outcome = await promise;
+            if (!outcome?.approved) {
+              throw new Error(outcome?.status === 'timeout'
+                ? 'TOOL_PERMISSION_TIMEOUT: User did not approve "browser_eval" in time.'
+                : 'TOOL_PERMISSION_DENIED: User denied permission to call "browser_eval".');
+            }
           }
         }
         const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
@@ -2369,6 +2505,7 @@ function createMcpManager(deps) {
           }, timeoutMs);
           if (timer.unref) timer.unref();
           pendingTakeovers.set(takeoverId, { id: takeoverId, taskId: task.id, winId: id, reason, createdAt: startedAt, onTimeout, locationBeforeTakeover, resolve, timer });
+          showMuseTakeoverHud(hudCtx, t, { reason, agentName: client.name, accentColor: client.color, avatar: client.avatar });
           task.onCancel = () => {
             resolveTakeover(takeoverId, 'Takeover cancelled by AI client.', 'cancelled', 'Cancelled by AI client.');
           };
@@ -2909,7 +3046,24 @@ function createMcpManager(deps) {
       const m = Number(patch.idleCloseMin);
       if (Number.isFinite(m) && m >= 0 && m <= 1440) cfg.idleCloseMin = Math.round(m);
     }
-    if (typeof patch.allowEval === 'boolean') cfg.allowEval = patch.allowEval;
+    if (patch.resetToolPermissions === true) {
+      cfg.toolPermissions = {};
+      cfg.allowEval = false;
+    }
+    if (patch.toolPermissions && typeof patch.toolPermissions === 'object' && !Array.isArray(patch.toolPermissions)) {
+      for (const [k, v] of Object.entries(patch.toolPermissions)) {
+        if (k in DEFAULT_TOOL_PERMISSIONS && TOOL_PERMISSION_STATES.includes(v)) {
+          cfg.toolPermissions[k] = v;
+          if (k === 'browser_eval') cfg.allowEval = (v === 'allow');
+        }
+      }
+    }
+    if (typeof patch.allowEval === 'boolean') {
+      cfg.allowEval = patch.allowEval;
+      if (!patch.toolPermissions || !('browser_eval' in patch.toolPermissions)) {
+        cfg.toolPermissions.browser_eval = patch.allowEval ? 'allow' : 'deny';
+      }
+    }
     if (typeof patch.confirmDangerousActions === 'boolean') cfg.confirmDangerousActions = patch.confirmDangerousActions;
     if (patch.defaultWindowLocation === 'desktop' || patch.defaultWindowLocation === 'drawer') {
       cfg.defaultWindowLocation = patch.defaultWindowLocation;
@@ -3028,6 +3182,9 @@ function createMcpManager(deps) {
       idleCloseMin: cfg.idleCloseMin,
       allowEval: !!cfg.allowEval,
       confirmDangerousActions: cfg.confirmDangerousActions !== false,
+      toolPermissions: getEffectiveToolPermissions(),
+      defaultToolPermissions: DEFAULT_TOOL_PERMISSIONS,
+      toolPermissionGroups: TOOL_PERMISSION_GROUPS,
       defaultWindowLocation: cfg.defaultWindowLocation || 'desktop',
       aiDownloadDir: cfg.aiDownloadDir || network.defaultAiDownloadBaseDir(),
       token: cfg.token,
@@ -3044,6 +3201,169 @@ function createMcpManager(deps) {
     };
   }
 
+  function handleAiDownload(winObj, item) {
+    const perm = getEffectiveToolPermission('ai_download_file');
+    let winId = null;
+    for (const [id, w] of wins.entries()) {
+      if (w === winObj) { winId = id; break; }
+    }
+    const client = {
+      clientId: winObj?.aiOwnerClientId || 'default',
+      name: winObj?.aiOwnerClientName || '主令牌',
+    };
+    const rawName = (typeof item?.getFilename === 'function' ? item.getFilename() : '') || 'download';
+    let host = '';
+    try { host = new URL((typeof item?.getURL === 'function' ? item.getURL() : '') || '').hostname; } catch { /* ignore */ }
+    const summary = `下载文件「${rawName}」${host ? ` (${host})` : ''}`;
+
+    if (perm === 'deny') {
+      try { if (typeof item?.cancel === 'function') item.cancel(); } catch { /* ignore */ }
+      pushAuditLog({
+        clientId: client.clientId,
+        clientName: client.name,
+        winId,
+        alias: winObj?.aiAlias || null,
+        tool: 'ai_download_file',
+        summary,
+        status: 'error',
+        error: 'TOOL_DISABLED: ai_download_file is disabled in Settings.',
+        durationMs: 0,
+      });
+      return null;
+    }
+
+    const rec = network.handleAiDownload(winObj, item);
+    if (perm === 'ask') {
+      try { if (typeof item?.pause === 'function') item.pause(); } catch { /* ignore */ }
+      const task = createTask('tool_permission', {
+        clientId: client.clientId,
+        clientName: client.name,
+        winId,
+        summary: `请求工具权限：下载文件到本地`,
+      });
+      createApprovalPrompt({
+        kind: 'tool',
+        toolName: 'ai_download_file',
+        winId,
+        client,
+        reason: summary,
+        label: '下载文件到本地',
+        taskId: task.id,
+        onApproved: () => {
+          try { if (typeof item?.resume === 'function') item.resume(); } catch { /* ignore */ }
+          pushAuditLog({
+            clientId: client.clientId,
+            clientName: client.name,
+            winId,
+            alias: winObj?.aiAlias || null,
+            tool: 'ai_download_file',
+            summary,
+            status: 'ok',
+            durationMs: 0,
+          });
+          return { approved: true, filename: rec?.filename || rawName, savePath: rec?.savePath || '' };
+        },
+      }).promise.then((outcome) => {
+        if (!outcome?.approved) {
+          try { if (typeof item?.cancel === 'function') item.cancel(); } catch { /* ignore */ }
+          pushAuditLog({
+            clientId: client.clientId,
+            clientName: client.name,
+            winId,
+            alias: winObj?.aiAlias || null,
+            tool: 'ai_download_file',
+            summary,
+            status: 'error',
+            error: outcome?.status === 'timeout' ? 'TOOL_PERMISSION_TIMEOUT' : 'TOOL_PERMISSION_DENIED',
+            durationMs: 0,
+          });
+        }
+      });
+    }
+    return rec;
+  }
+
+  function recordBridgeAudit(entry = {}) {
+    pushAuditLog({
+      clientId: entry.clientId || 'ext_bridge',
+      clientName: entry.clientName || '扩展桥接',
+      winId: entry.winId ?? null,
+      alias: entry.alias || null,
+      tool: entry.tool || 'browser_snapshot',
+      summary: entry.summary || '',
+      status: entry.status || 'ok',
+      ...(entry.error ? { error: String(entry.error).slice(0, 200) } : {}),
+      durationMs: Number(entry.durationMs) || 0,
+    });
+  }
+
+  async function requestBridgeApproval({ clientId = 'ext_bridge', clientName = 'Muse (扩展桥接)', winId = null, toolName = 'browser_snapshot', label = '', summary = '', onAllowAlways = null } = {}) {
+    const toolLabel = label || TOOL_LABEL_MAP.get(toolName) || toolName;
+    const client = { clientId, name: clientName, color: CLIENT_COLORS[0] };
+    const task = createTask('tool_permission', {
+      clientId,
+      clientName,
+      winId,
+      summary: `请求权限：${toolLabel}`,
+    });
+    const { approvalId, promise } = createApprovalPrompt({
+      kind: 'tool',
+      toolName,
+      winId,
+      client,
+      reason: summary || `${clientName} 请求执行 ${toolLabel}`,
+      label: toolLabel,
+      taskId: task.id,
+      onAllowAlways,
+    });
+    task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
+    const outcome = await promise;
+    if (outcome?.approved) return { allowed: true };
+    return {
+      allowed: false,
+      reason: outcome?.status === 'timeout'
+        ? `MUSE_PERMISSION_TIMEOUT: User did not approve "${toolLabel}" in time.`
+        : `MUSE_PERMISSION_DENIED: User denied permission for "${toolLabel}".`,
+    };
+  }
+
+  async function checkBridgePermission({ clientId = 'ext_bridge', clientName = '扩展桥接', winId = null, toolName = 'browser_snapshot', summary = '' } = {}) {
+    const permState = getEffectiveToolPermission(toolName);
+    if (permState === 'allow') return { allowed: true };
+    if (permState === 'deny') {
+      return {
+        allowed: false,
+        reason: `TOOL_DISABLED: Tool "${toolName}" is disabled in Panvo Settings -> Privacy & Security -> AI Permissions.`,
+      };
+    }
+    const toolLabel = TOOL_LABEL_MAP.get(toolName) || toolName;
+    const client = { clientId, name: clientName, color: CLIENT_COLORS[0] };
+    const task = createTask('tool_permission', {
+      clientId,
+      clientName,
+      winId,
+      summary: `请求工具权限：${toolLabel}`,
+    });
+    const { approvalId, promise } = createApprovalPrompt({
+      kind: 'tool',
+      toolName,
+      winId,
+      client,
+      reason: summary || `扩展桥接请求调用工具 ${toolName}`,
+      label: toolLabel,
+      taskId: task.id,
+    });
+    task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
+    const outcome = await promise;
+    if (outcome?.approved) return { allowed: true };
+    return {
+      allowed: false,
+      reason: outcome?.status === 'timeout'
+        ? `TOOL_PERMISSION_TIMEOUT: User did not approve "${toolName}" in time.`
+        : `TOOL_PERMISSION_DENIED: User denied permission to call "${toolName}".`,
+    };
+  }
+
   return {
     AI_PARTITION,
     start: async () => { const r = await _origStart(); if (server) ensureIdleSweep(); return r; },
@@ -3057,9 +3377,19 @@ function createMcpManager(deps) {
     deleteClient: auth.deleteClient,
     releaseWindowOwnership,
     resolveTakeover,
+    resolveTakeoverByWinId: (winId, note = 'User completed manual action.', status = 'completed') => {
+      const numId = Number(winId);
+      for (const [tid, item] of pendingTakeovers.entries()) {
+        if (item && Number(item.winId) === numId) return resolveTakeover(tid, note, status);
+      }
+      return { ok: false };
+    },
     cancelTakeover: (id, note) => resolveTakeover(id, note || 'User cancelled takeover.', 'cancelled'),
     resolveApproval,
-    handleAiDownload: network.handleAiDownload,
+    handleAiDownload,
+    recordBridgeAudit,
+    requestBridgeApproval,
+    checkBridgePermission,
     getAuditLogs,
     setAiWindowMode,
     setAiWindowLocation,
@@ -3070,6 +3400,8 @@ function createMcpManager(deps) {
     listAiWindows,
     onWindowClosed,
     handleJsonRpc,
+    handleToolCall,
+    TOOL_DEFINITIONS,
     authenticateRequest: auth.authenticateRequest,
     checkAuth: auth.checkAuth,
   };

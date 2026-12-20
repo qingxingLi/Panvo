@@ -115,9 +115,12 @@ const SET_SEARCH_INDEX=[
   {tab:'browser',title:'已定制站点管理',desc:'集中查看与重置所有独立配置过的网站',kw:'站点 管理 独立 设置 重置 缩放 代理'},
   {tab:'browser',title:'Chromium 内核与登录态',desc:'查看内核版本与本地 Cookie 存储',kw:'浏览器 内核 chrome chromium cookie 登录'},
   {tab:'extensions',title:'拓展插件管理',desc:'内置净化插件与已安装 Chrome 扩展一键管理',kw:'插件 扩展 拓展 chrome extension 广告 深色'},
+  {tab:'ai',sub:'ai-muse',title:'AI 助理 (Muse) 一键配置',desc:'Muse 登录、预热、快捷键、窗口尺寸、状态栏隐藏与独立权限管理',kw:'muse 小灵 ai 助理 快捷键 权限 登录 预热 抽屉 状态栏'},
   {tab:'ai',title:'AI 协同与本地 MCP 服务',desc:'内置本地 MCP 连接器、AI 独立隔离容器、Cursor / Claude 接入配置与人工接管',kw:'ai mcp 协同 agent 隔离容器 cursor claude gemini 自动化 人工接管 token 端口'},
   {tab:'notifications',title:'网页实时通知与提醒方式',desc:'横幅 / 提醒 / 无、提示音、消息预览、勿扰模式与角标控制',kw:'通知 提醒 横幅 声音 角标 勿扰 预览 实时 消息 notification alert'},
   {tab:'notifications',title:'网站通知管理与后台保活',desc:'按网站单独开关通知、设置提醒方式及关窗后后台实时保活',kw:'网站 通知 后台 保活 gmail 微信 飞书 钉钉 角标'},
+  {tab:'privacy',sub:'privacy-ai-perms',title:'AI 权限管理',desc:'按工具单独配置 MCP 能力与文件下载的关闭、始终询问或始终允许',kw:'ai mcp 权限 工具 下载 上传 关闭 始终询问 始终允许 skill'},
+  {tab:'privacy',sub:'privacy-ai-audit',title:'AI 操作审计日志',desc:'查看并按客户端筛选所有 AI 工具调用历史记录',kw:'ai 审计 日志 记录 mcp'},
   {tab:'privacy',title:'浏览数据与 Cookie 清理',desc:'查看每个网站的 Cookie/数据大小并按项选择清理',kw:'隐私 浏览数据 cookie 缓存 清理 存储'},
   {tab:'privacy',title:'网页权限策略',desc:'按摄像头/麦克风/定位/通知/剪贴板自定义放行/询问/禁止',kw:'网站 权限 放行 询问 禁止 摄像头 麦克风 通知'},
   {tab:'privacy',title:'密码管理与自动填写',desc:'保存与自动填写网站账号密码',kw:'密码 账号 自动填写 保存 password'},
@@ -651,6 +654,7 @@ function settingsPane(){
   }
 
   if(setTab==='ai'){
+    if(setSubPage==='ai-muse'&&typeof renderMuseSettingsSubPage==='function')return renderMuseSettingsSubPage();
     if(setSubPage==='ai-windows'){
       return `${setSubHeader('AI 协同','活跃 AI 协同窗口')}
         <div class="set-sec">运行中的协同窗口</div>
@@ -671,24 +675,18 @@ function settingsPane(){
           <div style="font-size:12px;color:var(--muted)">正在读取…</div>
         </div>`;
     }
-    if(setSubPage==='ai-audit'){
-      return `${setSubHeader('AI 协同','AI 操作审计日志')}
-        <div class="set-sec">按 AI 客户端筛选</div>
-        <div class="setgroup">
-          <div class="setrow">
-            <span class="set-lbl">客户端筛选</span><div class="sp"></div>
-            <div class="set-ctl">
-              <select class="set-sel" id="mcp-audit-filter"><option value="">全部 AI 客户端</option></select>
-              <button class="btn sm" id="mcp-audit-refresh">刷新</button>
-            </div>
+    return `<h3>AI 协同</h3>
+      <div class="set-sec">AI 助理</div>
+      <div class="setgroup">
+        <div class="setrow link" data-sub="ai-muse" id="muse-entry-row">
+          <span class="set-lbl nowrap">Muse 助理</span><div class="sp"></div>
+          <div class="set-ctl" style="gap:8px">
+            <span class="set-val" id="muse-brief-status">检测中…</span>
+            <button type="button" class="btn pri sm" id="muse-entry-cta" style="display:none">开始配置</button>
+            <span class="chev" id="muse-entry-chev">${svg('chevron-right',15)}</span>
           </div>
         </div>
-        <div class="set-sec">最近操作记录</div>
-        <div class="setgroup" id="mcp-audit-list" style="padding:10px 12px;display:flex;flex-direction:column;gap:6px">
-          <div class="setrow" style="color:var(--muted)">正在读取…</div>
-        </div>`;
-    }
-    return `<h3>AI 协同</h3>
+      </div>
       <div class="set-sec">本地 MCP 服务</div>
       <div class="setgroup">
         <div class="setrow">
@@ -727,21 +725,6 @@ function settingsPane(){
         <div class="setrow link" data-sub="ai-clients">
           <span class="set-lbl">多 AI 令牌管理</span><div class="sp"></div>
           <div class="set-ctl"><span class="set-val" id="mcp-clients-cnt">0 个</span><span class="chev">${svg('chevron-right',15)}</span></div>
-        </div>
-      </div>
-      <div class="set-sec">安全与权限控制</div>
-      <div class="setgroup">
-        <div class="setrow">
-          <span class="set-lbl">危险操作二次确认</span><div class="sp"></div>
-          <div class="set-ctl"><div class="gswitch on" id="mcp-confirm-danger" role="switch" aria-checked="true"><i></i></div></div>
-        </div>
-        <div class="setrow">
-          <span class="set-lbl">永久允许 AI 执行页面脚本</span><div class="sp"></div>
-          <div class="set-ctl"><div class="gswitch" id="mcp-allow-eval" role="switch" aria-checked="false"><i></i></div></div>
-        </div>
-        <div class="setrow link" data-sub="ai-audit">
-          <span class="set-lbl">AI 操作审计日志</span><div class="sp"></div>
-          <div class="set-ctl"><span class="set-val" id="mcp-audit-cnt">查看</span><span class="chev">${svg('chevron-right',15)}</span></div>
         </div>
       </div>
       <div class="set-sec">外部客户端接入</div>
@@ -1067,12 +1050,46 @@ function settingsPane(){
           <div class="setrow" style="color:var(--muted)">正在加载…</div>
         </div>`;
     }
+    if(setSubPage==='privacy-ai-perms'){
+      return `${setSubHeader('隐私与安全','AI 权限管理')}
+        <div class="setgroup">
+          <div class="setrow">
+            <span class="set-lbl">工具权限总览<small style="display:block;font-size:11.5px;color:var(--muted);font-weight:400">按需控制 32 项 MCP 工具及 AI 文件下载：关闭 / 始终询问 / 始终允许</small></span>
+            <div class="sp"></div>
+            <div class="set-ctl"><button class="btn sm" id="ai-perms-reset">恢复默认权限</button></div>
+          </div>
+        </div>
+        <div id="ai-perms-body">
+          <div class="setgroup"><div class="setrow" style="color:var(--muted)">正在加载权限列表…</div></div>
+        </div>`;
+    }
+    if(setSubPage==='privacy-ai-audit'){
+      return `${setSubHeader('隐私与安全','AI 操作审计日志')}
+        <div class="set-sec">按 AI 客户端筛选</div>
+        <div class="setgroup">
+          <div class="setrow">
+            <span class="set-lbl">客户端筛选</span><div class="sp"></div>
+            <div class="set-ctl">
+              <select class="set-sel" id="mcp-audit-filter"><option value="">全部 AI 客户端</option></select>
+              <button class="btn sm" id="mcp-audit-refresh">刷新</button>
+            </div>
+          </div>
+        </div>
+        <div class="set-sec">最近操作记录</div>
+        <div class="setgroup" id="mcp-audit-list">
+          <div class="setrow" style="color:var(--muted)">正在读取…</div>
+        </div>`;
+    }
     if(setSubPage==='privacy-profiles'){
       return `${setSubHeader('隐私与安全','多账号隔离容器')}
         <div class="set-sec">新建隔离容器</div>
         <div class="setgroup">
           <div class="set-eng-add">
-            <input class="set-in" id="prof-name" placeholder="容器名称" style="flex:1;min-width:140px">
+            <input class="set-in" id="prof-name" placeholder="容器名称" style="flex:1;min-width:120px">
+            <select class="set-sel" id="prof-kind">
+              <option value="human">个人账号</option>
+              <option value="ai">AI 专属</option>
+            </select>
             <select class="set-sel" id="prof-color">
               <option value="#007aff">海蓝</option>
               <option value="#34c759">翠绿</option>
@@ -1083,8 +1100,11 @@ function settingsPane(){
             <button class="btn pri sm" id="prof-add">新建容器</button>
           </div>
         </div>
-        <div class="set-sec">已有容器</div>
-        <div class="setgroup" id="prof-list"></div>`;
+        <div class="set-sec">个人账号容器</div>
+        <div class="setgroup" id="prof-list-human"></div>
+        <div class="set-sec">AI 专属隔离容器（统一承接个人助理与 MCP）</div>
+        <div class="setgroup" id="prof-list-ai"></div>
+        <input type="file" id="prof-avatar-file" accept="image/*" style="display:none">`;
     }
     return `<h3>隐私与安全</h3>
       <div class="set-sec">数据与账号管理</div>
@@ -1107,6 +1127,17 @@ function settingsPane(){
             <span class="set-val">${hasPin?`已加密 (${privCount})`:'未设置'}</span>
             <button class="btn sm" id="set-priv-pin">${hasPin?'修改密码':'设置密码'}</button>
           </div>
+        </div>
+      </div>
+      <div class="set-sec">安全与权限控制</div>
+      <div class="setgroup">
+        <div class="setrow link" data-sub="privacy-ai-perms">
+          <span class="set-lbl">AI 权限管理</span><div class="sp"></div>
+          <div class="set-ctl"><span class="set-val" id="ai-perms-cnt">33 项权限</span><span class="chev">${svg('chevron-right',15)}</span></div>
+        </div>
+        <div class="setrow link" data-sub="privacy-ai-audit">
+          <span class="set-lbl">AI 操作审计日志</span><div class="sp"></div>
+          <div class="set-ctl"><span class="set-val" id="mcp-audit-cnt">查看</span><span class="chev">${svg('chevron-right',15)}</span></div>
         </div>
       </div>
       <div class="set-sec">网页权限策略</div>
@@ -1191,6 +1222,7 @@ function settingsPane(){
         <div class="set-ctl" style="gap:8px">
           <span class="set-val" id="upd-status-txt" style="max-width:200px"></span>
           <button class="btn sm pri" id="set-download-upd" style="display:none">前往下载</button>
+          <button class="btn sm" id="set-cur-notes">当前版本更新说明</button>
           <button class="btn sm" id="set-check-upd">检查更新</button>
         </div>
       </div>

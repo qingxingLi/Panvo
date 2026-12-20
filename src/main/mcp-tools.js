@@ -651,10 +651,100 @@ function formatHudAction(toolName, args = {}, refMeta = null) {
   }
 }
 
+const TOOL_PERMISSION_STATES = ['deny', 'ask', 'allow'];
+
+const TOOL_PERMISSION_GROUPS = [
+  {
+    id: 'read',
+    title: '只读与状态查询',
+    desc: '查看窗口列表、页面结构、截图、控制台与审计日志',
+    tools: [
+      { name: 'browser_list_windows', label: '列出 AI 窗口', desc: '列出打开的 AI 协作窗口及状态', defaultState: 'allow' },
+      { name: 'browser_snapshot', label: '页面结构快照', desc: '获取无障碍树结构快照（含 ref 与 diff）', defaultState: 'allow' },
+      { name: 'browser_screenshot', label: '截取页面画面', desc: '截取当前视口截图', defaultState: 'allow' },
+      { name: 'browser_get_logs', label: '读取控制台日志', desc: '读取 console 日志与未捕获异常', defaultState: 'allow' },
+      { name: 'browser_task_status', label: '查询任务状态', desc: '轮询异步任务进度与结果', defaultState: 'allow' },
+      { name: 'browser_poll_events', label: '拉取页面事件', desc: '读取已订阅的页面变化事件队列', defaultState: 'allow' },
+      { name: 'browser_get_audit_logs', label: '读取审计日志', desc: '查看 AI 操作历史审计记录', defaultState: 'allow' },
+    ],
+  },
+  {
+    id: 'window',
+    title: '窗口管理',
+    desc: '创建、跳转、重命名、移动、恢复或关闭 AI 窗口',
+    tools: [
+      { name: 'browser_open', label: '打开或复用窗口', desc: '打开新 AI 窗口或复用指定别名窗口', defaultState: 'allow' },
+      { name: 'browser_navigate', label: '页面跳转与刷新', desc: '跳转 URL、前进、后退或刷新（写锁）', defaultState: 'allow' },
+      { name: 'browser_close', label: '关闭 AI 窗口', desc: '关闭当前 AI 协作窗口（写锁）', defaultState: 'ask' },
+      { name: 'browser_rename_window', label: '重命名窗口别名', desc: '设置或更新持久别名（写锁）', defaultState: 'allow' },
+      { name: 'browser_set_window_location', label: '切换桌面/抽屉', desc: '在桌面与侧边抽屉之间移动窗口（写锁）', defaultState: 'allow' },
+      { name: 'browser_restore_windows', label: '恢复已关闭窗口', desc: '恢复近期关闭的 AI 窗口或管理记录', defaultState: 'ask' },
+      { name: 'browser_release_window', label: '释放/认领窗口锁', desc: '跨 AI 交接窗口所有权锁', defaultState: 'ask' },
+    ],
+  },
+  {
+    id: 'interact',
+    title: '页面交互与输入',
+    desc: '点击、输入、粘贴、上传文件、按键、滚动与等待',
+    tools: [
+      { name: 'browser_click', label: '点击页面元素', desc: '点击元素（写锁，已自带高危操作确认）', defaultState: 'allow' },
+      { name: 'browser_type', label: '输入短文本', desc: '向输入框键入文本（写锁）', defaultState: 'allow' },
+      { name: 'browser_paste', label: '粘贴长文本/代码', desc: '批量粘贴多行内容或富文本（写锁）', defaultState: 'allow' },
+      { name: 'browser_upload_file', label: '上传本地文件', desc: '仅限 ~/Downloads 与临时目录（写锁）', defaultState: 'ask' },
+      { name: 'browser_key', label: '发送按键/快捷键', desc: '发送单个按键或组合键（写锁）', defaultState: 'allow' },
+      { name: 'browser_scroll', label: '滚动页面', desc: '滚动视口或指定容器（写锁）', defaultState: 'allow' },
+      { name: 'browser_wait', label: '等待页面就绪', desc: '等待选择器、文本、URL 或固定延时', defaultState: 'allow' },
+    ],
+  },
+  {
+    id: 'collab',
+    title: '协同接管与任务控制',
+    desc: '请求人工接管、申请临时脚本权限与取消异步任务',
+    tools: [
+      { name: 'browser_request_takeover', label: '请求人工接管', desc: '登录/验证码等场景弹窗请你操作（写锁）', defaultState: 'allow' },
+      { name: 'browser_request_eval_permission', label: '申请脚本权限', desc: '弹窗申请临时执行 JS 的授权卡片', defaultState: 'allow' },
+      { name: 'browser_task_cancel', label: '取消异步任务', desc: '取消等待中或运行中的任务', defaultState: 'allow' },
+    ],
+  },
+  {
+    id: 'record',
+    title: '录制与事件监听',
+    desc: '录制或回放用户操作流程，以及订阅页面变化事件',
+    tools: [
+      { name: 'browser_start_recording', label: '开始录制操作', desc: '记录你的点击、输入与跳转（写锁）', defaultState: 'ask' },
+      { name: 'browser_stop_recording', label: '停止并保存录制', desc: '结束录制并保存操作流程（写锁）', defaultState: 'allow' },
+      { name: 'browser_replay_recording', label: '回放录制流程', desc: '自动重放已保存的操作步骤（写锁）', defaultState: 'ask' },
+      { name: 'browser_subscribe_changes', label: '订阅页面变化', desc: '监听 DOM/URL/网络/下载等实时事件', defaultState: 'allow' },
+    ],
+  },
+  {
+    id: 'privileged',
+    title: '高权限、网络与下载',
+    desc: '页面脚本执行、网络请求查看/拦截与下载文件查询',
+    tools: [
+      { name: 'browser_eval', label: '执行页面脚本 (JS)', desc: '在页面执行任意 JS（写锁，支持临时授权）', defaultState: 'deny' },
+      { name: 'browser_get_network', label: '查看网络请求', desc: '读取 HTTP/XHR/Fetch 请求与响应内容', defaultState: 'ask' },
+      { name: 'browser_intercept_network', label: '拦截或 Mock 网络', desc: '配置 CDP 网络拦截与模拟响应（写锁）', defaultState: 'deny' },
+      { name: 'ai_download_file', label: '下载文件到本地', desc: 'AI 窗口触发文件下载时保存至 AI 下载目录', defaultState: 'ask' },
+      { name: 'browser_list_downloads', label: '查看 AI 下载列表', desc: '读取 AI 窗口下载文件及本地路径', defaultState: 'allow' },
+    ],
+  },
+];
+
+const DEFAULT_TOOL_PERMISSIONS = Object.freeze(
+  TOOL_PERMISSION_GROUPS.reduce((acc, g) => {
+    for (const t of g.tools) acc[t.name] = t.defaultState;
+    return acc;
+  }, {})
+);
+
 module.exports = {
   TOOL_DEFINITIONS,
   TOOL_SCOPES,
   WRITE_TOOLS,
   ALL_SCOPES,
+  TOOL_PERMISSION_STATES,
+  TOOL_PERMISSION_GROUPS,
+  DEFAULT_TOOL_PERMISSIONS,
   formatHudAction,
 };

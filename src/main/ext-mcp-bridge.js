@@ -1,0 +1,311 @@
+'use strict';
+// Extension -> Panvo MCP bridge
+// Intercepts chrome.debugger (CDP) calls from chrome-extension:// pages,
+// enforces Panvo's existing 3-state MCP tool permissions, and records audit logs.
+const { app, ipcMain, session } = require('electron');
+const path = require('path');
+const { CMD_HOST } = require('./local-cmd');
+
+const BRIDGE_CLIENT_ID = 'ext_bridge';
+const BRIDGE_CLIENT_NAME = 'Muse (扩展桥接)';
+
+const HARMLESS_SNAPSHOT_CDP = new Set([
+  'Fetch.disable',
+  'Network.disable',
+  'Page.enable',
+  'Page.stopScreencast',
+  'Page.screencastFrameAck',
+  'Runtime.enable',
+  'Runtime.disable',
+  'Runtime.releaseObject',
+  'Runtime.releaseObjectGroup',
+  'DOM.enable',
+  'Accessibility.enable',
+]);
+
+function mapCdpToMcpTool(method) {
+  const m = String(method || '').trim();
+  if (HARMLESS_SNAPSHOT_CDP.has(m)) return 'browser_snapshot';
+  if (m === 'Page.captureScreenshot' || m === 'Page.startScreencast') return 'browser_screenshot';
+  if (m === 'Page.navigate' || m === 'Page.reload' || m === 'Page.navigateToHistoryEntry') return 'browser_navigate';
+  if (m === 'Input.dispatchMouseEvent') return 'browser_click';
+  if (m === 'Input.insertText') return 'browser_type';
+  if (m === 'Input.dispatchKeyEvent') return 'browser_key';
+  if (m.startsWith('Runtime.') || m.startsWith('WebAuthn.')) return 'browser_eval';
+  if (m.startsWith('Fetch.')) return 'browser_intercept_network';
+  if (m.startsWith('Network.')) return 'browser_get_network';
+  if (m.startsWith('DOM.') || m.startsWith('Accessibility.') || m === 'Page.getFrameTree' || m === 'Page.getLayoutMetrics') {
+    return 'browser_snapshot';
+  }
+  return 'browser_snapshot';
+}
+
+function summarizeCdp(method, params) {
+  const m = String(method || '');
+  if (m === 'Page.navigate' && params?.url) return `[扩展桥接] 导航到 ${String(params.url).slice(0, 120)}`;
+  if (m === 'Runtime.evaluate' || m === 'Runtime.callFunctionOn') {
+    const len = String(params?.expression || params?.functionDeclaration || '').length;
+    return `[扩展桥接] ${m} [已脱敏, ${len}字]`;
+  }
+  if (m === 'Input.insertText') {
+    return `[扩展桥接] 输入文本 [已脱敏, ${String(params?.text || '').length}字]`;
+  }
+  return `[扩展桥接] ${m}`;
+}
+
+function assertExtSender(event) {
+  const url = String(event?.sender?.getURL?.() || '');
+  if (!url.startsWith('chrome-extension://')) {
+    throw new Error('FORBIDDEN: ext CDP bridge only accepts chrome-extension:// senders');
+  }
+}
+
+function resolveTargetWindow(ctx, target = {}) {
+  const tabId = Number(target?.tabId);
+  if (Number.isFinite(tabId) && tabId > 0) {
+    for (const [winId, t] of ctx.wins.entries()) {
+      const wc = t?.view?.webContents;
+      if (wc && !wc.isDestroyed() && wc.id === tabId) return { winId, t, wc };
+    }
+    const cwc = ctx.cmdChannelView?.webContents;
+    if (cwc && !cwc.isDestroyed() && cwc.id === tabId) {
+      return { winId: null, t: null, wc: cwc, isCmdChannel: true };
+    }
+  }
+  if (ctx.focusedId && ctx.wins.has(ctx.focusedId)) {
+    const t = ctx.wins.get(ctx.focusedId);
+    const wc = t?.view?.webContents;
+    if (wc && !wc.isDestroyed()) return { winId: ctx.focusedId, t, wc };
+  }
+  return null;
+}
+
+function registerExtMcpBridge(ctx) {
+  const hookedWc = new WeakSet();
+  const subscribers = new Set(); // WebContents of extension panels/pages listening to CDP events
+
+  const ensurePreloadRegistered = () => {
+    try {
+      if (typeof app?.isReady === 'function' && !app.isReady()) {
+        if (!ensurePreloadRegistered._waiting) {
+          ensurePreloadRegistered._waiting = true;
+          app.whenReady().then(() => {
+            ensurePreloadRegistered._waiting = false;
+            ensurePreloadRegistered();
+          }).catch(() => {
+            ensurePreloadRegistered._waiting = false;
+          });
+        }
+        return;
+      }
+      const ses = session.fromPartition(ctx.PARTITION);
+      if (typeof ses.registerPreloadScript === 'function' && !ses._panvoExtBridgePreloadAdded) {
+        ses.registerPreloadScript({
+          type: 'frame',
+          filePath: path.join(__dirname, '..', 'ext-bridge-preload.js'),
+        });
+        ses._panvoExtBridgePreloadAdded = true;
+      }
+    } catch (err) {
+      console.warn('[ext-mcp-bridge] registerPreloadScript failed:', err?.message || err);
+    }
+  };
+  ensurePreloadRegistered();
+
+  function trackSubscriber(sender) {
+    if (!sender || sender.isDestroyed() || subscribers.has(sender)) return;
+    subscribers.add(sender);
+    sender.once('destroyed', () => subscribers.delete(sender));
+  }
+
+  function broadcast(channel, payload) {
+    for (const wc of [...subscribers]) {
+      if (wc.isDestroyed()) { subscribers.delete(wc); continue; }
+      try { wc.send(channel, payload); } catch {}
+    }
+  }
+
+  function wireDebuggerEvents(_winId, wc) {
+    if (hookedWc.has(wc)) return;
+    hookedWc.add(wc);
+    wc.debugger.on('message', (_event, method, params) => {
+      broadcast('ext:cdp-event', { source: { tabId: wc.id }, method, params });
+    });
+    wc.debugger.on('detach', (_event, reason) => {
+      broadcast('ext:cdp-detach', { source: { tabId: wc.id }, reason: reason || 'target_closed' });
+    });
+  }
+
+  function recordAudit(entry) {
+    try {
+      ctx.mcpManager?.recordBridgeAudit?.({
+        clientId: BRIDGE_CLIENT_ID,
+        clientName: BRIDGE_CLIENT_NAME,
+        ...entry,
+      });
+    } catch {}
+  }
+
+  ipcMain.handle('ext:cdp-get-targets', async (event) => {
+    assertExtSender(event);
+    trackSubscriber(event.sender);
+    const out = [];
+    for (const [winId, t] of ctx.wins.entries()) {
+      const wc = t?.view?.webContents;
+      if (!wc || wc.isDestroyed() || t.incognito) continue;
+      out.push({
+        id: String(wc.id),
+        tabId: wc.id,
+        winId,
+        type: 'page',
+        title: t.title || wc.getTitle() || '',
+        url: t.url || wc.getURL() || '',
+        attached: wc.debugger.isAttached(),
+      });
+    }
+    const cwc = ctx.cmdChannelView?.webContents;
+    if (cwc && !cwc.isDestroyed()) {
+      out.push({
+        id: String(cwc.id),
+        tabId: cwc.id,
+        winId: null,
+        type: 'page',
+        title: cwc.getTitle() || 'Panvo Local Command Channel',
+        url: cwc.getURL() || ('https' + '://' + CMD_HOST + '/'),
+        attached: cwc.debugger.isAttached(),
+        isCmdChannel: true,
+      });
+    }
+    return out;
+  });
+
+  ipcMain.handle('ext:cdp-attach', async (event, target, protocolVersion = '1.3') => {
+    assertExtSender(event);
+    trackSubscriber(event.sender);
+    const resolved = resolveTargetWindow(ctx, target);
+    if (!resolved) throw new Error('Target tab not found');
+    const { winId, wc } = resolved;
+    wireDebuggerEvents(winId, wc);
+    const t0 = Date.now();
+    try {
+      if (!wc.debugger.isAttached()) {
+        wc.debugger.attach(String(protocolVersion || '1.3'));
+      }
+      recordAudit({
+        winId,
+        tool: 'browser_snapshot',
+        summary: `[扩展桥接] debugger.attach (tabId=${wc.id})`,
+        status: 'ok',
+        durationMs: Date.now() - t0,
+      });
+      return { ok: true, tabId: wc.id, winId };
+    } catch (err) {
+      recordAudit({
+        winId,
+        tool: 'browser_snapshot',
+        summary: `[扩展桥接] debugger.attach (tabId=${wc.id})`,
+        status: 'error',
+        error: String(err?.message || err).slice(0, 200),
+        durationMs: Date.now() - t0,
+      });
+      throw err;
+    }
+  });
+
+  ipcMain.handle('ext:cdp-detach', async (event, target) => {
+    assertExtSender(event);
+    const resolved = resolveTargetWindow(ctx, target);
+    if (!resolved) return { ok: false };
+    const { winId, wc } = resolved;
+    const t0 = Date.now();
+    try {
+      if (wc.debugger.isAttached()) wc.debugger.detach();
+      recordAudit({
+        winId,
+        tool: 'browser_snapshot',
+        summary: `[扩展桥接] debugger.detach (tabId=${wc.id})`,
+        status: 'ok',
+        durationMs: Date.now() - t0,
+      });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  });
+
+  ipcMain.handle('ext:cdp-send-command', async (event, target, method, commandParams = {}) => {
+    assertExtSender(event);
+    trackSubscriber(event.sender);
+    const resolved = resolveTargetWindow(ctx, target);
+    if (!resolved) throw new Error('Target tab not found');
+    const { winId, wc } = resolved;
+    wireDebuggerEvents(winId, wc);
+
+    const methodStr = String(method || '').trim();
+    const toolName = mapCdpToMcpTool(methodStr);
+    const summary = summarizeCdp(methodStr, commandParams);
+    const t0 = Date.now();
+    const isHarmless = HARMLESS_SNAPSHOT_CDP.has(methodStr);
+
+    // Muse 独立权限直通（O(1) 判定，不再与 MCP toolPermissions 耦合；无害生命周期命令直接放行）
+    if (!isHarmless) {
+      let check = null;
+      if (typeof ctx.checkMuseCdpPermission === 'function') {
+        check = await ctx.checkMuseCdpPermission({
+          method: methodStr,
+          winId,
+          summary,
+          clientId: BRIDGE_CLIENT_ID,
+          clientName: BRIDGE_CLIENT_NAME,
+        });
+      } else if (ctx.mcpManager?.checkBridgePermission) {
+        check = await ctx.mcpManager.checkBridgePermission({
+          clientId: BRIDGE_CLIENT_ID,
+          clientName: BRIDGE_CLIENT_NAME,
+          winId,
+          toolName,
+          summary,
+        });
+      }
+      if (check && !check.allowed) {
+        recordAudit({
+          winId,
+          tool: toolName,
+          summary,
+          status: 'error',
+          error: check.reason || 'TOOL_PERMISSION_DENIED',
+          durationMs: Date.now() - t0,
+        });
+        throw new Error(check.reason || `TOOL_PERMISSION_DENIED: ${toolName}`);
+      }
+    }
+
+    try {
+
+      if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+      const res = await wc.debugger.sendCommand(String(method), commandParams || {});
+      recordAudit({
+        winId,
+        tool: toolName,
+        summary,
+        status: 'ok',
+        durationMs: Date.now() - t0,
+      });
+      return res;
+    } catch (err) {
+      recordAudit({
+        winId,
+        tool: toolName,
+        summary,
+        status: 'error',
+        error: String(err?.message || err).slice(0, 200),
+        durationMs: Date.now() - t0,
+      });
+      throw err;
+    }
+  });
+
+  return { ensurePreloadRegistered };
+}
+
+module.exports = { registerExtMcpBridge, mapCdpToMcpTool };

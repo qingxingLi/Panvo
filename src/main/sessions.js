@@ -4,6 +4,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { buildProxyPacScriptWith } = require('./bookmarks-io');
 const { rootDomainOf } = require('../shared/site-key');
+const { CMD_HOST, isLocalCmdUrl, isAllowedLocalCmdInitiator, getLocalCmdRedirectUrl, startLocalCmdServer } = require('./local-cmd');
 
 const SRC_DIR = path.join(__dirname, '..');
 
@@ -37,6 +38,7 @@ function parseWindowsProxyOutput(stdout) {
 }
 
 function initSessions(ctx) {
+  startLocalCmdServer(ctx).catch(() => {});
   const installedSessionHandlers = new WeakSet();
   const pendingPermPrompts = new Map();
 
@@ -68,13 +70,29 @@ function initSessions(ctx) {
       return fallback;
     };
     const permNames = { media: '摄像头 / 麦克风', geolocation: '地理位置', notifications: '桌面通知', 'clipboard-read': '读取剪贴板', 'clipboard-sanitized-write': '写入剪贴板', mediaKeySystem: '受保护媒体播放' };
+    const isMuseMediaRequest = (rawUrl, permission) => {
+      if (permission !== 'media') return false;
+      const s = String(rawUrl || '');
+      try {
+        const u = new URL(s);
+        if (u.protocol === 'chrome-extension:') {
+          const museExtId = String(ctx.findMuseExtension?.()?.id || '').toLowerCase();
+          return Boolean(museExtId && u.hostname.toLowerCase() === museExtId);
+        }
+        const h = u.hostname.toLowerCase();
+        return h === 'muse.ai' || h.endsWith('.muse.ai');
+      } catch {
+        return false;
+      }
+    };
     ses.setPermissionRequestHandler(async (wc, permission, callback, details) => {
       const rule = resolvePermRule(permission, details);
       if (rule === 'allow') return callback(true);
       if (rule === 'deny') return callback(false);
+      const reqUrl = details?.requestingUrl || wc.getURL();
       let host = '当前网站', originKey = 'unknown';
       try {
-        const u = new URL(details?.requestingUrl || wc.getURL());
+        const u = new URL(reqUrl);
         host = u.hostname || host;
         originKey = (u.origin && u.origin !== 'null') ? u.origin : host;
       } catch {}
@@ -82,6 +100,7 @@ function initSessions(ctx) {
       ctx.store.sitePermDecisions = ctx.store.sitePermDecisions || {};
       if (ctx.store.sitePermDecisions[decKey] === 'allow') return callback(true);
       if (ctx.store.sitePermDecisions[decKey] === 'deny') return callback(false);
+      if (isMuseMediaRequest(reqUrl, permission)) return callback(true);
       if (pendingPermPrompts.has(decKey)) {
         const ok = await pendingPermPrompts.get(decKey);
         return callback(!!ok);
@@ -114,6 +133,7 @@ function initSessions(ctx) {
         const dec = originKey ? ctx.store?.sitePermDecisions?.[`${originKey}|${permission}`] : undefined;
         if (dec === 'deny') return false;
         if (dec === 'allow') return true;
+        if (isMuseMediaRequest(raw, permission)) return true;
         if (rule === 'ask' && permission === 'clipboard-read') return false;
       } catch {}
       return true;
@@ -206,8 +226,17 @@ function initSessions(ctx) {
     installedAdBlockSessions.set(ses, mode);
     try {
       const hasExtWebReq = !!(ctx.chromeExts && Array.isArray(ctx.store?.chromeExtensions) && ctx.store.chromeExtensions.length > 0);
-      const filter = hasExtWebReq ? { urls: ['http' + '://*/*', 'https' + '://*/*'] } : { urls: AD_TRACKER_PATTERNS };
+      const cmdPatterns = ['https' + '://' + CMD_HOST + '/*', 'http' + '://' + CMD_HOST + '/*'];
+      const filter = hasExtWebReq ? { urls: ['http' + '://*/*', 'https' + '://*/*'] } : { urls: [...cmdPatterns, ...AD_TRACKER_PATTERNS] };
       ses.webRequest.onBeforeRequest(filter, (details, cb) => {
+        if (isLocalCmdUrl(details.url)) {
+          if (!isAllowedLocalCmdInitiator(ctx, details)) {
+            return cb({ cancel: true });
+          }
+          const redirectURL = getLocalCmdRedirectUrl(details.url);
+          if (redirectURL) return cb({ redirectURL });
+          return cb({ cancel: true });
+        }
         if (hasExtWebReq) { try { ctx.chromeExts?.api?.webRequest?.emitEvent?.('onBeforeRequest', details); } catch {} }
         if (details.resourceType === 'mainFrame') return cb({});
         let hit = !hasExtWebReq;

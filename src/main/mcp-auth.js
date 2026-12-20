@@ -108,22 +108,41 @@ function extractTokenFromReq(req) {
     : String(req?.headers?.['x-panvo-token'] || req?.headers?.['x-cayo-token'] || '').trim();
 }
 
-function createMcpAuth({ getConfig, saveStore, getStatus }) {
+function createMcpAuth({ getConfig, getStore, saveStore, getStatus }) {
   const mcpSessions = new Map();  // sessionId -> { clientCtx, createdAt }
   const tempEvalGrants = new Map(); // `${clientId}:${winId}` -> { mode, remaining, expiresAt }
 
+  function getProfilesList() {
+    const st = typeof getStore === 'function' ? getStore() : null;
+    if (!st) return null;
+    if (!Array.isArray(st.profiles)) st.profiles = [];
+    return st.profiles;
+  }
+  function findLinkedProfile(clientId, profileId, fallbackPart) {
+    const list = getProfilesList();
+    if (!list) return null;
+    return list.find(p => p && (
+      (profileId && p.id === profileId) ||
+      (clientId && p.ownerClientId === clientId) ||
+      (fallbackPart && p.partition === fallbackPart)
+    )) || null;
+  }
+
   function defaultClientContext() {
     const cfg = getConfig();
+    const prof = findLinkedProfile('default', 'ai_default', AI_PARTITION);
     return {
       clientId: 'default',
-      name: '主令牌',
+      profileId: prof?.id || 'ai_default',
+      name: prof?.name || 'AI 默认容器',
       slug: 'default',
-      partition: AI_PARTITION,
+      partition: prof?.partition || AI_PARTITION,
+      avatar: prof?.avatar || 'preset:ai',
       scopes: cfg.allowEval
         ? ['read', 'interact', 'network', 'downloads', 'eval']
         : ['read', 'interact', 'network', 'downloads'],
       isLegacy: true,
-      color: CLIENT_COLORS[0],
+      color: prof?.color || CLIENT_COLORS[0],
     };
   }
 
@@ -187,14 +206,19 @@ function createMcpAuth({ getConfig, saveStore, getStatus }) {
       for (const c of (cfg.clients || [])) {
         if (!c || c.enabled === false || !c.token) continue;
         if (timingSafeMatch(token, c.token)) {
+          const slug = c.slug || slugifyClient(c.name);
+          const fallbackPart = c.partition || ('persist:ai_' + slug);
+          const prof = findLinkedProfile(c.id, c.profileId, fallbackPart);
           base = {
             clientId: c.id,
-            name: c.name || c.slug || 'AI',
-            slug: c.slug || slugifyClient(c.name),
-            partition: 'persist:ai_' + (c.slug || slugifyClient(c.name)),
+            profileId: prof?.id || c.profileId || ('ai_' + slug),
+            name: prof?.name || c.name || slug || 'AI',
+            slug,
+            partition: prof?.partition || fallbackPart,
+            avatar: prof?.avatar || c.avatar || '',
             scopes: Array.isArray(c.scopes) && c.scopes.length ? c.scopes : ['read', 'interact'],
             isLegacy: false,
-            color: c.color || CLIENT_COLORS[1],
+            color: prof?.color || c.color || CLIENT_COLORS[1],
           };
           break;
         }
@@ -277,23 +301,39 @@ function createMcpAuth({ getConfig, saveStore, getStatus }) {
     return pickColorForSlug(clientName || clientId);
   }
 
-  // --- Multi-AI Client Token CRUD ---
-  function addClient({ name, scopes = ['read', 'interact', 'network', 'downloads'] } = {}) {
+  // --- Multi-AI Client Token CRUD (unified with Multi-Account Isolation Containers) ---
+  function addClient({ name, scopes = ['read', 'interact', 'network', 'downloads'], profileId = '', avatar = '' } = {}) {
     const cfg = getConfig();
     const cleanName = String(name || 'AI Client').trim().slice(0, 32) || 'AI Client';
     let slug = slugifyClient(cleanName);
     let n = 1;
     while (cfg.clients.some(c => c.slug === slug)) slug = `${slugifyClient(cleanName)}_${n++}`;
     const validScopes = (Array.isArray(scopes) ? scopes : []).filter(s => ALL_SCOPES.includes(s));
+    const color = CLIENT_COLORS[(cfg.clients.length + 1) % CLIENT_COLORS.length];
+    const clientId = 'cli_' + crypto.randomBytes(6).toString('hex');
+    const profiles = getProfilesList();
+    let linkedProf = profileId && profiles ? profiles.find(p => p && p.id === profileId) : null;
+    let resolvedProfId = linkedProf?.id || ('ai_' + slug);
+    let resolvedPartition = linkedProf?.partition || ('persist:cayo_prof_' + resolvedProfId);
+    if (!linkedProf && profiles) {
+      let pid = resolvedProfId;
+      let k = 1;
+      while (profiles.some(p => p && p.id === pid)) pid = `ai_${slug}_${k++}`;
+      resolvedProfId = pid;
+      resolvedPartition = 'persist:cayo_prof_' + pid;
+      profiles.push({ id: pid, name: cleanName, color, kind: 'ai', avatar: String(avatar || ''), partition: resolvedPartition, ownerClientId: clientId });
+    }
     const entry = {
-      id: 'cli_' + crypto.randomBytes(6).toString('hex'),
+      id: clientId,
       name: cleanName,
       slug,
-      partition: 'persist:ai_' + slug,
+      profileId: resolvedProfId,
+      partition: resolvedPartition,
+      avatar: String(avatar || linkedProf?.avatar || ''),
       token: generateToken(`panvo_${slug}_`),
       scopes: validScopes.length ? validScopes : ['read', 'interact'],
       enabled: true,
-      color: CLIENT_COLORS[(cfg.clients.length + 1) % CLIENT_COLORS.length],
+      color,
       createdAt: Date.now(),
     };
     cfg.clients.push(entry);
@@ -307,19 +347,33 @@ function createMcpAuth({ getConfig, saveStore, getStatus }) {
     if (!c) return { ok: false, error: 'Client not found' };
     if (typeof patch.name === 'string' && patch.name.trim()) c.name = patch.name.trim().slice(0, 32);
     if (typeof patch.enabled === 'boolean') c.enabled = patch.enabled;
+    if (typeof patch.avatar === 'string') c.avatar = patch.avatar;
+    if (typeof patch.color === 'string' && patch.color.trim()) c.color = patch.color.trim();
     if (Array.isArray(patch.scopes)) {
       const valid = patch.scopes.filter(s => ALL_SCOPES.includes(s));
       if (valid.length) c.scopes = valid;
     }
     if (patch.regenToken) c.token = generateToken(`panvo_${c.slug}_`);
+    const prof = findLinkedProfile(c.id, c.profileId, c.partition);
+    if (prof) {
+      if (typeof patch.name === 'string' && patch.name.trim()) prof.name = c.name;
+      if (typeof patch.avatar === 'string') prof.avatar = patch.avatar;
+      if (typeof patch.color === 'string' && patch.color.trim()) prof.color = c.color;
+    }
     saveStore();
     return { ok: true, client: c, status: getStatus() };
   }
 
   function deleteClient(clientId) {
     const cfg = getConfig();
+    const target = cfg.clients.find(x => x.id === clientId);
     const before = cfg.clients.length;
     cfg.clients = cfg.clients.filter(x => x.id !== clientId);
+    const profiles = getProfilesList();
+    if (target && profiles) {
+      const idx = profiles.findIndex(p => p && p.ownerClientId === clientId && p.id !== 'muse' && p.id !== 'ai_default');
+      if (idx >= 0) profiles.splice(idx, 1);
+    }
     saveStore();
     return { ok: cfg.clients.length < before, status: getStatus() };
   }

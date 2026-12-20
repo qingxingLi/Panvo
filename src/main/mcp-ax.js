@@ -73,7 +73,7 @@ function propVal(props, name) {
   return p && p.value ? p.value.value : undefined;
 }
 
-function buildAxTreeFromCdp(nodes, maxNodes = 250) {
+function buildAxTreeFromCdp(nodes, maxNodes = 250, excludedBackendIds = null) {
   if (!Array.isArray(nodes) || !nodes.length) return null;
   const byId = new Map();
   for (const n of nodes) byId.set(n.nodeId, n);
@@ -86,6 +86,7 @@ function buildAxTreeFromCdp(nodes, maxNodes = 250) {
   function walk(nodeId, depth) {
     if (elements.length >= maxNodes) return;
     const node = byId.get(nodeId);
+    if (excludedBackendIds && node?.backendDOMNodeId && excludedBackendIds.has(node.backendDOMNodeId)) return;
     if (!node || node.ignored) {
       if (node && Array.isArray(node.childIds)) {
         for (const cid of node.childIds) walk(cid, depth);
@@ -162,6 +163,7 @@ async function captureDomFallback(wc, maxNodes = 250) {
     const els = Array.from(document.querySelectorAll(sel));
     const out = [];
     for (const el of els) {
+      if (el.closest && el.closest('#__panvo_muse_hud,[data-panvo-hud]')) continue;
       if (out.length >= ${Math.min(Math.max(Number(maxNodes) || 250, 10), 600)}) break;
       const r = el.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) continue;
@@ -217,6 +219,34 @@ async function captureDomFallback(wc, maxNodes = 250) {
   };
 }
 
+async function collectHudBackendNodeIds(cdpSend) {
+  const excluded = new Set();
+  if (typeof cdpSend !== 'function') return excluded;
+  try {
+    await cdpSend('DOM.enable').catch(() => {});
+    const doc = await cdpSend('DOM.getDocument', { depth: 1 });
+    const rootNodeId = doc?.root?.nodeId;
+    if (!rootNodeId) return excluded;
+    const matched = await cdpSend('DOM.querySelectorAll', {
+      nodeId: rootNodeId,
+      selector: '#__panvo_muse_hud, [data-panvo-hud]',
+    });
+    const nodeIds = Array.isArray(matched?.nodeIds) ? matched.nodeIds : [];
+    const visit = (n) => {
+      if (!n || typeof n !== 'object') return;
+      if (n.backendNodeId) excluded.add(n.backendNodeId);
+      if (Array.isArray(n.children)) for (const c of n.children) visit(c);
+      if (Array.isArray(n.shadowRoots)) for (const sr of n.shadowRoots) visit(sr);
+      if (n.contentDocument) visit(n.contentDocument);
+    };
+    for (const nid of nodeIds) {
+      const desc = await cdpSend('DOM.describeNode', { nodeId: nid, depth: -1, pierce: true }).catch(() => null);
+      if (desc?.node) visit(desc.node);
+    }
+  } catch {}
+  return excluded;
+}
+
 async function captureAxSnapshot(wc, cdpSend, options = {}) {
   const maxNodes = Math.min(Math.max(Number(options.maxNodes) || 250, 20), 600);
   const includeText = options.includeText !== false;
@@ -225,8 +255,11 @@ async function captureAxSnapshot(wc, cdpSend, options = {}) {
   if (typeof cdpSend === 'function') {
     try {
       await cdpSend('Accessibility.enable').catch(() => {});
-      const axRes = await cdpSend('Accessibility.getFullAXTree');
-      const built = buildAxTreeFromCdp(axRes?.nodes, maxNodes);
+      const [axRes, excludedIds] = await Promise.all([
+        cdpSend('Accessibility.getFullAXTree'),
+        collectHudBackendNodeIds(cdpSend),
+      ]);
+      const built = buildAxTreeFromCdp(axRes?.nodes, maxNodes, excludedIds);
       if (built && built.elements.length > 0) {
         let pageText = '';
         if (includeText && typeof wc.executeJavaScript === 'function') {

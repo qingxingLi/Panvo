@@ -51,6 +51,7 @@ const UI_DICT_EN={
   '全局展示策略':'Global Display','默认向所有网站展示固定插件':'Show Pinned Extensions on All Sites','全局固定列表':'Global Pinned List',
   '暂无可固定的扩展':'No pinnable extensions','按网站独立固定':'Per-Site Pins','添加站点':'Add Site','暂无可选站点':'No available sites',
   '站点规则':'Site Rule','恢复默认':'Reset Default','正在加载…':'Loading…','正在读取…':'Loading…',
+  'AI 助理':'AI Assistant','Muse 助理':'Muse Assistant','未配置':'Not Configured','开始配置':'Start Setup','检测中…':'Checking…','AI 助理 (Muse) 一键配置':'AI Assistant (Muse) Setup',
   '本地 MCP 服务':'Local MCP Server','启用本地 MCP 服务':'Enable Local MCP Server','服务状态':'Status','读取中…':'Loading…',
   '● 运行中':'● Running','已停止':'Stopped','监听端口':'Port','应用端口':'Apply Port','访问令牌':'Access Token',
   '令牌操作…':'Token…','复制令牌':'Copy Token','重新生成令牌':'Regenerate Token',
@@ -250,7 +251,7 @@ const UI_DICT_EN={
   '闲置自动关闭':'Auto-Close When Idle',
   '小窗模式无 AI 调用且未处于人工接管时自动关闭':'Auto-close PiP window when idle and not under manual takeover',
   '不自动关闭':'Never','5 分钟':'5 min','10 分钟（推荐）':'10 min (Recommended)','1 小时':'1 hr',
-  'AI 协同窗口':'AI Collab Window','交还 AI':'Return to AI',
+  'AI 协同窗口':'AI Collab Window','交还 AI':'Return to AI','收起小窗':'Collapse PiP',
   '隐私接管中（AI 无法读取或截屏）；点击收起小窗并交还 AI':'Privacy takeover active (AI cannot read or capture); click to minimize & return to AI',
   '本地 MCP 服务已开启':'Local MCP server enabled','本地 MCP 服务已停止':'Local MCP server stopped',
   '已允许 AI 执行页面脚本 (browser_eval)':'Allowed AI page script execution (browser_eval)',
@@ -343,6 +344,7 @@ const UI_DICT_TW={
   '工具栏固定插件':'工具列釘選擴充功能','已安装扩展':'已安裝擴充功能','打开插件界面':'開啟擴充介面','移除扩展':'移除擴充功能',
   '全局展示策略':'全域顯示策略','默认向所有网站展示固定插件':'預設向所有網站顯示釘選擴充功能','全局固定列表':'全域釘選列表',
   '按网站独立固定':'依網站獨立釘選','添加站点':'新增網站','站点规则':'網站規則','恢复默认':'恢復預設',
+  'AI 助理':'AI 助理','Muse 助理':'Muse 助理','未配置':'未設定','开始配置':'開始設定','检测中…':'偵測中…','AI 助理 (Muse) 一键配置':'AI 助理 (Muse) 一鍵設定',
   '本地 MCP 服务':'本機 MCP 服務','启用本地 MCP 服务':'啟用本機 MCP 服務','服务状态':'服務狀態','● 运行中':'● 執行中',
   '监听端口':'監聽連接埠','应用端口':'套用連接埠','访问令牌':'存取權杖','令牌操作…':'權杖操作…','复制令牌':'複製權杖','重新生成令牌':'重新產生權杖',
   '允许 AI 执行页面脚本 (browser_eval)':'允許 AI 執行頁面腳本 (browser_eval)',
@@ -484,7 +486,7 @@ const UI_DICT_TW={
   '闲置自动关闭':'閒置自動關閉',
   '小窗模式无 AI 调用且未处于人工接管时自动关闭':'小窗模式無 AI 呼叫且未處於人工接管時自動關閉',
   '不自动关闭':'不自動關閉','5 分钟':'5 分鐘','10 分钟（推荐）':'10 分鐘（推薦）','1 小时':'1 小時',
-  'AI 协同窗口':'AI 協同視窗','交還 AI':'交還 AI','交还 AI':'交還 AI',
+  'AI 协同窗口':'AI 協同視窗','交還 AI':'交還 AI','交还 AI':'交還 AI','收起小窗':'收起小窗',
   '隐私接管中（AI 无法读取或截屏）；点击收起小窗并交还 AI':'隱私接管中（AI 無法讀取或截圖）；點擊收起小窗並交還 AI',
   '本地 MCP 服务已开启':'本機 MCP 服務已開啟','本地 MCP 服务已停止':'本機 MCP 服務已停止',
   '已允许 AI 执行页面脚本 (browser_eval)':'已允許 AI 執行頁面腳本 (browser_eval)',
@@ -726,6 +728,7 @@ function translateStr(raw,lang){
   }
   return raw;
 }
+function t(raw){return translateStr(raw,store?.settings?.language||'zh-CN');}
 const _i18nOrigText=new WeakMap();
 const _i18nOrigAttr=new WeakMap();
 let _i18nBusy=false;
@@ -797,4 +800,4 @@ function applyUILanguage(scope){
   if(scope&&scope!==document.body)translateDOM(document.body);
 }
 
-if(typeof module!=='undefined'&&module.exports){module.exports={SET_TAB_I18N,UI_DICT_EN,UI_DICT_TW,translateStr};}
+if(typeof module!=='undefined'&&module.exports){module.exports={SET_TAB_I18N,UI_DICT_EN,UI_DICT_TW,translateStr,t};}
