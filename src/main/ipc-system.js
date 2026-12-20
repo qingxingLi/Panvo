@@ -34,6 +34,19 @@ function registerSystemIpc(ctx) {
       return null;
     }
   });
+  function readCurrentReleaseNotes(version) {
+    try {
+      const clPath = path.join(__dirname, '../../CHANGELOG.md');
+      if (!fs.existsSync(clPath)) return '';
+      const raw = fs.readFileSync(clPath, 'utf8').replace(/\r\n?/g, '\n');
+      const escaped = String(version || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`^## \\[${escaped}\\][^\n]*\n([\s\S]*?)(?=\n## \[|$)`, 'm');
+      const m = raw.match(re);
+      return m ? m[1].trim() : '';
+    } catch {
+      return '';
+    }
+  }
   ipcMain.handle('app-info', () => {
     const version = app.getVersion() || ctx.pkgMeta.version || '1.0.0';
     const defaultRepo = parseGitHubRepo(ctx.pkgMeta.repository);
@@ -49,6 +62,7 @@ function registerSystemIpc(ctx) {
       osRelease: os.release(),
       defaultRepo,
       repo,
+      currentReleaseNotes: readCurrentReleaseNotes(version),
     };
   });
   ipcMain.handle('app:check-update', async (e, opts) => {

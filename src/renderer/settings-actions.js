@@ -553,6 +553,7 @@ function wireSettingsPane(body){
   }
 
   if(setTab==='ai'&&!setSearchQuery.trim()){
+    window.wireMuseSettingsPane?.(main,body);
     let lastMcpState=null;
     const buildStdioCfg=(st,tok,srvName)=>JSON.stringify({
       mcpServers:{
@@ -579,30 +580,13 @@ function wireSettingsPane(body){
       if(!pre||!lastMcpState)return;
       pre.textContent=mcpCfgMode==='http'?buildHttpCfg(lastMcpState):buildStdioCfg(lastMcpState);
     };
-    const loadAuditLogs=async(clientId='')=>{
-      const box=main.querySelector('#mcp-audit-list');
-      if(!box)return;
-      const rows=await api.mcpAuditLogs?.({clientId:clientId||undefined,limit:100}).catch(()=>[])||[];
-      box.innerHTML=rows.length?rows.map(r=>{
-        const t=new Date(r.ts||Date.now());
-        const ts=String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0')+':'+String(t.getSeconds()).padStart(2,'0');
-        return `<div class="ai-audit-row ${r.ok===false?'is-err':''}">
-          <span style="color:var(--muted);font-family:ui-monospace,monospace">${esc(ts)}</span>
-          <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.clientName||(r.clientId==='default'?'主令牌':r.clientId)||'主令牌')}</span>
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><code>${esc(r.tool||'')}</code> ${esc(r.summary||r.error||'')}</span>
-          <span class="perm-st ${r.ok===false?'err':'ok'}">${r.ok===false?'失败':'成功'}</span>
-        </div>`;
-      }).join(''):'<div class="setrow" style="color:var(--muted)">暂无操作审计记录</div>';
-    };
     const renderMcpStatus=st=>{
       lastMcpState=st;
       if(store?.settings)store.settings.mcp={...(store.settings.mcp||{}),enabled:!!st.enabled,allowEval:!!st.allowEval,confirmDangerousActions:st.confirmDangerousActions!==false,port:st.configuredPort||st.port||19527,idleCloseMin:st.idleCloseMin,defaultWindowLocation:st.defaultWindowLocation||'desktop',token:st.token,aiDownloadDir:st.aiDownloadDir||''};
-      const enEl=main.querySelector('#mcp-enable'),evalEl=main.querySelector('#mcp-allow-eval'),dgEl=main.querySelector('#mcp-confirm-danger'),stEl=main.querySelector('#mcp-status-val');
+      const enEl=main.querySelector('#mcp-enable'),stEl=main.querySelector('#mcp-status-val');
       const portEl=main.querySelector('#mcp-port'),tokEl=main.querySelector('#mcp-token-txt'),dlEl=main.querySelector('#mcp-dl-dir');
       const cntEl=main.querySelector('#mcp-ai-cnt'),cliCntEl=main.querySelector('#mcp-clients-cnt'),winsEl=main.querySelector('#mcp-ai-wins'),idleEl=main.querySelector('#mcp-idle-close'),locEl=main.querySelector('#mcp-default-location');
       if(enEl){enEl.classList.toggle('on',!!st.enabled);enEl.setAttribute('aria-checked',String(!!st.enabled));}
-      if(evalEl){evalEl.classList.toggle('on',!!st.allowEval);evalEl.setAttribute('aria-checked',String(!!st.allowEval));}
-      if(dgEl){const dg=st.confirmDangerousActions!==false;dgEl.classList.toggle('on',dg);dgEl.setAttribute('aria-checked',String(dg));}
       if(dlEl)dlEl.textContent=st.aiDownloadDir||st.defaultDownloadDir||'~/Downloads/Panvo-AI';
       if(portEl&&document.activeElement!==portEl)portEl.value=st.configuredPort||st.port||19527;
       if(idleEl){idleEl.value=String(st.idleCloseMin??10);idleEl._gsSync?.();}
@@ -670,14 +654,6 @@ function wireSettingsPane(body){
           if(r?.ok&&r.status){renderMcpStatus(r.status);toast('已删除 AI 客户端');}
         }));
       }
-      const auditSel=main.querySelector('#mcp-audit-filter');
-      if(auditSel){
-        const cur=auditSel.value;
-        auditSel.innerHTML='<option value="">全部 AI 客户端</option><option value="default">主令牌</option>'+clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-        auditSel.value=cur;
-        auditSel._gsSync?.();
-        loadAuditLogs(cur);
-      }
       const list=st.aiWindows||[];
       if(cntEl)cntEl.textContent=`${list.length} 个`;
       if(winsEl){
@@ -721,22 +697,6 @@ function wireSettingsPane(body){
       const st=await api.mcpUpdate({enabled:next}).catch(()=>null);
       if(st)renderMcpStatus(st);
       toast(next?'本地 MCP 服务已开启':'本地 MCP 服务已停止');
-    };
-    const dgSw=main.querySelector('#mcp-confirm-danger');
-    if(dgSw)dgSw.onclick=async()=>{
-      const next=!dgSw.classList.contains('on');
-      dgSw.classList.toggle('on',next);dgSw.setAttribute('aria-checked',String(next));
-      const st=await api.mcpUpdate({confirmDangerousActions:next}).catch(()=>null);
-      if(st)renderMcpStatus(st);
-      toast(next?'已开启高风险操作二次确认':'已关闭高风险操作二次确认');
-    };
-    const evalSw=main.querySelector('#mcp-allow-eval');
-    if(evalSw)evalSw.onclick=async()=>{
-      const next=!evalSw.classList.contains('on');
-      evalSw.classList.toggle('on',next);evalSw.setAttribute('aria-checked',String(next));
-      const st=await api.mcpUpdate({allowEval:next}).catch(()=>null);
-      if(st)renderMcpStatus(st);
-      toast(next?'已允许 AI 执行页面脚本 (browser_eval)':'已关闭永久 browser_eval（仍可按需临时申请）');
     };
     main.querySelector('#mcp-port-save')?.addEventListener('click',async()=>{
       const p=Number(main.querySelector('#mcp-port')?.value);
@@ -809,9 +769,6 @@ function wireSettingsPane(body){
       openModal('#mcptokmodal');
       setTimeout(()=>nameIn?.focus(),60);
     });
-    const auditSel=main.querySelector('#mcp-audit-filter');
-    if(auditSel)auditSel.onchange=()=>loadAuditLogs(auditSel.value);
-    main.querySelector('#mcp-audit-refresh')?.addEventListener('click',()=>loadAuditLogs(auditSel?.value||''));
     main.querySelector('#mcp-clear-data')?.addEventListener('click',()=>confirmDlg('清理 AI 隔离容器','清空 AI 默认容器内的 Cookie、登录态与缓存（不影响个人窗口）？',async()=>{
       const r=await api.mcpClearData().catch(()=>null);
       toast(r?.ok?'已清空 AI 隔离容器数据':'清理失败');
@@ -942,57 +899,323 @@ function wireSettingsPane(body){
       main.querySelector('#pwd-host').value='';main.querySelector('#pwd-user').value='';main.querySelector('#pwd-pass').value='';
       toast('已加密保存密码');renderPwds();
     });
+    const AI_AVATAR_PRESETS=[
+      {key:'',label:'默认色标',color:'#0074e8'},
+      {key:'preset:muse',label:'小灵',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="m" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#8b5cf6"/><stop offset="100%" stop-color="#ec4899"/></linearGradient></defs><rect width="64" height="64" rx="32" fill="url(#m)"/><text x="32" y="40" text-anchor="middle" fill="#fff" font-size="24" font-weight="700" font-family="-apple-system,sans-serif">灵</text></svg>`},
+      {key:'preset:claude',label:'Claude',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#D97757"/><g stroke="#FFF" stroke-width="4.2" stroke-linecap="round"><line x1="32" y1="13" x2="32" y2="51"/><line x1="13" y1="32" x2="51" y2="32"/><line x1="18.5" y1="18.5" x2="45.5" y2="45.5"/><line x1="45.5" y1="18.5" x2="18.5" y2="45.5"/></g></svg>`},
+      {key:'preset:gemini',label:'Gemini',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4285F4"/><stop offset="55%" stop-color="#7B61FF"/><stop offset="100%" stop-color="#D96570"/></linearGradient></defs><rect width="64" height="64" rx="32" fill="url(#g)"/><path d="M32 12 C34 24 40 30 52 32 C40 34 34 40 32 52 C30 40 24 34 12 32 C24 30 30 24 32 12 Z" fill="#FFF"/></svg>`},
+      {key:'preset:openai',label:'OpenAI',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#10A37F"/><g fill="none" stroke="#FFF" stroke-width="3.6" stroke-linejoin="round"><circle cx="32" cy="24" r="9"/><circle cx="25" cy="36" r="9"/><circle cx="39" cy="36" r="9"/></g></svg>`},
+      {key:'preset:openclaw',label:'OpenClaw',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#FF5A36"/><path d="M22 44 C18 33 21 20 31 16 C28 24 30 29 36 31 C42 29 44 24 41 16 C50 21 51 34 44 44 C39 48 27 48 22 44 Z" fill="#FFF"/></svg>`},
+      {key:'preset:cursor',label:'Cursor',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#18191D"/><polygon points="32,12 50,22 50,42 32,52 14,42 14,22" fill="none" stroke="#FFF" stroke-width="3.2"/><polygon points="32,12 50,22 32,32 14,22" fill="#FFF" fill-opacity="0.28"/><line x1="32" y1="32" x2="32" y2="52" stroke="#FFF" stroke-width="3"/></svg>`},
+      {key:'preset:deepseek',label:'DeepSeek',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#4D6BFE"/><path d="M16 36 C20 22 33 18 46 25 C49 27 50 32 46 37 C40 44 25 46 16 36 Z" fill="#FFF"/><circle cx="39" cy="30" r="2.6" fill="#4D6BFE"/></svg>`},
+      {key:'preset:ai',label:'AI 通用',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0074E8"/><stop offset="100%" stop-color="#5856D6"/></linearGradient></defs><rect width="64" height="64" rx="32" fill="url(#a)"/><path d="M32 14 L36 28 L50 32 L36 36 L32 50 L28 36 L14 32 L28 28 Z" fill="#FFF"/></svg>`},
+    ];
+    const presetToUrl=key=>{
+      const hit=AI_AVATAR_PRESETS.find(x=>x.key===key);
+      return hit&&hit.svg?('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(hit.svg)):'';
+    };
+    const renderProfAvatarHtml=p=>{
+      const av=String(p.avatar||'').trim();
+      const src=av.startsWith('data:image/')?av:presetToUrl(av);
+      if(src)return `<img src="${src}" style="width:24px;height:24px;border-radius:50%;object-fit:cover;flex:none;cursor:pointer;box-shadow:0 0 0 1px rgba(128,128,128,.22)" title="点击更换头像" data-prof-av="${esc(p.id)}">`;
+      return `<span style="width:22px;height:22px;border-radius:50%;background:${esc(p.color||'#007aff')};color:#fff;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:none;cursor:pointer" title="点击更换头像" data-prof-av="${esc(p.id)}">${esc((p.name||'P').slice(0,1))}</span>`;
+    };
+    let editingAvatarPid='';
+    let uploadTargetPid='';
+    const fileInput=main.querySelector('#prof-avatar-file');
+    if(fileInput){
+      fileInput.onchange=()=>{
+        const f=fileInput.files&&fileInput.files[0];
+        fileInput.value='';
+        if(!f||!uploadTargetPid)return;
+        const reader=new FileReader();
+        reader.onload=()=>{
+          const img=new Image();
+          img.onload=()=>{
+            const sz=128;
+            const cv=document.createElement('canvas');
+            cv.width=sz;cv.height=sz;
+            const c2=cv.getContext('2d');
+            const minSide=Math.min(img.width,img.height);
+            const sx=(img.width-minSide)/2,sy=(img.height-minSide)/2;
+            c2.drawImage(img,sx,sy,minSide,minSide,0,0,sz,sz);
+            const dataUrl=cv.toDataURL('image/jpeg',0.86);
+            const list=getProfiles();
+            const target=list.find(x=>x.id===uploadTargetPid);
+            if(target){
+              target.avatar=dataUrl;
+              store.profiles=list;
+              save();
+              editingAvatarPid='';
+              renderProfiles();
+              toast(`已更新「${target.name}」的自定义头像`);
+            }
+          };
+          img.src=String(reader.result||'');
+        };
+        reader.readAsDataURL(f);
+      };
+    }
     const renderProfiles=()=>{
-      const box=main.querySelector('#prof-list');if(!box)return;
+      const boxH=main.querySelector('#prof-list-human');
+      const boxA=main.querySelector('#prof-list-ai');
+      if(!boxH||!boxA)return;
       const list=getProfiles();
-      box.innerHTML=list.map(p=>`
+      const humans=list.filter(p=>p&&p.kind!=='ai'&&p.id!=='muse');
+      const ais=list.filter(p=>p&&(p.kind==='ai'||p.id==='muse'));
+      const renderRow=p=>{
+        const isSys=p.id==='muse'||p.id==='ai_default';
+        const picker=editingAvatarPid===p.id?`
+          <div style="padding:8px 14px 12px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-top:1px solid var(--sep)">
+            ${AI_AVATAR_PRESETS.map(pr=>{
+              const u=pr.svg?('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(pr.svg)):'';
+              const active=(p.avatar||'')===pr.key;
+              return `<button type="button" class="btn sm" data-pick-av="${esc(p.id)}" data-av-key="${esc(pr.key)}" style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;${active?'outline:2px solid var(--acc);':''}">
+                ${u?`<img src="${u}" style="width:16px;height:16px;border-radius:50%">`:`<span style="width:12px;height:12px;border-radius:50%;background:${esc(p.color||'#0074e8')};display:inline-block"></span>`}
+                <span>${esc(pr.label)}</span>
+              </button>`;
+            }).join('')}
+            <button type="button" class="btn pri sm" data-upload-av="${esc(p.id)}">上传自定义头像…</button>
+          </div>`:'';
+        return `
         <div class="setrow">
-          <span style="width:10px;height:10px;border-radius:50%;background:${esc(p.color||'#007aff')};flex:none"></span>
-          <span class="set-lbl">${esc(p.name)}</span>
+          ${renderProfAvatarHtml(p)}
+          <span class="set-lbl" style="margin-left:8px">${esc(p.name)}</span>
           <div class="sp"></div>
           <div class="set-ctl">
             <select class="set-sel" data-prof-act="${esc(p.id)}" data-gs-action="1">
               <option value="">操作…</option>
+              <option value="avatar">更换头像</option>
+              <option value="open">在此容器打开窗口</option>
               <option value="clear">清理登录数据</option>
-              ${list.length>1?'<option value="delete">删除容器</option>':''}
+              ${!isSys&&list.length>1?'<option value="delete">删除容器</option>':''}
             </select>
           </div>
-        </div>`).join('');
-      upgradeGlassSelects(box);
-      box.querySelectorAll('[data-prof-act]').forEach(sel=>sel.onchange=async()=>{
-        const pid=sel.dataset.profAct,prof=findProfile(pid);
-        if(sel.value==='clear'){
-          await api.clearProfileData(pid);
-          toast(`已清空「${prof?.name||'容器'}」的登录数据`);
-        }else if(sel.value==='delete'){
-          confirmDlg('删除账号容器',`删除「${prof?.name||pid}」并清空其登录数据？`,async()=>{
+        </div>${picker}`;
+      };
+      boxH.innerHTML=humans.length?humans.map(renderRow).join(''):'<div class="setrow" style="color:var(--muted)">暂无个人账号容器</div>';
+      boxA.innerHTML=ais.length?ais.map(renderRow).join(''):'<div class="setrow" style="color:var(--muted)">暂无 AI 专属容器</div>';
+      [boxH,boxA].forEach(box=>{
+        upgradeGlassSelects(box);
+        box.querySelectorAll('[data-prof-av]').forEach(el=>el.onclick=()=>{
+          const pid=el.dataset.profAv;
+          editingAvatarPid=editingAvatarPid===pid?'':pid;
+          renderProfiles();
+        });
+        box.querySelectorAll('[data-pick-av]').forEach(btn=>btn.onclick=()=>{
+          const pid=btn.dataset.pickAv,key=btn.dataset.avKey||'';
+          const prof=findProfile(pid);
+          if(prof){prof.avatar=key;store.profiles=getProfiles();save();editingAvatarPid='';renderProfiles();toast(`已更新「${prof.name}」的头像`);}
+        });
+        box.querySelectorAll('[data-upload-av]').forEach(btn=>btn.onclick=()=>{
+          uploadTargetPid=btn.dataset.uploadAv;
+          fileInput?.click();
+        });
+        box.querySelectorAll('[data-prof-act]').forEach(sel=>sel.onchange=async()=>{
+          const pid=sel.dataset.profAct,prof=findProfile(pid),act=sel.value;
+          sel.value='';
+          if(act==='avatar'){
+            editingAvatarPid=editingAvatarPid===pid?'':pid;
+            renderProfiles();
+          }else if(act==='open'){
+            openWeb('https://www.bing.com',prof?.name||'新窗口',{profileId:pid,forceNew:true});
+            toast(`已在「${prof?.name||pid}」容器中打开新窗口`);
+          }else if(act==='clear'){
             await api.clearProfileData(pid);
-            store.profiles=getProfiles().filter(x=>x.id!==pid);
-            save();renderProfiles();
-            const hw=windows.get('sys:history');if(hw)renderHistoryApp(hw.el.querySelector('.wbody'));
-            toast(`已删除容器「${prof?.name||pid}」`);
-          });
-        }
+            toast(`已清空「${prof?.name||'容器'}」的登录数据`);
+          }else if(act==='delete'){
+            confirmDlg('删除账号容器',`删除「${prof?.name||pid}」并清空其登录数据？`,async()=>{
+              await api.clearProfileData(pid);
+              store.profiles=getProfiles().filter(x=>x.id!==pid);
+              save();renderProfiles();
+              const hw=windows.get('sys:history');if(hw)renderHistoryApp(hw.el.querySelector('.wbody'));
+              toast(`已删除容器「${prof?.name||pid}」`);
+            });
+          }
+        });
       });
     };
     renderProfiles();
     main.querySelector('#prof-add')?.addEventListener('click',()=>{
       const nm=(main.querySelector('#prof-name')?.value||'').trim();
+      const kind=main.querySelector('#prof-kind')?.value==='ai'?'ai':'human';
       const col=main.querySelector('#prof-color')?.value||'#af52de';
       if(!nm){toast('请输入容器名称');return}
       const list=getProfiles();
       if(list.some(x=>x.name===nm)){toast('已存在同名容器');return}
-      const id='p'+Date.now().toString(36).slice(-5);
-      list.push({id,name:nm,color:col});
+      const id=(kind==='ai'?'ai_':'p')+Date.now().toString(36).slice(-5);
+      list.push({id,name:nm,color:col,kind,avatar:kind==='ai'?'preset:ai':''});
       store.profiles=list;
       main.querySelector('#prof-name').value='';
       save();renderProfiles();
       const hw=windows.get('sys:history');if(hw)renderHistoryApp(hw.el.querySelector('.wbody'));
-      toast(`已创建容器「${nm}」`);
+      toast(`已创建${kind==='ai'?' AI ':''}容器「${nm}」`);
     });
     main.querySelector('#set-priv-pin')?.addEventListener('click',()=>{
       openPinModal(store.settings.privacyPinHash?'change':'setup',()=>refreshSettingsMain(body));
     });
+    const loadAuditLogs=async(clientId='')=>{
+      const box=main.querySelector('#mcp-audit-list');
+      if(!box)return;
+      const raw=await api.mcpAuditLogs?.({clientId:clientId||undefined,limit:100}).catch(()=>[]);
+      const rows=Array.isArray(raw)?raw:[];
+      if(!rows.length){
+        box.style.padding='';box.style.display='';box.style.flexDirection='';box.style.gap='';
+        box.innerHTML='<div class="setrow" style="color:var(--muted)">暂无操作审计记录（AI 调用工具或触发下载后将显示在此处）</div>';
+        return;
+      }
+      box.style.padding='10px 12px';box.style.display='flex';box.style.flexDirection='column';box.style.gap='6px';
+      box.innerHTML=rows.map(r=>{
+        const t=new Date(r.ts||Date.now());
+        const ts=String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0')+':'+String(t.getSeconds()).padStart(2,'0');
+        const isErr=r.status==='error'||r.ok===false;
+        return `<div class="ai-audit-row ${isErr?'is-err':''}">
+          <span style="color:var(--muted);font-family:ui-monospace,monospace">${esc(ts)}</span>
+          <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.clientName||(r.clientId==='default'?'主令牌':r.clientId)||'主令牌')}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><code>${esc(r.tool||'')}</code> ${esc(r.summary||r.error||'')}</span>
+          <span class="perm-st ${isErr?'err':'ok'}">${isErr?'失败':'成功'}</span>
+        </div>`;
+      }).join('');
+    };
+    const AI_PERM_COLLAPSED_KEY='panvo:ai-perm-collapsed';
+    const getCollapsedGroups=()=>{
+      try{
+        const raw=localStorage.getItem(AI_PERM_COLLAPSED_KEY);
+        const arr=raw?JSON.parse(raw):[];
+        return new Set(Array.isArray(arr)?arr:[]);
+      }catch{return new Set();}
+    };
+    const saveCollapsedGroups=set=>{
+      try{localStorage.setItem(AI_PERM_COLLAPSED_KEY,JSON.stringify([...set]));}catch{}
+    };
+    const updateAiPermStats=(st)=>{
+      const perms=st?.toolPermissions||{};
+      const groups=st?.toolPermissionGroups||[];
+      const allTools=groups.flatMap(g=>g.tools||[]);
+      const cntEl=main.querySelector('#ai-perms-cnt');
+      if(cntEl&&allTools.length){
+        const allowCnt=allTools.filter(t=>(perms[t.name]||t.defaultState)==='allow').length;
+        const askCnt=allTools.filter(t=>(perms[t.name]||t.defaultState)==='ask').length;
+        const denyCnt=allTools.filter(t=>(perms[t.name]||t.defaultState)==='deny').length;
+        cntEl.textContent=`允许 ${allowCnt} · 询问 ${askCnt} · 关闭 ${denyCnt}`;
+      }
+      groups.forEach(g=>{
+        const grpEl=main.querySelector(`.ai-perm-group[data-pgrp="${CSS.escape(g.id)}"]`);
+        const statEl=grpEl?.querySelector('.ai-perm-stat');
+        if(!statEl)return;
+        const tools=g.tools||[];
+        const allowN=tools.filter(t=>(perms[t.name]||t.defaultState)==='allow').length;
+        const askN=tools.filter(t=>(perms[t.name]||t.defaultState)==='ask').length;
+        const denyN=tools.filter(t=>(perms[t.name]||t.defaultState)==='deny').length;
+        statEl.textContent=`${tools.length} 项 · 允${allowN} 问${askN} 关${denyN}`;
+      });
+    };
+    const renderAiPermissions=(st)=>{
+      updateAiPermStats(st);
+      const perms=st?.toolPermissions||{};
+      const groups=st?.toolPermissionGroups||[];
+      const box=main.querySelector('#ai-perms-body');
+      if(!box||!box.isConnected)return;
+      if(!groups.length){box.innerHTML='<div class="setgroup"><div class="setrow" style="color:var(--muted)">暂无工具权限数据</div></div>';return;}
+      const collapsedSet=getCollapsedGroups();
+      const stateOpts=[['deny','关闭'],['ask','始终询问'],['allow','始终允许']];
+      box.innerHTML=groups.map(g=>{
+        const tools=g.tools||[];
+        const allowN=tools.filter(t=>(perms[t.name]||t.defaultState)==='allow').length;
+        const askN=tools.filter(t=>(perms[t.name]||t.defaultState)==='ask').length;
+        const denyN=tools.filter(t=>(perms[t.name]||t.defaultState)==='deny').length;
+        const isCollapsed=collapsedSet.has(g.id);
+        return `<div class="ai-perm-group${isCollapsed?' collapsed':''}" data-pgrp="${esc(g.id)}">
+          <div class="ai-perm-hd" data-pgrp-toggle="${esc(g.id)}">
+            <span class="ai-perm-chev">${svg('chevron-right',14)}</span>
+            <div class="ai-perm-gtitle">
+              <b>${esc(g.title)}</b>
+              <small>${esc(g.desc||'')}</small>
+            </div>
+            <span class="ai-perm-stat">${tools.length} 项 · 允${allowN} 问${askN} 关${denyN}</span>
+            <select class="set-sel ai-perm-batch" data-pgrp-batch="${esc(g.id)}" data-gs-action="1">
+              <option value="">整组设置…</option>
+              <option value="allow">全部始终允许</option>
+              <option value="ask">全部始终询问</option>
+              <option value="deny">全部关闭</option>
+            </select>
+          </div>
+          <div class="ai-perm-list">
+            ${tools.map(t=>{
+              const cur=perms[t.name]||t.defaultState||'ask';
+              return `<div class="ai-perm-row" data-ptool-row="${esc(t.name)}">
+                <div class="ai-perm-info">
+                  <div class="ai-perm-name"><b>${esc(t.label)}</b><code>${esc(t.name)}</code></div>
+                  <small>${esc(t.desc||'')}</small>
+                </div>
+                <div class="ai-perm-seg" role="radiogroup" aria-label="${esc(t.label)}">
+                  ${stateOpts.map(([val,lbl])=>`<button type="button" class="ai-perm-opt st-${val}${cur===val?' on':''}" data-ptool="${esc(t.name)}" data-pstate="${val}">${lbl}</button>`).join('')}
+                </div>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+      }).join('');
+      upgradeGlassSelects(box);
+      box.querySelectorAll('[data-pgrp-toggle]').forEach(hd=>hd.onclick=(ev)=>{
+        if(ev.target.closest('.gselect,.ai-perm-batch'))return;
+        const grpEl=hd.closest('.ai-perm-group');
+        const gid=hd.dataset.pgrpToggle;
+        if(!grpEl||!gid)return;
+        const nextCollapsed=grpEl.classList.toggle('collapsed');
+        const set=getCollapsedGroups();
+        if(nextCollapsed)set.add(gid);else set.delete(gid);
+        saveCollapsedGroups(set);
+      });
+      box.querySelectorAll('[data-pgrp-batch]').forEach(sel=>sel.onchange=async()=>{
+        const gid=sel.dataset.pgrpBatch,val=sel.value;
+        if(!val)return;
+        const grp=groups.find(x=>x.id===gid);if(!grp)return;
+        const patch={};
+        (grp.tools||[]).forEach(t=>{patch[t.name]=val;});
+        const next=await api.mcpUpdate({toolPermissions:patch}).catch(()=>null);
+        if(next){
+          const grpEl=box.querySelector(`.ai-perm-group[data-pgrp="${CSS.escape(gid)}"]`);
+          (grp.tools||[]).forEach(t=>{
+            const row=grpEl?.querySelector(`.ai-perm-row[data-ptool-row="${CSS.escape(t.name)}"]`);
+            row?.querySelectorAll('.ai-perm-opt').forEach(b=>b.classList.toggle('on',b.dataset.pstate===val));
+          });
+          updateAiPermStats(next);
+          const lbl=val==='allow'?'始终允许':(val==='ask'?'始终询问':'关闭');
+          toast(`已将「${grp.title}」全部设为${lbl}`);
+        }
+      });
+      box.querySelectorAll('[data-ptool]').forEach(btn=>btn.onclick=async()=>{
+        const toolName=btn.dataset.ptool,state=btn.dataset.pstate;
+        const next=await api.mcpUpdate({toolPermissions:{[toolName]:state}}).catch(()=>null);
+        if(next){
+          const row=btn.closest('.ai-perm-seg');
+          row?.querySelectorAll('.ai-perm-opt').forEach(b=>b.classList.toggle('on',b.dataset.pstate===state));
+          updateAiPermStats(next);
+        }
+      });
+    };
+    const renderPrivacyMcp=(st)=>{
+      if(!st)return;
+      const clients=st.clients||[];
+      const auditSel=main.querySelector('#mcp-audit-filter');
+      if(auditSel){
+        const cur=auditSel.value;
+        auditSel.innerHTML='<option value="">全部 AI 客户端</option><option value="default">主令牌</option><option value="ext_bridge">Muse (扩展桥接)</option>'+clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+        auditSel.value=cur;
+        auditSel._gsSync?.();
+      }
+      renderAiPermissions(st);
+    };
+    if(main.querySelector('#mcp-audit-list'))loadAuditLogs('');
+    api.mcpStatus?.().then(st=>{if(st&&main.isConnected)renderPrivacyMcp(st);}).catch(()=>{});
+    main.querySelector('#ai-perms-reset')?.addEventListener('click',()=>confirmDlg('恢复默认 AI 权限','将所有 MCP 工具与 AI 下载权限恢复为默认推荐配置？',async()=>{
+      const st=await api.mcpUpdate({resetToolPermissions:true}).catch(()=>null);
+      if(st){renderPrivacyMcp(st);toast('已恢复默认 AI 工具权限');}
+    }));
+    const auditSel=main.querySelector('#mcp-audit-filter');
+    if(auditSel)auditSel.onchange=()=>loadAuditLogs(auditSel.value);
+    main.querySelector('#mcp-audit-refresh')?.addEventListener('click',()=>loadAuditLogs(auditSel?.value||''));
   }
 
   if(setTab==='notifications'&&!setSearchQuery.trim()){
@@ -1144,6 +1367,19 @@ function wireSettingsPane(body){
   if(main.querySelector('#chrome-ver')||main.querySelector('#electron-ver')||main.querySelector('#app-ver')){
     let activeRepo='';
     let latestDownloadUrl='';
+    let currentReleaseNotes='';
+    let showingCurrentNotes=false;
+    const wireNotesLinks=notesBox=>{
+      if(!notesBox||notesBox.dataset.extWired)return;
+      notesBox.dataset.extWired='1';
+      notesBox.addEventListener('click',ev=>{
+        const a=ev.target?.closest?.('a[data-ext-url]');
+        if(!a)return;
+        ev.preventDefault();
+        const u=a.dataset.extUrl;
+        if(u&&/^https?:\/\//i.test(u))api.openExternal?.(u);
+      });
+    };
     const fmtBytes=b=>b>=1048576?(b/1048576).toFixed(2)+' MB':(b>=1024?(b/1024).toFixed(1)+' KB':b+' B');
     const renderUpdateState=st=>{
       if(!st)return;
@@ -1161,24 +1397,16 @@ function wireSettingsPane(body){
         latestDownloadUrl=st.downloadUrl||st.releaseUrl||'';
         if(dlBtn)dlBtn.style.display=latestDownloadUrl?'':'none';
         if(notesRow&&notesBox&&st.releaseNotes){
+          showingCurrentNotes=false;
           notesRow.style.display='';
           notesBox.innerHTML=renderReleaseNotesMd(st.releaseNotes);
-          if(!notesBox.dataset.extWired){
-            notesBox.dataset.extWired='1';
-            notesBox.addEventListener('click',ev=>{
-              const a=ev.target?.closest?.('a[data-ext-url]');
-              if(!a)return;
-              ev.preventDefault();
-              const u=a.dataset.extUrl;
-              if(u&&/^https?:\/\//i.test(u))api.openExternal?.(u);
-            });
-          }
+          wireNotesLinks(notesBox);
         }
       }else if(st.status==='up-to-date'){
         const tStr=st.checkedAt?new Date(st.checkedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}):'';
         txt.textContent=`已是最新版本 ${st.displayVersion||'V1.0'}${tStr?' · 最近检查 '+tStr:''}`;
         if(dlBtn)dlBtn.style.display='none';
-        if(notesRow)notesRow.style.display='none';
+        if(notesRow&&!showingCurrentNotes)notesRow.style.display='none';
       }else if(st.status==='unconfigured'){
         txt.textContent=st.error||'尚未配置 GitHub 仓库地址（owner/repo）';
         if(dlBtn)dlBtn.style.display='none';
@@ -1195,6 +1423,22 @@ function wireSettingsPane(body){
       if(rt)rt.textContent=`${info.platform==='darwin'?'macOS':(info.platform==='win32'?'Windows':info.platform)} (${info.arch})`;
       activeRepo=info.defaultRepo||'qingxingLi/panvo';
       if(rh)rh.textContent=activeRepo;
+      currentReleaseNotes=info.currentReleaseNotes||'';
+    });
+    main.querySelector('#set-cur-notes')?.addEventListener('click',()=>{
+      const notesRow=main.querySelector('#upd-notes-row');
+      const notesBox=main.querySelector('#upd-notes-box');
+      if(!notesRow||!notesBox)return;
+      if(showingCurrentNotes&&notesRow.style.display!=='none'){
+        showingCurrentNotes=false;
+        notesRow.style.display='none';
+        return;
+      }
+      if(!currentReleaseNotes){toast('当前版本暂无本地更新说明');return;}
+      showingCurrentNotes=true;
+      notesRow.style.display='';
+      notesBox.innerHTML=renderReleaseNotesMd(currentReleaseNotes);
+      wireNotesLinks(notesBox);
     });
     api.getUpdateState?.().then(renderUpdateState).catch(()=>{});
     const refreshLogStats=()=>{api.getLogStats?.().then(st=>{const el=main.querySelector('#set-log-stats');if(el&&st)el.textContent=`${st.fileCount||0} 个文件 · ${fmtBytes(st.totalBytes||0)}`;}).catch(()=>{});};

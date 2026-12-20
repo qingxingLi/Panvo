@@ -605,6 +605,12 @@ api.onMenuAction(a=>{
   if(a==='switch-win-cancel'){cancelWinSwitcher();return}
   if(a.startsWith('switch-win-pick-')){commitWinSwitcher(+a.slice(16));return}
   if(a==='about'){setTab='about';openSystem('settings')}
+  else if(a==='local-cmd-wallpaper-sync'){
+    api.getStore().then(st=>{
+      if(st?.settings){store.settings.bingIdx=st.settings.bingIdx;store.settings.customWallpaper=st.settings.customWallpaper;}
+      loadBingWallpaper(store.settings.bingIdx||0,false);
+    }).catch(()=>{});
+  }
   else if(a==='settings-network'){setTab='network';openSystem('settings')}
   else if(a==='settings')openSystem('settings');
   else if(a==='store')openSystem('store');
@@ -646,17 +652,57 @@ api.onMenuAction(a=>{
 });
 
 api.onWins(d=>{winState=d.wins;focusedId=d.focusedId;syncWebWindows()});
-api.onWinFocused(id=>{
+api.onWinFocused(payload=>{
+  const isObj=payload&&typeof payload==='object';
+  const wid=isObj?Number(payload.id):Number(payload);
+  const reveal=isObj&&!!payload.reveal;
+  const noFocus=isObj&&!!payload.noFocus;
+  if(!wid)return;
   windows.forEach(W=>{if(W.kind==='web'&&W.el.querySelector('.sitepill.open'))expandAddr(W,false)});
-  const e=[...windows.entries()].find(([,w])=>w.id===id);
-  if(e&&e[1].aiManaged&&(e[1].aiPip||e[1].aiLocation==='drawer'))return;
-  if(e&&!e[1].el.classList.contains('focused')&&!e[1].minimized)focusWindow(e[0]);
+  const e=[...windows.entries()].find(([,w])=>w.kind==='web'&&(w.id===wid||(w.tabs||[]).some(t=>t.id===wid)));
+  if(e){
+    const [key,W]=e;
+    if(W.aiManaged&&(W.aiPip||W.aiLocation==='drawer')){
+      if(!reveal)return;
+      if(W.aiLocation==='drawer'&&window.panvoAiDrawer?.expandFromDrawer){
+        window.panvoAiDrawer.expandFromDrawer(W.id,key);
+        return;
+      }
+      if(W.aiPip)setAiPipMode(W,false,true);
+    }
+    if(W.id!==wid)switchWinTab(W,wid,noFocus);
+    if(W.minimized){
+      if(reveal)showWindow(key);
+      return;
+    }
+    if(!noFocus&&!W.el.classList.contains('focused'))focusWindow(key);
+    return;
+  }
+  if(reveal){
+    const st=winState.find(s=>s.id===wid);
+    const u=payload.url||st?.url||'about:blank';
+    const title=payload.title||st?.title||u||'新窗口';
+    const key='exttab:'+wid+':'+Date.now();
+    const W=makeWindow(key,{title,kind:'web',url:u,width:1160,height:720});
+    W.id=wid;
+    W.dockUrl=u;
+    W.siteKey=siteKeyOf(u);
+    W.tabs=[{id:wid,url:u,title,favicon:st?.favicon||''}];
+    wireWebWindow(key,W);
+    syncWebWindows();
+    renderDock();
+    focusWindow(key);
+    layoutViews();
+  }
 });
 api.onDownloads(list=>{store.downloads=list;renderDock();if(windows.has('sys:downloads'))fillSystem('downloads')});
 api.onOpenWindow(payload=>{
   if(typeof payload==='string')openWeb(payload,null,true);
   else if(payload&&payload.url){
-    openWeb(payload.url,null,false,null,payload.fromId);
+    const opts = {};
+    if(payload.profileId) opts.profileId = payload.profileId;
+    if(payload.noFocus) opts.noFocus = true;
+    openWeb(payload.url,null,!!payload.forceNew,null,payload.fromId,false,Object.keys(opts).length?opts:undefined);
     if(payload.closeFromId){
       const srcW=[...windows.values()].find(w=>w.kind==='web'&&(w.id===payload.closeFromId||(w.tabs||[]).some(t=>t.id===payload.closeFromId)));
       if(srcW&&(srcW.tabs||[]).length>1)closeWinTab(srcW,payload.closeFromId);
@@ -791,6 +837,16 @@ api.onMcpEvent?.(d=>{
     window.panvoAiDrawer?.onLocationChanged?.(d);
     return;
   }
+  if(d.type==='ai-takeover-state'){
+    const entry=findAiWin(d.winId);
+    if(entry){
+      const ew=entry[1];
+      ew.aiTakeoverActive=!!d.active;
+      const lbl=ew.el.querySelector('.wt-ai-pip span');
+      if(lbl)lbl.textContent=d.active?t('交还 AI'):t('收起小窗');
+    }
+    return;
+  }
   if(d.type==='ai-window-updated'){
     const entry=findAiWin(d.winId);
     if(entry){
@@ -923,6 +979,44 @@ api.onMcpEvent?.(d=>{
     card.querySelector('[data-ap-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast('已拒绝临时脚本权限');});
     card.querySelector('[data-ap-once]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_once').catch(()=>{});card.remove();layoutViews();toast('已授权执行一次 eval');});
     card.querySelector('[data-ap-ttl]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_timed',{durationSec:Math.round((d.ttlMs||300000)/1000)}).catch(()=>{});card.remove();layoutViews();toast(`已临时授权 eval（${ttlMin} 分钟）`);});
+    host.prepend(card);
+    while(host.children.length>4)host.lastElementChild?.remove();
+    layoutViews();
+    return;
+  }
+  if(d.type==='tool-permission-requested'){
+    const host=$('#panvo-alerts');if(!host)return;
+    const card=document.createElement('div');
+    card.className='panvo-alert is-ai';
+    card.dataset.approvalId=d.id;
+    const who=d.clientName||'AI 客户端';
+    const label=d.label||d.toolName||'AI 工具';
+    card.innerHTML=`<div class="panvo-alert-top">
+      <div class="panvo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#06b6d4,#6366f1);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+      <div class="panvo-alert-txt">
+        <div class="panvo-alert-site"><span>${esc(who)} 请求工具权限</span><span>${esc(d.toolName||'mcp')}</span></div>
+        <div class="panvo-alert-title">允许调用「${esc(label)}」？</div>
+        <div class="panvo-alert-body">${esc(d.reason||'该工具当前设为「始终询问」，请确认是否允许调用。')}</div>
+      </div>
+    </div>
+    <div class="panvo-alert-btns">
+      <button type="button" data-tp-deny>拒绝</button>
+      <button type="button" data-tp-once>允许一次</button>
+      <button type="button" class="pri" data-tp-always>始终允许</button>
+    </div>`;
+    const tpEntry=findAiWin(d.winId);
+    if(tpEntry){
+      const [,ew]=tpEntry;
+      ew.aiWaitingUser=true;
+      ew.el.classList.add('is-waiting-user');
+      const hud=ew.el.querySelector('.ai-pip-hud');
+      const txt=hud?.querySelector('.ai-hud-txt');
+      if(hud&&txt){clearTimeout(ew._hudTimer);hud.classList.add('active');txt.textContent='AI 等待你操作';}
+      syncWebWindows();
+    }
+    card.querySelector('[data-tp-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast(`已拒绝调用「${label}」`);});
+    card.querySelector('[data-tp-once]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_once').catch(()=>{});card.remove();layoutViews();toast(`已允许本次调用「${label}」`);});
+    card.querySelector('[data-tp-always]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_always').catch(()=>{});card.remove();layoutViews();toast(`已将「${label}」设为始终允许`);});
     host.prepend(card);
     while(host.children.length>4)host.lastElementChild?.remove();
     layoutViews();

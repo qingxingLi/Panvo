@@ -175,6 +175,7 @@ const { initPasswords } = require('./main/passwords');
 const { initDownloads } = require('./main/downloads');
 const { initSessions } = require('./main/sessions');
 const { initWindows } = require('./main/windows');
+const { initMuseAssistant } = require('./main/muse-assistant');
 const { initIpc } = require('./main/ipc');
 
 const ctx = {
@@ -237,14 +238,12 @@ initPasswords(ctx);
 initDownloads(ctx);
 initSessions(ctx);
 initWindows(ctx);
+initMuseAssistant(ctx);
 initIpc(ctx);
 
 app.whenReady().then(async () => {
   if (components && typeof components.whenReady === 'function') {
-    await Promise.race([
-      components.whenReady().catch(() => {}),
-      new Promise(r => setTimeout(r, 4000)),
-    ]);
+    components.whenReady().catch(() => {});
   }
   ctx.loadStore();
   logger.initLogger(app.getPath('userData'));
@@ -272,28 +271,51 @@ app.whenReady().then(async () => {
   const ses = session.fromPartition(PARTITION);
   ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:panvo|(?:perch|cayo)-browser)\/[^\s]+/gi, '');
   ses.setUserAgent(ctx.DESKTOP_UA);
+  const revealExtTab = (tab, forceReveal = true) => {
+    if (!tab || tab.isDestroyed?.()) return false;
+    if (ctx.cmdChannelView?.webContents && ctx.cmdChannelView.webContents === tab) return false;
+    for (const [wid, tw] of wins.entries()) {
+      const wc = tw?.view?.webContents;
+      if (wc && !wc.isDestroyed() && wc === tab) {
+        if (tw._addingToExt) return false;
+        tw.extBackground = false;
+        ctx.focusedId = wid;
+        if (ctx.win && !ctx.win.isDestroyed()) {
+          if (forceReveal) {
+            if (ctx.win.isMinimized()) ctx.win.restore();
+            if (!ctx.win.isVisible()) ctx.win.show();
+            ctx.win.focus();
+          }
+          if (ctx.win.webContents && !ctx.win.webContents.isDestroyed()) {
+            const payload = forceReveal
+              ? { id: wid, reveal: true, url: tw.url || wc.getURL() || 'about:blank', title: tw.title || wc.getTitle() || '新窗口' }
+              : wid;
+            ctx.win.webContents.send('win-focused', payload);
+          }
+        }
+        return true;
+      }
+    }
+    return false;
+  };
   if (ElectronChromeExtensions) {
     try {
       ctx.chromeExts = new ElectronChromeExtensions({
         session: ses,
         createTab: async details => {
           const u = details?.url || 'about:blank';
-          const newId = ctx.createWin(u);
+          const isBg = details?.active === false;
+          const isExtPage = String(u).startsWith('chrome-extension://');
+          const profId = isExtPage ? undefined : (ctx.getMuseProfileId?.() || undefined);
+          const newId = ctx.createWin(u, undefined, undefined, undefined, profId, { extBackground: isBg });
           const nt = wins.get(newId);
+          if (!isBg && nt?.view?.webContents) {
+            revealExtTab(nt.view.webContents, true);
+          }
           return [nt.view.webContents, ctx.win];
         },
         selectTab: tab => {
-          if (!tab) return;
-          for (const [wid, tw] of wins.entries()) {
-            const wc = tw?.view?.webContents;
-            if (wc && !wc.isDestroyed() && wc === tab) {
-              ctx.focusedId = wid;
-              if (ctx.win && !ctx.win.isDestroyed() && ctx.win.webContents && !ctx.win.webContents.isDestroyed()) {
-                ctx.win.webContents.send('win-focused', wid);
-              }
-              break;
-            }
-          }
+          revealExtTab(tab, true);
         },
         removeTab: tab => {
           if (!tab) return;
@@ -309,10 +331,42 @@ app.whenReady().then(async () => {
           }
         },
       });
+      const router = ctx.chromeExts?.ctx?.router;
+      const tabsApi = ctx.chromeExts?.api?.tabs;
+      const windowsApi = ctx.chromeExts?.api?.windows;
+      if (router && typeof router.handle === 'function' && tabsApi) {
+        const origTabsUpdate = tabsApi.update.bind(tabsApi);
+        router.handle('tabs.update', async (event, arg1, arg2) => {
+          const res = await origTabsUpdate(event, arg1, arg2);
+          const tabId = typeof arg1 === 'number' ? arg1 : undefined;
+          const props = (typeof arg1 === 'object' ? arg1 : arg2) || {};
+          if (props && props.active === true) {
+            const tab = tabId != null
+              ? ctx.chromeExts.ctx?.store?.getTabById?.(tabId)
+              : ctx.chromeExts.ctx?.store?.getActiveTabOfCurrentWindow?.();
+            if (tab) revealExtTab(tab, true);
+          }
+          return res;
+        });
+      }
+      if (router && typeof router.handle === 'function' && windowsApi) {
+        const origWinUpdate = windowsApi.update.bind(windowsApi);
+        router.handle('windows.update', async (event, windowId, props = {}) => {
+          const res = await origWinUpdate(event, windowId, props);
+          if (props && props.focused === true && ctx.win && !ctx.win.isDestroyed()) {
+            if (ctx.win.isMinimized()) ctx.win.restore();
+            if (!ctx.win.isVisible()) ctx.win.show();
+            ctx.win.focus();
+          }
+          return res;
+        });
+      }
     } catch (err) {
       console.error('[ext] init ElectronChromeExtensions failed:', err);
     }
   }
+  ctx.installSessionHandlers(ses);
+  ctx.createWindow();
   (async () => {
     const extApi = ses.extensions || ses;
     if (extApi && extApi.loadExtension) {
@@ -324,24 +378,38 @@ app.whenReady().then(async () => {
         }
       }
     }
+    if (ctx.findMuseExtension?.()) {
+      try { await ctx.ensureOneTimeLoginReset?.(); } catch {}
+      try { ctx.preconnectForUrl?.(ses, 'https' + '://muse.ai'); } catch {}
+      try { ctx.preconnectForUrl?.(ses, 'https' + '://hatch.ecto1.ai'); } catch {}
+      const museCfg = ctx.getMuseConfig?.();
+      if (museCfg?.configured && museCfg?.enabled !== false) {
+        const triggerPrewarm = () => setTimeout(() => { try { ctx.prewarmMuseDrawer?.(); } catch {} }, 350);
+        if (ctx.win && !ctx.win.isDestroyed() && ctx.win.webContents && ctx.win.webContents.isLoading()) {
+          ctx.win.webContents.once('did-finish-load', triggerPrewarm);
+        } else {
+          triggerPrewarm();
+        }
+      }
+    }
   })();
-  ctx.installSessionHandlers(ses);
-  ctx.createWindow();
-  ctx.mcpManager = createMcpManager({
-    app, wins, getMainWin: () => ctx.win, getStore: () => ctx.store, saveStore: ctx.saveStore,
-    createWin: ctx.createWin, closeWin: ctx.closeWin, normalizeInput: ctx.normalizeInput, sendState,
-    raiseSystemOverlays: ctx.raiseSystemOverlays,
-  });
-  ctx.mcpManager.start().catch(err => console.warn('[mcp] start failed:', err?.message || err));
-  ctx.appUpdater = createUpdater({
-    currentVersion: app.getVersion() || pkgMeta.version || '1.0.0',
-    defaultRepo: pkgMeta.repository,
-    fetchImpl: (url, init) => net.fetch(url, init),
-    logger,
-    getStore: () => ctx.store,
-    onUpdateAvailable: info => sendMain('app:update-available', info),
-  });
-  ctx.appUpdater.startAutoSchedule();
+  setTimeout(() => {
+    ctx.mcpManager = createMcpManager({
+      app, wins, getMainWin: () => ctx.win, getStore: () => ctx.store, saveStore: ctx.saveStore,
+      createWin: ctx.createWin, closeWin: ctx.closeWin, normalizeInput: ctx.normalizeInput, sendState,
+      raiseSystemOverlays: ctx.raiseSystemOverlays,
+    });
+    ctx.mcpManager.start().catch(err => console.warn('[mcp] start failed:', err?.message || err));
+    ctx.appUpdater = createUpdater({
+      currentVersion: app.getVersion() || pkgMeta.version || '1.0.0',
+      defaultRepo: pkgMeta.repository,
+      fetchImpl: (url, init) => net.fetch(url, init),
+      logger,
+      getStore: () => ctx.store,
+      onUpdateAvailable: info => sendMain('app:update-available', info),
+    });
+    ctx.appUpdater.startAutoSchedule();
+  }, 200);
   setTimeout(() => { ctx.syncBgMonitors(); ctx.pollGmailUnread(); ctx.pollGithubUnread(); ctx.pollOpenBilibiliUnread(); }, 3500);
   setInterval(() => { ctx.pollGmailUnread(); ctx.pollGithubUnread(); }, 45000);
   setInterval(() => ctx.pollOpenBilibiliUnread(), 25000);

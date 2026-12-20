@@ -13,6 +13,16 @@ const { createMcpManager } = require('../src/main/mcp');
 
 const HTTPS = 'https' + '://';
 
+const LEGACY_ALLOW_PERMS = {
+  browser_close: 'allow',
+  browser_restore_windows: 'allow',
+  browser_release_window: 'allow',
+  browser_upload_file: 'allow',
+  browser_start_recording: 'allow',
+  browser_replay_recording: 'allow',
+  browser_get_network: 'allow',
+};
+
 test('MCP enforces Bearer auth, container isolation, privacy lock, default-off browser_eval, and token rotation', async () => {
   const fakeStore = {
     settings: {
@@ -118,7 +128,7 @@ test('MCP 13-feature suite: AX diff, danger detect, multi-AI isolation/scopes/lo
   assert.equal(substituteVars('Hello {{name}} #{{id}}', { name: 'Panvo', id: 42 }), 'Hello Panvo #42');
 
   // 3. Multi-AI clients, scopes, ownership lock, aliases, async tasks, temp eval, audit log, downloads
-  const fakeStore = { settings: { mcp: { enabled: true, port: 19527, token: 'panvo_master_tok_1234567890abcdef', allowEval: false } } };
+  const fakeStore = { settings: { mcp: { enabled: true, port: 19527, token: 'panvo_master_tok_1234567890abcdef', allowEval: false, toolPermissions: { ...LEGACY_ALLOW_PERMS } } } };
   const wins = new Map();
   let nextWinId = 10;
   const makeFakeWc = (url = HTTPS + 'app.local') => ({
@@ -153,8 +163,8 @@ test('MCP 13-feature suite: AX diff, danger detect, multi-AI isolation/scopes/lo
   const gemini = mcp.addClient({ name: 'Gemini', scopes: ['read'] });
   assert.equal(claude.ok, true);
   assert.equal(gemini.ok, true);
-  assert.match(claude.client.partition, /^persist:ai_claude/);
-  assert.match(gemini.client.partition, /^persist:ai_gemini/);
+  assert.match(claude.client.partition, /^persist:(cayo_prof_ai_|ai_)claude/);
+  assert.match(gemini.client.partition, /^persist:(cayo_prof_ai_|ai_)gemini/);
 
   const claudeCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${claude.client.token}` } });
   const geminiCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${gemini.client.token}` } });
@@ -214,7 +224,7 @@ test('MCP 13-feature suite: AX diff, danger detect, multi-AI isolation/scopes/lo
   const masterA = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Codex' } });
   const masterB = mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'OtherBot' } });
   assert.equal(masterA.clientId, 'default');
-  assert.equal(masterA.name, '主令牌');
+  assert.equal(masterA.name, 'AI 默认容器');
   assert.equal(masterB.clientId, 'default');
   assert.equal(masterA.partition, 'persist:cayo_ai_agent');
   assert.equal(mcp.authenticateRequest({ headers: { authorization: `Bearer ${masterTok}`, 'x-panvo-client': 'Claude' } }), null);
@@ -259,6 +269,7 @@ test('MCP P0/P1/P2 hardening: upload allowlist/denylist, master-token owner lock
         port: 19527,
         token: 'panvo_master_hardening_1234567890ab',
         allowEval: false,
+        toolPermissions: { ...LEGACY_ALLOW_PERMS },
         savedAiWindows: [
           { alias: 'other-win', url: HTTPS + 'other.local', title: 'Other', mode: 'pip', clientId: 'iso_gemini_bbb', clientName: 'Gemini', partition: 'persist:ai_gemini', savedAt: Date.now() - 1000 },
           { alias: 'legacy-win', url: HTTPS + 'legacy.local', title: 'Legacy', mode: 'pip', clientId: 'default', clientName: 'Default AI', partition: 'persist:cayo_ai_agent', savedAt: Date.now() - 2000 },
@@ -453,6 +464,7 @@ test('MCP round-4 fixes: stable reconnect identity, E2E self-record+replay via v
         port: 19527,
         token: 'panvo_master_r4_1234567890abcdef',
         allowEval: false,
+        toolPermissions: { ...LEGACY_ALLOW_PERMS },
         savedAiWindows: [],
       },
     },
@@ -710,6 +722,7 @@ test('MCP P1/P2 security & engineering hardening: restore admin gate, master-tok
         port: 19527,
         token: 'panvo_master_sec_1234567890abcdef',
         allowEval: false,
+        toolPermissions: { ...LEGACY_ALLOW_PERMS },
         savedAiWindows: [],
       },
     },
@@ -1026,6 +1039,7 @@ test('MCP QA report 1 & 2 fixes: eval sync/async duration, pre-load CDP network,
         port: 19527,
         token: 'panvo_master_qa_fixes_1234567890ab',
         allowEval: false,
+        toolPermissions: { ...LEGACY_ALLOW_PERMS },
         savedAiWindows: [],
       },
     },
@@ -1352,7 +1366,7 @@ test('MCP destroyed-window guard: closing window mid-await during browser_open n
 
 test('mcp: error page uses logical URL in savedAiWindows/snapshot/screenshot and browser_open cleans up orphan on load fail with audit winId/alias', async () => {
   const { createMcpManager } = require('../src/main/mcp');
-  const store = { settings: { mcp: { enabled: false, port: 0, token: 'tok_err_test' } } };
+  const store = { settings: { mcp: { enabled: false, port: 0, token: 'tok_err_test', toolPermissions: { ...LEGACY_ALLOW_PERMS } } } };
   const wins = new Map();
   let nextId = 500;
   const closedIds = [];
@@ -1470,5 +1484,159 @@ test('mcp: error page uses logical URL in savedAiWindows/snapshot/screenshot and
   const savedRec = saved.find(x => x.alias === 'offline-tab');
   assert.ok(savedRec, 'closed error-page window should be saved');
   assert.equal(savedRec.url, HTTPS + 'offline.example/dashboard', 'savedAiWindows must store logical URL, not data:text/html');
+});
+
+test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), resetToolPermissions, and allowEval sync', async () => {
+  const keepAlive = setInterval(() => {}, 25);
+  try {
+    const fakeStore = {
+      settings: {
+        mcp: {
+          enabled: true,
+          port: 19527,
+          token: 'panvo_master_perm_test_1234567890',
+          allowEval: false,
+        },
+      },
+    };
+    const wins = new Map();
+    const rendererEvents = [];
+    const fakeMainWin = {
+      isDestroyed: () => false,
+      isFocused: () => true,
+      webContents: {
+        isDestroyed: () => false,
+        send: (_ch, payload) => rendererEvents.push(payload),
+      },
+    };
+    const closedIds = [];
+    wins.set(701, {
+      id: 701,
+      aiManaged: true,
+      aiPip: false,
+      humanTakeover: false,
+      url: HTTPS + 'perm.local',
+      title: 'Perm Test',
+      view: {
+        webContents: {
+          isDestroyed: () => false,
+          getURL: () => HTTPS + 'perm.local',
+          getTitle: () => 'Perm Test',
+          executeJavaScript: async () => 2,
+          debugger: {
+            isAttached: () => false,
+            attach: () => {},
+            sendCommand: async () => ({ result: { value: 2 } }),
+            on: () => {},
+          },
+          on: () => {},
+          once: () => {},
+        },
+      },
+    });
+
+    let saveCount = 0;
+    const mcp = createMcpManager({
+      app: { getVersion: () => '1.0.7' },
+      wins,
+      getMainWin: () => fakeMainWin,
+      getStore: () => fakeStore,
+      saveStore: () => { saveCount += 1; },
+      createWin: () => { throw new Error('not needed'); },
+      closeWin: (id) => { closedIds.push(id); wins.delete(id); },
+      normalizeInput: s => s,
+      sendState: () => {},
+    });
+
+    const masterCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${fakeStore.settings.mcp.token}` } });
+
+    // 1. Default status exposes toolPermissions, defaultToolPermissions, and 6 toolPermissionGroups
+    const st0 = mcp.getStatus();
+    assert.equal(st0.toolPermissionGroups.length, 6);
+    assert.equal(st0.toolPermissions.browser_eval, 'deny');
+    assert.equal(st0.toolPermissions.browser_close, 'ask');
+    assert.equal(st0.toolPermissions.browser_list_windows, 'allow');
+    assert.equal(st0.toolPermissions.ai_download_file, 'ask');
+
+    // 2. Setting a tool to 'deny' blocks immediately with TOOL_DISABLED
+    mcp.updateConfig({ toolPermissions: { browser_list_windows: 'deny' } });
+    const deniedList = await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: 'browser_list_windows', arguments: {} },
+    }, masterCtx);
+    assert.equal(deniedList.result.isError, true);
+    assert.match(deniedList.result.content[0].text, /TOOL_DISABLED/);
+
+    // 3. 'ask' tool -> deny throws TOOL_PERMISSION_DENIED
+    const askDenyP = mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: { name: 'browser_list_windows', arguments: {} },
+    }, masterCtx);
+    // Switch to 'ask' first
+    await askDenyP;
+    mcp.updateConfig({ toolPermissions: { browser_list_windows: 'ask' } });
+
+    const askDenyP2 = mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 3, method: 'tools/call',
+      params: { name: 'browser_list_windows', arguments: {} },
+    }, masterCtx);
+    await new Promise(r => setImmediate(r));
+    const reqEvt1 = [...rendererEvents].reverse().find(e => e.type === 'tool-permission-requested');
+    assert.ok(reqEvt1 && reqEvt1.toolName === 'browser_list_windows');
+    await mcp.resolveApproval(reqEvt1.id, 'deny');
+    const askDenyRes = await askDenyP2;
+    assert.equal(askDenyRes.result.isError, true);
+    assert.match(askDenyRes.result.content[0].text, /TOOL_PERMISSION_DENIED/);
+    assert.equal(mcp.getStatus().toolPermissions.browser_list_windows, 'ask');
+
+    // 4. 'ask' tool -> allow_once succeeds without changing stored permission
+    const askOnceP = mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 4, method: 'tools/call',
+      params: { name: 'browser_list_windows', arguments: {} },
+    }, masterCtx);
+    await new Promise(r => setImmediate(r));
+    const apOnce = mcp.getStatus().pendingApprovals[0];
+    assert.ok(apOnce);
+    await mcp.resolveApproval(apOnce.id, 'allow_once');
+    const askOnceRes = await askOnceP;
+    assert.ok(!askOnceRes.result.isError, askOnceRes.result.content?.[0]?.text);
+    assert.equal(mcp.getStatus().toolPermissions.browser_list_windows, 'ask');
+
+    // 5. 'ask' tool -> allow_always persists 'allow' permanently and emits tool-permission-updated
+    const askAlwaysP = mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 5, method: 'tools/call',
+      params: { name: 'browser_list_windows', arguments: {} },
+    }, masterCtx);
+    await new Promise(r => setImmediate(r));
+    const apAlways = mcp.getStatus().pendingApprovals[0];
+    assert.ok(apAlways);
+    const beforeSave = saveCount;
+    await mcp.resolveApproval(apAlways.id, 'allow_always');
+    const askAlwaysRes = await askAlwaysP;
+    assert.ok(!askAlwaysRes.result.isError, askAlwaysRes.result.content?.[0]?.text);
+    assert.equal(mcp.getStatus().toolPermissions.browser_list_windows, 'allow');
+    assert.ok(saveCount > beforeSave);
+    assert.ok(rendererEvents.some(e => e.type === 'tool-permission-updated' && e.toolName === 'browser_list_windows' && e.state === 'allow'));
+
+    // 6. allowEval <-> toolPermissions.browser_eval bidirectional sync
+    mcp.updateConfig({ allowEval: true });
+    assert.equal(mcp.getStatus().allowEval, true);
+    assert.equal(mcp.getStatus().toolPermissions.browser_eval, 'allow');
+
+    mcp.updateConfig({ toolPermissions: { browser_eval: 'deny' } });
+    assert.equal(mcp.getStatus().allowEval, false);
+    assert.equal(mcp.getStatus().toolPermissions.browser_eval, 'deny');
+
+    // 7. resetToolPermissions restores defaults and sets allowEval=false
+    mcp.updateConfig({ allowEval: true, toolPermissions: { browser_close: 'allow' } });
+    mcp.updateConfig({ resetToolPermissions: true });
+    const stReset = mcp.getStatus();
+    assert.equal(stReset.allowEval, false);
+    assert.equal(stReset.toolPermissions.browser_eval, 'deny');
+    assert.equal(stReset.toolPermissions.browser_close, 'ask');
+    assert.equal(stReset.toolPermissions.browser_list_windows, 'allow');
+  } finally {
+    clearInterval(keepAlive);
+  }
 });
 

@@ -1,0 +1,1289 @@
+'use strict';
+// Local Navigation-as-RPC & Full MCP Command Gateway for Panvo
+// Intercepts https://cmd.panvo.local/... before any network request is made.
+// Security-first: strict initiator verification blocks all web page / subresource cross-site access.
+
+const http = require('http');
+const crypto = require('crypto');
+const { captureAxSnapshot, resolveRefPoint } = require('./mcp-ax');
+const { WRITE_TOOLS } = require('./mcp-tools');
+const { ALL_SCOPES } = require('./mcp-auth');
+const { showMuseHud, showMuseTakeoverHud, withMuseHudHidden } = require('./muse-hud');
+
+const CMD_HOST = 'cmd.panvo.local';
+const LOOPBACK_HOST = '127.0.0.1';
+const ALLOWED_HOSTS = new Set([CMD_HOST]);
+const BLOCKED_FETCH_DESTS = new Set(['image', 'script', 'style', 'font', 'audio', 'video', 'iframe', 'embed', 'object']);
+
+let _server = null;
+let _port = 0;
+let _nonce = crypto.randomBytes(16).toString('hex');
+let _startPromise = null;
+const _cmdRefMaps = new Map(); // winId -> Map(ref -> nodeEntry)
+let _lastMuseWinId = null;
+
+function isLocalCmdUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s || (!s.startsWith('https://') && !s.startsWith('http://'))) return false;
+  try {
+    const u = new URL(s);
+    return ALLOWED_HOSTS.has(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Strict initiator verification for cmd.panvo.local requests.
+ * Blocks ALL regular web pages and cross-site subresources (<img>, <script>, <iframe>, fetch/XHR).
+ * Only allows:
+ *   1) Dedicated Panvo cmdChannelView mainFrame navigation
+ *   2) Muse extension side-panel / drawer WebContents
+ *   3) Authenticated chrome-extension:// initiators
+ */
+function isAllowedLocalCmdInitiator(ctx, details) {
+  if (!details || typeof details !== 'object') return false;
+  const wcId = Number(details.webContentsId);
+  const cwc = ctx?.cmdChannelView?.webContents;
+  if (cwc && !cwc.isDestroyed() && wcId === cwc.id) {
+    return details.resourceType === 'mainFrame';
+  }
+  const pwc = ctx?.extPopupView?.webContents;
+  if (pwc && !pwc.isDestroyed() && wcId === pwc.id) {
+    return true;
+  }
+  const initiator = String(details.initiator || '').trim();
+  if (initiator.toLowerCase().startsWith('chrome-extension://')) {
+    try {
+      const museExtId = String(ctx?.findMuseExtension?.()?.id || '').toLowerCase();
+      if (museExtId && new URL(initiator).hostname.toLowerCase() === museExtId) {
+        return true;
+      }
+    } catch {}
+  }
+  // Explicitly reject regular web tabs and unknown origins
+  return false;
+}
+
+function isLocalCmdLoopbackUrl(rawUrl) {
+  if (!_port) return false;
+  const s = String(rawUrl || '').trim();
+  const base = 'http' + '://' + LOOPBACK_HOST + ':' + _port + '/__panvo_cmd/' + _nonce + '/';
+  return s.startsWith(base);
+}
+
+function getLocalCmdRedirectUrl(rawUrl) {
+  if (!_port || !isLocalCmdUrl(rawUrl)) return '';
+  try {
+    const u = new URL(String(rawUrl).trim());
+    const pathname = u.pathname && u.pathname.startsWith('/') ? u.pathname : '/' + (u.pathname || '');
+    return 'http' + '://' + LOOPBACK_HOST + ':' + _port + '/__panvo_cmd/' + _nonce + pathname + (u.search || '');
+  } catch {
+    return '';
+  }
+}
+
+function startLocalCmdServer(ctx) {
+  if (_server && _port) return Promise.resolve({ port: _port });
+  if (_startPromise) return _startPromise;
+  const prefix = '/__panvo_cmd/' + _nonce;
+  _startPromise = new Promise((resolve) => {
+    const srv = http.createServer(async (req, res) => {
+      const host = String(req.headers.host || '').split(':')[0].toLowerCase();
+      if (host !== LOOPBACK_HOST) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden host');
+        return;
+      }
+      const origin = String(req.headers.origin || '').trim().toLowerCase();
+      if (origin && !origin.startsWith('chrome-extension://')) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden origin');
+        return;
+      }
+      const fetchDest = String(req.headers['sec-fetch-dest'] || '').trim().toLowerCase();
+      if (fetchDest && BLOCKED_FETCH_DESTS.has(fetchDest)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden subresource');
+        return;
+      }
+      const rawReqUrl = String(req.url || '/');
+      if (rawReqUrl !== prefix && !rawReqUrl.startsWith(prefix + '/') && !rawReqUrl.startsWith(prefix + '?')) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+      const rest = rawReqUrl.slice(prefix.length) || '/';
+      const syntheticUrl = 'https' + '://' + CMD_HOST + (rest.startsWith('/') ? rest : '/' + rest);
+      const t0 = Date.now();
+      let result;
+      try {
+        result = await handleLocalCmd(ctx, syntheticUrl);
+      } catch (err) {
+        result = {
+          ...makeJsonPage(false, { ok: false, error: 'INTERNAL_ERROR', message: String(err?.message || err) }),
+          summary: `[local-cmd] 内部错误: ${String(err?.message || err).slice(0, 80)}`,
+        };
+      }
+      try {
+        ctx.mcpManager?.recordBridgeAudit?.({
+          clientId: 'ext_bridge',
+          clientName: 'Muse (本地网关)',
+          winId: result.winId ?? ctx.focusedId ?? null,
+          tool: result.auditTool || 'browser_navigate',
+          summary: `[本地网关] ${result.summary}`,
+          status: result.ok ? 'ok' : 'error',
+          durationMs: Date.now() - t0,
+        });
+      } catch {}
+
+      const secHeaders = {
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Content-Security-Policy': "frame-ancestors 'none'",
+        'Referrer-Policy': 'no-referrer',
+      };
+      if (result.rawBuffer) {
+        res.writeHead(result.ok ? 200 : 400, {
+          ...secHeaders,
+          'Content-Type': result.contentType || 'application/octet-stream',
+          'Content-Length': result.rawBuffer.length,
+        });
+        res.end(result.rawBuffer);
+        return;
+      }
+      res.writeHead(result.ok ? 200 : 400, {
+        ...secHeaders,
+        'Content-Type': 'text/html; charset=utf-8',
+      });
+      res.end(result.html || '');
+    });
+    srv.on('error', (err) => {
+      console.warn('[local-cmd] server error:', err?.message || err);
+      _startPromise = null;
+      resolve({ port: 0, error: String(err?.message || err) });
+    });
+    srv.listen(0, LOOPBACK_HOST, () => {
+      const addr = srv.address();
+      _server = srv;
+      _port = addr && typeof addr === 'object' ? addr.port : 0;
+      _startPromise = null;
+      resolve({ port: _port });
+    });
+  });
+  return _startPromise;
+}
+
+function stopLocalCmdServer() {
+  if (!_server) return;
+  try { _server.close(); } catch {}
+  _server = null;
+  _port = 0;
+  _startPromise = null;
+}
+
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[c]));
+}
+
+function sanitizeDomain(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  let host = s;
+  if (/^https?:\/\//i.test(host)) {
+    try { host = new URL(host).hostname.toLowerCase(); } catch { return ''; }
+  }
+  host = host.replace(/^\.+|\.+$/g, '').split('/')[0].split('?')[0].split('#')[0].split(':')[0];
+  if (!host || host.length > 253) return '';
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(host)) return '';
+  return host;
+}
+
+function parseWhitelist(raw) {
+  return [...new Set(
+    String(raw || '')
+      .split(/[,，\s]+/)
+      .map((x) => sanitizeDomain(x))
+      .filter(Boolean)
+  )];
+}
+
+function sanitizeFontFamily(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s === 'system') return 'system';
+  if (!/^[\w\u4e00-\u9fff\s,'"-]{1,80}$/.test(s)) return '';
+  if (/[;{}<>\\/:()]/.test(s)) return '';
+  return s;
+}
+
+function makeDataUrl(html) {
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
+}
+
+function makeJsonPage(ok, data, statusTitle) {
+  const title = statusTitle || (ok ? 'OK' : 'ERR');
+  const payload = JSON.stringify(data, null, 2);
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#f8fafc;color:#0f172a}pre{margin:0;padding:14px;border-radius:10px;background:#fff;border:1px solid #e2e8f0;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.5}@media(prefers-color-scheme:dark){body{background:#0f1117;color:#e2e8f0}pre{background:#161922;border-color:#262b38}}</style></head><body><pre>${escHtml(payload)}</pre></body></html>`;
+  return {
+    handled: true,
+    ok: !!ok,
+    title,
+    data,
+    html,
+    dataUrl: makeDataUrl(html),
+  };
+}
+
+function makeHtmlPage(title, bodyInner) {
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title><style>*{box-sizing:border-box}body{margin:0;padding:24px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;background:#f5f7fb;color:#0f172a;line-height:1.55}.card{max-width:780px;margin:0 auto;background:#fff;border:1px solid rgba(15,23,42,.1);border-radius:16px;padding:22px 24px;box-shadow:0 6px 24px rgba(15,23,42,.06)}h1{font-size:19px;margin:0 0 6px}h2{font-size:14px;margin:18px 0 8px;color:#334155}.sub{font-size:12.5px;color:#64748b;margin:0 0 16px}table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:8px 10px;border-bottom:1px solid rgba(15,23,42,.07);text-align:left;vertical-align:top}code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:rgba(15,23,42,.05);padding:2px 6px;border-radius:6px}.btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 4px}a.btn{display:inline-block;padding:6px 12px;border-radius:8px;font-size:12.5px;text-decoration:none;background:#eff6ff;color:#1d4ed8;border:1px solid rgba(37,99,235,.18)}a.btn:hover{background:#dbeafe}.tag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11.5px;background:rgba(15,23,42,.06);margin:2px 4px 2px 0}@media(prefers-color-scheme:dark){body{background:#12141a;color:#e2e8f0}.card{background:#1b1e27;border-color:rgba(255,255,255,.1)}h2{color:#cbd5e1}.sub{color:#94a3b8}td,th{border-bottom-color:rgba(255,255,255,.08)}code{background:rgba(255,255,255,.08)}a.btn{background:rgba(59,130,246,.16);color:#93c5fd;border-color:rgba(59,130,246,.3)}a.btn:hover{background:rgba(59,130,246,.24)}.tag{background:rgba(255,255,255,.09)}}</style></head><body><div class="card">${bodyInner}</div></body></html>`;
+  return {
+    handled: true,
+    ok: true,
+    title,
+    data: null,
+    html,
+    dataUrl: makeDataUrl(html),
+  };
+}
+
+function getProfileName(ctx, profileId) {
+  if (!profileId) return '默认';
+  const hit = (ctx.store?.profiles || []).find((p) => p && p.id === profileId);
+  return hit?.name || profileId;
+}
+
+function listOpenTabs(ctx) {
+  const tabs = [];
+  for (const [id, t] of ctx.wins.entries()) {
+    if (!t || t._closed || t.incognito) continue;
+    const wc = t.view?.webContents;
+    if (!wc || wc.isDestroyed()) continue;
+    tabs.push({
+      id,
+      title: String(t.title || wc.getTitle() || '').slice(0, 120),
+      url: String(t.url || wc.getURL() || '').slice(0, 300),
+      focused: ctx.focusedId === id,
+      profileId: t.profileId || '',
+      container: getProfileName(ctx, t.profileId),
+      aiManaged: !!t.aiManaged,
+    });
+  }
+  return tabs;
+}
+
+function resolveTargetTab(ctx, idParam) {
+  const hasExplicitId = idParam !== null && idParam !== undefined && String(idParam).trim() !== '';
+  const isLiveTab = (tw) => !!(tw && !tw._closed && !tw.incognito && tw.view?.webContents && !tw.view.webContents.isDestroyed());
+  const museProfId = ctx.getMuseProfileId?.() || 'muse';
+  const isMuseOrAiTab = (tw) => isLiveTab(tw) && (tw.aiManaged || tw.aiOwnerClientId === 'muse' || (tw.profileId && tw.profileId === museProfId));
+  let id = hasExplicitId ? Number(idParam) : null;
+  let t = hasExplicitId && Number.isFinite(id) ? ctx.wins.get(id) : null;
+  if (!hasExplicitId) {
+    // Prefer Muse's own AI window over user's normal focused window
+    if (_lastMuseWinId != null && isMuseOrAiTab(ctx.wins.get(_lastMuseWinId))) {
+      id = _lastMuseWinId;
+      t = ctx.wins.get(id);
+    }
+    if (!t) {
+      const focused = Number.isFinite(Number(ctx.focusedId)) ? ctx.wins.get(Number(ctx.focusedId)) : null;
+      if (isMuseOrAiTab(focused)) {
+        id = Number(ctx.focusedId);
+        t = focused;
+      }
+    }
+    if (!t) {
+      const entries = [...ctx.wins.entries()].reverse();
+      const museHit = entries.find(([, tw]) => isLiveTab(tw) && (tw.aiOwnerClientId === 'muse' || (tw.profileId && tw.profileId === museProfId)));
+      const aiHit = museHit || entries.find(([, tw]) => isLiveTab(tw) && tw.aiManaged);
+      if (aiHit) {
+        id = aiHit[0];
+        t = aiHit[1];
+      }
+    }
+    if (!t) {
+      const focused = Number.isFinite(Number(ctx.focusedId)) ? ctx.wins.get(Number(ctx.focusedId)) : null;
+      if (isLiveTab(focused)) {
+        id = Number(ctx.focusedId);
+        t = focused;
+      } else {
+        for (const [wid, tw] of ctx.wins.entries()) {
+          if (isLiveTab(tw)) { id = wid; t = tw; break; }
+        }
+      }
+    }
+  }
+  if (!t || t._closed || t.incognito) return { error: 'TAB_NOT_FOUND', id };
+  if (t.humanTakeover) return { error: 'PRIVACY_LOCKED', id, message: '该窗口正在人工隐私接管中，暂停 AI 读取与操作' };
+  const wc = t.view?.webContents;
+  if (!wc || wc.isDestroyed()) return { error: 'WEBCONTENTS_DESTROYED', id };
+  return { id, t, wc };
+}
+
+async function checkBridgePerm(ctx, method, winId, summary) {
+  if (typeof ctx.checkMuseCdpPermission === 'function') {
+    return await ctx.checkMuseCdpPermission({
+      method,
+      winId,
+      summary,
+      clientId: 'ext_bridge',
+      clientName: 'Muse (本地网关)',
+    });
+  }
+  return { allowed: true };
+}
+
+function resolveMuseContainerId(ctx, containerParam) {
+  const req = String(containerParam || '').trim();
+  if (req === 'default' || req === 'none') return '';
+  if (req && req !== 'muse') {
+    const exists = (ctx.store?.profiles || []).some((p) => p && p.id === req);
+    if (exists) return req;
+  }
+  return ctx.getMuseProfileId?.() || 'muse';
+}
+
+function validateHttpUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s || !/^https?:\/\//i.test(s)) return '';
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return u.href;
+  } catch {
+    return '';
+  }
+}
+
+async function capturePageSnapshot(wc, id, maxChars = 12000) {
+  const limit = Math.max(2000, Math.min(40000, Number(maxChars) || 12000));
+  let axText = '';
+  let refCount = 0;
+  let refMap = null;
+  try {
+    if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+    const cdpSend = (m, p) => wc.debugger.sendCommand(m, p || {});
+    const axSnap = await withMuseHudHidden(wc, () => captureAxSnapshot(wc, cdpSend, { maxNodes: 350, interactiveOnly: false }));
+    if (axSnap && axSnap.text) {
+      axText = axSnap.text;
+      refCount = axSnap.refMap ? axSnap.refMap.size : 0;
+      refMap = axSnap.refMap || null;
+      if (refMap) _cmdRefMaps.set(id, refMap);
+    }
+  } catch {}
+
+  let domSummary = null;
+  try {
+    domSummary = await wc.executeJavaScript(`(() => {
+      const title = document.title || '';
+      const url = location.href || '';
+      const metaDesc = document.querySelector('meta[name="description"]')?.content || '';
+      const headings = [...document.querySelectorAll('h1,h2,h3')].slice(0, 20)
+        .map(el => (el.innerText || '').trim()).filter(Boolean);
+      const rawText = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
+      return {
+        title: title.slice(0, 200),
+        url: url.slice(0, 500),
+        description: metaDesc.slice(0, 300),
+        headings,
+        text: rawText.slice(0, ${limit}),
+        textLength: rawText.length,
+      };
+    })()`, false).catch(() => null);
+  } catch {}
+
+  return {
+    ok: true,
+    id,
+    title: domSummary?.title || wc.getTitle() || '',
+    url: domSummary?.url || wc.getURL() || '',
+    description: domSummary?.description || '',
+    headings: domSummary?.headings || [],
+    refCount,
+    axTree: axText.slice(0, limit),
+    text: domSummary?.text || '',
+    textLength: domSummary?.textLength || 0,
+  };
+}
+
+async function resolveClickTarget(wc, id, { ref, selector, text, x, y }) {
+  const numX = Number(x);
+  const numY = Number(y);
+  if (x !== null && x !== '' && y !== null && y !== '' && Number.isFinite(numX) && Number.isFinite(numY)) {
+    return { x: Math.round(numX), y: Math.round(numY), via: 'coords' };
+  }
+  if (ref) {
+    const cleanRef = String(ref).replace(/^@/, '').trim();
+    const map = _cmdRefMaps.get(id);
+    const entry = map?.get(cleanRef) || map?.get('@' + cleanRef);
+    if (entry) {
+      try {
+        if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+        const pt = await resolveRefPoint(wc, (m, p) => wc.debugger.sendCommand(m, p || {}), entry);
+        if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+          return { x: Math.round(pt.x), y: Math.round(pt.y), via: 'ref:' + cleanRef };
+        }
+      } catch {}
+    }
+  }
+  if (selector || text) {
+    const selJson = JSON.stringify(String(selector || ''));
+    const txtJson = JSON.stringify(String(text || ''));
+    const pt = await wc.executeJavaScript(`(() => {
+      let el = null;
+      const sel = ${selJson};
+      const txt = ${txtJson};
+      if (sel) { try { el = document.querySelector(sel); } catch {} }
+      if (!el && txt) {
+        const all = document.querySelectorAll('a,button,[role="button"],input,textarea,select,[tabindex],span,div');
+        for (const n of all) {
+          const t = (n.innerText || n.textContent || n.getAttribute('aria-label') || n.getAttribute('placeholder') || '').trim();
+          if (t && t.includes(txt)) {
+            const r = n.getBoundingClientRect();
+            if (r.width > 2 && r.height > 2) { el = n; break; }
+          }
+        }
+      }
+      if (!el) return null;
+      try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), tag: el.tagName };
+    })()`, false).catch(() => null);
+    if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+      return { ...pt, via: selector ? 'selector' : 'text' };
+    }
+  }
+  return null;
+}
+
+function mapMcpToolToMuseCdpMethod(toolName) {
+  const n = String(toolName || '').trim();
+  if (n === 'browser_screenshot') return 'Page.captureScreenshot';
+  if (n === 'browser_navigate' || n === 'browser_open' || n === 'browser_go_back' || n === 'browser_go_forward' || n === 'browser_reload') {
+    return 'Page.navigate';
+  }
+  if (n === 'browser_intercept_network') return 'Fetch.enable';
+  if (n === 'browser_get_network') return 'Network.enable';
+  if (n === 'browser_eval') return 'Runtime.evaluate';
+  if (WRITE_TOOLS.has(n)) return 'Input.dispatchMouseEvent';
+  return 'DOM.getDocument';
+}
+
+function buildDocsPage(ctx) {
+  const mcpCount = Array.isArray(ctx?.mcpManager?.TOOL_DEFINITIONS) ? ctx.mcpManager.TOOL_DEFINITIONS.length : 32;
+  const manifest = {
+    service: 'panvo-local-cmd',
+    host: CMD_HOST,
+    security: 'strict-initiator-check + muse-isolated-container + write-confirm',
+    defaultContainer: ctx?.getMuseProfileId?.() || 'muse',
+    routes: [
+      { path: '/ping', tier: 'core', params: {}, desc: '连通性检测' },
+      { path: '/page/snapshot', tier: 'read', params: { id: 'optional winId', maxChars: 'optional' }, desc: '获取窗口无障碍树 (@eN 引用) 与正文摘要' },
+      { path: '/page/screenshot', tier: 'read', params: { id: 'optional winId', format: 'jpeg|png', raw: '0|1' }, desc: '窗口截图兜底（内嵌图片 + 元数据）' },
+      { path: '/page/read', tier: 'read', params: { id: 'optional winId', maxChars: 'optional' }, desc: '快速读取页面可见正文与标题' },
+      { path: '/tab/list', tier: 'window', params: {}, desc: '列出打开的窗口及所属隔离容器' },
+      { path: '/tab/open', tier: 'window', params: { url: 'required http/https', container: 'muse(default)|default' }, desc: '在 Muse 隔离容器中新建窗口' },
+      { path: '/tab/close', tier: 'window', params: { id: 'required winId' }, desc: '关闭指定窗口' },
+      { path: '/tab/switch', tier: 'window', params: { id: 'required winId' }, desc: '切换到指定窗口' },
+      { path: '/tab/navigate', tier: 'window', params: { id: 'optional winId', url: 'required http/https' }, desc: '在指定窗口跳转网址' },
+      { path: '/tab/reload', tier: 'window', params: { id: 'optional winId' }, desc: '刷新指定窗口' },
+      { path: '/tab/wait', tier: 'window', params: { id: 'optional winId', ms: '100..15000', selector: 'optional CSS' }, desc: '等待延时或指定元素出现' },
+      { path: '/workspace/list', tier: 'workspace', params: {}, desc: '列出工作区预设与多账号隔离容器' },
+      { path: '/workspace/open', tier: 'workspace', params: { name: 'preset name', urls: 'comma-separated URLs' }, desc: '一次批量打开工作区预设或一组网址（默认 Muse 隔离容器）' },
+      { path: '/page/click', tier: 'write-confirm', params: { id: 'optional winId', ref: 'e1', selector: 'CSS', text: 'label', x: 'px', y: 'px' }, desc: '点击页面元素（默认弹窗确认）' },
+      { path: '/page/type', tier: 'write-confirm', params: { id: 'optional winId', ref: 'e2', selector: 'CSS', text: 'string', clear: '0|1', submit: '0|1' }, desc: '输入文本（默认弹窗确认）' },
+      { path: '/page/key', tier: 'write-confirm', params: { id: 'optional winId', key: 'Enter|Escape|...' }, desc: '发送按键（默认弹窗确认）' },
+      { path: '/page/scroll', tier: 'write-confirm', params: { id: 'optional winId', dir: 'down|up|top|bottom', amount: '600' }, desc: '滚动页面' },
+      { path: '/page/eval', tier: 'write-confirm', params: { id: 'optional winId', code: 'JS expr' }, desc: '执行页面脚本（需确认）' },
+      { path: '/page/takeover', tier: 'write-confirm', params: { id: 'optional winId', reason: 'string' }, desc: '请求人工接管窗口' },
+      { path: '/mcp/tools', tier: 'mcp', params: {}, desc: `列出全部 ${mcpCount} 个 Panvo MCP 工具定义` },
+      { path: '/mcp/call', tier: 'mcp', params: { tool: 'MCP tool name', args: 'JSON string' }, desc: '通过网关直接调用任意 Panvo MCP 工具' },
+      { path: '/settings', tier: 'settings', params: {}, desc: '隔离设置状态页' },
+      { path: '/settings/wallpaper', tier: 'settings', params: { mode: 'next|today' }, desc: '切换必应壁纸' },
+      { path: '/settings/font', tier: 'settings', params: { family: 'string', size: '12..24' }, desc: '读取或修改全局网页字体/字号' },
+      { path: '/settings/whitelist', tier: 'settings', params: { op: 'list|add|remove', domain: 'host' }, desc: '管理标签休眠白名单' },
+    ],
+  };
+  const rows = manifest.routes
+    .map((r) => `<tr><td><a href="https://${CMD_HOST}${r.path}"><code>${escHtml(r.path)}</code></a></td><td><span class="tag">${escHtml(r.tier)}</span></td><td>${escHtml(r.desc)}</td></tr>`)
+    .join('');
+  return makeHtmlPage(
+    'Panvo Local Command & MCP Gateway',
+    `<h1>Panvo 本地指令与 MCP 网关</h1>
+     <p class="sub">域名：<code>https://${CMD_HOST}</code> · 发起方严格校验 · 默认使用 <b>Muse 助理</b> 多账号隔离容器 · 写操作受独立权限与确认弹窗保护</p>
+     <table><thead><tr><th>指令路径</th><th>级别</th><th>说明</th></tr></thead><tbody>${rows}</tbody></table>
+     <h2>AI 快速清单（JSON Manifest）</h2>
+     <pre id="cmd-manifest" style="margin:0;padding:12px;border-radius:10px;background:rgba(15,23,42,.04);border:1px solid rgba(15,23,42,.08);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;white-space:pre-wrap;word-break:break-word">${escHtml(JSON.stringify(manifest, null, 2))}</pre>`
+  );
+}
+
+function buildSettingsPage(ctx) {
+  const s = ctx.store?.settings || {};
+  const wl = parseWhitelist(s.tabSleepWhitelist);
+  const bingIdx = Number(s.bingIdx) || 0;
+  const fontFamily = s.fontFamily || 'system';
+  const fontSize = Number(s.fontSize) || 16;
+  const wlHtml = wl.length
+    ? wl.map((d) => `<span class="tag">${escHtml(d)}</span>`).join('')
+    : '<span class="sub">（空）</span>';
+  return makeHtmlPage(
+    'Panvo Settings (Isolated)',
+    `<h1>Panvo 设置状态</h1>
+     <p class="sub">隔离纯 HTML 页面 · 不具备 Electron IPC 权限 · 所有修改仅走白名单导航指令</p>
+     <h2>壁纸</h2>
+     <p class="sub">当前必应壁纸索引：<code>${bingIdx}</code>${s.customWallpaper ? ' · 当前为自定义壁纸' : ''}</p>
+     <div class="btns">
+       <a class="btn" href="https://${CMD_HOST}/settings/wallpaper?mode=next">下一张壁纸</a>
+       <a class="btn" href="https://${CMD_HOST}/settings/wallpaper?mode=today">恢复今日壁纸</a>
+     </div>
+     <h2>网页字体</h2>
+     <p class="sub">字体：<code>${escHtml(fontFamily)}</code> · 字号：<code>${fontSize}px</code></p>
+     <div class="btns">
+       <a class="btn" href="https://${CMD_HOST}/settings/font?size=14">14px</a>
+       <a class="btn" href="https://${CMD_HOST}/settings/font?size=16">16px（默认）</a>
+       <a class="btn" href="https://${CMD_HOST}/settings/font?size=18">18px</a>
+       <a class="btn" href="https://${CMD_HOST}/settings/font?size=20">20px</a>
+       <a class="btn" href="https://${CMD_HOST}/settings/font?family=system">系统字体</a>
+     </div>
+     <h2>标签休眠白名单</h2>
+     <div>${wlHtml}</div>
+     <div class="btns" style="margin-top:12px">
+       <a class="btn" href="https://${CMD_HOST}/settings/whitelist?op=list">查看 JSON</a>
+       <a class="btn" href="https://${CMD_HOST}/tab/list">窗口列表</a>
+       <a class="btn" href="https://${CMD_HOST}/mcp/tools">MCP 工具列表</a>
+       <a class="btn" href="https://${CMD_HOST}/">指令文档</a>
+     </div>`
+  );
+}
+
+function ensureDebugger(wc) {
+  if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+}
+
+async function cdpMouseClick(wc, x, y) {
+  ensureDebugger(wc);
+  const px = Math.round(x);
+  const py = Math.round(y);
+  await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py });
+  await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: px, y: py, button: 'left', clickCount: 1 });
+  await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: px, y: py, button: 'left', clickCount: 1 });
+}
+
+async function cdpInsertText(wc, text) {
+  ensureDebugger(wc);
+  await wc.debugger.sendCommand('Input.insertText', { text: String(text || '') });
+}
+
+const CDP_KEY_MAP = {
+  enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
+  return: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
+  escape: { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 },
+  esc: { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 },
+  tab: { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 },
+  backspace: { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 },
+  delete: { key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 },
+  space: { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' },
+  arrowup: { key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 },
+  arrowdown: { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 },
+  arrowleft: { key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 },
+  arrowright: { key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 },
+  home: { key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 },
+  end: { key: 'End', code: 'End', windowsVirtualKeyCode: 35 },
+  pageup: { key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 },
+  pagedown: { key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34 },
+};
+
+async function cdpPressKey(wc, rawKey) {
+  ensureDebugger(wc);
+  const k = String(rawKey || '').trim();
+  const mapped = CDP_KEY_MAP[k.toLowerCase()];
+  if (mapped) {
+    const down = { type: mapped.text ? 'keyDown' : 'rawKeyDown', key: mapped.key, code: mapped.code, windowsVirtualKeyCode: mapped.windowsVirtualKeyCode };
+    if (mapped.text) down.text = mapped.text;
+    await wc.debugger.sendCommand('Input.dispatchKeyEvent', down);
+    await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: mapped.key, code: mapped.code, windowsVirtualKeyCode: mapped.windowsVirtualKeyCode });
+    return;
+  }
+  const ch = k.length === 1 ? k : '';
+  await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: ch ? 'keyDown' : 'rawKeyDown', key: k, ...(ch ? { text: ch } : {}) });
+  await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: k });
+}
+
+async function handleLocalCmd(ctx, rawUrl) {
+  let u;
+  try {
+    u = new URL(String(rawUrl || '').trim());
+  } catch {
+    return { ...makeJsonPage(false, { ok: false, error: 'INVALID_URL' }), summary: '无效本地指令 URL' };
+  }
+  if (!ALLOWED_HOSTS.has(u.hostname.toLowerCase())) {
+    return { handled: false, ok: false, summary: '' };
+  }
+
+  const pathname = (u.pathname || '/').replace(/\/+$/, '') || '/';
+  const params = u.searchParams;
+
+  if (pathname === '/') {
+    return { ...buildDocsPage(ctx), summary: '[local-cmd] / (文档页)' };
+  }
+
+  if (pathname === '/ping') {
+    return {
+      ...makeJsonPage(true, {
+        ok: true,
+        service: 'panvo-local-cmd',
+        host: CMD_HOST,
+        defaultContainer: ctx.getMuseProfileId?.() || 'muse',
+        mcpTools: Array.isArray(ctx.mcpManager?.TOOL_DEFINITIONS) ? ctx.mcpManager.TOOL_DEFINITIONS.length : 0,
+        ts: Date.now(),
+      }),
+      summary: '[local-cmd] /ping',
+    };
+  }
+
+  // ==================== Priority 1: Read-Only Capabilities ====================
+  if (pathname === '/page/snapshot') {
+    const target = resolveTargetTab(ctx, params.get('id'));
+    if (target.error) {
+      return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/snapshot ${target.error}` };
+    }
+    const perm = await checkBridgePerm(ctx, 'DOM.getDocument', target.id, `Muse 读取窗口 #${target.id} 无障碍树与页面摘要`);
+    if (!perm.allowed) {
+      return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_snapshot', summary: `[local-cmd] /page/snapshot 被拒绝` };
+    }
+    showMuseHud(ctx, target.t, 'snapshot');
+    const snap = await capturePageSnapshot(target.wc, target.id, params.get('maxChars'));
+    return {
+      ...makeJsonPage(true, snap, `Snapshot #${target.id}`),
+      winId: target.id,
+      auditTool: 'browser_snapshot',
+      summary: `[local-cmd] /page/snapshot #${target.id} (${snap.refCount} refs, ${snap.textLength} chars)`,
+    };
+  }
+
+  if (pathname === '/page/read') {
+    const target = resolveTargetTab(ctx, params.get('id'));
+    if (target.error) {
+      return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/read ${target.error}` };
+    }
+    const perm = await checkBridgePerm(ctx, 'DOM.getDocument', target.id, `Muse 读取窗口 #${target.id} 页面正文`);
+    if (!perm.allowed) {
+      return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_snapshot', summary: `[local-cmd] /page/read 被拒绝` };
+    }
+    showMuseHud(ctx, target.t, 'read');
+    const limit = Math.max(1000, Math.min(40000, Number(params.get('maxChars')) || 16000));
+    const data = await target.wc.executeJavaScript(`(() => {
+      const txt = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
+      return {
+        ok: true,
+        title: (document.title || '').slice(0, 200),
+        url: (location.href || '').slice(0, 500),
+        text: txt.slice(0, ${limit}),
+        totalLength: txt.length,
+      };
+    })()`, false).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+    return {
+      ...makeJsonPage(!!data?.ok, { id: target.id, ...data }),
+      winId: target.id,
+      auditTool: 'browser_snapshot',
+      summary: `[local-cmd] /page/read #${target.id}`,
+    };
+  }
+
+  if (pathname === '/page/screenshot') {
+    const target = resolveTargetTab(ctx, params.get('id'));
+    if (target.error) {
+      return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/screenshot ${target.error}` };
+    }
+    const perm = await checkBridgePerm(ctx, 'Page.captureScreenshot', target.id, `Muse 截取窗口 #${target.id} 页面画面`);
+    if (!perm.allowed) {
+      return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_screenshot', summary: `[local-cmd] /page/screenshot 被拒绝` };
+    }
+    showMuseHud(ctx, target.t, 'screenshot');
+    const fmt = String(params.get('format') || 'jpeg').toLowerCase() === 'png' ? 'png' : 'jpeg';
+    const quality = Math.max(30, Math.min(95, Number(params.get('quality')) || 80));
+    const wantRaw = params.get('raw') === '1' || params.get('raw') === 'true';
+    let buf = null;
+    let width = 0;
+    let height = 0;
+    await withMuseHudHidden(target.wc, async () => {
+      try {
+        const img = await target.wc.capturePage();
+        const sz = img.getSize();
+        width = sz.width;
+        height = sz.height;
+        buf = fmt === 'png' ? img.toPNG() : img.toJPEG(quality);
+      } catch {
+        try {
+          if (!target.wc.debugger.isAttached()) target.wc.debugger.attach('1.3');
+          const cdp = await target.wc.debugger.sendCommand('Page.captureScreenshot', { format: fmt, quality });
+          if (cdp?.data) buf = Buffer.from(cdp.data, 'base64');
+        } catch {}
+      }
+    });
+    if (!buf || !buf.length) {
+      return {
+        ...makeJsonPage(false, { ok: false, error: 'SCREENSHOT_FAILED', id: target.id }),
+        winId: target.id,
+        auditTool: 'browser_screenshot',
+        summary: `[local-cmd] /page/screenshot #${target.id} 失败`,
+      };
+    }
+    const mime = fmt === 'png' ? 'image/png' : 'image/jpeg';
+    if (wantRaw) {
+      return {
+        handled: true,
+        ok: true,
+        rawBuffer: buf,
+        contentType: mime,
+        winId: target.id,
+        auditTool: 'browser_screenshot',
+        summary: `[local-cmd] /page/screenshot #${target.id} raw (${buf.length}B)`,
+      };
+    }
+    const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
+    const meta = {
+      ok: true,
+      id: target.id,
+      title: String(target.t.title || target.wc.getTitle() || '').slice(0, 140),
+      url: String(target.t.url || target.wc.getURL() || '').slice(0, 320),
+      format: fmt,
+      width,
+      height,
+      sizeBytes: buf.length,
+    };
+    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Screenshot #${target.id}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,Menlo,monospace;background:#0f1117;color:#e2e8f0}img{display:block;max-width:100%;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,.14);margin-bottom:12px}pre{margin:0;padding:12px;border-radius:10px;background:#161922;border:1px solid #262b38;font-size:12px;white-space:pre-wrap;word-break:break-word}</style></head><body><img id="panvo-screenshot" alt="Window #${target.id}" src="${dataUrl}"><pre>${escHtml(JSON.stringify(meta, null, 2))}</pre></body></html>`;
+    return {
+      handled: true,
+      ok: true,
+      title: `Screenshot #${target.id}`,
+      data: meta,
+      html,
+      dataUrl: makeDataUrl(html),
+      winId: target.id,
+      auditTool: 'browser_screenshot',
+      summary: `[local-cmd] /page/screenshot #${target.id} (${width}x${height})`,
+    };
+  }
+
+  // ==================== Priority 2: Window & Workspace Management ====================
+  if (pathname === '/tab/list') {
+    const tabs = listOpenTabs(ctx);
+    return {
+      ...makeJsonPage(true, { ok: true, count: tabs.length, defaultContainer: ctx.getMuseProfileId?.() || 'muse', tabs }),
+      auditTool: 'browser_list_windows',
+      summary: `[local-cmd] /tab/list (${tabs.length} 个窗口)`,
+    };
+  }
+
+  if (pathname === '/tab/open') {
+    const targetUrl = validateHttpUrl(params.get('url'));
+    if (!targetUrl) {
+      return {
+        ...makeJsonPage(false, { ok: false, error: 'INVALID_TARGET_URL', message: 'url 必须是 http:// 或 https://' }),
+        summary: `[local-cmd] /tab/open 被拒绝`,
+      };
+    }
+    if (!ctx.win || ctx.win.isDestroyed()) {
+      return { ...makeJsonPage(false, { ok: false, error: 'WINDOW_NOT_READY' }), summary: '[local-cmd] /tab/open 主窗口未就绪' };
+    }
+    const profileId = resolveMuseContainerId(ctx, params.get('container'));
+    const profObj = (ctx.store?.profiles || []).find(p => p && p.id === profileId) || null;
+    const part = profObj?.partition || (profileId ? ('persist:cayo_prof_' + profileId) : 'persist:cayo_prof_muse');
+    const wantMode = String(params.get('mode') || 'pip').toLowerCase() === 'normal' ? 'normal' : 'pip';
+    const isPip = wantMode !== 'normal';
+    const winId = ctx.createWin(targetUrl, null, null, false, profileId, { aiManaged: true, partition: part });
+    _lastMuseWinId = winId;
+    const t = ctx.wins.get(winId);
+    if (t) {
+      t.aiManaged = true;
+      t.aiPip = isPip;
+      t.humanTakeover = false;
+      t.aiOwnerClientId = 'muse';
+      t.aiOwnerClientName = profObj?.name || '小灵';
+      t.aiOwnerColor = profObj?.color || '#af52de';
+      t.aiPartition = part;
+      try { ctx.mcpManager?.windowSurface?.initAiWindowSurface?.(t); } catch {}
+      showMuseHud(ctx, t, 'open', targetUrl.slice(0, 50), 8000);
+    }
+    if (ctx.win && !ctx.win.isDestroyed()) {
+      ctx.win.webContents.send('mcp-event', {
+        type: 'ai-window-opened',
+        winId,
+        url: targetUrl,
+        title: targetUrl,
+        ownerClientName: profObj?.name || '小灵',
+        ownerColor: profObj?.color || '#af52de',
+        location: 'desktop',
+        mode: wantMode,
+      });
+    }
+    return {
+      ...makeJsonPage(true, { ok: true, opened: true, id: winId, winId, mode: wantMode, url: targetUrl, profileId: profileId || 'muse', container: getProfileName(ctx, profileId) }),
+      winId,
+      auditTool: 'browser_open',
+      summary: `[local-cmd] /tab/open ${targetUrl.slice(0, 80)} (${profileId || 'muse'}, ${wantMode})`,
+    };
+  }
+
+  if (pathname === '/tab/close') {
+    const id = Number(params.get('id'));
+    const t = Number.isFinite(id) ? ctx.wins.get(id) : null;
+    if (!t || t._closed || t.incognito) {
+      return { ...makeJsonPage(false, { ok: false, error: 'TAB_NOT_FOUND', id }), summary: `[local-cmd] /tab/close 未找到 #${id}` };
+    }
+    _cmdRefMaps.delete(id);
+    if (_lastMuseWinId === id) _lastMuseWinId = null;
+    try { ctx.closeWin?.(id); } catch {}
+    if (ctx.win && !ctx.win.isDestroyed()) {
+      ctx.win.webContents.send('close-window', id);
+    }
+    return {
+      ...makeJsonPage(true, { ok: true, closed: true, id }),
+      winId: id,
+      auditTool: 'browser_close',
+      summary: `[local-cmd] /tab/close #${id}`,
+    };
+  }
+
+  if (pathname === '/tab/switch') {
+    const id = Number(params.get('id'));
+    const t = Number.isFinite(id) ? ctx.wins.get(id) : null;
+    if (!t || t._closed || t.incognito) {
+      return { ...makeJsonPage(false, { ok: false, error: 'TAB_NOT_FOUND', id }), summary: `[local-cmd] /tab/switch 未找到 #${id}` };
+    }
+    ctx.focusedId = id;
+    const wc = t.view?.webContents;
+    if (ctx.chromeExts && wc && !wc.isDestroyed()) {
+      try { ctx.chromeExts.selectTab(wc); } catch {}
+    }
+    if (ctx.win && !ctx.win.isDestroyed()) {
+      ctx.win.webContents.send('win-focused', { id, noFocus: true });
+    }
+    ctx.sendState?.();
+    return {
+      ...makeJsonPage(true, {
+        ok: true,
+        id,
+        title: String(t.title || wc?.getTitle() || '').slice(0, 120),
+        url: String(t.url || wc?.getURL() || '').slice(0, 300),
+        profileId: t.profileId || '',
+      }),
+      winId: id,
+      summary: `[local-cmd] /tab/switch #${id}`,
+    };
+  }
+
+  if (pathname === '/tab/navigate') {
+    const target = resolveTargetTab(ctx, params.get('id'));
+    if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /tab/navigate ${target.error}` };
+    const targetUrl = validateHttpUrl(params.get('url'));
+    if (!targetUrl) return { ...makeJsonPage(false, { ok: false, error: 'INVALID_TARGET_URL' }), summary: '[local-cmd] /tab/navigate 无效 URL' };
+    const perm = await checkBridgePerm(ctx, 'Page.navigate', target.id, `Muse 将窗口 #${target.id} 跳转到 ${targetUrl.slice(0, 80)}`);
+    if (!perm.allowed) return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_navigate', summary: '[local-cmd] /tab/navigate 被拒绝' };
+    showMuseHud(ctx, target.t, 'navigate', targetUrl.slice(0, 60));
+    try { await target.wc.loadURL(targetUrl); } catch {}
+    return {
+      ...makeJsonPage(true, { ok: true, id: target.id, url: targetUrl }),
+      winId: target.id,
+      auditTool: 'browser_navigate',
+      summary: `[local-cmd] /tab/navigate #${target.id} -> ${targetUrl.slice(0, 70)}`,
+    };
+  }
+
+  if (pathname === '/tab/reload' || pathname === '/tab/back' || pathname === '/tab/forward') {
+    const target = resolveTargetTab(ctx, params.get('id'));
+    if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] ${pathname} ${target.error}` };
+    const perm = await checkBridgePerm(ctx, 'Page.reload', target.id, `Muse 执行 ${pathname} (#${target.id})`);
+    if (!perm.allowed) return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_navigate', summary: `[local-cmd] ${pathname} 被拒绝` };
+    showMuseHud(ctx, target.t, pathname.slice(5));
+    if (pathname === '/tab/reload') target.wc.reload();
+    else if (pathname === '/tab/back' && target.wc.navigationHistory?.canGoBack?.()) target.wc.navigationHistory.goBack();
+    else if (pathname === '/tab/forward' && target.wc.navigationHistory?.canGoForward?.()) target.wc.navigationHistory.goForward();
+    return {
+      ...makeJsonPage(true, { ok: true, id: target.id, action: pathname }),
+      winId: target.id,
+      auditTool: 'browser_navigate',
+      summary: `[local-cmd] ${pathname} #${target.id}`,
+    };
+  }
+
+  if (pathname === '/tab/wait') {
+    const target = resolveTargetTab(ctx, params.get('id'));
+    if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /tab/wait ${target.error}` };
+    const ms = Math.max(100, Math.min(15000, Number(params.get('ms')) || 1200));
+    const sel = String(params.get('selector') || '').trim();
+    showMuseHud(ctx, target.t, 'wait', sel || `${ms}ms`);
+    if (!sel) {
+      await new Promise((r) => setTimeout(r, ms));
+      return { ...makeJsonPage(true, { ok: true, id: target.id, waitedMs: ms }), winId: target.id, auditTool: 'browser_wait', summary: `[local-cmd] /tab/wait ${ms}ms` };
+    }
+    const deadline = Date.now() + ms;
+    let found = false;
+    while (Date.now() < deadline && !target.wc.isDestroyed()) {
+      found = await target.wc.executeJavaScript(`!!document.querySelector(${JSON.stringify(sel)})`, false).catch(() => false);
+      if (found) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return {
+      ...makeJsonPage(found, { ok: found, id: target.id, selector: sel, found }),
+      winId: target.id,
+      auditTool: 'browser_wait',
+      summary: `[local-cmd] /tab/wait selector ${found ? 'found' : 'timeout'}`,
+    };
+  }
+
+  if (pathname === '/workspace/list') {
+    const groups = Array.isArray(ctx.store?.workspaceGroups) ? ctx.store.workspaceGroups : [];
+    const profiles = Array.isArray(ctx.store?.profiles) ? ctx.store.profiles : [];
+    return {
+      ...makeJsonPage(true, {
+        ok: true,
+        defaultContainer: ctx.getMuseProfileId?.() || 'muse',
+        profiles,
+        workspaces: groups.map((g) => ({
+          id: g.id,
+          name: g.name,
+          sites: Array.isArray(g.sites) ? g.sites.map(([name, url]) => ({ name, url })) : [],
+        })),
+      }),
+      summary: `[local-cmd] /workspace/list (${groups.length} 预设, ${profiles.length} 容器)`,
+    };
+  }
+
+  if (pathname === '/workspace/open') {
+    if (!ctx.win || ctx.win.isDestroyed()) {
+      return { ...makeJsonPage(false, { ok: false, error: 'WINDOW_NOT_READY' }), summary: '[local-cmd] /workspace/open 主窗口未就绪' };
+    }
+    const presetName = String(params.get('name') || '').trim();
+    let urls = [];
+    if (presetName) {
+      const groups = Array.isArray(ctx.store?.workspaceGroups) ? ctx.store.workspaceGroups : [];
+      const hit = groups.find((g) => g && (String(g.id).toLowerCase() === presetName.toLowerCase() || String(g.name).toLowerCase() === presetName.toLowerCase()));
+      if (!hit) {
+        return { ...makeJsonPage(false, { ok: false, error: 'WORKSPACE_NOT_FOUND', name: presetName }), summary: `[local-cmd] /workspace/open 未找到预设 ${presetName}` };
+      }
+      urls = (hit.sites || []).map((s) => validateHttpUrl(Array.isArray(s) ? s[1] : s?.url)).filter(Boolean);
+    } else {
+      const rawMany = [
+        ...params.getAll('url'),
+        ...String(params.get('urls') || '').split(/[\n,|]+/),
+      ];
+      urls = [...new Set(rawMany.map(validateHttpUrl).filter(Boolean))];
+    }
+    if (!urls.length) {
+      return { ...makeJsonPage(false, { ok: false, error: 'NO_VALID_URLS', message: '请提供 name=<预设名> 或 urls=<url1>,<url2>' }), summary: '[local-cmd] /workspace/open 缺少有效 URL' };
+    }
+    const capped = urls.slice(0, 12);
+    const profileId = resolveMuseContainerId(ctx, params.get('container'));
+    for (const targetUrl of capped) {
+      ctx.win.webContents.send('open-window', { url: targetUrl, profileId, forceNew: true, noFocus: true });
+    }
+    return {
+      ...makeJsonPage(true, { ok: true, count: capped.length, urls: capped, profileId: profileId || 'default', container: getProfileName(ctx, profileId) }),
+      auditTool: 'browser_open',
+      summary: `[local-cmd] /workspace/open (${capped.length} 个网页, 容器 ${profileId || 'default'})`,
+    };
+  }
+
+  // ==================== Priority 3: Write Operations (Permission + Confirmation Gate) ====================
+  if (pathname === '/page/click') {
+    const target = resolveTargetTab(ctx, params.get('id'));
+    if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/click ${target.error}` };
+    const ref = params.get('ref') || '';
+    const selector = params.get('selector') || '';
+    const text = params.get('text') || '';
+    const x = params.get('x');
+    const y = params.get('y');
+    const desc = ref ? `引用 @${ref.replace(/^@/, '')}` : (selector ? `选择器 ${selector}` : (text ? `文本「${text}」` : `坐标 (${x},${y})`));
+    const perm = await checkBridgePerm(ctx, 'Input.dispatchMouseEvent', target.id, `Muse 请求点击窗口 #${target.id} 中的 ${desc}`);
+    if (!perm.allowed) {
+      return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_click', summary: `[local-cmd] /page/click 被拒绝` };
+    }
+    showMuseHud(ctx, target.t, 'click', desc);
+    const pt = await resolveClickTarget(target.wc, target.id, { ref, selector, text, x, y });
+    if (!pt) {
+      return { ...makeJsonPage(false, { ok: false, error: 'ELEMENT_NOT_FOUND', ref, selector, text }), winId: target.id, auditTool: 'browser_click', summary: `[local-cmd] /page/click 未找到目标` };
+    }
+    try {
+      await cdpMouseClick(target.wc, pt.x, pt.y);
+    } catch (e) {
+      return { ...makeJsonPage(false, { ok: false, error: 'CLICK_FAILED', message: String(e?.message || e) }), winId: target.id, auditTool: 'browser_click', summary: '[local-cmd] /page/click 失败' };
+    }
+    return {
+      ...makeJsonPage(true, { ok: true, id: target.id, clicked: pt }),
+      winId: target.id,
+      auditTool: 'browser_click',
+      summary: `[local-cmd] /page/click #${target.id} (${pt.via} @ ${pt.x},${pt.y})`,
+    };
+  }
+
+  if (pathname === '/page/type') {
+    const target = resolveTargetTab(ctx, params.get('id'));
+    if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/type ${target.error}` };
+    const textVal = String(params.get('text') || '');
+    if (!textVal) return { ...makeJsonPage(false, { ok: false, error: 'MISSING_TEXT' }), summary: '[local-cmd] /page/type 缺少 text' };
+    const ref = params.get('ref') || '';
+    const selector = params.get('selector') || '';
+    const clear = params.get('clear') === '1' || params.get('clear') === 'true';
+    const submit = params.get('submit') === '1' || params.get('submit') === 'true';
+    const perm = await checkBridgePerm(ctx, 'Input.insertText', target.id, `Muse 请求在窗口 #${target.id} 输入文本（${textVal.length} 字）${submit ? '并提交' : ''}`);
+    if (!perm.allowed) {
+      return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_type', summary: `[local-cmd] /page/type 被拒绝` };
+    }
+    showMuseHud(ctx, target.t, 'type');
+    if (ref || selector) {
+      const pt = await resolveClickTarget(target.wc, target.id, { ref, selector });
+      if (pt) {
+        await cdpMouseClick(target.wc, pt.x, pt.y);
+        await new Promise((r) => setTimeout(r, 60));
+      }
+    }
+    if (clear) {
+      await target.wc.executeJavaScript(`(() => { const a = document.activeElement; if (a && 'value' in a) a.value = ''; })()`, false).catch(() => {});
+    }
+    await cdpInsertText(target.wc, textVal);
+    if (submit) {
+      await cdpPressKey(target.wc, 'Enter');
+    }
+    return {
+      ...makeJsonPage(true, { ok: true, id: target.id, typedLength: textVal.length, submitted: submit }),
+      winId: target.id,
+      auditTool: 'browser_type',
+      summary: `[local-cmd] /page/type #${target.id} (${textVal.length}字)`,
+    };
+  }
+
+  if (pathname === '/page/key') {
+    const target = resolveTargetTab(ctx, params.get('id'));
+    if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/key ${target.error}` };
+    const key = String(params.get('key') || '').trim();
+    if (!key) return { ...makeJsonPage(false, { ok: false, error: 'MISSING_KEY' }), summary: '[local-cmd] /page/key 缺少 key' };
+    const perm = await checkBridgePerm(ctx, 'Input.dispatchKeyEvent', target.id, `Muse 请求在窗口 #${target.id} 按下按键 ${key}`);
+    if (!perm.allowed) {
+      return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_key', summary: `[local-cmd] /page/key 被拒绝` };
+    }
+    showMuseHud(ctx, target.t, 'key', key);
+    await cdpPressKey(target.wc, key);
+    return { ...makeJsonPage(true, { ok: true, id: target.id, key }), winId: target.id, auditTool: 'browser_key', summary: `[local-cmd] /page/key #${target.id} (${key})` };
+  }
+
+  if (pathname === '/page/scroll') {
+    const target = resolveTargetTab(ctx, params.get('id'));
+    if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/scroll ${target.error}` };
+    const dir = String(params.get('dir') || 'down').toLowerCase();
+    const amount = Math.max(50, Math.min(5000, Number(params.get('amount')) || 600));
+    showMuseHud(ctx, target.t, 'scroll', dir);
+    await target.wc.executeJavaScript(`(() => {
+      const d = ${JSON.stringify(dir)};
+      const a = ${amount};
+      if (d === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
+      else if (d === 'bottom') window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+      else window.scrollBy({ top: d === 'up' ? -a : a, behavior: 'smooth' });
+      return { scrollY: Math.round(window.scrollY), scrollHeight: document.body.scrollHeight };
+    })()`, false).catch(() => null);
+    return { ...makeJsonPage(true, { ok: true, id: target.id, dir, amount }), winId: target.id, auditTool: 'browser_scroll', summary: `[local-cmd] /page/scroll #${target.id} (${dir})` };
+  }
+
+  if (pathname === '/page/eval') {
+    const target = resolveTargetTab(ctx, params.get('id'));
+    if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/eval ${target.error}` };
+    const code = String(params.get('code') || '').trim();
+    if (!code) return { ...makeJsonPage(false, { ok: false, error: 'MISSING_CODE' }), summary: '[local-cmd] /page/eval 缺少 code' };
+    const perm = await checkBridgePerm(ctx, 'Runtime.evaluate', target.id, `Muse 请求在窗口 #${target.id} 执行页面脚本（${code.length} 字）`);
+    if (!perm.allowed) {
+      return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_eval', summary: `[local-cmd] /page/eval 被拒绝` };
+    }
+    showMuseHud(ctx, target.t, 'eval');
+    try {
+      const val = await target.wc.executeJavaScript(code, false);
+      return { ...makeJsonPage(true, { ok: true, id: target.id, result: val }), winId: target.id, auditTool: 'browser_eval', summary: `[local-cmd] /page/eval #${target.id}` };
+    } catch (e) {
+      return { ...makeJsonPage(false, { ok: false, id: target.id, error: String(e?.message || e) }), winId: target.id, auditTool: 'browser_eval', summary: `[local-cmd] /page/eval 报错` };
+    }
+  }
+
+  if (pathname === '/page/takeover') {
+    const target = resolveTargetTab(ctx, params.get('id'));
+    if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/takeover ${target.error}` };
+    const reason = String(params.get('reason') || '需要你人工操作（如登录、扫码或验证）').slice(0, 200);
+    target.t.humanTakeover = true;
+    showMuseTakeoverHud(ctx, target.t, reason);
+    ctx.focusedId = target.id;
+    if (ctx.win && !ctx.win.isDestroyed()) {
+      ctx.win.webContents.send('win-focused', target.id);
+      ctx.sendMain?.('toast', `Muse 请求接管窗口 #${target.id}：${reason}`);
+    }
+    return {
+      ...makeJsonPage(true, { ok: true, id: target.id, focused: true, reason }),
+      winId: target.id,
+      auditTool: 'browser_request_takeover',
+      summary: `[local-cmd] /page/takeover #${target.id}`,
+    };
+  }
+
+  // ==================== Full 32-Tool Panvo MCP Gateway ====================
+  if (pathname === '/mcp/tools') {
+    const defs = Array.isArray(ctx.mcpManager?.TOOL_DEFINITIONS) ? ctx.mcpManager.TOOL_DEFINITIONS : [];
+    const list = defs.map((d) => ({
+      name: d.name,
+      write: WRITE_TOOLS.has(d.name),
+      description: String(d.description || '').slice(0, 200),
+      inputSchema: d.inputSchema,
+    }));
+    return {
+      ...makeJsonPage(true, { ok: true, count: list.length, tools: list }, `Panvo MCP Tools (${list.length})`),
+      summary: `[local-cmd] /mcp/tools (${list.length})`,
+    };
+  }
+
+  if (pathname === '/mcp/call') {
+    const toolName = String(params.get('tool') || '').trim();
+    if (!toolName) {
+      return { ...makeJsonPage(false, { ok: false, error: 'MISSING_TOOL', hint: '先访问 /mcp/tools 查看全部 32 个工具' }), summary: '[local-cmd] /mcp/call 缺少 tool' };
+    }
+    if (typeof ctx.mcpManager?.handleToolCall !== 'function') {
+      return { ...makeJsonPage(false, { ok: false, error: 'MCP_NOT_READY' }), summary: '[local-cmd] /mcp/call MCP 未就绪' };
+    }
+    let args = {};
+    const rawArgs = params.get('args');
+    if (rawArgs) {
+      try { args = JSON.parse(rawArgs); } catch {
+        return { ...makeJsonPage(false, { ok: false, error: 'INVALID_ARGS_JSON' }), summary: `[local-cmd] /mcp/call args JSON 解析失败` };
+      }
+    }
+    const cdpMethod = mapMcpToolToMuseCdpMethod(toolName);
+    const perm = await checkBridgePerm(ctx, cdpMethod, args.winId ?? ctx.focusedId ?? null, `Muse 请求调用 MCP 工具 ${toolName}`);
+    if (!perm.allowed) {
+      return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', tool: toolName, reason: perm.reason }), auditTool: toolName, summary: `[local-cmd] /mcp/call ${toolName} 被拒绝` };
+    }
+    const musePartition = ctx.MUSE_PROFILE_PARTITION || 'persist:cayo_prof_muse';
+    const museClientCtx = {
+      clientId: 'muse_bridge',
+      name: 'Muse (隔离容器)',
+      color: '#af52de',
+      partition: musePartition,
+      scopes: [...ALL_SCOPES],
+      isMaster: false,
+    };
+    const hudWinId = args.winId !== undefined ? Number(args.winId) : null;
+    const hudT = hudWinId !== null && Number.isFinite(hudWinId) ? ctx.wins.get(hudWinId) : null;
+    if (hudT && !hudT._closed && hudT.aiManaged) showMuseHud(ctx, hudT, toolName);
+    try {
+      const mcpRes = await ctx.mcpManager.handleToolCall(toolName, args, museClientCtx);
+      // If MCP returned an image (e.g. browser_screenshot), embed it cleanly in HTML too
+      const imgBlock = Array.isArray(mcpRes?.content) ? mcpRes.content.find((c) => c && c.type === 'image' && c.data) : null;
+      if (imgBlock) {
+        const mime = imgBlock.mimeType || 'image/jpeg';
+        const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escHtml(toolName)}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,Menlo,monospace;background:#0f1117;color:#e2e8f0}img{display:block;max-width:100%;height:auto;border-radius:10px;margin-bottom:12px}pre{margin:0;padding:12px;border-radius:10px;background:#161922;font-size:12px;white-space:pre-wrap}</style></head><body><img src="data:${escHtml(mime)};base64,${imgBlock.data}"><pre>${escHtml(JSON.stringify({ ok: true, tool: toolName }, null, 2))}</pre></body></html>`;
+        return { handled: true, ok: true, title: toolName, html, dataUrl: makeDataUrl(html), auditTool: toolName, summary: `[local-cmd] /mcp/call ${toolName} (image)` };
+      }
+      return {
+        ...makeJsonPage(true, { ok: true, tool: toolName, result: mcpRes }, toolName),
+        auditTool: toolName,
+        summary: `[local-cmd] /mcp/call ${toolName}`,
+      };
+    } catch (e) {
+      return {
+        ...makeJsonPage(false, { ok: false, tool: toolName, error: String(e?.message || e) }, `${toolName} ERR`),
+        auditTool: toolName,
+        summary: `[local-cmd] /mcp/call ${toolName} 失败`,
+      };
+    }
+  }
+
+  // ==================== Settings ====================
+  if (pathname === '/settings') {
+    return { ...buildSettingsPage(ctx), summary: '[local-cmd] /settings' };
+  }
+
+  if (pathname === '/settings/wallpaper') {
+    const mode = String(params.get('mode') || 'next').trim().toLowerCase();
+    if (mode !== 'next' && mode !== 'today') {
+      return { ...makeJsonPage(false, { ok: false, error: 'INVALID_MODE', allowed: ['next', 'today'] }), summary: `[local-cmd] /settings/wallpaper 无效模式: ${mode}` };
+    }
+    ctx.store.settings = ctx.store.settings || {};
+    ctx.store.settings.customWallpaper = '';
+    ctx.store.settings.bingIdx = mode === 'today' ? 0 : ((Number(ctx.store.settings.bingIdx) || 0) + 1) % 8;
+    ctx.saveStoreSoon?.();
+    ctx.sendMain?.('menu-action', 'local-cmd-wallpaper-sync');
+    return { ...makeJsonPage(true, { ok: true, mode, bingIdx: ctx.store.settings.bingIdx }), summary: `[local-cmd] /settings/wallpaper?mode=${mode}` };
+  }
+
+  if (pathname === '/settings/font') {
+    ctx.store.settings = ctx.store.settings || {};
+    const updates = {};
+    if (params.has('family')) {
+      const fam = sanitizeFontFamily(params.get('family'));
+      if (!fam) return { ...makeJsonPage(false, { ok: false, error: 'INVALID_FONT_FAMILY' }), summary: '[local-cmd] /settings/font 无效字体名' };
+      ctx.store.settings.fontFamily = fam;
+      updates.fontFamily = fam;
+    }
+    if (params.has('size')) {
+      const sz = Math.round(Number(params.get('size')));
+      if (!Number.isFinite(sz) || sz < 12 || sz > 24) {
+        return { ...makeJsonPage(false, { ok: false, error: 'INVALID_FONT_SIZE', range: '12..24' }), summary: `[local-cmd] /settings/font 无效字号` };
+      }
+      ctx.store.settings.fontSize = sz;
+      updates.fontSize = sz;
+    }
+    if (Object.keys(updates).length) {
+      ctx.saveStoreSoon?.();
+      ctx.broadcastWebTypography?.();
+    }
+    return {
+      ...makeJsonPage(true, { ok: true, fontFamily: ctx.store.settings.fontFamily || 'system', fontSize: Number(ctx.store.settings.fontSize) || 16 }),
+      summary: `[local-cmd] /settings/font ${Object.keys(updates).length ? JSON.stringify(updates) : '(读取)'}`,
+    };
+  }
+
+  if (pathname === '/settings/whitelist') {
+    ctx.store.settings = ctx.store.settings || {};
+    const op = String(params.get('op') || 'list').trim().toLowerCase();
+    const list = parseWhitelist(ctx.store.settings.tabSleepWhitelist);
+    if (op === 'list') {
+      return { ...makeJsonPage(true, { ok: true, op, count: list.length, domains: list }), summary: `[local-cmd] /settings/whitelist?op=list (${list.length})` };
+    }
+    const domain = sanitizeDomain(params.get('domain'));
+    if (!domain) return { ...makeJsonPage(false, { ok: false, error: 'INVALID_DOMAIN' }), summary: `[local-cmd] /settings/whitelist 无效域名` };
+    if (op === 'add') {
+      if (!list.includes(domain)) list.push(domain);
+      ctx.store.settings.tabSleepWhitelist = list.join(', ');
+      ctx.saveStoreSoon?.();
+      return { ...makeJsonPage(true, { ok: true, op, domain, count: list.length, domains: list }), summary: `[local-cmd] /settings/whitelist?op=add&domain=${domain}` };
+    }
+    if (op === 'remove') {
+      const next = list.filter((d) => d !== domain);
+      ctx.store.settings.tabSleepWhitelist = next.join(', ');
+      ctx.saveStoreSoon?.();
+      return { ...makeJsonPage(true, { ok: true, op, domain, count: next.length, domains: next }), summary: `[local-cmd] /settings/whitelist?op=remove&domain=${domain}` };
+    }
+    return { ...makeJsonPage(false, { ok: false, error: 'INVALID_OP', allowed: ['list', 'add', 'remove'] }), summary: `[local-cmd] /settings/whitelist 无效操作` };
+  }
+
+  return {
+    ...makeJsonPage(false, { ok: false, error: 'UNKNOWN_COMMAND', path: pathname, docs: `https://${CMD_HOST}/` }),
+    summary: `[local-cmd] 未知指令 ${pathname}`,
+  };
+}
+
+module.exports = {
+  CMD_HOST,
+  isLocalCmdUrl,
+  isAllowedLocalCmdInitiator,
+  isLocalCmdLoopbackUrl,
+  getLocalCmdRedirectUrl,
+  startLocalCmdServer,
+  stopLocalCmdServer,
+  handleLocalCmd,
+  sanitizeDomain,
+  parseWhitelist,
+  sanitizeFontFamily,
+};

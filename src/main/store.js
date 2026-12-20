@@ -127,11 +127,40 @@ function initStore(ctx) {
         { id: 'personal', name: '个人号', color: '#34c759' },
       ];
     }
+    let museProf = ctx.store.profiles.find(p => p && p.id === 'muse');
+    if (!museProf) {
+      museProf = { id: 'muse', name: 'Muse 助理', color: '#af52de', kind: 'ai', avatar: 'preset:muse', ownerClientId: 'muse' };
+      ctx.store.profiles.push(museProf);
+    } else {
+      if (!museProf.kind) museProf.kind = 'ai';
+      if (!museProf.avatar) museProf.avatar = 'preset:muse';
+      if (!museProf.ownerClientId) museProf.ownerClientId = 'muse';
+    }
     ctx.store.settings.sitePermRules = Object.assign({ camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'allow', clipboard: 'ask', mediaKeySystem: 'allow' }, ctx.store.settings.sitePermRules || {});
     ctx.store.settings.notifications = Object.assign({ enabled: true, dnd: false, style: 'banner', sound: true, preview: 'always', badge: true, unreadFallback: true, cooldownSec: 12 }, ctx.store.settings.notifications || {});
     ctx.store.settings.globalExtDefaults = Object.assign({ adBlock: true, allowCopy: false, darkAdapt: false, videoBoost: false, pageTranslate: false }, ctx.store.settings.globalExtDefaults || {});
     ctx.store.settings.weatherFields = Object.assign({ hiLo: true, feels: true, humidity: true, wind: false, uv: false, visibility: false }, ctx.store.settings.weatherFields || {});
     ctx.store.settings.mcp = Object.assign({ enabled: true, port: 19527, token: '' }, ctx.store.settings.mcp || {});
+    if (!ctx.store.profiles.some(p => p && (p.id === 'ai_default' || p.partition === 'persist:cayo_ai_agent'))) {
+      ctx.store.profiles.push({ id: 'ai_default', name: 'AI 默认容器', color: '#0074e8', kind: 'ai', avatar: 'preset:ai', partition: 'persist:cayo_ai_agent', ownerClientId: 'default' });
+    }
+    if (Array.isArray(ctx.store.settings.mcp.clients)) {
+      for (const c of ctx.store.settings.mcp.clients) {
+        if (!c || !c.id) continue;
+        const part = c.partition || ('persist:ai_' + (c.slug || c.id));
+        const existing = ctx.store.profiles.find(p => p && (p.id === c.profileId || p.ownerClientId === c.id || p.partition === part));
+        if (!existing) {
+          const pid = c.profileId || ('ai_' + String(c.slug || c.id).replace(/[^a-zA-Z0-9_-]/g, ''));
+          ctx.store.profiles.push({ id: pid, name: c.name || c.slug || 'AI', color: c.color || '#0074e8', kind: 'ai', avatar: c.avatar || '', partition: part, ownerClientId: c.id });
+          c.profileId = pid;
+        } else {
+          if (!existing.kind) existing.kind = 'ai';
+          if (!existing.ownerClientId) existing.ownerClientId = c.id;
+          if (!existing.partition) existing.partition = part;
+          c.profileId = existing.id;
+        }
+      }
+    }
     ctx.store.settings.customEngines = Array.isArray(ctx.store.settings.customEngines) ? ctx.store.settings.customEngines : [];
     if (!['system', 'light', 'dark'].includes(ctx.store.settings.theme)) ctx.store.settings.theme = 'system';
     (ctx.store.bookmarks || []).forEach(b => { if (b.url === 'https://www.bing.com' || b.url === 'https://www.bing.com/') b.url = 'https://cn.bing.com'; });

@@ -80,6 +80,8 @@ contextBridge.exposeInMainWorld('api', {
   listExtensions: siteKey => ipcRenderer.invoke('ext:list', siteKey),
   openExtPopup: opts => ipcRenderer.invoke('ext:open-popup', opts),
   closeExtPopup: () => ipcRenderer.send('ext:close-popup'),
+  toggleExtDrawer: opts => ipcRenderer.invoke('ext:toggle-drawer', opts),
+  sendContextToMuse: opts => ipcRenderer.invoke('ext:send-context-to-muse', opts),
   togglePinExtension: (id, siteKey) => ipcRenderer.invoke('ext:toggle-pin', id, siteKey),
   setSitePinnedExtensions: (siteKey, extIds) => ipcRenderer.invoke('ext:set-site-pins', siteKey, extIds),
   loadExtensionDir: () => ipcRenderer.invoke('ext:load-dir'),
@@ -145,6 +147,14 @@ contextBridge.exposeInMainWorld('api', {
   mcpSetLocation: (winId, location, desktopBounds, opts) => ipcRenderer.invoke('mcp:set-location', winId, location, desktopBounds, opts),
   mcpBatchLocation: (winIds, location) => ipcRenderer.invoke('mcp:batch-location', winIds, location),
   mcpRestoreActive: () => ipcRenderer.invoke('mcp:restore-active'),
+  museStatus: () => ipcRenderer.invoke('muse:status'),
+  museUpdate: patch => ipcRenderer.invoke('muse:update', patch),
+  museAction: (action, payload) => ipcRenderer.invoke('muse:action', action, payload),
+  onMuseSetupEvent: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('muse-setup-event', h);
+    return () => ipcRenderer.removeListener('muse-setup-event', h);
+  },
   focusDesktop: () => ipcRenderer.send('desktop:focus'),
   onMcpEvent: fn => ipcRenderer.on('mcp-event', (e, d) => fn(d)),
   checkUpdate: opts => ipcRenderer.invoke('app:check-update', opts),

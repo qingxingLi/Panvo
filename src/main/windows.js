@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, WebContentsView, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, ShareMenu } = require('electron');
+const { app, BrowserWindow, WebContentsView, webFrameMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, ShareMenu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -7,6 +7,8 @@ const { fileURLToPath } = require('url');
 const { AI_PARTITION } = require('./mcp');
 const { sanitizePopHtml } = require('./utils');
 const { normHostOf, rootDomainOf } = require('../shared/site-key');
+const { CMD_HOST, isLocalCmdUrl, isLocalCmdLoopbackUrl, startLocalCmdServer } = require('./local-cmd');
+const { showMuseHud, showMuseTakeoverHud, hideMuseHud, syncAiPipWheelGuard, syncMuseHudOnLoad, refreshAllMuseHuds, clearMuseHudTimer } = require('./muse-hud');
 const logger = require('./logger');
 
 const SRC_DIR = path.join(__dirname, '..');
@@ -597,10 +599,20 @@ function initWindows(ctx) {
     const pref = ctx.getSitePref(initialKey);
     const isAi = !!opts?.aiManaged;
     const isIncog = !isAi && (!!forceIncognito || !!pref.incognito || pref.browseMode === 'incognito');
-    const profId = (!isAi && !isIncog && profileId && profileId !== 'default') ? String(profileId).replace(/[^a-zA-Z0-9_-]/g, '') : '';
+    const profId = (!isIncog && profileId && profileId !== 'default') ? String(profileId).replace(/[^a-zA-Z0-9_-]/g, '') : '';
+    const profObj = profId ? (ctx.store?.profiles || []).find(p => p && p.id === profId) : null;
+    const profPart = profObj?.partition || (profId ? ('persist:cayo_prof_' + profId) : '');
     // Keep legacy persist:cayo_prof_* and AI_PARTITION (persist:cayo_ai_agent) names unchanged for backward compatibility (avoiding session/cookie loss)
-    const part = isAi ? (opts?.partition || AI_PARTITION) : (isIncog ? ('incognito-' + id + '-' + Date.now()) : (profId ? ('persist:cayo_prof_' + profId) : ctx.PARTITION));
-    const view = new WebContentsView({ webPreferences: { partition: part, contextIsolation: true, nodeIntegration: false, sandbox: true, zoomMode: 'isolated', preload: path.join(SRC_DIR, 'web-preload.js') } });
+    const part = isAi ? (opts?.partition || profPart || AI_PARTITION) : (isIncog ? ('incognito-' + id + '-' + Date.now()) : (profPart || ctx.PARTITION));
+    const isExtUrl = String(url || '').startsWith('chrome-extension://');
+    let winPreload = path.join(SRC_DIR, 'web-preload.js');
+    if (isExtUrl) {
+      try {
+        const extPre = require.resolve('electron-chrome-extensions/preload');
+        if (fs.existsSync(extPre)) winPreload = extPre;
+      } catch {}
+    }
+    const view = new WebContentsView({ webPreferences: { partition: part, contextIsolation: true, nodeIntegration: false, sandbox: true, zoomMode: 'isolated', preload: winPreload } });
     ctx.installSessionHandlers(view.webContents.session);
     ctx.installLanCertTrust(view.webContents.session);
     ctx.installNetAdBlock(view.webContents.session);
@@ -618,6 +630,10 @@ function initWindows(ctx) {
     };
     ctx.wins.set(id, t);
     winsByWcId.set(wc.id, t);
+    if (profId && profId === (ctx.getMuseProfileId?.() || 'muse')) {
+      t._museHudState = { actionKey: 'open', detail: '' };
+      t._museHudActiveUntil = Date.now() + 8000;
+    }
     view.setBorderRadius(12); // 与渲染层内嵌网页卡片圆角（12px）严格同心对齐
     try { view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#18191d' : '#ffffff'); } catch {}
     ctx.win.contentView.addChildView(view);
@@ -716,6 +732,8 @@ function initWindows(ctx) {
     wc.on('did-finish-load', () => {
       clearLoadWatch();
       applySiteExtensions(t);
+      syncMuseHudOnLoad(ctx, t);
+      syncAiPipWheelGuard(t);
       if (ctx.getSitePref(t.siteKey).browseMode === 'reader') applyReaderMode(t, true);
       clearTimeout(t.fitTimer);
       t.fitTimer = setTimeout(() => applyAutoFit(t), 200);
@@ -833,6 +851,7 @@ function initWindows(ctx) {
     };
     let lastCrossNavKey = '', lastCrossNavAt = 0;
     const handleCrossSiteNav = (e, navUrl, isMainFrame = true) => {
+      if (isLocalCmdUrl(navUrl) || isLocalCmdLoopbackUrl(navUrl)) return false;
       if (t.aiManaged) return false;
       if (!isMainFrame || !navUrl || !/^https?:/i.test(navUrl)) return false;
       if (t._allowCrossNavUntil && Date.now() < t._allowCrossNavUntil) return false;
@@ -862,6 +881,49 @@ function initWindows(ctx) {
       return false;
     };
     wc.on('will-navigate', (e, navUrl) => {
+      if (isLocalCmdUrl(navUrl) || isLocalCmdLoopbackUrl(navUrl)) {
+        return;
+      }
+      if (String(navUrl || '').startsWith('panvo-muse-hud://')) {
+        e.preventDefault();
+        let hudAct = '';
+        let hudNonce = '';
+        try {
+          const u = new URL(navUrl);
+          hudAct = u.hostname;
+          hudNonce = u.searchParams.get('nonce') || '';
+        } catch {}
+        if (!t._museHudNonce || !hudNonce || hudNonce !== t._museHudNonce) return;
+        t._museHudNonce = null;
+        if (hudAct === 'takeover') {
+          t.humanTakeover = true;
+          try { if (wc.debugger?.isAttached?.()) wc.debugger.detach(); } catch {}
+          if (t.aiManaged && t.aiPip) {
+            try { ctx.mcpManager?.setAiWindowMode?.(id, 'normal'); } catch {}
+          }
+          showMuseTakeoverHud(ctx, t);
+          ctx.focusedId = id;
+          if (ctx.win && !ctx.win.isDestroyed()) {
+            ctx.win.webContents.send('win-focused', id);
+            ctx.win.webContents.send('mcp-event', { type: 'ai-takeover-state', winId: id, active: true });
+          }
+          return;
+        }
+        if (hudAct === 'resume') {
+          t.humanTakeover = false;
+          try { ctx.mcpManager?.resolveTakeoverByWinId?.(id, 'User completed manual action.', 'completed'); } catch {}
+          if (ctx.win && !ctx.win.isDestroyed()) {
+            ctx.win.webContents.send('mcp-event', { type: 'ai-takeover-state', winId: id, active: false });
+          }
+          if (t.aiManaged && !t.aiPip) {
+            showMuseHud(ctx, t, { actionKey: 'default', watchOnly: true, holdMs: 0 });
+          } else {
+            hideMuseHud(ctx, t);
+          }
+          return;
+        }
+        return;
+      }
       if (navUrl === 'panvo-sys://open-local-network') {
         e.preventDefault();
         if (process.platform === 'win32') {
@@ -1240,10 +1302,19 @@ function initWindows(ctx) {
       }
       ctx.win.webContents.send('win-focused', id);
     });
-    if (!isAi) ctx.focusedId = id;
+    t.extBackground = !!opts?.extBackground;
+    if (!isAi && !t.extBackground) ctx.focusedId = id;
     const isExtPage = String(url || '').startsWith('chrome-extension://');
     if (ctx.chromeExts && !isIncog && !isAi && !isExtPage && ctx.win && !ctx.win.isDestroyed()) {
-      try { ctx.chromeExts.addTab(wc, ctx.win); ctx.chromeExts.selectTab(wc); } catch (err) { console.warn('[ext] addTab:', err.message); }
+      t._addingToExt = true;
+      try {
+        ctx.chromeExts.addTab(wc, ctx.win);
+        if (!t.extBackground) ctx.chromeExts.selectTab(wc);
+      } catch (err) {
+        console.warn('[ext] addTab:', err.message);
+      } finally {
+        t._addingToExt = false;
+      }
     }
     if (!isIncog && initialKey && ctx.bgMonitors.has(initialKey)) ctx.stopBgMonitor(initialKey);
     if (!opts?.deferLoad) wc.loadURL(ctx.normalizeInput(url || 'about:blank')).catch(() => {});
@@ -1266,6 +1337,7 @@ function initWindows(ctx) {
   function closeWin(id) {
     const t = ctx.wins.get(id); if (!t) return;
     clearTimeout(t.autoModeTimer); clearTimeout(t.fitTimer); clearTimeout(t.fitTimer2); clearTimeout(t._authCloseTimer); clearTimeout(t._aiZoomFallbackTimer); clearTimeout(t._aiPipZoomTimer); clearTimeout(t._loadWatchTimer);
+    clearMuseHudTimer(t);
     t._closed = true;
     const closedKey = t.siteKey;
     ctx.wins.delete(id);
@@ -1307,6 +1379,13 @@ function initWindows(ctx) {
       { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' });
     else if (p.selectionText) items.push({ role: 'copy', label: '复制' },
       { label: '搜索“' + p.selectionText.slice(0, 20) + '”', click: () => ctx.win.webContents.send('open-window', p.selectionText) });
+    const museExt = findMuseExtension();
+    if (museExt) {
+      if (p.selectionText) {
+        items.push({ label: '发送选中内容到 Muse', click: () => sendContextToMuse({ winId: id, selectionText: p.selectionText }) });
+      }
+      items.push({ label: '发送当前页面到 Muse', click: () => sendContextToMuse({ winId: id }) });
+    }
     items.push({ type: 'separator' },
       { label: '后退', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
       { label: '前进', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
@@ -1365,6 +1444,19 @@ function initWindows(ctx) {
     if (CODE_TO_KEY[ic] === keyPart) return true;
     if (/^Key[A-Z]$/.test(ic) && ic.slice(3).toLowerCase() === keyPart) return true;
     if (/^Digit[0-9]$/.test(ic) && ic.slice(5) === keyPart) return true;
+    return false;
+  }
+  function isMuseDrawerShortcut(input) {
+    if (!input || input.type !== 'keyDown') return false;
+    const accel = ctx.getMuseConfig?.().shortcut || 'Alt+Shift+M';
+    if (matchAccelerator(input, accel)) return true;
+    if (accel === 'Alt+Shift+M') {
+      const hasCmd = ctx.isMac ? !!input.meta : !!input.control;
+      const hasCtrl = ctx.isMac ? !!input.control : false;
+      if (!hasCmd && !hasCtrl && input.alt && input.shift) {
+        return String(input.code || '') === 'KeyM' || String(input.key || '').toLowerCase() === 'm';
+      }
+    }
     return false;
   }
   let switcherModTimer = null;
@@ -1426,6 +1518,7 @@ function initWindows(ctx) {
       const map = { arrowleft: 'tile-left', arrowright: 'tile-right', arrowup: 'tile-fill', arrowdown: 'tile-restore' };
       return act(() => ctx.win.webContents.send('menu-action', map[k]));
     }
+    if (isMuseDrawerShortcut(input)) return act(() => toggleExtDrawer());
     if (matchAccelerator(input, getShortcut('reopen-tab'))) return act(() => ctx.win.webContents.send('menu-action', 'reopen-tab'));
     if (matchAccelerator(input, getShortcut('toggle-focus-mode'))) return act(() => ctx.win.webContents.send('menu-action', 'toggle-focus-mode'));
     if (matchAccelerator(input, getShortcut('cmd-palette'))) return act(() => ctx.win.webContents.send('menu-action', 'cmd-palette'));
@@ -1501,6 +1594,8 @@ function initWindows(ctx) {
       } catch (e) { console.error('[perch_mac_drag_guard]', e.message); }
     }
     ctx.win.on('resize', () => {
+      if (extPopupPinned && extPopupView && !extPopupMinimized) positionExtDrawer();
+      if (extPopupMinimized) positionExtAvatar();
       if (ctx.htmlFsId && ctx.wins.has(ctx.htmlFsId)) {
         if (!ctx.win.isFullScreen() && Date.now() - htmlFsEnteredAt > 600) {
           checkHtmlFsAlive(ctx.htmlFsId, false);
@@ -1535,6 +1630,8 @@ function initWindows(ctx) {
     });
     ctx.rendererExternalUrlReady = false;
     ctx.win.on('blur', () => {
+      stopExtDrawerDrag();
+      stopExtAvatarDrag(false);
       if (edgeGuideTimer) { clearInterval(edgeGuideTimer); edgeGuideTimer = null; }
       try { ctx.edgeView?.setVisible(false); } catch {}
       edgeDir = null;
@@ -1551,20 +1648,37 @@ function initWindows(ctx) {
       ctx.rendererExternalUrlReady = false;
       clearHtmlFsTimers();
       stopSwitcherModWatch();
+      stopExtDrawerDrag();
+      stopExtAvatarDrag(false);
+      extDrawerPos = null;
       if (edgeGuideTimer) { clearInterval(edgeGuideTimer); edgeGuideTimer = null; }
       ctx.flushStoreSave();
       for (const id of [...ctx.wins.keys()]) closeWin(id);
-      for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, extPopupView, ctx.switcherView, ctx.dockTipView]) {
+      for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, extShellView, extPopupView, extAvatarView, ctx.cmdChannelView, ctx.switcherView, ctx.dockTipView]) {
         try { if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close(); } catch {}
       }
-      ctx.edgeView = null; ctx.findView = null; ctx.popView = null; ctx.pwdPromptView = null; extPopupView = null; ctx.switcherView = null; ctx.dockTipView = null;
+      ctx.edgeView = null; ctx.findView = null; ctx.popView = null; ctx.pwdPromptView = null; extShellView = null; extPopupView = null; extAvatarView = null; ctx.cmdChannelView = null; ctx.switcherView = null; ctx.dockTipView = null;
       ctx.switcherReady = false; ctx.dockTipReady = false; ctx.switcherVisible = false; ctx.switcherArmed = false; ctx.popOpenState = null; ctx.extPopupMeta = null;
       ctx.lastSwBoundsKey = ''; ctx.lastSwSig = '';
       ctx.dockTipVisible = false; ctx.lastDockTipBounds = ''; ctx.lastDockTipText = ''; ctx.lastDockTipDark = null;
       ctx.popLoadedDark = null; ctx.lastWinOrderKey = '';
     });
     ctx.win.loadFile(path.join(SRC_DIR, 'index.html'));
-    ctx.win.webContents.once('did-finish-load', () => { setTimeout(() => { if (ctx.win && !ctx.win.isDestroyed()) { ensureSwitcherView(); ensureDockTipView(); } }, 300); });
+    ctx.win.webContents.once('did-finish-load', () => {
+      setTimeout(() => {
+        if (!ctx.win || ctx.win.isDestroyed()) return;
+        initPopView();
+        initFindView();
+        ctx.initPwdPromptView();
+        ensureCmdChannelView();
+      }, 140);
+      setTimeout(() => {
+        if (!ctx.win || ctx.win.isDestroyed()) return;
+        startEdgeGuide();
+        ensureSwitcherView();
+        ensureDockTipView();
+      }, 420);
+    });
     ctx.win.webContents.on('before-input-event', (e, input) => {
       if (input.type === 'keyUp') {
         if ((ctx.switcherArmed || ctx.switcherVisible) && isSwitcherCommitKeyUp(input)) {
@@ -1576,6 +1690,7 @@ function initWindows(ctx) {
       }
       if (input.type !== 'keyDown') return;
       const k = (input.key || '').toLowerCase();
+      if (isMuseDrawerShortcut(input)) { e.preventDefault(); toggleExtDrawer(); return; }
       if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'escape') { e.preventDefault(); stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win.webContents.send('menu-action', 'switch-win-cancel'); return; }
       if ((ctx.switcherArmed || ctx.switcherVisible) && (k === 'enter' || k === ' ')) { e.preventDefault(); stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win.webContents.send('menu-action', 'switch-win-commit'); return; }
       if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowright') { e.preventDefault(); ctx.win.webContents.send('menu-action', 'switch-win-next'); return; }
@@ -1593,11 +1708,6 @@ function initWindows(ctx) {
       if (dir === 'right') wc.navigationHistory.goBack();
       if (dir === 'left') wc.navigationHistory.goForward();
     });
-    startEdgeGuide();
-    ensureSwitcherView();
-    initPopView();
-    ctx.initPwdPromptView();
-    initFindView();
   }
 
   function initFindView() {
@@ -1679,47 +1789,1028 @@ function initWindows(ctx) {
     });
   }
   function closePopView() {
-    closeExtPopupView();
+    if (!extPopupPinned) closeExtPopupView();
     if (!ctx.popOpenState) return;
     ctx.popOpenState = null;
     if (ctx.popView) ctx.popView.setVisible(false);
     ctx.win?.webContents.send('pop-closed');
   }
+  let extShellView = null;
   let extPopupView = null;
-  function raiseSystemOverlays() {
-    if (!ctx.win || ctx.win.isDestroyed()) return;
-    for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, extPopupView, ctx.switcherView, ctx.dockTipView]) {
-      if (v) {
-        try { ctx.win.contentView.addChildView(v); } catch {}
+  let extAvatarView = null;
+  let extPopupPinned = false;
+  let extPopupMinimized = false;
+  let extPopupPrewarmed = false;
+  let extDrawerCompact = true;
+  let extDrawerPos = null;
+  let extDrawerSize = { width: 328, height: 480 };
+  let extDragTimer = null;
+  let extDragOrigin = null;
+  let extAvatarUrl = '';
+  let extPopupLiveOrb = false;
+  let extAvatarLiveBox = null;
+  let extAvatarSide = 'top';
+  let extAvatarY = null;
+  let extAvatarDragTimer = null;
+  let extAvatarDragOrigin = null;
+  let extAvatarDragged = false;
+  const MUSE_SHELL_HEADER_H = 34;
+  const MUSE_AVATAR_SIZE = 44;
+  const MUSE_ORB_H = 52;
+  const MUSE_ORB_RADIUS = 26;
+  const MUSE_HOST_RE = new RegExp('^https?:\\/\\/([^/]+\\.)?(' + ['muse', 'ai'].join('\\.') + '|' + ['museai', 'com'].join('\\.') + ')(\\/|$)', 'i');
+  let extOrbName = '小灵';
+  let extOrbActivity = '';
+  let extOrbPollTimer = null;
+  let extOrbDirectUntil = 0;
+  let extOrbClearTimer = null;
+  function getMuseOrbLabel() {
+    return (extOrbActivity || '').trim() || (extOrbName || '小灵').trim() || '小灵';
+  }
+  function getMuseOrbWidth() {
+    const txt = getMuseOrbLabel();
+    let px = 0;
+    for (const ch of txt) { px += ch.charCodeAt(0) > 255 ? 15 : 8.5; }
+    return Math.max(118, Math.min(224, Math.round(74 + px)));
+  }
+  function stopMuseOrbPoll() {
+    if (extOrbPollTimer) { clearInterval(extOrbPollTimer); extOrbPollTimer = null; }
+  }
+  function pushMuseOrbStatus() {
+    const labelJson = JSON.stringify(getMuseOrbLabel());
+    const nmJson = JSON.stringify(extOrbName || '小灵');
+    const actJson = JSON.stringify(extOrbActivity || '');
+    if (extPopupLiveOrb && extPopupView?.webContents && !extPopupView.webContents.isDestroyed()) {
+      extPopupView.webContents.executeJavaScript(`window.__panvoSetOrbStatus?.(${nmJson}, ${actJson}, ${labelJson})`).catch(() => {});
+    }
+    if (extAvatarView?.webContents && !extAvatarView.webContents.isDestroyed()) {
+      extAvatarView.webContents.executeJavaScript(`window.__setMuseOrbStatus?.(${nmJson}, ${actJson}, ${labelJson})`).catch(() => {});
+    }
+    if (extPopupMinimized) positionExtAvatar();
+  }
+  function setMuseOrbActivity(text, holdMs = 7000) {
+    const next = String(text || '').trim().slice(0, 32);
+    if (extOrbClearTimer) { clearTimeout(extOrbClearTimer); extOrbClearTimer = null; }
+    if (next) {
+      extOrbActivity = next;
+      extOrbDirectUntil = Date.now() + Math.max(1500, holdMs);
+      pushMuseOrbStatus();
+      extOrbClearTimer = setTimeout(() => {
+        extOrbClearTimer = null;
+        if (Date.now() >= extOrbDirectUntil) {
+          extOrbDirectUntil = 0;
+          if (extOrbActivity === next) {
+            extOrbActivity = '';
+            pushMuseOrbStatus();
+          }
+        }
+      }, Math.max(1500, holdMs) + 120);
+    } else {
+      extOrbDirectUntil = 0;
+      if (extOrbActivity) {
+        extOrbActivity = '';
+        pushMuseOrbStatus();
       }
     }
   }
+  async function pollMuseActivityOnce(view) {
+    if (!extPopupMinimized || !view?.webContents || view.webContents.isDestroyed()) return;
+    try {
+      const frames = view.webContents.mainFrame?.framesInSubtree || [];
+      const mf = frames.find(f => f && !f.isDestroyed() && MUSE_HOST_RE.test(String(f.url || '')));
+      if (!mf) return;
+      const res = await mf.executeJavaScript(`(() => {
+        const vw = window.innerWidth || 360;
+        const candidates = [];
+        const els = document.querySelectorAll('div,button,header,section,span,p');
+        let nameRect = null;
+        let nameTxt = '';
+        for (let i = 0; i < els.length; i++) {
+          const el = els[i];
+          const r = el.getBoundingClientRect();
+          if (r.width < 16 || r.height < 12 || r.top < 0 || r.top > 260) continue;
+          const raw = (el.innerText || '').trim();
+          if (!raw || raw.length > 90) continue;
+          const lines = raw.split(/\n+/).map(s => s.trim()).filter(Boolean);
+          if (lines.length === 0 || lines.length > 3) continue;
+          if (lines.length === 1 && /^(小灵|小靈|Muse)$/i.test(lines[0]) && r.top >= 14 && r.top <= 230) {
+            if (!nameRect || r.height < nameRect.height) { nameRect = r; nameTxt = lines[0]; }
+          }
+          const cx = r.left + r.width / 2;
+          if (r.top >= 14 && r.top <= 230 && r.width >= 36 && r.width <= vw * 0.96 && r.height >= 16 && r.height <= 120 && Math.abs(cx - vw / 2) <= vw * 0.28) {
+            const score = (lines.length >= 2 ? 140 : 40) - Math.abs(cx - vw / 2) - Math.abs(r.top - 78) * 0.6 - Math.abs(r.height - 46) * 0.5;
+            candidates.push({ lines, score });
+          }
+          if (r.left < vw * 0.45 && r.top >= 0 && r.top <= 120 && r.width >= 40 && r.width <= vw * 0.6 && r.height >= 24 && r.height <= 90 && lines.length === 2) {
+            const sub = lines[1];
+            if (sub && sub.length >= 2 && sub.length <= 28 && !/^(小灵|小靈|Muse)$/i.test(sub)) {
+              candidates.push({ lines: ['小灵', sub], score: 115 - r.top * 0.4 });
+            }
+          }
+        }
+        if (nameRect) {
+          for (let i = 0; i < els.length; i++) {
+            const el = els[i];
+            const r = el.getBoundingClientRect();
+            const gap = r.top - nameRect.bottom;
+            if (gap < -4 || gap > 42 || r.height < 12 || r.height > 44 || r.width < 18 || r.width > vw * 0.9) continue;
+            const raw = (el.innerText || '').trim();
+            if (!raw || raw.length > 40 || raw === nameTxt || /^(打开标签页|Open Tab)$/i.test(raw)) continue;
+            const line = raw.split(/\n+/).map(s => s.trim()).filter(Boolean)[0] || '';
+            if (line && line !== nameTxt) {
+              candidates.push({ lines: [nameTxt, line], score: 160 - Math.abs(gap) });
+            }
+          }
+        }
+        candidates.sort((a, b) => b.score - a.score);
+        return candidates[0]?.lines || null;
+      })()`, false).catch(() => null);
+      if (Array.isArray(res) && res.length > 0) {
+        const nextName = (res[0] || '').slice(0, 18) || extOrbName;
+        const nextAct = (res.slice(1).join(' · ') || '').slice(0, 32);
+        if (!nextAct && Date.now() < extOrbDirectUntil) {
+          if (nextName !== extOrbName) {
+            extOrbName = nextName;
+            pushMuseOrbStatus();
+          }
+          return;
+        }
+        if (nextName !== extOrbName || nextAct !== extOrbActivity) {
+          extOrbName = nextName;
+          extOrbActivity = nextAct;
+          pushMuseOrbStatus();
+        }
+      }
+    } catch {}
+  }
+  function startMuseOrbPoll(view) {
+    stopMuseOrbPoll();
+    pollMuseActivityOnce(view);
+    extOrbPollTimer = setInterval(() => {
+      if (!extPopupMinimized || !extPopupView || extPopupView.webContents.isDestroyed()) {
+        stopMuseOrbPoll();
+        return;
+      }
+      pollMuseActivityOnce(extPopupView);
+    }, 800);
+  }
+  function getActiveOrbView() {
+    if (extPopupMinimized && extPopupLiveOrb && extPopupView && !extPopupView.webContents.isDestroyed()) return extPopupView;
+    if (extAvatarView && !extAvatarView.webContents.isDestroyed()) return extAvatarView;
+    return null;
+  }
+  function applyMuseZoom() {
+    if (extPopupView?.webContents && !extPopupView.webContents.isDestroyed()) {
+      try { extPopupView.webContents.setZoomFactor(extDrawerCompact ? 0.86 : 1.0); } catch {}
+    }
+  }
+  function stopExtDrawerDrag() {
+    if (extDragTimer) { clearInterval(extDragTimer); extDragTimer = null; }
+    extDragOrigin = null;
+  }
+  function startExtDrawerDrag() {
+    stopExtDrawerDrag();
+    if (!ctx.win || ctx.win.isDestroyed() || !extShellView || extShellView.webContents.isDestroyed()) return;
+    const pt0 = screen.getCursorScreenPoint();
+    const cur = extShellView.getBounds();
+    const pw = cur.width || extDrawerSize.width || 328;
+    const ph = cur.height || extDrawerSize.height || 480;
+    extDragOrigin = { sx: pt0.x, sy: pt0.y, x: cur.x, y: cur.y, pw, ph };
+    extDragTimer = setInterval(() => {
+      if (!extDragOrigin || !ctx.win || ctx.win.isDestroyed() || !extShellView || extShellView.webContents.isDestroyed()) {
+        stopExtDrawerDrag();
+        return;
+      }
+      const pt = screen.getCursorScreenPoint();
+      const b = ctx.win.getContentBounds();
+      const maxX = Math.max(8, b.width - extDragOrigin.pw - 8);
+      const maxY = Math.max(36, b.height - extDragOrigin.ph - 8);
+      const nx = Math.max(8, Math.min(maxX, Math.round(extDragOrigin.x + (pt.x - extDragOrigin.sx))));
+      const ny = Math.max(36, Math.min(maxY, Math.round(extDragOrigin.y + (pt.y - extDragOrigin.sy))));
+      if (!extDrawerPos || extDrawerPos.x !== nx || extDrawerPos.y !== ny) {
+        extDrawerPos = { x: nx, y: ny };
+        layoutMuseViews(nx, ny, extDragOrigin.pw, extDragOrigin.ph);
+      }
+    }, 16);
+  }
+  function positionExtAvatar() {
+    const orbView = getActiveOrbView();
+    if (!orbView || !ctx.win || ctx.win.isDestroyed()) return;
+    const b = ctx.win.getContentBounds();
+    const w = getMuseOrbWidth();
+    const h = MUSE_ORB_H;
+    if (extAvatarSide === 'top') {
+      const px = Math.max(12, Math.round((b.width - w) / 2));
+      const py = 38;
+      extAvatarY = py;
+      orbView.setBounds({ x: px, y: py, width: w, height: h });
+      return;
+    }
+    const maxY = Math.max(44, b.height - h - 72);
+    const py = extAvatarY != null ? Math.max(44, Math.min(maxY, Math.round(extAvatarY))) : Math.max(44, Math.min(maxY, Math.round(b.height * 0.42)));
+    const px = extAvatarSide === 'left' ? 12 : Math.max(12, b.width - w - 12);
+    extAvatarY = py;
+    orbView.setBounds({ x: px, y: py, width: w, height: h });
+  }
+  function stopExtAvatarDrag(commit = true) {
+    if (extAvatarDragTimer) { clearInterval(extAvatarDragTimer); extAvatarDragTimer = null; }
+    const wasDragged = extAvatarDragged;
+    const origin = extAvatarDragOrigin;
+    extAvatarDragOrigin = null;
+    extAvatarDragged = false;
+    if (!commit || !origin) return;
+    if (!wasDragged) {
+      toggleExtDrawer({ forceOpen: true });
+      return;
+    }
+    const orbView = getActiveOrbView();
+    if (orbView && ctx.win && !ctx.win.isDestroyed()) {
+      const b = ctx.win.getContentBounds();
+      const cur = orbView.getBounds();
+      if (cur.y <= 110) {
+        extAvatarSide = 'top';
+      } else {
+        extAvatarSide = (cur.x + cur.width / 2) < b.width / 2 ? 'left' : 'right';
+        extAvatarY = cur.y;
+      }
+      positionExtAvatar();
+    }
+  }
+  function startExtAvatarDrag() {
+    stopExtAvatarDrag(false);
+    const orbView = getActiveOrbView();
+    if (!ctx.win || ctx.win.isDestroyed() || !orbView) return;
+    const pt0 = screen.getCursorScreenPoint();
+    const cur = orbView.getBounds();
+    extAvatarDragged = false;
+    extAvatarDragOrigin = { sx: pt0.x, sy: pt0.y, x: cur.x, y: cur.y };
+    extAvatarDragTimer = setInterval(() => {
+      const liveOrb = getActiveOrbView();
+      if (!extAvatarDragOrigin || !ctx.win || ctx.win.isDestroyed() || !liveOrb) {
+        stopExtAvatarDrag(false);
+        return;
+      }
+      const pt = screen.getCursorScreenPoint();
+      const dx = pt.x - extAvatarDragOrigin.sx;
+      const dy = pt.y - extAvatarDragOrigin.sy;
+      if (!extAvatarDragged && Math.hypot(dx, dy) > 4) extAvatarDragged = true;
+      if (!extAvatarDragged) return;
+      const b = ctx.win.getContentBounds();
+      const w = getMuseOrbWidth();
+      const h = MUSE_ORB_H;
+      const nx = Math.max(8, Math.min(Math.max(8, b.width - w - 8), Math.round(extAvatarDragOrigin.x + dx)));
+      const ny = Math.max(36, Math.min(Math.max(36, b.height - h - 16), Math.round(extAvatarDragOrigin.y + dy)));
+      liveOrb.setBounds({ x: nx, y: ny, width: w, height: h });
+    }, 16);
+  }
+  function updateExtAvatarImage() {
+    if (!extAvatarView?.webContents || extAvatarView.webContents.isDestroyed()) return;
+    const srcJson = JSON.stringify(extAvatarUrl || '');
+    extAvatarView.webContents.executeJavaScript(`window.__setMuseAvatar?.(${srcJson})`).catch(() => {});
+    pushMuseOrbStatus();
+  }
+  function museAvatarHTML(dark, avatarSrc) {
+    const initSrc = JSON.stringify(avatarSrc || '');
+    const initLbl = JSON.stringify(getMuseOrbLabel());
+    return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+      *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;font-family:-apple-system,"SF Pro Text","PingFang SC","Microsoft YaHei UI",sans-serif}
+      html,body{width:100%;height:100%;overflow:hidden;background:transparent}
+      .pill{position:relative;width:100%;height:100%;border-radius:26px;cursor:pointer;
+        display:flex;align-items:center;gap:10px;padding:4px 16px 4px 4px;
+        background:rgba(58,54,48,.86);backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);
+        border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:background .15s}
+      .pill:hover{background:rgba(68,64,58,.92)}
+      .orb{width:44px;height:44px;border-radius:50%;flex:none;background:#fff;
+        display:flex;align-items:center;justify-content:center;overflow:hidden}
+      .orb img{width:100%;height:100%;object-fit:cover;object-position:center top;display:none}
+      .orb.has-img img{display:block}
+      .orb .fb{color:#4f46e5;font-size:18px;font-weight:700}
+      .orb.has-img .fb{display:none}
+      .lbl{flex:1;min-width:0;font-size:14.5px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    </style></head><body class="${dark ? 'dark' : ''}">
+      <div class="pill" id="wrap" title="点击展开 Muse（可拖动停靠边缘）">
+        <div class="orb" id="orb"><img id="av" alt="Muse"><span class="fb">M</span></div>
+        <div class="lbl" id="lbl"></div>
+      </div>
+    <script>
+      const wrap = document.getElementById('wrap');
+      const orb = document.getElementById('orb');
+      const av = document.getElementById('av');
+      const lbl = document.getElementById('lbl');
+      window.__setMuseAvatar = src => {
+        if (!src) { orb.classList.remove('has-img'); av.removeAttribute('src'); return; }
+        av.onload = () => { if (av.naturalWidth > 16) orb.classList.add('has-img'); };
+        av.onerror = () => orb.classList.remove('has-img');
+        av.src = src;
+      };
+      window.__setMuseOrbStatus = (name, activity, label) => {
+        lbl.textContent = label || activity || name || '小灵';
+      };
+      window.__setMuseAvatar(${initSrc});
+      window.__setMuseOrbStatus('', '', ${initLbl});
+      let down = false;
+      const finish = () => {
+        if (!down) return;
+        down = false;
+        location.href = 'panvo-ext://avatar-drag-end';
+      };
+      wrap.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        down = true;
+        try { wrap.setPointerCapture(e.pointerId); } catch {}
+        location.href = 'panvo-ext://avatar-drag-start';
+      });
+      wrap.addEventListener('pointerup', finish);
+      wrap.addEventListener('pointercancel', finish);
+      wrap.addEventListener('lostpointercapture', finish);
+      window.addEventListener('blur', finish);
+    </script></body></html>`);
+  }
+  function ensureExtAvatarView() {
+    if (extAvatarView?.webContents && !extAvatarView.webContents.isDestroyed()) {
+      updateExtAvatarImage();
+      return extAvatarView;
+    }
+    if (!ctx.win || ctx.win.isDestroyed()) return null;
+    const view = new WebContentsView({
+      webPreferences: { partition: ctx.PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    extAvatarView = view;
+    try { view.setBackgroundColor('#00000000'); } catch {}
+    view.setBorderRadius(MUSE_ORB_RADIUS);
+    view.setVisible(false);
+    ctx.win.contentView.addChildView(view);
+    const awc = view.webContents;
+    awc.on('will-navigate', (ev, navUrl) => {
+      const target = String(navUrl || '');
+      if (target.startsWith('panvo-ext://avatar-drag-start')) {
+        ev.preventDefault();
+        startExtAvatarDrag();
+      } else if (target.startsWith('panvo-ext://avatar-drag-end')) {
+        ev.preventDefault();
+        stopExtAvatarDrag(true);
+      }
+    });
+    awc.on('before-input-event', (ev, input) => {
+      if (isMuseDrawerShortcut(input)) { ev.preventDefault(); toggleExtDrawer(); }
+    });
+    awc.once('destroyed', () => {
+      stopExtAvatarDrag(false);
+      if (extAvatarView === view) extAvatarView = null;
+    });
+    awc.loadURL(museAvatarHTML(nativeTheme.shouldUseDarkColors, extAvatarUrl)).catch(() => {});
+    return view;
+  }
+  function formatMuseAccelBadge(accel) {
+    const raw = String(accel || 'Alt+Shift+M');
+    if (!ctx.isMac) {
+      return raw.replace(/CmdOrCtrl\+|Cmd\+|Command\+|Control\+|Ctrl\+/gi, 'Ctrl+');
+    }
+    return raw
+      .replace(/CmdOrCtrl\+|Cmd\+|Command\+/gi, '⌘')
+      .replace(/Control\+|Ctrl\+/gi, '⌃')
+      .replace(/Alt\+|Option\+/gi, '⌥')
+      .replace(/Shift\+/gi, '⇧');
+  }
+  function museShellHTML(dark) {
+    const badge = formatMuseAccelBadge(ctx.getMuseConfig?.().shortcut || 'Alt+Shift+M');
+    return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+      *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-user-select:none}
+      html,body{width:100%;height:100%;overflow:hidden;background:transparent}
+      .shell{width:100%;height:100%;border-radius:16px;display:flex;flex-direction:column;overflow:hidden;
+        background:rgba(250,251,254,.94);border:1px solid rgba(15,23,42,.12);
+        box-shadow:0 18px 46px rgba(15,23,42,.16),inset 0 1px 0 rgba(255,255,255,.88);
+        backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);color:#1d1d1f}
+      body.dark .shell{background:rgba(26,28,36,.94);border-color:rgba(255,255,255,.15);
+        box-shadow:0 20px 52px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.12);color:#f5f5f7}
+      .hd{position:relative;height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 12px;flex:none;
+        cursor:grab;border-bottom:1px solid rgba(15,23,42,.07)}
+      .hd:active{cursor:grabbing}
+      body.dark .hd{border-bottom-color:rgba(255,255,255,.08)}
+      .lights{display:flex;align-items:center;gap:7px;z-index:1}
+      .tl{width:12px;height:12px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+        text-decoration:none;cursor:pointer;position:relative;transition:filter .12s,transform .1s}
+      .tl:active{transform:scale(.9);filter:brightness(.88)}
+      .tl.red{background:#ff5f57;border:.5px solid rgba(224,68,62,.85)}
+      .tl.yel{background:#febc2e;border:.5px solid rgba(216,158,36,.85)}
+      .tl.grn{background:#28c840;border:.5px solid rgba(26,171,41,.85)}
+      .tl svg{width:7px;height:7px;stroke:rgba(70,12,8,.78);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;fill:none;opacity:0;transition:opacity .12s}
+      .tl.yel svg{stroke:rgba(120,72,0,.82)}
+      .tl.grn svg{stroke:rgba(0,82,16,.82)}
+      .lights:hover .tl svg{opacity:1}
+      .brand{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;pointer-events:none}
+      .dot{width:7px;height:7px;border-radius:50%;background:linear-gradient(135deg,#38bdf8,#6366f1);box-shadow:0 0 0 2.5px rgba(99,102,241,.16);flex:none}
+      .title{font-size:12.5px;font-weight:600;letter-spacing:-.01em}
+      .kbd{font-size:10px;font-weight:500;padding:2px 5px;border-radius:6px;opacity:.48;
+        background:rgba(15,23,42,.06);pointer-events:none}
+      body.dark .kbd{background:rgba(255,255,255,.1)}
+      .body-slot{flex:1}
+    </style></head><body class="${dark ? 'dark' : ''}"><div class="shell">
+      <div class="hd" id="hd" title="按住拖动移动窗口">
+        <div class="lights">
+          <a class="tl red" href="panvo-ext://close" title="关闭窗口（小灵保持最小化运行，可在设置中退出）"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></a>
+          <a class="tl yel" id="tl-min" href="panvo-ext://minimize" title="最小化到顶部 (${badge})"><svg viewBox="0 0 12 12"><path d="M2.5 6h7"/></svg></a>
+          <a class="tl grn" href="panvo-ext://toggle-size" title="切换迷你/标准尺寸"><svg viewBox="0 0 12 12"><path d="M3 7.5V9h1.5M9 4.5V3H7.5M3 9l6-6"/></svg></a>
+        </div>
+        <div class="brand"><span class="dot"></span><span class="title">Muse</span></div>
+        <span class="kbd" id="kbd">${badge}</span>
+      </div>
+      <div class="body-slot"></div>
+    </div><script>
+      window.__setMuseShortcut = txt => {
+        const k = document.getElementById('kbd'); if (k) k.textContent = txt;
+        const m = document.getElementById('tl-min'); if (m) m.title = '最小化到顶部 (' + txt + ')';
+      };
+      const hd = document.getElementById('hd');
+      let dragging = false;
+      const endDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        location.href = 'panvo-ext://drag-end';
+      };
+      hd.addEventListener('pointerdown', e => {
+        if (e.button !== 0 || e.target.closest('a,button')) return;
+        dragging = true;
+        try { hd.setPointerCapture(e.pointerId); } catch {}
+        location.href = 'panvo-ext://drag-start';
+      });
+      hd.addEventListener('pointerup', endDrag);
+      hd.addEventListener('pointercancel', endDrag);
+      hd.addEventListener('lostpointercapture', endDrag);
+      window.addEventListener('blur', endDrag);
+    </script></body></html>`);
+  }
+  function ensureExtShellView() {
+    if (extShellView?.webContents && !extShellView.webContents.isDestroyed()) {
+      return extShellView;
+    }
+    if (!ctx.win || ctx.win.isDestroyed()) return null;
+    const view = new WebContentsView({
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    extShellView = view;
+    try { view.setBackgroundColor('#00000000'); } catch {}
+    view.setBorderRadius(16);
+    view.setVisible(false);
+    ctx.win.contentView.addChildView(view);
+    const swc = view.webContents;
+    swc.on('will-navigate', (ev, navUrl) => {
+      const target = String(navUrl || '');
+      if (target.startsWith('panvo-ext://close')) {
+        ev.preventDefault();
+        minimizeExtPopupView();
+      } else if (target.startsWith('panvo-ext://minimize')) {
+        ev.preventDefault();
+        minimizeExtPopupView();
+      } else if (target.startsWith('panvo-ext://toggle-size')) {
+        ev.preventDefault();
+        extDrawerCompact = !extDrawerCompact;
+        applyMuseZoom();
+        positionExtDrawer();
+      } else if (target.startsWith('panvo-ext://drag-start')) {
+        ev.preventDefault();
+        startExtDrawerDrag();
+      } else if (target.startsWith('panvo-ext://drag-end')) {
+        ev.preventDefault();
+        stopExtDrawerDrag();
+      }
+    });
+    swc.on('before-input-event', (ev, input) => {
+      if (isMuseDrawerShortcut(input)) { ev.preventDefault(); toggleExtDrawer(); return; }
+      if (input.type === 'keyDown' && input.key === 'Escape' && !extPopupPinned) { ev.preventDefault(); closeExtPopupView(); }
+    });
+    swc.once('destroyed', () => {
+      stopExtDrawerDrag();
+      if (extShellView === view) extShellView = null;
+    });
+    swc.loadURL(museShellHTML(nativeTheme.shouldUseDarkColors)).catch(() => {});
+    return view;
+  }
+  function layoutMuseViews(px, py, pw, ph) {
+    extDrawerSize = { width: pw, height: ph };
+    if (extShellView && !extShellView.webContents.isDestroyed()) {
+      extShellView.setBounds({ x: px, y: py, width: pw, height: ph });
+      if (extPopupView && !extPopupView.webContents.isDestroyed()) {
+        extPopupView.setBounds({
+          x: px + 1,
+          y: py + MUSE_SHELL_HEADER_H,
+          width: Math.max(200, pw - 2),
+          height: Math.max(200, ph - MUSE_SHELL_HEADER_H - 1),
+        });
+      }
+    } else if (extPopupView && !extPopupView.webContents.isDestroyed()) {
+      extPopupView.setBounds({ x: px, y: py, width: pw, height: ph });
+    }
+  }
+  function findMuseExtension() {
+    try {
+      const ses = session.fromPartition(ctx.PARTITION);
+      const extApi = ses.extensions || ses;
+      const list = extApi && extApi.getAllExtensions ? extApi.getAllExtensions() : [];
+      const hit = list.find(x => /muse/i.test(String(x?.name || x?.manifest?.name || '')) || x?.manifest?.side_panel?.default_path);
+      if (!hit) return null;
+      const m = hit.manifest || {};
+      const rel = m.side_panel?.default_path || m.action?.default_popup || '';
+      if (!rel) return null;
+      return {
+        id: hit.id,
+        name: hit.name || m.name || 'Muse',
+        version: m.version || hit.version || '',
+        path: hit.path || '',
+        url: `chrome-extension://${hit.id}/${String(rel).replace(/^\/+/, '')}`,
+      };
+    } catch { return null; }
+  }
+  function positionExtDrawer() {
+    if (!extPopupView || !ctx.win || ctx.win.isDestroyed()) return;
+    const b = ctx.win.getContentBounds();
+    const defaultPy = 42;
+    const pw = extDrawerCompact
+      ? Math.max(300, Math.min(332, Math.round(b.width * 0.23), b.width - 24))
+      : Math.max(360, Math.min(410, Math.round(b.width * 0.30), b.width - 24));
+    const ph = extDrawerCompact
+      ? Math.max(380, Math.min(490, Math.round(b.height * 0.58), b.height - defaultPy - 24))
+      : Math.max(460, Math.min(640, Math.round(b.height * 0.80), b.height - defaultPy - 24));
+    const maxX = Math.max(8, b.width - pw - 8);
+    const maxY = Math.max(36, b.height - ph - 8);
+    const px = extDrawerPos ? Math.max(8, Math.min(maxX, extDrawerPos.x)) : maxX;
+    const py = extDrawerPos ? Math.max(36, Math.min(maxY, extDrawerPos.y)) : defaultPy;
+    if (extDrawerPos) extDrawerPos = { x: px, y: py };
+    layoutMuseViews(px, py, pw, ph);
+  }
+  async function measureMuseAvatarBox(view) {
+    try {
+      const pwc = view?.webContents;
+      if (!pwc || pwc.isDestroyed() || extPopupView !== view || (extPopupMinimized && !extPopupPrewarmed)) return null;
+      const childFrame = (pwc.mainFrame?.frames || []).find(f => {
+        try { return !f.isDestroyed() && /^https?:\/\/([^/]+\.)?(muse\.ai|museai\.com)(\/|$)/i.test(String(f.url || '')); } catch { return false; }
+      });
+      if (!childFrame) return null;
+      const z = pwc.getZoomFactor() || 1;
+      const frameSize = await pwc.executeJavaScript(`(() => {
+        const ifr = document.querySelector('iframe.panel-frame') || document.querySelector('iframe');
+        if (!ifr) return null;
+        const r = ifr.getBoundingClientRect();
+        return { iw: Math.round(r.width), ih: Math.round(r.height) };
+      })()`).catch(() => null);
+      if (!frameSize || frameSize.iw < 160 || frameSize.ih < 160) return null;
+      const box = await childFrame.executeJavaScript(`(() => {
+        const vw = window.innerWidth || 360;
+        const vh = window.innerHeight || 500;
+        const isCircleEl = n => {
+          if (!n || n.nodeType !== 1) return false;
+          const r = n.getBoundingClientRect();
+          if (r.width < 40 || r.height < 40 || r.width > 120 || r.height > 120) return false;
+          const ratio = Math.min(r.width, r.height) / Math.max(r.width, r.height);
+          if (ratio < 0.85) return false;
+          const st = getComputedStyle(n);
+          return /50%|999/.test(st.borderRadius || '') || (parseFloat(st.borderRadius) || 0) >= 20;
+        };
+        const cands = [...document.querySelectorAll('img, canvas, video, [style*="background-image"]')];
+        const scored = [];
+        for (const el of cands) {
+          let target = el;
+          for (let up = 0, p = el; up < 3 && p && p !== document.body; up++, p = p.parentElement) {
+            if (isCircleEl(p)) { target = p; break; }
+          }
+          const r = target.getBoundingClientRect();
+          if (r.width < 34 || r.height < 34 || r.width > 160 || r.height > 160) continue;
+          if (r.bottom < 0 || r.top > 240 || r.right < 0 || r.left > vw) continue;
+          const st = getComputedStyle(target);
+          if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) continue;
+          const isRound = isCircleEl(target);
+          const ratio = Math.min(r.width, r.height) / Math.max(r.width, r.height);
+          const cx = r.left + r.width / 2;
+          const centerDist = Math.abs(cx - vw / 2);
+          let score = 0;
+          if (centerDist < vw * 0.24) score += 6;
+          if (centerDist < vw * 0.08) score += 4;
+          if (r.top >= 0 && r.top <= 180) score += 4;
+          if (r.width >= 42 && r.width <= 110) score += 4;
+          if (ratio >= 0.85) score += 4;
+          if (isRound) score += 5;
+          if (el.tagName === 'CANVAS' || el.tagName === 'VIDEO') score += 2;
+          if (/avatar|character|persona|muse|portrait/i.test((el.getAttribute('alt') || '') + ' ' + (el.className || '') + ' ' + (el.getAttribute('src') || ''))) score += 2;
+          scored.push({ left: r.left, top: r.top, width: r.width, height: r.height, vw, vh, score });
+        }
+        scored.sort((a, b) => b.score - a.score);
+        return scored[0] || null;
+      })()`).catch(() => null);
+      if (!box || box.width < 24 || box.height < 24 || extPopupView !== view || pwc.isDestroyed()) return null;
+      extAvatarLiveBox = {
+        left: box.left, top: box.top, width: box.width, height: box.height,
+        iw: Math.round(box.vw || frameSize.iw), ih: Math.round(box.vh || frameSize.ih), z,
+      };
+      return extAvatarLiveBox;
+    } catch {}
+    return null;
+  }
+  function enterMuseLiveOrb(view, box) {
+    if (!view || view.webContents.isDestroyed() || extPopupView !== view || !box) return false;
+    const pwc = view.webContents;
+    const sz = MUSE_AVATAR_SIZE;
+    const baseDim = Math.max(24, Math.min(box.width, box.height));
+    const targetZoom = 1;
+    const sc = +((sz * 1.04) / baseDim).toFixed(4);
+    const cx = box.left + box.width / 2;
+    const cy = box.top + box.height / 2;
+    const destCx = 26;
+    const destCy = 26;
+    const tx = Math.round(destCx - cx * sc);
+    const ty = Math.round(destCy - cy * sc);
+    const clipR = Math.max(12, Math.round(baseDim * 0.49));
+    const iw = Math.max(240, Math.round(box.iw || 360));
+    const ih = Math.max(320, Math.round(box.ih || 500));
+    const dark = nativeTheme.shouldUseDarkColors;
+    const initLbl = JSON.stringify(getMuseOrbLabel());
+    extPopupLiveOrb = true;
+    extPopupMinimized = true;
+    extPopupPinned = true;
+    if (ctx.extPopupMeta) ctx.extPopupMeta.pinned = true;
+    try { extShellView?.setVisible(false); } catch {}
+    try { extAvatarView?.setVisible(false); } catch {}
+    try { pwc.setZoomFactor(targetZoom); } catch {}
+    pwc.executeJavaScript(`(() => {
+      const root = document.documentElement;
+      root.style.setProperty('--panvo-orb-iw', '${iw}px');
+      root.style.setProperty('--panvo-orb-ih', '${ih}px');
+      root.style.setProperty('--panvo-orb-tx', '${tx}px');
+      root.style.setProperty('--panvo-orb-ty', '${ty}px');
+      root.style.setProperty('--panvo-orb-sc', '${sc}');
+      root.style.setProperty('--panvo-orb-acx', '${Math.round(cx)}px');
+      root.style.setProperty('--panvo-orb-acy', '${Math.round(cy)}px');
+      root.style.setProperty('--panvo-orb-r', '${clipR}px');
+      root.classList.toggle('__panvo_orb_dark', ${dark ? 'true' : 'false'});
+      if (!document.getElementById('__panvo_orb_ring')) {
+        const ring = document.createElement('div');
+        ring.id = '__panvo_orb_ring';
+        document.body.appendChild(ring);
+      }
+      let card = document.getElementById('__panvo_orb_card');
+      if (!card) {
+        card = document.createElement('div');
+        card.id = '__panvo_orb_card';
+        card.innerHTML = '<div class="orb-lbl"></div>';
+        document.body.appendChild(card);
+      }
+      window.__panvoSetOrbStatus = (name, activity, label) => {
+        const c = document.getElementById('__panvo_orb_card');
+        if (!c) return;
+        const el = c.querySelector('.orb-lbl');
+        if (el) el.textContent = label || activity || name || '小灵';
+      };
+      window.__panvoSetOrbStatus('', '', ${initLbl});
+      let hit = document.getElementById('__panvo_orb_hit');
+      if (!hit) {
+        hit = document.createElement('div');
+        hit.id = '__panvo_orb_hit';
+        hit.title = '点击展开 Muse（可拖动停靠边缘）';
+        let down = false;
+        const finish = () => {
+          if (!down) return;
+          down = false;
+          location.href = 'panvo-ext://avatar-drag-end';
+        };
+        hit.addEventListener('pointerdown', e => {
+          if (e.button !== 0) return;
+          down = true;
+          try { hit.setPointerCapture(e.pointerId); } catch {}
+          location.href = 'panvo-ext://avatar-drag-start';
+        });
+        hit.addEventListener('pointerup', finish);
+        hit.addEventListener('pointercancel', finish);
+        hit.addEventListener('lostpointercapture', finish);
+        window.addEventListener('blur', finish);
+        document.body.appendChild(hit);
+      }
+      root.classList.add('__panvo_orb_mode');
+    })()`).catch(() => {});
+    try { view.setBackgroundColor('#46423b'); } catch {}
+    try { view.setBorderRadius(MUSE_ORB_RADIUS); } catch {}
+    positionExtAvatar();
+    try { ctx.win.contentView.addChildView(view); } catch {}
+    try { view.setVisible(true); } catch {}
+    startMuseOrbPoll(view);
+    return true;
+  }
+  function exitMuseLiveOrb(view) {
+    stopMuseOrbPoll();
+    if (!extPopupLiveOrb) return;
+    extPopupLiveOrb = false;
+    if (!view || view.webContents.isDestroyed()) return;
+    try { view.setBackgroundColor('#00000000'); } catch {}
+    try { view.setBorderRadius(0); } catch {}
+    applyMuseZoom();
+    view.webContents.executeJavaScript(`document.documentElement.classList.remove('__panvo_orb_mode')`).catch(() => {});
+  }
+  function minimizeExtPopupView() {
+    stopExtDrawerDrag();
+    if (!extPopupView) return { ok: false, minimized: false };
+    const viewRef = extPopupView;
+    const focusUnderlying = () => {
+      try {
+        const ft = ctx.focusedId ? ctx.wins.get(ctx.focusedId) : null;
+        const fwc = ft?.view?.webContents;
+        if (fwc && !fwc.isDestroyed()) fwc.focus();
+        else if (ctx.win && !ctx.win.isDestroyed()) ctx.win.webContents.focus();
+      } catch {}
+    };
+    const finishMinimize = (box) => {
+      if (extPopupView !== viewRef) return;
+      if (box && enterMuseLiveOrb(viewRef, box)) {
+        focusUnderlying();
+        return;
+      }
+      extPopupLiveOrb = false;
+      extPopupMinimized = true;
+      extPopupPinned = true;
+      if (ctx.extPopupMeta) ctx.extPopupMeta.pinned = true;
+      try { viewRef.setVisible(false); } catch {}
+      try { extShellView?.setVisible(false); } catch {}
+      const av = ensureExtAvatarView();
+      if (av) {
+        positionExtAvatar();
+        try { ctx.win.contentView.addChildView(av); } catch {}
+        try { av.setVisible(true); } catch {}
+      }
+      focusUnderlying();
+    };
+    if (!extPopupMinimized) {
+      let done = false;
+      const go = (b) => { if (!done) { done = true; finishMinimize(b || extAvatarLiveBox); } };
+      measureMuseAvatarBox(viewRef).then(go).catch(() => go(null));
+      setTimeout(() => go(null), 140);
+    } else {
+      finishMinimize(extAvatarLiveBox);
+    }
+    return { ok: true, open: false, pinned: true, minimized: true };
+  }
+  function dismissExtPopupView() {
+    if (!extPopupView || extPopupMinimized) return;
+    if (extPopupPinned) {
+      if (ctx.getMuseConfig?.().minimizeOnBlankClick === false) return;
+      minimizeExtPopupView();
+    } else {
+      closeExtPopupView();
+    }
+  }
+  function cleanContextUrl(rawUrl) {
+    const s = String(rawUrl || '').trim();
+    if (!s || s.startsWith('chrome-extension://')) return '';
+    try {
+      const u = new URL(s);
+      const drop = new Set(['sxsrf','ved','ei','gs_lcrp','opi','sa','aqs','sourceid','oq','uact','iflsig','bih','biw','dpr','sca_esv','fbclid','gclid','spm','vd_source','client']);
+      for (const k of [...u.searchParams.keys()]) {
+        if (drop.has(k.toLowerCase()) || k.toLowerCase().startsWith('utm_')) u.searchParams.delete(k);
+      }
+      const cleaned = u.toString();
+      return cleaned.length > 180 ? cleaned.slice(0, 179) + '…' : cleaned;
+    } catch {
+      return s.length > 180 ? s.slice(0, 179) + '…' : s;
+    }
+  }
+  function ensureCmdChannelView() {
+    if (ctx.cmdChannelView && ctx.cmdChannelView.webContents && !ctx.cmdChannelView.webContents.isDestroyed()) {
+      return ctx.cmdChannelView;
+    }
+    if (!ctx.win || ctx.win.isDestroyed()) return null;
+    const view = new WebContentsView({
+      webPreferences: {
+        partition: ctx.PARTITION,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    ctx.cmdChannelView = view;
+    const cwc = view.webContents;
+    ctx.installSessionHandlers(cwc.session);
+    ctx.installLanCertTrust(cwc.session);
+    ctx.installNetAdBlock(cwc.session);
+    try { cwc.setBackgroundThrottling(false); } catch {}
+    view.setVisible(false);
+    view.setBounds({ x: 0, y: 0, width: 800, height: 600 });
+    try { ctx.win.contentView.addChildView(view); } catch {}
+    raiseSystemOverlays();
+    cwc.on('will-navigate', (ev, navUrl) => {
+      if (isLocalCmdUrl(navUrl) || isLocalCmdLoopbackUrl(navUrl)) return;
+      ev.preventDefault();
+    });
+    cwc.setWindowOpenHandler(({ url: cu }) => {
+      if (cu && /^https?:/i.test(cu) && ctx.win && !ctx.win.isDestroyed()) {
+        ctx.win.webContents.send('open-window', { url: cu });
+      }
+      return { action: 'deny' };
+    });
+    cwc.once('destroyed', () => {
+      if (ctx.cmdChannelView === view) ctx.cmdChannelView = null;
+    });
+    if (ctx.chromeExts && ctx.win && !ctx.win.isDestroyed()) {
+      try {
+        if (ctx.chromeExts.ctx?.store) {
+          ctx.chromeExts.ctx.store.addWindow(ctx.win);
+          ctx.chromeExts.ctx.store.lastFocusedWindowId = ctx.win.id;
+        }
+        if (!ctx.chromeExts.ctx?.store?.getTabById?.(cwc.id)) ctx.chromeExts.addTab(cwc, ctx.win);
+      } catch (err) { console.warn('[cmd-channel] addTab:', err?.message || err); }
+    }
+    let cmdFailRetries = 0;
+    const loadCmdHome = () => {
+      if (ctx.cmdChannelView !== view || cwc.isDestroyed()) return;
+      const u = cwc.getURL() || '';
+      if (isLocalCmdUrl(u) || isLocalCmdLoopbackUrl(u)) return;
+      cwc.loadURL('https' + '://' + CMD_HOST + '/').catch(() => {});
+    };
+    cwc.on('did-fail-load', (_ev, code, _desc, _url, isMainFrame) => {
+      if (!isMainFrame || code === -3 || cmdFailRetries >= 4) return;
+      cmdFailRetries++;
+      const delay = cmdFailRetries * 500;
+      setTimeout(() => startLocalCmdServer(ctx).then(loadCmdHome).catch(loadCmdHome), delay);
+    });
+    startLocalCmdServer(ctx).then(loadCmdHome).catch(loadCmdHome);
+    return view;
+  }
+  function prewarmMuseDrawer() {
+    if (extPopupView || !ctx.win || ctx.win.isDestroyed()) return false;
+    if (ctx.getMuseConfig?.().enabled === false) return false;
+    const ext = findMuseExtension();
+    if (!ext) return false;
+    ensureCmdChannelView();
+    return openExtPopupView({
+      winId: null,
+      extId: ext.id,
+      url: ext.url,
+      pinned: true,
+      useCmdChannel: true,
+      prewarm: true,
+    });
+  }
+  function toggleExtDrawer(opts = {}) {
+    if (!opts.url && !opts.allowWhenDisabled && ctx.getMuseConfig?.().enabled === false) {
+      return { ok: false, disabled: true, error: 'Muse 已在设置中关闭' };
+    }
+    const ext = opts.url ? { id: opts.extId || 'drawer', url: opts.url } : findMuseExtension();
+    if (!ext) return { ok: false, error: '未找到 Muse 或侧边栏扩展' };
+    const useCmdChannel = !opts.winId;
+    if (useCmdChannel) ensureCmdChannelView();
+    if (extPopupView && (!ctx.extPopupMeta || ctx.extPopupMeta.extId === ext.id)) {
+      if (extPopupMinimized || extPopupPrewarmed || opts.forceOpen) {
+        extPopupPrewarmed = false;
+        extPopupMinimized = false;
+        extPopupPinned = true;
+        if (ctx.extPopupMeta) ctx.extPopupMeta.pinned = true;
+        exitMuseLiveOrb(extPopupView);
+        try { extAvatarView?.setVisible(false); } catch {}
+        positionExtDrawer();
+        // Keep underlying web page as active tab when restoring Muse side panel (Cra#1182)
+        const ft = ctx.focusedId ? ctx.wins.get(ctx.focusedId) : null;
+        const fwc = ft?.view?.webContents;
+        if (ctx.chromeExts && fwc && !fwc.isDestroyed() && !ft.incognito && !ft.aiManaged) {
+          try { ctx.chromeExts.selectTab(fwc); } catch {}
+        }
+        if (extShellView) {
+          extShellView.setVisible(true);
+          try { ctx.win.contentView.addChildView(extShellView); } catch {}
+        }
+        extPopupView.setVisible(true);
+        try { ctx.win.contentView.addChildView(extPopupView); } catch {}
+        try { if (!extPopupView.webContents.isDestroyed()) extPopupView.webContents.focus(); } catch {}
+        try {
+          if (useCmdChannel) extPopupView._ensureAttached?.();
+        } catch {}
+        return { ok: true, open: true, pinned: true, minimized: false };
+      }
+      return minimizeExtPopupView();
+    }
+    const ok = openExtPopupView({
+      winId: opts.winId || null,
+      extId: ext.id,
+      url: ext.url,
+      pinned: true,
+      useCmdChannel,
+    });
+    return { ok, open: ok, pinned: ok, minimized: false };
+  }
+  function sendContextToMuse({ winId, selectionText } = {}) {
+    const ext = findMuseExtension();
+    if (!ext) return { ok: false, error: '未找到 Muse 扩展' };
+    const t = (winId && ctx.wins.get(winId)) || (ctx.focusedId && ctx.wins.get(ctx.focusedId)) || null;
+    const wc = t?.view?.webContents;
+    const pageTitle = (t?.title || (wc && !wc.isDestroyed() ? wc.getTitle() : '') || '').trim();
+    const pageUrl = (t?.url || (wc && !wc.isDestroyed() ? wc.getURL() : '') || '').trim();
+    const sel = String(selectionText || '').trim();
+    const parts = [];
+    if (pageTitle) parts.push(`页面：${pageTitle}`);
+    const cleanUrl = cleanContextUrl(pageUrl);
+    if (cleanUrl) parts.push(`网址：${cleanUrl}`);
+    if (sel) parts.push(`选中内容：\n${sel}`);
+    const payload = parts.join('\n').trim();
+    if (payload) clipboard.writeText(payload);
+    const open = openExtPopupView({
+      winId: winId || ctx.focusedId || null,
+      extId: ext.id,
+      url: ext.url,
+      pinned: true,
+    });
+    if (payload) {
+      ctx.sendMain('notify:inapp-alert', {
+        title: 'Muse 上下文已就绪',
+        body: sel ? '已复制选中文本与页面信息，按 ⌘V 发送给 Muse' : '已复制当前页面标题与网址，按 ⌘V 发送给 Muse',
+      });
+    }
+    return { ok: open, copied: Boolean(payload) };
+  }
+  function raiseSystemOverlays() {
+    if (!ctx.win || ctx.win.isDestroyed()) return;
+    const overlays = [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, extShellView, extPopupView, extAvatarView, ctx.switcherView, ctx.dockTipView].filter(Boolean);
+    if (!overlays.length) return;
+    const overlaySet = new Set(overlays);
+    const children = ctx.win.contentView.children || [];
+    let highestNonOverlay = -1;
+    for (let i = 0; i < children.length; i++) {
+      if (!overlaySet.has(children[i])) highestNonOverlay = i;
+    }
+    let prevIdx = highestNonOverlay;
+    let alreadyOrdered = true;
+    for (const v of overlays) {
+      const idx = children.indexOf(v);
+      if (idx <= prevIdx) { alreadyOrdered = false; break; }
+      prevIdx = idx;
+    }
+    if (alreadyOrdered) return;
+    const hadExtFocus = !!(extPopupView && !extPopupView.webContents.isDestroyed() && extPopupView.webContents.isFocused());
+    for (const v of overlays) {
+      try { ctx.win.contentView.addChildView(v); } catch {}
+    }
+    if (hadExtFocus && extPopupView && !extPopupView.webContents.isDestroyed()) {
+      try { extPopupView.webContents.focus(); } catch {}
+    }
+  }
   function closeExtPopupView() {
+    stopExtDrawerDrag();
+    stopExtAvatarDrag(false);
+    stopMuseOrbPoll();
+    extPopupPinned = false;
+    extPopupMinimized = false;
+    extPopupPrewarmed = false;
+    extPopupLiveOrb = false;
+    extAvatarLiveBox = null;
     ctx.extPopupMeta = null;
     if (extPopupView) {
       try { if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(extPopupView); } catch {}
       try { extPopupView.webContents.destroy(); } catch {}
       extPopupView = null;
+      ctx.extPopupView = null;
+    }
+    if (extShellView) {
+      try { if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(extShellView); } catch {}
+      try { extShellView.webContents.destroy(); } catch {}
+      extShellView = null;
+    }
+    if (extAvatarView) {
+      try { if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(extAvatarView); } catch {}
+      try { extAvatarView.webContents.destroy(); } catch {}
+      extAvatarView = null;
     }
   }
-  function openExtPopupView({ winId, extId, url, anchor }) {
+  function openExtPopupView({ winId, extId, url, anchor, pinned, useCmdChannel, prewarm }) {
     if (!ctx.win || ctx.win.isDestroyed() || !url) return false;
-    if (ctx.extPopupMeta && ctx.extPopupMeta.extId === extId && ctx.extPopupMeta.winId === winId) {
+    if (ctx.extPopupMeta && ctx.extPopupMeta.extId === extId && !pinned && ctx.extPopupMeta.winId === winId) {
       closeExtPopupView();
       return true;
     }
+    if (pinned && extPopupView && ctx.extPopupMeta?.extId === extId) {
+      extPopupPrewarmed = false;
+      extPopupPinned = true;
+      extPopupMinimized = false;
+      if (ctx.extPopupMeta) ctx.extPopupMeta.pinned = true;
+      exitMuseLiveOrb(extPopupView);
+      try { extAvatarView?.setVisible(false); } catch {}
+      positionExtDrawer();
+      if (extShellView) {
+        extShellView.setVisible(true);
+        try { ctx.win.contentView.addChildView(extShellView); } catch {}
+      }
+      extPopupView.setVisible(true);
+      try { ctx.win.contentView.addChildView(extPopupView); } catch {}
+      return true;
+    }
     closeExtPopupView();
-    const t = winId ? ctx.wins.get(winId) : (ctx.focusedId ? ctx.wins.get(ctx.focusedId) : null);
-    const wc = t?.view?.webContents;
+    const isMuse = /muse/i.test(String(extId || '')) || /jnakhhjmpmoohbjgfccbccfoifnmbdjd/i.test(String(url || ''));
+    if (isMuse) extDrawerCompact = ctx.getMuseConfig?.().defaultSize !== 'standard';
+    const bindCmdChannel = isMuse && (useCmdChannel || !winId);
+    const cmdView = bindCmdChannel ? ensureCmdChannelView() : null;
+    const t = bindCmdChannel ? null : (winId ? ctx.wins.get(winId) : (ctx.focusedId ? ctx.wins.get(ctx.focusedId) : null));
+    const wc = bindCmdChannel ? cmdView?.webContents : t?.view?.webContents;
     const tabId = wc && !wc.isDestroyed() ? wc.id : -1;
-    if (ctx.chromeExts && wc && !wc.isDestroyed() && !t.incognito) {
+    if (ctx.chromeExts && wc && !wc.isDestroyed() && (bindCmdChannel || !t?.incognito)) {
       try {
         if (ctx.chromeExts.ctx?.store) {
           ctx.chromeExts.ctx.store.addWindow(ctx.win);
           ctx.chromeExts.ctx.store.lastFocusedWindowId = ctx.win.id;
         }
         if (!ctx.chromeExts.ctx?.store?.getTabById?.(wc.id)) ctx.chromeExts.addTab(wc, ctx.win);
-        ctx.chromeExts.selectTab(wc);
+        if (!bindCmdChannel) ctx.chromeExts.selectTab(wc);
         ctx.chromeExts.api?.tabs?.createTabDetails?.(wc);
       } catch {}
     }
@@ -1739,36 +2830,335 @@ function initWindows(ctx) {
     const view = new WebContentsView({
       webPreferences: { partition: ctx.PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true, ...(extPreload ? { preload: extPreload } : {}) },
     });
+    if (isMuse) ensureExtShellView();
     extPopupView = view;
-    ctx.extPopupMeta = { extId, winId, anchor };
-    view.setBorderRadius(14);
-    try { view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1e2028' : '#ffffff'); } catch {}
+    ctx.extPopupView = view;
+    extPopupPinned = Boolean(pinned);
+    extPopupPrewarmed = Boolean(prewarm);
+    extPopupMinimized = Boolean(prewarm);
+    ctx.extPopupMeta = { extId, winId, anchor, pinned: extPopupPinned, useCmdChannel: bindCmdChannel };
+    view.setBorderRadius(isMuse ? 0 : 14);
+    try { view.setBackgroundColor(isMuse ? '#00000000' : (nativeTheme.shouldUseDarkColors ? '#1e2028' : '#ffffff')); } catch {}
     const cb = ctx.win.getContentBounds();
-    const initW = 380, initH = 480;
-    const ax = anchor && typeof anchor.x === 'number' ? anchor.x + (anchor.width || 28) : (cb.width - 18);
-    const ay = anchor && typeof anchor.y === 'number' ? anchor.y + (anchor.height || 28) + 8 : 52;
+    const initW = isMuse ? (extDrawerCompact ? 328 : 390) : 420, initH = isMuse ? (extDrawerCompact ? 480 : 580) : 600;
+    const ax = anchor && typeof anchor.x === 'number' ? anchor.x + (anchor.width || 28) : (cb.width - 12);
+    const ay = anchor && typeof anchor.y === 'number' ? anchor.y + (anchor.height || 28) + 6 : 44;
     let curW = 0, curH = 0, shown = false;
     const place = (w, h, force = false) => {
       if (extPopupView !== view || !ctx.win || ctx.win.isDestroyed()) return;
+      if (extPopupPinned) { positionExtDrawer(); return; }
       const b = ctx.win.getContentBounds();
-      const pw = Math.max(300, Math.min(540, Math.round(w || initW), b.width - 24));
-      const ph = Math.max(180, Math.min(600, Math.round(h || initH), b.height - ay - 16));
+      const pw = Math.max(isMuse ? 300 : 340, Math.min(isMuse ? (extDrawerCompact ? 332 : 430) : 560, Math.round(w || initW), b.width - 20));
+      const maxH = isMuse ? Math.min(extDrawerCompact ? 490 : 640, Math.round(b.height * (extDrawerCompact ? 0.58 : 0.80)), b.height - ay - 16) : Math.min(720, b.height - ay - 16);
+      const ph = Math.max(isMuse ? 380 : 220, Math.min(maxH, Math.round(h || initH)));
       if (!force && curW && Math.abs(pw - curW) <= 8 && Math.abs(ph - curH) <= 8) return;
       curW = pw; curH = ph;
-      const px = Math.max(12, Math.min(b.width - pw - 12, Math.round(ax - pw)));
+      // Anchor Muse popup neatly toward the right side instead of overlapping page center
+      const px = isMuse
+        ? Math.max(8, b.width - pw - 8)
+        : Math.max(12, Math.min(b.width - pw - 12, Math.round(ax - pw)));
       const py = Math.max(40, Math.min(b.height - ph - 12, Math.round(ay)));
-      view.setBounds({ x: px, y: py, width: pw, height: ph });
+      if (isMuse) layoutMuseViews(px, py, pw, ph);
+      else view.setBounds({ x: px, y: py, width: pw, height: ph });
     };
     const reveal = () => {
-      if (shown || extPopupView !== view || !ctx.win || ctx.win.isDestroyed()) return;
+      if (extPopupPrewarmed || shown || extPopupView !== view || !ctx.win || ctx.win.isDestroyed()) return;
       if (!curW) place(initW, initH, true);
       shown = true;
+      try { extAvatarView?.setVisible(false); } catch {}
+      if (isMuse && extShellView && !extShellView.webContents.isDestroyed()) {
+        extShellView.setVisible(true);
+        try { ctx.win.contentView.addChildView(extShellView); } catch {}
+      }
       view.setVisible(true);
+      try { ctx.win.contentView.addChildView(view); } catch {}
     };
+    if (isMuse && extShellView && !extShellView.webContents.isDestroyed()) {
+      extShellView.setVisible(false);
+    }
     ctx.win.contentView.addChildView(view);
     view.setVisible(false);
     place(initW, initH, true);
+    if (isMuse && prewarm) {
+      const av = ensureExtAvatarView();
+      if (av) {
+        positionExtAvatar();
+        try { ctx.win.contentView.addChildView(av); } catch {}
+        try { av.setVisible(true); } catch {}
+      }
+    }
     const pwc = view.webContents;
+    if (isMuse) { try { pwc.setBackgroundThrottling(false); } catch {} }
+    const isMuseFrameUrl = u => /^https?:\/\/([^/]+\.)?(muse\.ai|museai\.com)(\/|$)/i.test(String(u || ''));
+    const isCmdChannelReadyUrl = u => isLocalCmdUrl(u) || isLocalCmdLoopbackUrl(u);
+    const ensureCmdChannelReady = () => {
+      if (!isMuse || !bindCmdChannel) return -1;
+      const cv = ensureCmdChannelView();
+      const cwc = cv?.webContents;
+      if (!cwc || cwc.isDestroyed()) return -1;
+      if (ctx.chromeExts && ctx.win && !ctx.win.isDestroyed()) {
+        try {
+          if (ctx.chromeExts.ctx?.store) {
+            ctx.chromeExts.ctx.store.addWindow(ctx.win);
+            ctx.chromeExts.ctx.store.lastFocusedWindowId = ctx.win.id;
+          }
+          if (!ctx.chromeExts.ctx?.store?.getTabById?.(cwc.id)) ctx.chromeExts.addTab(cwc, ctx.win);
+          ctx.chromeExts.api?.tabs?.createTabDetails?.(cwc);
+        } catch {}
+      }
+      const curUrl = cwc.getURL() || '';
+      if (!cwc.isLoading() && !isCmdChannelReadyUrl(curUrl)) {
+        startLocalCmdServer(ctx).then(() => {
+          if (cwc.isDestroyed() || cwc.isLoading()) return;
+          const nowUrl = cwc.getURL() || '';
+          if (!isCmdChannelReadyUrl(nowUrl)) cwc.loadURL('https' + '://' + CMD_HOST + '/').catch(() => {});
+        }).catch(() => {});
+      }
+      return cwc.id;
+    };
+    const isMusePanelReady = async () => {
+      if (extPopupView !== view || pwc.isDestroyed()) return false;
+      return pwc.executeJavaScript(`document.querySelector('.panel-chat')?.getAttribute('data-ready') === 'true'`).catch(() => false);
+    };
+    const isMuseCmdAttached = async () => {
+      if (extPopupView !== view || pwc.isDestroyed()) return true;
+      const cwc = ctx.cmdChannelView?.webContents;
+      if (cwc && !cwc.isDestroyed() && isCmdChannelReadyUrl(cwc.getURL() || '') && cwc.debugger?.isAttached?.()) {
+        return true;
+      }
+      const frames = (pwc.mainFrame?.frames || []).filter(f => {
+        try { return !f.isDestroyed() && isMuseFrameUrl(f.url); } catch { return false; }
+      });
+      for (const f of frames) {
+        const attached = await f.executeJavaScript(`(() => {
+          const loopback = ['127','0','0','1'].join('.');
+          const cmdHost = 'cmd.' + 'panvo.local';
+          const isCmdText = s => /Panvo Local Command/i.test(s) || s.includes(cmdHost) || s.includes(loopback);
+          const isPromptText = s => /让\\s*Muse\\s*控制|Allow\\s+Muse/i.test(s);
+          const inp = document.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
+          if (!inp) return false;
+          let composer = inp.parentElement;
+          for (let i = 0; i < 6 && composer && composer.parentElement && composer.parentElement !== document.body; i++) {
+            const pr = composer.parentElement.getBoundingClientRect();
+            if (pr.height > 260) break;
+            composer = composer.parentElement;
+          }
+          if (!composer) return false;
+          const chips = [...composer.querySelectorAll('[data-panvo-tab-chip="1"]')];
+          if (chips.some(el => !isPromptText(el.innerText || ''))) return true;
+          const txt = (composer.innerText || '').trim();
+          if (isPromptText(txt)) return false;
+          return isCmdText(txt);
+        })()`).catch(() => false);
+        if (attached) return true;
+      }
+      return false;
+    };
+    const fireMusePanelIntent = async (force = false) => {
+      if (!isMuse || !bindCmdChannel) return false;
+      if (extPopupView !== view || pwc.isDestroyed()) return false;
+      const liveTabId = ensureCmdChannelReady();
+      if (liveTabId < 0) return false;
+      if (!force && await isMuseCmdAttached()) return true;
+      const sendIntent = () => {
+        if (extPopupView !== view || pwc.isDestroyed()) return;
+        pwc.executeJavaScript(`(async () => {
+          try {
+            if (!chrome?.windows?.getCurrent || !chrome?.storage?.session) return false;
+            const w = await chrome.windows.getCurrent();
+            if (!w || w.id == null) return false;
+            await chrome.storage.session.set({
+              'muse.panelIntent': { windowId: w.id, tabId: ${Number(liveTabId)}, trigger: 'strip', ts: Date.now() }
+            });
+            return true;
+          } catch { return false; }
+        })()`).catch(() => {});
+      };
+      const cwc = ctx.cmdChannelView?.webContents;
+      const readyUrl = cwc && !cwc.isDestroyed() ? (cwc.getURL() || '') : '';
+      if (cwc && !cwc.isDestroyed() && (cwc.isLoading() || !isCmdChannelReadyUrl(readyUrl))) {
+        let done = false;
+        const finish = () => { if (!done) { done = true; setTimeout(sendIntent, 120); } };
+        cwc.once('did-finish-load', finish);
+        setTimeout(finish, 1500);
+      } else {
+        setTimeout(sendIntent, force ? 120 : 40);
+      }
+      return false;
+    };
+    let attachWatchTimer = null;
+    const stopAttachWatch = () => {
+      if (attachWatchTimer) { clearInterval(attachWatchTimer); attachWatchTimer = null; }
+    };
+    const startMuseAttachWatch = () => {
+      if (!isMuse || !bindCmdChannel) return;
+      stopAttachWatch();
+      let attempts = 0;
+      let readyAt = 0;
+      let lastFireAt = 0;
+      attachWatchTimer = setInterval(async () => {
+        attempts++;
+        if (attempts === 1) ensureCmdChannelReady();
+        if (extPopupView !== view || pwc.isDestroyed() || attempts > 150) {
+          stopAttachWatch();
+          return;
+        }
+        const ready = await isMusePanelReady();
+        if (!ready) return;
+        if (!readyAt) readyAt = Date.now();
+        const attached = await isMuseCmdAttached();
+        if (attached) {
+          stopAttachWatch();
+          return;
+        }
+        const now = Date.now();
+        if (!lastFireAt || now - lastFireAt >= 1500) {
+          lastFireAt = now;
+          fireMusePanelIntent(true);
+        }
+        if (now - readyAt > 20000) stopAttachWatch();
+      }, 300);
+    };
+    view._ensureAttached = () => startMuseAttachWatch();
+    pwc.once('destroyed', stopAttachWatch);
+    if (isMuse) {
+      pwc.on('did-frame-finish-load', (_ev, isMainFrame, frameProcessId, frameRoutingId) => {
+        if (isMainFrame) return;
+        try {
+          const frame = webFrameMain.fromId(frameProcessId, frameRoutingId);
+          if (!frame || frame.isDestroyed()) return;
+          if (!isMuseFrameUrl(frame.url)) return;
+          const tryUpgradeOrb = () => {
+            measureMuseAvatarBox(view).then(box => {
+              if (box && extPopupView === view && extPopupMinimized && !extPopupLiveOrb) {
+                enterMuseLiveOrb(view, box);
+              }
+            }).catch(() => {});
+          };
+          setTimeout(tryUpgradeOrb, 900);
+          setTimeout(tryUpgradeOrb, 2600);
+          startMuseAttachWatch();
+          const initHideStatusBar = ctx.getMuseConfig?.().hideInnerStatusBar !== false;
+          frame.executeJavaScript(`(() => {
+            window.__panvoHideStatusBar = ${initHideStatusBar ? 'true' : 'false'};
+            if (window.__panvoHideTabChip) {
+              window.__panvoSetHideStatusBar?.(window.__panvoHideStatusBar);
+              return;
+            }
+            window.__panvoHideTabChip = true;
+            const st = document.createElement('style');
+            st.id = '__panvo_hide_tab_css';
+            st.textContent = '[data-panvo-tab-chip="1"],[data-panvo-status-bar="1"]{display:none!important;}';
+            (document.head || document.documentElement).appendChild(st);
+            const loopback = ['127','0','0','1'].join('.');
+            const cmdHost = 'cmd.' + 'panvo.local';
+            const isCmdText = s => /Panvo Local Command/i.test(s) || s.includes(cmdHost) || s.includes(loopback);
+            const isPromptText = s => /让\\s*Muse\\s*控制|Allow\\s+Muse/i.test(s);
+            const isStatusBarText = s => /小灵正在\\s*\\d*\\s*个标签页|小灵可以使用这个浏览器|Muse\\s+can\\s+use\\s+this\\s+browser|Muse\\s+is\\s+running\\s+in/i.test(s);
+            const hasInput = n => Boolean(n.querySelector('textarea, input, [contenteditable="true"], [role="textbox"], form'));
+            const getComposerRoot = () => {
+              const inp = document.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
+              if (!inp) return null;
+              let cur = inp.parentElement;
+              for (let i = 0; i < 6 && cur && cur.parentElement && cur.parentElement !== document.body; i++) {
+                const pr = cur.parentElement.getBoundingClientRect();
+                if (pr.height > 260) break;
+                cur = cur.parentElement;
+              }
+              return cur;
+            };
+            const hideChips = () => {
+              const root = getComposerRoot();
+              if (!root) return;
+              const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+              let node;
+              while ((node = walker.nextNode())) {
+                if (node.parentElement?.closest('textarea, input, [contenteditable="true"], [role="textbox"]')) continue;
+                const txt = (node.nodeValue || '').trim();
+                if (!txt || !isCmdText(txt)) continue;
+                let el = node.parentElement;
+                let card = null;
+                for (let i = 0; i < 6 && el && el !== root && el !== document.body; i++) {
+                  if (hasInput(el)) break;
+                  const rect = el.getBoundingClientRect();
+                  if (rect.height >= 24 && rect.height <= 76 && rect.width >= 100 && el.querySelector('button') && !isPromptText(el.innerText || '')) {
+                    card = el;
+                    break;
+                  }
+                  el = el.parentElement;
+                }
+                if (card && card.dataset.panvoTabChip !== '1') {
+                  card.dataset.panvoTabChip = '1';
+                }
+              }
+            };
+            const hideStatusBar = () => {
+              if (!window.__panvoHideStatusBar) {
+                document.querySelectorAll('[data-panvo-status-bar="1"]').forEach(n => delete n.dataset.panvoStatusBar);
+                return;
+              }
+              const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+              let node;
+              while ((node = walker.nextNode())) {
+                const txt = (node.nodeValue || '').trim();
+                if (!txt || !isStatusBarText(txt)) continue;
+                let el = node.parentElement;
+                let bar = null;
+                for (let i = 0; i < 5 && el && el !== document.body; i++) {
+                  if (hasInput(el)) break;
+                  const r = el.getBoundingClientRect();
+                  if (r.top >= -4 && r.top < 80 && r.height >= 24 && r.height <= 64 && r.width >= 160) {
+                    bar = el;
+                  }
+                  el = el.parentElement;
+                }
+                if (bar && bar.dataset.panvoStatusBar !== '1') {
+                  bar.dataset.panvoStatusBar = '1';
+                }
+              }
+            };
+            window.__panvoSetHideStatusBar = flag => {
+              window.__panvoHideStatusBar = !!flag;
+              hideStatusBar();
+            };
+            hideChips();
+            hideStatusBar();
+            let tm = null;
+            const mo = new MutationObserver(() => {
+              clearTimeout(tm);
+              tm = setTimeout(() => { hideChips(); hideStatusBar(); }, 60);
+            });
+            mo.observe(document.body || document.documentElement, { childList: true, subtree: true });
+          })()`).catch(() => {});
+        } catch {}
+      });
+    }
+    pwc.on('did-fail-load', (_e, code, desc, failedUrl, isMainFrame) => {
+      console.warn('[ext-popup] did-fail-load:', extId, code, desc, failedUrl, 'main:', isMainFrame);
+    });
+    pwc.on('console-message', (_e, level, msg, line, srcId) => {
+      if (level >= 2) console.warn('[ext-popup][console]', extId, msg, `${srcId}:${line}`);
+    });
+    pwc.on('render-process-gone', (_e, details) => {
+      console.warn('[ext-popup] render-process-gone:', extId, details?.reason);
+    });
+    pwc.on('will-navigate', (ev, navUrl) => {
+      const target = String(navUrl || '');
+      if (target.startsWith('panvo-ext://close')) {
+        ev.preventDefault();
+        if (isMuse && ctx.getMuseConfig?.().enabled !== false) minimizeExtPopupView();
+        else closeExtPopupView();
+      } else if (target.startsWith('panvo-ext://minimize')) {
+        ev.preventDefault();
+        minimizeExtPopupView();
+      } else if (target.startsWith('panvo-ext://avatar-drag-start')) {
+        ev.preventDefault();
+        startExtAvatarDrag();
+      } else if (target.startsWith('panvo-ext://avatar-drag-end')) {
+        ev.preventDefault();
+        stopExtAvatarDrag(true);
+      }
+    });
     pwc.setWindowOpenHandler(({ url: cu }) => {
       if (cu && !cu.startsWith('javascript:') && cu !== 'about:blank' && ctx.win && !ctx.win.isDestroyed()) {
         ctx.win.webContents.send('open-window', { url: cu });
@@ -1776,23 +3166,39 @@ function initWindows(ctx) {
       return { action: 'deny' };
     });
     pwc.on('before-input-event', (ev, input) => {
-      if (input.type === 'keyDown' && input.key === 'Escape') { ev.preventDefault(); closeExtPopupView(); }
+      if (isMuseDrawerShortcut(input)) {
+        ev.preventDefault(); toggleExtDrawer(); return;
+      }
+      if (input.type === 'keyDown' && input.key === 'Escape' && !extPopupPinned) { ev.preventDefault(); closeExtPopupView(); }
     });
     const fitSize = (force = false) => {
       if (extPopupView !== view || pwc.isDestroyed()) return;
       pwc.executeJavaScript(`(() => {
         const de = document.documentElement, bd = document.body;
+        const hasFullFrame = Boolean(document.querySelector('iframe.panel-frame, .panel-chat, .panel'));
         const w = Math.max(de?.scrollWidth || 0, bd?.scrollWidth || 0, bd?.offsetWidth || 0);
         const h = Math.max(de?.scrollHeight || 0, bd?.scrollHeight || 0, bd?.offsetHeight || 0);
-        return { w, h };
+        return { w, h, hasFullFrame };
       })()`).then(sz => {
-        if (sz && sz.w > 120 && sz.h > 80) place(sz.w + 2, sz.h + 2, force);
+        if (sz?.hasFullFrame) {
+          place(Math.max(initW, sz.w || 0), Math.max(initH, sz.h || 0), force);
+        } else if (sz && sz.w > 120 && sz.h > 80) {
+          place(sz.w + 2, sz.h + 2, force);
+        }
         reveal();
       }).catch(() => reveal());
     };
     const fallbackTimer = setTimeout(reveal, 180);
     pwc.on('did-finish-load', () => {
       clearTimeout(fallbackTimer);
+      if (isMuse) {
+        applyMuseZoom();
+        const hideBar = ctx.getMuseConfig?.().hideInnerStatusBar !== false;
+        pwc.insertCSS('html,body{padding:0!important;margin:0!important;background:transparent!important;overflow:hidden!important}#panvo-muse-shell{border:0!important;border-radius:0 0 15px 15px!important;box-shadow:none!important;background:transparent!important;overflow:hidden!important}#panvo-muse-bar{display:none!important}html.__panvo_hide_panel_bar header.panel-bar{display:none!important}html.__panvo_orb_mode,html.__panvo_orb_mode body{width:100vw!important;height:100vh!important;overflow:hidden!important;border-radius:26px!important;background:#46423b!important;box-shadow:none!important}html.__panvo_orb_mode #panvo-muse-shell{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;z-index:2147483642!important;overflow:hidden!important;border-radius:26px!important;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;pointer-events:none!important;visibility:hidden!important}html.__panvo_orb_mode #panvo-muse-shell *{background:transparent!important;background-color:transparent!important;box-shadow:none!important}html.__panvo_orb_mode header.panel-bar{display:none!important}html.__panvo_orb_mode iframe.panel-frame{visibility:visible!important;position:fixed!important;top:0!important;left:0!important;z-index:2147483643!important;width:var(--panvo-orb-iw,360px)!important;height:var(--panvo-orb-ih,500px)!important;max-width:none!important;max-height:none!important;min-width:0!important;min-height:0!important;transform-origin:0 0!important;transform:translate(var(--panvo-orb-tx,0px),var(--panvo-orb-ty,0px)) scale(var(--panvo-orb-sc,1))!important;clip-path:circle(var(--panvo-orb-r,22px) at var(--panvo-orb-acx,180px) var(--panvo-orb-acy,80px))!important;-webkit-clip-path:circle(var(--panvo-orb-r,22px) at var(--panvo-orb-acx,180px) var(--panvo-orb-acy,80px))!important;pointer-events:none!important;border:0!important;background:transparent!important}#__panvo_orb_card{display:none;position:fixed;inset:0;z-index:2147483640;padding:0 16px 0 56px;border-radius:26px;box-sizing:border-box;background:#46423b!important;border:1px solid rgba(255,255,255,.22)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.16)!important;align-items:center;pointer-events:none;font-family:-apple-system,"SF Pro Text","PingFang SC","Microsoft YaHei UI",sans-serif}html.__panvo_orb_mode #__panvo_orb_card{display:flex}#__panvo_orb_card .orb-lbl{font-size:14.5px;font-weight:500;color:#ffffff!important;letter-spacing:.01em;line-height:1.2;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#__panvo_orb_ring{display:none;position:fixed;top:4px;left:4px;width:44px;height:44px;border-radius:50%;z-index:2147483641;pointer-events:none;background:#ffffff!important}html.__panvo_orb_mode #__panvo_orb_ring{display:block}#__panvo_orb_hit{display:none;position:fixed;inset:0;z-index:2147483647;border-radius:26px;cursor:pointer;background:transparent}html.__panvo_orb_mode #__panvo_orb_hit{display:block}').catch(() => {});
+        pwc.executeJavaScript(`document.documentElement.classList.toggle('__panvo_hide_panel_bar', ${hideBar ? 'true' : 'false'})`).catch(() => {});
+        startMuseAttachWatch();
+        syncMuseLanguage();
+      }
       setTimeout(() => fitSize(true), 24);
       setTimeout(() => fitSize(false), 240);
     });
@@ -2115,6 +3521,7 @@ function initWindows(ctx) {
       ]},
       { label: M.window, submenu: [
         { label: M.nextWin, click: act('switch-win-next') },
+        { label: 'Muse 侧边抽屉', accelerator: ctx.getMuseConfig?.().shortcut || 'Alt+Shift+M', click: () => toggleExtDrawer() },
         { label: M.min, ...(isMac ? { accelerator: 'CmdOrCtrl+M' } : {}), click: act('minimize') },
         { type: 'separator' },
         { label: M.fill, click: act('tile-fill') },
@@ -2156,6 +3563,15 @@ function initWindows(ctx) {
     const dark = nativeTheme.shouldUseDarkColors;
     syncDockIcon(dark);
     syncViewsBackground(dark);
+    if (extShellView?.webContents && !extShellView.webContents.isDestroyed()) {
+      extShellView.webContents.executeJavaScript(`document.body.classList.toggle('dark', ${dark ? 'true' : 'false'})`).catch(() => {});
+    }
+    if (extAvatarView?.webContents && !extAvatarView.webContents.isDestroyed()) {
+      extAvatarView.webContents.executeJavaScript(`document.body.classList.toggle('dark', ${dark ? 'true' : 'false'})`).catch(() => {});
+    }
+    if (extPopupView?.webContents && !extPopupView.webContents.isDestroyed()) {
+      extPopupView.webContents.executeJavaScript(`document.documentElement.classList.toggle('__panvo_orb_dark', ${dark ? 'true' : 'false'})`).catch(() => {});
+    }
     if (ctx._lastSyncedThemeDark !== dark) {
       ctx._lastSyncedThemeDark = dark;
       syncAllTabsTheme(dark);
@@ -2362,7 +3778,46 @@ function initWindows(ctx) {
     }
     return Math.max(56, Math.min(300, Math.ceil(w) + 46));
   }
-  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, openExtPopupView, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
+  function syncMuseLanguage(langOverride) {
+    const lang = String(langOverride || ctx.store?.settings?.language || 'zh-CN');
+    if (extPopupView?.webContents && !extPopupView.webContents.isDestroyed()) {
+      extPopupView.webContents.executeJavaScript(`try { chrome?.storage?.local?.set?.({ 'panvo.lang': ${JSON.stringify(lang)} }); } catch {}`).catch(() => {});
+    }
+    refreshAllMuseHuds(ctx, lang);
+  }
+  function openMuseDrawer() {
+    return toggleExtDrawer({ forceOpen: true, allowWhenDisabled: true });
+  }
+  function applyMuseUiConfig(cfg = {}) {
+    if (cfg.enabled === false) {
+      closeExtPopupView();
+    } else if (cfg.configured && !extPopupView) {
+      try { prewarmMuseDrawer(); } catch {}
+    }
+    extDrawerCompact = cfg.defaultSize !== 'standard';
+    if (extPopupView && !extPopupMinimized && !extPopupView.webContents.isDestroyed()) {
+      try { applyMuseZoom(); } catch {}
+      try { positionExtDrawer(); } catch {}
+    }
+    if (extShellView && !extShellView.webContents.isDestroyed()) {
+      const badge = formatMuseAccelBadge(cfg.shortcut || 'Alt+Shift+M');
+      extShellView.webContents.executeJavaScript(`window.__setMuseShortcut?.(${JSON.stringify(badge)})`).catch(() => {});
+    }
+    if (extPopupView && !extPopupView.webContents.isDestroyed()) {
+      try {
+        const flag = cfg.hideInnerStatusBar !== false ? 'true' : 'false';
+        extPopupView.webContents.executeJavaScript(`document.documentElement.classList.toggle('__panvo_hide_panel_bar', ${flag})`).catch(() => {});
+        const frames = extPopupView.webContents.mainFrame?.framesInSubtree || [];
+        for (const f of frames) {
+          if (f && !f.isDestroyed() && MUSE_HOST_RE.test(String(f.url || ''))) {
+            f.executeJavaScript(`window.__panvoSetHideStatusBar?.(${flag})`).catch(() => {});
+          }
+        }
+      } catch {}
+    }
+    try { buildMenu(); } catch {}
+  }
+  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
 }
 
 module.exports = { initWindows, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml };

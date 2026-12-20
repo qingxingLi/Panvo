@@ -204,6 +204,7 @@
     const {key,w:W}=entry;
     const beforeCardRects=anim?.snapshotDrawerCardRects?.();
     const sourceCardRect=anim?.getDrawerAnchorRect?.(winId)||null;
+    if(drawerOpen)toggleDrawer(false);
 
     // Move DOM straight from drawer to normal expanded bounds in a single step (no PiP hop)
     W.aiLocation='desktop';
@@ -365,6 +366,13 @@
       btn.innerHTML=`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/><path d="M8 10h3M8 14h2"/></svg>`;
       btn.addEventListener('click',()=>toggleDrawer());
     }
+    document.addEventListener('pointerdown',ev=>{
+      if(!drawerOpen)return;
+      const drEl=getDrawerEl(),bEl=getBtnEl();
+      if(drEl&&drEl.contains(ev.target))return;
+      if(bEl&&bEl.contains(ev.target))return;
+      toggleDrawer(false);
+    },true);
     renderDrawer();
   }
 

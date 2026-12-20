@@ -15,8 +15,9 @@ function registerWindowsIpc(ctx) {
     const cleanId = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
     if (!cleanId) return { ok: false };
     try {
-      // Keep legacy persist:cayo_prof_* partition prefix for backward compatibility
-      await session.fromPartition('persist:cayo_prof_' + cleanId).clearStorageData();
+      const prof = (ctx.store?.profiles || []).find(p => p && p.id === cleanId);
+      const part = prof?.partition || ('persist:cayo_prof_' + cleanId);
+      await session.fromPartition(part).clearStorageData();
       return { ok: true };
     } catch (err) { return { ok: false, error: err?.message || '清理失败' }; }
   });
