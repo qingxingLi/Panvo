@@ -126,7 +126,8 @@ function registerExtensionsIpc(ctx) {
   ipcMain.on('ext:close-popup', () => (ctx.dismissExtPopupView ? ctx.dismissExtPopupView() : ctx.closeExtPopupView()));
   ipcMain.handle('ext:toggle-drawer', (e, opts = {}) => ctx.toggleExtDrawer(opts || {}));
   ipcMain.handle('ext:send-context-to-muse', (e, opts = {}) => ctx.sendContextToMuse(opts || {}));
-  ipcMain.handle('ext:load-dir', async () => {
+  ipcMain.handle('ext:load-dir', async (e) => {
+    ctx.assertMainSender(e);
     const r = await dialog.showOpenDialog(ctx.win, { title: '选择解压后的 Chrome 扩展目录（含 manifest.json）', properties: ['openDirectory'] });
     if (r.canceled || !r.filePaths[0]) return { ok: false };
     const dir = findManifestDir(r.filePaths[0]) || r.filePaths[0];
@@ -145,6 +146,7 @@ function registerExtensionsIpc(ctx) {
     }
   });
   ipcMain.handle('ext:remove', async (e, id, extPath) => {
+    ctx.assertMainSender(e);
     try {
       const ses = session.fromPartition(ctx.PARTITION);
       const extApi = ses.extensions || ses;
@@ -332,6 +334,7 @@ function registerExtensionsIpc(ctx) {
   });
   ipcMain.handle('ext:sync-upstream', () => syncUpstreamExtCatalog(true));
   ipcMain.handle('ext:install-github', async (e, catId) => {
+    ctx.assertMainSender(e);
     const item = getMergedExtCatalog().find(x => x.id === catId);
     if (!item) return { ok: false, error: '未找到该插件配置' };
     try {
@@ -400,7 +403,8 @@ function registerExtensionsIpc(ctx) {
     }
     return buf;
   }
-  ipcMain.handle('ext:install-zip', async () => {
+  ipcMain.handle('ext:install-zip', async (e) => {
+    ctx.assertMainSender(e);
     const r = await dialog.showOpenDialog(ctx.win, {
       title: '选择 Chrome 扩展安装包（.zip / .crx）',
       properties: ['openFile'],

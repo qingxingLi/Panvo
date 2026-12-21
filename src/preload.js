@@ -143,7 +143,7 @@ contextBridge.exposeInMainWorld('api', {
   mcpPickDownloadDir: () => ipcRenderer.invoke('mcp:pick-download-dir'),
   mcpFocusAiWin: winId => ipcRenderer.invoke('mcp:focus-win', winId),
   mcpCloseAiWin: winId => ipcRenderer.invoke('mcp:close-win', winId),
-  mcpSetMode: (winId, mode, bounds) => ipcRenderer.invoke('mcp:set-mode', winId, mode, bounds),
+  mcpSetMode: (winId, mode, bounds, opts) => ipcRenderer.invoke('mcp:set-mode', winId, mode, bounds, opts),
   mcpSetLocation: (winId, location, desktopBounds, opts) => ipcRenderer.invoke('mcp:set-location', winId, location, desktopBounds, opts),
   mcpBatchLocation: (winIds, location) => ipcRenderer.invoke('mcp:batch-location', winIds, location),
   mcpRestoreActive: () => ipcRenderer.invoke('mcp:restore-active'),

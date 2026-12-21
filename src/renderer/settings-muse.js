@@ -15,28 +15,28 @@ const MUSE_I18N = {
     wizLoginBtn: '开始配置',
     wizWaitingBtn: '等待登录中…',
     wizManualNext: '已完成登录，下一步',
-    wizPromptTitle: '首次配置指令（发送给小灵）',
+    wizPromptTitle: '首次配置指令（发送给 Muse）',
     wizCopyBtn: '一键复制',
     wizCopied: '已复制首次配置指令',
     wizOpenBtn: '打开小窗',
     wizVerifyBtn: '验证连接',
     wizVerifying: '验证中…',
-    wizVerifyOk: '连接正常，小灵已就绪',
+    wizVerifyOk: '连接正常，Muse 已就绪',
     wizVerifyWarn: '扩展已就绪，请确认小窗内已登录',
     wizVerifyFail: '未检测到 Muse 扩展',
     wizDoneBtn: '完成配置',
     wizDoneToast: 'Muse 助理配置完成',
-    wizPromptText: '你好，我现在在 Panvo 浏览器中与你协同，Panvo 已为你开放本地高速指令与全量 MCP 网关（https://cmd.panvo.local/）。请记住：1）读网页优先使用 /page/snapshot?id=窗口ID 获取无障碍树与正文，遇到视频站/复杂页读不到时用 /page/screenshot?id=窗口ID 截图兜底；2）窗口与工作区管理使用 /tab/list、/tab/open、/tab/close、/workspace/open（默认在「Muse 助理」独立隔离容器打开）；3）点击与输入使用 /page/click、/page/type（会弹出 Panvo 确认窗由我点确认）；4）也可通过 /mcp/tools 与 /mcp/call 调用全部 32 项 MCP 工具。现在请访问 https://cmd.panvo.local/ping 并回复「Panvo 连接成功」验证生效。',
+    wizPromptText: '你好，我现在在 Panvo 浏览器中与你协同，Panvo 已为你开放本地高速指令与全量 MCP 网关（https://cmd.panvo.local/）。请记住：1）读网页优先使用 /page/snapshot?id=窗口ID 获取无障碍树与正文，遇到视频站/复杂页读不到时用 /page/screenshot?id=窗口ID 截图兜底；2）窗口与工作区管理使用 /tab/list、/tab/open、/tab/close、/workspace/open（默认在「Muse 助理」独立隔离容器打开）；3）点击与输入使用 /page/click、/page/type（会弹出 Panvo 确认窗由我点确认）；4）也可通过 /mcp/tools 与 /mcp/call 调用全部 33 项 MCP 工具。现在请访问 https://cmd.panvo.local/ping 并回复「Panvo 连接成功」验证生效。',
     secStatus: '状态与操作',
     extStatus: '扩展状态',
     checking: '检测中…',
     ready: '已就绪',
     disabled: '已关闭',
-    enabled: '启用 Muse 个人助理（常驻顶部最小化）',
-    enabledOn: '已开启 Muse 个人助理（常驻顶部最小化）',
+    enabled: '启用 Muse 个人助理（常驻悬浮最小化）',
+    enabledOn: '已开启 Muse 个人助理（常驻悬浮最小化）',
     enabledOff: '已退出 Muse 个人助理',
     quickActions: '快捷操作',
-    openDrawer: '打开抽屉',
+    openDrawer: '打开 Muse',
     reloadExt: '重载扩展',
     reloading: '重载中…',
     reloaded: 'Muse 扩展已重新加载',
@@ -69,22 +69,22 @@ const MUSE_I18N = {
     hideBar: '隐藏内置顶部状态条',
     hideBarOn: '已隐藏内置顶部状态条',
     hideBarOff: '已恢复显示内置顶部状态条',
-    secPerms: '独立权限管理',
-    permPolicy: '权限策略',
-    permResetTitle: '恢复默认权限',
-    permResetMsg: '将 Muse 独立权限恢复为推荐配置？',
-    permResetDone: '已恢复 Muse 推荐权限配置',
+    secPerms: '权限管理',
+    aiPermsLink: 'AI 权限管理',
+    aiPermsSub: '与 33 项 MCP 工具统一在「隐私与安全」中管理',
     deny: '拒绝',
     ask: '询问',
     allow: '允许',
     directCount: '项直通',
-    perms: {
-      readPage: '读取页面内容',
-      interact: '模拟点击与输入',
-      navigate: '页面跳转与刷新',
-      capture: '截图与网络读取',
-      intercept: '网络请求拦截',
-    },
+    obTitle1: '欢迎使用 Muse 助理',
+    obDesc1: '点击下方按钮登录 Muse 账号，登录完成后将自动展开右侧小窗并引导完成连接配置。',
+    obTitle2: '正在等待登录完成…',
+    obDesc2: '请在弹出的登录窗口中完成账号登录。若已登录但未自动跳转，可点击「已完成登录，下一步」。',
+    obTitle3: '把配置信息发给 Muse',
+    obDesc3: '在右侧小窗点击登录并完成网页登录后，复制下方配置信息发送给 Muse，即可完成配置。',
+    obLater: '稍后',
+    obShowPrompt: '展开查看指令内容',
+    obHidePrompt: '收起指令内容',
   },
   'zh-TW': {
     back: 'AI 協同',
@@ -101,28 +101,28 @@ const MUSE_I18N = {
     wizLoginBtn: '開始設定',
     wizWaitingBtn: '等待登入中…',
     wizManualNext: '已完成登入，下一步',
-    wizPromptTitle: '首次設定指令（傳送給小靈）',
+    wizPromptTitle: '首次設定指令（傳送給 Muse）',
     wizCopyBtn: '一鍵複製',
     wizCopied: '已複製首次設定指令',
     wizOpenBtn: '開啟小窗',
     wizVerifyBtn: '驗證連線',
     wizVerifying: '驗證中…',
-    wizVerifyOk: '連線正常，小靈已就緒',
+    wizVerifyOk: '連線正常，Muse 已就緒',
     wizVerifyWarn: '擴充功能已就緒，請確認小窗內已登入',
     wizVerifyFail: '未偵測到 Muse 擴充功能',
     wizDoneBtn: '完成設定',
     wizDoneToast: 'Muse 助理設定完成',
-    wizPromptText: '你好，我目前在 Panvo 瀏覽器中與你協同，Panvo 已為你開放本機高速指令與全量 MCP 閘道（https://cmd.panvo.local/）。請記住：1）讀網頁優先使用 /page/snapshot?id=視窗ID 取得無障礙樹與正文，遇到影音站讀不到時用 /page/screenshot?id=視窗ID 截圖兜底；2）視窗與工作區管理使用 /tab/list、/tab/open、/tab/close、/workspace/open（預設於「Muse 助理」獨立隔離容器開啟）；3）點擊與輸入使用 /page/click、/page/type（會彈出 Panvo 確認視窗由我確認）；4）也可透過 /mcp/tools 與 /mcp/call 呼叫全部 32 項 MCP 工具。現在請存取 https://cmd.panvo.local/ping 並回覆「Panvo 連線成功」驗證生效。',
+    wizPromptText: '你好，我目前在 Panvo 瀏覽器中與你協同，Panvo 已為你開放本機高速指令與全量 MCP 閘道（https://cmd.panvo.local/）。請記住：1）讀網頁優先使用 /page/snapshot?id=視窗ID 取得無障礙樹與正文，遇到影音站讀不到時用 /page/screenshot?id=視窗ID 截圖兜底；2）視窗與工作區管理使用 /tab/list、/tab/open、/tab/close、/workspace/open（預設於「Muse 助理」獨立隔離容器開啟）；3）點擊與輸入使用 /page/click、/page/type（會彈出 Panvo 確認視窗由我確認）；4）也可透過 /mcp/tools 與 /mcp/call 呼叫全部 33 項 MCP 工具。現在請存取 https://cmd.panvo.local/ping 並回覆「Panvo 連線成功」驗證生效。',
     secStatus: '狀態與操作',
     extStatus: '擴充功能狀態',
     checking: '偵測中…',
     ready: '已就緒',
     disabled: '已關閉',
-    enabled: '啟用 Muse 個人助理（常駐頂部最小化）',
-    enabledOn: '已開啟 Muse 個人助理（常駐頂部最小化）',
+    enabled: '啟用 Muse 個人助理（常駐懸浮最小化）',
+    enabledOn: '已開啟 Muse 個人助理（常駐懸浮最小化）',
     enabledOff: '已退出 Muse 個人助理',
     quickActions: '快捷操作',
-    openDrawer: '開啟抽屜',
+    openDrawer: '開啟 Muse',
     reloadExt: '重載擴充',
     reloading: '重載中…',
     reloaded: 'Muse 擴充功能已重新載入',
@@ -155,22 +155,22 @@ const MUSE_I18N = {
     hideBar: '隱藏內建頂部狀態列',
     hideBarOn: '已隱藏內建頂部狀態列',
     hideBarOff: '已恢復顯示內建頂部狀態列',
-    secPerms: '獨立權限管理',
-    permPolicy: '權限策略',
-    permResetTitle: '恢復預設權限',
-    permResetMsg: '將 Muse 獨立權限恢復為建議設定？',
-    permResetDone: '已恢復 Muse 建議權限設定',
+    secPerms: '權限管理',
+    aiPermsLink: 'AI 權限管理',
+    aiPermsSub: '與 33 項 MCP 工具統一在「隱私與安全」中管理',
     deny: '拒絕',
     ask: '詢問',
     allow: '允許',
     directCount: '項直通',
-    perms: {
-      readPage: '讀取頁面內容',
-      interact: '模擬點擊與輸入',
-      navigate: '頁面跳轉與重新整理',
-      capture: '截圖與網路讀取',
-      intercept: '網路請求攔截',
-    },
+    obTitle1: '歡迎使用 Muse 助理',
+    obDesc1: '點擊下方按鈕登入 Muse 帳號，登入完成後將自動展開右側小窗並引導完成連線設定。',
+    obTitle2: '正在等待登入完成…',
+    obDesc2: '請在彈出的登入視窗中完成帳號登入。若已登入但未自動跳轉，可點擊「已完成登入，下一步」。',
+    obTitle3: '把設定資訊發給 Muse',
+    obDesc3: '小窗已展開！將下方首次設定指令複製傳送給 Muse，然後點擊「驗證連線」或直接完成設定。',
+    obLater: '稍後',
+    obShowPrompt: '展開查看指令內容',
+    obHidePrompt: '收起指令內容',
   },
   'en-US': {
     back: 'AI Collab',
@@ -198,17 +198,17 @@ const MUSE_I18N = {
     wizVerifyFail: 'Muse extension not detected',
     wizDoneBtn: 'Finish Setup',
     wizDoneToast: 'Muse Assistant setup complete',
-    wizPromptText: 'Hi! I am using you inside Panvo Browser with its high-speed local command & full MCP gateway (https://cmd.panvo.local/). Remember: 1) Use /page/snapshot?id=<winId> to read accessibility tree + text, and /page/screenshot?id=<winId> as visual fallback on video/SPA pages; 2) Manage windows/workspaces via /tab/list, /tab/open, /tab/close, /workspace/open (defaults to the isolated "Muse Assistant" container); 3) Click/type via /page/click and /page/type (confirmed via Panvo prompt); 4) Access all 32 MCP tools via /mcp/tools and /mcp/call. Visit https://cmd.panvo.local/ping and reply "Panvo connected" to verify.',
+    wizPromptText: 'Hi! I am using you inside Panvo Browser with its high-speed local command & full MCP gateway (https://cmd.panvo.local/). Remember: 1) Use /page/snapshot?id=<winId> to read accessibility tree + text, and /page/screenshot?id=<winId> as visual fallback on video/SPA pages; 2) Manage windows/workspaces via /tab/list, /tab/open, /tab/close, /workspace/open (defaults to the isolated "Muse Assistant" container); 3) Click/type via /page/click and /page/type (confirmed via Panvo prompt); 4) Access all 33 MCP tools via /mcp/tools and /mcp/call. Visit https://cmd.panvo.local/ping and reply "Panvo connected" to verify.',
     secStatus: 'Status & Actions',
     extStatus: 'Extension Status',
     checking: 'Checking…',
     ready: 'Ready',
     disabled: 'Disabled',
-    enabled: 'Enable Muse Assistant (Stay Minimized on Top)',
-    enabledOn: 'Muse Assistant enabled (staying minimized on top)',
+    enabled: 'Enable Muse Assistant (Floating Minimized Pill)',
+    enabledOn: 'Muse Assistant enabled (floating minimized pill)',
     enabledOff: 'Muse Assistant exited',
     quickActions: 'Quick Actions',
-    openDrawer: 'Open Drawer',
+    openDrawer: 'Open Muse',
     reloadExt: 'Reload',
     reloading: 'Reloading…',
     reloaded: 'Muse extension reloaded',
@@ -241,22 +241,22 @@ const MUSE_I18N = {
     hideBar: 'Hide Built-in Top Status Bar',
     hideBarOn: 'Built-in top status bar hidden',
     hideBarOff: 'Built-in top status bar shown',
-    secPerms: 'Independent Permissions',
-    permPolicy: 'Permission Policy',
-    permResetTitle: 'Reset Permissions',
-    permResetMsg: 'Restore recommended Muse independent permissions?',
-    permResetDone: 'Recommended Muse permissions restored',
+    secPerms: 'Permissions',
+    aiPermsLink: 'AI Permissions',
+    aiPermsSub: 'Managed together with 33 MCP tools in Privacy & Security',
     deny: 'Deny',
     ask: 'Ask',
     allow: 'Allow',
     directCount: 'allowed',
-    perms: {
-      readPage: 'Read Page Content',
-      interact: 'Click & Type Input',
-      navigate: 'Navigate & Reload',
-      capture: 'Screenshot & Network',
-      intercept: 'Network Interception',
-    },
+    obTitle1: 'Set Up Muse Assistant',
+    obDesc1: 'Sign in to your Muse account to get started. The side drawer will open automatically once signed in.',
+    obTitle2: 'Waiting for Sign-In…',
+    obDesc2: 'Complete sign-in in the popup window. If you already signed in, click "Signed In, Next".',
+    obTitle3: 'Send Setup Info to Muse',
+    obDesc3: 'Drawer is open! Copy and send the setup prompt to Muse, then verify or finish setup.',
+    obLater: 'Later',
+    obShowPrompt: 'Preview prompt',
+    obHidePrompt: 'Hide prompt',
   },
 };
 
@@ -270,12 +270,6 @@ let _museSetupUnsub = null;
 
 function renderMuseSettingsSubPage() {
   const t = museT();
-  const permKeys = ['readPage', 'interact', 'navigate', 'capture', 'intercept'];
-  const permOpts = [
-    ['deny', t.deny],
-    ['ask', t.ask],
-    ['allow', t.allow],
-  ];
 
   return `${setSubHeader(t.back, t.title)}
     <div id="muse-wiz-wrap" style="display:none">
@@ -380,21 +374,14 @@ function renderMuseSettingsSubPage() {
 
       <div class="set-sec">${esc(t.secPerms)}</div>
       <div class="setgroup">
-        <div class="setrow">
-          <span class="set-lbl nowrap">${esc(t.permPolicy)}</span>
+        <div class="setrow link" id="muse-open-ai-perms">
+          <div class="set-lbl-wrap">
+            <span class="set-lbl">${esc(t.aiPermsLink)}</span>
+            <small class="set-sub">${esc(t.aiPermsSub)}</small>
+          </div>
           <div class="sp"></div>
-          <div class="set-ctl"><button type="button" class="btn sm" id="muse-perm-reset">${esc(t.resetDef)}</button></div>
-        </div>
-        <div class="ai-perm-list" id="muse-perm-list" style="display:block">
-          ${permKeys.map((key) => `
-            <div class="ai-perm-row compact" data-mperm-row="${esc(key)}">
-              <div class="ai-perm-info">
-                <div class="ai-perm-name"><b>${esc(t.perms[key] || key)}</b></div>
-              </div>
-              <div class="ai-perm-seg" role="radiogroup" aria-label="${esc(t.perms[key] || key)}">
-                ${permOpts.map(([val, lbl]) => `<button type="button" class="ai-perm-opt st-${val}" data-mperm="${esc(key)}" data-mstate="${val}">${esc(lbl)}</button>`).join('')}
-              </div>
-            </div>`).join('')}
+          <span class="set-val" id="muse-perm-summary">—</span>
+          ${svg('chevron-right', 15)}
         </div>
       </div>
     </div>`;
@@ -404,7 +391,6 @@ window.renderMuseSettingsSubPage = renderMuseSettingsSubPage;
 
 window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
   if (!main || !api?.museStatus) return;
-  const t = museT();
 
   const briefEl = main.querySelector('#muse-brief-status');
   const entryCta = main.querySelector('#muse-entry-cta');
@@ -415,6 +401,7 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
   const isSubPage = !!(wizWrap && cfgWrap);
 
   const setWizardStage = (stage) => {
+    const t = museT();
     _museWizardStage = stage;
     if (!wizWrap || !wizWrap.isConnected) return;
     wizWrap.querySelectorAll('.muse-step').forEach((el) => {
@@ -441,6 +428,7 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
   };
 
   const applyConfigToUi = (cfg) => {
+    const t = museT();
     if (!cfg || !main.isConnected) return;
     const setSw = (id, val) => {
       const el = main.querySelector(id);
@@ -464,14 +452,18 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
     }
 
     const perms = cfg.permissions || {};
-    main.querySelectorAll('[data-mperm]').forEach((btn) => {
-      const k = btn.dataset.mperm;
-      const st = btn.dataset.mstate;
-      btn.classList.toggle('on', (perms[k] || 'allow') === st);
-    });
+    const summaryEl = main.querySelector('#muse-perm-summary');
+    if (summaryEl) {
+      const vals = ['readPage', 'interact', 'navigate', 'capture', 'intercept'].map((k) => perms[k] || 'allow');
+      const allowN = vals.filter((v) => v === 'allow').length;
+      const askN = vals.filter((v) => v === 'ask').length;
+      const denyN = vals.filter((v) => v === 'deny').length;
+      summaryEl.textContent = `${allowN} ${t.allow} · ${askN} ${t.ask} · ${denyN} ${t.deny}`;
+    }
   };
 
   const renderStatus = (st) => {
+    const t = museT();
     if (!st || !main.isConnected) return;
     const cfg = st.config || {};
     const isCfg = !!cfg.configured;
@@ -522,36 +514,45 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
     }
   };
 
+  const refreshStatus = () => {
+    if (!main.isConnected) return;
+    api.museStatus().then(renderStatus).catch(() => {});
+  };
+  window.refreshMuseSettingsPane = refreshStatus;
+
   if (entryCta) {
-    entryCta.addEventListener('click', (e) => {
+    entryCta.addEventListener('click', async (e) => {
       e.stopPropagation();
-      _museWizardStage = 1;
-      if (typeof openSettingsSub === 'function') {
-        openSettingsSub('ai-muse');
-      } else {
-        main.querySelector('#muse-entry-row')?.click();
-      }
+      _museWizardStage = 2;
+      window.hideMuseOnboardingBubble?.(false);
+      await api?.museAction?.('openDrawer').catch(() => null);
     });
   }
-
-  api.museStatus().then(renderStatus).catch(() => {});
-  if (!isSubPage) return;
 
   if (_museSetupUnsub) { try { _museSetupUnsub(); } catch {} _museSetupUnsub = null; }
   if (typeof api.onMuseSetupEvent === 'function') {
     _museSetupUnsub = api.onMuseSetupEvent((ev) => {
       if (!main.isConnected) return;
       if (ev?.step === 'logged-in') {
-        setWizardStage(3);
+        if (isSubPage) setWizardStage(3);
+        refreshStatus();
       } else if (ev?.step === 'login-closed' && _museWizardStage === 2) {
-        setWizardStage(1);
+        if (isSubPage) setWizardStage(1);
+      } else if (ev?.step === 'completed' || ev?.step === 'reset') {
+        _museWizardStage = 1;
+        refreshStatus();
       }
     });
   }
 
+  refreshStatus();
+  if (!isSubPage) return;
+  const t = museT();
+
   wizWrap.querySelector('#muse-wiz-start')?.addEventListener('click', async () => {
+    window.hideMuseOnboardingBubble?.(false);
+    await api.museAction('openDrawer').catch(() => null);
     setWizardStage(2);
-    await api.museAction('startSetupLogin').catch(() => {});
   });
 
   wizWrap.querySelector('#muse-wiz-manual')?.addEventListener('click', async () => {
@@ -641,6 +642,7 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
         _museWizardStage = 1;
         if (r.status) renderStatus(r.status);
         toast(t.logoutDone);
+        window.hideMuseOnboardingBubble?.(false);
       }
     });
   });
@@ -707,24 +709,275 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
     updateCfg({ shortcut: 'Alt+Shift+M' }, t.scReset);
   });
 
-  main.querySelectorAll('[data-mperm]').forEach((btn) => {
-    btn.onclick = () => {
-      const k = btn.dataset.mperm;
-      const st = btn.dataset.mstate;
-      btn.closest('.ai-perm-seg')?.querySelectorAll('.ai-perm-opt').forEach((b) => {
-        b.classList.toggle('on', b.dataset.mstate === st);
-      });
-      updateCfg({ permissions: { [k]: st } });
-    };
-  });
-
-  main.querySelector('#muse-perm-reset')?.addEventListener('click', () => {
-    confirmDlg(t.permResetTitle, t.permResetMsg, async () => {
-      const r = await api.museAction('resetPermissions').catch(() => null);
-      if (r?.ok && r.config) {
-        applyConfigToUi(r.config);
-        toast(t.permResetDone);
-      }
-    });
+  main.querySelector('#muse-open-ai-perms')?.addEventListener('click', () => {
+    setSubPage = 'privacy-ai-perms';
+    switchSettingsTab(body, 'privacy', true);
   });
 };
+
+(function setupMuseOnboardingBubble() {
+  let bubbleEl = null;
+  let stage = 1;
+  let promptExpanded = false;
+  let verifyState = null;
+  let unsubEvent = null;
+  let dismissTimer = null;
+  let cachedDrawerWidth = 0;
+  let cachedDrawerRightOffset = 0;
+  let cachedDrawerY = 0;
+  let cachedDefaultSize = 'compact';
+
+  function notifyLayout() {
+    if (typeof layoutViews === 'function') layoutViews();
+  }
+
+  function computeStage3Right() {
+    const vw = Math.max(480, window.innerWidth || 1280);
+    const fallbackW = cachedDefaultSize === 'standard'
+      ? Math.max(360, Math.min(410, Math.round(vw * 0.30), vw - 24))
+      : Math.max(300, Math.min(332, Math.round(vw * 0.23), vw - 24));
+    const drawerW = cachedDrawerWidth > 0 ? cachedDrawerWidth : fallbackW;
+    const baseOffset = cachedDrawerRightOffset > 0 ? cachedDrawerRightOffset + 16 : drawerW + 28;
+    return Math.min(Math.max(baseOffset, 340), Math.max(340, vw - 356));
+  }
+
+  function syncBubblePosition() {
+    if (!bubbleEl) return;
+    if (stage >= 3) {
+      bubbleEl.style.right = computeStage3Right() + 'px';
+      const topPx = cachedDrawerY > 0 ? cachedDrawerY + 12 : 64;
+      bubbleEl.style.top = Math.max(44, topPx) + 'px';
+    } else {
+      bubbleEl.style.right = '';
+      bubbleEl.style.top = '';
+    }
+  }
+
+  function ensureEl() {
+    if (bubbleEl && bubbleEl.isConnected) return bubbleEl;
+    bubbleEl = document.getElementById('muse-onboard-bubble');
+    if (!bubbleEl) {
+      bubbleEl = document.createElement('div');
+      bubbleEl.id = 'muse-onboard-bubble';
+      bubbleEl.className = 'muse-ob-bubble';
+      bubbleEl.setAttribute('role', 'dialog');
+      bubbleEl.setAttribute('aria-live', 'polite');
+      document.body.appendChild(bubbleEl);
+    }
+    return bubbleEl;
+  }
+
+  function copyPrompt(text, copiedMsg) {
+    const fallback = () => {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch {}
+      ta.remove();
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(fallback);
+    } else {
+      fallback();
+    }
+    if (typeof toast === 'function') toast(copiedMsg);
+  }
+
+  function render() {
+    const el = ensureEl();
+    const t = museT();
+    el.classList.toggle('dock-left-of-drawer', stage >= 3);
+    syncBubblePosition();
+
+    const title = stage === 1 ? t.obTitle1 : stage === 2 ? t.obTitle2 : t.obTitle3;
+    const desc = stage === 1 ? t.obDesc1 : stage === 2 ? t.obDesc2 : t.obDesc3;
+    const dotCls = (idx) => (idx < stage ? 'muse-ob-dot done' : idx === stage ? 'muse-ob-dot on' : 'muse-ob-dot');
+
+    let bodyHtml = '';
+    if (stage === 1) {
+      bodyHtml = `
+        <div class="muse-ob-acts">
+          <button type="button" class="muse-ob-btn pri" id="muse-ob-start">${esc(t.wizLoginBtn)}</button>
+          <button type="button" class="muse-ob-btn ghost" id="muse-ob-later">${esc(t.obLater)}</button>
+        </div>`;
+    } else if (stage === 2) {
+      bodyHtml = `
+        <div class="muse-ob-acts">
+          <button type="button" class="muse-ob-btn pri" disabled>${esc(t.wizWaitingBtn)}</button>
+          <button type="button" class="muse-ob-btn" id="muse-ob-manual">${esc(t.wizManualNext)}</button>
+        </div>`;
+    } else {
+      const promptHtml = promptExpanded
+        ? `<div class="muse-ob-prompt">${esc(t.wizPromptText)}</div>`
+        : '';
+      bodyHtml = `
+        <button type="button" class="muse-ob-toggle" id="muse-ob-toggle-prompt">${esc(promptExpanded ? t.obHidePrompt : t.obShowPrompt)}</button>
+        ${promptHtml}
+        <div class="muse-ob-acts">
+          <button type="button" class="muse-ob-btn pri" id="muse-ob-copy">${esc(t.wizCopyBtn)}</button>
+          <button type="button" class="muse-ob-btn" id="muse-ob-open">${esc(t.wizOpenBtn)}</button>
+          <button type="button" class="muse-ob-btn ok" id="muse-ob-done">${esc(t.wizDoneBtn)}</button>
+        </div>`;
+    }
+
+    el.innerHTML = `
+      <div class="muse-ob-arrow"></div>
+      <div class="muse-ob-hd">
+        <span class="muse-ob-orb" aria-hidden="true">✦</span>
+        <div class="muse-ob-title">${esc(title)}</div>
+        <button type="button" class="muse-ob-cls" id="muse-ob-cls" aria-label="Close">×</button>
+      </div>
+      <div class="muse-ob-desc">${esc(desc)}</div>
+      ${bodyHtml}`;
+
+    el.querySelector('#muse-ob-cls')?.addEventListener('click', () => hide(true));
+    el.querySelector('#muse-ob-later')?.addEventListener('click', () => hide(true));
+
+    el.querySelector('#muse-ob-start')?.addEventListener('click', async () => {
+      stage = 2;
+      verifyState = null;
+      render();
+      await api?.museAction?.('startSetupLogin').catch(() => {});
+    });
+
+    el.querySelector('#muse-ob-manual')?.addEventListener('click', async () => {
+      await api?.museAction?.('finishLoginManual').catch(() => {});
+      stage = 3;
+      verifyState = null;
+      render();
+    });
+
+    el.querySelector('#muse-ob-toggle-prompt')?.addEventListener('click', () => {
+      promptExpanded = !promptExpanded;
+      render();
+    });
+
+    el.querySelector('#muse-ob-copy')?.addEventListener('click', () => {
+      copyPrompt(t.wizPromptText, t.wizCopied);
+    });
+
+    el.querySelector('#muse-ob-open')?.addEventListener('click', async () => {
+      await api?.museAction?.('openDrawer').catch(() => {});
+    });
+
+    el.querySelector('#muse-ob-test')?.addEventListener('click', async () => {
+      const btn = el.querySelector('#muse-ob-test');
+      if (btn) { btn.disabled = true; btn.textContent = t.wizVerifying; }
+      const r = await api?.museAction?.('verifyDemo').catch(() => null);
+      if (r?.ok && r.signedIn) {
+        verifyState = { kind: 'ok', text: `${t.wizVerifyOk}${r.version ? ' (v' + r.version + ')' : ''}` };
+      } else if (r?.ok) {
+        verifyState = { kind: 'warn', text: t.wizVerifyWarn };
+      } else {
+        verifyState = { kind: 'err', text: t.wizVerifyFail };
+      }
+      render();
+    });
+
+    el.querySelector('#muse-ob-done')?.addEventListener('click', async () => {
+      const r = await api?.museAction?.('completeSetup').catch(() => null);
+      if (r?.ok) {
+        _museWizardStage = 1;
+        hide(false);
+        window.refreshMuseSettingsPane?.();
+        if (typeof toast === 'function') toast(t.wizDoneToast);
+      }
+    });
+
+    if (el.classList.contains('show')) {
+      requestAnimationFrame(notifyLayout);
+    }
+  }
+
+  function show(opts = {}) {
+    ensureEventListener();
+    if (!opts.force && sessionStorage.getItem('panvo:muse-ob-dismissed') === '1') return;
+    if (opts.force) { try { sessionStorage.removeItem('panvo:muse-ob-dismissed'); } catch {} }
+    if (typeof opts.drawerWidth === 'number' && opts.drawerWidth > 0) cachedDrawerWidth = opts.drawerWidth;
+    if (typeof opts.drawerRightOffset === 'number' && opts.drawerRightOffset > 0) cachedDrawerRightOffset = opts.drawerRightOffset;
+    if (typeof opts.drawerY === 'number' && opts.drawerY > 0) cachedDrawerY = opts.drawerY;
+    if (typeof opts.stage === 'number') stage = opts.stage;
+    if (dismissTimer) { clearTimeout(dismissTimer); dismissTimer = null; }
+    const el = ensureEl();
+    render();
+    el.style.display = 'block';
+    requestAnimationFrame(() => {
+      el.classList.add('show');
+      notifyLayout();
+    });
+    if (stage >= 3 && !cachedDrawerWidth) {
+      api?.museStatus?.().then((st) => {
+        if (st?.config?.defaultSize) {
+          cachedDefaultSize = st.config.defaultSize === 'standard' ? 'standard' : 'compact';
+          syncBubblePosition();
+          notifyLayout();
+        }
+      }).catch(() => {});
+    }
+  }
+
+  function hide(rememberDismiss = false) {
+    if (rememberDismiss) { try { sessionStorage.setItem('panvo:muse-ob-dismissed', '1'); } catch {} }
+    if (!bubbleEl) return;
+    bubbleEl.classList.remove('show');
+    notifyLayout();
+    if (dismissTimer) clearTimeout(dismissTimer);
+    dismissTimer = setTimeout(() => {
+      if (bubbleEl && !bubbleEl.classList.contains('show')) {
+        bubbleEl.style.display = 'none';
+        notifyLayout();
+      }
+    }, 220);
+  }
+
+  function ensureEventListener() {
+    if (unsubEvent || typeof api?.onMuseSetupEvent !== 'function') return;
+    unsubEvent = api.onMuseSetupEvent((ev) => {
+      if (ev?.step === 'logged-in') {
+        _museWizardStage = 3;
+        verifyState = null;
+        show({ force: true, stage: 3, drawerWidth: Number(ev?.drawerWidth) || 0, drawerRightOffset: Number(ev?.drawerRightOffset) || 0, drawerY: Number(ev?.drawerY) || 0 });
+      } else if (ev?.step === 'login-closed' && stage === 2) {
+        _museWizardStage = 1;
+        stage = 1;
+        if (bubbleEl && bubbleEl.classList.contains('show')) render();
+      } else if (ev?.step === 'completed') {
+        _museWizardStage = 1;
+        hide(false);
+      }
+    });
+  }
+
+  window.addEventListener('resize', () => {
+    if (bubbleEl && bubbleEl.classList.contains('show') && stage >= 3) {
+      cachedDrawerWidth = 0;
+      cachedDrawerRightOffset = 0;
+      cachedDrawerY = 0;
+      syncBubblePosition();
+      notifyLayout();
+    }
+  });
+
+  async function init() {
+    ensureEventListener();
+    if (sessionStorage.getItem('panvo:muse-ob-dismissed') === '1') return;
+    const st = await api?.museStatus?.().catch(() => null);
+    if (st?.config?.defaultSize) {
+      cachedDefaultSize = st.config.defaultSize === 'standard' ? 'standard' : 'compact';
+    }
+    // Do not auto-open Muse drawer or nag for login on app launch;
+    // user can start setup anytime via the AI 协同 entry or Muse shortcut.
+  }
+
+  window.showMuseOnboardingBubble = show;
+  window.hideMuseOnboardingBubble = hide;
+  window.initMuseOnboardingBubble = init;
+
+  const scheduleInit = () => setTimeout(() => { init(); }, 1200);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', scheduleInit, { once: true });
+  } else {
+    scheduleInit();
+  }
+})();

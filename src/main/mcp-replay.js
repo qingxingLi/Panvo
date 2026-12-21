@@ -134,7 +134,7 @@ function createMcpReplay({
     return { saved: true, name: saveName, stepCount: rec.steps.length, steps: rec.steps };
   }
 
-  async function replayRecording(id, wc, args) {
+  async function replayRecording(id, wc, args, opts = {}) {
     const cfg = getConfig();
     if (!args.name && !Array.isArray(args.steps)) {
       const list = Object.values(cfg.recordings || {}).map(r => ({ name: r.name, stepCount: r.steps?.length || 0, savedAt: r.savedAt }));
@@ -205,7 +205,9 @@ function createMcpReplay({
           el.scrollIntoView({ block: 'center', inline: 'center' });
           const r = el.getBoundingClientRect();
           if (r.width === 0 && r.height === 0) return null;
-          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+          const name = (el.getAttribute('aria-label') || el.innerText || el.value || '').trim().slice(0, 120);
+          const role = (el.getAttribute('role') || el.tagName || '').toLowerCase();
+          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), name, role };
         })()`, false, id);
         if (pt) return pt;
         await sleep(200);
@@ -254,6 +256,14 @@ function createMcpReplay({
       } else if (st.type === 'click') {
         const pt = await findLocatorPt(st.locator);
         if (!pt) { failedStep = { index: i, type: 'click', ok: false, error: 'Element not found', locator: st.locator }; executed.push(failedStep); break; }
+        if (typeof opts.confirmDangerousStep === 'function') {
+          const allowed = await opts.confirmDangerousStep({ name: pt.name || st.locator?.text || st.locator?.ariaLabel || '', role: pt.role || 'button', url: wc.getURL?.() || '' });
+          if (!allowed) {
+            failedStep = { index: i, type: 'click', ok: false, error: 'Denied by user dangerous-action confirmation', locator: st.locator };
+            executed.push(failedStep);
+            break;
+          }
+        }
         await dispatchMouseClick(wc, pt.x, pt.y, 'left', 1, id);
         executed.push({ index: i, type: 'click', ok: true });
       } else if (st.type === 'type' || st.type === 'input') {

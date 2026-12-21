@@ -101,8 +101,9 @@ function initDownloads(ctx) {
       return allowedRoots.some(root => resolved === root || resolved.startsWith(root + path.sep));
     } catch { return false; }
   }
-  ipcMain.on('show-file', (e, p) => { if (isAllowedLocalOpenPath(p)) shell.showItemInFolder(p); });
+  ipcMain.on('show-file', (e, p) => { try { ctx.assertMainSender(e); } catch { return; } if (isAllowedLocalOpenPath(p)) shell.showItemInFolder(p); });
   ipcMain.handle('download:pause', (e, id) => {
+    ctx.assertMainSender(e);
     const item = activeDownloads.get(String(id));
     const rec = (ctx.store.downloads || []).find(d => String(d.id) === String(id));
     if (item && !item.isPaused()) {
@@ -114,6 +115,7 @@ function initDownloads(ctx) {
     return { ok: false };
   });
   ipcMain.handle('download:resume', (e, id) => {
+    ctx.assertMainSender(e);
     const key = String(id);
     const item = activeDownloads.get(key);
     const rec = (ctx.store.downloads || []).find(d => String(d.id) === key);
@@ -139,6 +141,7 @@ function initDownloads(ctx) {
     return { ok: false };
   });
   ipcMain.handle('download:cancel', (e, id) => {
+    ctx.assertMainSender(e);
     const key = String(id);
     const item = activeDownloads.get(key);
     const rec = (ctx.store.downloads || []).find(d => String(d.id) === key);
@@ -157,6 +160,7 @@ function initDownloads(ctx) {
     return { ok: true };
   });
   ipcMain.handle('download:open', async (e, filePath) => {
+    ctx.assertMainSender(e);
     if (!isAllowedLocalOpenPath(filePath)) return { ok: false, error: '文件不存在、已被移动或不在允许的目录中' };
     const err = await shell.openPath(filePath);
     return err ? { ok: false, error: err } : { ok: true };

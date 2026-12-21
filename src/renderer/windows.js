@@ -11,7 +11,7 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
   const left=Math.round(Math.max(12,Math.min(innerWidth-w-12,rawLeft)));
   const rawTop=Math.round((innerHeight-DOCK_SAFE-h)/2+cascade*18-32);
   const top=Math.round(Math.max(TOP_BAR+6,Math.min(innerHeight-DOCK_SAFE-h,rawTop)));
-  const initZ=noFocus?Math.max(5,zTop-1):++zTop;
+  const initZ=noFocus?Math.max(25,zTop-1):++zTop;
   Object.assign(el.style,{width:w+'px',height:h+'px',left:left+'px',top:top+'px',zIndex:initZ});
   el.innerHTML=`
    ${kind==='web'?'<div class="focus-trigger"></div>':''}
@@ -135,15 +135,21 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
   return W;
 }
 function bumpWinZ(W){
-  if(W.pinned){
+  if(W.aiManaged&&W.aiPip){
+    if(++zAiPipTop>22){
+      const aps=[...windows.values()].filter(w=>w.aiManaged&&w.aiPip).sort((a,b)=>(+a.el.style.zIndex||0)-(+b.el.style.zIndex||0));
+      let z=10;aps.forEach(w=>{w.el.style.zIndex=Math.min(22,z++);});zAiPipTop=Math.min(22,z);
+    }
+    W.el.style.zIndex=Math.min(22,zAiPipTop);
+  }else if(W.pinned){
     if(++zPinTop>255){
-      const ps=[...windows.values()].filter(w=>w.pinned).sort((a,b)=>(+a.el.style.zIndex||0)-(+b.el.style.zIndex||0));
+      const ps=[...windows.values()].filter(w=>w.pinned&&!(w.aiManaged&&w.aiPip)).sort((a,b)=>(+a.el.style.zIndex||0)-(+b.el.style.zIndex||0));
       let z=155;ps.forEach(w=>{w.el.style.zIndex=z++;});zPinTop=z;
     }
     W.el.style.zIndex=zPinTop;
   }else{
     if(++zTop>140){
-      const ns=[...windows.values()].filter(w=>!w.pinned).sort((a,b)=>(+a.el.style.zIndex||0)-(+b.el.style.zIndex||0));
+      const ns=[...windows.values()].filter(w=>!w.pinned&&!(w.aiManaged&&w.aiPip)).sort((a,b)=>(+a.el.style.zIndex||0)-(+b.el.style.zIndex||0));
       let z=25;ns.forEach(w=>{w.el.style.zIndex=z++;});zTop=z;
     }
     W.el.style.zIndex=zTop;
@@ -822,8 +828,9 @@ function dragWindow(key){
         if(!W.aiPip){
           const nw=W.el.offsetWidth||parseFloat(W.el.style.width)||0,nh=W.el.offsetHeight||parseFloat(W.el.style.height)||0;
           if(nw>=640&&nh>=420)W._aiNormalRect={left:ox,top:oy,width:nw,height:nh};
-          W.aiPip=true;W.pinned=true;W.maxed=false;W.fullscreen=false;
-          W.el.classList.add('ai-pip','pinned');W.el.classList.remove('maxed','focused','win-fs');
+          W.aiPip=true;W.pinned=false;W.maxed=false;W.fullscreen=false;
+          W.el.classList.add('ai-pip');W.el.classList.remove('pinned','maxed','focused','win-fs');
+          bumpWinZ(W);
         }
         W._customDesktopBounds=null;
         api.mcpSetLocation?.(W.id,'drawer',null).catch(()=>{});
@@ -1049,7 +1056,7 @@ function _layoutViewsNow(){
   const overlayOpen=!!document.querySelector('.overlay.open');
   const modalOpen=!!document.querySelector('.modal.open');
   const floatRects=[
-    ...['#sh-drop.show','#eng-drop.show','#green-pop.show','#ctx.open','#folder-pop.open','#desk-editbar.show'].map(sel=>$(sel)).filter(Boolean),
+    ...['#sh-drop.show','#eng-drop.show','#green-pop.show','#ctx.open','#folder-pop.open','#desk-editbar.show','#muse-onboard-bubble.show'].map(sel=>$(sel)).filter(Boolean),
     ...document.querySelectorAll('#panvo-alerts .panvo-alert'),
   ].map(el=>el.getBoundingClientRect());
   const drawerAvoid=window.panvoAiDrawer?.getAvoidRect?.();
@@ -1298,7 +1305,7 @@ async function animateAiPipFlip(W,to,done,opts){
     if(W._animGen!==gen||W.closing||!W.el.isConnected){W._pipFlipping=false;return;}
     const targetBounds=calcBodyBounds(W,to,false);
     if(opts?.syncMcp&&opts?.mode){
-      api.mcpSetMode?.(W.id,opts.mode,targetBounds).catch(()=>{});
+      api.mcpSetMode?.(W.id,opts.mode,targetBounds,opts.mcpOpts).catch(()=>{});
     }else{
       api.winPreAdapt(W.id,targetBounds,{immediate:true,allowReload:false});
     }
@@ -1334,7 +1341,7 @@ async function animateAiPipFlip(W,to,done,opts){
     finishFlip();
   }
 }
-function setAiPipMode(W,isPip,fromUser=true){
+function setAiPipMode(W,isPip,fromUser=true,opts=null){
   if(!W||!W.aiManaged||W.closing)return;
   const targetPip=!!isPip;
   if(W.aiPip===targetPip&&W._aiModeReady)return;
@@ -1356,11 +1363,12 @@ function setAiPipMode(W,isPip,fromUser=true){
       const fromRect=W.el.getBoundingClientRect();
       const drawerOpen=!!document.getElementById('ai-drawer')?.classList.contains('open');
       const willAnimateShrink=!!(window.panvoAiAnim&&fromRect.width>0&&fromRect.height>0);
-      W.aiPip=true;W.pinned=true;W.maxed=false;W.fullscreen=false;
+      W.aiPip=true;W.pinned=false;W.maxed=false;W.fullscreen=false;
       W.aiLocation='drawer';W.aiReturnLocation=null;
       W._enteringDrawer=drawerOpen&&willAnimateShrink;
-      W.el.classList.add('ai-pip','pinned','in-drawer');
-      W.el.classList.remove('focused','maxed','win-fs');
+      W.el.classList.add('ai-pip','in-drawer');
+      W.el.classList.remove('pinned','focused','maxed','win-fs');
+      bumpWinZ(W);
       api.winBounds?.(W.id,null);
       api.mcpSetMode?.(W.id,'pip').catch(()=>{});
       window.panvoWinElements?.setElementContainer?.(W.id,'drawer');
@@ -1385,11 +1393,10 @@ function setAiPipMode(W,isPip,fromUser=true){
     }
     const wasExpanded=!W.aiPip;
     const shrinkFromRect=(wasExpanded&&fromUser!==false&&!W.minimized&&W.el.offsetWidth>=10)?W.el.getBoundingClientRect():null;
-    W.aiPip=true;W.pinned=true;W.maxed=false;W.fullscreen=false;
-    W.el.classList.add('ai-pip','pinned');
-    W.el.classList.remove('focused','maxed','win-fs');
-    if(++zPinTop>255)zPinTop=155;
-    W.el.style.zIndex=zPinTop;
+    W.aiPip=true;W.pinned=false;W.maxed=false;W.fullscreen=false;
+    W.el.classList.add('ai-pip');
+    W.el.classList.remove('pinned','focused','maxed','win-fs');
+    bumpWinZ(W);
     const pr=aiPipRect(W);
     const to={l:pr.left,t:pr.top,w:pr.width,h:pr.height};
     if(W.minimized||W.el.offsetWidth<10){
@@ -1445,10 +1452,10 @@ function setAiPipMode(W,isPip,fromUser=true){
     const to={l:nl,t:nt,w:nw,h:nh};
     if(W.minimized||W.el.offsetWidth<10){
       Object.assign(W.el.style,{left:nl+'px',top:nt+'px',width:nw+'px',height:nh+'px'});
-      if(fromUser!==false)api.mcpSetMode?.(W.id,'normal',calcBodyBounds(W,to,false)).catch(()=>{});
+      if(fromUser!==false)api.mcpSetMode?.(W.id,'normal',calcBodyBounds(W,to,false),opts).catch(()=>{});
       reflowAiPipWindows({animate:true});renderDock();
     }else{
-      animateAiPipFlip(W,to,()=>{reflowAiPipWindows({animate:true});renderDock();},{mode:'normal',syncMcp:fromUser!==false});
+      animateAiPipFlip(W,to,()=>{reflowAiPipWindows({animate:true});renderDock();},{mode:'normal',syncMcp:fromUser!==false,mcpOpts:opts});
       reflowAiPipWindows({animate:true});renderDock();
     }
   }
@@ -2316,7 +2323,7 @@ async function renderPinnedExtBarForWin(W,list){
   if(W.el?.isConnected)render(arr||[]);
 }
 document.addEventListener('pointerdown',e=>{
-  if(!e.target.closest('.wt-ext-pin,.wt-ext'))api.closeExtPopup?.();
+  if(!e.target.closest('.wt-ext-pin,.wt-ext,#muse-onboard-bubble,#muse-wiz-wrap'))api.closeExtPopup?.();
   windows.forEach(W=>{
     if(W.kind==='web'&&W.el.querySelector('.sitepill.open')&&!e.target.closest('.sitepill'))expandAddr(W,false);
     if(W.kind==='web'&&W.popMode&&!e.target.closest('.wpop,.wt-zoom,.wt-ext,.wt-prefs'))closeWinPop(W);

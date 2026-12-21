@@ -22,6 +22,7 @@ function makeDrawerTestEnv({ viewport = { width: 1440, height: 900 }, defaultWin
         token: 'panvo_drawer_test_token_1234567890',
         allowEval: false,
         defaultWindowLocation,
+        toolPermissions: { browser_restore_windows: 'allow' },
         savedAiWindows: [],
         activeAiWindows: [],
       },
@@ -626,10 +627,10 @@ test('Regression 9: takeover handback and browser_restore_windows keep privacyLo
   assert.equal(restoredWin.aiPip, true);
   assert.equal(restoredWin.humanTakeover, false, 'restored PiP window must not be privacy-locked');
 
-  // Static guard: onWinFocused in renderer/app.js must NOT auto-expand PiP windows
+  // Static guard: onWinFocused in renderer/app.js must NOT auto-expand PiP windows on plain focus
   const appJs = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
   const onWinFocusedBlock = appJs.slice(appJs.indexOf('api.onWinFocused('), appJs.indexOf('api.onDownloads('));
-  assert.ok(!onWinFocusedBlock.includes('setAiPipMode'), 'api.onWinFocused must not auto-call setAiPipMode');
+  assert.ok(onWinFocusedBlock.includes('if(!reveal)return;'), 'api.onWinFocused must return early without reveal for PiP/drawer');
   assert.ok(onWinFocusedBlock.includes("aiLocation==='drawer'"), 'api.onWinFocused must ignore PiP and drawer AI windows');
 
   // Static guard: ai-pip-clicked is decoupled from focus events and gated on mouseDown + isCursorInAiBounds()
@@ -657,10 +658,11 @@ test('Regression 10: drawer collapse clears humanTakeover only when no pending t
   const { winId } = JSON.parse(openRes.result.content[0].text);
   const t = env.wins.get(winId);
 
-  // Case A: NO pending takeover — user manually expanded and dragged back into drawer -> clears humanTakeover
+  // Case A: NO pending takeover — watch-only expand keeps humanTakeover=false; manual takeover + collapse into drawer clears humanTakeover
   env.mcp.setAiWindowMode(winId, 'normal', true, { x: 100, y: 80, width: 1000, height: 700 });
   assert.equal(t.aiPip, false);
-  assert.equal(t.humanTakeover, true);
+  assert.equal(t.humanTakeover, false, 'watch-only expand must not lock AI until user clicks takeover');
+  t.humanTakeover = true;
   const moveResA = env.mcp.setAiWindowLocation(winId, 'drawer', { fromRenderer: true, desktopBounds: null });
   assert.equal(moveResA.ok, true);
   assert.equal(t.aiLocation, 'drawer');

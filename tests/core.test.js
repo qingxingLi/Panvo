@@ -315,3 +315,244 @@ test('renderer: #panvo-alerts clamps right offset on narrow viewports', () => {
   assert.ok(src.includes('Math.min(lay.totalRightWidth+24,maxRight)'), 'alerts right offset should be clamped to maxRight');
 });
 
+test('local-cmd: /settings/wallpaper supports custom http/https url, rejects invalid schemes, and keeps mode=next|today', async () => {
+  const { handleLocalCmd, CMD_HOST } = require('../src/main/local-cmd');
+  const sent = [];
+  let saved = 0;
+  const ctx = {
+    store: { settings: { bingIdx: 1, customWallpaper: '' } },
+    saveStoreSoon: () => { saved += 1; },
+    sendMain: (ch, payload) => { sent.push([ch, payload]); },
+  };
+
+  const wallUrl = HTTPS + 'cdn.example.local/wallpaper-4k.jpg?w=3840';
+  const rUrl = await handleLocalCmd(ctx, `${HTTPS}${CMD_HOST}/settings/wallpaper?url=${encodeURIComponent(wallUrl)}`);
+  assert.equal(rUrl.ok, true);
+  assert.equal(rUrl.data.mode, 'url');
+  assert.equal(rUrl.data.url, wallUrl);
+  assert.equal(ctx.store.settings.customWallpaper, wallUrl);
+  assert.equal(saved, 1);
+  assert.deepEqual(sent.at(-1), ['menu-action', 'local-cmd-wallpaper-sync']);
+
+  for (const bad of ['javascript:alert(1)', FILE + '/etc/passwd', '', 'not-a-url']) {
+    const rBad = await handleLocalCmd(ctx, `${HTTPS}${CMD_HOST}/settings/wallpaper?url=${encodeURIComponent(bad)}`);
+    assert.equal(rBad.ok, false);
+    assert.equal(rBad.data.error, 'INVALID_WALLPAPER_URL');
+    assert.equal(ctx.store.settings.customWallpaper, wallUrl);
+  }
+
+  const rNext = await handleLocalCmd(ctx, `${HTTPS}${CMD_HOST}/settings/wallpaper?mode=next`);
+  assert.equal(rNext.ok, true);
+  assert.equal(rNext.data.mode, 'next');
+  assert.equal(rNext.data.bingIdx, 2);
+  assert.equal(ctx.store.settings.customWallpaper, '');
+
+  const rToday = await handleLocalCmd(ctx, `${HTTPS}${CMD_HOST}/settings/wallpaper?mode=today`);
+  assert.equal(rToday.ok, true);
+  assert.equal(rToday.data.mode, 'today');
+  assert.equal(rToday.data.bingIdx, 0);
+  assert.equal(ctx.store.settings.customWallpaper, '');
+});
+
+test('badges: aiManaged windows never leak unread badges or attach hooks to personal icons', () => {
+  const { initBadges } = require('../src/main/badges');
+  const siteKey = ['douyin', 'com'].join('.');
+  const sent = [];
+  const ctx = {
+    wins: new Map(),
+    focusedId: null,
+    win: {
+      isDestroyed: () => false,
+      isFocused: () => false,
+      webContents: { send: (ch, payload) => sent.push([ch, payload]) },
+    },
+    store: { settings: { notifications: { badge: true, unreadFallback: false } }, siteBadges: {}, notifySites: {}, badgeBgSites: {}, bookmarks: [] },
+    saveStore: () => {},
+    siteKeyOf: () => siteKey,
+    iconCacheDir: () => os.tmpdir(),
+  };
+  initBadges(ctx);
+
+  // attachBadgeHooks must be a no-op for aiManaged windows
+  const events = [];
+  const mockWc = {
+    on: (ev) => events.push(ev),
+    setBackgroundThrottling: () => events.push('throttle'),
+  };
+  ctx.attachBadgeHooks(mockWc, { aiManaged: true, siteKey }, () => siteKey, () => false);
+  assert.equal(events.length, 0);
+
+  // AI-managed window with domDot/badgeCount must not populate personal siteBadges
+  ctx.wins.set(1, { id: 1, aiManaged: true, incognito: false, siteKey, domDot: true, badgeCount: 3 });
+  ctx.recomputeSiteBadge(siteKey);
+  assert.equal(ctx.getBadgesPayload().badges[siteKey], undefined);
+  assert.equal(ctx.store.siteBadges[siteKey], undefined);
+
+  // Regular personal window on the same site still reports unread dot normally
+  ctx.wins.set(2, { id: 2, aiManaged: false, incognito: false, siteKey, domDot: true, badgeCount: 0 });
+  ctx.recomputeSiteBadge(siteKey);
+  assert.deepEqual(ctx.getBadgesPayload().badges[siteKey], { count: 0, dot: true });
+  assert.deepEqual(ctx.store.siteBadges[siteKey], { count: 0, dot: true });
+});
+
+test('muse-hud: showMuseHud does not overwrite HUD while humanTakeover is active', () => {
+  const { showMuseHud } = require('../src/main/muse-hud');
+  let execCalls = 0;
+  const mockWc = {
+    isDestroyed: () => false,
+    executeJavaScriptInIsolatedWorld: async () => { execCalls += 1; },
+    executeJavaScript: async () => { execCalls += 1; },
+  };
+  const tab = {
+    aiManaged: true,
+    aiPip: false,
+    humanTakeover: true,
+    aiOwnerClientId: 'gemini',
+    aiOwnerClientName: 'Gemini',
+    _museHudState: { actionKey: 'mcp', detail: 'prev' },
+    view: { webContents: mockWc },
+  };
+  const ctx = { wins: new Map([[1, tab]]), store: { settings: { language: 'zh-CN' } } };
+  showMuseHud(ctx, tab, { actionKey: 'mcp', detail: 'get_audit_logs', holdMs: 0 });
+  assert.equal(execCalls, 0);
+  assert.equal(tab._museHudState.detail, 'prev');
+});
+
+test('mcp: setAiWindowMode preserves humanTakeover and honors explicit takeover opts', () => {
+  const { createMcpManager } = require('../src/main/mcp');
+  const events = [];
+  let detachCount = 0;
+  const executedScripts = [];
+  const mockWc = {
+    isDestroyed: () => false,
+    getURL: () => HTTPS + 'app.example.local/login',
+    getTitle: () => 'Login',
+    getZoomFactor: () => 1,
+    setZoomFactor: () => {},
+    setBackgroundThrottling: () => {},
+    isFocused: () => false,
+    debugger: { isAttached: () => true, detach: () => { detachCount += 1; } },
+    executeJavaScriptInIsolatedWorld: async (_w, [{ code }]) => { executedScripts.push(code); },
+    executeJavaScript: async (code) => { executedScripts.push(code); },
+  };
+  const tab = {
+    id: 42,
+    aiManaged: true,
+    aiPip: true,
+    humanTakeover: false,
+    aiOwnerClientId: 'gemini',
+    aiOwnerClientName: 'Gemini',
+    view: { webContents: mockWc, setBounds: () => {} },
+    bounds: { x: 0, y: 0, width: 320, height: 240 },
+  };
+  const wins = new Map([[42, tab]]);
+  const store = { settings: { language: 'zh-CN', mcp: { enabled: true, port: 0, token: 'tok' } } };
+  const mcp = createMcpManager({
+    wins,
+    getMainWin: () => ({ isDestroyed: () => false, webContents: { isDestroyed: () => false, send: (ch, payload) => events.push([ch, payload]), focus: () => {} } }),
+    getStore: () => store,
+    saveStore: () => {},
+    createWin: () => 42,
+    closeWin: () => {},
+    normalizeInput: (u) => u,
+    sendState: () => {},
+    raiseSystemOverlays: () => {},
+  });
+
+  // 1) Explicit takeover from login/takeover popup enables humanTakeover and detaches debugger
+  const r1 = mcp.setAiWindowMode(42, 'normal', true, null, null, { takeover: true });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.privacyLocked, true);
+  assert.equal(tab.humanTakeover, true);
+  assert.equal(detachCount, 1);
+  assert.ok(events.some(([ch, p]) => ch === 'mcp-event' && p.type === 'ai-takeover-state' && p.active === true));
+  assert.ok(executedScripts.some(s => s.includes('"mode":"takeover"') && s.includes('你已接管')));
+
+  // 2) Subsequent normal-mode sync without pendingTakeovers must preserve humanTakeover = true
+  executedScripts.length = 0;
+  const r2 = mcp.setAiWindowMode(42, 'normal', true);
+  assert.equal(r2.ok, true);
+  assert.equal(r2.privacyLocked, true);
+  assert.equal(tab.humanTakeover, true);
+  assert.ok(executedScripts.some(s => s.includes('"mode":"takeover"') && s.includes('你已接管')));
+  assert.ok(!executedScripts.some(s => s.includes('"mode":"operating"')));
+});
+
+test('muse-assistant: configured state auto-syncs with live auth session, drawer sign-in, and muse:status', async () => {
+  const Module = require('node:module');
+  const origLoad = Module._load;
+  const handlers = new Map();
+  let mockCookies = [];
+  const customElectron = {
+    BrowserWindow: class {},
+    ipcMain: { handle: (ch, fn) => handlers.set(ch, fn) },
+    session: {
+      fromPartition: () => ({
+        cookies: {
+          get: async () => mockCookies,
+          remove: async () => { mockCookies = []; },
+          flushStore: async () => {},
+        },
+        clearStorageData: async () => {},
+      }),
+    },
+  };
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') return customElectron;
+    return origLoad.apply(this, arguments);
+  };
+
+  try {
+    const modPath = require.resolve('../src/main/muse-assistant');
+    delete require.cache[modPath];
+    const { initMuseAssistant, MUSE_LOGIN_RESET_EPOCH } = require('../src/main/muse-assistant');
+
+    const makeCtx = (initCfg = {}, drawerSignedIn = false) => {
+      let saveCount = 0;
+      const ctx = {
+        PARTITION: 'persist:main',
+        store: { settings: { museAssistant: { configured: false, loginResetEpoch: 1, ...initCfg } } },
+        saveStore: () => { saveCount++; },
+        findMuseExtension: () => ({ id: 'muse-ext', name: 'Muse', version: '1.0.0', path: '' }),
+        isMuseDrawerSignedIn: async () => drawerSignedIn,
+        sendMain: () => {},
+      };
+      initMuseAssistant(ctx);
+      return { ctx, getSaveCount: () => saveCount };
+    };
+
+    // 1) No cookie & drawer not signed in -> stays configured: false
+    mockCookies = [];
+    const c1 = makeCtx();
+    assert.equal(await c1.ctx.syncMuseConfiguredFromSession(), false);
+    assert.equal(c1.ctx.getMuseConfig().configured, false);
+
+    // 2) Valid Muse auth cookie -> hasMuseAuthSession() auto-syncs configured: true without forcing enabled: true
+    mockCookies = [{ domain: '.muse.ai', name: '__session', value: 'valid_session_token_12345', secure: true, path: '/' }];
+    const c2 = makeCtx({ enabled: false });
+    assert.equal(await c2.ctx.hasMuseAuthSession(), true);
+    assert.equal(c2.ctx.getMuseConfig().configured, true);
+    assert.equal(c2.ctx.getMuseConfig().enabled, false);
+    assert.equal(c2.ctx.getMuseConfig().loginResetEpoch, MUSE_LOGIN_RESET_EPOCH);
+    assert.ok(c2.getSaveCount() >= 1);
+
+    // 3) No matching auth cookie, but drawer is signed in -> muse:status auto-syncs configured: true
+    mockCookies = [];
+    const c3 = makeCtx({}, true);
+    const statusFn = handlers.get('muse:status');
+    assert.equal(typeof statusFn, 'function');
+    const st = await statusFn({});
+    assert.equal(st.config.configured, true);
+    assert.equal(c3.ctx.getMuseConfig().configured, true);
+
+    // 4) logoutAndReset resets configured back to false cleanly
+    const res = await c3.ctx.runMuseAction('logoutAndReset');
+    assert.equal(res.ok, true);
+    assert.equal(c3.ctx.getMuseConfig().configured, false);
+  } finally {
+    Module._load = origLoad;
+  }
+});
+
+
+

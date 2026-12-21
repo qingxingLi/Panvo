@@ -368,7 +368,7 @@ function initAppTopbar(){
   };
   tick();setInterval(tick,15000);
 }
-function applyWallpaperSrc(src,titleText,copyText){
+function applyWallpaperSrc(src,titleText,copyText,onError){
   if(!src)return;
   const img=new Image();
   img.onload=()=>{
@@ -384,7 +384,27 @@ function applyWallpaperSrc(src,titleText,copyText){
     if(copy&&copyText)copy.textContent=copyText;
     updateClockWidget();
   };
+  if(typeof onError==='function')img.onerror=()=>onError(src);
   img.src=src;
+}
+function applyStoredWallpaper(opts={}){
+  const cw=String(store?.settings?.customWallpaper||'').trim();
+  if(cw){
+    if(cw.startsWith('builtin:')){
+      const bid=cw.slice(8);
+      const bw=findPanvoWallpaper(bid);
+      if(bw){applyWallpaperSrc(panvoWallpaperDataUri(bid),bw.name,bw.sub);return;}
+    }else if(/^https?:\/\//i.test(cw)){
+      let host='';
+      try{host=new URL(cw).hostname;}catch{}
+      applyWallpaperSrc(cw,'自定义网络壁纸',host||cw,opts.notifyError?()=>toast('自定义壁纸加载失败，请检查图片链接是否可直接访问'):null);
+      return;
+    }else{
+      applyWallpaperSrc(cw,'自定义本地壁纸','本地图片');
+      return;
+    }
+  }
+  loadBingWallpaper(store?.settings?.bingIdx||0,false);
 }
 async function loadBingWallpaper(idx,force){
   const res=await api.bingWallpaper(idx??store?.settings?.bingIdx??0,!!force).catch(()=>null);

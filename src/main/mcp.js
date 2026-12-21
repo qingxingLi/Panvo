@@ -13,9 +13,9 @@ const logger = require('./logger');
 const { validateAiUrl: _validateAiUrl } = require('./utils');
 const { app, session, Notification, nativeImage } = require('electron');
 const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, TOOL_PERMISSION_STATES, TOOL_PERMISSION_GROUPS, DEFAULT_TOOL_PERMISSIONS, formatHudAction } = require('./mcp-tools');
-const { captureAxSnapshot, diffSnapshots, resolveRefPoint, focusRefNode, isDangerousAction } = require('./mcp-ax');
+const { captureAxSnapshot, detectVisibleModal, getDomEpoch, probePageState, diffSnapshots, resolveRefPoint, focusRefNode, isDangerousAction } = require('./mcp-ax');
 const { buildMutationObserverScript } = require('./mcp-recorder');
-const { showMuseHud, showMuseTakeoverHud, hideMuseHud, syncAiPipWheelGuard, setAiPipCdpWheelBypass, withMuseHudHidden } = require('./muse-hud');
+const { showMuseHud, showMuseTakeoverHud, hideMuseHud, syncAiPipWheelGuard, withAiCdpInputBypass, withMuseHudHidden } = require('./muse-hud');
 const {
   AI_PARTITION,
   LOCAL_HOST,
@@ -220,8 +220,19 @@ function createMcpManager(deps) {
   }
 
   function pushAuditLog(entry) {
-    auditLogs.push({ id: 'aud_' + (auditSeq++), ts: Date.now(), ...entry });
+    const rec = { id: 'aud_' + (auditSeq++), ts: Date.now(), ...entry };
+    auditLogs.push(rec);
     if (auditLogs.length > 500) auditLogs.splice(0, auditLogs.length - 500);
+    if ((Number(rec.durationMs) || 0) >= 800 || rec.status === 'error') {
+      logger.warn('mcp-perf', `${rec.tool || 'unknown'} ${rec.status} ${rec.durationMs || 0}ms`, {
+        client: rec.clientName || rec.clientId,
+        winId: rec.winId,
+        durationMs: rec.durationMs || 0,
+        ...(rec.phases ? { phases: rec.phases } : {}),
+        ...(rec.error ? { error: rec.error } : {}),
+      });
+    }
+    emitToRenderer({ type: 'audit-log', entry: rec });
   }
 
   // --- Submodules ---
@@ -323,10 +334,12 @@ function createMcpManager(deps) {
 
   // --- Page Change Subscriptions & SSE ---
   function publishPageEvent(winId, eventType, data = {}) {
+    const winObj = wins.get(Number(winId));
+    const ownerClientId = winObj?.aiOwnerClientId || null;
     const ev = {
       type: eventType,
       winId: Number(winId),
-      alias: wins.get(Number(winId))?.aiAlias || null,
+      alias: winObj?.aiAlias || null,
       ts: Date.now(),
       ...data,
     };
@@ -341,8 +354,9 @@ function createMcpManager(deps) {
     }
     if (sseClients.size > 0) {
       const payload = `event: page-change\ndata: ${JSON.stringify(ev)}\n\n`;
-      for (const client of sseClients) {
-        try { client.res.write(payload); } catch { sseClients.delete(client); /* disconnected SSE socket */ }
+      for (const sseClient of sseClients) {
+        if (!sseClient.isMaster && ownerClientId && sseClient.clientId !== ownerClientId) continue;
+        try { sseClient.res.write(payload); } catch { sseClients.delete(sseClient); /* disconnected SSE socket */ }
       }
     }
   }
@@ -465,7 +479,7 @@ function createMcpManager(deps) {
       }
     } catch { /* window destroyed */ }
   }
-  function setAiWindowMode(winId, mode, fromRenderer = false, bounds = null, client = null) {
+  function setAiWindowMode(winId, mode, fromRenderer = false, bounds = null, client = null, opts = null) {
     const { id, t, wc } = getAiWin(winId, { allowDuringTakeover: !!fromRenderer, requireWrite: !fromRenderer, client });
     const isPip = mode === 'pip';
     t.aiPip = isPip;
@@ -476,14 +490,14 @@ function createMcpManager(deps) {
     clearTimeout(t._aiZoomFallbackTimer);
     clearTimeout(t._aiPipZoomTimer);
     const hasPendingTakeover = [...pendingTakeovers.values()].some(item => item && item.winId === id);
-    if (!isPip && (t.humanTakeover || hasPendingTakeover)) detachDebugger(wc);
+    if (!isPip && (opts?.takeover || t.humanTakeover || hasPendingTakeover)) detachDebugger(wc);
     if (fromRenderer) {
       if (isPip) {
         t.humanTakeover = false;
         hideMuseHud(hudCtx, t);
         emitToRenderer({ type: 'ai-takeover-state', winId: id, active: false });
       } else {
-        t.humanTakeover = !!hasPendingTakeover;
+        t.humanTakeover = !!(opts?.takeover || t.humanTakeover || hasPendingTakeover);
         emitToRenderer({ type: 'ai-takeover-state', winId: id, active: !!t.humanTakeover });
         if (t.humanTakeover) {
           showMuseTakeoverHud(hudCtx, t);
@@ -707,6 +721,7 @@ function createMcpManager(deps) {
     wc.on('dom-ready', () => {
       const t = wins.get(id);
       if (t && t.aiManaged) {
+        syncAiPipWheelGuard(t);
         if (t.aiPip) {
           const pz = calcPipZoom(t, t.bounds?.width);
           try {
@@ -823,8 +838,8 @@ function createMcpManager(deps) {
       if (resolvedWinId != null) network.wireCdpEvents(resolvedWinId, wc);
       if (!wc._panvoCdpEnabled) {
         const results = await Promise.allSettled(
-          ['Page', 'Runtime', 'Overlay', 'Network', 'DOM', 'Accessibility'].map(domain =>
-            sendCdpWithTimeout(wc.debugger, `${domain}.enable`, undefined, 3000)
+          ['Page', 'Runtime', 'Network'].map(domain =>
+            sendCdpWithTimeout(wc.debugger, `${domain}.enable`, undefined, 1500)
               .then(() => true)
               .catch(err => {
                 logger.debug('mcp', `CDP ${domain}.enable skipped`, { winId: resolvedWinId, error: String(err?.message || err) });
@@ -886,17 +901,25 @@ function createMcpManager(deps) {
     return new Promise(resolve => {
       if (wc.isDestroyed() || signal?.aborted) return resolve({ loaded: false, reason: signal?.aborted ? 'aborted' : 'destroyed' });
       let done = false;
+      let domReadyTimer = null;
       const wid = winId != null ? Number(winId) : null;
       const finish = (reason) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        if (domReadyTimer) clearTimeout(domReadyTimer);
+        wc.removeListener('dom-ready', onDomReady);
         wc.removeListener('did-stop-loading', onStop);
         wc.removeListener('did-fail-load', onFail);
         wc.removeListener('destroyed', onDestroy);
         if (signal) signal.removeEventListener('abort', onAbort);
         if (wid != null) loadWaiters.get(wid)?.delete(onDestroy);
-        resolve({ loaded: reason === 'stop', reason });
+        resolve({ loaded: reason === 'stop' || reason === 'dom-ready', reason });
+      };
+      const onDomReady = () => {
+        if (done || domReadyTimer) return;
+        domReadyTimer = setTimeout(() => finish('dom-ready'), 600);
+        if (domReadyTimer.unref) domReadyTimer.unref();
       };
       const onStop = () => finish('stop');
       const onFail = (_e, errorCode, _desc, _url, isMainFrame) => {
@@ -910,6 +933,7 @@ function createMcpManager(deps) {
       }
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
       const timer = setTimeout(() => finish('timeout'), Math.min(60000, Math.max(1000, Number(timeoutMs) || 15000)));
+      wc.once('dom-ready', onDomReady);
       wc.once('did-stop-loading', onStop);
       wc.on('did-fail-load', onFail);
       wc.once('destroyed', onDestroy);
@@ -938,8 +962,17 @@ function createMcpManager(deps) {
     }
     if (selector) {
       const expr = `(() => {
-        const el = document.querySelector(${JSON.stringify(selector)});
-        if (!el) return { error: 'No element matches selector: ' + ${JSON.stringify(selector)} };
+        const all = Array.from(document.querySelectorAll(${JSON.stringify(selector)}));
+        if (!all.length) return { error: 'No element matches selector: ' + ${JSON.stringify(selector)} };
+        const inViewport = all.find((n) => {
+          const rect = n.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.left >= 0 && rect.top < window.innerHeight && rect.left < window.innerWidth;
+        });
+        const visibleAny = all.find((n) => {
+          const rect = n.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        });
+        const el = inViewport || visibleAny || all[0];
         try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
         const r = el.getBoundingClientRect();
         if (r.width === 0 && r.height === 0) return { error: 'Target element has zero size and is not visible.' };
@@ -968,11 +1001,13 @@ function createMcpManager(deps) {
     const dbg = await ensureDebugger(wc, winId);
     const btn = ['left', 'right', 'middle'].includes(button) ? button : 'left';
     const count = Math.min(3, Math.max(1, Number(clickCount) || 1));
-    await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', clickCount: 0 });
-    for (let i = 1; i <= count; i++) {
-      await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: btn, clickCount: i });
-      await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: btn, clickCount: i });
-    }
+    await withAiCdpInputBypass(wc, async () => {
+      await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', clickCount: 0 });
+      for (let i = 1; i <= count; i++) {
+        await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: btn, clickCount: i });
+        await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: btn, clickCount: i });
+      }
+    });
   }
 
   async function dispatchKey(wc, keySpec, modifiers = [], winId = null) {
@@ -991,20 +1026,22 @@ function createMcpManager(deps) {
     const code = def ? def.code : (key.length === 1 && /[a-zA-Z]/.test(key) ? 'Key' + key.toUpperCase() : '');
     const keyCode = def ? def.keyCode : (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
     const text = def?.text || (key.length === 1 && !modMask ? key : undefined);
-    await dbg.sendCommand('Input.dispatchKeyEvent', {
-      type: text ? 'keyDown' : 'rawKeyDown',
-      key, code,
-      windowsVirtualKeyCode: keyCode,
-      nativeVirtualKeyCode: keyCode,
-      modifiers: modMask,
-      ...(text ? { text, unmodifiedText: text } : {}),
-    });
-    await dbg.sendCommand('Input.dispatchKeyEvent', {
-      type: 'keyUp',
-      key, code,
-      windowsVirtualKeyCode: keyCode,
-      nativeVirtualKeyCode: keyCode,
-      modifiers: modMask,
+    await withAiCdpInputBypass(wc, async () => {
+      await dbg.sendCommand('Input.dispatchKeyEvent', {
+        type: text ? 'keyDown' : 'rawKeyDown',
+        key, code,
+        windowsVirtualKeyCode: keyCode,
+        nativeVirtualKeyCode: keyCode,
+        modifiers: modMask,
+        ...(text ? { text, unmodifiedText: text } : {}),
+      });
+      await dbg.sendCommand('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key, code,
+        windowsVirtualKeyCode: keyCode,
+        nativeVirtualKeyCode: keyCode,
+        modifiers: modMask,
+      });
     });
   }
 
@@ -1231,15 +1268,17 @@ function createMcpManager(deps) {
     const liveUrl = (wc && !wc.isDestroyed() && typeof wc.getURL === 'function' ? wc.getURL() : '') || t?.url || '';
     const liveTitle = (wc && !wc.isDestroyed() && typeof wc.getTitle === 'function' ? wc.getTitle() : '') || t?.title || '';
     const annotations = Array.isArray(t?.aiPendingAnnotations) ? t.aiPendingAnnotations.splice(0) : [];
-    if (t) { t.humanTakeover = false; hideMuseHud(hudCtx, t); touchAiWin(t); }
+    if (t) { t.humanTakeover = false; hideMuseHud(hudCtx, t); syncAiPipWheelGuard(t); touchAiWin(t); }
     const returnToDrawer = (item.locationBeforeTakeover === 'drawer' || t?.aiReturnLocation === 'drawer') && t && !t._closed;
     if (returnToDrawer) {
       t.aiPip = true;
       t.aiReturnLocation = null;
+      syncAiPipWheelGuard(t);
       windowSurface.setLocation(item.winId, 'drawer');
     }
     if (returnToDrawer || t?.aiPip) releaseAiViewFocus(wc, true);
     closeTakeoverNotification(takeoverId);
+    emitToRenderer({ type: 'ai-takeover-state', winId: item.winId, active: false });
     emitToRenderer({ type: 'takeover-resolved', id: takeoverId, winId: item.winId, status: finalStatus, returnedToDrawer: !!returnToDrawer });
     const durationMs = Math.max(0, Date.now() - (item.createdAt || Date.now()));
     const resObj = { status: finalStatus, winId: item.winId, durationMs, url: liveUrl, title: liveTitle, annotations, note, location: t ? (t.aiLocation || 'desktop') : 'desktop' };
@@ -1323,7 +1362,326 @@ function createMcpManager(deps) {
     if (name === 'browser_type') return `输入文本 [已脱敏, ${String(args.text ?? '').length}字]`;
     if (name === 'browser_paste') return `粘贴文本 [已脱敏, ${String(args.text ?? '').length}字]`;
     if (name === 'browser_eval') return `执行脚本 [已脱敏, ${String(args.expression ?? '').length}字]`;
+    if (name === 'browser_batch') return `批量执行 ${Array.isArray(args.steps) ? args.steps.length : 0} 步操作 [已脱敏]`;
     return hudText;
+  }
+
+  async function probePageChanges(wc, beforeUrl, beforeEpoch = null) {
+    const afterUrl = (wc && !wc.isDestroyed() && typeof wc.getURL === 'function') ? (wc.getURL() || '') : '';
+    const urlChanged = !!(beforeUrl && afterUrl && beforeUrl !== afterUrl);
+    const state = (wc && !wc.isDestroyed()) ? await probePageState(wc, 150) : { hasModal: false, toasts: [], epoch: null };
+    const out = { urlChanged };
+    if (typeof beforeEpoch === 'number' && typeof state.epoch === 'number') {
+      out.domChanged = state.epoch !== beforeEpoch;
+    }
+    if (state && state.hasModal === true) {
+      out.modalOpen = true;
+      if (state.modalLabel) out.modalLabel = state.modalLabel;
+    }
+    if (Array.isArray(state?.toasts) && state.toasts.length) {
+      out.toasts = state.toasts;
+    }
+    return out;
+  }
+
+  async function captureWindowSnapshot(winIdArg, snapArgs = {}, perf = {}) {
+    const { id, t, wc } = getAiWin(winIdArg);
+    attachConsoleHook(id, wc);
+    const prevSnap = lastSnapshots.get(id);
+    const curUrl = logicalUrlOf(t, wc);
+    const sameUrl = !!(prevSnap && prevSnap.url === curUrl);
+    const scopeKey = JSON.stringify({
+      selector: snapArgs.selector ? String(snapArgs.selector).trim() : '',
+      query: snapArgs.query ? String(snapArgs.query).trim() : '',
+      viewportOnly: snapArgs.viewportOnly === true,
+      interactiveOnly: snapArgs.interactiveOnly === true,
+      focusModal: snapArgs.focusModal !== false,
+    });
+    const includeText = (snapArgs.diff || snapArgs.query) ? false : (snapArgs.viewportOnly ? snapArgs.includeText === true : snapArgs.includeText !== false);
+    const canUseEpochCache = snapArgs.forceRefresh !== true && sameUrl && prevSnap.scopeKey === scopeKey && typeof prevSnap.domEpoch === 'number' && (snapArgs.diff === true || !includeText || prevSnap.includeText === true);
+
+    if (canUseEpochCache) {
+      const curEpoch = await getDomEpoch(wc, 100);
+      if (
+        curEpoch &&
+        curEpoch.epoch === prevSnap.domEpoch &&
+        curEpoch.scrollY === prevSnap.scrollY &&
+        curEpoch.modalSig === prevSnap.modalSig
+      ) {
+        perf.cacheHit = true;
+        perf.source = 'cache';
+        perf.elementCount = prevSnap.elements?.length || 0;
+        const cachedScopeMeta = {
+          ...(prevSnap.scope && prevSnap.scope !== 'full' ? { scope: prevSnap.scope } : {}),
+          ...(prevSnap.scopedToModal ? { scopedToModal: true, ...(prevSnap.modalLabel ? { modalLabel: prevSnap.modalLabel } : {}) } : {}),
+        };
+        if (snapArgs.diff === true) {
+          return {
+            winId: id,
+            url: curUrl,
+            title: prevSnap.title,
+            source: 'cache',
+            unchanged: true,
+            ...cachedScopeMeta,
+            diff: {
+              hasPrevious: true,
+              urlChanged: false,
+              titleChanged: false,
+              added: [],
+              removed: [],
+              changed: [],
+              summary: '页面无变化（命中 DOM 纪元缓存，跳过重读）',
+            },
+          };
+        }
+        return {
+          winId: id,
+          url: curUrl,
+          title: prevSnap.title,
+          source: 'cache',
+          cached: true,
+          ...cachedScopeMeta,
+          elementCount: prevSnap.elements?.length || 0,
+          tree: prevSnap.treeText,
+          textPreview: prevSnap.text || '',
+        };
+      }
+    }
+
+    let cdpSend = null;
+    try {
+      const dbg = await ensureDebugger(wc, id);
+      cdpSend = (m, p) => dbg.sendCommand(m, p);
+    } catch (err) {
+      logger.debug('mcp', 'Snapshot falling back to DOM mode without CDP', { winId: id, error: String(err?.message || err) });
+    }
+    const prevMaxRef = sameUrl ? (prevSnap.lastRefIndex || prevSnap.elements?.length || 0) : 0;
+    const tAx = Date.now();
+    const snap = await withMuseHudHidden(wc, () => captureAxSnapshot(wc, cdpSend, {
+      maxNodes: snapArgs.maxNodes || snapArgs.maxElements || 250,
+      includeText,
+      selector: snapArgs.selector,
+      query: snapArgs.query,
+      viewportOnly: snapArgs.viewportOnly === true,
+      interactiveOnly: snapArgs.interactiveOnly === true,
+      focusModal: snapArgs.focusModal !== false,
+      startRefIndex: prevMaxRef,
+      hudAlreadyHidden: true,
+    }));
+    perf.axMs = (perf.axMs || 0) + (Date.now() - tAx);
+    perf.source = snap.source;
+    perf.elementCount = snap.elements.length;
+    if (snap.prunedCount > 0) perf.prunedCount = snap.prunedCount;
+    const snapUrl = (snap.url && !String(snap.url).startsWith('data:text/html')) ? snap.url : curUrl;
+    snap.url = snapUrl;
+    snap.scopeKey = scopeKey;
+    snap.includeText = includeText;
+    const epochInfo = await getDomEpoch(wc, 80);
+    if (epochInfo) {
+      snap.domEpoch = epochInfo.epoch;
+      snap.scrollY = epochInfo.scrollY;
+      snap.modalSig = epochInfo.modalSig;
+    }
+    const isPartial = !!(snap.scopedToModal || snapArgs.selector || snapArgs.viewportOnly || snapArgs.query);
+    if (isPartial && prevSnap && prevSnap.url === snapUrl && prevSnap.refMap) {
+      const mergedRefMap = new Map(prevSnap.refMap);
+      for (const [k, v] of snap.refMap.entries()) mergedRefMap.set(k, v);
+      snap.refMap = mergedRefMap;
+      snap.lastRefIndex = Math.max(prevSnap.lastRefIndex || prevSnap.elements?.length || 0, snap.lastRefIndex || 0);
+    }
+    lastSnapshots.set(id, snap);
+    const scopeMeta = {
+      ...(snap.scope && snap.scope !== 'full' ? { scope: snap.scope } : {}),
+      ...(snap.scopedToModal ? { scopedToModal: true, ...(snap.modalLabel ? { modalLabel: snap.modalLabel } : {}) } : {}),
+      ...(snap.scopeNotFound ? { scopeNotFound: snap.scopeNotFound } : {}),
+      ...(snap.prunedCount > 0 ? { prunedCount: snap.prunedCount } : {}),
+    };
+    if (snapArgs.diff) {
+      const diff = diffSnapshots(prevSnap, snap);
+      const isUnchangedDiff = !!(diff.hasPrevious && !diff.urlChanged && !diff.titleChanged && !diff.added.length && !diff.removed.length && !diff.changed.length);
+      if (isUnchangedDiff) {
+        return {
+          winId: id,
+          url: snapUrl,
+          title: snap.title,
+          source: snap.source,
+          ...scopeMeta,
+          unchanged: true,
+          diff,
+        };
+      }
+      const compactDiff = (diff.urlChanged && (diff.added.length + diff.removed.length > 30))
+        ? {
+          hasPrevious: true,
+          urlChanged: true,
+          previousUrl: diff.previousUrl,
+          titleChanged: diff.titleChanged,
+          addedCount: diff.added.length,
+          removedCount: diff.removed.length,
+          changed: diff.changed.slice(0, 20),
+          summary: `${diff.summary}（页面已整体切换，已省略全量增删列表，请直接查看 tree）`,
+        }
+        : diff;
+      return {
+        winId: id,
+        url: snapUrl,
+        title: snap.title,
+        source: snap.source,
+        ...scopeMeta,
+        diff: compactDiff,
+        tree: snap.treeText.slice(0, 6000),
+      };
+    }
+    return {
+      winId: id,
+      url: snapUrl,
+      title: snap.title,
+      source: snap.source,
+      ...scopeMeta,
+      elementCount: snap.elements.length,
+      tree: snap.treeText,
+      textPreview: snap.text || '',
+    };
+  }
+
+  function validateUploadFilePaths(args) {
+    const rawFiles = Array.isArray(args.files) ? args.files : (args.filePath ? [args.filePath] : []);
+    if (!rawFiles.length) throw new Error('files (array of absolute paths) or filePath is required.');
+    const sensitivePatterns = [
+      /(^|\/)\.(ssh|gnupg|aws|kube|docker)(\/|$)/i,
+      /(^|\/)\.config\/(cayo-browser|panvo)(\/|$)/i,
+      /\/Library\/Keychains(\/|$)/i,
+      /\/Library\/Application Support\/(Panvo|cayo-browser|Google\/Chrome|Chromium|Microsoft Edge|BraveSoftware|Arc|Firefox)(\/|$)/i,
+      /\/AppData\/(Roaming|Local)\/(Panvo|cayo-browser|Google\/Chrome|Chromium|Microsoft\/Edge|BraveSoftware|Mozilla\/Firefox)(\/|$)/i,
+      /^[a-z]:\/Windows\/(System32|SysWOW64)\/config\/(SAM|SYSTEM|SECURITY)(\/|$)/i,
+      /\/NTUSER\.DAT$/i,
+      /(^|\/)(Cookies|Login Data|Local State|Web Data|store\.json|mcp-token|id_rsa|id_ed25519|id_ecdsa|credentials|\.npmrc|\.pypirc|\.netrc)$/i,
+      /(^|\/)\.env(\.[^/]+)?$/i,
+      /^(?:[a-z]:)?\/etc\/(shadow|passwd|sudoers)$/i,
+    ];
+    const isSensitivePath = (p) => {
+      const norm = String(p || '').replace(/\\/g, '/');
+      return sensitivePatterns.some(re => re.test(norm));
+    };
+    const cfg = getConfig();
+    const home = os.homedir();
+    // 默认上传白名单仅放行 Downloads、AI 下载目录与系统临时目录，防止 Documents 等工作目录被误传
+    const rawRoots = [
+      path.join(home, 'Downloads'),
+      cfg.aiDownloadDir ? cfg.aiDownloadDir.trim() : '',
+      network.defaultAiDownloadBaseDir(),
+      os.tmpdir(),
+      ...(process.platform !== 'win32' ? ['/tmp', '/private/tmp'] : []),
+    ].filter(Boolean);
+    const allowedRoots = new Set();
+    for (const r of rawRoots) {
+      const resolved = path.resolve(r);
+      allowedRoots.add(resolved);
+      try { allowedRoots.add(fs.realpathSync(resolved)); } catch { /* directory may not exist yet */ }
+    }
+    const isAllowedPath = (p) => {
+      const isWin = process.platform === 'win32';
+      const pCmp = isWin ? p.toLowerCase() : p;
+      for (const root of allowedRoots) {
+        const rCmp = isWin ? root.toLowerCase() : root;
+        if (pCmp === rCmp || pCmp.startsWith(rCmp + path.sep)) return true;
+      }
+      return false;
+    };
+    const resolvedFiles = [];
+    for (const fp of rawFiles) {
+      const rawStr = String(fp || '').trim();
+      const expanded = rawStr.startsWith('~/') ? path.join(home, rawStr.slice(2)) : rawStr;
+      const abs = path.resolve(expanded);
+      if (isSensitivePath(abs)) throw new Error(`SENSITIVE_FILE_BLOCKED: Blocked sensitive file path: ${abs}`);
+      let real = abs;
+      try { real = fs.realpathSync(abs); } catch { /* file existence checked below */ }
+      if (isSensitivePath(real)) throw new Error(`SENSITIVE_FILE_BLOCKED: Blocked sensitive file path: ${real}`);
+      if (!isAllowedPath(real)) {
+        throw new Error(`UPLOAD_PATH_NOT_ALLOWED: File path is outside allowed upload directories (Downloads, AI download folder, temp): ${abs}`);
+      }
+      if (!fs.existsSync(real) || !fs.statSync(real).isFile()) {
+        throw new Error(`File not found or not a regular file: ${abs}`);
+      }
+      resolvedFiles.push(real);
+    }
+    return resolvedFiles;
+  }
+
+  function countPendingRestoreWindows(args, client) {
+    const cfg = getConfig();
+    const now = Date.now();
+    const rawSaved = Array.isArray(cfg.savedAiWindows) ? cfg.savedAiWindows : [];
+    const isOwnedByClient = (item) =>
+      item && (item.clientId === client.clientId || (item.partition === client.partition && item.clientName === client.name));
+    const wantAll = args.all === true;
+    const filterSet = Array.isArray(args.aliases) && args.aliases.length
+      ? new Set(args.aliases.map(a => String(a).trim().toLowerCase()))
+      : null;
+    const freshCandidates = rawSaved.filter(item => {
+      if (!item || (item.savedAt && now - item.savedAt > SAVED_WINDOW_TTL_MS)) return false;
+      if (!wantAll && !isOwnedByClient(item)) return false;
+      if (filterSet && !filterSet.has(String(item.alias || '').toLowerCase())) return false;
+      if (item.alias) {
+        const byAlias = resolveWinId(item.alias);
+        if (byAlias !== null && wins.get(byAlias)?.aiManaged && !wins.get(byAlias)?._closed) return false;
+      }
+      return true;
+    });
+    const maxRestore = filterSet
+      ? Math.min(20, filterSet.size)
+      : Math.min(10, Math.max(1, Number(args.limit) || (wantAll ? 10 : DEFAULT_RESTORE_LIMIT)));
+    return Math.min(freshCandidates.length, maxRestore);
+  }
+
+  async function checkClickOcclusion(wc, x, y, selector, targetMeta, winId) {
+    const expr = `(() => {
+      const x = ${JSON.stringify(x)}, y = ${JSON.stringify(y)};
+      const sel = ${JSON.stringify(String(selector || ''))};
+      const expectedTag = ${JSON.stringify(String(targetMeta?.tag || '').toLowerCase())};
+      const expectedRole = ${JSON.stringify(String(targetMeta?.role || '').toLowerCase())};
+      const expectedName = ${JSON.stringify(String(targetMeta?.name || '').trim().toLowerCase().slice(0, 80))};
+      const isPanvoOverlay = (el) => {
+        if (!el || el.nodeType !== 1) return false;
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+          if ((cur.id && String(cur.id).startsWith('__panvo_')) || (cur.hasAttribute && cur.hasAttribute('data-panvo-hud'))) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      };
+      const stack = (typeof document.elementsFromPoint === 'function' ? document.elementsFromPoint(x, y) : [document.elementFromPoint(x, y)]).filter(Boolean);
+      const hit = stack.find(el => !isPanvoOverlay(el)) || null;
+      if (!hit) return null;
+      if (sel) {
+        let target = null;
+        try { target = document.querySelector(sel); } catch {}
+        if (target && (hit === target || target.contains(hit) || hit.contains(target))) return { occluded: false };
+      } else {
+        const hitTag = (hit.tagName || '').toLowerCase();
+        const hitRole = (hit.getAttribute && (hit.getAttribute('role') || '') || '').toLowerCase();
+        const hitText = ((hit.getAttribute && hit.getAttribute('aria-label')) || hit.innerText || hit.textContent || '').trim().toLowerCase().slice(0, 120);
+        if ((expectedTag && hitTag === expectedTag) || (expectedRole && hitRole === expectedRole)) return { occluded: false };
+        if (expectedName && hitText && (hitText.includes(expectedName) || expectedName.includes(hitText))) return { occluded: false };
+        const interactiveParent = hit.closest ? hit.closest('a,button,input,select,textarea,[role="button"],[role="link"],[role="menuitem"],[role="tab"],[tabindex]') : null;
+        if (interactiveParent && expectedName) {
+          const pText = ((interactiveParent.getAttribute && interactiveParent.getAttribute('aria-label')) || interactiveParent.innerText || interactiveParent.textContent || '').trim().toLowerCase().slice(0, 120);
+          if (pText && (pText.includes(expectedName) || expectedName.includes(pText))) return { occluded: false };
+        }
+        if (!expectedTag && !expectedRole && !expectedName) return { occluded: false };
+      }
+      return {
+        occluded: true,
+        occludedBy: {
+          tag: (hit.tagName || '').toLowerCase(),
+          id: hit.id || null,
+          className: typeof hit.className === 'string' ? hit.className.trim().slice(0, 80) : null,
+          role: hit.getAttribute ? (hit.getAttribute('role') || null) : null,
+          text: String(hit.innerText || hit.textContent || '').trim().slice(0, 80) || null,
+        },
+      };
+    })()`;
+    return await cdpEval(wc, expr, false, winId);
   }
 
   // --- Tool Execution ---
@@ -1343,19 +1701,39 @@ function createMcpManager(deps) {
     if (reqScope && name !== 'browser_eval' && !auth.hasScope(client, reqScope)) {
       throw new Error(`PERMISSION_DENIED: Client "${client.name}" lacks "${reqScope}" scope required for ${name}.`);
     }
+    if (name === 'browser_restore_windows' && args.all === true && !auth.hasScope(client, 'admin')) {
+      throw new Error(`PERMISSION_DENIED: Client "${client.name}" lacks "admin" scope required for all: true in browser_restore_windows.`);
+    }
 
     const targetWinId = args.winId !== undefined ? resolveWinId(args.winId) : null;
     const refMeta = (targetWinId != null && args.ref) ? lastSnapshots.get(targetWinId)?.refMap?.get(args.ref) : null;
     const hudText = formatHudAction(name, args, refMeta);
     const auditSummary = sanitizeAuditSummary(name, args, hudText);
 
+    const tCallStart = Date.now();
     if (name !== 'browser_eval' && name in DEFAULT_TOOL_PERMISSIONS) {
       const permState = getEffectiveToolPermission(name);
       if (permState === 'deny') {
         throw new Error(`TOOL_DISABLED: Tool "${name}" is disabled in Panvo Settings -> Privacy & Security -> AI Permissions.`);
       }
       if (permState === 'ask') {
+        // 弹窗审批前先校验窗口归属/隐私锁与敏感上传路径，避免非法或越权请求骚扰用户
+        if (name === 'browser_upload_file') {
+          getAiWin(args.winId, { requireWrite: true, client });
+          validateUploadFilePaths(args);
+        } else if (args.winId !== undefined && !['browser_list_downloads', 'browser_get_audit_logs', 'browser_poll_events'].includes(name)) {
+          getAiWin(args.winId, {
+            allowDuringTakeover: ['browser_close', 'browser_release_window', 'browser_request_eval_permission', 'browser_request_takeover', 'browser_stop_recording'].includes(name),
+            requireWrite: WRITE_TOOLS.has(name),
+            client,
+          });
+        }
         const toolLabel = TOOL_LABEL_MAP.get(name) || name;
+        let askReason = auditSummary || `请求调用工具 ${name}`;
+        if (name === 'browser_restore_windows' && !args.clear && !args.listOnly) {
+          const pendingCount = countPendingRestoreWindows(args, client);
+          askReason = `恢复已关闭 AI 窗口（待恢复 ${pendingCount} 个）`;
+        }
         const task = createTask('tool_permission', {
           clientId: client.clientId,
           clientName: client.name,
@@ -1367,7 +1745,7 @@ function createMcpManager(deps) {
           toolName: name,
           winId: targetWinId,
           client,
-          reason: auditSummary || `请求调用工具 ${name}`,
+          reason: askReason,
           label: toolLabel,
           taskId: task.id,
         });
@@ -1380,13 +1758,15 @@ function createMcpManager(deps) {
         }
       }
     }
+    const approvalMs = Date.now() - tCallStart;
     const t0 = Date.now();
+    const perf = {};
     if (targetWinId != null && wins.get(targetWinId)?.aiManaged) {
       emitHud(targetWinId, client, hudText, true);
     }
 
     try {
-      const result = await executeToolInner(name, args, client, isLegacyTakeover);
+      const result = await executeToolInner(name, args, client, isLegacyTakeover, perf);
       let auditWinId = targetWinId;
       let auditAlias = targetWinId != null ? (wins.get(targetWinId)?.aiAlias || null) : (args.alias || null);
       if (auditWinId == null && result?.content?.[0]?.text) {
@@ -1398,6 +1778,10 @@ function createMcpManager(deps) {
           }
         } catch { /* non-JSON tool output */ }
       }
+      const execMs = Date.now() - t0;
+      const phases = {};
+      if (approvalMs >= 10) phases.approvalMs = approvalMs;
+      Object.assign(phases, perf);
       pushAuditLog({
         clientId: client.clientId,
         clientName: client.name,
@@ -1406,7 +1790,9 @@ function createMcpManager(deps) {
         tool: name,
         summary: auditSummary,
         status: 'ok',
-        durationMs: Date.now() - t0,
+        durationMs: execMs + approvalMs,
+        execMs,
+        ...(Object.keys(phases).length ? { phases } : {}),
       });
       if (targetWinId != null && wins.get(targetWinId)?.aiManaged) {
         emitHud(targetWinId, client, hudText, false);
@@ -1417,6 +1803,10 @@ function createMcpManager(deps) {
       const errAlias = errWinId != null
         ? (wins.get(errWinId)?.aiAlias || err?.auditAlias || args.alias || null)
         : (err?.auditAlias || args.alias || null);
+      const execMs = Date.now() - t0;
+      const phases = {};
+      if (approvalMs >= 10) phases.approvalMs = approvalMs;
+      Object.assign(phases, perf);
       pushAuditLog({
         clientId: client.clientId,
         clientName: client.name,
@@ -1426,7 +1816,9 @@ function createMcpManager(deps) {
         summary: auditSummary,
         status: 'error',
         error: String(err?.message || err).slice(0, 200),
-        durationMs: Date.now() - t0,
+        durationMs: execMs + approvalMs,
+        execMs,
+        ...(Object.keys(phases).length ? { phases } : {}),
       });
       if (targetWinId != null && wins.get(targetWinId)?.aiManaged) {
         emitHud(targetWinId, client, '', false);
@@ -1435,12 +1827,25 @@ function createMcpManager(deps) {
     }
   }
 
-  async function executeToolInner(name, args, client, isLegacyTakeover) {
+  async function executeToolInner(name, args, client, isLegacyTakeover, perf = {}) {
     const needWrite = WRITE_TOOLS.has(name);
 
     switch (name) {
       case 'browser_list_windows': {
-        return { content: [{ type: 'text', text: JSON.stringify({ windows: listAiWindows(), currentClient: { id: client.clientId, name: client.name, partition: client.partition } }, null, 2) }] };
+        const allWins = listAiWindows();
+        const windows = args.onlyMine === true
+          ? allWins.filter(w => w.ownerClientId === client.clientId)
+          : allWins;
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              windows,
+              ...(args.onlyMine === true ? { onlyMine: true, totalCount: allWins.length } : {}),
+              currentClient: { id: client.clientId, name: client.name, partition: client.partition },
+            }, null, 2),
+          }],
+        };
       }
 
       case 'browser_open': {
@@ -1475,6 +1880,7 @@ function createMcpManager(deps) {
           }
           if (isWinDestroyed(winId, wc)) throw new Error(`Window #${winId} closed while opening.`);
           const ac = new AbortController();
+          const tLoad = Date.now();
           const loadP = args.waitForLoad !== false ? waitForPageLoad(wc, args.timeoutMs || 15000, ac.signal, winId) : null;
           try { await wc.loadURL(targetUrl); } catch (err) {
             if (err && err.code !== 'ERR_ABORTED') { ac.abort(); throw err; }
@@ -1484,8 +1890,9 @@ function createMcpManager(deps) {
           emitToRenderer({ type: 'ai-window-opened', winId, url: targetUrl, title: t.title || targetUrl, reused: true, alias: t.aiAlias || null, ownerClientName: client.name, ownerColor: client.color });
           if (loadP) {
             const loadRes = await loadP;
+            perf.loadMs = Date.now() - tLoad;
             if (loadRes?.reason === 'destroyed' || isWinDestroyed(winId, wc)) throw new Error(`Window #${winId} closed while loading.`);
-            await sleep(150);
+            if (loadRes?.reason === 'dom-ready') await sleep(40);
           }
           persistSavedAiWindows();
           return {
@@ -1536,6 +1943,7 @@ function createMcpManager(deps) {
           throw e;
         };
         const ac = new AbortController();
+        const tLoad = Date.now();
         const loadP = (args.waitForLoad !== false && targetUrl !== 'about:blank')
           ? waitForPageLoad(wc, args.timeoutMs || 15000, ac.signal, winId)
           : null;
@@ -1561,9 +1969,10 @@ function createMcpManager(deps) {
         });
         if (loadP) {
           const loadRes = await loadP;
+          perf.loadMs = Date.now() - tLoad;
           if (loadRes?.reason === 'fail') cleanupFailedOpen(new Error(`Failed to load URL: ${targetUrl}`));
           if (loadRes?.reason === 'destroyed' || isWinDestroyed(winId, wc)) cleanupFailedOpen(new Error(`Window #${winId} closed while loading.`));
-          await sleep(150);
+          if (loadRes?.reason === 'dom-ready') await sleep(40);
         }
         persistSavedAiWindows();
         sendState();
@@ -1688,9 +2097,9 @@ function createMcpManager(deps) {
           }
           return null;
         };
-        const maxRestore = (!filterSet && !wantAll)
-          ? Math.min(10, Math.max(1, Number(args.limit) || DEFAULT_RESTORE_LIMIT))
-          : Infinity;
+        const maxRestore = filterSet
+          ? Math.min(20, filterSet.size)
+          : Math.min(10, Math.max(1, Number(args.limit) || (wantAll ? 10 : DEFAULT_RESTORE_LIMIT)));
         const restored = [];
         const skippedAlreadyOpen = [];
         let remainingSavedCount = 0;
@@ -1719,6 +2128,13 @@ function createMcpManager(deps) {
           t.aiOwnerColor = ownerColor;
           t.aiPartition = part;
           if (item.alias) t.aiAlias = item.alias;
+          const targetLoc = (restored.length >= DEFAULT_RESTORE_LIMIT || item.location === 'drawer')
+            ? 'drawer'
+            : windowSurface.normalizeLocation(item.location, cfg.defaultWindowLocation || 'desktop');
+          const loc = windowSurface.initAiWindowSurface(t, {
+            location: targetLoc,
+            desktopBounds: targetLoc === 'desktop' ? (item.desktopBounds || null) : null,
+          });
           touchAiWin(t);
           const initZoom = t.aiPip ? calcPipZoom(t, t.bounds?.width) : (t.aiNormalZoom || 1);
           t.zoom = initZoom; t.effectiveZoom = initZoom;
@@ -1744,12 +2160,17 @@ function createMcpManager(deps) {
             alias: t.aiAlias || null,
             ownerClientName,
             ownerColor,
+            location: loc,
+            rendering: !!t.aiRendering,
+            desktopBounds: t.aiDesktopBounds || null,
           });
           restored.push({
             winId,
             alias: t.aiAlias || null,
             url: targetUrl,
             mode: t.aiPip ? 'pip' : 'normal',
+            location: loc,
+            rendering: !!t.aiRendering,
             partition: part,
             ownerClientId,
             ownerClientName,
@@ -1792,6 +2213,7 @@ function createMcpManager(deps) {
         }
         if (isWinDestroyed(id, wc)) throw new Error(`Window #${id} closed before navigation.`);
         const action = args.action || 'goto';
+        const tLoad = Date.now();
         let loadP = null;
         if (action === 'back') {
           if (wc.navigationHistory.canGoBack()) {
@@ -1818,6 +2240,7 @@ function createMcpManager(deps) {
         }
         if (loadP) {
           const loadRes = await loadP;
+          perf.loadMs = Date.now() - tLoad;
           if (loadRes?.reason === 'destroyed' || isWinDestroyed(id, wc)) throw new Error(`Window #${id} closed while navigating.`);
         }
         persistSavedAiWindows();
@@ -1842,58 +2265,14 @@ function createMcpManager(deps) {
       }
 
       case 'browser_snapshot': {
-        const { id, t, wc } = getAiWin(args.winId);
-        attachConsoleHook(id, wc);
-        let cdpSend = null;
-        try {
-          const dbg = await ensureDebugger(wc, id);
-          cdpSend = (m, p) => dbg.sendCommand(m, p);
-        } catch (err) {
-          logger.debug('mcp', 'Snapshot falling back to DOM mode without CDP', { winId: id, error: String(err?.message || err) });
-        }
-        const prevSnap = lastSnapshots.get(id);
-        const snap = await withMuseHudHidden(wc, () => captureAxSnapshot(wc, cdpSend, {
-          maxNodes: args.maxNodes || args.maxElements || 250,
-          includeText: args.includeText !== false,
-        }));
-        const snapUrl = (snap.url && !String(snap.url).startsWith('data:text/html')) ? snap.url : logicalUrlOf(t, wc);
-        snap.url = snapUrl;
-        lastSnapshots.set(id, snap);
-
-        if (args.diff) {
-          const diff = diffSnapshots(prevSnap, snap);
-          return {
-            content: [{
-              type: 'text',
-              text: JSON.stringify({
-                winId: id,
-                url: snapUrl,
-                title: snap.title,
-                source: snap.source,
-                diff,
-                tree: snap.treeText.slice(0, 6000),
-              }, null, 2),
-            }],
-          };
-        }
-        return {
-          content: [{
-            type: 'text',
-            text: JSON.stringify({
-              winId: id,
-              url: snapUrl,
-              title: snap.title,
-              source: snap.source,
-              elementCount: snap.elements.length,
-              tree: snap.treeText,
-              textPreview: snap.text || '',
-            }, null, 2),
-          }],
-        };
+        const payload = await captureWindowSnapshot(args.winId, args, perf);
+        return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
       }
 
       case 'browser_click': {
         const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        const beforeUrl = wc.isDestroyed() ? '' : (wc.getURL() || '');
+        const beforeEpoch = (await getDomEpoch(wc, 80))?.epoch ?? null;
         let x, y, targetMeta = null, rect = null, resolvedVia = 'coords';
         if (args.ref || args.selector) {
           const info = await resolveTargetByRefOrSelector(id, wc, args.ref, args.selector);
@@ -1906,13 +2285,22 @@ function createMcpManager(deps) {
         }
 
         const doClick = async () => {
-          await highlightRectBriefly(wc, rect);
+          const occlusion = (args.ref || args.selector)
+            ? await checkClickOcclusion(wc, x, y, args.selector || targetMeta?.selector || '', targetMeta, id).catch(() => null)
+            : null;
+          highlightRectBriefly(wc, rect).catch(() => {});
           await dispatchMouseClick(wc, x, y, args.button || 'left', args.clickCount || 1, id);
-          await sleep(120);
+          await sleep(50);
+          const pageChanges = await probePageChanges(wc, beforeUrl, beforeEpoch);
           return {
             clicked: true, winId: id, x, y, resolvedVia,
             target: targetMeta ? { ref: targetMeta.ref || null, role: targetMeta.role, name: targetMeta.name } : null,
             url: wc.isDestroyed() ? '' : wc.getURL(),
+            ...(occlusion?.occluded ? {
+              warning: `目标坐标 (${x}, ${y}) 被 <${occlusion.occludedBy?.tag || 'element'}> 遮挡，点击可能未命中目标元素`,
+              occludedBy: occlusion.occludedBy,
+            } : {}),
+            pageChanges,
           };
         };
 
@@ -1957,11 +2345,14 @@ function createMcpManager(deps) {
         }
 
         const clickRes = await doClick();
+        if (clickRes?.resolvedVia === 'semantic-heal') perf.healed = true;
         return { content: [{ type: 'text', text: JSON.stringify(clickRes) }] };
       }
 
       case 'browser_type': {
         const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        const beforeUrl = wc.isDestroyed() ? '' : (wc.getURL() || '');
+        const beforeEpoch = args.submit ? ((await getDomEpoch(wc, 80))?.epoch ?? null) : null;
         const text = String(args.text ?? '');
         if (args.ref) {
           const refEntry = lastSnapshots.get(id)?.refMap?.get(args.ref);
@@ -1970,16 +2361,17 @@ function createMcpManager(deps) {
           await focusRefNode(wc, (m, p) => dbg.sendCommand(m, p), refEntry);
         } else if (args.selector) {
           const info = await resolveTargetByRefOrSelector(id, wc, null, args.selector);
-          await highlightRectBriefly(wc, info.rect);
+          highlightRectBriefly(wc, info.rect).catch(() => {});
           await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
         }
         if (args.clear) {
           await clearFocusedInput(wc, id);
         }
         const dbg = await ensureDebugger(wc, id);
-        if (text) await dbg.sendCommand('Input.insertText', { text });
+        if (text) await withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.insertText', { text }));
         if (args.submit) await dispatchKey(wc, 'Enter', [], id);
-        return { content: [{ type: 'text', text: JSON.stringify({ typed: true, length: text.length, submitted: !!args.submit }) }] };
+        const pageChanges = args.submit ? await probePageChanges(wc, beforeUrl, beforeEpoch) : undefined;
+        return { content: [{ type: 'text', text: JSON.stringify({ typed: true, length: text.length, submitted: !!args.submit, ...(pageChanges ? { pageChanges } : {}) }) }] };
       }
 
       case 'browser_paste': {
@@ -1989,7 +2381,7 @@ function createMcpManager(deps) {
           const refEntry = lastSnapshots.get(id)?.refMap?.get(args.ref);
           if (!refEntry) throw new Error(`Element ref "${args.ref}" not found. Call browser_snapshot first.`);
           const dbg = await ensureDebugger(wc, id);
-          await focusRefNode(wc, (m, p) => dbg.sendCommand(m, p), refEntry);
+          await withAiCdpInputBypass(wc, () => focusRefNode(wc, (m, p) => dbg.sendCommand(m, p), refEntry));
         } else if (args.selector) {
           const info = await resolveTargetByRefOrSelector(id, wc, null, args.selector);
           await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
@@ -1999,73 +2391,14 @@ function createMcpManager(deps) {
         }
         const dbg = await ensureDebugger(wc, id);
         if (text) {
-          await dbg.sendCommand('Input.insertText', { text });
+          await withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.insertText', { text }));
         }
         return { content: [{ type: 'text', text: JSON.stringify({ pasted: true, length: text.length, lines: text.split('\n').length }) }] };
       }
 
       case 'browser_upload_file': {
         const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
-        const rawFiles = Array.isArray(args.files) ? args.files : (args.filePath ? [args.filePath] : []);
-        if (!rawFiles.length) throw new Error('files (array of absolute paths) or filePath is required.');
-        const sensitivePatterns = [
-          /(^|\/)\.(ssh|gnupg|aws|kube|docker)(\/|$)/i,
-          /(^|\/)\.config\/(cayo-browser|panvo)(\/|$)/i,
-          /\/Library\/Keychains(\/|$)/i,
-          /\/Library\/Application Support\/(Panvo|cayo-browser|Google\/Chrome|Chromium|Microsoft Edge|BraveSoftware|Arc|Firefox)(\/|$)/i,
-          /\/AppData\/(Roaming|Local)\/(Panvo|cayo-browser|Google\/Chrome|Chromium|Microsoft\/Edge|BraveSoftware|Mozilla\/Firefox)(\/|$)/i,
-          /^[a-z]:\/Windows\/(System32|SysWOW64)\/config\/(SAM|SYSTEM|SECURITY)(\/|$)/i,
-          /\/NTUSER\.DAT$/i,
-          /(^|\/)(Cookies|Login Data|Local State|Web Data|store\.json|mcp-token|id_rsa|id_ed25519|id_ecdsa|credentials|\.npmrc|\.pypirc|\.netrc)$/i,
-          /(^|\/)\.env(\.[^/]+)?$/i,
-          /^(?:[a-z]:)?\/etc\/(shadow|passwd|sudoers)$/i,
-        ];
-        const isSensitivePath = (p) => {
-          const norm = String(p || '').replace(/\\/g, '/');
-          return sensitivePatterns.some(re => re.test(norm));
-        };
-        const cfg = getConfig();
-        const home = os.homedir();
-        // 默认上传白名单仅放行 Downloads、AI 下载目录与系统临时目录，防止 Documents 等工作目录被误传
-        const rawRoots = [
-          path.join(home, 'Downloads'),
-          cfg.aiDownloadDir ? cfg.aiDownloadDir.trim() : '',
-          network.defaultAiDownloadBaseDir(),
-          os.tmpdir(),
-          ...(process.platform !== 'win32' ? ['/tmp', '/private/tmp'] : []),
-        ].filter(Boolean);
-        const allowedRoots = new Set();
-        for (const r of rawRoots) {
-          const resolved = path.resolve(r);
-          allowedRoots.add(resolved);
-          try { allowedRoots.add(fs.realpathSync(resolved)); } catch { /* directory may not exist yet */ }
-        }
-        const isAllowedPath = (p) => {
-          const isWin = process.platform === 'win32';
-          const pCmp = isWin ? p.toLowerCase() : p;
-          for (const root of allowedRoots) {
-            const rCmp = isWin ? root.toLowerCase() : root;
-            if (pCmp === rCmp || pCmp.startsWith(rCmp + path.sep)) return true;
-          }
-          return false;
-        };
-        const resolvedFiles = [];
-        for (const fp of rawFiles) {
-          const rawStr = String(fp || '').trim();
-          const expanded = rawStr.startsWith('~/') ? path.join(home, rawStr.slice(2)) : rawStr;
-          const abs = path.resolve(expanded);
-          if (isSensitivePath(abs)) throw new Error(`SENSITIVE_FILE_BLOCKED: Blocked sensitive file path: ${abs}`);
-          let real = abs;
-          try { real = fs.realpathSync(abs); } catch { /* file existence checked below */ }
-          if (isSensitivePath(real)) throw new Error(`SENSITIVE_FILE_BLOCKED: Blocked sensitive file path: ${real}`);
-          if (!isAllowedPath(real)) {
-            throw new Error(`UPLOAD_PATH_NOT_ALLOWED: File path is outside allowed upload directories (Downloads, AI download folder, temp): ${abs}`);
-          }
-          if (!fs.existsSync(real) || !fs.statSync(real).isFile()) {
-            throw new Error(`File not found or not a regular file: ${abs}`);
-          }
-          resolvedFiles.push(real);
-        }
+        const resolvedFiles = validateUploadFilePaths(args);
         const dbg = await ensureDebugger(wc, id);
         await dbg.sendCommand('DOM.enable').catch(err => logger.debug('mcp', 'DOM.enable skipped during upload', { winId: id, error: String(err?.message || err) }));
         let targetParams = null;
@@ -2120,7 +2453,7 @@ function createMcpManager(deps) {
         const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
         if ((args.ref || args.selector) && !args.deltaY && !args.deltaX && !args.to) {
           const info = await resolveTargetByRefOrSelector(id, wc, args.ref, args.selector);
-          await highlightRectBriefly(wc, info.rect);
+          highlightRectBriefly(wc, info.rect).catch(() => {});
           return { content: [{ type: 'text', text: JSON.stringify({ scrolledTo: info.meta || { x: info.x, y: info.y } }) }] };
         }
         const to = args.to || args.direction;
@@ -2134,22 +2467,427 @@ function createMcpManager(deps) {
           const amt = Math.min(5000, Math.max(50, Number(args.amount) || 500));
           const dx = args.deltaX !== undefined ? Number(args.deltaX) : (to === 'right' ? amt : to === 'left' ? -amt : 0);
           const dy = args.deltaY !== undefined ? Number(args.deltaY) : (to === 'up' ? -amt : to === 'left' || to === 'right' ? 0 : amt);
-          await setAiPipCdpWheelBypass(wc, true);
-          try {
-            await dbg.sendCommand('Input.dispatchMouseEvent', {
-              type: 'mouseWheel',
-              x: Math.max(10, Math.round((vp?.w || 800) / 2)),
-              y: Math.max(10, Math.round((vp?.h || 600) / 2)),
-              deltaX: dx,
-              deltaY: dy,
-            });
-          } finally {
-            await setAiPipCdpWheelBypass(wc, false);
-          }
+          await withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.dispatchMouseEvent', {
+            type: 'mouseWheel',
+            x: Math.max(10, Math.round((vp?.w || 800) / 2)),
+            y: Math.max(10, Math.round((vp?.h || 600) / 2)),
+            deltaX: dx,
+            deltaY: dy,
+          }));
         }
-        await sleep(100);
+        await sleep(40);
         const pos = await cdpEval(wc, '({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) })', false, id);
         return { content: [{ type: 'text', text: JSON.stringify({ scrolled: true, position: pos }) }] };
+      }
+
+      case 'browser_batch': {
+        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        const steps = Array.isArray(args.steps) ? args.steps : [];
+        if (!steps.length) throw new Error('steps must be a non-empty array.');
+        if (steps.length > 25) throw new Error('browser_batch supports at most 25 steps per call.');
+        const stopOnError = args.stopOnError !== false;
+        const stepDelayMs = Math.min(2000, Math.max(0, args.stepDelayMs !== undefined ? Number(args.stepDelayMs) : 40));
+        const beforeUrl = wc.isDestroyed() ? '' : (wc.getURL() || '');
+        const beforeEpoch = (await getDomEpoch(wc, 80))?.epoch ?? null;
+        const subToolMap = {
+          click: 'browser_click',
+          type: 'browser_type',
+          paste: 'browser_paste',
+          key: 'browser_key',
+          scroll: 'browser_scroll',
+          wait: 'browser_wait',
+          navigate: 'browser_navigate',
+        };
+        const cfg = getConfig();
+        const results = [];
+        let failedAt = null;
+        let lastChangeBaseline = { url: beforeUrl, epoch: beforeEpoch };
+
+        const resolveTargetByQuery = async (queryText, visibleOnly = true) => {
+          const q = String(queryText || '').trim();
+          if (!q) throw new Error('query must be a non-empty string.');
+          const dbg = await ensureDebugger(wc, id);
+          const cdpSend = (m, p) => dbg.sendCommand(m, p);
+          const qSnap = await withMuseHudHidden(wc, () => captureAxSnapshot(wc, cdpSend, {
+            query: q,
+            maxNodes: 10,
+            includeText: false,
+            interactiveOnly: true,
+            viewportOnly: visibleOnly !== false,
+          }));
+          const candidates = Array.isArray(qSnap?.elements) ? qSnap.elements : [];
+          if (candidates.length) {
+            const qLower = q.toLowerCase();
+            const picked = candidates.find(el => String(el.name || '').trim().toLowerCase() === qLower) || candidates[0];
+            const pt = await resolveRefPoint(wc, cdpSend, picked);
+            if (pt) {
+              return {
+                x: pt.x,
+                y: pt.y,
+                rect: { x: pt.x - 16, y: pt.y - 12, width: 32, height: 24 },
+                meta: picked,
+                resolvedVia: 'query-fast',
+              };
+            }
+          }
+          const cardExpr = `(() => {
+            const q = ${JSON.stringify(q.toLowerCase())};
+            const wantVisible = ${visibleOnly !== false ? 'true' : 'false'};
+            const nodes = Array.from(document.querySelectorAll('a, button, [role="button"], [role="tab"], [role="listitem"], .search-result-card, article, div, span, p, li'));
+            const matches = [];
+            for (const el of nodes) {
+              const txt = (el.textContent || '').trim().toLowerCase();
+              if (!txt || !txt.includes(q)) continue;
+              if (el.children.length > 0 && !el.matches('a, button, [role="button"], [role="tab"]')) continue;
+              const r = el.getBoundingClientRect();
+              if (r.width === 0 || r.height === 0) continue;
+              const inVp = r.top >= 0 && r.left >= 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+              if (wantVisible && !inVp) continue;
+              const card = el.closest('a, button, [role="button"], [role="tab"], .search-result-card, [role="listitem"], article') || el;
+              const cs = window.getComputedStyle(card);
+              const clickable = card !== el || cs.cursor === 'pointer' || typeof card.onclick === 'function';
+              if (!clickable) continue;
+              const target = card.querySelector('img') || el;
+              const tr = target.getBoundingClientRect();
+              if (tr.width === 0 || tr.height === 0) continue;
+              matches.push({
+                inVp,
+                exact: txt === q,
+                x: Math.round(tr.left + tr.width / 2),
+                y: Math.round(tr.top + tr.height / 2),
+                rect: { x: tr.left, y: tr.top, width: tr.width, height: tr.height },
+                meta: { role: card.getAttribute('role') || card.tagName.toLowerCase(), tag: card.tagName.toLowerCase(), name: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80) },
+              });
+            }
+            if (!matches.length) return null;
+            matches.sort((a, b) => (b.inVp - a.inVp) || (b.exact - a.exact));
+            return matches[0];
+          })()`;
+          const cardHit = await cdpEval(wc, cardExpr, false, id);
+          if (cardHit && !cardHit.error) {
+            return { x: cardHit.x, y: cardHit.y, rect: cardHit.rect, meta: cardHit.meta, resolvedVia: 'query-card-fallback' };
+          }
+          throw new Error(`No visible interactive or clickable element matches query "${q}".`);
+        };
+
+        const runOneStep = async (step, idx) => {
+          const action = String(step?.action || '').trim();
+          const subTool = subToolMap[action];
+          if (!subTool) throw new Error(`Step ${idx}: unsupported action "${action}".`);
+          const permState = getEffectiveToolPermission(subTool);
+          if (permState === 'deny') {
+            throw new Error(`TOOL_DISABLED: Tool "${subTool}" is disabled in Panvo Settings -> Privacy & Security -> AI Permissions.`);
+          }
+          if (permState === 'ask') {
+            const toolLabel = TOOL_LABEL_MAP.get(subTool) || subTool;
+            const stepSummary = sanitizeAuditSummary(subTool, step, formatHudAction(subTool, step));
+            const task = createTask('tool_permission', {
+              clientId: client.clientId,
+              clientName: client.name,
+              winId: id,
+              summary: `请求工具权限：${toolLabel}`,
+            });
+            const { approvalId, promise } = createApprovalPrompt({
+              kind: 'tool',
+              toolName: subTool,
+              winId: id,
+              client,
+              reason: stepSummary || `请求调用工具 ${subTool}`,
+              label: toolLabel,
+              taskId: task.id,
+            });
+            task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
+            const outcome = await promise;
+            if (!outcome?.approved) {
+              throw new Error(outcome?.status === 'timeout'
+                ? `TOOL_PERMISSION_TIMEOUT: User did not approve "${subTool}" in time.`
+                : `TOOL_PERMISSION_DENIED: User denied permission to call "${subTool}".`);
+            }
+          }
+          getAiWin(id, { requireWrite: true, client });
+          if (action === 'click') {
+            let x, y, targetMeta = null, rect = null, resolvedVia = 'coords';
+            if (step.ref || step.selector) {
+              const info = await resolveTargetByRefOrSelector(id, wc, step.ref, step.selector);
+              x = info.x; y = info.y; targetMeta = info.meta; rect = info.rect; resolvedVia = info.resolvedVia;
+            } else if (step.query) {
+              const info = await resolveTargetByQuery(step.query, step.visibleOnly !== false);
+              x = info.x; y = info.y; targetMeta = info.meta; rect = info.rect; resolvedVia = info.resolvedVia;
+            } else if (typeof step.x === 'number' && typeof step.y === 'number') {
+              x = Math.round(step.x); y = Math.round(step.y);
+              rect = { x: x - 12, y: y - 12, width: 24, height: 24 };
+            } else {
+              throw new Error(`Step ${idx}: click requires ref, selector, query, or x/y.`);
+            }
+            const danger = isDangerousAction('browser_click', targetMeta, step);
+            if (danger.dangerous && (step.requireConfirm === true || cfg.confirmDangerousActions !== false)) {
+              const doDeferredClick = async () => {
+                highlightRectBriefly(wc, rect).catch(() => {});
+                await dispatchMouseClick(wc, x, y, step.button || 'left', step.clickCount || 1, id);
+                await sleep(50);
+                return { clicked: true, winId: id, x, y, resolvedVia, stepIndex: idx };
+              };
+              const task = createTask('dangerous_confirm', {
+                clientId: client.clientId,
+                clientName: client.name,
+                winId: id,
+                summary: `确认危险操作：${danger.label}`,
+              });
+              const { approvalId } = createApprovalPrompt({
+                kind: 'dangerous',
+                winId: id,
+                client,
+                reason: danger.reason,
+                label: danger.label,
+                taskId: task.id,
+                onApproved: doDeferredClick,
+              });
+              task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
+              return {
+                __pauseForConfirm: {
+                  requiresConfirmation: true,
+                  status: 'pending',
+                  taskId: task.id,
+                  approvalId,
+                  winId: id,
+                  pausedAtStepIndex: idx,
+                  label: danger.label,
+                  reason: danger.reason,
+                  hint: 'Dangerous step in browser_batch paused for user confirmation. Poll browser_task_status with taskId.',
+                },
+              };
+            }
+            highlightRectBriefly(wc, rect).catch(() => {});
+            await dispatchMouseClick(wc, x, y, step.button || 'left', step.clickCount || 1, id);
+            return { index: idx, action, ok: true, x, y, resolvedVia };
+          }
+          if (action === 'type' || action === 'paste') {
+            const text = String(step.text ?? '');
+            if (step.ref) {
+              const refEntry = lastSnapshots.get(id)?.refMap?.get(step.ref);
+              if (!refEntry) throw new Error(`Step ${idx}: Element ref "${step.ref}" not found. Call browser_snapshot first.`);
+              const dbg = await ensureDebugger(wc, id);
+              await withAiCdpInputBypass(wc, () => focusRefNode(wc, (m, p) => dbg.sendCommand(m, p), refEntry));
+            } else if (step.selector) {
+              const info = await resolveTargetByRefOrSelector(id, wc, null, step.selector);
+              highlightRectBriefly(wc, info.rect).catch(() => {});
+              await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
+            } else if (step.query) {
+              const info = await resolveTargetByQuery(step.query);
+              highlightRectBriefly(wc, info.rect).catch(() => {});
+              await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
+            }
+            if (step.clear) await clearFocusedInput(wc, id);
+            const dbg = await ensureDebugger(wc, id);
+            if (text) await withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.insertText', { text }));
+            if (action === 'type' && step.submit) await dispatchKey(wc, 'Enter', [], id);
+            return { index: idx, action, ok: true, length: text.length };
+          }
+          if (action === 'key') {
+            if (!step.key) throw new Error(`Step ${idx}: key is required.`);
+            await dispatchKey(wc, String(step.key), step.modifiers || [], id);
+            return { index: idx, action, ok: true, key: step.key };
+          }
+          if (action === 'scroll') {
+            if ((step.ref || step.selector || step.query) && !step.deltaY && !step.deltaX && !step.to) {
+              const info = step.query
+                ? await resolveTargetByQuery(step.query)
+                : await resolveTargetByRefOrSelector(id, wc, step.ref, step.selector);
+              highlightRectBriefly(wc, info.rect).catch(() => {});
+              return { index: idx, action, ok: true, scrolledTo: info.meta?.name || step.ref || step.selector || step.query };
+            }
+            const to = step.to || step.direction;
+            if (to === 'top') {
+              await cdpEval(wc, 'window.scrollTo({ top: 0, behavior: "instant" }); window.scrollY;', false, id);
+            } else if (to === 'bottom') {
+              await cdpEval(wc, 'window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }); window.scrollY;', false, id);
+            } else {
+              const dbg = await ensureDebugger(wc, id);
+              const amt = Math.min(5000, Math.max(50, Number(step.amount) || 500));
+              const dx = step.deltaX !== undefined ? Number(step.deltaX) : (to === 'right' ? amt : to === 'left' ? -amt : 0);
+              const dy = step.deltaY !== undefined ? Number(step.deltaY) : (to === 'up' ? -amt : to === 'left' || to === 'right' ? 0 : amt);
+              await withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.dispatchMouseEvent', {
+                type: 'mouseWheel', x: 400, y: 300, deltaX: dx, deltaY: dy,
+              }));
+            }
+            return { index: idx, action, ok: true };
+          }
+          if (action === 'wait') {
+            if (step.waitForChange === true || step.waitForUrlChange === true) {
+              const timeoutMs = Math.min(15000, Math.max(100, Number(step.timeoutMs) || 2000));
+              const pollMs = 25;
+              const startTs = Date.now();
+              const baseUrl = lastChangeBaseline.url;
+              const baseEpoch = lastChangeBaseline.epoch;
+              while (Date.now() - startTs < timeoutMs) {
+                if (wc.isDestroyed()) return { index: idx, action, ok: false, error: 'Window closed while waiting.' };
+                getAiWin(id, { requireWrite: true, client });
+                const curUrl = wc.getURL() || '';
+                if (curUrl !== baseUrl) {
+                  return { index: idx, action, ok: true, matched: true, waitedMs: Date.now() - startTs, change: 'url' };
+                }
+                if (!step.waitForUrlChange && baseEpoch !== null) {
+                  const curEpoch = (await getDomEpoch(wc, 60))?.epoch ?? null;
+                  if (curEpoch !== null && curEpoch !== baseEpoch) {
+                    return { index: idx, action, ok: true, matched: true, waitedMs: Date.now() - startTs, change: 'dom' };
+                  }
+                }
+                await sleep(pollMs);
+              }
+              return { index: idx, action, ok: true, matched: false, waitedMs: Date.now() - startTs, timedOut: true };
+            }
+            if (step.ms !== undefined && !step.selector && !step.text && !step.urlIncludes) {
+              const dur = Math.min(15000, Math.max(20, Number(step.ms) || 100));
+              await sleep(dur);
+              getAiWin(id, { requireWrite: true, client });
+              return { index: idx, action, ok: true, waitedMs: dur };
+            }
+            const waitOut = await executeToolInner('browser_wait', { winId: id, selector: step.selector, text: step.text, urlIncludes: step.urlIncludes, timeoutMs: step.timeoutMs || 8000 }, client, false, perf);
+            const parsed = waitOut?.content?.[0]?.text ? JSON.parse(waitOut.content[0].text) : { matched: true };
+            return { index: idx, action, ok: true, ...parsed };
+          }
+          if (action === 'navigate') {
+            if (!step.url) throw new Error(`Step ${idx}: navigate requires url.`);
+            const targetUrl = validateAiUrl(step.url);
+            const ac = new AbortController();
+            const loadP = waitForPageLoad(wc, Math.min(15000, Math.max(500, Number(step.timeoutMs) || 10000)), ac.signal, id);
+            try { await wc.loadURL(targetUrl); } catch (err) {
+              if (err && err.code !== 'ERR_ABORTED') { ac.abort(); throw err; }
+            }
+            if (isWinDestroyed(id, wc)) { ac.abort(); throw new Error(`Window #${id} closed while navigating.`); }
+            await loadP;
+            return { index: idx, action, ok: true, url: wc.isDestroyed() ? targetUrl : wc.getURL() };
+          }
+          throw new Error(`Step ${idx}: unsupported action "${action}".`);
+        };
+
+        let abortedSensitive = false;
+        const runSingleFallback = async (fbStep, idx, reason) => {
+          const safeFb = { ...fbStep };
+          delete safeFb.fallback;
+          const fbRes = await runOneStep(safeFb, idx);
+          if (fbRes && fbRes.__pauseForConfirm) return fbRes;
+          return { ...fbRes, usedFallback: true, ...reason };
+        };
+
+        for (let i = 0; i < steps.length; i++) {
+          const curStep = steps[i] || {};
+          const isSensitive = curStep.sensitive === true;
+          const forceAbort = isSensitive || curStep.onError === 'abort';
+          const allowFallback = !forceAbort && curStep.fallback && typeof curStep.fallback === 'object';
+          const nextStep = steps[i + 1];
+          if (nextStep?.action === 'wait' && (nextStep.waitForChange === true || nextStep.waitForUrlChange === true)) {
+            const curUrl = wc.isDestroyed() ? '' : (wc.getURL() || '');
+            const curEpoch = nextStep.waitForUrlChange ? null : ((await getDomEpoch(wc, 60))?.epoch ?? null);
+            lastChangeBaseline = { url: curUrl, epoch: curEpoch };
+          }
+          try {
+            let stepRes = await runOneStep(curStep, i);
+            if (stepRes && stepRes.__pauseForConfirm) {
+              const pageChanges = await probePageChanges(wc, beforeUrl, beforeEpoch);
+              return {
+                content: [{
+                  type: 'text',
+                  text: JSON.stringify({
+                    ...stepRes.__pauseForConfirm,
+                    completedCount: results.length,
+                    totalSteps: steps.length,
+                    results,
+                    pageChanges,
+                  }, null, 2),
+                }],
+              };
+            }
+            if (stepRes && stepRes.timedOut === true && allowFallback) {
+              stepRes = await runSingleFallback(curStep.fallback, i, { primaryTimedOut: true, primaryAction: curStep.action });
+              if (stepRes && stepRes.__pauseForConfirm) {
+                const pageChanges = await probePageChanges(wc, beforeUrl, beforeEpoch);
+                return {
+                  content: [{
+                    type: 'text',
+                    text: JSON.stringify({
+                      ...stepRes.__pauseForConfirm,
+                      completedCount: results.length,
+                      totalSteps: steps.length,
+                      results,
+                      pageChanges,
+                    }, null, 2),
+                  }],
+                };
+              }
+            } else if (stepRes && stepRes.timedOut === true && forceAbort) {
+              const errMsg = `Step ${i} (${curStep.action}) timed out${isSensitive ? ' on sensitive step' : ''}.`;
+              results.push({ ...stepRes, ok: false, error: errMsg, ...(isSensitive ? { abortedSensitiveStep: true } : {}) });
+              failedAt = { index: i, error: errMsg };
+              abortedSensitive = isSensitive;
+              break;
+            }
+            results.push(stepRes);
+          } catch (err) {
+            const errMsg = String(err?.message || err);
+            const isHardAbort = /^(PRIVACY_LOCKED|TOOL_DISABLED|TOOL_PERMISSION_DENIED|TOOL_PERMISSION_TIMEOUT|WINDOW_OWNED_BY_OTHER)/.test(errMsg);
+            if (allowFallback && !isHardAbort) {
+              try {
+                const fbRes = await runSingleFallback(curStep.fallback, i, { primaryError: errMsg, primaryAction: curStep.action });
+                if (fbRes && fbRes.__pauseForConfirm) {
+                  const pageChanges = await probePageChanges(wc, beforeUrl, beforeEpoch);
+                  return {
+                    content: [{
+                      type: 'text',
+                      text: JSON.stringify({
+                        ...fbRes.__pauseForConfirm,
+                        completedCount: results.length,
+                        totalSteps: steps.length,
+                        results,
+                        pageChanges,
+                      }, null, 2),
+                    }],
+                  };
+                }
+                results.push(fbRes);
+              } catch (fbErr) {
+                const fbMsg = String(fbErr?.message || fbErr);
+                results.push({ index: i, action: curStep.action || '', ok: false, error: errMsg, fallbackError: fbMsg, usedFallback: true });
+                failedAt = { index: i, error: `${errMsg} (fallback failed: ${fbMsg})` };
+                const fbHardAbort = /^(PRIVACY_LOCKED|TOOL_DISABLED|TOOL_PERMISSION_DENIED|TOOL_PERMISSION_TIMEOUT|WINDOW_OWNED_BY_OTHER)/.test(fbMsg);
+                if (fbHardAbort || stopOnError || forceAbort) break;
+              }
+            } else {
+              results.push({ index: i, action: curStep.action || '', ok: false, error: errMsg, ...(isSensitive ? { abortedSensitiveStep: true } : {}) });
+              failedAt = { index: i, error: errMsg };
+              if (isSensitive) abortedSensitive = true;
+              if (isHardAbort || forceAbort || stopOnError) break;
+            }
+          }
+          if (stepDelayMs > 0 && i < steps.length - 1 && steps[i + 1]?.action !== 'wait') await sleep(stepDelayMs);
+        }
+
+        const lockedAfter = isPrivacyLocked(id, wins.get(id));
+        const pageChanges = lockedAfter ? { urlChanged: false } : await probePageChanges(wc, beforeUrl, beforeEpoch);
+        const snapshot = (!lockedAfter && ((args.snapshotAfter === true && !failedAt) || abortedSensitive))
+          ? await captureWindowSnapshot(id, args.snapshotOptions || { viewportOnly: true, interactiveOnly: true }, perf)
+          : undefined;
+        const completedCount = results.filter(r => r.ok).length;
+        perf.batchSteps = steps.length;
+        perf.completedSteps = completedCount;
+        if (results.some(r => r && r.resolvedVia === 'semantic-heal')) perf.healed = true;
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              ok: !failedAt,
+              winId: id,
+              completedCount,
+              totalSteps: steps.length,
+              ...(failedAt ? { failedStepIndex: failedAt.index, error: failedAt.error } : {}),
+              ...(abortedSensitive ? { abortedSensitiveStep: true } : {}),
+              results,
+              url: (lockedAfter || wc.isDestroyed()) ? '' : wc.getURL(),
+              pageChanges,
+              ...(snapshot ? { snapshot } : {}),
+            }, null, 2),
+          }],
+        };
       }
 
       case 'browser_wait': {
@@ -2257,34 +2995,53 @@ function createMcpManager(deps) {
       case 'browser_screenshot': {
         const { id, t, wc } = getAiWin(args.winId);
         const { result: shotOut, wakeMs } = await windowSurface.withSilentWake(id, async () => {
+          const tShot = Date.now();
           const dbg = await ensureDebugger(wc, id);
           const format = args.format === 'png' ? 'png' : 'jpeg';
           const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
           const quality = Math.min(100, Math.max(10, Number(args.quality) || 80));
-          const params = { format, ...(format === 'jpeg' ? { quality } : {}) };
+          const params = { format, fromSurface: true, ...(format === 'jpeg' ? { quality } : {}) };
           if (args.fullPage) params.captureBeyondViewport = true;
-          const vp = await cdpEval(wc, '({ width: window.innerWidth || 0, height: window.innerHeight || 0, devicePixelRatio: window.devicePixelRatio || 1 })', false, id)
-            .catch(() => ({ width: 0, height: 0, devicePixelRatio: 1 }));
-          const shot = await withMuseHudHidden(wc, () => dbg.sendCommand('Page.captureScreenshot', params));
-          if (wc.isDestroyed()) throw new Error('Window closed during screenshot.');
-          let width = 0;
-          let height = 0;
-          try {
-            if (nativeImage && typeof nativeImage.createFromBuffer === 'function' && shot?.data) {
-              const sz = nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64')).getSize();
-              if (sz && sz.width > 0 && sz.height > 0) { width = sz.width; height = sz.height; }
+          let fallback = null;
+          const captureShot = async () => {
+            try {
+              return await withMuseHudHidden(wc, () => sendCdpWithTimeout(dbg, 'Page.captureScreenshot', params, 2800));
+            } catch (err) {
+              if (!wc.isDestroyed() && typeof wc.capturePage === 'function') {
+                logger.warn('mcp', 'Page.captureScreenshot timed out or failed, falling back to capturePage', { winId: id, error: String(err?.message || err) });
+                const img = await withMuseHudHidden(wc, () => wc.capturePage());
+                const buf = format === 'png' ? img.toPNG() : img.toJPEG(quality);
+                fallback = 'capturePage';
+                perf.shotFallback = 'capturePage';
+                return { data: buf.toString('base64') };
+              }
+              throw err;
             }
-          } catch (err) {
-            logger.debug('mcp', 'Screenshot size inspection fallback', { error: String(err?.message || err) });
-          }
+          };
+          const [vp, shot] = await Promise.all([
+            cdpEval(wc, '({ width: window.innerWidth || 0, height: window.innerHeight || 0, devicePixelRatio: window.devicePixelRatio || 1 })', false, id)
+              .catch(() => ({ width: 0, height: 0, devicePixelRatio: 1 })),
+            captureShot(),
+          ]);
+          perf.shotMs = Date.now() - tShot;
+          if (wc.isDestroyed()) throw new Error('Window closed during screenshot.');
           const dpr = Number(vp?.devicePixelRatio) || 1;
           const vpW = Number(vp?.width) || 0;
           const vpH = Number(vp?.height) || 0;
-          if (!width && vpW) width = Math.round(vpW * dpr);
-          if (!height && vpH) height = Math.round(vpH * dpr);
+          let width = vpW ? Math.round(vpW * dpr) : 0;
+          let height = vpH ? Math.round(vpH * dpr) : 0;
+          if ((!width || !height || args.fullPage) && nativeImage && typeof nativeImage.createFromBuffer === 'function' && shot?.data) {
+            try {
+              const sz = nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64')).getSize();
+              if (sz && sz.width > 0 && sz.height > 0) { width = sz.width; height = sz.height; }
+            } catch (err) {
+              logger.debug('mcp', 'Screenshot size inspection fallback', { error: String(err?.message || err) });
+            }
+          }
           const zoomFactor = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
-          return { shot, format, mimeType, width, height, vpW, vpH, dpr, zoomFactor };
+          return { shot, format, mimeType, width, height, vpW, vpH, dpr, zoomFactor, fallback };
         });
+        if (wakeMs > 0) perf.wakeMs = wakeMs;
         return {
           content: [
             { type: 'image', data: shotOut.shot.data, mimeType: shotOut.mimeType },
@@ -2304,6 +3061,7 @@ function createMcpManager(deps) {
                 location: t.aiLocation || 'desktop',
                 rendering: !!t.aiRendering,
                 wakeMs,
+                ...(shotOut.fallback ? { fallback: shotOut.fallback } : {}),
               }),
             },
           ],
@@ -2487,7 +3245,7 @@ function createMcpManager(deps) {
             const liveTitle = (curWc && !curWc.isDestroyed() && typeof curWc.getTitle === 'function' ? curWc.getTitle() : '') || cur?.title || '';
             const annotations = Array.isArray(cur?.aiPendingAnnotations) ? cur.aiPendingAnnotations.splice(0) : [];
             if (onTimeout === 'return') {
-              if (cur) { cur.humanTakeover = false; touchAiWin(cur); }
+              if (cur) { cur.humanTakeover = false; hideMuseHud(hudCtx, cur); touchAiWin(cur); }
               if (locationBeforeTakeover === 'drawer' && cur && !cur._closed) {
                 cur.aiPip = true;
                 windowSurface.setLocation(id, 'drawer');
@@ -2571,19 +3329,22 @@ function createMcpManager(deps) {
       }
 
       case 'browser_task_status': {
+        const canSeeTask = (t) => client.isMaster || !t.clientId || t.clientId === client.clientId;
         if (!args.taskId) {
-          const recent = [...tasks.values()].slice(-20).map(serializeTask);
+          const recent = [...tasks.values()].filter(canSeeTask).slice(-20).map(serializeTask);
           return { content: [{ type: 'text', text: JSON.stringify({ tasks: recent }, null, 2) }] };
         }
         const task = tasks.get(String(args.taskId));
-        if (!task) throw new Error(`Task "${args.taskId}" not found.`);
+        if (!task || !canSeeTask(task)) throw new Error(`Task "${args.taskId}" not found.`);
         await waitTaskChange(task, args.waitMs || 0);
         return { content: [{ type: 'text', text: JSON.stringify(serializeTask(task), null, 2) }] };
       }
 
       case 'browser_task_cancel': {
         const task = tasks.get(String(args.taskId || ''));
-        if (!task) throw new Error(`Task "${args.taskId}" not found.`);
+        if (!task || (!client.isMaster && task.clientId && task.clientId !== client.clientId)) {
+          throw new Error(`Task "${args.taskId}" not found.`);
+        }
         if (['pending', 'running'].includes(task.status)) {
           try {
             if (typeof task.onCancel === 'function') task.onCancel();
@@ -2609,24 +3370,50 @@ function createMcpManager(deps) {
 
       case 'browser_replay_recording': {
         const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
-        return await replay.replayRecording(id, wc, args);
+        const cfg = getConfig();
+        const confirmDangerousStep = async (targetMeta) => {
+          const danger = isDangerousAction('browser_click', targetMeta, {});
+          if (!danger.dangerous || cfg.confirmDangerousActions === false) return true;
+          const task = createTask('dangerous_confirm', {
+            clientId: client.clientId,
+            clientName: client.name,
+            winId: id,
+            summary: `录制回放危险确认：${danger.label}`,
+          });
+          const { approvalId, promise } = createApprovalPrompt({
+            kind: 'dangerous',
+            winId: id,
+            client,
+            reason: danger.reason,
+            label: danger.label,
+            taskId: task.id,
+            onApproved: async () => ({ approved: true }),
+          });
+          task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
+          const res = await promise;
+          return !!(res && res.approved);
+        };
+        const isInlineSteps = Array.isArray(args.steps);
+        return await replay.replayRecording(id, wc, args, isInlineSteps ? { confirmDangerousStep } : {});
       }
 
       case 'browser_subscribe_changes': {
         const action = args.action || 'subscribe';
+        const canSeeSub = (s) => client.isMaster || !s.clientId || s.clientId === client.clientId;
         if (action === 'list') {
-          const list = [...subscriptions.values()].map(s => ({ subId: s.id, winId: s.winId, events: [...s.events], queued: s.queue.length }));
+          const list = [...subscriptions.values()].filter(canSeeSub).map(s => ({ subId: s.id, winId: s.winId, events: [...s.events], queued: s.queue.length }));
           return { content: [{ type: 'text', text: JSON.stringify({ subscriptions: list }, null, 2) }] };
         }
         if (action === 'unsubscribe') {
           const sub = subscriptions.get(String(args.subId || ''));
+          if (sub && !canSeeSub(sub)) throw new Error(`Subscription "${args.subId}" not found.`);
           if (sub) {
             if (sub.domTimer) clearInterval(sub.domTimer);
             subscriptions.delete(sub.id);
           }
           return { content: [{ type: 'text', text: JSON.stringify({ unsubscribed: !!sub, subId: args.subId }) }] };
         }
-        const { id, wc } = getAiWin(args.winId);
+        const { id, wc } = getAiWin(args.winId, { client });
         attachConsoleHook(id, wc);
         const evs = new Set(Array.isArray(args.events) && args.events.length ? args.events : ['url', 'title', 'load', 'dom', 'console', 'network', 'download', 'takeover']);
         const subId = 'sub_' + (subSeq++);
@@ -2670,9 +3457,10 @@ function createMcpManager(deps) {
       case 'browser_poll_events': {
         const subId = args.subId ? String(args.subId) : null;
         const winIdFilter = args.winId !== undefined ? resolveWinId(args.winId) : null;
+        const canSeeSub = (s) => client.isMaster || !s.clientId || s.clientId === client.clientId;
         const targetSubs = subId
-          ? (subscriptions.has(subId) ? [subscriptions.get(subId)] : [])
-          : [...subscriptions.values()].filter(s => winIdFilter === null || s.winId === winIdFilter);
+          ? (subscriptions.has(subId) && canSeeSub(subscriptions.get(subId)) ? [subscriptions.get(subId)] : [])
+          : [...subscriptions.values()].filter(s => canSeeSub(s) && (winIdFilter === null || s.winId === winIdFilter));
         if (!targetSubs.length) {
           return { content: [{ type: 'text', text: JSON.stringify({ events: [], note: 'No matching active subscriptions.' }) }] };
         }
@@ -2704,8 +3492,16 @@ function createMcpManager(deps) {
       }
 
       case 'browser_list_downloads': {
-        const winIdFilter = args.winId !== undefined ? resolveWinId(args.winId) : null;
+        const winIdFilter = args.winId !== undefined ? getAiWin(args.winId, { client }).id : null;
         const data = network.listDownloads(winIdFilter, args.limit);
+        if (!client.isMaster && Array.isArray(data?.downloads)) {
+          const ownedWinIds = new Set();
+          for (const [wid, tw] of wins.entries()) {
+            if (tw && tw.aiManaged && (!tw.aiOwnerClientId || tw.aiOwnerClientId === client.clientId)) ownedWinIds.add(wid);
+          }
+          data.downloads = data.downloads.filter(d => d.winId == null || ownedWinIds.has(Number(d.winId)));
+          if (typeof data.count === 'number') data.count = data.downloads.length;
+        }
         return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
       }
 
@@ -2713,13 +3509,58 @@ function createMcpManager(deps) {
         const limit = Math.min(200, Math.max(1, Number(args.limit) || 50));
         const winIdFilter = args.winId !== undefined ? resolveWinId(args.winId) : null;
         let list = auditLogs.slice();
+        if (!client.isMaster) {
+          list = list.filter(l => l.clientId === client.clientId);
+        }
         if (args.clientName) {
           const q = String(args.clientName).toLowerCase();
           list = list.filter(l => String(l.clientName || '').toLowerCase().includes(q));
         }
         if (winIdFilter !== null) list = list.filter(l => l.winId === winIdFilter);
         if (args.tool) list = list.filter(l => l.tool === args.tool);
-        return { content: [{ type: 'text', text: JSON.stringify({ count: Math.min(limit, list.length), logs: list.slice(-limit) }, null, 2) }] };
+
+        const durations = list.map(l => Math.max(0, Number(l.durationMs) || 0)).sort((a, b) => a - b);
+        const totalCalls = list.length;
+        const errorCalls = list.filter(l => l.status === 'error').length;
+        const slowCalls = list.filter(l => (Number(l.durationMs) || 0) >= 800).length;
+        const sumMs = durations.reduce((a, b) => a + b, 0);
+        const avgDurationMs = totalCalls ? Math.round(sumMs / totalCalls) : 0;
+        const p95DurationMs = totalCalls ? durations[Math.min(totalCalls - 1, Math.floor((totalCalls - 1) * 0.95))] : 0;
+        let snapshotCalls = 0;
+        let snapshotCacheHits = 0;
+        let healedRefs = 0;
+        const byTool = new Map();
+        for (const l of list) {
+          const tName = l.tool || 'unknown';
+          const d = Math.max(0, Number(l.durationMs) || 0);
+          if (tName === 'browser_snapshot') {
+            snapshotCalls++;
+            if (l.phases?.cacheHit === true) snapshotCacheHits++;
+          }
+          if (l.phases?.healed === true) healedRefs++;
+          const st = byTool.get(tName) || { tool: tName, calls: 0, totalMs: 0, maxMs: 0 };
+          st.calls++;
+          st.totalMs += d;
+          if (d > st.maxMs) st.maxMs = d;
+          byTool.set(tName, st);
+        }
+        const topSlowTools = [...byTool.values()]
+          .map(st => ({ tool: st.tool, calls: st.calls, avgMs: Math.round(st.totalMs / st.calls), maxMs: st.maxMs }))
+          .sort((a, b) => b.avgMs - a.avgMs || b.maxMs - a.maxMs)
+          .slice(0, 3);
+        const metrics = {
+          totalCalls,
+          errorCalls,
+          slowCalls,
+          avgDurationMs,
+          p95DurationMs,
+          snapshotCalls,
+          snapshotCacheHits,
+          snapshotCacheHitRate: snapshotCalls ? +(snapshotCacheHits / snapshotCalls).toFixed(2) : 0,
+          healedRefs,
+          topSlowTools,
+        };
+        return { content: [{ type: 'text', text: JSON.stringify({ count: Math.min(limit, list.length), metrics, logs: list.slice(-limit) }, null, 2) }] };
       }
 
       default:
@@ -2861,7 +3702,7 @@ function createMcpManager(deps) {
             try { res.write(': keepalive\n\n'); } catch { /* socket closed */ }
           }, 25000);
           if (heartbeat.unref) heartbeat.unref();
-          const entry = { res, clientId: clientCtx.clientId, heartbeat };
+          const entry = { res, clientId: clientCtx.clientId, isMaster: !!clientCtx.isMaster, heartbeat };
           sseClients.add(entry);
           req.on('close', () => { clearInterval(heartbeat); sseClients.delete(entry); });
           return;

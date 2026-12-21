@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const { execFile } = require('child_process');
 const { createMcpManager, AI_PARTITION } = require('./main/mcp');
+const { stopLocalCmdServer } = require('./main/local-cmd');
 const { normalizeInputWith, sanitizePopHtml } = require('./main/utils');
 const { normHostOf, rootDomainOf, resolveSiteKey } = require('./shared/site-key');
 const { decodeHtmlEntities, escapeHtmlAttr, parseNetscapeBookmarksHtml, buildProxyPacScriptWith } = require('./main/bookmarks-io');
@@ -306,7 +307,18 @@ app.whenReady().then(async () => {
           const u = details?.url || 'about:blank';
           const isBg = details?.active === false;
           const isExtPage = String(u).startsWith('chrome-extension://');
-          const profId = isExtPage ? undefined : (ctx.getMuseProfileId?.() || undefined);
+          const museExt = ctx.findMuseExtension?.();
+          const museId = String(museExt?.id || '').toLowerCase();
+          const openerUrl = String(details?.openerTab?.getURL?.() || details?.sender?.getURL?.() || '').toLowerCase();
+          const fromMuse = !!museId && (
+            openerUrl.startsWith(`chrome-extension://${museId}/`)
+            || (ctx.extPopupView && !ctx.extPopupView.webContents.isDestroyed() && String(ctx.extPopupView.webContents.getURL() || '').toLowerCase().startsWith(`chrome-extension://${museId}/`))
+          );
+          const isMuseLoginUrl = /(?:^|\.)(?:muse\.ai|museai\.com|ecto1\.ai|meta\.com|facebook\.com|instagram\.com)$/i;
+          let targetHost = '';
+          try { targetHost = new URL(u).hostname.toLowerCase(); } catch {}
+          const isMuseAuthOrHome = !!targetHost && isMuseLoginUrl.test(targetHost);
+          const profId = (isExtPage || !fromMuse || isMuseAuthOrHome) ? undefined : (ctx.getMuseProfileId?.() || undefined);
           const newId = ctx.createWin(u, undefined, undefined, undefined, profId, { extBackground: isBg });
           const nt = wins.get(newId);
           if (!isBg && nt?.view?.webContents) {
@@ -367,39 +379,46 @@ app.whenReady().then(async () => {
   }
   ctx.installSessionHandlers(ses);
   ctx.createWindow();
+  ctx.mcpManager = createMcpManager({
+    app, wins, getMainWin: () => ctx.win, getStore: () => ctx.store, saveStore: ctx.saveStore,
+    createWin: ctx.createWin, closeWin: ctx.closeWin, normalizeInput: ctx.normalizeInput, sendState,
+    raiseSystemOverlays: ctx.raiseSystemOverlays,
+  });
+  ctx.mcpManager.start().catch(err => console.warn('[mcp] start failed:', err?.message || err));
   (async () => {
     const extApi = ses.extensions || ses;
+    let loadedAnyExt = false;
     if (extApi && extApi.loadExtension) {
       for (const rawDir of ctx.store.chromeExtensions || []) {
         const dir = ctx.findManifestDir(rawDir) || rawDir;
         if (dir && fs.existsSync(dir)) {
-          try { await extApi.loadExtension(dir, { allowFileAccess: true }); }
+          try {
+            await extApi.loadExtension(dir, { allowFileAccess: true });
+            loadedAnyExt = true;
+          }
           catch (err) { console.warn('[ext] loadExtension failed:', dir, err?.message || err); }
         }
       }
     }
     if (ctx.findMuseExtension?.()) {
       try { await ctx.ensureOneTimeLoginReset?.(); } catch {}
+      try { await ctx.syncMuseConfiguredFromSession?.(); } catch {}
       try { ctx.preconnectForUrl?.(ses, 'https' + '://muse.ai'); } catch {}
+      try { ctx.preconnectForUrl?.(ses, 'https' + '://www.muse.ai'); } catch {}
       try { ctx.preconnectForUrl?.(ses, 'https' + '://hatch.ecto1.ai'); } catch {}
+      try { ctx.preconnectForUrl?.(ses, 'https' + '://auth.meta.com'); } catch {}
+      try { ctx.preconnectForUrl?.(ses, 'https' + '://www.facebook.com'); } catch {}
+      // Give the MV3 Service Worker time to finish loading and register listeners before opening panel/index.html.
+      if (loadedAnyExt) {
+        await new Promise(r => setTimeout(r, 400));
+      }
       const museCfg = ctx.getMuseConfig?.();
-      if (museCfg?.configured && museCfg?.enabled !== false) {
-        const triggerPrewarm = () => setTimeout(() => { try { ctx.prewarmMuseDrawer?.(); } catch {} }, 350);
-        if (ctx.win && !ctx.win.isDestroyed() && ctx.win.webContents && ctx.win.webContents.isLoading()) {
-          ctx.win.webContents.once('did-finish-load', triggerPrewarm);
-        } else {
-          triggerPrewarm();
-        }
+      if (museCfg?.enabled !== false && museCfg?.prewarmOnStartup !== false) {
+        try { ctx.prewarmMuseDrawer?.(); } catch {}
       }
     }
   })();
   setTimeout(() => {
-    ctx.mcpManager = createMcpManager({
-      app, wins, getMainWin: () => ctx.win, getStore: () => ctx.store, saveStore: ctx.saveStore,
-      createWin: ctx.createWin, closeWin: ctx.closeWin, normalizeInput: ctx.normalizeInput, sendState,
-      raiseSystemOverlays: ctx.raiseSystemOverlays,
-    });
-    ctx.mcpManager.start().catch(err => console.warn('[mcp] start failed:', err?.message || err));
     ctx.appUpdater = createUpdater({
       currentVersion: app.getVersion() || pkgMeta.version || '1.0.0',
       defaultRepo: pkgMeta.repository,
@@ -410,9 +429,9 @@ app.whenReady().then(async () => {
     });
     ctx.appUpdater.startAutoSchedule();
   }, 200);
-  setTimeout(() => { ctx.syncBgMonitors(); ctx.pollGmailUnread(); ctx.pollGithubUnread(); ctx.pollOpenBilibiliUnread(); }, 3500);
-  setInterval(() => { ctx.pollGmailUnread(); ctx.pollGithubUnread(); }, 45000);
-  setInterval(() => ctx.pollOpenBilibiliUnread(), 25000);
+  setTimeout(() => { ctx.syncBgMonitors(); ctx.pollGmailUnread(); ctx.pollGithubUnread(); ctx.pollOpenBilibiliUnread(); }, 3500).unref?.();
+  setInterval(() => { ctx.pollGmailUnread(); ctx.pollGithubUnread(); }, 45000).unref?.();
+  setInterval(() => ctx.pollOpenBilibiliUnread(), 25000).unref?.();
   const deviceMemGB = os.totalmem() / (1024 ** 3);
   const perfTier = deviceMemGB <= 9
     ? { maxActive: 4, pressureIdleMs: 90000, memCeilingMB: 1800, gpuCeilingMB: 650 }
@@ -468,12 +487,13 @@ app.whenReady().then(async () => {
       }
     }
     if (sleptThisTick > 0) sendState();
-  }, 25000);
+  }, 25000).unref?.();
   app.on('before-quit', () => {
     try { ctx.mcpManager?.snapshotActiveAiWindows?.(); } catch {}
     ctx.flushStoreSave();
     if (ctx.appUpdater) ctx.appUpdater.stopAutoSchedule();
     for (const sk of [...ctx.bgMonitors.keys()]) ctx.stopBgMonitor(sk);
+    try { stopLocalCmdServer(); } catch {}
     if (ctx.mcpManager) ctx.mcpManager.stop().catch(() => {});
     logger.info('lifecycle', 'Panvo quitting');
   });

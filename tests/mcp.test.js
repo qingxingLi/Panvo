@@ -54,9 +54,9 @@ test('MCP enforces Bearer auth, container isolation, privacy lock, default-off b
   assert.equal(mcp.checkAuth({ headers: { authorization: 'Bearer wrong_token' } }), false);
   assert.equal(mcp.checkAuth({ headers: { authorization: `Bearer ${st.token}` } }), true);
 
-  // 2. tools/list returns all 32 AI-optimized tools (including browser_upload_file & browser_set_window_location)
+  // 2. tools/list returns all 33 AI-optimized tools (including browser_batch, browser_upload_file & browser_set_window_location)
   const listRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  assert.equal(listRes.result.tools.length, 32);
+  assert.equal(listRes.result.tools.length, 33);
   assert.ok(listRes.result.tools.every(t => typeof t.description === 'string' && t.description.length >= 40));
 
   // 3. browser_list_windows excludes user window (#1) and reports privacyLocked on AI window (#2)
@@ -1639,4 +1639,958 @@ test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), re
     clearInterval(keepAlive);
   }
 });
+
+test('MCP P0 SPA optimizations: scoped/modal snapshot, partial ref merge, diff skips innerText, AX timeout fallback, browser_batch & pageChanges', async () => {
+  const { captureAxSnapshot } = require('../src/main/mcp-ax');
+
+  const fakeStore = {
+    settings: {
+      mcp: {
+        enabled: true,
+        port: 19527,
+        token: 'panvo_master_p0_spa_1234567890ab',
+        allowEval: false,
+        toolPermissions: { ...LEGACY_ALLOW_PERMS },
+      },
+    },
+  };
+  const wins = new Map();
+  let curUrl = HTTPS + 'creator.douyin.local/publish';
+  let innerTextCalls = 0;
+  let modalVisible = false;
+  let insertedTexts = [];
+  let clickedCoords = [];
+
+  const wc = {
+    isDestroyed: () => false,
+    getURL: () => curUrl,
+    getTitle: () => '抖音创作者服务平台',
+    getZoomFactor: () => 1,
+    executeJavaScript: async (code) => {
+      const s = String(code || '');
+      if (s.includes('document.body?.innerText')) {
+        innerTextCalls += 1;
+        return 'Douyin full body text';
+      }
+      if (s.includes('hasModal')) {
+        return modalVisible ? { hasModal: true, modalLabel: '选择作品封面' } : { hasModal: false, modalLabel: '' };
+      }
+      if (s.includes('__panvoDomRefs') && s.includes('scopeNotFound')) {
+        const isModal = modalVisible && !s.includes('const reqSelector = "#main"');
+        const baseIdx = (s.match(/let idx = (\d+);/) || [, '0'])[1];
+        const start = Number(baseIdx);
+        const makeRef = (n) => `e${start + n}`;
+        const els = isModal
+          ? [
+              { ref: makeRef(1), domRefId: makeRef(1), role: 'button', name: '确认封面', value: '', selector: '.modal button.ok' },
+              { ref: makeRef(2), domRefId: makeRef(2), role: 'button', name: '发布', value: '', selector: '.modal button.pub' },
+            ]
+          : [
+              { ref: makeRef(1), domRefId: makeRef(1), role: 'textbox', name: '作品标题', value: '', selector: 'input.title' },
+              { ref: makeRef(2), domRefId: makeRef(2), role: 'textbox', name: '作品描述', value: '', selector: 'textarea.desc' },
+              { ref: makeRef(3), domRefId: makeRef(3), role: 'button', name: '添加封面', value: '', selector: 'button.cover' },
+            ];
+        return {
+          title: '抖音创作者服务平台',
+          url: curUrl,
+          elements: els,
+          treeText: els.map(e => `[${e.ref}] ${e.role} "${e.name}"`).join('\n'),
+          text: '',
+          scopedToModal: isModal,
+          modalLabel: isModal ? '选择作品封面' : '',
+          scope: isModal ? 'modal' : (s.includes('const viewportOnly = true') ? 'viewport' : 'full'),
+          scopeNotFound: false,
+          lastRefIndex: start + els.length,
+        };
+      }
+      if (s.includes('__panvoDomRefs') && s.includes('getBoundingClientRect')) {
+        return { x: 180, y: 240, rect: { x: 160, y: 220, w: 40, h: 40 } };
+      }
+      if (s.includes('__panvoDomRefs') && s.includes('el.focus')) {
+        return { ok: true };
+      }
+      return { ok: true };
+    },
+    debugger: {
+      isAttached: () => true,
+      attach: () => {},
+      sendCommand: async (method, params) => {
+        if (method === 'Accessibility.getFullAXTree') {
+          return {
+            nodes: [
+              { nodeId: '1', role: { value: 'RootWebArea' }, name: { value: 'Douyin' }, childIds: ['2', '3'] },
+              { nodeId: '2', role: { value: 'heading' }, name: { value: '发布作品' }, backendDOMNodeId: 101, childIds: [] },
+              { nodeId: '3', role: { value: 'button' }, name: { value: '上传视频' }, backendDOMNodeId: 102, childIds: [] },
+            ],
+          };
+        }
+        if (method === 'DOM.getBoxModel') {
+          return { model: { content: [100, 100, 200, 100, 200, 140, 100, 140] } };
+        }
+        if (method === 'Input.dispatchMouseEvent' && params?.type === 'mousePressed') {
+          clickedCoords.push({ x: params.x, y: params.y });
+        }
+        if (method === 'Input.insertText') {
+          insertedTexts.push(params.text);
+        }
+        return {};
+      },
+      on: () => {},
+    },
+    on: () => {},
+    once: () => {},
+    removeListener: () => {},
+  };
+
+  wins.set(801, {
+    id: 801,
+    aiManaged: true,
+    aiPip: true,
+    humanTakeover: false,
+    url: curUrl,
+    title: '抖音创作者服务平台',
+    view: { webContents: wc },
+  });
+
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.8' },
+    wins,
+    getMainWin: () => null,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: () => { throw new Error('not needed'); },
+    closeWin: () => {},
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+  const masterCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${fakeStore.settings.mcp.token}` } });
+
+  // 1. Full AX snapshot with interactiveOnly=true skips non-interactive heading and emits e1
+  const fullSnap = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_snapshot', arguments: { winId: 801, interactiveOnly: true } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(fullSnap.source, 'cdp-ax');
+  assert.equal(fullSnap.elementCount, 1);
+  assert.match(fullSnap.tree, /button "上传视频" \[ref=e1\]/);
+  assert.ok(!fullSnap.tree.includes('发布作品'));
+  assert.equal(innerTextCalls, 1);
+
+  // 2. diff=true skips expensive full-page innerText extraction
+  const diffSnap = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_snapshot', arguments: { winId: 801, diff: true, interactiveOnly: true } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(diffSnap.diff.hasPrevious, true);
+  assert.equal(innerTextCalls, 1, 'diff=true must skip document.body.innerText');
+
+  // 3. viewportOnly=true routes directly to fast DOM channel and merges new refs without overwriting e1
+  const vpSnap = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_snapshot', arguments: { winId: 801, viewportOnly: true } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(vpSnap.source, 'dom-fast');
+  assert.equal(vpSnap.scope, 'viewport');
+  assert.match(vpSnap.tree, /textbox "作品标题" \[ref=e2\]/);
+  assert.match(vpSnap.tree, /button "添加封面" \[ref=e4\]/);
+
+  // 4. Visible modal auto-focuses without selector, preserves prior e1 ref, and browser_click returns pageChanges.modalOpen
+  modalVisible = true;
+  const modalSnap = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 4, method: 'tools/call',
+    params: { name: 'browser_snapshot', arguments: { winId: 801 } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(modalSnap.source, 'dom-fast');
+  assert.equal(modalSnap.scopedToModal, true);
+  assert.equal(modalSnap.modalLabel, '选择作品封面');
+  assert.match(modalSnap.tree, /button "确认封面" \[ref=e5\]/);
+  assert.match(modalSnap.tree, /button "发布" \[ref=e6\]/);
+
+  const clickOldRef = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 5, method: 'tools/call',
+    params: { name: 'browser_click', arguments: { winId: 801, ref: 'e1' } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(clickOldRef.clicked, true);
+  assert.equal(clickOldRef.pageChanges.urlChanged, false);
+  assert.equal(clickOldRef.pageChanges.modalOpen, true);
+  assert.equal(clickOldRef.pageChanges.modalLabel, '选择作品封面');
+
+  // 5. browser_batch executes type + paste + wait + snapshotAfter in one call, and pauses on dangerous click ('发布')
+  const batchOk = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 6, method: 'tools/call',
+    params: {
+      name: 'browser_batch',
+      arguments: {
+        winId: 801,
+        steps: [
+          { action: 'type', ref: 'e2', text: '测试标题' },
+          { action: 'paste', ref: 'e3', text: '长文案正文内容' },
+          { action: 'wait', ms: 10 },
+        ],
+        snapshotAfter: true,
+        snapshotOptions: { viewportOnly: true },
+      },
+    },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(batchOk.ok, true);
+  assert.equal(batchOk.completedCount, 3);
+  assert.deepEqual(insertedTexts, ['测试标题', '长文案正文内容']);
+  assert.ok(batchOk.snapshot && batchOk.snapshot.source === 'dom-fast');
+  assert.equal(batchOk.pageChanges.modalOpen, true);
+
+  const batchDanger = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 7, method: 'tools/call',
+    params: {
+      name: 'browser_batch',
+      arguments: {
+        winId: 801,
+        steps: [
+          { action: 'wait', ms: 5 },
+          { action: 'click', ref: 'e6' },
+        ],
+      },
+    },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(batchDanger.requiresConfirmation, true);
+  assert.equal(batchDanger.pausedAtStepIndex, 1);
+  assert.equal(batchDanger.completedCount, 1);
+  await mcp.resolveApproval(batchDanger.approvalId, 'deny');
+
+  // 6. captureAxSnapshot races Accessibility.getFullAXTree against axTimeoutMs and falls back to DOM cleanly
+  modalVisible = false;
+  const keepAlive = setInterval(() => {}, 25);
+  try {
+    const timedOut = await captureAxSnapshot(wc, () => new Promise(() => {}), { axTimeoutMs: 500, focusModal: false });
+    assert.equal(timedOut.source, 'dom-fallback');
+    assert.ok(timedOut.elements.length > 0);
+  } finally {
+    clearInterval(keepAlive);
+  }
+});
+
+test('MCP P1 SPA optimizations: DOM epoch cache, fast query search, toast/domChanged pageChanges, and semantic stale-ref auto-heal', async () => {
+  const fakeStore = {
+    settings: {
+      mcp: {
+        enabled: true,
+        port: 19527,
+        token: 'panvo_master_p1_spa_1234567890ab',
+        allowEval: false,
+        toolPermissions: { ...LEGACY_ALLOW_PERMS },
+      },
+    },
+  };
+  const wins = new Map();
+  const curUrl = HTTPS + 'creator.douyin.local/publish';
+  let epoch = 1;
+  let axCalls = 0;
+  let toastList = [];
+  let failCdpBox = false;
+
+  const wc = {
+    isDestroyed: () => false,
+    getURL: () => curUrl,
+    getTitle: () => '抖音创作者服务平台',
+    getZoomFactor: () => 1,
+    executeJavaScript: async (code) => {
+      const s = String(code || '');
+      if (s.includes('__panvoEpochProbe')) {
+        return { __panvoEpochProbe: true, epoch, scrollY: 0, modalSig: '0' };
+      }
+      if (s.includes('__panvoProbe')) {
+        return { __panvoProbe: true, hasModal: false, modalLabel: '', toasts: toastList, epoch };
+      }
+      if (s.includes('__panvoHealed')) {
+        return { __panvoHealed: true, bindKey: 'heal_e1', focused: false, x: 320, y: 410 };
+      }
+      if (s.includes('queryTokens') && s.includes('scopeNotFound')) {
+        return {
+          title: '抖音创作者服务平台',
+          url: curUrl,
+          elements: [
+            { domRefId: 'q_0', role: 'button', name: '选择封面', selector: 'button.cover' },
+          ],
+          text: '',
+          scopedToModal: false,
+          modalLabel: '',
+        };
+      }
+      if (s.includes('document.body?.innerText')) return 'Douyin body';
+      return null;
+    },
+    debugger: {
+      isAttached: () => true,
+      attach: () => {},
+      sendCommand: async (method, params) => {
+        if (method === 'Accessibility.getFullAXTree') {
+          axCalls += 1;
+          return {
+            nodes: [
+              { nodeId: '1', role: { value: 'RootWebArea' }, name: { value: 'Douyin' }, childIds: ['2'] },
+              { nodeId: '2', role: { value: 'button' }, name: { value: '存草稿' }, backendDOMNodeId: 201, childIds: [] },
+            ],
+          };
+        }
+        if (method === 'DOM.getBoxModel' || method === 'DOM.resolveNode') {
+          if (failCdpBox) throw new Error('Node with given id does not belong to the document');
+          return { model: { content: [100, 100, 200, 100, 200, 140, 100, 140] } };
+        }
+        if (method === 'Input.dispatchMouseEvent' && params?.type === 'mousePressed') {
+          epoch += 1;
+          toastList = ['保存草稿成功'];
+        }
+        return {};
+      },
+      on: () => {},
+    },
+    on: () => {},
+    once: () => {},
+    removeListener: () => {},
+  };
+
+  wins.set(802, {
+    id: 802,
+    aiManaged: true,
+    aiPip: true,
+    humanTakeover: false,
+    url: curUrl,
+    title: '抖音创作者服务平台',
+    view: { webContents: wc },
+  });
+
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.9' },
+    wins,
+    getMainWin: () => null,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: () => { throw new Error('not needed'); },
+    closeWin: () => {},
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+  const masterCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${fakeStore.settings.mcp.token}` } });
+
+  // 1. Initial full snapshot populates domEpoch=1; immediate diff=true hits cache with zero extra AX calls
+  const s1 = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_snapshot', arguments: { winId: 802 } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(s1.source, 'cdp-ax');
+  assert.equal(axCalls, 1);
+
+  const s2 = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_snapshot', arguments: { winId: 802, diff: true } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(s2.source, 'cache');
+  assert.equal(s2.unchanged, true);
+  assert.equal(axCalls, 1, 'unchanged DOM epoch must short-circuit without calling Accessibility.getFullAXTree');
+
+  // 2. Fast query search routes to dom-fast and merges new ref (e2) while preserving e1
+  const qSnap = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_snapshot', arguments: { winId: 802, query: '封面' } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(qSnap.source, 'dom-fast');
+  assert.equal(qSnap.scope, 'query:封面');
+  assert.match(qSnap.tree, /button "选择封面" \[ref=e2\]/);
+
+  // 3. Stale ref (CDP node detached after React re-render) auto-heals via semantic-heal + returns domChanged & toasts
+  failCdpBox = true;
+  const clickHealed = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 4, method: 'tools/call',
+    params: { name: 'browser_click', arguments: { winId: 802, ref: 'e1' } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(clickHealed.clicked, true);
+  assert.equal(clickHealed.resolvedVia, 'semantic-heal');
+  assert.equal(clickHealed.x, 320);
+  assert.equal(clickHealed.y, 410);
+  assert.equal(clickHealed.pageChanges.domChanged, true);
+  assert.deepEqual(clickHealed.pageChanges.toasts, ['保存草稿成功']);
+
+  // 4. After DOM epoch changed, diff=true bypasses cache and re-fetches AX tree
+  const s3 = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 5, method: 'tools/call',
+    params: { name: 'browser_snapshot', arguments: { winId: 802, diff: true } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(s3.source, 'cdp-ax');
+  assert.equal(axCalls, 2);
+});
+
+test('MCP P2 SPA optimizations: AX noise/repetition pruning, Shadow DOM traversal, and audit performance metrics breakdown', async () => {
+  const { buildAxTreeFromCdp } = require('../src/main/mcp-ax');
+
+  // 1. AX tree pruning: drops noisy generic img names and collapses repetitive identical buttons beyond maxRepeat
+  const rawNodes = [
+    { nodeId: '1', role: { value: 'RootWebArea' }, name: { value: 'Feed' }, childIds: ['2', '3', '4', '5', '6', '7', '8', '9', '10'] },
+    { nodeId: '2', role: { value: 'img' }, name: { value: 'icon' }, backendDOMNodeId: 11, childIds: [] },
+    { nodeId: '3', role: { value: 'img' }, name: { value: 'avatar' }, backendDOMNodeId: 12, childIds: [] },
+    { nodeId: '4', role: { value: 'img' }, name: { value: '产品封面图' }, backendDOMNodeId: 13, childIds: [] },
+    { nodeId: '5', role: { value: 'button' }, name: { value: '点赞' }, backendDOMNodeId: 14, childIds: [] },
+    { nodeId: '6', role: { value: 'button' }, name: { value: '点赞' }, backendDOMNodeId: 15, childIds: [] },
+    { nodeId: '7', role: { value: 'button' }, name: { value: '点赞' }, backendDOMNodeId: 16, childIds: [] },
+    { nodeId: '8', role: { value: 'button' }, name: { value: '点赞' }, backendDOMNodeId: 17, childIds: [] },
+    { nodeId: '9', role: { value: 'button' }, name: { value: '点赞' }, backendDOMNodeId: 18, childIds: [] },
+    { nodeId: '10', role: { value: 'button' }, name: { value: '发布' }, backendDOMNodeId: 19, childIds: [] },
+  ];
+  const pruned = buildAxTreeFromCdp(rawNodes, 100, null, { maxRepeat: 3 });
+  assert.equal(pruned.prunedCount, 2);
+  assert.equal(pruned.elements.length, 5); // 1 meaningful img + 3 点赞 + 1 发布
+  assert.ok(!pruned.treeText.includes('"icon"') && !pruned.treeText.includes('"avatar"'));
+  assert.match(pruned.treeText, /img "产品封面图"/);
+  assert.match(pruned.treeText, /\.\.\. \(\+2 similar button "点赞" pruned\)/);
+  assert.match(pruned.treeText, /button "发布"/);
+
+  // 2. Shadow DOM traversal in fast DOM & healRefInDom + audit metrics aggregation
+  const fakeStore = {
+    settings: {
+      mcp: {
+        enabled: true,
+        port: 19527,
+        token: 'panvo_master_p2_spa_1234567890ab',
+        allowEval: false,
+        toolPermissions: { ...LEGACY_ALLOW_PERMS },
+      },
+    },
+  };
+  const wins = new Map();
+  const curUrl = HTTPS + 'creator.douyin.local/shadow';
+  const executedScripts = [];
+  const wc = {
+    isDestroyed: () => false,
+    getURL: () => curUrl,
+    getTitle: () => 'Shadow Feed',
+    getZoomFactor: () => 1,
+    executeJavaScript: async (code) => {
+      const s = String(code || '');
+      executedScripts.push(s);
+      if (s.includes('__panvoEpochProbe')) return { __panvoEpochProbe: true, epoch: 1, scrollY: 0, modalSig: '0' };
+      if (s.includes('__panvoProbe')) return { __panvoProbe: true, hasModal: false, modalLabel: '', toasts: [], epoch: 1 };
+      if (s.includes('__panvoHealed')) return { __panvoHealed: true, bindKey: 'heal_s1', focused: false, x: 200, y: 200 };
+      if (s.includes('queryAllDeep') && s.includes('scopeNotFound')) {
+        return {
+          title: 'Shadow Feed',
+          url: curUrl,
+          elements: [{ domRefId: 's_0', role: 'button', name: '影子节点按钮', selector: 'button' }],
+          text: '',
+          scopedToModal: false,
+          modalLabel: '',
+        };
+      }
+      return null;
+    },
+    debugger: {
+      isAttached: () => true,
+      attach: () => {},
+      sendCommand: async (method) => {
+        if (method === 'DOM.getBoxModel' || method === 'DOM.resolveNode') throw new Error('detached');
+        return {};
+      },
+      on: () => {},
+    },
+    on: () => {},
+    once: () => {},
+    removeListener: () => {},
+  };
+
+  wins.set(803, {
+    id: 803,
+    aiManaged: true,
+    aiPip: true,
+    humanTakeover: false,
+    url: curUrl,
+    title: 'Shadow Feed',
+    view: { webContents: wc },
+  });
+
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.9' },
+    wins,
+    getMainWin: () => null,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: () => { throw new Error('not needed'); },
+    closeWin: () => {},
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+  const masterCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${fakeStore.settings.mcp.token}` } });
+
+  // First viewportOnly snapshot -> fast DOM with shadowRoot traversal
+  await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_snapshot', arguments: { winId: 803, viewportOnly: true } },
+  }, masterCtx);
+  assert.ok(executedScripts.some(s => s.includes('queryAllDeep') && s.includes('n.shadowRoot')));
+
+  // Second diff snapshot -> hits DOM epoch cache
+  const cachedSnap = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_snapshot', arguments: { winId: 803, viewportOnly: true, diff: true } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(cachedSnap.source, 'cache');
+
+  // Click e1 triggers semantic-heal (which also traverses shadowRoot)
+  const healedClick = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_click', arguments: { winId: 803, ref: 'e1' } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(healedClick.resolvedVia, 'semantic-heal');
+  assert.ok(executedScripts.some(s => s.includes('__panvoHealed') && s.includes('n.shadowRoot')));
+
+  // browser_get_audit_logs returns aggregated performance metrics
+  const auditRes = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 4, method: 'tools/call',
+    params: { name: 'browser_get_audit_logs', arguments: { winId: 803 } },
+  }, masterCtx)).result.content[0].text);
+  assert.equal(auditRes.metrics.totalCalls, 3);
+  assert.equal(auditRes.metrics.snapshotCalls, 2);
+  assert.equal(auditRes.metrics.snapshotCacheHits, 1);
+  assert.equal(auditRes.metrics.snapshotCacheHitRate, 0.5);
+  assert.equal(auditRes.metrics.healedRefs, 1);
+  assert.ok(Array.isArray(auditRes.metrics.topSlowTools) && auditRes.metrics.topSlowTools.length >= 1);
+});
+
+test('MCP browser_batch enforces ask tool permissions and mid-batch PRIVACY_LOCKED without fallback bypass', async () => {
+  const keepAlive = setInterval(() => {}, 25);
+  try {
+    const fakeStore = {
+      settings: {
+        mcp: {
+          enabled: true,
+          port: 19527,
+          token: 'panvo_master_batch_perm_1234567890',
+          allowEval: false,
+          toolPermissions: {
+            browser_type: 'ask',
+            browser_key: 'allow',
+            browser_wait: 'allow',
+          },
+        },
+      },
+    };
+    const wins = new Map();
+    const rendererEvents = [];
+    const fakeMainWin = {
+      isDestroyed: () => false,
+      isFocused: () => true,
+      webContents: {
+        isDestroyed: () => false,
+        send: (_ch, payload) => rendererEvents.push(payload),
+      },
+    };
+    const inserted = [];
+    const winObj = {
+      id: 804,
+      aiManaged: true,
+      aiPip: true,
+      humanTakeover: false,
+      url: HTTPS + 'batch-perm.local',
+      title: 'Batch Perm',
+      view: {
+        webContents: {
+          isDestroyed: () => false,
+          getURL: () => HTTPS + 'batch-perm.local',
+          getTitle: () => 'Batch Perm',
+          getZoomFactor: () => 1,
+          executeJavaScript: async () => ({ __panvoProbe: true, hasModal: false, modalLabel: '', toasts: [], epoch: 1 }),
+          debugger: {
+            isAttached: () => true,
+            attach: () => {},
+            sendCommand: async (method, params) => {
+              if (method === 'Input.insertText') inserted.push(params.text);
+              return {};
+            },
+            on: () => {},
+          },
+          on: () => {},
+          once: () => {},
+          removeListener: () => {},
+        },
+      },
+    };
+    wins.set(804, winObj);
+
+    const mcp = createMcpManager({
+      app: { getVersion: () => '1.0.9' },
+      wins,
+      getMainWin: () => fakeMainWin,
+      getStore: () => fakeStore,
+      saveStore: () => {},
+      createWin: () => { throw new Error('not needed'); },
+      closeWin: () => {},
+      normalizeInput: s => s,
+      sendState: () => {},
+    });
+    const masterCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${fakeStore.settings.mcp.token}` } });
+
+    // 1. Sub-tool set to 'ask' -> prompts user; denying must abort immediately and NOT run fallback
+    const denyP = mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: {
+        name: 'browser_batch',
+        arguments: {
+          winId: 804,
+          stopOnError: false,
+          steps: [
+            { action: 'type', text: 'blocked', fallback: { action: 'key', key: 'Enter' } },
+            { action: 'key', key: 'Tab' },
+          ],
+        },
+      },
+    }, masterCtx);
+    await new Promise(r => setImmediate(r));
+    const req1 = [...rendererEvents].reverse().find(e => e.type === 'tool-permission-requested');
+    assert.ok(req1 && req1.toolName === 'browser_type');
+    await mcp.resolveApproval(req1.id, 'deny');
+    const denyRes = JSON.parse((await denyP).result.content[0].text);
+    assert.equal(denyRes.ok, false);
+    assert.equal(denyRes.completedCount, 0);
+    assert.equal(denyRes.results.length, 1, 'fallback and subsequent steps must not run after TOOL_PERMISSION_DENIED');
+    assert.match(denyRes.error, /TOOL_PERMISSION_DENIED/);
+    assert.deepEqual(inserted, []);
+
+    // 2. Approving 'ask' with allow_once lets browser_type execute
+    const allowP = mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: {
+        name: 'browser_batch',
+        arguments: {
+          winId: 804,
+          steps: [{ action: 'type', text: 'approved-text' }],
+        },
+      },
+    }, masterCtx);
+    await new Promise(r => setImmediate(r));
+    const ap2 = mcp.getStatus().pendingApprovals[0];
+    assert.ok(ap2);
+    await mcp.resolveApproval(ap2.id, 'allow_once');
+    const allowRes = JSON.parse((await allowP).result.content[0].text);
+    assert.equal(allowRes.ok, true);
+    assert.equal(allowRes.completedCount, 1);
+    assert.deepEqual(inserted, ['approved-text']);
+
+    // 3. Human takeover enabled mid-batch aborts with PRIVACY_LOCKED, skips fallback, and omits URL/snapshot
+    const lockP = mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 3, method: 'tools/call',
+      params: {
+        name: 'browser_batch',
+        arguments: {
+          winId: 804,
+          stopOnError: false,
+          snapshotAfter: true,
+          steps: [
+            { action: 'wait', ms: 60 },
+            { action: 'key', key: 'Enter', fallback: { action: 'key', key: 'Space' } },
+          ],
+        },
+      },
+    }, masterCtx);
+    setTimeout(() => { winObj.humanTakeover = true; }, 15);
+    const lockRes = JSON.parse((await lockP).result.content[0].text);
+    assert.equal(lockRes.ok, false);
+    assert.match(lockRes.error, /PRIVACY_LOCKED/);
+    assert.equal(lockRes.url, '');
+    assert.equal(lockRes.snapshot, undefined);
+  } finally {
+    clearInterval(keepAlive);
+  }
+});
+
+test('MCP audit hardening: pre-ask validation, screenshot fallback, snapshot cache/diff, click occlusion, restore cap/drawer, list onlyMine', async () => {
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const now = Date.now();
+    const fakeStore = {
+      settings: {
+        mcp: {
+          enabled: true,
+          token: 'master-audit-token',
+          clients: [
+            { id: 'client-a', name: 'ClientA', token: 'tok-client-a', scopes: ['read', 'interact'], enabled: true },
+            { id: 'client-b', name: 'ClientB', token: 'tok-client-b', scopes: ['read', 'interact'], enabled: true },
+            { id: 'admin-bot', name: 'AdminBot', token: 'tok-admin', scopes: ['read', 'interact', 'admin'], enabled: true },
+          ],
+          toolPermissions: {
+            browser_restore_windows: 'ask',
+            browser_upload_file: 'ask',
+          },
+          savedAiWindows: [
+            { alias: 'r1', url: HTTPS + 'r1.local', title: 'R1', clientId: 'master', clientName: '主令牌', savedAt: now - 1000, location: 'desktop' },
+            { alias: 'r2', url: HTTPS + 'r2.local', title: 'R2', clientId: 'master', clientName: '主令牌', savedAt: now - 2000, location: 'desktop' },
+            { alias: 'r3', url: HTTPS + 'r3.local', title: 'R3', clientId: 'master', clientName: '主令牌', savedAt: now - 3000, location: 'desktop' },
+            { alias: 'r4', url: HTTPS + 'r4.local', title: 'R4', clientId: 'master', clientName: '主令牌', savedAt: now - 4000, location: 'desktop' },
+            { alias: 'r5', url: HTTPS + 'r5.local', title: 'R5', clientId: 'master', clientName: '主令牌', savedAt: now - 5000, location: 'desktop' },
+          ],
+        },
+      },
+    };
+    const wins = new Map();
+    const rendererEvents = [];
+    const fakeMainWin = {
+      isDestroyed: () => false,
+      isFocused: () => true,
+      webContents: {
+        isDestroyed: () => false,
+        send: (_ch, payload) => rendererEvents.push(payload),
+      },
+    };
+
+    let failScreenshotCdp = false;
+    let lastShotParams = null;
+    let axCalls = 0;
+    let occludeRealElement = false;
+    const makeFakeWc = (url, title) => ({
+      isDestroyed: () => false,
+      getURL: () => url,
+      getTitle: () => title,
+      getZoomFactor: () => 1,
+      setZoomFactor: () => {},
+      loadURL: async () => {},
+      capturePage: async () => ({
+        toPNG: () => Buffer.from('PNG_FALLBACK_BYTES'),
+        toJPEG: () => Buffer.from('JPG_FALLBACK_BYTES'),
+      }),
+      executeJavaScript: async (code) => {
+        const s = String(code || '');
+        if (s.includes('__panvoEpochProbe')) {
+          return { __panvoEpochProbe: true, epoch: 42, scrollY: 0, modalSig: '' };
+        }
+        return {
+          url,
+          title,
+          text: 'Hello Audit Page',
+          elements: [
+            { ref: 'e1', role: 'button', tag: 'button', name: 'Next', rect: { x: 100, y: 120, width: 80, height: 32 }, selector: '#next-btn' },
+          ],
+        };
+      },
+      debugger: {
+        isAttached: () => true,
+        attach: () => {},
+        sendCommand: async (method, params) => {
+          if (method === 'Page.captureScreenshot') {
+            lastShotParams = params;
+            if (failScreenshotCdp) throw new Error('CDP_TIMEOUT: Page.captureScreenshot exceeded 2800ms');
+            return { data: Buffer.from('CDP_SHOT_BYTES').toString('base64') };
+          }
+          if (method === 'Accessibility.getFullAXTree') {
+            axCalls++;
+            return {
+              nodes: [
+                { nodeId: '1', role: { value: 'RootWebArea' }, name: { value: title }, childIds: ['2'] },
+                { nodeId: '2', role: { value: 'button' }, name: { value: 'Next' }, backendDOMNodeId: 101 },
+              ],
+            };
+          }
+          if (method === 'DOM.getBoxModel') {
+            return { model: { content: [100, 120, 180, 120, 180, 152, 100, 152] } };
+          }
+          if (method === 'Runtime.evaluate') {
+            const expr = String(params?.expression || '');
+            if (expr.includes('document.elementsFromPoint')) {
+              const shieldEl = { nodeType: 1, tagName: 'DIV', id: '__panvo_ai_pip_shield__', className: '', parentElement: null, getAttribute: () => null, hasAttribute: () => false, contains: () => false };
+              const btnEl = { nodeType: 1, tagName: 'BUTTON', id: 'next-btn', className: 'btn', innerText: 'Next', parentElement: null, getAttribute: () => null, hasAttribute: () => false, contains: () => false };
+              const maskEl = { nodeType: 1, tagName: 'DIV', id: 'cookie-banner', className: 'overlay', innerText: 'Accept cookies', parentElement: null, getAttribute: (k) => (k === 'role' ? 'dialog' : null), hasAttribute: () => false, contains: () => false };
+              const mockDoc = {
+                elementsFromPoint: () => (occludeRealElement ? [shieldEl, maskEl, btnEl] : [shieldEl, btnEl]),
+                elementFromPoint: () => shieldEl,
+                querySelector: (s) => (s === '#next-btn' ? btnEl : null),
+              };
+              const val = require('vm').runInNewContext(expr, { document: mockDoc });
+              return { result: { value: val } };
+            }
+            if (expr.includes('window.innerWidth')) {
+              return { result: { value: { width: 800, height: 600, devicePixelRatio: 2 } } };
+            }
+            if (expr.includes('querySelector') && expr.includes('getBoundingClientRect')) {
+              return { result: { value: { x: 140, y: 136, rect: { x: 100, y: 120, width: 80, height: 32 }, tag: 'button', role: 'button', name: 'Next', selector: '#next-btn' } } };
+            }
+            return { result: { value: { epoch: 42, scrollY: 0, modalSig: '' } } };
+          }
+          return {};
+        },
+        on: () => {},
+      },
+      on: () => {},
+      once: () => {},
+      removeListener: () => {},
+    });
+
+    wins.set(901, {
+      id: 901,
+      aiManaged: true,
+      aiPip: true,
+      aiLocation: 'desktop',
+      aiRendering: true,
+      aiOwnerClientId: 'client-a',
+      aiOwnerClientName: 'ClientA',
+      aiPartition: 'persist:ai-client-a',
+      humanTakeover: false,
+      url: HTTPS + 'audit-a.local',
+      title: 'Audit A',
+      view: { webContents: makeFakeWc(HTTPS + 'audit-a.local', 'Audit A') },
+    });
+    wins.set(902, {
+      id: 902,
+      aiManaged: true,
+      aiPip: true,
+      aiLocation: 'desktop',
+      aiRendering: true,
+      aiOwnerClientId: 'client-b',
+      aiOwnerClientName: 'ClientB',
+      aiPartition: 'persist:ai-client-b',
+      humanTakeover: false,
+      url: HTTPS + 'audit-b.local',
+      title: 'Audit B',
+      view: { webContents: makeFakeWc(HTTPS + 'audit-b.local', 'Audit B') },
+    });
+
+    let nextWinId = 910;
+    const mcp = createMcpManager({
+      app: { getVersion: () => '1.0.9' },
+      wins,
+      getMainWin: () => fakeMainWin,
+      getStore: () => fakeStore,
+      saveStore: () => {},
+      createWin: (url, _b, _t, _bg, _ic, opts) => {
+        const id = nextWinId++;
+        wins.set(id, {
+          id,
+          aiManaged: true,
+          aiPip: true,
+          aiPartition: opts?.partition || 'persist:ai',
+          humanTakeover: false,
+          url,
+          title: url,
+          bounds: { x: 0, y: 0, width: 420, height: 640 },
+          view: { webContents: makeFakeWc(url, url) },
+        });
+        return id;
+      },
+      closeWin: () => {},
+      normalizeInput: s => s,
+      sendState: () => {},
+    });
+
+    const adminCtx = mcp.authenticateRequest({ headers: { authorization: 'Bearer tok-admin' } });
+    const clientACtx = mcp.authenticateRequest({ headers: { authorization: 'Bearer tok-client-a' } });
+
+    // #1: pre-ask validation blocks scope/sensitive-path errors WITHOUT firing approval prompt
+    const scopeErr = await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 101, method: 'tools/call',
+      params: { name: 'browser_restore_windows', arguments: { all: true } },
+    }, clientACtx);
+    assert.equal(scopeErr.result?.isError, true);
+    assert.match(scopeErr.result?.content?.[0]?.text || '', /PERMISSION_DENIED/);
+    assert.equal(rendererEvents.filter(e => e.type === 'tool-permission-requested').length, 0);
+
+    const sensErr = await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 102, method: 'tools/call',
+      params: { name: 'browser_upload_file', arguments: { winId: 901, files: ['/etc/passwd'] } },
+    }, clientACtx);
+    assert.equal(sensErr.result?.isError, true);
+    assert.match(sensErr.result?.content?.[0]?.text || '', /SENSITIVE_FILE_BLOCKED/);
+    assert.equal(rendererEvents.filter(e => e.type === 'tool-permission-requested').length, 0);
+
+    // #11③: browser_list_windows({ onlyMine: true }) returns only caller's windows
+    const listMine = JSON.parse((await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 103, method: 'tools/call',
+      params: { name: 'browser_list_windows', arguments: { onlyMine: true } },
+    }, clientACtx)).result.content[0].text);
+    assert.equal(listMine.onlyMine, true);
+    assert.equal(listMine.totalCount, 2);
+    assert.equal(listMine.windows.length, 1);
+    assert.equal(listMine.windows[0].winId, 901);
+
+    // #3: browser_screenshot passes fromSurface: true, and falls back to capturePage on CDP error
+    const shotOk = await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 104, method: 'tools/call',
+      params: { name: 'browser_screenshot', arguments: { winId: 901, format: 'jpeg' } },
+    }, clientACtx);
+    assert.equal(lastShotParams.fromSurface, true);
+    assert.equal(JSON.parse(shotOk.result.content[1].text).fallback, undefined);
+
+    failScreenshotCdp = true;
+    const shotFb = await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 105, method: 'tools/call',
+      params: { name: 'browser_screenshot', arguments: { winId: 901, format: 'png' } },
+    }, clientACtx);
+    const shotFbMeta = JSON.parse(shotFb.result.content[1].text);
+    assert.equal(shotFbMeta.fallback, 'capturePage');
+    assert.equal(Buffer.from(shotFb.result.content[0].data, 'base64').toString(), 'PNG_FALLBACK_BYTES');
+
+    // #5 & #4: normal snapshot hits DOM epoch cache, forceRefresh bypasses cache, diff unchanged omits tree
+    const snap1 = JSON.parse((await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 106, method: 'tools/call',
+      params: { name: 'browser_snapshot', arguments: { winId: 901 } },
+    }, clientACtx)).result.content[0].text);
+    assert.notEqual(snap1.source, 'cache');
+    const axAfterFirst = axCalls;
+
+    const snap2 = JSON.parse((await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 107, method: 'tools/call',
+      params: { name: 'browser_snapshot', arguments: { winId: 901 } },
+    }, clientACtx)).result.content[0].text);
+    assert.equal(snap2.source, 'cache');
+    assert.equal(snap2.cached, true);
+    assert.equal(axCalls, axAfterFirst);
+
+    const snapForce = JSON.parse((await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 108, method: 'tools/call',
+      params: { name: 'browser_snapshot', arguments: { winId: 901, forceRefresh: true } },
+    }, clientACtx)).result.content[0].text);
+    assert.notEqual(snapForce.source, 'cache');
+
+    const snapDiff = JSON.parse((await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 109, method: 'tools/call',
+      params: { name: 'browser_snapshot', arguments: { winId: 901, diff: true } },
+    }, clientACtx)).result.content[0].text);
+    assert.equal(snapDiff.unchanged, true);
+    assert.equal(snapDiff.tree, undefined);
+
+    // #6: browser_click ignores Panvo's own __panvo_ai_pip_shield__ overlay, and still catches real webpage occlusion
+    occludeRealElement = false;
+    const clickClearRes = JSON.parse((await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 1100, method: 'tools/call',
+      params: { name: 'browser_click', arguments: { winId: 901, selector: '#next-btn' } },
+    }, clientACtx)).result.content[0].text);
+    assert.equal(clickClearRes.clicked, true);
+    assert.equal(clickClearRes.warning, undefined);
+    assert.equal(clickClearRes.occludedBy, undefined);
+
+    occludeRealElement = true;
+    const clickRes = JSON.parse((await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 110, method: 'tools/call',
+      params: { name: 'browser_click', arguments: { winId: 901, selector: '#next-btn' } },
+    }, clientACtx)).result.content[0].text);
+    assert.equal(clickRes.clicked, true);
+    assert.match(clickRes.warning, /遮挡/);
+    assert.equal(clickRes.occludedBy.id, 'cookie-banner');
+
+    // #7: browser_restore_windows({ all: true }) respects limit and puts 4th+ windows in drawer
+    const restoreP = mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 111, method: 'tools/call',
+      params: { name: 'browser_restore_windows', arguments: { all: true, limit: 4 } },
+    }, adminCtx);
+    await new Promise(r => setImmediate(r));
+    const apRestore = mcp.getStatus().pendingApprovals[0];
+    const reqRestore = [...rendererEvents].reverse().find(e => e.type === 'tool-permission-requested');
+    assert.ok(apRestore && reqRestore && reqRestore.toolName === 'browser_restore_windows');
+    assert.match(reqRestore.reason, /待恢复 4 个/);
+    await mcp.resolveApproval(apRestore.id, 'allow_once');
+    const restoreRes = JSON.parse((await restoreP).result.content[0].text);
+    assert.equal(restoreRes.restoredCount, 4);
+    assert.equal(restoreRes.remainingSavedCount, 1);
+    assert.equal(restoreRes.windows[0].location, 'desktop');
+    assert.equal(restoreRes.windows[3].location, 'drawer');
+    assert.equal(restoreRes.windows[3].rendering, false);
+  } finally {
+    clearInterval(keepAlive);
+  }
+});
+
+
+
 

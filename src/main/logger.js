@@ -12,6 +12,7 @@ let _initialized = false;
 let _consoleHooked = false;
 const _origConsole = {
   log: console.log.bind(console),
+  info: console.info.bind(console),
   warn: console.warn.bind(console),
   error: console.error.bind(console),
 };
@@ -157,6 +158,10 @@ function initLogger(userDataDir, opts = {}) {
     _consoleHooked = true;
     console.log = (...args) => {
       _origConsole.log(...args);
+      writeEntry('info', 'console', formatConsoleArgs(args));
+    };
+    console.info = (...args) => {
+      _origConsole.info(...args);
       writeEntry('info', 'console', formatConsoleArgs(args));
     };
     console.warn = (...args) => {

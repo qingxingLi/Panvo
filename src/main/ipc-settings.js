@@ -10,10 +10,12 @@ const { decodeHtmlEntities, escapeHtmlAttr, parseNetscapeBookmarksHtml } = requi
 const SRC_DIR = path.join(__dirname, '..');
 
 function registerSettingsIpc(ctx, { fetchBuf }) {
-  ipcMain.handle('clipboard:read-text', () => {
+  ipcMain.handle('clipboard:read-text', (e) => {
+    ctx.assertMainSender(e);
     try { return (clipboard.readText() || '').trim(); } catch { return ''; }
   });
   ipcMain.handle('privacy:auth-system', async (e, reason) => {
+    ctx.assertMainSender(e);
     if (process.platform !== 'darwin') return { ok: false, unsupported: true, error: '当前系统不支持本机生物识别验证' };
     try {
       if (systemPreferences.canPromptTouchID && systemPreferences.canPromptTouchID()) {
@@ -169,11 +171,13 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
     }
     return { ok: false };
   });
-  ipcMain.handle('sys:open-data-dir', async () => {
+  ipcMain.handle('sys:open-data-dir', async (e) => {
+    ctx.assertMainSender(e);
     try { await shell.openPath(app.getPath('userData')); return { ok: true, path: app.getPath('userData') }; }
-    catch (e) { return { ok: false, error: String(e?.message || e) }; }
+    catch (err) { return { ok: false, error: String(err?.message || err) }; }
   });
-  ipcMain.handle('sys:clear-cache', async () => {
+  ipcMain.handle('sys:clear-cache', async (e) => {
+    ctx.assertMainSender(e);
     try { await session.fromPartition(ctx.PARTITION).clearCache(); return { ok: true }; }
     catch (e) { return { ok: false, error: String(e?.message || e) }; }
   });
@@ -219,6 +223,7 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
     return { totalCookies: cookies.length, cacheBytes, storageBytes, sites };
   });
   ipcMain.handle('sys:site-data:clear', async (e, opts = {}) => {
+    ctx.assertMainSender(e);
     const ses = session.fromPartition(ctx.PARTITION);
     try {
       if (opts.domain) {

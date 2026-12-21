@@ -6,9 +6,8 @@
 const http = require('http');
 const crypto = require('crypto');
 const { captureAxSnapshot, resolveRefPoint } = require('./mcp-ax');
-const { WRITE_TOOLS } = require('./mcp-tools');
-const { ALL_SCOPES } = require('./mcp-auth');
-const { showMuseHud, showMuseTakeoverHud, withMuseHudHidden } = require('./muse-hud');
+const { WRITE_TOOLS, ALL_SCOPES } = require('./mcp-tools');
+const { showMuseHud, showMuseTakeoverHud, withMuseHudHidden, withAiCdpInputBypass } = require('./muse-hud');
 
 const CMD_HOST = 'cmd.panvo.local';
 const LOOPBACK_HOST = '127.0.0.1';
@@ -39,8 +38,25 @@ function isLocalCmdUrl(rawUrl) {
  * Only allows:
  *   1) Dedicated Panvo cmdChannelView mainFrame navigation
  *   2) Muse extension side-panel / drawer WebContents
- *   3) Authenticated chrome-extension:// initiators
+ *   3) Authenticated Muse chrome-extension:// initiators
+ *   4) Muse/AI isolated-container tab mainFrame navigation from empty, Muse extension, or Gateway self origin
  */
+function isAllowedGatewayNavOrigin(ctx, rawInitiator) {
+  const initiator = String(rawInitiator || '').trim().toLowerCase();
+  if (!initiator) return true;
+  if (initiator.startsWith('chrome-extension://')) {
+    try {
+      const museExtId = String(ctx?.findMuseExtension?.()?.id || '').toLowerCase();
+      return !!(museExtId && new URL(initiator).hostname.toLowerCase() === museExtId);
+    } catch {
+      return false;
+    }
+  }
+  if (initiator === 'https://' + CMD_HOST || initiator === 'http://' + CMD_HOST) return true;
+  if (_port && initiator === 'http://' + LOOPBACK_HOST + ':' + _port) return true;
+  return false;
+}
+
 function isAllowedLocalCmdInitiator(ctx, details) {
   if (!details || typeof details !== 'object') return false;
   const wcId = Number(details.webContentsId);
@@ -60,6 +76,12 @@ function isAllowedLocalCmdInitiator(ctx, details) {
         return true;
       }
     } catch {}
+  }
+  if (details.resourceType === 'mainFrame' && wcId) {
+    const tw = ctx?.winsByWcId?.get?.(wcId);
+    if (tw && isMuseOrAiTab(ctx, tw) && isAllowedGatewayNavOrigin(ctx, initiator)) {
+      return true;
+    }
   }
   // Explicitly reject regular web tabs and unknown origins
   return false;
@@ -99,6 +121,12 @@ function startLocalCmdServer(ctx) {
       if (origin && !origin.startsWith('chrome-extension://')) {
         res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Forbidden origin');
+        return;
+      }
+      const fetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+      if (fetchSite === 'cross-site') {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden cross-site');
         return;
       }
       const fetchDest = String(req.headers['sec-fetch-dest'] || '').trim().toLowerCase();
@@ -168,6 +196,7 @@ function startLocalCmdServer(ctx) {
       const addr = srv.address();
       _server = srv;
       _port = addr && typeof addr === 'object' ? addr.port : 0;
+      if (typeof srv.unref === 'function') srv.unref();
       _startPromise = null;
       resolve({ port: _port });
     });
@@ -229,7 +258,8 @@ function makeDataUrl(html) {
 }
 
 function makeJsonPage(ok, data, statusTitle) {
-  const title = statusTitle || (ok ? 'OK' : 'ERR');
+  const baseTitle = 'Panvo Local Command & MCP Gateway';
+  const title = statusTitle ? `${baseTitle} - ${statusTitle}` : (ok ? `${baseTitle} (OK)` : `${baseTitle} (ERR)`);
   const payload = JSON.stringify(data, null, 2);
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#f8fafc;color:#0f172a}pre{margin:0;padding:14px;border-radius:10px;background:#fff;border:1px solid #e2e8f0;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.5}@media(prefers-color-scheme:dark){body{background:#0f1117;color:#e2e8f0}pre{background:#161922;border-color:#262b38}}</style></head><body><pre>${escHtml(payload)}</pre></body></html>`;
   return {
@@ -260,12 +290,29 @@ function getProfileName(ctx, profileId) {
   return hit?.name || profileId;
 }
 
+function isMuseOrAiTab(ctx, tw) {
+  if (!tw || tw._closed || tw.incognito) return false;
+  const wc = tw.view?.webContents;
+  if (!wc || wc.isDestroyed()) return false;
+  const museProfId = ctx.getMuseProfileId?.() || 'muse';
+  return !!(tw.aiManaged || tw.aiOwnerClientId === 'muse' || (tw.profileId && tw.profileId === museProfId));
+}
+
+function getTargetIdParam(params) {
+  if (!params || typeof params.get !== 'function') return null;
+  return params.get('id') ?? params.get('winId') ?? params.get('index');
+}
+
+function isTabPrivacyLocked(ctx, id, t) {
+  if (!t) return false;
+  return !!(t.humanTakeover || t.privacyLocked || ctx?.mcpManager?.hasPendingTakeover?.(id));
+}
+
 function listOpenTabs(ctx) {
   const tabs = [];
   for (const [id, t] of ctx.wins.entries()) {
-    if (!t || t._closed || t.incognito) continue;
-    const wc = t.view?.webContents;
-    if (!wc || wc.isDestroyed()) continue;
+    if (!isMuseOrAiTab(ctx, t)) continue;
+    const wc = t.view.webContents;
     tabs.push({
       id,
       title: String(t.title || wc.getTitle() || '').slice(0, 120),
@@ -274,54 +321,58 @@ function listOpenTabs(ctx) {
       profileId: t.profileId || '',
       container: getProfileName(ctx, t.profileId),
       aiManaged: !!t.aiManaged,
+      location: t.aiLocation || (t.aiPip ? 'pip' : 'desktop'),
+      privacyLocked: isTabPrivacyLocked(ctx, id, t),
     });
   }
   return tabs;
 }
 
+function compactOpenTabs(ctx) {
+  if (!ctx?.wins) return [];
+  return listOpenTabs(ctx).map((t) => ({
+    id: t.id,
+    title: t.title,
+    url: t.url,
+    focused: t.focused,
+    container: t.container,
+    location: t.location,
+    privacyLocked: t.privacyLocked,
+  }));
+}
+
 function resolveTargetTab(ctx, idParam) {
   const hasExplicitId = idParam !== null && idParam !== undefined && String(idParam).trim() !== '';
-  const isLiveTab = (tw) => !!(tw && !tw._closed && !tw.incognito && tw.view?.webContents && !tw.view.webContents.isDestroyed());
   const museProfId = ctx.getMuseProfileId?.() || 'muse';
-  const isMuseOrAiTab = (tw) => isLiveTab(tw) && (tw.aiManaged || tw.aiOwnerClientId === 'muse' || (tw.profileId && tw.profileId === museProfId));
   let id = hasExplicitId ? Number(idParam) : null;
   let t = hasExplicitId && Number.isFinite(id) ? ctx.wins.get(id) : null;
+  if (hasExplicitId && t && !t._closed && !t.incognito && !isMuseOrAiTab(ctx, t)) {
+    return { error: 'FORBIDDEN_PERSONAL_WINDOW', id, message: '仅允许访问 Muse / AI 隔离容器内的窗口，禁止跨容器访问个人窗口' };
+  }
   if (!hasExplicitId) {
-    // Prefer Muse's own AI window over user's normal focused window
-    if (_lastMuseWinId != null && isMuseOrAiTab(ctx.wins.get(_lastMuseWinId))) {
+    if (_lastMuseWinId != null && isMuseOrAiTab(ctx, ctx.wins.get(_lastMuseWinId))) {
       id = _lastMuseWinId;
       t = ctx.wins.get(id);
     }
     if (!t) {
       const focused = Number.isFinite(Number(ctx.focusedId)) ? ctx.wins.get(Number(ctx.focusedId)) : null;
-      if (isMuseOrAiTab(focused)) {
+      if (isMuseOrAiTab(ctx, focused)) {
         id = Number(ctx.focusedId);
         t = focused;
       }
     }
     if (!t) {
       const entries = [...ctx.wins.entries()].reverse();
-      const museHit = entries.find(([, tw]) => isLiveTab(tw) && (tw.aiOwnerClientId === 'muse' || (tw.profileId && tw.profileId === museProfId)));
-      const aiHit = museHit || entries.find(([, tw]) => isLiveTab(tw) && tw.aiManaged);
+      const museHit = entries.find(([, tw]) => isMuseOrAiTab(ctx, tw) && (tw.aiOwnerClientId === 'muse' || (tw.profileId && tw.profileId === museProfId)));
+      const aiHit = museHit || entries.find(([, tw]) => isMuseOrAiTab(ctx, tw));
       if (aiHit) {
         id = aiHit[0];
         t = aiHit[1];
       }
     }
-    if (!t) {
-      const focused = Number.isFinite(Number(ctx.focusedId)) ? ctx.wins.get(Number(ctx.focusedId)) : null;
-      if (isLiveTab(focused)) {
-        id = Number(ctx.focusedId);
-        t = focused;
-      } else {
-        for (const [wid, tw] of ctx.wins.entries()) {
-          if (isLiveTab(tw)) { id = wid; t = tw; break; }
-        }
-      }
-    }
   }
-  if (!t || t._closed || t.incognito) return { error: 'TAB_NOT_FOUND', id };
-  if (t.humanTakeover) return { error: 'PRIVACY_LOCKED', id, message: '该窗口正在人工隐私接管中，暂停 AI 读取与操作' };
+  if (!t || t._closed || t.incognito || !isMuseOrAiTab(ctx, t)) return { error: 'TAB_NOT_FOUND', id };
+  if (isTabPrivacyLocked(ctx, id, t)) return { error: 'PRIVACY_LOCKED', id, message: '该窗口处于隐私锁/人工接管状态，已拒绝 AI 读取与操作' };
   const wc = t.view?.webContents;
   if (!wc || wc.isDestroyed()) return { error: 'WEBCONTENTS_DESTROYED', id };
   return { id, t, wc };
@@ -341,12 +392,8 @@ async function checkBridgePerm(ctx, method, winId, summary) {
 }
 
 function resolveMuseContainerId(ctx, containerParam) {
-  const req = String(containerParam || '').trim();
-  if (req === 'default' || req === 'none') return '';
-  if (req && req !== 'muse') {
-    const exists = (ctx.store?.profiles || []).some((p) => p && p.id === req);
-    if (exists) return req;
-  }
+  // 始终强制使用 Muse 独立隔离容器，防止通过 container=default 逃逸到用户主会话
+  void containerParam;
   return ctx.getMuseProfileId?.() || 'muse';
 }
 
@@ -371,8 +418,9 @@ async function capturePageSnapshot(wc, id, maxChars = 12000) {
     if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
     const cdpSend = (m, p) => wc.debugger.sendCommand(m, p || {});
     const axSnap = await withMuseHudHidden(wc, () => captureAxSnapshot(wc, cdpSend, { maxNodes: 350, interactiveOnly: false }));
-    if (axSnap && axSnap.text) {
-      axText = axSnap.text;
+    const snapTreeText = axSnap && (axSnap.treeText || axSnap.text);
+    if (snapTreeText) {
+      axText = snapTreeText;
       refCount = axSnap.refMap ? axSnap.refMap.size : 0;
       refMap = axSnap.refMap || null;
       if (refMap) _cmdRefMaps.set(id, refMap);
@@ -428,7 +476,15 @@ async function resolveClickTarget(wc, id, { ref, selector, text, x, y }) {
         if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
         const pt = await resolveRefPoint(wc, (m, p) => wc.debugger.sendCommand(m, p || {}), entry);
         if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
-          return { x: Math.round(pt.x), y: Math.round(pt.y), via: 'ref:' + cleanRef };
+          return {
+            x: Math.round(pt.x),
+            y: Math.round(pt.y),
+            via: 'ref:' + cleanRef,
+            tag: entry.tag ? String(entry.tag).toUpperCase() : undefined,
+            role: entry.role,
+            ariaPressed: entry.pressed,
+            ariaSelected: entry.selected,
+          };
         }
       } catch {}
     }
@@ -437,30 +493,190 @@ async function resolveClickTarget(wc, id, { ref, selector, text, x, y }) {
     const selJson = JSON.stringify(String(selector || ''));
     const txtJson = JSON.stringify(String(text || ''));
     const pt = await wc.executeJavaScript(`(() => {
+      const INTERACTIVE_TAGS = new Set(['A', 'BUTTON', 'INPUT', 'TEXTAREA', 'SELECT', 'LABEL']);
+      const INTERACTIVE_ROLES = new Set(['button', 'link', 'tab', 'checkbox', 'radio', 'switch', 'menuitem', 'option', 'combobox']);
+      const GENERIC_CONTAINERS = new Set(['DIV', 'SECTION', 'MAIN', 'ARTICLE', 'ASIDE', 'HEADER', 'FOOTER', 'BODY', 'HTML', 'UL', 'OL']);
+      const isVisible = (n) => {
+        if (!n || (n.closest && n.closest('#__panvo_muse_hud,[data-panvo-hud]'))) return false;
+        const r = n.getBoundingClientRect();
+        if (r.width <= 2 || r.height <= 2) return false;
+        try {
+          const cs = getComputedStyle(n);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.01) return false;
+        } catch {}
+        return true;
+      };
+      const isClickableEl = (n) => {
+        if (!n || !n.tagName) return false;
+        const tag = n.tagName.toUpperCase();
+        if (tag === 'A' && n.hasAttribute('href')) return true;
+        if (INTERACTIVE_TAGS.has(tag)) return true;
+        const role = (n.getAttribute('role') || '').toLowerCase();
+        if (INTERACTIVE_ROLES.has(role)) return true;
+        const ti = n.getAttribute('tabindex');
+        if (ti !== null && ti !== '' && Number(ti) >= 0) return true;
+        if (typeof n.onclick === 'function' || n.hasAttribute('onclick')) return true;
+        try {
+          if (getComputedStyle(n).cursor === 'pointer') return true;
+        } catch {}
+        return false;
+      };
+      const findClickableAncestor = (n) => {
+        const vpArea = Math.max(1, (window.innerWidth || 1280) * (window.innerHeight || 800));
+        let cur = n;
+        let hops = 0;
+        while (cur && cur.tagName && hops < 6) {
+          const tag = cur.tagName.toUpperCase();
+          if (tag === 'BODY' || tag === 'HTML') break;
+          if (isClickableEl(cur)) {
+            const r = cur.getBoundingClientRect();
+            if (hops === 0 || (r.width * r.height) <= vpArea * 0.45) return cur;
+          }
+          cur = cur.parentElement;
+          hops++;
+        }
+        return null;
+      };
+      const getLabelText = (n) => (
+        n.getAttribute('aria-label')
+        || n.getAttribute('title')
+        || n.getAttribute('placeholder')
+        || n.innerText
+        || n.textContent
+        || ''
+      ).replace(/\s+/g, ' ').trim();
       let el = null;
+      let matchedEl = null;
       const sel = ${selJson};
       const txt = ${txtJson};
-      if (sel) { try { el = document.querySelector(sel); } catch {} }
+      if (sel) { try { el = document.querySelector(sel); matchedEl = el; } catch {} }
       if (!el && txt) {
-        const all = document.querySelectorAll('a,button,[role="button"],input,textarea,select,[tabindex],span,div');
+        const txtLower = txt.toLowerCase();
+        const all = document.querySelectorAll('button,a,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="switch"],input,textarea,select,[tabindex],label,span,p,div');
+        let best = null;
+        let bestScore = -Infinity;
         for (const n of all) {
-          const t = (n.innerText || n.textContent || n.getAttribute('aria-label') || n.getAttribute('placeholder') || '').trim();
-          if (t && t.includes(txt)) {
-            const r = n.getBoundingClientRect();
-            if (r.width > 2 && r.height > 2) { el = n; break; }
+          if (!isVisible(n)) continue;
+          const rawTxt = getLabelText(n);
+          if (!rawTxt) continue;
+          const tLower = rawTxt.toLowerCase();
+          if (!tLower.includes(txtLower)) continue;
+          const r = n.getBoundingClientRect();
+          const area = Math.max(1, r.width * r.height);
+          const exact = tLower === txtLower;
+          const clickable = isClickableEl(n);
+          const tag = n.tagName.toUpperCase();
+          const isGeneric = GENERIC_CONTAINERS.has(tag);
+          let depth = 0;
+          for (let p = n.parentElement; p && depth < 30; p = p.parentElement) depth++;
+          const score = (exact ? 100000 : 0)
+            + (clickable ? 20000 : 0)
+            + (!isGeneric ? 5000 : 0)
+            + Math.max(0, 2000 - Math.min(2000, rawTxt.length * 40))
+            + depth * 25
+            - Math.log10(area) * 1500;
+          if (score > bestScore) {
+            bestScore = score;
+            best = n;
           }
         }
+        if (best) {
+          matchedEl = best;
+          el = findClickableAncestor(best) || best;
+        }
+      } else if (el && !isClickableEl(el)) {
+        el = findClickableAncestor(el) || el;
       }
       if (!el) return null;
       try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
       const r = el.getBoundingClientRect();
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), tag: el.tagName };
+      const resolvedTag = el.tagName.toUpperCase();
+      const clickable = isClickableEl(el);
+      const isContainerWarning = !clickable && GENERIC_CONTAINERS.has(resolvedTag);
+      return {
+        x: Math.round(r.left + r.width / 2),
+        y: Math.round(r.top + r.height / 2),
+        tag: resolvedTag,
+        matchedTag: matchedEl ? matchedEl.tagName.toUpperCase() : resolvedTag,
+        clickable,
+        isContainerWarning,
+        matchedText: (matchedEl ? getLabelText(matchedEl) : getLabelText(el)).slice(0, 80),
+        role: el.getAttribute('role') || undefined,
+        ariaPressed: el.getAttribute('aria-pressed') ?? undefined,
+        ariaSelected: el.getAttribute('aria-selected') ?? undefined,
+      };
     })()`, false).catch(() => null);
     if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
       return { ...pt, via: selector ? 'selector' : 'text' };
     }
   }
   return null;
+}
+
+async function capturePageFingerprint(wc, x = null, y = null) {
+  if (!wc || wc.isDestroyed()) return null;
+  const hasPt = Number.isFinite(Number(x)) && Number.isFinite(Number(y));
+  const px = hasPt ? Math.round(Number(x)) : -1;
+  const py = hasPt ? Math.round(Number(y)) : -1;
+  return await wc.executeJavaScript(`(() => {
+    const dialogs = document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]');
+    let dialogCount = 0;
+    for (const d of dialogs) {
+      if (d.closest && d.closest('#__panvo_muse_hud,[data-panvo-hud]')) continue;
+      const r = d.getBoundingClientRect();
+      if (r.width > 20 && r.height > 20) dialogCount++;
+    }
+    const bodyText = (document.body?.innerText || '').trim();
+    let target = null;
+    if (${hasPt ? 'true' : 'false'}) {
+      const raw = document.elementFromPoint(${px}, ${py});
+      const el = raw && raw.closest ? (raw.closest('button,a,[role="button"],[role="tab"],[role="checkbox"],[role="switch"],input,textarea,select') || raw) : raw;
+      if (el && el.tagName) {
+        target = {
+          tag: el.tagName.toUpperCase(),
+          ariaPressed: el.getAttribute('aria-pressed') ?? null,
+          ariaSelected: el.getAttribute('aria-selected') ?? null,
+          ariaChecked: el.getAttribute('aria-checked') ?? null,
+          ariaExpanded: el.getAttribute('aria-expanded') ?? null,
+          dataState: el.getAttribute('data-state') ?? el.getAttribute('data-e2e') ?? null,
+          className: String(el.className || '').slice(0, 80),
+          text: String(el.innerText || el.textContent || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+        };
+      }
+    }
+    return {
+      url: String(location.href || ''),
+      title: String(document.title || ''),
+      bodyTextLen: bodyText.length,
+      domNodeCount: document.getElementsByTagName('*').length,
+      dialogCount,
+      target,
+    };
+  })()`, false).catch(() => null);
+}
+
+function diffPageFingerprints(before, after) {
+  const changes = [];
+  if (!before || !after) return { changed: false, changes };
+  if (before.url !== after.url) changes.push('url');
+  if (before.title !== after.title) changes.push('title');
+  if (before.dialogCount !== after.dialogCount) changes.push('dialogCount');
+  if (before.domNodeCount !== after.domNodeCount) changes.push('domNodeCount');
+  if (before.bodyTextLen !== after.bodyTextLen) changes.push('bodyTextLen');
+  const bt = before.target;
+  const at = after.target;
+  if (bt && at) {
+    if (bt.ariaPressed !== at.ariaPressed) changes.push('target.ariaPressed');
+    if (bt.ariaSelected !== at.ariaSelected) changes.push('target.ariaSelected');
+    if (bt.ariaChecked !== at.ariaChecked) changes.push('target.ariaChecked');
+    if (bt.ariaExpanded !== at.ariaExpanded) changes.push('target.ariaExpanded');
+    if (bt.dataState !== at.dataState) changes.push('target.dataState');
+    if (bt.className !== at.className) changes.push('target.className');
+    if (bt.text !== at.text) changes.push('target.text');
+  } else if (!!bt !== !!at) {
+    changes.push('target');
+  }
+  return { changed: changes.length > 0, changes };
 }
 
 function mapMcpToolToMuseCdpMethod(toolName) {
@@ -478,11 +694,15 @@ function mapMcpToolToMuseCdpMethod(toolName) {
 
 function buildDocsPage(ctx) {
   const mcpCount = Array.isArray(ctx?.mcpManager?.TOOL_DEFINITIONS) ? ctx.mcpManager.TOOL_DEFINITIONS.length : 32;
+  const openTabs = compactOpenTabs(ctx);
   const manifest = {
     service: 'panvo-local-cmd',
     host: CMD_HOST,
     security: 'strict-initiator-check + muse-isolated-container + write-confirm',
+    routing: 'Gateway-first multi-tab dispatcher: stay attached to this Gateway page and pass ?id=<winId> to target any open website below, or call /settings/* for browser settings.',
     defaultContainer: ctx?.getMuseProfileId?.() || 'muse',
+    activeWinId: _lastMuseWinId || (openTabs.find((t) => t.focused)?.id ?? openTabs[0]?.id ?? null),
+    openTabs,
     routes: [
       { path: '/ping', tier: 'core', params: {}, desc: '连通性检测' },
       { path: '/page/snapshot', tier: 'read', params: { id: 'optional winId', maxChars: 'optional' }, desc: '获取窗口无障碍树 (@eN 引用) 与正文摘要' },
@@ -492,12 +712,13 @@ function buildDocsPage(ctx) {
       { path: '/tab/open', tier: 'window', params: { url: 'required http/https', container: 'muse(default)|default' }, desc: '在 Muse 隔离容器中新建窗口' },
       { path: '/tab/close', tier: 'window', params: { id: 'required winId' }, desc: '关闭指定窗口' },
       { path: '/tab/switch', tier: 'window', params: { id: 'required winId' }, desc: '切换到指定窗口' },
+      { path: '/tab/location', tier: 'window', params: { id: 'optional winId', location: 'drawer|desktop' }, desc: '将窗口移入侧边抽屉（drawer）或固定到桌面（desktop）' },
       { path: '/tab/navigate', tier: 'window', params: { id: 'optional winId', url: 'required http/https' }, desc: '在指定窗口跳转网址' },
       { path: '/tab/reload', tier: 'window', params: { id: 'optional winId' }, desc: '刷新指定窗口' },
       { path: '/tab/wait', tier: 'window', params: { id: 'optional winId', ms: '100..15000', selector: 'optional CSS' }, desc: '等待延时或指定元素出现' },
       { path: '/workspace/list', tier: 'workspace', params: {}, desc: '列出工作区预设与多账号隔离容器' },
       { path: '/workspace/open', tier: 'workspace', params: { name: 'preset name', urls: 'comma-separated URLs' }, desc: '一次批量打开工作区预设或一组网址（默认 Muse 隔离容器）' },
-      { path: '/page/click', tier: 'write-confirm', params: { id: 'optional winId', ref: 'e1', selector: 'CSS', text: 'label', x: 'px', y: 'px' }, desc: '点击页面元素（默认弹窗确认）' },
+      { path: '/page/click', tier: 'write-confirm', params: { id: 'optional winId', ref: 'e1', selector: 'CSS', text: 'label', x: 'px', y: 'px', expectUrl: 'optional substr', expectTitle: 'optional substr', verifyMs: '0..1500 (default 300)' }, desc: '点击页面元素并校验状态变化（支持 expectUrl/expectTitle，默认弹窗确认）' },
       { path: '/page/type', tier: 'write-confirm', params: { id: 'optional winId', ref: 'e2', selector: 'CSS', text: 'string', clear: '0|1', submit: '0|1' }, desc: '输入文本（默认弹窗确认）' },
       { path: '/page/key', tier: 'write-confirm', params: { id: 'optional winId', key: 'Enter|Escape|...' }, desc: '发送按键（默认弹窗确认）' },
       { path: '/page/scroll', tier: 'write-confirm', params: { id: 'optional winId', dir: 'down|up|top|bottom', amount: '600' }, desc: '滚动页面' },
@@ -506,18 +727,24 @@ function buildDocsPage(ctx) {
       { path: '/mcp/tools', tier: 'mcp', params: {}, desc: `列出全部 ${mcpCount} 个 Panvo MCP 工具定义` },
       { path: '/mcp/call', tier: 'mcp', params: { tool: 'MCP tool name', args: 'JSON string' }, desc: '通过网关直接调用任意 Panvo MCP 工具' },
       { path: '/settings', tier: 'settings', params: {}, desc: '隔离设置状态页' },
-      { path: '/settings/wallpaper', tier: 'settings', params: { mode: 'next|today' }, desc: '切换必应壁纸' },
+      { path: '/settings/wallpaper', tier: 'settings', params: { mode: 'next|today', url: 'optional http/https image URL' }, desc: '切换必应壁纸或设置自定义网络壁纸 URL' },
       { path: '/settings/font', tier: 'settings', params: { family: 'string', size: '12..24' }, desc: '读取或修改全局网页字体/字号' },
       { path: '/settings/whitelist', tier: 'settings', params: { op: 'list|add|remove', domain: 'host' }, desc: '管理标签休眠白名单' },
     ],
   };
+  const tabRows = openTabs.length
+    ? openTabs.map((t) => `<tr><td><code>#${t.id}</code>${t.focused ? ' <span class="tag">当前焦点</span>' : ''}</td><td>${escHtml(t.title || '(无标题)')}<br><span class="sub">${escHtml(t.url)}</span></td><td><span class="tag">${escHtml(t.container)}</span></td><td><a href="https://${CMD_HOST}/page/snapshot?id=${t.id}"><code>snapshot</code></a> · <a href="https://${CMD_HOST}/page/read?id=${t.id}"><code>read</code></a> · <a href="https://${CMD_HOST}/tab/switch?id=${t.id}"><code>switch</code></a></td></tr>`).join('')
+    : '<tr><td colspan="4" class="sub">当前暂无 Muse 可控网页窗口，可调用 <code>/tab/open?url=...</code> 打开</td></tr>';
   const rows = manifest.routes
     .map((r) => `<tr><td><a href="https://${CMD_HOST}${r.path}"><code>${escHtml(r.path)}</code></a></td><td><span class="tag">${escHtml(r.tier)}</span></td><td>${escHtml(r.desc)}</td></tr>`)
     .join('');
   return makeHtmlPage(
     'Panvo Local Command & MCP Gateway',
     `<h1>Panvo 本地指令与 MCP 网关</h1>
-     <p class="sub">域名：<code>https://${CMD_HOST}</code> · 发起方严格校验 · 默认使用 <b>Muse 助理</b> 多账号隔离容器 · 写操作受独立权限与确认弹窗保护</p>
+     <p class="sub">域名：<code>https://${CMD_HOST}</code> · 默认常驻本 Gateway 页统一调度多个网站（按 <code>?id=窗口ID</code> 精准操作任意网页，系统设置直接调用 <code>/settings/*</code>）</p>
+     <h2>当前已打开的可控窗口（openTabs: ${openTabs.length}）</h2>
+     <table><thead><tr><th>窗口 ID</th><th>标题与网址</th><th>容器</th><th>快捷操作</th></tr></thead><tbody>${tabRows}</tbody></table>
+     <h2>可用指令路由</h2>
      <table><thead><tr><th>指令路径</th><th>级别</th><th>说明</th></tr></thead><tbody>${rows}</tbody></table>
      <h2>AI 快速清单（JSON Manifest）</h2>
      <pre id="cmd-manifest" style="margin:0;padding:12px;border-radius:10px;background:rgba(15,23,42,.04);border:1px solid rgba(15,23,42,.08);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;white-space:pre-wrap;word-break:break-word">${escHtml(JSON.stringify(manifest, null, 2))}</pre>`
@@ -538,7 +765,7 @@ function buildSettingsPage(ctx) {
     `<h1>Panvo 设置状态</h1>
      <p class="sub">隔离纯 HTML 页面 · 不具备 Electron IPC 权限 · 所有修改仅走白名单导航指令</p>
      <h2>壁纸</h2>
-     <p class="sub">当前必应壁纸索引：<code>${bingIdx}</code>${s.customWallpaper ? ' · 当前为自定义壁纸' : ''}</p>
+     <p class="sub">当前必应壁纸索引：<code>${bingIdx}</code>${s.customWallpaper ? ` · 当前为自定义壁纸（<code>${escHtml(String(s.customWallpaper).slice(0, 96))}</code>）` : ''}</p>
      <div class="btns">
        <a class="btn" href="https://${CMD_HOST}/settings/wallpaper?mode=next">下一张壁纸</a>
        <a class="btn" href="https://${CMD_HOST}/settings/wallpaper?mode=today">恢复今日壁纸</a>
@@ -571,14 +798,16 @@ async function cdpMouseClick(wc, x, y) {
   ensureDebugger(wc);
   const px = Math.round(x);
   const py = Math.round(y);
-  await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py });
-  await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: px, y: py, button: 'left', clickCount: 1 });
-  await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: px, y: py, button: 'left', clickCount: 1 });
+  await withAiCdpInputBypass(wc, async () => {
+    await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py });
+    await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: px, y: py, button: 'left', clickCount: 1 });
+    await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: px, y: py, button: 'left', clickCount: 1 });
+  });
 }
 
 async function cdpInsertText(wc, text) {
   ensureDebugger(wc);
-  await wc.debugger.sendCommand('Input.insertText', { text: String(text || '') });
+  await withAiCdpInputBypass(wc, () => wc.debugger.sendCommand('Input.insertText', { text: String(text || '') }));
 }
 
 const CDP_KEY_MAP = {
@@ -604,16 +833,18 @@ async function cdpPressKey(wc, rawKey) {
   ensureDebugger(wc);
   const k = String(rawKey || '').trim();
   const mapped = CDP_KEY_MAP[k.toLowerCase()];
-  if (mapped) {
-    const down = { type: mapped.text ? 'keyDown' : 'rawKeyDown', key: mapped.key, code: mapped.code, windowsVirtualKeyCode: mapped.windowsVirtualKeyCode };
-    if (mapped.text) down.text = mapped.text;
-    await wc.debugger.sendCommand('Input.dispatchKeyEvent', down);
-    await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: mapped.key, code: mapped.code, windowsVirtualKeyCode: mapped.windowsVirtualKeyCode });
-    return;
-  }
-  const ch = k.length === 1 ? k : '';
-  await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: ch ? 'keyDown' : 'rawKeyDown', key: k, ...(ch ? { text: ch } : {}) });
-  await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: k });
+  await withAiCdpInputBypass(wc, async () => {
+    if (mapped) {
+      const down = { type: mapped.text ? 'keyDown' : 'rawKeyDown', key: mapped.key, code: mapped.code, windowsVirtualKeyCode: mapped.windowsVirtualKeyCode };
+      if (mapped.text) down.text = mapped.text;
+      await wc.debugger.sendCommand('Input.dispatchKeyEvent', down);
+      await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: mapped.key, code: mapped.code, windowsVirtualKeyCode: mapped.windowsVirtualKeyCode });
+      return;
+    }
+    const ch = k.length === 1 ? k : '';
+    await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: ch ? 'keyDown' : 'rawKeyDown', key: k, ...(ch ? { text: ch } : {}) });
+    await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: k });
+  });
 }
 
 async function handleLocalCmd(ctx, rawUrl) {
@@ -650,7 +881,7 @@ async function handleLocalCmd(ctx, rawUrl) {
 
   // ==================== Priority 1: Read-Only Capabilities ====================
   if (pathname === '/page/snapshot') {
-    const target = resolveTargetTab(ctx, params.get('id'));
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) {
       return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/snapshot ${target.error}` };
     }
@@ -669,7 +900,7 @@ async function handleLocalCmd(ctx, rawUrl) {
   }
 
   if (pathname === '/page/read') {
-    const target = resolveTargetTab(ctx, params.get('id'));
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) {
       return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/read ${target.error}` };
     }
@@ -698,7 +929,7 @@ async function handleLocalCmd(ctx, rawUrl) {
   }
 
   if (pathname === '/page/screenshot') {
-    const target = resolveTargetTab(ctx, params.get('id'));
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) {
       return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/screenshot ${target.error}` };
     }
@@ -759,7 +990,7 @@ async function handleLocalCmd(ctx, rawUrl) {
       height,
       sizeBytes: buf.length,
     };
-    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Screenshot #${target.id}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,Menlo,monospace;background:#0f1117;color:#e2e8f0}img{display:block;max-width:100%;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,.14);margin-bottom:12px}pre{margin:0;padding:12px;border-radius:10px;background:#161922;border:1px solid #262b38;font-size:12px;white-space:pre-wrap;word-break:break-word}</style></head><body><img id="panvo-screenshot" alt="Window #${target.id}" src="${dataUrl}"><pre>${escHtml(JSON.stringify(meta, null, 2))}</pre></body></html>`;
+    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Panvo Local Command &amp; MCP Gateway - Screenshot #${target.id}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,Menlo,monospace;background:#0f1117;color:#e2e8f0}img{display:block;max-width:100%;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,.14);margin-bottom:12px}pre{margin:0;padding:12px;border-radius:10px;background:#161922;border:1px solid #262b38;font-size:12px;white-space:pre-wrap;word-break:break-word}</style></head><body><img id="panvo-screenshot" alt="Window #${target.id}" src="${dataUrl}"><pre>${escHtml(JSON.stringify(meta, null, 2))}</pre></body></html>`;
     return {
       handled: true,
       ok: true,
@@ -807,7 +1038,7 @@ async function handleLocalCmd(ctx, rawUrl) {
       t.aiPip = isPip;
       t.humanTakeover = false;
       t.aiOwnerClientId = 'muse';
-      t.aiOwnerClientName = profObj?.name || '小灵';
+      t.aiOwnerClientName = profObj?.name || 'Muse';
       t.aiOwnerColor = profObj?.color || '#af52de';
       t.aiPartition = part;
       try { ctx.mcpManager?.windowSurface?.initAiWindowSurface?.(t); } catch {}
@@ -819,14 +1050,15 @@ async function handleLocalCmd(ctx, rawUrl) {
         winId,
         url: targetUrl,
         title: targetUrl,
-        ownerClientName: profObj?.name || '小灵',
+        ownerClientName: profObj?.name || 'Muse',
         ownerColor: profObj?.color || '#af52de',
         location: 'desktop',
         mode: wantMode,
       });
     }
+    try { ctx.extPopupView?._ensureGatewayAttached?.(); } catch {}
     return {
-      ...makeJsonPage(true, { ok: true, opened: true, id: winId, winId, mode: wantMode, url: targetUrl, profileId: profileId || 'muse', container: getProfileName(ctx, profileId) }),
+      ...makeJsonPage(true, { ok: true, opened: true, id: winId, winId, mode: wantMode, url: targetUrl, profileId: profileId || 'muse', container: getProfileName(ctx, profileId), openTabs: compactOpenTabs(ctx) }),
       winId,
       auditTool: 'browser_open',
       summary: `[local-cmd] /tab/open ${targetUrl.slice(0, 80)} (${profileId || 'muse'}, ${wantMode})`,
@@ -839,6 +1071,9 @@ async function handleLocalCmd(ctx, rawUrl) {
     if (!t || t._closed || t.incognito) {
       return { ...makeJsonPage(false, { ok: false, error: 'TAB_NOT_FOUND', id }), summary: `[local-cmd] /tab/close 未找到 #${id}` };
     }
+    if (!isMuseOrAiTab(ctx, t)) {
+      return { ...makeJsonPage(false, { ok: false, error: 'FORBIDDEN_PERSONAL_WINDOW', id }), summary: `[local-cmd] /tab/close 禁止关闭个人窗口 #${id}` };
+    }
     _cmdRefMaps.delete(id);
     if (_lastMuseWinId === id) _lastMuseWinId = null;
     try { ctx.closeWin?.(id); } catch {}
@@ -846,7 +1081,7 @@ async function handleLocalCmd(ctx, rawUrl) {
       ctx.win.webContents.send('close-window', id);
     }
     return {
-      ...makeJsonPage(true, { ok: true, closed: true, id }),
+      ...makeJsonPage(true, { ok: true, closed: true, id, openTabs: compactOpenTabs(ctx) }),
       winId: id,
       auditTool: 'browser_close',
       summary: `[local-cmd] /tab/close #${id}`,
@@ -859,15 +1094,19 @@ async function handleLocalCmd(ctx, rawUrl) {
     if (!t || t._closed || t.incognito) {
       return { ...makeJsonPage(false, { ok: false, error: 'TAB_NOT_FOUND', id }), summary: `[local-cmd] /tab/switch 未找到 #${id}` };
     }
+    if (!isMuseOrAiTab(ctx, t)) {
+      return { ...makeJsonPage(false, { ok: false, error: 'FORBIDDEN_PERSONAL_WINDOW', id }), summary: `[local-cmd] /tab/switch 禁止切换到个人窗口 #${id}` };
+    }
     ctx.focusedId = id;
     const wc = t.view?.webContents;
-    if (ctx.chromeExts && wc && !wc.isDestroyed()) {
+    if (ctx.chromeExts && wc && !wc.isDestroyed() && !ctx.isMuseGatewayLocked?.()) {
       try { ctx.chromeExts.selectTab(wc); } catch {}
     }
     if (ctx.win && !ctx.win.isDestroyed()) {
       ctx.win.webContents.send('win-focused', { id, noFocus: true });
     }
     ctx.sendState?.();
+    try { ctx.extPopupView?._ensureGatewayAttached?.(); } catch {}
     return {
       ...makeJsonPage(true, {
         ok: true,
@@ -875,14 +1114,36 @@ async function handleLocalCmd(ctx, rawUrl) {
         title: String(t.title || wc?.getTitle() || '').slice(0, 120),
         url: String(t.url || wc?.getURL() || '').slice(0, 300),
         profileId: t.profileId || '',
+        openTabs: compactOpenTabs(ctx),
       }),
       winId: id,
       summary: `[local-cmd] /tab/switch #${id}`,
     };
   }
 
+  if (pathname === '/tab/location') {
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
+    if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /tab/location ${target.error}` };
+    const rawLoc = String(params.get('location') || '').trim().toLowerCase();
+    const loc = rawLoc === 'drawer' ? 'drawer' : (rawLoc === 'desktop' ? 'desktop' : '');
+    if (!loc) {
+      return { ...makeJsonPage(false, { ok: false, error: 'INVALID_LOCATION', message: 'location 必须是 drawer 或 desktop' }), winId: target.id, summary: '[local-cmd] /tab/location 参数无效' };
+    }
+    if (typeof ctx.mcpManager?.windowSurface?.setLocation !== 'function') {
+      return { ...makeJsonPage(false, { ok: false, error: 'WINDOW_SURFACE_NOT_READY' }), winId: target.id, summary: '[local-cmd] /tab/location 窗口管理未就绪' };
+    }
+    const res = ctx.mcpManager.windowSurface.setLocation(target.id, loc, { fromRenderer: false });
+    try { ctx.extPopupView?._ensureGatewayAttached?.(); } catch {}
+    return {
+      ...makeJsonPage(!!res?.ok, { ok: !!res?.ok, id: target.id, winId: target.id, location: loc, result: res, openTabs: compactOpenTabs(ctx) }),
+      winId: target.id,
+      auditTool: 'browser_set_window_location',
+      summary: `[local-cmd] /tab/location #${target.id} -> ${loc}`,
+    };
+  }
+
   if (pathname === '/tab/navigate') {
-    const target = resolveTargetTab(ctx, params.get('id'));
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /tab/navigate ${target.error}` };
     const targetUrl = validateHttpUrl(params.get('url'));
     if (!targetUrl) return { ...makeJsonPage(false, { ok: false, error: 'INVALID_TARGET_URL' }), summary: '[local-cmd] /tab/navigate 无效 URL' };
@@ -891,7 +1152,7 @@ async function handleLocalCmd(ctx, rawUrl) {
     showMuseHud(ctx, target.t, 'navigate', targetUrl.slice(0, 60));
     try { await target.wc.loadURL(targetUrl); } catch {}
     return {
-      ...makeJsonPage(true, { ok: true, id: target.id, url: targetUrl }),
+      ...makeJsonPage(true, { ok: true, id: target.id, url: targetUrl, openTabs: compactOpenTabs(ctx) }),
       winId: target.id,
       auditTool: 'browser_navigate',
       summary: `[local-cmd] /tab/navigate #${target.id} -> ${targetUrl.slice(0, 70)}`,
@@ -899,7 +1160,7 @@ async function handleLocalCmd(ctx, rawUrl) {
   }
 
   if (pathname === '/tab/reload' || pathname === '/tab/back' || pathname === '/tab/forward') {
-    const target = resolveTargetTab(ctx, params.get('id'));
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] ${pathname} ${target.error}` };
     const perm = await checkBridgePerm(ctx, 'Page.reload', target.id, `Muse 执行 ${pathname} (#${target.id})`);
     if (!perm.allowed) return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_navigate', summary: `[local-cmd] ${pathname} 被拒绝` };
@@ -916,7 +1177,7 @@ async function handleLocalCmd(ctx, rawUrl) {
   }
 
   if (pathname === '/tab/wait') {
-    const target = resolveTargetTab(ctx, params.get('id'));
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /tab/wait ${target.error}` };
     const ms = Math.max(100, Math.min(15000, Number(params.get('ms')) || 1200));
     const sel = String(params.get('selector') || '').trim();
@@ -995,13 +1256,38 @@ async function handleLocalCmd(ctx, rawUrl) {
 
   // ==================== Priority 3: Write Operations (Permission + Confirmation Gate) ====================
   if (pathname === '/page/click') {
-    const target = resolveTargetTab(ctx, params.get('id'));
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/click ${target.error}` };
+    const expectUrl = String(params.get('expectUrl') || '').trim();
+    const expectTitle = String(params.get('expectTitle') || '').trim();
+    const actualUrl = String(target.wc.getURL?.() || target.t.url || '');
+    const actualTitle = String(target.wc.getTitle?.() || target.t.title || '');
+    if ((expectUrl && !actualUrl.includes(expectUrl)) || (expectTitle && !actualTitle.includes(expectTitle))) {
+      return {
+        ...makeJsonPage(false, {
+          ok: false,
+          error: 'TARGET_MOVED',
+          id: target.id,
+          expectUrl: expectUrl || undefined,
+          actualUrl,
+          expectTitle: expectTitle || undefined,
+          actualTitle,
+          message: '目标窗口 URL 或标题已变化，已中止点击以防误点',
+        }),
+        winId: target.id,
+        auditTool: 'browser_click',
+        summary: `[local-cmd] /page/click #${target.id} TARGET_MOVED`,
+      };
+    }
     const ref = params.get('ref') || '';
     const selector = params.get('selector') || '';
     const text = params.get('text') || '';
     const x = params.get('x');
     const y = params.get('y');
+    const verifyMsRaw = params.get('verifyMs');
+    const verifyMs = verifyMsRaw !== null && verifyMsRaw !== '' && Number.isFinite(Number(verifyMsRaw))
+      ? Math.max(0, Math.min(1500, Math.round(Number(verifyMsRaw))))
+      : 300;
     const desc = ref ? `引用 @${ref.replace(/^@/, '')}` : (selector ? `选择器 ${selector}` : (text ? `文本「${text}」` : `坐标 (${x},${y})`));
     const perm = await checkBridgePerm(ctx, 'Input.dispatchMouseEvent', target.id, `Muse 请求点击窗口 #${target.id} 中的 ${desc}`);
     if (!perm.allowed) {
@@ -1012,21 +1298,42 @@ async function handleLocalCmd(ctx, rawUrl) {
     if (!pt) {
       return { ...makeJsonPage(false, { ok: false, error: 'ELEMENT_NOT_FOUND', ref, selector, text }), winId: target.id, auditTool: 'browser_click', summary: `[local-cmd] /page/click 未找到目标` };
     }
+    const before = await capturePageFingerprint(target.wc, pt.x, pt.y);
     try {
       await cdpMouseClick(target.wc, pt.x, pt.y);
     } catch (e) {
       return { ...makeJsonPage(false, { ok: false, error: 'CLICK_FAILED', message: String(e?.message || e) }), winId: target.id, auditTool: 'browser_click', summary: '[local-cmd] /page/click 失败' };
     }
+    if (verifyMs > 0) await new Promise((r) => setTimeout(r, verifyMs));
+    const after = await capturePageFingerprint(target.wc, pt.x, pt.y);
+    const { changed, changes } = diffPageFingerprints(before, after);
+    const warnings = [];
+    if (pt.isContainerWarning) {
+      warnings.push(`文本命中了通用容器 ${pt.tag}，未找到更近的可点击祖先，可能点击无效`);
+    }
+    if (!changed) {
+      warnings.push(`点击已派发但 ${verifyMs}ms 内页面状态无变化，可能未生效`);
+    }
+    const payload = {
+      ok: true,
+      id: target.id,
+      changed,
+      changes,
+      clicked: pt,
+      before,
+      after,
+      ...(warnings.length ? { warning: warnings.join('；'), warnings } : {}),
+    };
     return {
-      ...makeJsonPage(true, { ok: true, id: target.id, clicked: pt }),
+      ...makeJsonPage(true, payload),
       winId: target.id,
       auditTool: 'browser_click',
-      summary: `[local-cmd] /page/click #${target.id} (${pt.via} @ ${pt.x},${pt.y})`,
+      summary: `[local-cmd] /page/click #${target.id} (${pt.via} @ ${pt.x},${pt.y}, changed=${changed})`,
     };
   }
 
   if (pathname === '/page/type') {
-    const target = resolveTargetTab(ctx, params.get('id'));
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/type ${target.error}` };
     const textVal = String(params.get('text') || '');
     if (!textVal) return { ...makeJsonPage(false, { ok: false, error: 'MISSING_TEXT' }), summary: '[local-cmd] /page/type 缺少 text' };
@@ -1062,7 +1369,7 @@ async function handleLocalCmd(ctx, rawUrl) {
   }
 
   if (pathname === '/page/key') {
-    const target = resolveTargetTab(ctx, params.get('id'));
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/key ${target.error}` };
     const key = String(params.get('key') || '').trim();
     if (!key) return { ...makeJsonPage(false, { ok: false, error: 'MISSING_KEY' }), summary: '[local-cmd] /page/key 缺少 key' };
@@ -1076,7 +1383,7 @@ async function handleLocalCmd(ctx, rawUrl) {
   }
 
   if (pathname === '/page/scroll') {
-    const target = resolveTargetTab(ctx, params.get('id'));
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/scroll ${target.error}` };
     const dir = String(params.get('dir') || 'down').toLowerCase();
     const amount = Math.max(50, Math.min(5000, Number(params.get('amount')) || 600));
@@ -1093,7 +1400,7 @@ async function handleLocalCmd(ctx, rawUrl) {
   }
 
   if (pathname === '/page/eval') {
-    const target = resolveTargetTab(ctx, params.get('id'));
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/eval ${target.error}` };
     const code = String(params.get('code') || '').trim();
     if (!code) return { ...makeJsonPage(false, { ok: false, error: 'MISSING_CODE' }), summary: '[local-cmd] /page/eval 缺少 code' };
@@ -1111,7 +1418,7 @@ async function handleLocalCmd(ctx, rawUrl) {
   }
 
   if (pathname === '/page/takeover') {
-    const target = resolveTargetTab(ctx, params.get('id'));
+    const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/takeover ${target.error}` };
     const reason = String(params.get('reason') || '需要你人工操作（如登录、扫码或验证）').slice(0, 200);
     target.t.humanTakeover = true;
@@ -1146,8 +1453,9 @@ async function handleLocalCmd(ctx, rawUrl) {
 
   if (pathname === '/mcp/call') {
     const toolName = String(params.get('tool') || '').trim();
+    const totalTools = Array.isArray(ctx.mcpManager?.TOOL_DEFINITIONS) ? ctx.mcpManager.TOOL_DEFINITIONS.length : 33;
     if (!toolName) {
-      return { ...makeJsonPage(false, { ok: false, error: 'MISSING_TOOL', hint: '先访问 /mcp/tools 查看全部 32 个工具' }), summary: '[local-cmd] /mcp/call 缺少 tool' };
+      return { ...makeJsonPage(false, { ok: false, error: 'MISSING_TOOL', hint: `先访问 /mcp/tools 查看全部 ${totalTools} 个工具` }), summary: '[local-cmd] /mcp/call 缺少 tool' };
     }
     if (typeof ctx.mcpManager?.handleToolCall !== 'function') {
       return { ...makeJsonPage(false, { ok: false, error: 'MCP_NOT_READY' }), summary: '[local-cmd] /mcp/call MCP 未就绪' };
@@ -1159,6 +1467,14 @@ async function handleLocalCmd(ctx, rawUrl) {
         return { ...makeJsonPage(false, { ok: false, error: 'INVALID_ARGS_JSON' }), summary: `[local-cmd] /mcp/call args JSON 解析失败` };
       }
     }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) args = {};
+    for (const [k, v] of params.entries()) {
+      if (k === 'tool' || k === 'args') continue;
+      if (k === 'id' && args.winId === undefined) { args.winId = /^\d+$/.test(v) ? Number(v) : v; continue; }
+      if (args[k] === undefined) {
+        args[k] = k === 'winId' && /^\d+$/.test(v) ? Number(v) : v;
+      }
+    }
     const cdpMethod = mapMcpToolToMuseCdpMethod(toolName);
     const perm = await checkBridgePerm(ctx, cdpMethod, args.winId ?? ctx.focusedId ?? null, `Muse 请求调用 MCP 工具 ${toolName}`);
     if (!perm.allowed) {
@@ -1166,7 +1482,7 @@ async function handleLocalCmd(ctx, rawUrl) {
     }
     const musePartition = ctx.MUSE_PROFILE_PARTITION || 'persist:cayo_prof_muse';
     const museClientCtx = {
-      clientId: 'muse_bridge',
+      clientId: 'muse',
       name: 'Muse (隔离容器)',
       color: '#af52de',
       partition: musePartition,
@@ -1178,15 +1494,18 @@ async function handleLocalCmd(ctx, rawUrl) {
     if (hudT && !hudT._closed && hudT.aiManaged) showMuseHud(ctx, hudT, toolName);
     try {
       const mcpRes = await ctx.mcpManager.handleToolCall(toolName, args, museClientCtx);
+      if (toolName === 'browser_open' || toolName === 'browser_close' || toolName === 'browser_set_window_location') {
+        try { ctx.extPopupView?._ensureGatewayAttached?.(); } catch {}
+      }
       // If MCP returned an image (e.g. browser_screenshot), embed it cleanly in HTML too
       const imgBlock = Array.isArray(mcpRes?.content) ? mcpRes.content.find((c) => c && c.type === 'image' && c.data) : null;
       if (imgBlock) {
         const mime = imgBlock.mimeType || 'image/jpeg';
-        const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escHtml(toolName)}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,Menlo,monospace;background:#0f1117;color:#e2e8f0}img{display:block;max-width:100%;height:auto;border-radius:10px;margin-bottom:12px}pre{margin:0;padding:12px;border-radius:10px;background:#161922;font-size:12px;white-space:pre-wrap}</style></head><body><img src="data:${escHtml(mime)};base64,${imgBlock.data}"><pre>${escHtml(JSON.stringify({ ok: true, tool: toolName }, null, 2))}</pre></body></html>`;
+        const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Panvo Local Command &amp; MCP Gateway - ${escHtml(toolName)}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,Menlo,monospace;background:#0f1117;color:#e2e8f0}img{display:block;max-width:100%;height:auto;border-radius:10px;margin-bottom:12px}pre{margin:0;padding:12px;border-radius:10px;background:#161922;font-size:12px;white-space:pre-wrap}</style></head><body><img src="data:${escHtml(mime)};base64,${imgBlock.data}"><pre>${escHtml(JSON.stringify({ ok: true, tool: toolName }, null, 2))}</pre></body></html>`;
         return { handled: true, ok: true, title: toolName, html, dataUrl: makeDataUrl(html), auditTool: toolName, summary: `[local-cmd] /mcp/call ${toolName} (image)` };
       }
       return {
-        ...makeJsonPage(true, { ok: true, tool: toolName, result: mcpRes }, toolName),
+        ...makeJsonPage(true, { ok: true, tool: toolName, result: mcpRes, openTabs: compactOpenTabs(ctx) }, toolName),
         auditTool: toolName,
         summary: `[local-cmd] /mcp/call ${toolName}`,
       };
@@ -1205,6 +1524,24 @@ async function handleLocalCmd(ctx, rawUrl) {
   }
 
   if (pathname === '/settings/wallpaper') {
+    if (params.has('url')) {
+      const rawWallUrl = String(params.get('url') || '').trim();
+      const targetUrl = rawWallUrl.length <= 2048 ? validateHttpUrl(rawWallUrl) : '';
+      if (!targetUrl) {
+        return {
+          ...makeJsonPage(false, { ok: false, error: 'INVALID_WALLPAPER_URL', message: 'url 必须是有效的 http:// 或 https:// 图片地址' }),
+          summary: '[local-cmd] /settings/wallpaper 无效 url',
+        };
+      }
+      ctx.store.settings = ctx.store.settings || {};
+      ctx.store.settings.customWallpaper = targetUrl;
+      ctx.saveStoreSoon?.();
+      ctx.sendMain?.('menu-action', 'local-cmd-wallpaper-sync');
+      return {
+        ...makeJsonPage(true, { ok: true, mode: 'url', url: targetUrl }),
+        summary: `[local-cmd] /settings/wallpaper?url=${targetUrl.slice(0, 80)}`,
+      };
+    }
     const mode = String(params.get('mode') || 'next').trim().toLowerCase();
     if (mode !== 'next' && mode !== 'today') {
       return { ...makeJsonPage(false, { ok: false, error: 'INVALID_MODE', allowed: ['next', 'today'] }), summary: `[local-cmd] /settings/wallpaper 无效模式: ${mode}` };

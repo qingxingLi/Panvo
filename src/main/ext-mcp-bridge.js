@@ -4,7 +4,9 @@
 // enforces Panvo's existing 3-state MCP tool permissions, and records audit logs.
 const { app, ipcMain, session } = require('electron');
 const path = require('path');
-const { CMD_HOST } = require('./local-cmd');
+const os = require('os');
+const { CMD_HOST, isLocalCmdLoopbackUrl } = require('./local-cmd');
+const { withAiCdpInputBypass } = require('./muse-hud');
 
 const BRIDGE_CLIENT_ID = 'ext_bridge';
 const BRIDGE_CLIENT_NAME = 'Muse (扩展桥接)';
@@ -31,13 +33,14 @@ function mapCdpToMcpTool(method) {
   if (m === 'Input.dispatchMouseEvent') return 'browser_click';
   if (m === 'Input.insertText') return 'browser_type';
   if (m === 'Input.dispatchKeyEvent') return 'browser_key';
-  if (m.startsWith('Runtime.') || m.startsWith('WebAuthn.')) return 'browser_eval';
+  if (m === 'DOM.setFileInputFiles') return 'browser_upload_file';
+  if (m.startsWith('Runtime.') || m.startsWith('WebAuthn.') || m.startsWith('Storage.')) return 'browser_eval';
   if (m.startsWith('Fetch.')) return 'browser_intercept_network';
   if (m.startsWith('Network.')) return 'browser_get_network';
   if (m.startsWith('DOM.') || m.startsWith('Accessibility.') || m === 'Page.getFrameTree' || m === 'Page.getLayoutMetrics') {
     return 'browser_snapshot';
   }
-  return 'browser_snapshot';
+  return 'browser_eval';
 }
 
 function summarizeCdp(method, params) {
@@ -53,10 +56,45 @@ function summarizeCdp(method, params) {
   return `[扩展桥接] ${m}`;
 }
 
-function assertExtSender(event) {
+function isAllowedAiTarget(ctx, t) {
+  if (!t || t._closed || t.incognito) return false;
+  const museProfId = ctx.getMuseProfileId?.() || 'muse';
+  return !!(t.aiManaged || t.aiOwnerClientId === 'muse' || (t.profileId && t.profileId === museProfId));
+}
+
+function validateCdpUploadFiles(files) {
+  if (!Array.isArray(files) || !files.length) return;
+  const home = os.homedir();
+  const blockedSegments = [
+    '/.ssh/', '/.aws/', '/.gnupg/', '/.kube/', '/.config/gcloud/',
+    '/library/keychains/', '/library/application support/panvo/',
+    '/etc/passwd', '/etc/shadow', '/.env', 'id_rsa', 'id_ed25519', '.pem', '.p12', '.key',
+  ];
+  for (const raw of files) {
+    const resolved = path.resolve(String(raw || ''));
+    const lower = resolved.replace(/\\/g, '/').toLowerCase();
+    if (blockedSegments.some(seg => lower.includes(seg))) {
+      throw new Error(`FORBIDDEN: 拒绝上传敏感路径文件 (${path.basename(resolved)})`);
+    }
+    if (home && !resolved.startsWith(home + path.sep) && !resolved.startsWith('/tmp/') && !resolved.startsWith('/private/tmp/')) {
+      throw new Error('FORBIDDEN: 仅允许上传用户主目录或临时目录内的文件');
+    }
+  }
+}
+
+function assertExtSender(event, ctx) {
   const url = String(event?.sender?.getURL?.() || '');
   if (!url.startsWith('chrome-extension://')) {
     throw new Error('FORBIDDEN: ext CDP bridge only accepts chrome-extension:// senders');
+  }
+  const museId = String(ctx?.findMuseExtension?.()?.id || '').toLowerCase();
+  if (!museId) {
+    throw new Error('FORBIDDEN: Muse extension is not installed');
+  }
+  let senderHost = '';
+  try { senderHost = new URL(url).hostname.toLowerCase(); } catch {}
+  if (senderHost !== museId) {
+    throw new Error('FORBIDDEN: ext CDP bridge only accepts the installed Muse extension');
   }
 }
 
@@ -65,7 +103,11 @@ function resolveTargetWindow(ctx, target = {}) {
   if (Number.isFinite(tabId) && tabId > 0) {
     for (const [winId, t] of ctx.wins.entries()) {
       const wc = t?.view?.webContents;
-      if (wc && !wc.isDestroyed() && wc.id === tabId) return { winId, t, wc };
+      if (wc && !wc.isDestroyed() && wc.id === tabId) {
+        if (!isAllowedAiTarget(ctx, t)) throw new Error('FORBIDDEN: 禁止扩展桥接访问个人或无痕窗口');
+        if (t.humanTakeover) throw new Error('PRIVACY_LOCKED: 该窗口正在人工隐私接管中');
+        return { winId, t, wc };
+      }
     }
     const cwc = ctx.cmdChannelView?.webContents;
     if (cwc && !cwc.isDestroyed() && cwc.id === tabId) {
@@ -75,7 +117,10 @@ function resolveTargetWindow(ctx, target = {}) {
   if (ctx.focusedId && ctx.wins.has(ctx.focusedId)) {
     const t = ctx.wins.get(ctx.focusedId);
     const wc = t?.view?.webContents;
-    if (wc && !wc.isDestroyed()) return { winId: ctx.focusedId, t, wc };
+    if (wc && !wc.isDestroyed() && isAllowedAiTarget(ctx, t)) {
+      if (t.humanTakeover) throw new Error('PRIVACY_LOCKED: 该窗口正在人工隐私接管中');
+      return { winId: ctx.focusedId, t, wc };
+    }
   }
   return null;
 }
@@ -147,12 +192,12 @@ function registerExtMcpBridge(ctx) {
   }
 
   ipcMain.handle('ext:cdp-get-targets', async (event) => {
-    assertExtSender(event);
+    assertExtSender(event, ctx);
     trackSubscriber(event.sender);
     const out = [];
     for (const [winId, t] of ctx.wins.entries()) {
       const wc = t?.view?.webContents;
-      if (!wc || wc.isDestroyed() || t.incognito) continue;
+      if (!wc || wc.isDestroyed() || !isAllowedAiTarget(ctx, t)) continue;
       out.push({
         id: String(wc.id),
         tabId: wc.id,
@@ -165,13 +210,15 @@ function registerExtMcpBridge(ctx) {
     }
     const cwc = ctx.cmdChannelView?.webContents;
     if (cwc && !cwc.isDestroyed()) {
+      const rawCmdUrl = cwc.getURL() || '';
+      const safeCmdUrl = (!rawCmdUrl || isLocalCmdLoopbackUrl(rawCmdUrl)) ? ('https' + '://' + CMD_HOST + '/') : rawCmdUrl;
       out.push({
         id: String(cwc.id),
         tabId: cwc.id,
         winId: null,
         type: 'page',
         title: cwc.getTitle() || 'Panvo Local Command Channel',
-        url: cwc.getURL() || ('https' + '://' + CMD_HOST + '/'),
+        url: safeCmdUrl,
         attached: cwc.debugger.isAttached(),
         isCmdChannel: true,
       });
@@ -180,7 +227,7 @@ function registerExtMcpBridge(ctx) {
   });
 
   ipcMain.handle('ext:cdp-attach', async (event, target, protocolVersion = '1.3') => {
-    assertExtSender(event);
+    assertExtSender(event, ctx);
     trackSubscriber(event.sender);
     const resolved = resolveTargetWindow(ctx, target);
     if (!resolved) throw new Error('Target tab not found');
@@ -213,7 +260,7 @@ function registerExtMcpBridge(ctx) {
   });
 
   ipcMain.handle('ext:cdp-detach', async (event, target) => {
-    assertExtSender(event);
+    assertExtSender(event, ctx);
     const resolved = resolveTargetWindow(ctx, target);
     if (!resolved) return { ok: false };
     const { winId, wc } = resolved;
@@ -234,14 +281,17 @@ function registerExtMcpBridge(ctx) {
   });
 
   ipcMain.handle('ext:cdp-send-command', async (event, target, method, commandParams = {}) => {
-    assertExtSender(event);
+    assertExtSender(event, ctx);
     trackSubscriber(event.sender);
     const resolved = resolveTargetWindow(ctx, target);
     if (!resolved) throw new Error('Target tab not found');
-    const { winId, wc } = resolved;
+    const { winId, wc, isCmdChannel } = resolved;
     wireDebuggerEvents(winId, wc);
 
     const methodStr = String(method || '').trim();
+    if (methodStr === 'DOM.setFileInputFiles') {
+      validateCdpUploadFiles(commandParams?.files);
+    }
     const toolName = mapCdpToMcpTool(methodStr);
     const summary = summarizeCdp(methodStr, commandParams);
     const t0 = Date.now();
@@ -280,10 +330,28 @@ function registerExtMcpBridge(ctx) {
       }
     }
 
-    try {
-
+    const runCdp = async () => {
       if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
-      const res = await wc.debugger.sendCommand(String(method), commandParams || {});
+      const mStr = String(method);
+      return mStr.startsWith('Input.')
+        ? await withAiCdpInputBypass(wc, () => wc.debugger.sendCommand(mStr, commandParams || {}))
+        : await wc.debugger.sendCommand(mStr, commandParams || {});
+    };
+
+    try {
+      let res;
+      try {
+        res = await runCdp();
+      } catch (firstErr) {
+        const msg = String(firstErr?.message || firstErr || '');
+        const isNavOrDetach = /Inspected target navigated or closed|Target closed|Debugger is not attached/i.test(msg);
+        if (!isCmdChannel || !isNavOrDetach || wc.isDestroyed()) throw firstErr;
+        try { if (wc.debugger.isAttached()) wc.debugger.detach(); } catch {}
+        await new Promise(r => setTimeout(r, 80));
+        if (wc.isDestroyed()) throw firstErr;
+        wireDebuggerEvents(winId, wc);
+        res = await runCdp();
+      }
       recordAudit({
         winId,
         tool: toolName,
