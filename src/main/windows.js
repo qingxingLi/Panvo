@@ -2072,12 +2072,26 @@ function initWindows(ctx) {
     extDragOrigin = null;
     if (hadDrag && extDrawerPos) saveExtDrawerPos(extDrawerPos);
   }
+  const MUSE_SHELL_PAD_X = 16;
+  const MUSE_SHELL_PAD_TOP = 12;
+  const MUSE_SHELL_PAD_BOTTOM = 22;
+  function getExtShellLogicalBounds() {
+    if (!extShellView || extShellView.webContents.isDestroyed()) return null;
+    const raw = extShellView.getBounds();
+    if (!raw || raw.width <= MUSE_SHELL_PAD_X * 2) return null;
+    return {
+      x: raw.x + MUSE_SHELL_PAD_X,
+      y: raw.y + MUSE_SHELL_PAD_TOP,
+      width: raw.width - MUSE_SHELL_PAD_X * 2,
+      height: raw.height - MUSE_SHELL_PAD_TOP - MUSE_SHELL_PAD_BOTTOM,
+    };
+  }
   function startExtDrawerDrag() {
     cancelExtMorph();
     stopExtDrawerDrag();
     if (!ctx.win || ctx.win.isDestroyed() || !extShellView || extShellView.webContents.isDestroyed()) return;
     const pt0 = screen.getCursorScreenPoint();
-    const cur = extShellView.getBounds();
+    const cur = getExtShellLogicalBounds() || extShellView.getBounds();
     const pw = cur.width || extDrawerSize.width || 328;
     const ph = cur.height || extDrawerSize.height || 480;
     extDragOrigin = { sx: pt0.x, sy: pt0.y, x: cur.x, y: cur.y, pw, ph };
@@ -2354,12 +2368,13 @@ function initWindows(ctx) {
     return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
       *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-user-select:none}
       html,body{width:100%;height:100%;overflow:hidden;background:transparent}
+      body{padding:${MUSE_SHELL_PAD_TOP}px ${MUSE_SHELL_PAD_X}px ${MUSE_SHELL_PAD_BOTTOM}px ${MUSE_SHELL_PAD_X}px}
       .shell{width:100%;height:100%;border-radius:16px;display:flex;flex-direction:column;overflow:hidden;
-        background:rgba(250,251,254,.94);border:1px solid rgba(15,23,42,.12);
-        box-shadow:0 18px 46px rgba(15,23,42,.16),inset 0 1px 0 rgba(255,255,255,.88);
+        background:rgba(247,248,252,.97);border:1px solid rgba(15,23,42,.24);
+        box-shadow:0 12px 26px -4px rgba(15,23,42,.22),0 4px 10px -1px rgba(15,23,42,.14),0 0 0 .5px rgba(15,23,42,.12),inset 0 1px 0 rgba(255,255,255,.95);
         backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);color:#1d1d1f}
-      body.dark .shell{background:rgba(26,28,36,.94);border-color:rgba(255,255,255,.15);
-        box-shadow:0 20px 52px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.12);color:#f5f5f7}
+      body.dark .shell{background:rgba(26,28,36,.95);border-color:rgba(255,255,255,.18);
+        box-shadow:0 14px 28px -4px rgba(0,0,0,.55),0 4px 12px rgba(0,0,0,.36),0 0 0 .5px rgba(255,255,255,.08),inset 0 1px 0 rgba(255,255,255,.14);color:#f5f5f7}
       .hd{position:relative;height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 12px;flex:none;
         cursor:grab;border-bottom:1px solid rgba(15,23,42,.07)}
       .hd:active{cursor:grabbing}
@@ -2484,7 +2499,7 @@ function initWindows(ctx) {
     });
     extShellView = view;
     try { view.setBackgroundColor('#00000000'); } catch {}
-    view.setBorderRadius(16);
+    view.setBorderRadius(0);
     view.setVisible(false);
     ctx.win.contentView.addChildView(view);
     const swc = view.webContents;
@@ -2598,7 +2613,7 @@ function initWindows(ctx) {
       .p-orb .fb{color:#4f46e5;font-size:18px;font-weight:700}
       .p-orb.has-img .fb{display:none}
       .p-lbl{flex:1;min-width:0;font-size:14.5px;font-weight:500;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .layer-win{display:flex;flex-direction:column;background:rgba(255,255,255,.94);border:1px solid rgba(15,23,42,.12);border-radius:inherit;transform-origin:center center}
+      .layer-win{display:flex;flex-direction:column;background:rgba(248,249,252,.96);border:1px solid rgba(15,23,42,.20);border-radius:inherit;transform-origin:center center}
       body.dark .layer-win{background:rgba(28,30,36,.94);border-color:rgba(255,255,255,.14)}
       .w-hdr{height:34px;flex:none;display:flex;align-items:center;justify-content:center;position:relative;border-bottom:1px solid rgba(15,23,42,.08);padding:0 12px}
       body.dark .w-hdr{border-bottom-color:rgba(255,255,255,.08)}
@@ -2773,7 +2788,12 @@ function initWindows(ctx) {
   function layoutMuseViews(px, py, pw, ph) {
     extDrawerSize = { width: pw, height: ph };
     if (extShellView && !extShellView.webContents.isDestroyed()) {
-      extShellView.setBounds({ x: px, y: py, width: pw, height: ph });
+      extShellView.setBounds({
+        x: px - MUSE_SHELL_PAD_X,
+        y: py - MUSE_SHELL_PAD_TOP,
+        width: pw + MUSE_SHELL_PAD_X * 2,
+        height: ph + MUSE_SHELL_PAD_TOP + MUSE_SHELL_PAD_BOTTOM,
+      });
       if (extPopupView && !extPopupView.webContents.isDestroyed()) {
         extPopupView.setBounds({
           x: px + 1,
@@ -3297,7 +3317,7 @@ function initWindows(ctx) {
     let fromRect = null;
     if (b && !wasMinimized) {
       try {
-        const live = extShellView && !extShellView.webContents.isDestroyed() ? extShellView.getBounds() : null;
+        const live = getExtShellLogicalBounds();
         if (live && live.width > 120 && live.height > 120) fromRect = live;
       } catch {}
       if (!fromRect) fromRect = getExtDrawerBounds(b);
@@ -5029,7 +5049,7 @@ function initWindows(ctx) {
     let rect = null;
     if (extShellView && !extShellView.webContents.isDestroyed() && extPopupView && !extPopupMinimized) {
       try {
-        const live = extShellView.getBounds();
+        const live = getExtShellLogicalBounds();
         if (live && live.width > 120) rect = live;
       } catch {}
     }
