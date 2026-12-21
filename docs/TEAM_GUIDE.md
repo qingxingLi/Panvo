@@ -12,6 +12,7 @@
 | **UI 线** | `.worktrees/ui` | `track/ui` | `src/index.html`、`src/styles/*`、`src/renderer/window-pop.js`、`desktop.js`、`launchpad.js`、`widgets.js`、`settings-view.js`、`theme-wallpaper.js` | `docs/tracks/ui.md` |
 | **性能线** | `.worktrees/perf` | `track/perf` | `src/main/win-fit.js`、`src/main/sessions.js`、`src/main/store.js`、`src/main/downloads.js`、`src/main.js`（启动与休眠参数） | `docs/tracks/perf.md` |
 | **总测线** | `.worktrees/qa` | `track/qa` | 只读验收、复现记录、`tests/*.test.js`（不直接修改 `src/` 业务代码） | `docs/tracks/qa.md` |
+| **宣发线** | `.worktrees/promo` | `track/promo` | `README*.md`、`CHANGELOG.md`、`promo-assets/`、`scripts/render-panvo-*` | `docs/tracks/promo.md` |
 
 ## 2. 四大共享契约（只增不删，禁私改语义）
 
