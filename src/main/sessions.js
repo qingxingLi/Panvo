@@ -220,12 +220,14 @@ function initSessions(ctx) {
   }
   function installNetAdBlock(ses) {
     if (!ses) return;
-    const hasExtWebReqNow = !!(ctx.chromeExts && Array.isArray(ctx.store?.chromeExtensions) && ctx.store.chromeExtensions.length > 0);
+    const extApi = ses.extensions || ses;
+    const hasLoadedExts = Boolean(extApi && typeof extApi.getAllExtensions === 'function' && extApi.getAllExtensions().length > 0);
+    const hasExtWebReqNow = !!(ctx.chromeExts && (hasLoadedExts || (Array.isArray(ctx.store?.chromeExtensions) && ctx.store.chromeExtensions.length > 0)));
     const mode = hasExtWebReqNow ? 'ext' : 'adonly';
     if (installedAdBlockSessions.get(ses) === mode) return;
     installedAdBlockSessions.set(ses, mode);
     try {
-      const hasExtWebReq = !!(ctx.chromeExts && Array.isArray(ctx.store?.chromeExtensions) && ctx.store.chromeExtensions.length > 0);
+      const hasExtWebReq = hasExtWebReqNow;
       const cmdPatterns = ['https' + '://' + CMD_HOST + '/*', 'http' + '://' + CMD_HOST + '/*'];
       const filter = hasExtWebReq ? { urls: ['http' + '://*/*', 'https' + '://*/*'] } : { urls: [...cmdPatterns, ...AD_TRACKER_PATTERNS] };
       ses.webRequest.onBeforeRequest(filter, (details, cb) => {

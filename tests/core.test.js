@@ -554,5 +554,555 @@ test('muse-assistant: configured state auto-syncs with live auth session, drawer
   }
 });
 
+test('windows: cold-start Muse prewarm attaches Gateway panelIntent after channel load and forbids recreate while CDP/cmd is active', async () => {
+  const Module = require('node:module');
+  const { EventEmitter } = require('node:events');
+  const origLoad = Module._load;
+  let nextWcId = 100;
+  const createdViews = [];
+  const sentIntents = [];
+  const selectedTabs = [];
+  let museAttachedInDom = false;
+  let museBridgeState = { conn: 'connected', welcomed: true, registered: true, activeTasks: 0, workingTabs: 0, tabTasks: {} };
+  let musePanelReady = true;
+  let museFrameHasComposer = true;
+  let cmdDebuggerAttached = false;
+
+  class MockWebContents extends EventEmitter {
+    constructor(opts = {}) {
+      super();
+      this.id = nextWcId++;
+      this._destroyed = false;
+      this._url = '';
+      this._loading = false;
+      this._opts = opts;
+      this.session = { mock: true };
+      this.debugger = {
+        isAttached: () => cmdDebuggerAttached,
+        attach: () => { cmdDebuggerAttached = true; },
+        detach: () => { cmdDebuggerAttached = false; },
+      };
+      this.mainFrame = {
+        framesInSubtree: [],
+        frames: [],
+      };
+    }
+    isDestroyed() { return this._destroyed; }
+    isLoading() { return this._loading; }
+    getURL() { return this._url; }
+    getTitle() { return this._url.includes('cmd.panvo.local') ? 'Panvo Local Command & MCP Gateway' : 'Mock'; }
+    setBackgroundThrottling() {}
+    setWindowOpenHandler() {}
+    setZoomFactor() {}
+    getZoomFactor() { return 1; }
+    focus() {}
+    insertCSS() { return Promise.resolve('css1'); }
+    close() { this.destroy(); }
+    destroy() {
+      if (this._destroyed) return;
+      this._destroyed = true;
+      this.emit('destroyed');
+    }
+    loadURL(u) {
+      this._url = String(u || '');
+      if (this._url.includes('cmd.panvo.local')) {
+        // Simulate cold-start async load where cwc is initially loading before did-finish-load
+        this._loading = true;
+        setTimeout(() => {
+          if (this._destroyed) return;
+          this._loading = false;
+          this.emit('did-finish-load');
+        }, 40);
+      } else if (this._url.startsWith('chrome-extension://')) {
+        const subFrame = {
+          url: 'https://muse.ai/chat',
+          isDestroyed: () => this._destroyed,
+          executeJavaScript: async (code) => {
+            if (code.includes('data-panvo-tab-chip')) {
+              if (!museFrameHasComposer) return { attached: false, reason: 'no_input', url: 'https://muse.ai/chat' };
+              return museAttachedInDom
+                ? { attached: true, reason: 'chip', url: 'https://muse.ai/chat' }
+                : { attached: false, reason: 'not_found', url: 'https://muse.ai/chat' };
+            }
+            return true;
+          },
+        };
+        this.mainFrame.framesInSubtree = [subFrame];
+        this.mainFrame.frames = [subFrame];
+        setTimeout(() => {
+          if (this._destroyed) return;
+          this.emit('dom-ready');
+          this.emit('did-finish-load');
+        }, 15);
+      }
+      return Promise.resolve();
+    }
+    async executeJavaScript(code) {
+      const s = String(code || '');
+      if (s.includes("getAttribute('data-ready') === 'true'")) return musePanelReady;
+      if (s.includes("chrome.storage.session.get('muse.status')")) return museBridgeState;
+      if (s.includes("'muse.panelIntent'")) {
+        const m = s.match(/tabId:\s*(\d+)/);
+        const tabId = m ? Number(m[1]) : -1;
+        sentIntents.push({ tabId, at: Date.now() });
+        museAttachedInDom = true;
+        return { ok: true, winId: 1, tabId, tabUrl: 'https://cmd.panvo.local/', consumedByPanel: true, rotated: false, tabOwnedByPrevThread: false };
+      }
+      return null;
+    }
+  }
+
+  class MockWebContentsView {
+    constructor(opts = {}) {
+      this.webContents = new MockWebContents(opts);
+      this._visible = false;
+      this._bounds = { x: 0, y: 0, width: 800, height: 600 };
+      createdViews.push(this);
+    }
+    setVisible(v) { this._visible = !!v; }
+    setBounds(b) { this._bounds = b; }
+    getBounds() { return this._bounds; }
+    setBorderRadius() {}
+    setBackgroundColor() {}
+  }
+
+  const customElectron = {
+    app: { getVersion: () => '1.0.0', getPath: () => '/tmp' },
+    BrowserWindow: class {},
+    WebContentsView: MockWebContentsView,
+    webFrameMain: { fromId: () => null },
+    session: {
+      fromPartition: () => ({
+        extensions: {
+          getAllExtensions: () => [{
+            id: 'jnakhhjmpmoohbjgfccbccfoifnmbdjd',
+            name: 'Muse',
+            version: '1.0.0',
+            path: '',
+            manifest: { name: 'Muse', side_panel: { default_path: 'panel/index.html' } },
+          }],
+        },
+      }),
+    },
+    Menu: { buildFromTemplate: () => ({}), setApplicationMenu: () => {} },
+    MenuItem: class {},
+    shell: {},
+    clipboard: { writeText: () => {} },
+    screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }) },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => true, getSize: () => ({ width: 0, height: 0 }) }) },
+    nativeTheme: { shouldUseDarkColors: false },
+    ShareMenu: class {},
+  };
+
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') return customElectron;
+    return origLoad.apply(this, arguments);
+  };
+
+  let stopLocalCmdServer = null;
+  let ctx = null;
+  try {
+    const winModPath = require.resolve('../src/main/windows');
+    const localCmdModPath = require.resolve('../src/main/local-cmd');
+    delete require.cache[winModPath];
+    const { initWindows } = require('../src/main/windows');
+    ({ stopLocalCmdServer } = require(localCmdModPath));
+
+    const tabsMap = new Map();
+    const winCache = new Map([[1, { id: 1, tabs: [] }]]);
+    const mainWin = {
+      id: 1,
+      isDestroyed: () => false,
+      getContentBounds: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      contentView: {
+        children: [],
+        addChildView(v) { if (!this.children.includes(v)) this.children.push(v); },
+        removeChildView(v) { this.children = this.children.filter(x => x !== v); },
+      },
+      webContents: { isDestroyed: () => false, send: () => {}, focus: () => {} },
+    };
+
+    ctx = {
+      PARTITION: 'persist:main',
+      win: mainWin,
+      wins: new Map(),
+      store: { settings: { museAssistant: { enabled: true, configured: true, prewarmOnStartup: true } } },
+      getMuseConfig: () => ctx.store.settings.museAssistant,
+      installSessionHandlers: () => {},
+      installLanCertTrust: () => {},
+      installNetAdBlock: () => {},
+      applyProxyToSession: () => {},
+      sendMain: () => {},
+      sendState: () => {},
+      chromeExts: {
+        ctx: {
+          store: {
+            addWindow: () => {},
+            lastFocusedWindowId: 1,
+            windowDetailsCache: winCache,
+            getTabById: (id) => tabsMap.get(id),
+          },
+        },
+        addTab: (wc) => { tabsMap.set(wc.id, wc); },
+        removeTab: (wc) => { tabsMap.delete(wc.id); },
+        selectTab: (wc) => { selectedTabs.push(wc.id); },
+        api: { tabs: { createTabDetails: () => ({}) } },
+      },
+    };
+
+    initWindows(ctx);
+
+    // Cold start: prewarmMuseDrawer creates cmdChannelView (initially loading) + prewarmed extPopupView
+    const ok = ctx.prewarmMuseDrawer();
+    assert.equal(ok, true);
+    const initialCmdWcId = ctx.cmdChannelView?.webContents?.id;
+    assert.ok(initialCmdWcId > 0, 'cmdChannelView should be created on cold start');
+    assert.ok(selectedTabs.includes(initialCmdWcId), 'cmdChannelView must be selected in chromeExts immediately on cold start');
+
+    // Wait for cold-start channel load + attach watch to fire muse.panelIntent while prewarmed
+    const deadline = Date.now() + 2500;
+    while (sentIntents.length === 0 && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 30));
+    }
+    assert.ok(sentIntents.length >= 1, 'cold-start prewarm must send muse.panelIntent instead of blocking on cmdBusy/minimized');
+    assert.equal(sentIntents[0].tabId, initialCmdWcId, 'panelIntent must target the live Gateway cmdChannelView tabId');
+    assert.equal(ctx.cmdChannelView.webContents.id, initialCmdWcId, 'cold start must not spuriously destroy/recreate cmdChannelView');
+
+    // Now simulate an active CDP/command task owning initialCmdWcId with composer temporarily missing chip
+    museAttachedInDom = false;
+    cmdDebuggerAttached = true;
+    ctx._lastLocalCmdAt = Date.now();
+    museBridgeState = {
+      conn: 'connected',
+      welcomed: true,
+      registered: true,
+      activeTasks: 1,
+      workingTabs: 1,
+      tabTasks: { [initialCmdWcId]: 'task-active-1' },
+    };
+    ctx.extPopupView?._ensureGatewayAttached?.();
+    await new Promise(r => setTimeout(r, 450));
+    assert.equal(ctx.cmdChannelView.webContents.id, initialCmdWcId, 'active CDP/task must forbid destroying/recreating cmdChannelView');
+  } finally {
+    try { ctx?.closeExtPopupView?.(); } catch {}
+    for (const v of createdViews) {
+      try { v.webContents.destroy(); } catch {}
+    }
+    try { stopLocalCmdServer?.(); } catch {}
+    Module._load = origLoad;
+  }
+});
+
+test('windows: cold start auto-dismisses leftover stale Gateway chip from previous process, re-binds live channel, and teardownCmdChannelView cleanly removes tab on quit', async () => {
+  const Module = require('node:module');
+  const { EventEmitter } = require('node:events');
+  const origLoad = Module._load;
+  let nextWcId = 200;
+  const createdViews = [];
+  const sentIntents = [];
+  const removedTabs = [];
+  let dismissedCount = 0;
+  // Simulate Muse restoring the previous session's dead Gateway chip (old boot tag [dead00])
+  let chipTextInDom = 'Panvo Local Command & MCP Gateway [dead00]';
+  let museBridgeState = { conn: 'connected', welcomed: true, registered: true, activeTasks: 0, workingTabs: 0, tabTasks: {} };
+  let cmdDebuggerAttached = false;
+  let curBootTag = '';
+
+  class MockWebContents extends EventEmitter {
+    constructor(opts = {}) {
+      super();
+      this.id = nextWcId++;
+      this._destroyed = false;
+      this._url = '';
+      this._loading = false;
+      this._opts = opts;
+      this.session = { mock: true };
+      this.debugger = {
+        isAttached: () => cmdDebuggerAttached,
+        attach: () => { cmdDebuggerAttached = true; },
+        detach: () => { cmdDebuggerAttached = false; },
+      };
+      this.mainFrame = { framesInSubtree: [], frames: [] };
+    }
+    isDestroyed() { return this._destroyed; }
+    isLoading() { return this._loading; }
+    getURL() { return this._url; }
+    getTitle() { return this._url.includes('cmd.panvo.local') ? `Panvo Local Command & MCP Gateway [${curBootTag}]` : 'Mock'; }
+    setBackgroundThrottling() {}
+    setWindowOpenHandler() {}
+    setZoomFactor() {}
+    getZoomFactor() { return 1; }
+    focus() {}
+    insertCSS() { return Promise.resolve('css1'); }
+    close() { this.destroy(); }
+    destroy() {
+      if (this._destroyed) return;
+      this._destroyed = true;
+      this.emit('destroyed');
+    }
+    loadURL(u) {
+      this._url = String(u || '');
+      if (this._url.includes('cmd.panvo.local')) {
+        this._loading = false;
+        setTimeout(() => { if (!this._destroyed) this.emit('did-finish-load'); }, 10);
+      } else if (this._url.startsWith('chrome-extension://')) {
+        const subFrame = {
+          url: 'https://muse.ai/chat',
+          isDestroyed: () => this._destroyed,
+          executeJavaScript: async (code) => {
+            if (code.includes('shouldDismissText')) {
+              if (chipTextInDom && (code.includes('dismissAll = true') || !chipTextInDom.includes(`[${curBootTag}]`))) {
+                const prev = chipTextInDom;
+                chipTextInDom = '';
+                dismissedCount++;
+                return { dismissed: 1, clicked: [prev] };
+              }
+              return { dismissed: 0, clicked: [] };
+            }
+            if (code.includes('classifyCmd')) {
+              if (!chipTextInDom) return { attached: false, reason: 'not_found', url: 'https://muse.ai/chat' };
+              if (chipTextInDom.includes(`[${curBootTag}]`)) {
+                return { attached: true, reason: 'chip_current', url: 'https://muse.ai/chat', txt: chipTextInDom };
+              }
+              return { attached: false, reason: 'stale_chip', staleKind: 'explicit', url: 'https://muse.ai/chat', txt: chipTextInDom };
+            }
+            return true;
+          },
+        };
+        this.mainFrame.framesInSubtree = [subFrame];
+        this.mainFrame.frames = [subFrame];
+        setTimeout(() => {
+          if (this._destroyed) return;
+          this.emit('dom-ready');
+          this.emit('did-finish-load');
+        }, 10);
+      }
+      return Promise.resolve();
+    }
+    async executeJavaScript(code) {
+      const s = String(code || '');
+      if (s.includes("getAttribute('data-ready') === 'true'")) return true;
+      if (s.includes("chrome.storage.session.get('muse.status')")) return museBridgeState;
+      if (s.includes("'muse.panelIntent'")) {
+        const m = s.match(/tabId:\s*(\d+)/);
+        const tabId = m ? Number(m[1]) : -1;
+        sentIntents.push({ tabId, hadClearedStaleBeforeSend: dismissedCount >= 1 });
+        chipTextInDom = `Panvo Local Command & MCP Gateway [${curBootTag}]`;
+        return { ok: true, winId: 1, tabId, tabUrl: 'https://cmd.panvo.local/', consumedByPanel: true, rotated: false, tabOwnedByPrevThread: false };
+      }
+      return null;
+    }
+  }
+
+  class MockWebContentsView {
+    constructor(opts = {}) {
+      this.webContents = new MockWebContents(opts);
+      this._visible = false;
+      this._bounds = { x: 0, y: 0, width: 800, height: 600 };
+      createdViews.push(this);
+    }
+    setVisible(v) { this._visible = !!v; }
+    setBounds(b) { this._bounds = b; }
+    getBounds() { return this._bounds; }
+    setBorderRadius() {}
+    setBackgroundColor() {}
+  }
+
+  const customElectron = {
+    app: { getVersion: () => '1.0.0', getPath: () => '/tmp' },
+    BrowserWindow: class {},
+    WebContentsView: MockWebContentsView,
+    webFrameMain: { fromId: () => null },
+    session: {
+      fromPartition: () => ({
+        extensions: {
+          getAllExtensions: () => [{
+            id: 'jnakhhjmpmoohbjgfccbccfoifnmbdjd',
+            name: 'Muse',
+            version: '1.0.0',
+            path: '',
+            manifest: { name: 'Muse', side_panel: { default_path: 'panel/index.html' } },
+          }],
+        },
+      }),
+    },
+    Menu: { buildFromTemplate: () => ({}), setApplicationMenu: () => {} },
+    MenuItem: class {},
+    shell: {},
+    clipboard: { writeText: () => {} },
+    screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }) },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => true, getSize: () => ({ width: 0, height: 0 }) }) },
+    nativeTheme: { shouldUseDarkColors: false },
+    ShareMenu: class {},
+  };
+
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') return customElectron;
+    return origLoad.apply(this, arguments);
+  };
+
+  let stopLocalCmdServer = null;
+  let ctx = null;
+  try {
+    const winModPath = require.resolve('../src/main/windows');
+    const localCmdModPath = require.resolve('../src/main/local-cmd');
+    delete require.cache[winModPath];
+    const { initWindows } = require('../src/main/windows');
+    const localCmd = require(localCmdModPath);
+    stopLocalCmdServer = localCmd.stopLocalCmdServer;
+    curBootTag = localCmd.getLocalCmdBootTag();
+
+    const tabsMap = new Map();
+    const mainWin = {
+      id: 1,
+      isDestroyed: () => false,
+      getContentBounds: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      contentView: {
+        children: [],
+        addChildView(v) { if (!this.children.includes(v)) this.children.push(v); },
+        removeChildView(v) { this.children = this.children.filter(x => x !== v); },
+      },
+      webContents: { isDestroyed: () => false, send: () => {}, focus: () => {} },
+    };
+
+    ctx = {
+      PARTITION: 'persist:main',
+      win: mainWin,
+      wins: new Map(),
+      store: { settings: { museAssistant: { enabled: true, configured: true, prewarmOnStartup: true } } },
+      getMuseConfig: () => ctx.store.settings.museAssistant,
+      installSessionHandlers: () => {},
+      installLanCertTrust: () => {},
+      installNetAdBlock: () => {},
+      applyProxyToSession: () => {},
+      sendMain: () => {},
+      sendState: () => {},
+      chromeExts: {
+        ctx: {
+          store: {
+            addWindow: () => {},
+            lastFocusedWindowId: 1,
+            windowDetailsCache: new Map(),
+            getTabById: (id) => tabsMap.get(id),
+          },
+        },
+        addTab: (wc) => { tabsMap.set(wc.id, wc); },
+        removeTab: (wc) => { removedTabs.push(wc.id); tabsMap.delete(wc.id); },
+        selectTab: () => {},
+        api: { tabs: { createTabDetails: () => ({}) } },
+      },
+    };
+
+    initWindows(ctx);
+    ctx.prewarmMuseDrawer();
+    const initialStaleCollidingId = ctx.cmdChannelView.webContents.id;
+
+    const deadline = Date.now() + 2500;
+    while (sentIntents.length === 0 && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 30));
+    }
+    const freshLiveCmdId = ctx.cmdChannelView.webContents.id;
+    assert.equal(dismissedCount, 1, 'stale previous-process Gateway chip must be auto-dismissed once on cold start');
+    assert.notEqual(freshLiveCmdId, initialStaleCollidingId, 'dismissing stale previous-process chip must proactively rotate to a fresh non-colliding tabId');
+    assert.equal(sentIntents.length, 1, 'must send muse.panelIntent after dismissing stale chip');
+    assert.equal(sentIntents[0].hadClearedStaleBeforeSend, true, 'must dismiss stale chip before sending new panelIntent');
+    assert.equal(sentIntents[0].tabId, freshLiveCmdId, 'first panelIntent must target the freshly rotated tabId');
+    assert.ok(chipTextInDom.includes(`[${curBootTag}]`), 'fresh current-session Gateway chip must now be attached');
+
+    // Verify clean quit teardown detaches debugger and notifies chromeExts.removeTab before closing view
+    cmdDebuggerAttached = true;
+    ctx.teardownCmdChannelView();
+    assert.equal(cmdDebuggerAttached, false, 'teardownCmdChannelView must detach CDP debugger');
+    assert.ok(removedTabs.includes(freshLiveCmdId), 'teardownCmdChannelView must call chromeExts.removeTab(cwc)');
+    assert.equal(ctx.cmdChannelView, null);
+  } finally {
+    try { ctx?.closeExtPopupView?.(); } catch {}
+    for (const v of createdViews) {
+      try { v.webContents.destroy(); } catch {}
+    }
+    try { stopLocalCmdServer?.(); } catch {}
+    Module._load = origLoad;
+  }
+});
+
+test('panvo-shim: forces visible state for prewarmed panel and isolates/purges stale pre-boot storage.session entries', async () => {
+  const vm = require('node:vm');
+  const shimSrc = fs.readFileSync(path.join(__dirname, '..', 'extensions', 'muse-panvo-mod', 'panvo-shim.js'), 'utf8');
+  const bootAt = Date.now();
+  const localData = {
+    '__panvo_sess__:muse.status': { node: { welcomed: true, registered: true, tabTasks: { 5: 'stale-old-task' } } },
+    '__panvo_sess_ts__:muse.status': bootAt - 5000,
+    '__panvo_sess__:muse.panelIntent': { windowId: 1, tabId: 5, ts: bootAt - 5000 },
+    '__panvo_sess_ts__:muse.panelIntent': bootAt - 5000,
+    '__panvo_sess__:fresh.key': 'alive',
+    '__panvo_sess_ts__:fresh.key': bootAt + 10,
+    'muse.chatZoom': 100,
+  };
+  const doc = {
+    readyState: 'complete',
+    visibilityState: 'hidden',
+    hidden: true,
+    documentElement: null,
+    body: null,
+    querySelectorAll: () => [],
+  };
+  const sandbox = {
+    console,
+    Date,
+    URLSearchParams,
+    Promise,
+    Set,
+    Map,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    document: doc,
+    location: { search: `?tabId=5&panvoBootAt=${bootAt}` },
+    navigator: { userAgent: 'Mozilla/5.0 Macintosh' },
+    chrome: {
+      storage: {
+        local: {
+          get: async (keys) => {
+            if (keys == null) return { ...localData };
+            const list = Array.isArray(keys) ? keys : [keys];
+            const out = {};
+            for (const k of list) if (Object.prototype.hasOwnProperty.call(localData, k)) out[k] = localData[k];
+            return out;
+          },
+          set: async (items) => { Object.assign(localData, items); },
+          remove: async (keys) => { for (const k of (Array.isArray(keys) ? keys : [keys])) delete localData[k]; },
+        },
+        onChanged: { addListener: () => {}, removeListener: () => {} },
+      },
+      runtime: { id: 'muse-test', getManifest: () => ({ version: '2.1.106' }) },
+      tabs: {},
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(shimSrc, sandbox);
+
+  assert.equal(doc.visibilityState, 'visible', 'prewarmed panel must report visibilityState=visible so iframe.panel-frame mounts immediately');
+  assert.equal(doc.hidden, false, 'prewarmed panel must report hidden=false');
+
+  // Stale pre-boot muse.status & muse.panelIntent must be invisible to storage.session.get(), while fresh keys remain readable
+  const readRes = await sandbox.chrome.storage.session.get(['muse.status', 'muse.panelIntent', 'fresh.key']);
+  assert.equal(readRes['muse.status'], undefined, 'stale pre-boot muse.status must be ignored on cold start');
+  assert.equal(readRes['muse.panelIntent'], undefined, 'stale pre-boot muse.panelIntent must be ignored on cold start');
+  assert.equal(readRes['fresh.key'], 'alive', 'fresh current-boot session key must be preserved');
+
+  // Background purge removes stale keys from storage.local while leaving non-session keys intact
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(localData['__panvo_sess__:muse.status'], undefined);
+  assert.equal(localData['__panvo_sess__:muse.panelIntent'], undefined);
+  assert.equal(localData['__panvo_sess__:fresh.key'], 'alive');
+  assert.equal(localData['muse.chatZoom'], 100);
+});
+
 
 

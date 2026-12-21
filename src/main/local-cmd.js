@@ -17,9 +17,22 @@ const BLOCKED_FETCH_DESTS = new Set(['image', 'script', 'style', 'font', 'audio'
 let _server = null;
 let _port = 0;
 let _nonce = crypto.randomBytes(16).toString('hex');
+const _bootAt = Date.now();
 let _startPromise = null;
 const _cmdRefMaps = new Map(); // winId -> Map(ref -> nodeEntry)
 let _lastMuseWinId = null;
+
+function getLocalCmdBootTag() {
+  return _nonce.slice(0, 6);
+}
+
+function getLocalCmdBootAt() {
+  return _bootAt;
+}
+
+function getLocalCmdPort() {
+  return _port;
+}
 
 function isLocalCmdUrl(rawUrl) {
   const s = String(rawUrl || '').trim();
@@ -258,7 +271,7 @@ function makeDataUrl(html) {
 }
 
 function makeJsonPage(ok, data, statusTitle) {
-  const baseTitle = 'Panvo Local Command & MCP Gateway';
+  const baseTitle = `Panvo Local Command & MCP Gateway [${getLocalCmdBootTag()}]`;
   const title = statusTitle ? `${baseTitle} - ${statusTitle}` : (ok ? `${baseTitle} (OK)` : `${baseTitle} (ERR)`);
   const payload = JSON.stringify(data, null, 2);
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#f8fafc;color:#0f172a}pre{margin:0;padding:14px;border-radius:10px;background:#fff;border:1px solid #e2e8f0;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.5}@media(prefers-color-scheme:dark){body{background:#0f1117;color:#e2e8f0}pre{background:#161922;border-color:#262b38}}</style></head><body><pre>${escHtml(payload)}</pre></body></html>`;
@@ -699,12 +712,13 @@ function buildDocsPage(ctx) {
     service: 'panvo-local-cmd',
     host: CMD_HOST,
     security: 'strict-initiator-check + muse-isolated-container + write-confirm',
-    routing: 'Gateway-first multi-tab dispatcher: stay attached to this Gateway page and pass ?id=<winId> to target any open website below, or call /settings/* for browser settings.',
+    routing: 'Gateway-first multi-tab dispatcher: stay attached to this Gateway page and pass ?id=<winId> to target any open website below, call /settings/* for browser settings, or combine multiple commands into a single navigation via /batch?steps=[...].',
     defaultContainer: ctx?.getMuseProfileId?.() || 'muse',
     activeWinId: _lastMuseWinId || (openTabs.find((t) => t.focused)?.id ?? openTabs[0]?.id ?? null),
     openTabs,
     routes: [
       { path: '/ping', tier: 'core', params: {}, desc: '连通性检测' },
+      { path: '/batch', tier: 'core', params: { steps: 'JSON array of paths/urls or {path,params} (max 12)', stopOnError: '0|1 (default 0)' }, desc: '单次导航顺序批量执行多条网关指令，减少串行导航耗时' },
       { path: '/page/snapshot', tier: 'read', params: { id: 'optional winId', maxChars: 'optional' }, desc: '获取窗口无障碍树 (@eN 引用) 与正文摘要' },
       { path: '/page/screenshot', tier: 'read', params: { id: 'optional winId', format: 'jpeg|png', raw: '0|1' }, desc: '窗口截图兜底（内嵌图片 + 元数据）' },
       { path: '/page/read', tier: 'read', params: { id: 'optional winId', maxChars: 'optional' }, desc: '快速读取页面可见正文与标题' },
@@ -739,7 +753,7 @@ function buildDocsPage(ctx) {
     .map((r) => `<tr><td><a href="https://${CMD_HOST}${r.path}"><code>${escHtml(r.path)}</code></a></td><td><span class="tag">${escHtml(r.tier)}</span></td><td>${escHtml(r.desc)}</td></tr>`)
     .join('');
   return makeHtmlPage(
-    'Panvo Local Command & MCP Gateway',
+    `Panvo Local Command & MCP Gateway [${getLocalCmdBootTag()}]`,
     `<h1>Panvo 本地指令与 MCP 网关</h1>
      <p class="sub">域名：<code>https://${CMD_HOST}</code> · 默认常驻本 Gateway 页统一调度多个网站（按 <code>?id=窗口ID</code> 精准操作任意网页，系统设置直接调用 <code>/settings/*</code>）</p>
      <h2>当前已打开的可控窗口（openTabs: ${openTabs.length}）</h2>
@@ -847,7 +861,8 @@ async function cdpPressKey(wc, rawKey) {
   });
 }
 
-async function handleLocalCmd(ctx, rawUrl) {
+async function handleLocalCmd(ctx, rawUrl, opts = {}) {
+  const depth = Number(opts?.depth) || 0;
   let u;
   try {
     u = new URL(String(rawUrl || '').trim());
@@ -865,6 +880,10 @@ async function handleLocalCmd(ctx, rawUrl) {
     return { ...buildDocsPage(ctx), summary: '[local-cmd] / (文档页)' };
   }
 
+  // Only actual command routes mark the Gateway as recently active;
+  // loading the passive docs home page ('/') during cold start or recovery must not block attachment/rotation.
+  if (ctx && typeof ctx === 'object') ctx._lastLocalCmdAt = Date.now();
+
   if (pathname === '/ping') {
     return {
       ...makeJsonPage(true, {
@@ -876,6 +895,100 @@ async function handleLocalCmd(ctx, rawUrl) {
         ts: Date.now(),
       }),
       summary: '[local-cmd] /ping',
+    };
+  }
+
+  if (pathname === '/batch') {
+    if (depth > 0) {
+      return { ...makeJsonPage(false, { ok: false, error: 'NESTED_BATCH_NOT_ALLOWED' }), summary: '[local-cmd] /batch 禁止嵌套' };
+    }
+    const rawSteps = params.get('steps') || params.get('urls') || '';
+    let steps;
+    try {
+      steps = JSON.parse(rawSteps);
+    } catch {
+      return { ...makeJsonPage(false, { ok: false, error: 'INVALID_STEPS_JSON', hint: 'Pass ?steps=["/settings/wallpaper?mode=next","/tab/open?url=https://example.com"]' }), summary: '[local-cmd] /batch JSON 解析失败' };
+    }
+    if (!Array.isArray(steps) || steps.length === 0) {
+      return { ...makeJsonPage(false, { ok: false, error: 'EMPTY_STEPS' }), summary: '[local-cmd] /batch 空步骤' };
+    }
+    if (steps.length > 12) {
+      return { ...makeJsonPage(false, { ok: false, error: 'TOO_MANY_STEPS', maxSteps: 12 }), summary: '[local-cmd] /batch 步骤过多' };
+    }
+    const stopOnError = params.get('stopOnError') === '1' || params.get('stopOnError') === 'true';
+    const batchStart = Date.now();
+    const results = [];
+    let succeeded = 0;
+    let failed = 0;
+    for (let i = 0; i < steps.length; i++) {
+      const item = steps[i];
+      let stepUrl = '';
+      if (typeof item === 'string') {
+        const s = item.trim();
+        if (isLocalCmdUrl(s)) stepUrl = s;
+        else if (s.startsWith('/')) stepUrl = 'https://' + CMD_HOST + s;
+      } else if (item && typeof item === 'object') {
+        const p = String(item.path || item.url || '').trim();
+        if (isLocalCmdUrl(p)) {
+          stepUrl = p;
+        } else if (p.startsWith('/')) {
+          const su = new URL('https://' + CMD_HOST + p);
+          if (item.params && typeof item.params === 'object') {
+            for (const [k, v] of Object.entries(item.params)) {
+              if (v !== undefined && v !== null) su.searchParams.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+            }
+          }
+          stepUrl = su.toString();
+        }
+      }
+      if (!stepUrl) {
+        failed++;
+        results.push({ index: i, ok: false, error: 'INVALID_STEP_URL', raw: item });
+        if (stopOnError) break;
+        continue;
+      }
+      const st0 = Date.now();
+      let stepPath = stepUrl;
+      try { const pu = new URL(stepUrl); stepPath = pu.pathname + pu.search; } catch {}
+      try {
+        const r = await handleLocalCmd(ctx, stepUrl, { depth: depth + 1 });
+        let data = null;
+        if (r && r.data !== undefined) {
+          data = r.data;
+        } else if (r && r.jsonData !== undefined) {
+          data = r.jsonData;
+        } else if (r && typeof r.html === 'string') {
+          const m = r.html.match(/<pre[^>]*>([\s\S]*?)<\/pre>/);
+          if (m) {
+            try {
+              const unesc = m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+              data = JSON.parse(unesc);
+            } catch {}
+          }
+        }
+        const ok = Boolean(r && r.ok);
+        if (ok) succeeded++; else failed++;
+        results.push({ index: i, ok, path: stepPath, durationMs: Date.now() - st0, data: data || { ok, summary: r?.summary || '' } });
+        if (!ok && stopOnError) break;
+      } catch (err) {
+        failed++;
+        results.push({ index: i, ok: false, path: stepPath, durationMs: Date.now() - st0, error: String(err?.message || err) });
+        if (stopOnError) break;
+      }
+    }
+    const allOk = failed === 0 && results.length === steps.length;
+    return {
+      ...makeJsonPage(allOk, {
+        ok: allOk,
+        total: steps.length,
+        executed: results.length,
+        succeeded,
+        failed,
+        durationMs: Date.now() - batchStart,
+        results,
+      }),
+      auditTool: 'browser_batch',
+      summary: `[local-cmd] /batch (${succeeded}/${steps.length} ok, ${Date.now() - batchStart}ms)`,
     };
   }
 
@@ -990,7 +1103,7 @@ async function handleLocalCmd(ctx, rawUrl) {
       height,
       sizeBytes: buf.length,
     };
-    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Panvo Local Command &amp; MCP Gateway - Screenshot #${target.id}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,Menlo,monospace;background:#0f1117;color:#e2e8f0}img{display:block;max-width:100%;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,.14);margin-bottom:12px}pre{margin:0;padding:12px;border-radius:10px;background:#161922;border:1px solid #262b38;font-size:12px;white-space:pre-wrap;word-break:break-word}</style></head><body><img id="panvo-screenshot" alt="Window #${target.id}" src="${dataUrl}"><pre>${escHtml(JSON.stringify(meta, null, 2))}</pre></body></html>`;
+    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Panvo Local Command &amp; MCP Gateway [${getLocalCmdBootTag()}] - Screenshot #${target.id}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,Menlo,monospace;background:#0f1117;color:#e2e8f0}img{display:block;max-width:100%;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,.14);margin-bottom:12px}pre{margin:0;padding:12px;border-radius:10px;background:#161922;border:1px solid #262b38;font-size:12px;white-space:pre-wrap;word-break:break-word}</style></head><body><img id="panvo-screenshot" alt="Window #${target.id}" src="${dataUrl}"><pre>${escHtml(JSON.stringify(meta, null, 2))}</pre></body></html>`;
     return {
       handled: true,
       ok: true,
@@ -1501,7 +1614,7 @@ async function handleLocalCmd(ctx, rawUrl) {
       const imgBlock = Array.isArray(mcpRes?.content) ? mcpRes.content.find((c) => c && c.type === 'image' && c.data) : null;
       if (imgBlock) {
         const mime = imgBlock.mimeType || 'image/jpeg';
-        const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Panvo Local Command &amp; MCP Gateway - ${escHtml(toolName)}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,Menlo,monospace;background:#0f1117;color:#e2e8f0}img{display:block;max-width:100%;height:auto;border-radius:10px;margin-bottom:12px}pre{margin:0;padding:12px;border-radius:10px;background:#161922;font-size:12px;white-space:pre-wrap}</style></head><body><img src="data:${escHtml(mime)};base64,${imgBlock.data}"><pre>${escHtml(JSON.stringify({ ok: true, tool: toolName }, null, 2))}</pre></body></html>`;
+        const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Panvo Local Command &amp; MCP Gateway [${getLocalCmdBootTag()}] - ${escHtml(toolName)}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,Menlo,monospace;background:#0f1117;color:#e2e8f0}img{display:block;max-width:100%;height:auto;border-radius:10px;margin-bottom:12px}pre{margin:0;padding:12px;border-radius:10px;background:#161922;font-size:12px;white-space:pre-wrap}</style></head><body><img src="data:${escHtml(mime)};base64,${imgBlock.data}"><pre>${escHtml(JSON.stringify({ ok: true, tool: toolName }, null, 2))}</pre></body></html>`;
         return { handled: true, ok: true, title: toolName, html, dataUrl: makeDataUrl(html), auditTool: toolName, summary: `[local-cmd] /mcp/call ${toolName} (image)` };
       }
       return {
@@ -1613,6 +1726,9 @@ async function handleLocalCmd(ctx, rawUrl) {
 
 module.exports = {
   CMD_HOST,
+  getLocalCmdBootTag,
+  getLocalCmdBootAt,
+  getLocalCmdPort,
   isLocalCmdUrl,
   isAllowedLocalCmdInitiator,
   isLocalCmdLoopbackUrl,

@@ -1,0 +1,682 @@
+{
+   "actionAllowAccess": {
+      "description": "Button under 'Chrome is blocking this extension from muse.ai, so it can't connect to your Muse': has the browser ask the user to let this extension reach Muse's website.",
+      "message": "액세스 허용"
+   },
+   "actionAllowMicrophone": {
+      "description": "Button on the microphone page that makes Chrome ask the user for microphone permission.",
+      "message": "마이크 허용"
+   },
+   "actionDisconnect": {
+      "description": "Button in the popup after the user cancelled Chrome's debugging bar with no task in progress: takes the tab the user is viewing back from the assistant. The tab stays open.",
+      "message": "연결 해제"
+   },
+   "actionGiveControlBack": {
+      "description": "Default button in the popup shown after the user left a tab they had taken over from their AI assistant: the assistant continues its task in that tab.",
+      "message": "제어 권한 다시 넘기기"
+   },
+   "actionKeepConnected": {
+      "description": "Default button in the popup after the user cancelled Chrome's debugging bar with no task in progress: the assistant stays connected to the tab the user is viewing.",
+      "message": "연결 유지"
+   },
+   "actionKeepWorking": {
+      "description": "Default button in the popup after the user cancelled Chrome's debugging bar: the assistant attaches again and its tasks continue.",
+      "message": "계속하기"
+   },
+   "actionOpenMuse": {
+      "description": "Button on the setup page: opens Muse, the user's AI assistant, in the browser's side panel.",
+      "message": "Muse 열기"
+   },
+   "actionOpenSiteSettings": {
+      "description": "Button on the microphone page that opens Chrome's settings for the extension, where the user can allow the microphone.",
+      "message": "사이트 설정 열기"
+   },
+   "actionReload": {
+      "description": "Button that loads the conversation in the side panel again.",
+      "message": "다시 읽어들이기"
+   },
+   "actionSeeWhich": {
+      "description": "Button beside the status 'Another extension is blocking Nova': has the browser ask the user to let this extension read the names of their other extensions, so that the status can name the one in the way.",
+      "message": "확인"
+   },
+   "actionSignIn": {
+      "description": "Button: opens Muse to sign in.",
+      "message": "로그인"
+   },
+   "actionStartChatting": {
+      "description": "Button: ends the tour and shows the chat with the user's AI assistant.",
+      "message": "채팅 시작하기"
+   },
+   "actionStayInControl": {
+      "description": "Button in the popup shown after the user left a tab they had taken over from their AI assistant: the user keeps control of that tab and the assistant stays paused.",
+      "message": "내가 직접 제어하기"
+   },
+   "actionStopTask": {
+      "description": "Button in the popup after the user cancelled Chrome's debugging bar, when one task is in progress: stops it and closes its tabs.",
+      "message": "작업 중지"
+   },
+   "actionStopTasks": {
+      "description": "Button in the popup after the user cancelled Chrome's debugging bar, when several tasks are in progress: stops them and closes their tabs. The placeholder is the number of tasks.",
+      "message": "작업 $COUNT$개 중지",
+      "placeholders": {
+         "COUNT": {
+            "content": "$1",
+            "example": "3"
+         }
+      }
+   },
+   "actionTryAgain": {
+      "description": "Button: retries setup.",
+      "message": "다시 시도"
+   },
+   "actionTurnOn": {
+      "description": "Button: turns Muse back on for this browser.",
+      "message": "설정"
+   },
+   "actionZoomIn": {
+      "description": "Accessible name of the plus button in the side panel menu's Zoom setting: makes the conversation with Muse, the user's AI assistant, one step larger.",
+      "message": "확대"
+   },
+   "actionZoomOut": {
+      "description": "Accessible name of the minus button in the side panel menu's Zoom setting: makes the conversation with Muse, the user's AI assistant, one step smaller.",
+      "message": "축소"
+   },
+   "browserNameWithOs": {
+      "description": "Name of this browser in Muse's device lists, including its operating system. Keep the browser and OS product names unchanged.",
+      "message": "$OS$의 $BROWSER$",
+      "placeholders": {
+         "BROWSER": {
+            "content": "$1",
+            "example": "Chrome"
+         },
+         "OS": {
+            "content": "$2",
+            "example": "macOS"
+         }
+      }
+   },
+   "commandAskMuse": {
+      "description": "Keyboard shortcut's description on Chrome's extension shortcuts page: opens the side panel with the current tab attached to a message to Muse, the user's AI assistant, or with a reply started in a tab Muse is working in.",
+      "message": "Muse에게 이 페이지에 대해 질문하거나 Muse가 작업 중인 탭에서 답장하세요"
+   },
+   "confirmCancelBody": {
+      "description": "Body of the popup after the user cancelled Chrome's debugging bar: why the bar shows, and that it goes away by itself. The placeholder is the assistant's name.",
+      "message": "Chrome은 $NAME$이(가) 탭에서 작동하는 동안 해당 메뉴를 표시하고 $NAME$이(가) 완료되면 숨깁니다.",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "confirmCancelTitle": {
+      "description": "Heading of the small popup shown after the user cancelled Chrome's \"Muse started debugging this browser\" bar while their AI assistant, called by its name, was working in its tabs.",
+      "message": "$NAME$이(가) 작업을 계속하도록 할까요?",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "confirmDisconnectBody": {
+      "description": "Body of the popup after the user cancelled Chrome's debugging bar with no task in progress: why the bar shows, and that it goes away by itself. The placeholder is the assistant's name.",
+      "message": "Chrome은 $NAME$이(가) 연결된 탭을 조회하는 동안 해당 메뉴를 표시하고 다른 탭으로 전환하면 숨깁니다.",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "confirmDisconnectTitle": {
+      "description": "Heading of the small popup shown after the user cancelled Chrome's \"Muse started debugging this browser\" bar while no task was in progress and they were viewing a tab their AI assistant, called by its name, is connected to.",
+      "message": "이 탭에 $NAME$을(를) 연결된 상태로 유지하시겠어요?",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "confirmLeaveBody": {
+      "description": "Body of the popup that asks whether to give control back to the assistant after the user left a tab they had taken over. NAME is the assistant's name. SITE is the website shown in the tab they left, as a host name, which is not translated.",
+      "message": "회원님이 제어하는 동안 $SITE$ 탭에서 $NAME$이(가) 일시 정지됩니다.",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         },
+         "SITE": {
+            "content": "$2",
+            "example": "example.com"
+         }
+      }
+   },
+   "confirmLeaveBodyNoSite": {
+      "description": "Body of the popup that asks whether to give control back to the assistant after the user left a tab they had taken over, when that tab shows no website to name. The placeholder is the assistant's name.",
+      "message": "회원님이 제어하는 동안 $NAME$은(는) 탭에서 일시 정지됩니다.",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "confirmLeaveTitle": {
+      "description": "Heading of the small popup shown when the user, who took over a browser tab from their AI assistant (called by its name), switched to another tab. The assistant is paused until it gets control of the tab back. Closing the popup also gives control back.",
+      "message": "$NAME$에게 제어 권한을 다시 넘기시겠어요?",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "extensionDescription": {
+      "description": "Short description of the extension shown on the Chrome extensions page and the Chrome Web Store.",
+      "message": "Chrome에서 활용하는 나만의 AI 에이전트! 작업을 맡기고, 반복되는 일에서 자유로워지세요. 세밀한 제어 및 관리가 가능합니다."
+   },
+   "extensionName": {
+      "description": "Extension name shown in the Chrome toolbar, the extensions page, Chrome's debugging bar and the Chrome Web Store.",
+      "message": "Meta Muse"
+   },
+   "extensionNameDev": {
+      "description": "Extension name for internal development builds, shown in the Chrome toolbar and extensions page.",
+      "message": "Muse(개발자용)"
+   },
+   "menuAskMuse": {
+      "description": "Item in a web page's right-click menu: opens the side panel with the page's tab attached to the user's next message to their AI assistant, called by its name.",
+      "message": "이 페이지에 대해 $NAME$에 질문하기",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Nova"
+         }
+      }
+   },
+   "menuOpenMuse": {
+      "description": "Item in the side panel menu that opens the Muse website in a browser tab. Keep the site name Muse.ai unchanged.",
+      "message": "Muse.ai 열기"
+   },
+   "menuReplyToMuse": {
+      "description": "Item in the right-click menu of a page the user's AI assistant, called by its name, is working in or finished in: opens the side panel with a reply to that task started.",
+      "message": "$NAME$에 답장하기",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Nova"
+         }
+      }
+   },
+   "menuUseBrowser": {
+      "description": "Switch in the side panel's menu and checkbox in the toolbar button's menu: lets Muse, the user's AI assistant, open and work in tabs in this browser.",
+      "message": "이 브라우저 사용하기"
+   },
+   "menuUseBrowserDetail": {
+      "description": "Explains the side panel switch: Muse can open and use tabs at the user's request. BROWSER is the name of the browser where the extension is running.",
+      "message": "회원님이 요청하면 Muse가 $BROWSER$에서 탭을 열고 사용할 수 있습니다.",
+      "placeholders": {
+         "BROWSER": {
+            "content": "$1",
+            "example": "Chrome"
+         }
+      }
+   },
+   "microphoneBlockedBody": {
+      "description": "Shown on the microphone page when the user has blocked the microphone for the extension, so Chrome will not ask again.",
+      "message": "Chrome에서 Muse의 마이크 사용을 차단하고 있습니다. Muse 사이트 설정에서 허용한 후 사이드 패널에서 다시 시도해주세요."
+   },
+   "microphoneBody": {
+      "description": "Explains, on the microphone page, why Muse needs the microphone; Chrome then shows its own permission prompt.",
+      "message": "Muse가 사이드 패널의 음성 통화 및 받아쓰기 기능을 사용하기 위해 마이크를 사용합니다. Chrome에서 한 번만 요청합니다."
+   },
+   "microphoneDocumentTitle": {
+      "description": "Browser tab title of the extension page requesting microphone permission.",
+      "message": "Muse 마이크"
+   },
+   "microphoneTitle": {
+      "description": "Heading of the page that asks the user to allow the microphone for voice calls with Muse, the user's AI assistant, in the browser's side panel.",
+      "message": "Muse가 마이크를 사용하도록 허용하세요"
+   },
+   "noticeSiteAccessBody": {
+      "description": "Shown in the side panel, above an Allow access button, when the browser's site access settings keep this extension from the website where the user signs in to Muse, their AI assistant, so the extension can't connect this browser to their Muse. 'This extension' is the Muse extension that shows the message, and 'it' refers to the extension. The website's address is shown as it is.",
+      "message": "Chrome에서 $SITE$의 이 확장 기능을 차단하므로 회원님의 Muse에 연결할 수 없습니다.",
+      "placeholders": {
+         "SITE": {
+            "content": "$1",
+            "example": "muse.ai"
+         }
+      }
+   },
+   "noticeSiteBlockedBody": {
+      "description": "Shown in the side panel, above a Try again button, when the browser doesn't allow extensions on the website where the user signs in to Muse, their AI assistant: the user listed that site as not allowed to use extensions in the browser's settings, or their organization's policy blocks extensions there. So the extension can't connect this browser to their Muse. 'This extension' is the Muse extension that shows the message. The website's address is shown as it is.",
+      "message": "Chrome 설정에서 $SITE$의 확장 기능을 허용하지 않으므로 이 확장 기능을 회원님의 Muse에 연결할 수 없습니다.",
+      "placeholders": {
+         "SITE": {
+            "content": "$1",
+            "example": "muse.ai"
+         }
+      }
+   },
+   "noticeUnreachableBody": {
+      "description": "Body when no Muse server answered.",
+      "message": "연결 상태를 확인한 후 다시 시도해보세요."
+   },
+   "noticeUnreachableBodyDev": {
+      "description": "Development builds: body when local Hatch web is not running.",
+      "message": "localhost:3000에서 Hatch 웹을 시작한 후 다시 시도하세요."
+   },
+   "panelBarBlocked": {
+      "description": "Status at the top of the browser's side panel while another browser extension keeps the user's AI assistant, called by its name, from reading or controlling a web page it is working on. EXTENSION is that extension's name as the browser has it, which is not translated. The sentence must say that the name is a browser extension's.",
+      "message": "$EXTENSION$ 확장 프로그램이 $NAME$을(를) 차단하고 있습니다",
+      "placeholders": {
+         "EXTENSION": {
+            "content": "$2",
+            "example": "Honey"
+         },
+         "NAME": {
+            "content": "$1",
+            "example": "Nova"
+         }
+      }
+   },
+   "panelBarBlockedOneOf": {
+      "description": "Status at the top of the browser's side panel while another browser extension keeps the user's AI assistant, called by its name, from reading or controlling a web page it is working on, and it could be any of two or three extensions. EXTENSIONS is their names as the browser has them, which are not translated, listed with 'or' in the reader's language (for example 'Honey or LastPass'). Keep the names last: the status has one line, and what doesn't fit is cut from its end.",
+      "message": "확장 프로그램이 $NAME$을(를) 차단하고 있습니다: $EXTENSIONS$",
+      "placeholders": {
+         "EXTENSIONS": {
+            "content": "$2",
+            "example": "Honey or LastPass"
+         },
+         "NAME": {
+            "content": "$1",
+            "example": "Nova"
+         }
+      }
+   },
+   "panelBarBlockedUnnamed": {
+      "description": "Status at the top of the browser's side panel while another browser extension, which the status can't name, keeps the user's AI assistant, called by its name, from reading or controlling a web page it is working on. Kept short: it is sometimes shown beside a See which button, on one line.",
+      "message": "다른 확장 프로그램이 $NAME$을(를) 차단하고 있습니다",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Nova"
+         }
+      }
+   },
+   "panelBarBrowserFailed": {
+      "description": "Status at the top of the browser's side panel when the extension's browser support failed to start, so the user's AI assistant, called by its name, cannot work in this browser. Shown beside a Try again button.",
+      "message": "$NAME$이(가) 이 브라우저를 사용할 수 없습니다",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Nova"
+         }
+      }
+   },
+   "panelBarPageOffLimits": {
+      "description": "Status at the top of the browser's side panel while the tab in front shows a web page that the user's AI assistant, called by its name, is not permitted to open or work in. Nothing failed and there is nothing for the user to fix.",
+      "message": "$NAME$님은 이 페이지를 사용할 수 없습니다",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Nova"
+         }
+      }
+   },
+   "panelBarReady": {
+      "description": "Status at the top of the browser's side panel: the user's AI assistant, called by its name, may open and work in tabs in this browser.",
+      "message": "$NAME$이(가) 이 브라우저를 사용할 수 있습니다",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Nova"
+         }
+      }
+   },
+   "panelBarWorking": {
+      "description": "Status at the top of the browser's side panel while the user's AI assistant, called by its name, is working in several tabs of this browser.",
+      "message": "$NAME$이(가) 탭 $COUNT$개에서 작업 중입니다",
+      "placeholders": {
+         "COUNT": {
+            "content": "$2",
+            "example": "3"
+         },
+         "NAME": {
+            "content": "$1",
+            "example": "Nova"
+         }
+      }
+   },
+   "panelBarWorkingOne": {
+      "description": "Status at the top of the browser's side panel while the user's AI assistant, called by its name, is working in one tab of this browser.",
+      "message": "$NAME$이(가) 탭 1개에서 작업 중입니다",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Nova"
+         }
+      }
+   },
+   "panelConnecting": {
+      "description": "Shown under the user's AI assistant's avatar in the browser's side panel while the conversation is still loading after a few seconds.",
+      "message": "$NAME$에 연결 중...",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Nova"
+         }
+      }
+   },
+   "panelFrameTitle": {
+      "description": "Accessible name of the area of the side panel that shows the conversation with Muse, the user's AI assistant.",
+      "message": "Muse 채팅"
+   },
+   "panelLoadStalled": {
+      "description": "Shown under the user's AI assistant's avatar in the browser's side panel when the conversation has not finished loading after several seconds, above a Reload button.",
+      "message": "Muse를 읽어들이는 데 오래 걸립니다."
+   },
+   "panelMenu": {
+      "description": "Accessible name of the button at the top right of the browser's side panel that opens a menu of extension options.",
+      "message": "더 보기"
+   },
+   "panelMenuLetMuseBrowse": {
+      "description": "Label for the switch in the side panel menu that lets Muse, the user's AI assistant, use tabs in this browser.",
+      "message": "Muse가 검색을 도와드립니다"
+   },
+   "panelMenuZoom": {
+      "description": "Label in the side panel menu for the setting that makes the conversation with Muse, the user's AI assistant, smaller or larger. A minus button, the current size as a percentage and a plus button follow it.",
+      "message": "확대/축소"
+   },
+   "panelSignedOutBody": {
+      "description": "Shown in the side panel when nobody is signed in to Muse, the user's AI assistant, above a Sign in button.",
+      "message": "여기, 아무 페이지 옆에서나 채팅하려면 Muse에 로그인하세요."
+   },
+   "productName": {
+      "description": "Product name, used in the side panel in place of the user's Muse's name when it has none yet.",
+      "message": "Muse"
+   },
+   "setupBody": {
+      "description": "Under the heading 'Finish setting up Muse' and above an Open Muse button: invites the user to take the extension's short welcome tour, after which Muse, their AI assistant, can run browser tasks for them in this browser.",
+      "message": "간단히 기능을 둘러보세요. 둘러보기가 끝나면 Muse가 이 브라우저에서 자동으로 탐색을 시작합니다."
+   },
+   "setupDocumentTitle": {
+      "description": "Browser tab title of the extension page that asks the user to finish setting up Muse, their AI assistant, in this browser.",
+      "message": "Muse 설정"
+   },
+   "setupOpenedBody": {
+      "description": "Shown on the setup page after its button opened Muse, the user's AI assistant, in the browser's side panel, when the page's own tab stays open.",
+      "message": "Muse가 사이드 패널에서 열렸습니다."
+   },
+   "setupRefusedBody": {
+      "description": "Shown on the setup page when the browser did not open its side panel for the page's button, telling the user where else to open Muse: the browser's Extensions button (a puzzle piece in the toolbar), which lists this extension by name. NAME is the extension's name as the browser lists it.",
+      "message": "사이드 패널이 열리지 않았습니다. 브라우저의 도구 모음에서 확장 프로그램 버튼을 클릭한 후 $NAME$ 항목을 클릭하세요.",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Muse from Meta"
+         }
+      }
+   },
+   "setupTitle": {
+      "description": "Heading of the page the extension opens in a browser tab, once, for someone who added the Muse extension to their browser and has not yet seen its short welcome tour. Muse is the user's AI assistant; keep the name as is.",
+      "message": "Muse 설정을 완료하세요"
+   },
+   "statusConnecting": {
+      "description": "Status: connecting to the user's Muse.",
+      "message": "연결 중..."
+   },
+   "statusDisconnected": {
+      "description": "Status: the user turned off Muse's use of this browser.",
+      "message": "브라우저 사용 비활성화됨"
+   },
+   "statusError": {
+      "description": "Status: connecting failed.",
+      "message": "연결할 수 없음"
+   },
+   "statusSettingUp": {
+      "description": "Status: pairing this browser with the user's Muse account.",
+      "message": "설정 중..."
+   },
+   "statusSignedOut": {
+      "description": "Status: nobody is signed in to Muse in this browser.",
+      "message": "로그아웃함"
+   },
+   "takeoverCancel": {
+      "description": "Button that keeps the assistant connected to the tab.",
+      "message": "취소"
+   },
+   "takeoverClose": {
+      "description": "Label of the × in the tab's top bar, which lets the user take the tab back from the assistant. The placeholder is the assistant's name.",
+      "message": "이 탭에서 $NAME$ 연결 해제",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "takeoverConfirmDisconnect": {
+      "description": "Asked in the tab's top bar after the user pressed the ×, when the assistant can carry on without this tab or has already finished. The placeholder is the assistant's name.",
+      "message": "이 탭에서 $NAME$ 연결을 해제하시겠어요?",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "takeoverConfirmStop": {
+      "description": "Asked in the tab's top bar after the user pressed the ×, when this is the last tab of a task the assistant is still working on, so disconnecting also stops the task. The placeholder is the assistant's name.",
+      "message": "$NAME$을(를) 중지하고 이 탭에서 연결 해제하시겠어요?",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "takeoverContinuedOnLeave": {
+      "description": "Shown briefly next to the assistant's name in a browser tab when the user comes back to it. The user had taken the tab over, then switched to another tab, and the assistant continued its task in this tab when they did.",
+      "message": "중단한 지점부터 계속됨"
+   },
+   "takeoverCouldntFinish": {
+      "description": "Top bar of a tab the assistant still holds after its task failed. The placeholder is the assistant's name.",
+      "message": "$NAME$에서 완료할 수 없습니다",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "takeoverDisconnect": {
+      "description": "Button that confirms taking the tab back from the assistant. The tab stays open.",
+      "message": "연결 해제"
+   },
+   "takeoverDone": {
+      "description": "Button in the top bar that hands the tab back to the assistant so it continues the task.",
+      "message": "완료"
+   },
+   "takeoverDoneLabel": {
+      "description": "Accessible label of the Done button. The placeholder is the assistant's name.",
+      "message": "$NAME$에게 다시 제어 권한 넘기기",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "takeoverFailed": {
+      "description": "Shown briefly in the tab's top bar when taking control from the assistant failed.",
+      "message": "제어할 수 없습니다. 다시 시도해주세요."
+   },
+   "takeoverFinished": {
+      "description": "Top bar of a tab the assistant still holds after finishing its task, so it can continue there. The placeholder is the assistant's name.",
+      "message": "$NAME$ 완료됨",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "takeoverHint": {
+      "description": "Pill under the pointer in a tab the assistant is using. Clicking anywhere in the tab pauses the assistant and gives the user the tab.",
+      "message": "제어하려면 클릭하세요"
+   },
+   "takeoverInControl": {
+      "description": "Status in the bar at the top of a browser tab while the user, not their AI assistant, is operating that tab: the user clicked to take the tab over, and the assistant is paused until they hand it back. It says who is operating the tab at this moment. It is not a statement about privacy, choices or settings.",
+      "message": "내가 제어 중"
+   },
+   "takeoverNeedsYou": {
+      "description": "Shown next to the assistant's name when it is waiting for the user to take over, for example to sign in.",
+      "message": "도움이 필요합니다"
+   },
+   "takeoverPaused": {
+      "description": "Next to \"You're in control\" while the user drives a tab. The placeholder is the assistant's name.",
+      "message": "$NAME$ 일시 정지됨",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "takeoverReclaimed": {
+      "description": "Shown briefly when the assistant resumed on its own while the user had control, for example after a long pause. The placeholder is the assistant's name.",
+      "message": "$NAME$이(가) 제어 권한을 다시 가져왔습니다",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "takeoverResuming": {
+      "description": "Shown in the tab's top bar after the user pressed Done, until the assistant continues.",
+      "message": "다시 시작하는 중..."
+   },
+   "takeoverShared": {
+      "description": "Top bar of a browser tab the user gave the assistant, before it starts working there; the user can keep using the page. The placeholder is the assistant's name.",
+      "message": "$NAME$에 공유됨",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "takeoverStopped": {
+      "description": "Top bar of a tab the assistant still holds after its task was stopped. The placeholder is the assistant's name.",
+      "message": "$NAME$ 중단됨",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Ava"
+         }
+      }
+   },
+   "takeoverWorking": {
+      "description": "Shown next to the assistant's name in a tab it controls, before it says what it is doing.",
+      "message": "진행 중..."
+   },
+   "welcomeBrowseBody": {
+      "description": "Body of the second point on the welcome page, under its title. 'Its own tab group' is a Chrome tab group that holds the tabs Muse opens. LEARN_MORE is a link; move it as the language needs. It is required legal disclosure: translate the meaning exactly. 'Muse' is the product name; keep it as is.",
+      "message": "Muse는 자체 탭 그룹과 회원님이 이미 로그인한 계정을 사용하여 Chrome 브라우저에서 작동합니다. Muse에서 사용하는 것을 원치 않는 계정에서 로그아웃하세요. Muse가 방문하는 브라우저와 웹사이트에서 정보를 수집할 수 있습니다. $LEARN_MORE$",
+      "placeholders": {
+         "LEARN_MORE": {
+            "content": "$1",
+            "example": "Learn more"
+         }
+      }
+   },
+   "welcomeBrowseTitle": {
+      "description": "Title of the second of three points on the welcome page: Muse can open and use tabs in the user's own Chrome browser, with their accounts and sign-ins. 'Muse' is the product name; keep it as is.",
+      "message": "Muse를 통한 브라우징"
+   },
+   "welcomeChatBody": {
+      "description": "Body of the first point on the welcome page, under its title. 'This sidebar' is Chrome's side panel, where the welcome page shows. 'Muse' is the product name; keep it as is.",
+      "message": "Chrome 어디에서나 Muse와 채팅하려면 이 사이드바를 여세요."
+   },
+   "welcomeChatTitle": {
+      "description": "Title of the first of three points on the welcome page: the user can chat with Muse in the side panel whichever browser tab they are on. 'Muse' is the product name; keep it as is.",
+      "message": "어느 탭에서든 Muse와 채팅"
+   },
+   "welcomeHello": {
+      "description": "Shown once in the browser's side panel under the avatar of the user's AI assistant right after they sign in, in its voice, before a short tour.",
+      "message": "안녕하세요. 저는 $NAME$입니다",
+      "placeholders": {
+         "NAME": {
+            "content": "$1",
+            "example": "Nova"
+         }
+      }
+   },
+   "welcomeLearnMoreLink": {
+      "description": "Link in the tour's fine print to the help article about how Muse browses the web.",
+      "message": "더 알아보기"
+   },
+   "welcomeSceneBook": {
+      "description": "Short action button on the example hotel page in the Muse welcome tour. It means to reserve a room. Use a verb that fits a small button.",
+      "message": "예약"
+   },
+   "welcomeSceneBooked": {
+      "description": "Confirmation on the same button after the hotel reservation succeeds in the Muse welcome tour. The room is reserved. Keep the check mark and use a short label.",
+      "message": "예약됨 ✓"
+   },
+   "welcomeSceneBooking": {
+      "description": "Short status beside the assistant’s name in the Muse welcome tour. The assistant is reserving a hotel room for the user. The reservation is still in progress. The name is shown separately.",
+      "message": "투숙 예약 중"
+   },
+   "welcomeSceneFlights": {
+      "description": "Short title of a browser tab showing airline flight search results in the animated Muse welcome tour. Only one or two words fit.",
+      "message": "항공편"
+   },
+   "welcomeSceneInn": {
+      "description": "Name of the fictional small hotel by the sea in the Muse welcome tour. Use a short, natural hotel name in your language. The same name appears on the hotel page and its browser tab.",
+      "message": "해변 인"
+   },
+   "welcomeScenePrice": {
+      "description": "One line under a fictional hotel name in the Muse welcome tour. PRICE is the example price including its currency symbol. The stay is always two nights. Keep PRICE and move it as needed. Keep the line short.",
+      "message": "$PRICE$ · 2박",
+      "placeholders": {
+         "PRICE": {
+            "content": "$1",
+            "example": "$180"
+         }
+      }
+   },
+   "welcomeSettingsLink": {
+      "description": "Link in the tour's fine print to where the user decides whether their interactions with Muse can be used to improve AI at Meta.",
+      "message": "설정"
+   },
+   "welcomeSidebarFootnote": {
+      "description": "Fine print under the first tour step, above its buttons. SETTINGS and LEARN_MORE are links; move them as the language needs. It is required legal disclosure: translate the meaning exactly. 'Muse' is the product name; keep it as is.",
+      "message": "작업에 사용되는 정보는 Muse와의 상호 작용 중 일부이며, Meta에서 제공하는 AI 솔루션을 개선하는 데 사용될 수 있습니다. $SETTINGS$에서 이 정보를 관리할 수 있습니다. $LEARN_MORE$.",
+      "placeholders": {
+         "LEARN_MORE": {
+            "content": "$2",
+            "example": "Learn more"
+         },
+         "SETTINGS": {
+            "content": "$1",
+            "example": "Settings"
+         }
+      }
+   },
+   "welcomeTakeBackBody": {
+      "description": "Body of the third tour step. 'Group' is a Chrome tab group. It is required legal disclosure: translate the meaning exactly. 'Muse' is the product name; keep it as is.",
+      "message": "언제든지 브라우저에서 Muse의 활동을 보고 일시 중단하거나 제어하거나 중지할 수 있습니다. Muse 그룹 밖으로 탭을 끌어서 제어해보세요."
+   },
+   "welcomeTakeBackTitle": {
+      "description": "Title of the third tour step: the user can take control from Muse at any time.",
+      "message": "언제든지 제어하기"
+   },
+   "welcomeTitle": {
+      "description": "Heading of a short welcome page in Chrome's side panel, shown once before the user's first chat with Muse, their AI assistant. Under it, three short points say how Muse works in this browser.",
+      "message": "이용 방법"
+   }
+}

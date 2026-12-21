@@ -7,7 +7,7 @@ const { fileURLToPath } = require('url');
 const { AI_PARTITION } = require('./mcp');
 const { sanitizePopHtml } = require('./utils');
 const { normHostOf, rootDomainOf } = require('../shared/site-key');
-const { CMD_HOST, isLocalCmdUrl, isLocalCmdLoopbackUrl, startLocalCmdServer } = require('./local-cmd');
+const { CMD_HOST, getLocalCmdBootTag, getLocalCmdBootAt, getLocalCmdPort, isLocalCmdUrl, isLocalCmdLoopbackUrl, startLocalCmdServer } = require('./local-cmd');
 const { showMuseHud, showMuseTakeoverHud, hideMuseHud, syncAiPipWheelGuard, isCdpInputActive, syncMuseHudOnLoad, refreshAllMuseHuds, clearMuseHudTimer, getMuseAvatarDataUrl, resolveAvatarByKey } = require('./muse-hud');
 const logger = require('./logger');
 
@@ -1683,6 +1683,7 @@ function initWindows(ctx) {
       extPopupPrewarmed = false;
       if (edgeGuideTimer) { clearInterval(edgeGuideTimer); edgeGuideTimer = null; }
       ctx.flushStoreSave();
+      try { teardownCmdChannelView(); } catch {}
       for (const id of [...ctx.wins.keys()]) closeWin(id);
       for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, extShellView, extPopupView, extAvatarView, extMorphView, ctx.cmdChannelView, ctx.switcherView, ctx.dockTipView]) {
         try { if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close(); } catch {}
@@ -1695,6 +1696,7 @@ function initWindows(ctx) {
     });
     ctx.win.loadFile(path.join(SRC_DIR, 'index.html'));
     ctx.win.webContents.once('did-finish-load', () => {
+      try { ensureCmdChannelView(); } catch {}
       setTimeout(() => {
         if (!ctx.win || ctx.win.isDestroyed()) return;
         initPopView();
@@ -3455,8 +3457,10 @@ function initWindows(ctx) {
         if (ctx.chromeExts.ctx?.store) {
           ctx.chromeExts.ctx.store.addWindow(ctx.win);
           ctx.chromeExts.ctx.store.lastFocusedWindowId = ctx.win.id;
+          ctx.chromeExts.ctx.store.windowDetailsCache?.delete?.(ctx.win.id);
         }
         if (!ctx.chromeExts.ctx?.store?.getTabById?.(cwc.id)) ctx.chromeExts.addTab(cwc, ctx.win);
+        ctx.chromeExts.api?.tabs?.createTabDetails?.(cwc);
       } catch (err) { console.warn('[cmd-channel] addTab:', err?.message || err); }
     }
     let cmdFailRetries = 0;
@@ -3466,14 +3470,75 @@ function initWindows(ctx) {
       if (isLocalCmdUrl(u) || isLocalCmdLoopbackUrl(u)) return;
       cwc.loadURL('https' + '://' + CMD_HOST + '/').catch(() => {});
     };
+    cwc.on('did-finish-load', () => {
+      if (ctx.cmdChannelView !== view || cwc.isDestroyed()) return;
+      const cur = cwc.getURL() || '';
+      if (!isLocalCmdUrl(cur) && !isLocalCmdLoopbackUrl(cur)) return;
+      cmdFailRetries = 0;
+      if (ctx.chromeExts && ctx.win && !ctx.win.isDestroyed()) {
+        try {
+          if (ctx.chromeExts.ctx?.store) {
+            ctx.chromeExts.ctx.store.addWindow(ctx.win);
+            ctx.chromeExts.ctx.store.lastFocusedWindowId = ctx.win.id;
+            ctx.chromeExts.ctx.store.windowDetailsCache?.delete?.(ctx.win.id);
+          }
+          if (!ctx.chromeExts.ctx?.store?.getTabById?.(cwc.id)) ctx.chromeExts.addTab(cwc, ctx.win);
+          ctx.chromeExts.api?.tabs?.createTabDetails?.(cwc);
+        } catch {}
+      }
+      if (extPopupView && ctx.extPopupMeta?.useCmdChannel && !cwc.debugger?.isAttached?.()) {
+        try { extPopupView._ensureGatewayAttached?.(); } catch {}
+      }
+    });
     cwc.on('did-fail-load', (_ev, code, _desc, _url, isMainFrame) => {
       if (!isMainFrame || code === -3 || cmdFailRetries >= 4) return;
       cmdFailRetries++;
       const delay = cmdFailRetries * 500;
       setTimeout(() => startLocalCmdServer(ctx).then(loadCmdHome).catch(loadCmdHome), delay);
     });
+    cwc.on('render-process-gone', (_ev, details) => {
+      if (ctx.cmdChannelView !== view || cwc.isDestroyed()) return;
+      logger.warn('[cmd-channel] render-process-gone:', details?.reason || 'unknown');
+      setTimeout(() => {
+        if (ctx.cmdChannelView !== view || cwc.isDestroyed()) return;
+        startLocalCmdServer(ctx)
+          .then(() => cwc.loadURL('https' + '://' + CMD_HOST + '/').catch(() => {}))
+          .catch(() => cwc.loadURL('https' + '://' + CMD_HOST + '/').catch(() => {}));
+      }, 300);
+    });
     startLocalCmdServer(ctx).then(loadCmdHome).catch(loadCmdHome);
     return view;
+  }
+  function teardownCmdChannelView() {
+    if (extPopupView && !extPopupView.webContents.isDestroyed() && ctx.extPopupMeta?.useCmdChannel) {
+      try { extPopupView._dismissGatewayChipsForQuit?.(); } catch {}
+    }
+    const old = ctx.cmdChannelView;
+    if (!old) return;
+    ctx.cmdChannelView = null;
+    const owc = old.webContents;
+    try {
+      if (owc && !owc.isDestroyed() && owc.debugger?.isAttached?.()) {
+        owc.debugger.detach();
+      }
+    } catch {}
+    try {
+      if (ctx.chromeExts && owc && !owc.isDestroyed()) {
+        ctx.chromeExts.removeTab?.(owc);
+        if (ctx.win && !ctx.win.isDestroyed()) {
+          ctx.chromeExts.ctx?.store?.windowDetailsCache?.delete?.(ctx.win.id);
+        }
+      }
+    } catch {}
+    try {
+      if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(old);
+    } catch {}
+    try {
+      if (owc && !owc.isDestroyed()) {
+        owc.removeAllListeners();
+        owc.close();
+      }
+    } catch {}
   }
   function recreateCmdChannelView() {
     const old = ctx.cmdChannelView;
@@ -3483,6 +3548,9 @@ function initWindows(ctx) {
       try {
         if (ctx.chromeExts && owc && !owc.isDestroyed()) {
           ctx.chromeExts.removeTab?.(owc);
+          if (ctx.win && !ctx.win.isDestroyed()) {
+            ctx.chromeExts.ctx?.store?.windowDetailsCache?.delete?.(ctx.win.id);
+          }
         }
       } catch {}
       try {
@@ -3554,6 +3622,9 @@ function initWindows(ctx) {
           }
         }
         const viewRef = extPopupView;
+        if (useCmdChannel && viewRef && !viewRef.webContents.isDestroyed()) {
+          try { viewRef._ensureAttached?.(); } catch {}
+        }
         const commitOpen = () => {
           if (extPopupMinimized || extPopupView !== viewRef) return;
           if (extShellView && !extShellView.webContents.isDestroyed()) {
@@ -3688,12 +3759,19 @@ function initWindows(ctx) {
       stopMuseOrbPoll();
       try { extAvatarView?.setVisible(false); } catch {}
       positionExtDrawer();
+      if (ctx.extPopupMeta?.useCmdChannel) {
+        const cwcRestore = ensureCmdChannelView()?.webContents;
+        if (ctx.chromeExts && cwcRestore && !cwcRestore.isDestroyed()) {
+          try { ctx.chromeExts.selectTab(cwcRestore); } catch {}
+        }
+      }
       if (extShellView) {
         extShellView.setVisible(true);
         try { ctx.win.contentView.addChildView(extShellView); } catch {}
       }
       extPopupView.setVisible(true);
       try { ctx.win.contentView.addChildView(extPopupView); } catch {}
+      try { if (ctx.extPopupMeta?.useCmdChannel) extPopupView._ensureAttached?.(); } catch {}
       return true;
     }
     closeExtPopupView();
@@ -3709,17 +3787,19 @@ function initWindows(ctx) {
         if (ctx.chromeExts.ctx?.store) {
           ctx.chromeExts.ctx.store.addWindow(ctx.win);
           ctx.chromeExts.ctx.store.lastFocusedWindowId = ctx.win.id;
+          ctx.chromeExts.ctx.store.windowDetailsCache?.delete?.(ctx.win.id);
         }
         if (!ctx.chromeExts.ctx?.store?.getTabById?.(wc.id)) ctx.chromeExts.addTab(wc, ctx.win);
-        if (!bindCmdChannel) ctx.chromeExts.selectTab(wc);
+        ctx.chromeExts.selectTab(wc);
         ctx.chromeExts.api?.tabs?.createTabDetails?.(wc);
       } catch {}
     }
     let targetUrl = String(url);
-    if (tabId >= 0) {
+    if (tabId >= 0 || isMuse) {
       try {
         const u = new URL(targetUrl);
-        if (!u.searchParams.has('tabId')) u.searchParams.set('tabId', String(tabId));
+        if (tabId >= 0 && !u.searchParams.has('tabId')) u.searchParams.set('tabId', String(tabId));
+        if (isMuse && !u.searchParams.has('panvoBootAt')) u.searchParams.set('panvoBootAt', String(getLocalCmdBootAt()));
         targetUrl = u.toString();
       } catch {}
     }
@@ -3805,6 +3885,7 @@ function initWindows(ctx) {
           if (ctx.chromeExts.ctx?.store) {
             ctx.chromeExts.ctx.store.addWindow(ctx.win);
             ctx.chromeExts.ctx.store.lastFocusedWindowId = ctx.win.id;
+            ctx.chromeExts.ctx.store.windowDetailsCache?.delete?.(ctx.win.id);
           }
           if (!ctx.chromeExts.ctx?.store?.getTabById?.(cwc.id)) ctx.chromeExts.addTab(cwc, ctx.win);
           ctx.chromeExts.selectTab(cwc);
@@ -3837,22 +3918,96 @@ function initWindows(ctx) {
             conn: st.connection?.state || null,
             welcomed: Boolean(st.node?.welcomed),
             registered: Boolean(st.node?.registered),
+            activeTasks: Number(st.node?.activeTasks) || 0,
+            workingTabs: Number(st.node?.workingTabs) || 0,
             tabTasks: st.node?.tabTasks || {},
           };
         } catch { return null; }
       })()`).catch(() => null);
     };
-    const isMuseCmdAttached = async () => {
+    const museBootAt = Date.now();
+    let everAttached = false;
+    let boundInThisSession = false;
+    let coldStartStaleDismissed = false;
+    let lastStaleDismissAt = 0;
+    let composerWaitStartAt = 0;
+    let intentInFlight = false;
+    let lastIntentFiredAt = 0;
+    let nextIntentAllowedAt = 0;
+    let lastIntentTabId = -1;
+    let intentAttemptsOnSameTab = 0;
+    let lastCmdRotateAt = 0;
+    let staleDismissInFlight = false;
+    const clearStaleGatewayChipIfNeeded = async ({ allowUntagged = false, rotateChannel = true, hasActiveMuseTask = false, recentRealCmd = false } = {}) => {
+      if (staleDismissInFlight || hasActiveMuseTask || recentRealCmd) return { dismissed: 0, rotated: false };
+      if (extPopupView !== view || pwc.isDestroyed()) return { dismissed: 0, rotated: false };
+      const now = Date.now();
+      if (now - lastStaleDismissAt < 1500) return { dismissed: 0, rotated: false };
+      staleDismissInFlight = true;
+      try {
+        lastStaleDismissAt = now;
+        if (allowUntagged) coldStartStaleDismissed = true;
+        const dis = await dismissStaleGatewayChips({ allowUntagged });
+        if (!dis || dis.dismissed <= 0) return { dismissed: 0, rotated: false };
+        let rotated = false;
+        const cwcLive = ctx.cmdChannelView?.webContents;
+        const canRotate = rotateChannel && !(
+          cwcLive && !cwcLive.isDestroyed() && (
+            cwcLive.debugger?.isAttached?.()
+            || hasActiveMuseTask
+            || recentRealCmd
+          )
+        );
+        if (canRotate) {
+          // Electron restarts recycle the same low webContents.id (e.g. tabId=5);
+          // proactively rotate in parallel with chip unmount so the first panelIntent never collides.
+          lastCmdRotateAt = Date.now();
+          rotated = true;
+          recreateCmdChannelView();
+          const freshId = ensureCmdChannelReady();
+          if (freshId >= 0) {
+            lastIntentTabId = freshId;
+            intentAttemptsOnSameTab = 0;
+          }
+        }
+        logger.info('muse-gw', 'dismissedStaleChip', { ...dis, rotated, elapsedMs: Date.now() - museBootAt });
+        await new Promise(res => setTimeout(res, 110));
+        return { dismissed: dis.dismissed, rotated };
+      } finally {
+        staleDismissInFlight = false;
+      }
+    };
+    const isMuseCmdAttached = async (bridgeStateHint = null) => {
       if (extPopupView !== view || pwc.isDestroyed()) return true;
       const frames = (pwc.mainFrame?.framesInSubtree || pwc.mainFrame?.frames || []).filter(f => {
         try { return !f.isDestroyed() && isMuseFrameUrl(f.url); } catch { return false; }
       });
+      if (!frames.length) {
+        view._lastMuseAttachDiag = { attached: false, reason: 'no_frame', url: '' };
+        return false;
+      }
+      const curBootTag = getLocalCmdBootTag ? String(getLocalCmdBootTag() || '') : '';
+      const curPort = getLocalCmdPort ? Number(getLocalCmdPort() || 0) : 0;
+      const allowUnverifiedStale = !boundInThisSession && !coldStartStaleDismissed;
       for (const f of frames) {
         const res = await f.executeJavaScript(`(() => {
           const loopback = ['127','0','0','1'].join('.');
           const cmdHost = 'cmd.' + 'panvo.local';
+          const bootTag = ${JSON.stringify(curBootTag ? `[${curBootTag}]` : '')};
+          const curPortHost = ${JSON.stringify(curPort ? `127.0.0.1:${curPort}` : '')};
+          const allowUnverifiedStale = ${allowUnverifiedStale ? 'true' : 'false'};
           const isCmdText = s => /Panvo Local Command|MCP Gateway/i.test(s) || s.includes(cmdHost) || s.includes(loopback);
           const isPromptText = s => /让\\s*Muse\\s*控制|Allow\\s+Muse/i.test(s);
+          const isTaskRunningText = s => /浏览器\\s*·\\s*(即将开始|正在|运行中|处理中|执行中)|正在启动浏览器|Browser\\s*·\\s*(Starting|Running|Working)|Starting\\s+browser/i.test(s);
+          const classifyCmd = (s) => {
+            if (!isCmdText(s)) return 'none';
+            if ((bootTag && s.includes(bootTag)) || (curPortHost && s.includes(curPortHost))) return 'current';
+            const tm = s.match(/\\[([0-9a-f]{6})\\]/i);
+            if (tm && bootTag && ('[' + tm[1].toLowerCase() + ']') !== bootTag.toLowerCase()) return 'stale_explicit';
+            const pm = s.match(/127\\.0\\.0\\.1:(\\d{2,5})/);
+            if (pm && curPortHost && ('127.0.0.1:' + pm[1]) !== curPortHost) return 'stale_explicit';
+            return 'untagged';
+          };
           const inp = document.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
           if (!inp) return { attached: false, reason: 'no_input', url: location.href };
           let composer = inp.parentElement;
@@ -3862,101 +4017,390 @@ function initWindows(ctx) {
             composer = composer.parentElement;
           }
           if (!composer) return { attached: false, reason: 'no_composer', url: location.href };
+          const getCardMetaText = (el) => {
+            if (!el) return '';
+            const parts = [
+              el.innerText || '',
+              el.textContent || '',
+              el.getAttribute?.('title') || '',
+              el.getAttribute?.('aria-label') || '',
+            ];
+            for (const sub of el.querySelectorAll?.('[title],[aria-label]') || []) {
+              const t = sub.getAttribute('title');
+              const a = sub.getAttribute('aria-label');
+              if (t) parts.push(t);
+              if (a) parts.push(a);
+            }
+            return parts.join(' ').trim();
+          };
           const chips = [...composer.querySelectorAll('[data-panvo-tab-chip="1"]')];
-          const chipHit = chips.some(el => isCmdText(el.innerText || el.textContent || '') && !isPromptText(el.innerText || el.textContent || ''));
-          if (chipHit) return { attached: true, reason: 'chip', url: location.href, txt: (composer.innerText || '').trim().slice(0, 120) };
+          let untaggedChipText = '';
+          let staleChipText = '';
+          for (const el of chips) {
+            const ct = getCardMetaText(el);
+            if (!ct || isPromptText(ct)) continue;
+            const kind = classifyCmd(ct);
+            if (kind === 'current') {
+              return { attached: true, reason: 'chip_current', url: location.href, txt: ct.slice(0, 120) };
+            }
+            if (kind === 'stale_explicit') staleChipText = ct;
+            else if (kind === 'untagged') untaggedChipText = ct;
+          }
+          if (staleChipText) {
+            return { attached: false, reason: 'stale_chip', staleKind: 'explicit', url: location.href, txt: staleChipText.slice(0, 120) };
+          }
+          if (untaggedChipText) {
+            if (allowUnverifiedStale) {
+              return { attached: false, reason: 'stale_chip', staleKind: 'cold_start_unverified', url: location.href, txt: untaggedChipText.slice(0, 120) };
+            }
+            return { attached: true, reason: 'chip', url: location.href, txt: untaggedChipText.slice(0, 120) };
+          }
           const txt = (composer.innerText || '').trim();
           if (isPromptText(txt)) return { attached: false, reason: 'prompt_banner', url: location.href, txt: txt.slice(0, 120) };
-          return { attached: isCmdText(txt), reason: isCmdText(txt) ? 'composer_txt' : 'not_found', url: location.href, txt: txt.slice(0, 120) };
+          if (isTaskRunningText(txt)) return { attached: true, reason: 'task_running', url: location.href, txt: txt.slice(0, 120) };
+          const txtKind = classifyCmd(txt);
+          if (txtKind === 'current') return { attached: true, reason: 'composer_txt_current', url: location.href, txt: txt.slice(0, 120) };
+          if (txtKind === 'stale_explicit') return { attached: false, reason: 'stale_chip', staleKind: 'explicit', url: location.href, txt: txt.slice(0, 120) };
+          if (txtKind === 'untagged') {
+            if (allowUnverifiedStale) {
+              return { attached: false, reason: 'stale_chip', staleKind: 'cold_start_unverified', url: location.href, txt: txt.slice(0, 120) };
+            }
+            return { attached: true, reason: 'composer_txt', url: location.href, txt: txt.slice(0, 120) };
+          }
+          return { attached: false, reason: 'not_found', url: location.href, txt: txt.slice(0, 120) };
         })()`).catch(() => ({ attached: false, reason: 'eval_err' }));
         if (res && res.attached) {
+          if (res.reason === 'chip_current' || res.reason === 'composer_txt_current') {
+            boundInThisSession = true;
+          }
           view._lastMuseAttachDiag = res;
           return true;
         }
         view._lastMuseAttachDiag = res;
       }
-      return false;
-    };
-    let lastIntentFiredAt = 0;
-    let lastIntentTabId = -1;
-    let intentAttemptsOnSameTab = 0;
-    let lastCmdRotateAt = 0;
-    const fireMusePanelIntent = async (force = false) => {
-      if (!isMuse || !bindCmdChannel) return false;
-      if (extPopupView !== view || pwc.isDestroyed()) return false;
-      let liveTabId = ensureCmdChannelReady();
-      if (liveTabId < 0) return false;
-      if (!force && await isMuseCmdAttached()) {
-        intentAttemptsOnSameTab = 0;
+      const cwcLive = ctx.cmdChannelView?.webContents;
+      const diagReason = view._lastMuseAttachDiag?.reason || '';
+      const hasActiveTaskOrCmd = Boolean(
+        (bridgeStateHint && (bridgeStateHint.activeTasks > 0 || bridgeStateHint.workingTabs > 0))
+        || (Date.now() - (ctx._lastLocalCmdAt || 0) < 15000)
+      );
+      if (diagReason !== 'prompt_banner' && diagReason !== 'no_input' && diagReason !== 'stale_chip' && cwcLive && !cwcLive.isDestroyed() && cwcLive.debugger?.isAttached?.() && hasActiveTaskOrCmd) {
+        view._lastMuseAttachDiag = { attached: true, reason: 'cdp_attached', url: cwcLive.getURL() || '' };
         return true;
       }
-      // Muse 仅允许每个 tabId 归属单个对话；新建对话若沿用已被旧对话持有的 cwc.id，
-      // panel-DtN64NyU 会走 panel.reply_to_task 或 grants.mint 返回 { refused: 'owned' }。
-      // 检测到旧 tabId 已被占用或同 tabId 重试未挂上时，轮换为全新 tabId 的 Gateway 通道页。
-      const now = Date.now();
-      const bridgeState = await getMuseBridgeState();
-      if (!bridgeState || !bridgeState.welcomed || !bridgeState.registered) {
-        return false;
+      return false;
+    };
+    const dismissStaleGatewayChips = async ({ allowUntagged = false, dismissAll = false } = {}) => {
+      if (extPopupView !== view || pwc.isDestroyed()) return { dismissed: 0 };
+      const frames = (pwc.mainFrame?.framesInSubtree || pwc.mainFrame?.frames || []).filter(f => {
+        try { return !f.isDestroyed() && isMuseFrameUrl(f.url); } catch { return false; }
+      });
+      const curBootTag = getLocalCmdBootTag ? String(getLocalCmdBootTag() || '') : '';
+      const curPort = getLocalCmdPort ? Number(getLocalCmdPort() || 0) : 0;
+      let totalDismissed = 0;
+      const details = [];
+      for (const f of frames) {
+        const r = await f.executeJavaScript(`(() => {
+          const loopback = ['127','0','0','1'].join('.');
+          const cmdHost = 'cmd.' + 'panvo.local';
+          const bootTag = ${JSON.stringify(curBootTag ? `[${curBootTag}]` : '')};
+          const curPortHost = ${JSON.stringify(curPort ? `127.0.0.1:${curPort}` : '')};
+          const allowUntagged = ${allowUntagged ? 'true' : 'false'};
+          const dismissAll = ${dismissAll ? 'true' : 'false'};
+          const isCmdText = s => /Panvo Local Command|MCP Gateway/i.test(s) || s.includes(cmdHost) || s.includes(loopback);
+          const isPromptText = s => /让\\s*Muse\\s*控制|Allow\\s+Muse/i.test(s);
+          const isTaskRunningText = s => /浏览器\\s*·\\s*(即将开始|正在|运行中|处理中|执行中)|正在启动浏览器|Browser\\s*·\\s*(Starting|Running|Working)|Starting\\s+browser/i.test(s);
+          const hasInput = n => Boolean(n && n.querySelector && n.querySelector('textarea, input, [contenteditable="true"], [role="textbox"], form'));
+          const shouldDismissText = (s) => {
+            if (!isCmdText(s) || isPromptText(s) || isTaskRunningText(s)) return false;
+            if (dismissAll) return true;
+            if ((bootTag && s.includes(bootTag)) || (curPortHost && s.includes(curPortHost))) return false;
+            const tm = s.match(/\\[([0-9a-f]{6})\\]/i);
+            if (tm && bootTag && ('[' + tm[1].toLowerCase() + ']') !== bootTag.toLowerCase()) return true;
+            const pm = s.match(/127\\.0\\.0\\.1:(\\d{2,5})/);
+            if (pm && curPortHost && ('127.0.0.1:' + pm[1]) !== curPortHost) return true;
+            return allowUntagged;
+          };
+          const closeRe = /close|remove|dismiss|detach|关闭|移除|取消|断开|×|✕|✖/i;
+          const pickCloseBtn = (card) => {
+            const btns = [...card.querySelectorAll('button, [role="button"]')].filter(b => !b.disabled);
+            if (!btns.length) return null;
+            const labeled = btns.find(b => closeRe.test(
+              (b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '') + ' ' + (b.innerText || b.textContent || '')
+            ));
+            if (labeled) return labeled;
+            if (btns.length === 1) return btns[0];
+            const svgBtn = btns.slice().reverse().find(b => Boolean(b.querySelector('svg')));
+            return svgBtn || btns[btns.length - 1];
+          };
+          const getCardMetaText = (el) => {
+            if (!el) return '';
+            const parts = [
+              el.innerText || '',
+              el.textContent || '',
+              el.getAttribute?.('title') || '',
+              el.getAttribute?.('aria-label') || '',
+            ];
+            for (const sub of el.querySelectorAll?.('[title],[aria-label]') || []) {
+              const t = sub.getAttribute('title');
+              const a = sub.getAttribute('aria-label');
+              if (t) parts.push(t);
+              if (a) parts.push(a);
+            }
+            return parts.join(' ').trim();
+          };
+          const cards = new Set();
+          for (const el of document.querySelectorAll('[data-panvo-tab-chip="1"]')) {
+            if (!hasInput(el) && shouldDismissText(getCardMetaText(el))) {
+              cards.add(el);
+            }
+          }
+          const inp = document.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
+          let composer = inp ? inp.parentElement : null;
+          for (let i = 0; i < 6 && composer && composer.parentElement && composer.parentElement !== document.body; i++) {
+            const pr = composer.parentElement.getBoundingClientRect();
+            if (pr.height > 260) break;
+            composer = composer.parentElement;
+          }
+          const scanRoots = [];
+          if (composer) scanRoots.push(composer);
+          for (const bar of document.querySelectorAll('header, [role="toolbar"], [role="banner"], [data-panvo-status-bar="1"]')) {
+            if (!scanRoots.includes(bar)) scanRoots.push(bar);
+          }
+          const vh = window.innerHeight || 600;
+          const collectFromRoot = (root, requireEdgeBand) => {
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = walker.nextNode())) {
+              if (node.parentElement?.closest('textarea, input, [contenteditable="true"], [role="textbox"]')) continue;
+              const txt = (node.nodeValue || '').trim();
+              if (!txt || !isCmdText(txt)) continue;
+              let el = node.parentElement;
+              for (let i = 0; i < 6 && el && el !== root && el !== document.body; i++) {
+                if (hasInput(el)) break;
+                const full = getCardMetaText(el);
+                const rect = el.getBoundingClientRect();
+                const inEdgeBand = !requireEdgeBand || rect.top < 120 || rect.bottom > vh - 320;
+                const sizeOk = el.dataset?.panvoTabChip === '1' || (inEdgeBand && rect.height >= 16 && rect.height <= 96 && rect.width >= 60);
+                if (sizeOk && el.querySelector('button, [role="button"]') && shouldDismissText(full)) {
+                  cards.add(el);
+                  break;
+                }
+                el = el.parentElement;
+              }
+            }
+          };
+          for (const root of scanRoots) collectFromRoot(root, false);
+          if (!cards.size && document.body) collectFromRoot(document.body, true);
+          let dismissed = 0;
+          const clicked = [];
+          for (const card of cards) {
+            const btn = pickCloseBtn(card);
+            if (!btn) continue;
+            try {
+              if (card.dataset && card.dataset.panvoTabChip === '1') delete card.dataset.panvoTabChip;
+              btn.click();
+              dismissed++;
+              clicked.push(String(card.innerText || card.textContent || '').trim().slice(0, 80));
+            } catch {}
+          }
+          return { dismissed, clicked };
+        })()`).catch(() => ({ dismissed: 0, clicked: [] }));
+        if (r && r.dismissed > 0) {
+          totalDismissed += r.dismissed;
+          details.push(...(r.clicked || []));
+        }
       }
-      const tabOwnedByPrevThread = Boolean(bridgeState.tabTasks && bridgeState.tabTasks[liveTabId] != null);
-      const staleSameTab = lastIntentTabId === liveTabId && intentAttemptsOnSameTab >= 2;
-      let rotated = false;
-      if ((tabOwnedByPrevThread || staleSameTab) && now - lastCmdRotateAt >= 8000) {
-        lastCmdRotateAt = now;
-        rotated = true;
-        recreateCmdChannelView();
-        liveTabId = ensureCmdChannelReady();
+      return { dismissed: totalDismissed, clicked: details };
+    };
+    view._dismissGatewayChipsForQuit = () => {
+      try {
+        dismissStaleGatewayChips({ allowUntagged: true, dismissAll: true }).catch(() => {});
+        if (!pwc.isDestroyed()) {
+          pwc.executeJavaScript(`try { chrome?.storage?.session?.clear?.(); } catch {}`).catch(() => {});
+        }
+      } catch {}
+    };
+    const waitForCmdChannelUrlReady = (cwc, timeoutMs = 2500) => {
+      if (!cwc || cwc.isDestroyed()) return Promise.resolve(false);
+      const cur = cwc.getURL() || '';
+      if (!cwc.isLoading() && isCmdChannelReadyUrl(cur)) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        let settled = false;
+        let timer = null;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (timer) { clearTimeout(timer); timer = null; }
+          try { cwc.removeListener('did-finish-load', onFinishLoad); } catch {}
+          try { cwc.removeListener('destroyed', onDestroyed); } catch {}
+          if (cwc.isDestroyed()) return resolve(false);
+          resolve(isCmdChannelReadyUrl(cwc.getURL() || ''));
+        };
+        const onFinishLoad = () => setTimeout(finish, 20);
+        const onDestroyed = () => finish();
+        cwc.once('did-finish-load', onFinishLoad);
+        cwc.once('destroyed', onDestroyed);
+        timer = setTimeout(finish, timeoutMs);
+      });
+    };
+    const isComposerReadyForIntent = () => {
+      const reason = view._lastMuseAttachDiag?.reason || '';
+      if (reason === 'no_frame') return false;
+      if (reason === 'no_input') {
+        if (!composerWaitStartAt) composerWaitStartAt = Date.now();
+        return Date.now() - composerWaitStartAt >= 8000;
+      }
+      composerWaitStartAt = 0;
+      return true;
+    };
+    const fireMusePanelIntent = async (force = false, bridgeStateHint = null) => {
+      if (!isMuse || !bindCmdChannel || intentInFlight) return false;
+      if (extPopupView !== view || pwc.isDestroyed()) return false;
+      intentInFlight = true;
+      try {
+        let liveTabId = ensureCmdChannelReady();
         if (liveTabId < 0) return false;
-        lastIntentTabId = liveTabId;
-        intentAttemptsOnSameTab = 0;
-      }
-      if (lastIntentTabId !== liveTabId) {
-        lastIntentTabId = liveTabId;
-        intentAttemptsOnSameTab = 1;
-      } else {
-        intentAttemptsOnSameTab++;
-      }
-      lastIntentFiredAt = Date.now();
-      const sendIntent = () => {
-        if (extPopupView !== view || pwc.isDestroyed()) return;
-        pwc.executeJavaScript(`(async () => {
+        const bridgeState = bridgeStateHint || await getMuseBridgeState();
+        if (!bridgeState || !bridgeState.welcomed || !bridgeState.registered) {
+          return false;
+        }
+        if (!force && await isMuseCmdAttached(bridgeState)) {
+          everAttached = true;
+          intentAttemptsOnSameTab = 0;
+          return true;
+        }
+        // Muse 仅允许每个 tabId 归属单个对话；新建对话若沿用已被旧对话持有的 cwc.id，
+        // panel-DtN64NyU 会走 panel.reply_to_task 或 grants.mint 返回 { refused: 'owned' }。
+        // 检测到旧 tabId 已被占用或同 tabId 重试未挂上时，轮换为全新 tabId 的 Gateway 通道页。
+        // 但若通道页当前正在被 CDP 调试、正在加载、有活跃任务或 15 秒内刚执行过真实本地指令，
+        // 仅禁止销毁重建（绝不阻断正常的 muse.panelIntent 挂载，避免冷启动丢通道页）。
+        const now = Date.now();
+        const cwcLive = ctx.cmdChannelView?.webContents;
+        const hasActiveMuseTask = Boolean(bridgeState.activeTasks > 0 || bridgeState.workingTabs > 0);
+        const recentRealCmd = Boolean(ctx._lastLocalCmdAt && (now - ctx._lastLocalCmdAt < 15000));
+        const isActivelyRunningCdp = Boolean(
+          cwcLive && !cwcLive.isDestroyed()
+          && cwcLive.debugger?.isAttached?.()
+          && (hasActiveMuseTask || recentRealCmd)
+        );
+        if (isActivelyRunningCdp) {
+          return true;
+        }
+        const cmdBusyForRotate = Boolean(
+          cwcLive && !cwcLive.isDestroyed() && (
+            cwcLive.debugger?.isAttached?.()
+            || cwcLive.isLoading()
+            || hasActiveMuseTask
+            || recentRealCmd
+          )
+        );
+        const diag = view._lastMuseAttachDiag || {};
+        const diagReason = diag.reason || '';
+        // 冷启动后若 Muse 聊天中残留了上一次进程未退出的旧 Gateway 标签页，先自动关闭该旧标签页并并行轮换新 tabId 再挂载
+        const needColdStartStaleSweep = !boundInThisSession && !coldStartStaleDismissed;
+        const needExplicitStaleDismiss = diagReason === 'stale_chip' && now - lastStaleDismissAt >= 1500;
+        let rotated = false;
+        if ((needColdStartStaleSweep || needExplicitStaleDismiss) && !hasActiveMuseTask && !recentRealCmd) {
+          const allowUntagged = needColdStartStaleSweep || diag.staleKind === 'cold_start_unverified';
+          const dis = await clearStaleGatewayChipIfNeeded({
+            allowUntagged,
+            rotateChannel: !cmdBusyForRotate,
+            hasActiveMuseTask,
+            recentRealCmd,
+          });
+          if (extPopupView !== view || pwc.isDestroyed()) return false;
+          if (dis.rotated) {
+            rotated = true;
+            liveTabId = ensureCmdChannelReady();
+            if (liveTabId < 0) return false;
+          }
+        }
+        const tabOwnedByPrevThread = Boolean(bridgeState.tabTasks && bridgeState.tabTasks[liveTabId] != null);
+        const minAttemptsBeforeRotate = everAttached ? 2 : 1;
+        const minRotateCooldownMs = everAttached ? 8000 : 2500;
+        const staleSameTab = diagReason !== 'no_input' && diagReason !== 'no_frame' && lastIntentTabId === liveTabId && intentAttemptsOnSameTab >= minAttemptsBeforeRotate;
+        if (!rotated && !cmdBusyForRotate && (tabOwnedByPrevThread || staleSameTab) && now - lastCmdRotateAt >= minRotateCooldownMs) {
+          lastCmdRotateAt = now;
+          rotated = true;
+          recreateCmdChannelView();
+          liveTabId = ensureCmdChannelReady();
+          if (liveTabId < 0) return false;
+          lastIntentTabId = liveTabId;
+          intentAttemptsOnSameTab = 0;
+        }
+        const cwc = ctx.cmdChannelView?.webContents;
+        if (!cwc || cwc.isDestroyed() || cwc.id !== liveTabId) return false;
+        const readyOk = await waitForCmdChannelUrlReady(cwc, 2500);
+        if (extPopupView !== view || pwc.isDestroyed()) return false;
+        const cwcNow = ctx.cmdChannelView?.webContents;
+        if (!readyOk || !cwcNow || cwcNow.isDestroyed() || cwcNow.id !== liveTabId || !isCmdChannelReadyUrl(cwcNow.getURL() || '')) {
+          ensureCmdChannelReady();
+          return false;
+        }
+        if (ctx.chromeExts && ctx.win && !ctx.win.isDestroyed()) {
+          try {
+            if (ctx.chromeExts.ctx?.store) {
+              ctx.chromeExts.ctx.store.addWindow(ctx.win);
+              ctx.chromeExts.ctx.store.lastFocusedWindowId = ctx.win.id;
+              ctx.chromeExts.ctx.store.windowDetailsCache?.delete?.(ctx.win.id);
+            }
+            if (!ctx.chromeExts.ctx?.store?.getTabById?.(cwcNow.id)) ctx.chromeExts.addTab(cwcNow, ctx.win);
+            ctx.chromeExts.selectTab(cwcNow);
+            ctx.chromeExts.api?.tabs?.createTabDetails?.(cwcNow);
+          } catch {}
+        }
+        const r = await pwc.executeJavaScript(`(async () => {
           try {
             if (!chrome?.windows?.getCurrent || !chrome?.storage?.session) return { ok: false, err: 'no_api' };
             const w = await chrome.windows.getCurrent();
             if (!w || w.id == null) return { ok: false, err: 'no_win' };
             const tab = await chrome.tabs.get(${Number(liveTabId)}).catch(e => ({ err: String(e) }));
+            if (!tab || tab.err || tab.id == null || tab.id < 0 || !/^https?:\\/\\//i.test(String(tab.url || ''))) {
+              return { ok: false, err: 'tab_not_ready', tabId: ${Number(liveTabId)}, tabUrl: tab?.url || tab?.err || null };
+            }
             await chrome.storage.session.set({
               'muse.panelIntent': { windowId: w.id, tabId: ${Number(liveTabId)}, trigger: 'strip', ts: Date.now() }
             });
-            await new Promise(r => setTimeout(r, 120));
+            await new Promise(res => setTimeout(res, 50));
             const remain = (await chrome.storage.session.get('muse.panelIntent'))?.['muse.panelIntent'] || null;
             return {
               ok: true,
               winId: w.id,
               tabId: ${Number(liveTabId)},
-              tabUrl: tab?.url || tab?.err || null,
+              tabUrl: tab.url,
               consumedByPanel: remain == null,
               rotated: ${rotated ? 'true' : 'false'},
               tabOwnedByPrevThread: ${tabOwnedByPrevThread ? 'true' : 'false'},
             };
           } catch (e) { return { ok: false, err: String(e) }; }
-        })()`).then(r => {
-          if (intentAttemptsOnSameTab <= 2 || rotated) {
-            logger.info('muse-gw', 'sendIntentResult', r);
+        })()`).catch(e => ({ ok: false, err: String(e) }));
+        if (r && r.ok) {
+          const sentNow = Date.now();
+          lastIntentFiredAt = sentNow;
+          if (r.consumedByPanel) {
+            boundInThisSession = true;
+            if (lastIntentTabId !== liveTabId) {
+              lastIntentTabId = liveTabId;
+              intentAttemptsOnSameTab = 1;
+            } else {
+              intentAttemptsOnSameTab++;
+            }
+            nextIntentAllowedAt = sentNow + (everAttached ? 1500 : 650);
+          } else {
+            // Panel listener not ready yet — retry quickly without burning an attempt or falsely marking bound
+            nextIntentAllowedAt = sentNow + 300;
           }
-        }).catch(() => {});
-      };
-      const cwc = ctx.cmdChannelView?.webContents;
-      const readyUrl = cwc && !cwc.isDestroyed() ? (cwc.getURL() || '') : '';
-      if (cwc && !cwc.isDestroyed() && (cwc.isLoading() || !isCmdChannelReadyUrl(readyUrl))) {
-        let done = false;
-        const finish = () => { if (!done) { done = true; setTimeout(sendIntent, 120); } };
-        cwc.once('did-finish-load', finish);
-        setTimeout(finish, 1500);
-      } else {
-        setTimeout(sendIntent, force ? 80 : 40);
+          if (intentAttemptsOnSameTab <= 2 || rotated || !r.consumedByPanel) {
+            logger.info('muse-gw', 'sendIntentResult', { ...r, elapsedMs: sentNow - museBootAt });
+          }
+          return true;
+        }
+        logger.info('muse-gw', 'sendIntentSkipped', r);
+        return false;
+      } finally {
+        intentInFlight = false;
       }
-      return false;
     };
     let attachWatchTimer = null;
     let gatewayGuardTimer = null;
@@ -3985,20 +4429,32 @@ function initWindows(ctx) {
           }
           return;
         }
-        const attached = await isMuseCmdAttached();
         const bs = await getMuseBridgeState();
+        const attached = await isMuseCmdAttached(bs);
         const diagSig = `${attached}|${view._lastMuseAttachDiag?.reason || ''}|${view._lastMuseAttachDiag?.url || ''}|${bs?.conn || ''}|${bs?.registered ? 1 : 0}`;
         if (diagSig !== lastGwLogSig) {
           lastGwLogSig = diagSig;
-          logger.info('muse-gw', 'state', { attached, conn: bs?.conn, registered: bs?.registered, tabTasks: bs?.tabTasks, ...(view._lastMuseAttachDiag || {}) });
+          logger.info('muse-gw', 'state', { attached, conn: bs?.conn, registered: bs?.registered, activeTasks: bs?.activeTasks, tabTasks: bs?.tabTasks, ...(view._lastMuseAttachDiag || {}) });
         }
         if (attached) {
+          if (!everAttached) {
+            logger.info('muse-gw', 'attached', { elapsedMs: Date.now() - museBootAt, reason: view._lastMuseAttachDiag?.reason || '' });
+          }
+          everAttached = true;
           intentAttemptsOnSameTab = 0;
           return;
         }
+        // 即使桥接尚未完成 welcomed/registered，一旦发现上一次进程残留的旧芯片立即并行清理并准备好全新 tabId
+        if (view._lastMuseAttachDiag?.reason === 'stale_chip') {
+          const allowUntagged = view._lastMuseAttachDiag?.staleKind === 'cold_start_unverified';
+          await clearStaleGatewayChipIfNeeded({ allowUntagged, rotateChannel: true });
+        }
         if (!bs || !bs.welcomed || !bs.registered) return;
-        if (Date.now() - lastIntentFiredAt >= minCooldownMs) {
-          await fireMusePanelIntent(true);
+        if (!isComposerReadyForIntent()) return;
+        const nowTs = Date.now();
+        const effectiveCooldown = everAttached ? minCooldownMs : Math.min(minCooldownMs, 650);
+        if (nowTs >= nextIntentAllowedAt && nowTs - lastIntentFiredAt >= effectiveCooldown) {
+          await fireMusePanelIntent(true, bs);
         }
       } catch {} finally {
         gatewayGuardBusy = false;
@@ -4006,43 +4462,74 @@ function initWindows(ctx) {
     };
     const startGatewayGuard = () => {
       if (!isMuse || !bindCmdChannel || gatewayGuardTimer) return;
+      let guardTickCount = 0;
       gatewayGuardTimer = setInterval(() => {
         if (extPopupView !== view || pwc.isDestroyed()) {
           stopAllGatewayWatchers();
           return;
         }
-        if (extPopupMinimized) return;
-        checkAndReattachGateway(1800);
-      }, 1200);
+        guardTickCount++;
+        if (extPopupMinimized) {
+          // Cold-start prewarm keeps checking rapidly until Gateway attaches once, then stays idle (0% CPU).
+          if (everAttached) return;
+          checkAndReattachGateway(650);
+          return;
+        }
+        if (!everAttached || guardTickCount % 2 === 0) {
+          checkAndReattachGateway(everAttached ? 1800 : 650);
+        }
+      }, 600);
     };
     const startMuseAttachWatch = () => {
       if (!isMuse || !bindCmdChannel) return;
       stopAttachWatch();
       startGatewayGuard();
       let attempts = 0;
-      let readyAt = 0;
-      attachWatchTimer = setInterval(async () => {
-        attempts++;
-        if (attempts === 1) ensureCmdChannelReady();
-        if (extPopupView !== view || pwc.isDestroyed() || attempts > 150) {
-          stopAttachWatch();
-          return;
+      let bridgeReadyAt = 0;
+      let watchTickBusy = false;
+      const runWatchTick = async () => {
+        if (watchTickBusy) return;
+        watchTickBusy = true;
+        try {
+          attempts++;
+          if (attempts === 1) ensureCmdChannelReady();
+          if (extPopupView !== view || pwc.isDestroyed() || attempts > 360) {
+            stopAttachWatch();
+            return;
+          }
+          const ready = await isMusePanelReady();
+          if (!ready) return;
+          const bs = await getMuseBridgeState();
+          const attached = await isMuseCmdAttached(bs);
+          if (attached) {
+            if (!everAttached) {
+              logger.info('muse-gw', 'attached', { elapsedMs: Date.now() - museBootAt, reason: view._lastMuseAttachDiag?.reason || '' });
+            }
+            everAttached = true;
+            intentAttemptsOnSameTab = 0;
+            stopAttachWatch();
+            return;
+          }
+          // 发现上次进程残留的旧芯片立即清理并轮换新 tabId，不等 SW 握手完成后再清
+          if (view._lastMuseAttachDiag?.reason === 'stale_chip') {
+            const allowUntagged = view._lastMuseAttachDiag?.staleKind === 'cold_start_unverified';
+            await clearStaleGatewayChipIfNeeded({ allowUntagged, rotateChannel: true });
+          }
+          if (!bs || !bs.welcomed || !bs.registered) return;
+          if (!isComposerReadyForIntent()) return;
+          const now = Date.now();
+          if (!bridgeReadyAt) bridgeReadyAt = now;
+          const retryCooldown = everAttached ? 1500 : 650;
+          if (!lastIntentFiredAt || (now >= nextIntentAllowedAt && now - lastIntentFiredAt >= retryCooldown)) {
+            await fireMusePanelIntent(true, bs);
+          }
+          if (now - bridgeReadyAt > 20000) stopAttachWatch();
+        } catch {} finally {
+          watchTickBusy = false;
         }
-        const ready = await isMusePanelReady();
-        if (!ready) return;
-        if (!readyAt) readyAt = Date.now();
-        const attached = await isMuseCmdAttached();
-        if (attached) {
-          intentAttemptsOnSameTab = 0;
-          stopAttachWatch();
-          return;
-        }
-        const now = Date.now();
-        if (!lastIntentFiredAt || now - lastIntentFiredAt >= 1500) {
-          fireMusePanelIntent(true);
-        }
-        if (now - readyAt > 20000) stopAttachWatch();
-      }, 300);
+      };
+      runWatchTick();
+      attachWatchTimer = setInterval(runWatchTick, 180);
     };
     let lastInputCheckAt = 0;
     view._ensureAttached = () => startMuseAttachWatch();
@@ -4134,7 +4621,7 @@ function initWindows(ctx) {
               const root = getComposerRoot();
               if (!root) return;
               root.querySelectorAll('[data-panvo-tab-chip="1"]').forEach(el => {
-                if (!isCmdText(el.innerText || '')) delete el.dataset.panvoTabChip;
+                if (!isCmdText(el.innerText || el.textContent || '')) delete el.dataset.panvoTabChip;
               });
               const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
               let node;
@@ -4281,7 +4768,6 @@ function initWindows(ctx) {
         view._checkGatewayOnInput?.();
       }
     });
-    const museBootAt = Date.now();
     let museCssInjected = false;
     let museContentLogged = false;
     const applyMuseShellCss = () => {
@@ -5092,7 +5578,7 @@ function initWindows(ctx) {
     if (extAvatarView && !extAvatarView.webContents.isDestroyed()) updateExtAvatarImage();
     try { buildMenu(); } catch {}
   }
-  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, isMuseDrawerSignedIn, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
+  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, isMuseDrawerSignedIn, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
 }
 
 module.exports = { initWindows, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml };

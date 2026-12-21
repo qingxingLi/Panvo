@@ -5,7 +5,7 @@
 const { app, ipcMain, session } = require('electron');
 const path = require('path');
 const os = require('os');
-const { CMD_HOST, isLocalCmdLoopbackUrl } = require('./local-cmd');
+const { CMD_HOST, getLocalCmdBootTag, isLocalCmdLoopbackUrl } = require('./local-cmd');
 const { withAiCdpInputBypass } = require('./muse-hud');
 
 const BRIDGE_CLIENT_ID = 'ext_bridge';
@@ -217,7 +217,7 @@ function registerExtMcpBridge(ctx) {
         tabId: cwc.id,
         winId: null,
         type: 'page',
-        title: cwc.getTitle() || 'Panvo Local Command Channel',
+        title: cwc.getTitle() || `Panvo Local Command & MCP Gateway [${getLocalCmdBootTag()}]`,
         url: safeCmdUrl,
         attached: cwc.debugger.isAttached(),
         isCmdChannel: true,

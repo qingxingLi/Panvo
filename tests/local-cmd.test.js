@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { CMD_HOST, handleLocalCmd } = require('../src/main/local-cmd');
+const { CMD_HOST, getLocalCmdBootTag, handleLocalCmd } = require('../src/main/local-cmd');
 const { buildAxTreeFromCdp, diffSnapshots } = require('../src/main/mcp-ax');
 
 const BASE = 'https' + '://' + CMD_HOST;
@@ -221,4 +221,48 @@ test('buildAxTreeFromCdp and diffSnapshots expose pressed state transitions for 
   assert.equal(diff.changed.length, 1);
   assert.equal(diff.changed[0].before.pressed, false);
   assert.equal(diff.changed[0].after.pressed, true);
+});
+
+test('loading Gateway docs home (/) includes boot tag and does not pollute _lastLocalCmdAt, while real commands update it', async () => {
+  const ctx = makeMockCtx();
+  assert.equal(ctx._lastLocalCmdAt, undefined);
+  const bootTag = getLocalCmdBootTag();
+  assert.match(bootTag, /^[0-9a-f]{6}$/);
+  const docsRes = await handleLocalCmd(ctx, `${BASE}/`);
+  assert.equal(docsRes.ok, true);
+  assert.ok(docsRes.title.includes(`[${bootTag}]`), 'docs page title must include current per-boot tag');
+  assert.equal(ctx._lastLocalCmdAt, undefined, 'passive docs home load on cold start must not set _lastLocalCmdAt');
+
+  const pingRes = await handleLocalCmd(ctx, `${BASE}/ping`);
+  assert.equal(pingRes.ok, true);
+  assert.ok(pingRes.title.includes(`[${bootTag}]`), 'JSON page title must include current per-boot tag');
+  assert.ok(ctx._lastLocalCmdAt > 0, 'active command route must update _lastLocalCmdAt');
+});
+
+test('/batch executes multiple gateway steps sequentially, updates _lastLocalCmdAt, rejects nested /batch, and honors stopOnError', async () => {
+  const ctx = makeMockCtx();
+  ctx.store = { settings: { bingIdx: 0 } };
+  ctx.saveStoreSoon = () => {};
+  const steps = [
+    '/ping',
+    { path: '/settings/wallpaper', params: { mode: 'next' } },
+    '/tab/list',
+  ];
+  const res = await handleLocalCmd(ctx, `${BASE}/batch?steps=${encodeURIComponent(JSON.stringify(steps))}`);
+  assert.equal(res.ok, true);
+  assert.ok(ctx._lastLocalCmdAt > 0);
+  const payload = res.data;
+  assert.equal(payload.ok, true);
+  assert.equal(payload.total, 3);
+  assert.equal(payload.succeeded, 3);
+  assert.equal(payload.failed, 0);
+  assert.equal(ctx.store.settings.bingIdx, 1);
+
+  const nestedSteps = ['/batch?steps=["/ping"]', '/ping'];
+  const nestedRes = await handleLocalCmd(ctx, `${BASE}/batch?stopOnError=1&steps=${encodeURIComponent(JSON.stringify(nestedSteps))}`);
+  assert.equal(nestedRes.ok, false);
+  const nestedPayload = nestedRes.data;
+  assert.equal(nestedPayload.executed, 1);
+  assert.equal(nestedPayload.failed, 1);
+  assert.equal(nestedPayload.results[0].data.error, 'NESTED_BATCH_NOT_ALLOWED');
 });
