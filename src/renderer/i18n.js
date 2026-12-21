@@ -798,6 +798,9 @@ function applyUILanguage(scope){
   ensureI18nObserver();
   translateDOM(scope||document.body);
   if(scope&&scope!==document.body)translateDOM(document.body);
+  if(typeof window!=='undefined'&&typeof window.refreshMuseSettingsPane==='function'){
+    window.refreshMuseSettingsPane();
+  }
 }
 
 if(typeof module!=='undefined'&&module.exports){module.exports={SET_TAB_I18N,UI_DICT_EN,UI_DICT_TW,translateStr,t};}

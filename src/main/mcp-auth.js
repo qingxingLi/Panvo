@@ -31,6 +31,11 @@ function readBuildMetaHash(metaPath = DEFAULT_BUILD_META_PATH) {
 function getMcpGitHash(opts = {}) {
   const bypassCache = !!opts.bypassCache;
   if (!bypassCache && _cachedGitHash !== null) return _cachedGitHash;
+  const metaHash = readBuildMetaHash(opts.metaPath || DEFAULT_BUILD_META_PATH);
+  if (metaHash) {
+    if (!bypassCache) _cachedGitHash = metaHash;
+    return metaHash;
+  }
   const candidates = opts.skipGit ? [] : [path.resolve(__dirname, '../..'), path.resolve(__dirname, '../../../../../..')];
   for (const cwd of candidates) {
     try {
@@ -48,8 +53,7 @@ function getMcpGitHash(opts = {}) {
       logger.debug('mcp-auth', 'git rev-parse unavailable in candidate dir', { cwd, error: String(err?.message || err) });
     }
   }
-  const metaHash = readBuildMetaHash(opts.metaPath || DEFAULT_BUILD_META_PATH);
-  const resolved = metaHash || 'unknown';
+  const resolved = 'unknown';
   if (!bypassCache) _cachedGitHash = resolved;
   return resolved;
 }

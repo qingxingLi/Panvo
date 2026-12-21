@@ -277,10 +277,11 @@
           W._aiNormalRect={left:W.el.offsetLeft||parseFloat(W.el.style.left)||0,top:W.el.offsetTop||parseFloat(W.el.style.top)||48,width:curW,height:curH};
         }
       }
-      W.aiPip=true;W.pinned=true;W.maxed=false;W.fullscreen=false;
+      W.aiPip=true;W.pinned=false;W.maxed=false;W.fullscreen=false;
       W.aiReturnLocation=null;
-      W.el.classList.add('ai-pip','pinned','in-drawer');
-      W.el.classList.remove('maxed','focused','win-fs');
+      W.el.classList.add('ai-pip','in-drawer');
+      W.el.classList.remove('pinned','maxed','focused','win-fs');
+      if(typeof bumpWinZ==='function')bumpWinZ(W);
       api.winBounds?.(W.id,null);
     }else{
       W.el.classList.remove('in-drawer');

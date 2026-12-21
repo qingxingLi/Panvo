@@ -901,7 +901,7 @@ function wireSettingsPane(body){
     });
     const AI_AVATAR_PRESETS=[
       {key:'',label:'默认色标',color:'#0074e8'},
-      {key:'preset:muse',label:'小灵',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="m" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#8b5cf6"/><stop offset="100%" stop-color="#ec4899"/></linearGradient></defs><rect width="64" height="64" rx="32" fill="url(#m)"/><text x="32" y="40" text-anchor="middle" fill="#fff" font-size="24" font-weight="700" font-family="-apple-system,sans-serif">灵</text></svg>`},
+      {key:'preset:muse',label:'Muse',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="m" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#8b5cf6"/><stop offset="100%" stop-color="#ec4899"/></linearGradient></defs><rect width="64" height="64" rx="32" fill="url(#m)"/><text x="32" y="40" text-anchor="middle" fill="#fff" font-size="24" font-weight="700" font-family="-apple-system,sans-serif">M</text></svg>`},
       {key:'preset:claude',label:'Claude',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#D97757"/><g stroke="#FFF" stroke-width="4.2" stroke-linecap="round"><line x1="32" y1="13" x2="32" y2="51"/><line x1="13" y1="32" x2="51" y2="32"/><line x1="18.5" y1="18.5" x2="45.5" y2="45.5"/><line x1="45.5" y1="18.5" x2="18.5" y2="45.5"/></g></svg>`},
       {key:'preset:gemini',label:'Gemini',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4285F4"/><stop offset="55%" stop-color="#7B61FF"/><stop offset="100%" stop-color="#D96570"/></linearGradient></defs><rect width="64" height="64" rx="32" fill="url(#g)"/><path d="M32 12 C34 24 40 30 52 32 C40 34 34 40 32 52 C30 40 24 34 12 32 C24 30 30 24 32 12 Z" fill="#FFF"/></svg>`},
       {key:'preset:openai',label:'OpenAI',svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#10A37F"/><g fill="none" stroke="#FFF" stroke-width="3.6" stroke-linejoin="round"><circle cx="32" cy="24" r="9"/><circle cx="25" cy="36" r="9"/><circle cx="39" cy="36" r="9"/></g></svg>`},
@@ -1054,14 +1054,54 @@ function wireSettingsPane(body){
     main.querySelector('#set-priv-pin')?.addEventListener('click',()=>{
       openPinModal(store.settings.privacyPinHash?'change':'setup',()=>refreshSettingsMain(body));
     });
+    const fmtDur=(ms)=>{const n=Number(ms)||0;return n>=1000?(n/1000).toFixed(2)+'s':Math.round(n)+'ms';};
+    const fmtPhases=(phases)=>{
+      if(!phases||typeof phases!=='object')return '';
+      const labels={approvalMs:'审批',wakeMs:'唤醒',cdpMs:'CDP',loadMs:'加载',axMs:'快照',shotMs:'截图'};
+      const parts=[];
+      for(const [k,v] of Object.entries(phases)){
+        if(typeof v==='number'&&v>0)parts.push(`${labels[k]||k} ${fmtDur(v)}`);
+      }
+      return parts.join(' · ');
+    };
     const loadAuditLogs=async(clientId='')=>{
       const box=main.querySelector('#mcp-audit-list');
+      const sumBox=main.querySelector('#mcp-perf-summary');
+      const slowOnly=!!main.querySelector('#mcp-audit-slow-only')?.checked;
       if(!box)return;
-      const raw=await api.mcpAuditLogs?.({clientId:clientId||undefined,limit:100}).catch(()=>[]);
-      const rows=Array.isArray(raw)?raw:[];
+      const raw=await api.mcpAuditLogs?.({clientId:clientId||undefined,limit:120}).catch(()=>[]);
+      const allRows=Array.isArray(raw)?raw:[];
+      if(sumBox){
+        if(!allRows.length){
+          sumBox.innerHTML='<div class="setrow" style="color:var(--muted)">暂无调用数据（AI 调用 MCP 工具后将实时统计平均耗时、P95 与慢调用）</div>';
+        }else{
+          const durs=allRows.map(r=>Number(r.durationMs)||0).sort((a,b)=>a-b);
+          const avg=Math.round(durs.reduce((s,v)=>s+v,0)/durs.length);
+          const p95=durs[Math.min(durs.length-1,Math.floor(durs.length*0.95))]||0;
+          const slowCnt=allRows.filter(r=>(Number(r.durationMs)||0)>=800).length;
+          const errCnt=allRows.filter(r=>r.status==='error'||r.ok===false).length;
+          const byTool=new Map();
+          for(const r of allRows){
+            const k=r.tool||'unknown';
+            const g=byTool.get(k)||{cnt:0,sum:0,max:0};
+            const d=Number(r.durationMs)||0;
+            g.cnt++;g.sum+=d;if(d>g.max)g.max=d;
+            byTool.set(k,g);
+          }
+          const topSlow=[...byTool.entries()].map(([tool,g])=>({tool,avg:Math.round(g.sum/g.cnt),max:g.max,cnt:g.cnt})).sort((a,b)=>b.avg-a.avg).slice(0,3);
+          sumBox.innerHTML=`<div class="setrow" style="gap:16px;flex-wrap:wrap">
+            <span>总调用 <b>${allRows.length}</b></span>
+            <span>平均 <b>${fmtDur(avg)}</b></span>
+            <span>P95 <b>${fmtDur(p95)}</b></span>
+            <span style="color:${slowCnt?'#d97706':'var(--muted)'}">慢调用(≥800ms) <b>${slowCnt}</b></span>
+            <span style="color:${errCnt?'#ef4444':'var(--muted)'}">失败 <b>${errCnt}</b></span>
+          </div>`+(topSlow.length?`<div class="setrow" style="font-size:12px;color:var(--muted);gap:10px;flex-wrap:wrap"><span>最慢工具：</span>${topSlow.map(x=>`<span><code>${esc(x.tool)}</code> 均 ${fmtDur(x.avg)} / 峰 ${fmtDur(x.max)} (${x.cnt}次)</span>`).join('')}</div>`:'');
+        }
+      }
+      const rows=slowOnly?allRows.filter(r=>(Number(r.durationMs)||0)>=800):allRows;
       if(!rows.length){
         box.style.padding='';box.style.display='';box.style.flexDirection='';box.style.gap='';
-        box.innerHTML='<div class="setrow" style="color:var(--muted)">暂无操作审计记录（AI 调用工具或触发下载后将显示在此处）</div>';
+        box.innerHTML=`<div class="setrow" style="color:var(--muted)">${slowOnly?'暂无耗时 ≥800ms 的慢调用记录':'暂无操作审计记录（AI 调用工具或触发下载后将显示在此处）'}</div>`;
         return;
       }
       box.style.padding='10px 12px';box.style.display='flex';box.style.flexDirection='column';box.style.gap='6px';
@@ -1069,10 +1109,14 @@ function wireSettingsPane(body){
         const t=new Date(r.ts||Date.now());
         const ts=String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0')+':'+String(t.getSeconds()).padStart(2,'0');
         const isErr=r.status==='error'||r.ok===false;
-        return `<div class="ai-audit-row ${isErr?'is-err':''}">
+        const dur=Number(r.durationMs)||0;
+        const durColor=dur>=1500?'#ef4444':(dur>=800?'#d97706':'#16a34a');
+        const phaseTxt=fmtPhases(r.phases);
+        return `<div class="ai-audit-row ${isErr?'is-err':''}" style="grid-template-columns:64px 96px 1fr auto auto">
           <span style="color:var(--muted);font-family:ui-monospace,monospace">${esc(ts)}</span>
           <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.clientName||(r.clientId==='default'?'主令牌':r.clientId)||'主令牌')}</span>
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><code>${esc(r.tool||'')}</code> ${esc(r.summary||r.error||'')}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc((r.summary||r.error||'')+(phaseTxt?' | '+phaseTxt:''))}"><code>${esc(r.tool||'')}</code> ${esc(r.summary||r.error||'')}${phaseTxt?`<span style="margin-left:6px;font-size:11px;color:var(--muted)">[${esc(phaseTxt)}]</span>`:''}</span>
+          <span style="font-family:ui-monospace,monospace;font-size:11.5px;font-weight:600;color:${durColor};white-space:nowrap">${fmtDur(dur)}</span>
           <span class="perm-st ${isErr?'err':'ok'}">${isErr?'失败':'成功'}</span>
         </div>`;
       }).join('');
@@ -1088,16 +1132,46 @@ function wireSettingsPane(body){
     const saveCollapsedGroups=set=>{
       try{localStorage.setItem(AI_PERM_COLLAPSED_KEY,JSON.stringify([...set]));}catch{}
     };
-    const updateAiPermStats=(st)=>{
-      const perms=st?.toolPermissions||{};
-      const groups=st?.toolPermissionGroups||[];
+    let lastMcpPermState=null;
+    let lastMusePermState=null;
+    const MUSE_PERM_ITEMS=[
+      {key:'readPage',label:'读取页面内容',code:'readPage',desc:'读取当前网页正文与 DOM 树结构',def:'allow'},
+      {key:'interact',label:'模拟点击与输入',code:'interact',desc:'在网页中执行点击、按键与表单输入',def:'ask'},
+      {key:'navigate',label:'页面跳转与刷新',code:'navigate',desc:'控制网页打开链接、前进后退或刷新',def:'allow'},
+      {key:'capture',label:'截图与网络读取',code:'capture',desc:'截取当前页面画面与读取网络请求信息',def:'allow'},
+      {key:'intercept',label:'网络请求拦截',code:'intercept',desc:'拦截或修改网页网络请求与调试会话',def:'deny'},
+    ];
+    const updateAiPermStats=(st,museSt)=>{
+      if(st!==undefined)lastMcpPermState=st;
+      if(museSt!==undefined)lastMusePermState=museSt;
+      const mcp=lastMcpPermState;
+      const muse=lastMusePermState;
+      const perms=mcp?.toolPermissions||{};
+      const groups=mcp?.toolPermissionGroups||[];
       const allTools=groups.flatMap(g=>g.tools||[]);
+      const musePerms=muse?.config?.permissions||{};
+      const hasMuse=!!muse?.config;
       const cntEl=main.querySelector('#ai-perms-cnt');
-      if(cntEl&&allTools.length){
-        const allowCnt=allTools.filter(t=>(perms[t.name]||t.defaultState)==='allow').length;
-        const askCnt=allTools.filter(t=>(perms[t.name]||t.defaultState)==='ask').length;
-        const denyCnt=allTools.filter(t=>(perms[t.name]||t.defaultState)==='deny').length;
+      if(cntEl&&(allTools.length||hasMuse)){
+        let allowCnt=allTools.filter(t=>(perms[t.name]||t.defaultState)==='allow').length;
+        let askCnt=allTools.filter(t=>(perms[t.name]||t.defaultState)==='ask').length;
+        let denyCnt=allTools.filter(t=>(perms[t.name]||t.defaultState)==='deny').length;
+        if(hasMuse){
+          MUSE_PERM_ITEMS.forEach(m=>{
+            const v=musePerms[m.key]||m.def;
+            if(v==='allow')allowCnt++;else if(v==='deny')denyCnt++;else askCnt++;
+          });
+        }
         cntEl.textContent=`允许 ${allowCnt} · 询问 ${askCnt} · 关闭 ${denyCnt}`;
+      }
+      if(hasMuse){
+        const mStat=main.querySelector('.ai-perm-group[data-pgrp="muse_assistant"] .ai-perm-stat');
+        if(mStat){
+          const allowN=MUSE_PERM_ITEMS.filter(m=>(musePerms[m.key]||m.def)==='allow').length;
+          const askN=MUSE_PERM_ITEMS.filter(m=>(musePerms[m.key]||m.def)==='ask').length;
+          const denyN=MUSE_PERM_ITEMS.filter(m=>(musePerms[m.key]||m.def)==='deny').length;
+          mStat.textContent=`${MUSE_PERM_ITEMS.length} 项 · 允${allowN} 问${askN} 关${denyN}`;
+        }
       }
       groups.forEach(g=>{
         const grpEl=main.querySelector(`.ai-perm-group[data-pgrp="${CSS.escape(g.id)}"]`);
@@ -1110,8 +1184,93 @@ function wireSettingsPane(body){
         statEl.textContent=`${tools.length} 项 · 允${allowN} 问${askN} 关${denyN}`;
       });
     };
+    const renderMusePermissions=(museSt)=>{
+      updateAiPermStats(undefined,museSt);
+      const box=main.querySelector('#muse-perms-body');
+      if(!box||!box.isConnected)return;
+      if(!museSt?.config){box.innerHTML='';return;}
+      const perms=museSt.config.permissions||{};
+      const collapsedSet=getCollapsedGroups();
+      const isCollapsed=collapsedSet.has('muse_assistant');
+      const allowN=MUSE_PERM_ITEMS.filter(m=>(perms[m.key]||m.def)==='allow').length;
+      const askN=MUSE_PERM_ITEMS.filter(m=>(perms[m.key]||m.def)==='ask').length;
+      const denyN=MUSE_PERM_ITEMS.filter(m=>(perms[m.key]||m.def)==='deny').length;
+      const stateOpts=[['deny','拒绝'],['ask','询问'],['allow','允许']];
+      box.innerHTML=`<div class="ai-perm-group${isCollapsed?' collapsed':''}" data-pgrp="muse_assistant">
+        <div class="ai-perm-hd" data-pgrp-toggle="muse_assistant">
+          <span class="ai-perm-chev">${svg('chevron-right',14)}</span>
+          <div class="ai-perm-gtitle">
+            <b>Muse 个人助理（扩展桥接）</b>
+            <small>控制内置 Muse 通过浏览器桥接读写、点击、跳转、截图与拦截请求的权限</small>
+          </div>
+          <span class="ai-perm-stat">${MUSE_PERM_ITEMS.length} 项 · 允${allowN} 问${askN} 关${denyN}</span>
+          <select class="set-sel ai-perm-batch" data-muse-batch="1" data-gs-action="1">
+            <option value="">整组设置…</option>
+            <option value="allow">全部允许</option>
+            <option value="ask">全部询问</option>
+            <option value="deny">全部拒绝</option>
+            <option value="reset">恢复推荐</option>
+          </select>
+        </div>
+        <div class="ai-perm-list">
+          ${MUSE_PERM_ITEMS.map(m=>{
+            const cur=perms[m.key]||m.def;
+            return `<div class="ai-perm-row" data-mperm-row="${esc(m.key)}">
+              <div class="ai-perm-info">
+                <div class="ai-perm-name"><b>${esc(m.label)}</b><code>${esc(m.code)}</code></div>
+                <small>${esc(m.desc)}</small>
+              </div>
+              <div class="ai-perm-seg" role="radiogroup" aria-label="${esc(m.label)}">
+                ${stateOpts.map(([val,lbl])=>`<button type="button" class="ai-perm-opt st-${val}${cur===val?' on':''}" data-mperm="${esc(m.key)}" data-mstate="${val}">${lbl}</button>`).join('')}
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+      upgradeGlassSelects(box);
+      box.querySelector('[data-pgrp-toggle="muse_assistant"]')?.addEventListener('click',ev=>{
+        if(ev.target.closest('.gselect,.ai-perm-batch'))return;
+        const grpEl=box.querySelector('.ai-perm-group[data-pgrp="muse_assistant"]');
+        if(!grpEl)return;
+        const nextCollapsed=grpEl.classList.toggle('collapsed');
+        const set=getCollapsedGroups();
+        if(nextCollapsed)set.add('muse_assistant');else set.delete('muse_assistant');
+        saveCollapsedGroups(set);
+      });
+      box.querySelector('[data-muse-batch]')?.addEventListener('change',async ev=>{
+        const val=ev.target.value;if(!val)return;
+        if(val==='reset'){
+          const r=await api.museAction?.('resetPermissions').catch(()=>null);
+          if(r?.ok&&r.config){
+            renderMusePermissions({...(lastMusePermState||{}),config:r.config});
+            toast('已恢复 Muse 助理推荐权限');
+          }
+          return;
+        }
+        const patch={};
+        MUSE_PERM_ITEMS.forEach(m=>{patch[m.key]=val;});
+        const nextCfg=await api.museUpdate?.({permissions:patch}).catch(()=>null);
+        if(nextCfg){
+          MUSE_PERM_ITEMS.forEach(m=>{
+            const row=box.querySelector(`.ai-perm-row[data-mperm-row="${CSS.escape(m.key)}"]`);
+            row?.querySelectorAll('.ai-perm-opt').forEach(b=>b.classList.toggle('on',b.dataset.mstate===val));
+          });
+          updateAiPermStats(undefined,{...(lastMusePermState||{}),config:nextCfg});
+          const lbl=val==='allow'?'允许':(val==='ask'?'询问':'拒绝');
+          toast(`已将「Muse 个人助理」全部设为${lbl}`);
+        }
+      });
+      box.querySelectorAll('[data-mperm]').forEach(btn=>btn.onclick=async()=>{
+        const k=btn.dataset.mperm,st=btn.dataset.mstate;
+        const nextCfg=await api.museUpdate?.({permissions:{[k]:st}}).catch(()=>null);
+        if(nextCfg){
+          btn.closest('.ai-perm-seg')?.querySelectorAll('.ai-perm-opt').forEach(b=>b.classList.toggle('on',b.dataset.mstate===st));
+          updateAiPermStats(undefined,{...(lastMusePermState||{}),config:nextCfg});
+        }
+      });
+    };
     const renderAiPermissions=(st)=>{
-      updateAiPermStats(st);
+      updateAiPermStats(st,undefined);
       const perms=st?.toolPermissions||{};
       const groups=st?.toolPermissionGroups||[];
       const box=main.querySelector('#ai-perms-body');
@@ -1180,7 +1339,7 @@ function wireSettingsPane(body){
             const row=grpEl?.querySelector(`.ai-perm-row[data-ptool-row="${CSS.escape(t.name)}"]`);
             row?.querySelectorAll('.ai-perm-opt').forEach(b=>b.classList.toggle('on',b.dataset.pstate===val));
           });
-          updateAiPermStats(next);
+          updateAiPermStats(next,undefined);
           const lbl=val==='allow'?'始终允许':(val==='ask'?'始终询问':'关闭');
           toast(`已将「${grp.title}」全部设为${lbl}`);
         }
@@ -1191,7 +1350,7 @@ function wireSettingsPane(body){
         if(next){
           const row=btn.closest('.ai-perm-seg');
           row?.querySelectorAll('.ai-perm-opt').forEach(b=>b.classList.toggle('on',b.dataset.pstate===state));
-          updateAiPermStats(next);
+          updateAiPermStats(next,undefined);
         }
       });
     };
@@ -1209,13 +1368,31 @@ function wireSettingsPane(body){
     };
     if(main.querySelector('#mcp-audit-list'))loadAuditLogs('');
     api.mcpStatus?.().then(st=>{if(st&&main.isConnected)renderPrivacyMcp(st);}).catch(()=>{});
-    main.querySelector('#ai-perms-reset')?.addEventListener('click',()=>confirmDlg('恢复默认 AI 权限','将所有 MCP 工具与 AI 下载权限恢复为默认推荐配置？',async()=>{
-      const st=await api.mcpUpdate({resetToolPermissions:true}).catch(()=>null);
-      if(st){renderPrivacyMcp(st);toast('已恢复默认 AI 工具权限');}
+    api.museStatus?.().then(st=>{if(st&&main.isConnected)renderMusePermissions(st);}).catch(()=>{});
+    main.querySelector('#ai-perms-reset')?.addEventListener('click',()=>confirmDlg('恢复默认 AI 权限','将 Muse 助理及所有 MCP 工具与 AI 下载权限恢复为默认推荐配置？',async()=>{
+      const [st,mr]=await Promise.all([
+        api.mcpUpdate({resetToolPermissions:true}).catch(()=>null),
+        api.museAction?.('resetPermissions').catch(()=>null),
+      ]);
+      if(mr?.ok&&mr.config)renderMusePermissions({...(lastMusePermState||{}),config:mr.config});
+      if(st)renderPrivacyMcp(st);
+      if(st||mr?.ok)toast('已恢复默认 AI 权限配置');
     }));
     const auditSel=main.querySelector('#mcp-audit-filter');
     if(auditSel)auditSel.onchange=()=>loadAuditLogs(auditSel.value);
+    main.querySelector('#mcp-audit-slow-only')?.addEventListener('change',()=>loadAuditLogs(auditSel?.value||''));
     main.querySelector('#mcp-audit-refresh')?.addEventListener('click',()=>loadAuditLogs(auditSel?.value||''));
+    window._mcpAuditLiveRefresh=()=>{
+      if(!main.isConnected||!main.querySelector('#mcp-audit-list'))return;
+      clearTimeout(window._mcpAuditLiveTimer);
+      window._mcpAuditLiveTimer=setTimeout(()=>{
+        if(main.isConnected&&main.querySelector('#mcp-audit-list'))loadAuditLogs(auditSel?.value||'');
+      },220);
+    };
+    if(!window._mcpAuditEventWired){
+      window._mcpAuditEventWired=true;
+      api.onMcpEvent?.(d=>{if(d?.type==='audit-log')window._mcpAuditLiveRefresh?.();});
+    }
   }
 
   if(setTab==='notifications'&&!setSearchQuery.trim()){

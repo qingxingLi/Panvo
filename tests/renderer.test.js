@@ -323,18 +323,71 @@ test('renderer: AI-managed windows are strictly isolated from user window reuse,
   assert.ok(appSrc.includes("w.kind==='web'&&!w.closing&&!w.detached&&!w.aiManaged&&w.url"), 'saveSessionSnapshot excludes AI windows');
 });
 
-test('AI PiP supervisor window stays above user WebContentsViews and shifts alerts away from PiP column', () => {
+test('AI PiP supervisor windows stay below user windows and shift alerts away from PiP column', () => {
   const winMainSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
   const ipcWinSrc = fs.readFileSync(path.join(__dirname, '../src/main/ipc-windows.js'), 'utf8');
   const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
 
-  assert.ok(winMainSrc.includes('if (item.aiManaged && item.aiPip && item.visible'), 'createWin re-raises visible AI PiP views after adding a user view');
-  assert.ok(ipcWinSrc.includes('const list = [...normalIds, ...pipIds];'), 'win:order always places AI PiP views after normal user views');
+  assert.ok(!winMainSrc.includes('if (item.aiManaged && item.aiPip && item.visible'), 'createWin no longer re-raises AI PiP views above user views');
+  assert.ok(ipcWinSrc.includes('const list = [...pipIds, ...normalIds];'), 'win:order places AI PiP views below normal user views');
   assert.ok(ipcWinSrc.includes('pipIds.length === 0 &&'), 'win:order never uses single-raise shortcut when AI PiP views are present');
+  assert.ok(winRenSrc.includes('if(W.aiManaged&&W.aiPip)') && winRenSrc.includes('zAiPipTop'), 'bumpWinZ places AI PiP windows in dedicated lower z-index band');
+  assert.ok(winRenSrc.includes('Math.min(22,z++)') && winRenSrc.includes('zAiPipTop=Math.min(22,z)'), 'bumpWinZ caps compressed AI PiP z-index at 22 even with >=13 windows');
+  assert.ok(!appSrc.includes("classList.add('is-ai','ai-pip','pinned'") && !winRenSrc.includes("classList.add('ai-pip','pinned'"), 'AI PiP windows are not marked pinned above user windows');
   assert.ok(winRenSrc.includes('positionAlertsHost(lay);'), 'reflowAiPipWindows shifts #panvo-alerts left of AI PiP column with narrow-viewport clamp');
 
-  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  // Behavioral check: 15 AI PiP windows never exceed z-index 22 (below user window floor 25)
+  const vm = require('node:vm');
+  const bumpStart = winRenSrc.indexOf('function bumpWinZ(');
+  const bumpEnd = winRenSrc.indexOf('\nfunction dismissAiAlertsForWin(', bumpStart);
+  assert.ok(bumpStart > 0 && bumpEnd > bumpStart, 'bumpWinZ found in windows.js');
+  const mockWins = new Map();
+  for (let i = 1; i <= 15; i++) {
+    mockWins.set(`ai_${i}`, { aiManaged: true, aiPip: true, pinned: false, el: { style: { zIndex: 10 + (i % 12) } } });
+  }
+  const bumpCtx = vm.createContext({ windows: mockWins, zAiPipTop: 22, zPinTop: 155, zTop: 25, Math });
+  vm.runInContext(winRenSrc.slice(bumpStart, bumpEnd), bumpCtx);
+  for (const w of mockWins.values()) {
+    bumpCtx.bumpWinZ(w);
+    assert.ok(Number(w.el.style.zIndex) <= 22, `AI PiP z-index ${w.el.style.zIndex} must stay <= 22`);
+  }
+  assert.ok(bumpCtx.zAiPipTop <= 22, `zAiPipTop ${bumpCtx.zAiPipTop} must stay <= 22`);
+  for (const w of mockWins.values()) {
+    assert.ok(Number(w.el.style.zIndex) <= 22, 'all AI PiP z-index values stay <= 22 after compression');
+  }
+
   assert.ok(appSrc.includes("['刷新',()=>refreshDesktopUI(),'rotate-cw']"), 'desktop context menu Refresh uses non-destructive refreshDesktopUI');
   assert.ok(!appSrc.includes("['刷新',()=>api.hardReload()"), 'desktop context menu Refresh never destroys open windows via hardReload');
+});
+
+test('pollMuseActivityOnce excludes composer reply-quote banners from minimized Muse orb status', () => {
+  const vm = require('node:vm');
+  const winMainSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
+  const activeMatch = winMainSrc.match(/const ACTIVE_RE = (\/[^\n]+\/[a-z]*);/);
+  const replyQuoteMatch = winMainSrc.match(/const REPLY_QUOTE_RE = (\/[^\n]+\/[a-z]*);/);
+  assert.ok(activeMatch && replyQuoteMatch, 'ACTIVE_RE and REPLY_QUOTE_RE found in windows.js');
+  assert.ok(winMainSrc.includes('if (composerRoot && composerRoot.contains(el)) continue;'), 'pollMuseActivityOnce skips composer subtree');
+
+  const unescapeTemplate = s => s.replace(/\\\\/g, '\\');
+  const ctx = vm.createContext({});
+  const ACTIVE_RE = vm.runInContext(unescapeTemplate(activeMatch[1]), ctx);
+  const REPLY_QUOTE_RE = vm.runInContext(unescapeTemplate(replyQuoteMatch[1]), ctx);
+  const accept = txt => ACTIVE_RE.test(txt) && !REPLY_QUOTE_RE.test(txt);
+
+  assert.equal(accept('正在回复小明'), false, 'Chinese reply-quote header must be excluded');
+  assert.equal(accept('正在回复助手'), false, 'Chinese reply-quote header with assistant name must be excluded');
+  assert.equal(accept('正在回复 张三'), false, 'Chinese reply-quote header with space must be excluded');
+  assert.equal(accept('正在回复 @Muse'), false, 'Chinese reply-quote header with @mention must be excluded');
+  assert.equal(accept('正在回复：小明'), false, 'Chinese reply-quote header with colon must be excluded');
+  assert.equal(accept('Replying to Muse'), false, 'English reply-quote header must be excluded');
+
+  assert.equal(accept('正在回复…'), true, 'Genuine ellipsis replying status stays accepted');
+  assert.equal(accept('正在回复...'), true, 'Genuine ASCII ellipsis replying status stays accepted');
+  assert.equal(accept('正在回复中'), true, 'Genuine replying-in-progress status stays accepted');
+  assert.equal(accept('正在回复中...'), true, 'Genuine replying-in-progress with ASCII ellipsis stays accepted');
+  assert.equal(accept('正在回复中…'), true, 'Genuine replying-in-progress with ellipsis stays accepted');
+  assert.equal(accept('正在思考'), true, 'Thinking status stays accepted');
+  assert.equal(accept('Thinking'), true, 'English thinking status stays accepted');
 });
 

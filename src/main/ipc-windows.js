@@ -55,20 +55,13 @@ function registerWindowsIpc(ctx) {
     }
     return { ok: false };
   });
-  ipcMain.handle('mcp:set-mode', (e, winId, mode, bounds) => {
+  ipcMain.handle('mcp:set-mode', (e, winId, mode, bounds, opts) => {
     if (!ctx.mcpManager) return { ok: false };
     try {
-      const res = ctx.mcpManager.setAiWindowMode(winId, mode, true, bounds || null);
+      const res = ctx.mcpManager.setAiWindowMode(winId, mode, true, bounds || null, null, opts || null);
       ctx.lastWinOrderKey = '';
       if (mode === 'pip') {
         if (ctx.focusedId === Number(winId)) ctx.focusedId = null;
-        if (ctx.win && !ctx.win.isDestroyed()) {
-          const t = ctx.wins.get(Number(winId));
-          if (t && t.view && !t._closed && !t._closing && t.aiLocation !== 'drawer') {
-            try { ctx.win.contentView.addChildView(t.view); } catch {}
-            ctx.raiseSystemOverlays?.();
-          }
-        }
       }
       return res;
     } catch (err) { return { ok: false, error: String(err?.message || err) }; }
@@ -145,7 +138,7 @@ function registerWindowsIpc(ctx) {
       if (t.view && !t.view.webContents.isDestroyed()) {
         try { t.view.webContents.setBackgroundThrottling(false); } catch {}
       }
-      if (ctx.chromeExts && !t.incognito && !String(t.url || '').startsWith('chrome-extension://') && t.view && !t.view.webContents.isDestroyed()) {
+      if (ctx.chromeExts && !ctx.isMuseGatewayLocked?.() && !t.incognito && !String(t.url || '').startsWith('chrome-extension://') && t.view && !t.view.webContents.isDestroyed()) {
         try { ctx.chromeExts.selectTab(t.view.webContents); } catch {}
       }
       t.view?.webContents?.focus();
@@ -406,6 +399,7 @@ function registerWindowsIpc(ctx) {
     const u = ctx.normalizeInput(text);
     const k = ctx.siteKeyOf(u);
     if (k) t.siteKey = k;
+    if (ctx.store?.settings?.perfPreconnect !== false) ctx.preconnectForUrl(t.view.webContents.session, u);
     t.view.webContents.loadURL(u).catch(() => {});
   });
   ipcMain.on('win:back', (e, id) => {
@@ -698,7 +692,7 @@ function registerWindowsIpc(ctx) {
       if (t && t.aiManaged && t.aiPip) pipIds.push(id);
       else normalIds.push(id);
     }
-    const list = [...normalIds, ...pipIds];
+    const list = [...pipIds, ...normalIds];
     const key = list.join(',');
     if (key === ctx.lastWinOrderKey) return;
     if (!ctx.win || ctx.win.isDestroyed()) return;

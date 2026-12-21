@@ -73,15 +73,23 @@ function propVal(props, name) {
   return p && p.value ? p.value.value : undefined;
 }
 
-function buildAxTreeFromCdp(nodes, maxNodes = 250, excludedBackendIds = null) {
+const NOISE_IMG_NAMES = new Set(['image', 'img', 'icon', 'avatar', 'photo', 'picture', 'logo']);
+
+function buildAxTreeFromCdp(nodes, maxNodes = 250, excludedBackendIds = null, options = {}) {
   if (!Array.isArray(nodes) || !nodes.length) return null;
+  const interactiveOnly = options.interactiveOnly === true;
+  const startRefIndex = Math.max(0, Number(options.startRefIndex) || 0);
+  const maxRepeat = Math.max(2, Number(options.maxRepeat) || 6);
   const byId = new Map();
   for (const n of nodes) byId.set(n.nodeId, n);
 
   const elements = [];
   const refMap = new Map();
   const lines = [];
-  let refIdx = 0;
+  let refIdx = startRefIndex;
+  let prunedCount = 0;
+  const repeatCounts = new Map();
+  const repeatSummaryIdx = new Map();
 
   function walk(nodeId, depth) {
     if (elements.length >= maxNodes) return;
@@ -100,15 +108,35 @@ function buildAxTreeFromCdp(nodes, maxNodes = 250, excludedBackendIds = null) {
     const value = node.value?.value != null ? String(node.value.value).replace(/\s+/g, ' ').trim() : '';
     const desc = String(node.description?.value || '').replace(/\s+/g, ' ').trim();
     const isInteractive = INTERACTIVE_ROLES.has(roleLower);
-    const isStructural = STRUCTURAL_ROLES.has(roleLower);
+    const isStructural = !interactiveOnly && STRUCTURAL_ROLES.has(roleLower);
     const backendDOMNodeId = node.backendDOMNodeId || null;
 
     let emitted = false;
-    if (isInteractive || (isStructural && name)) {
+    const isNoisyImg = roleLower === 'img' && (!name || NOISE_IMG_NAMES.has(name.toLowerCase()) || name.length <= 1);
+    if ((isInteractive || (isStructural && name)) && !isNoisyImg) {
+      const repKey = `${roleLower}|${name.toLowerCase()}|${value}`;
+      const seenCount = (repeatCounts.get(repKey) || 0) + 1;
+      repeatCounts.set(repKey, seenCount);
+      if (seenCount > maxRepeat) {
+        prunedCount++;
+        const extra = seenCount - maxRepeat;
+        const indent = '  '.repeat(Math.min(depth, 6));
+        const namePart = name ? ` ${JSON.stringify(name.slice(0, 60))}` : '';
+        const summaryLine = `${indent}... (+${extra} similar ${roleLower}${namePart} pruned)`;
+        if (repeatSummaryIdx.has(repKey)) {
+          lines[repeatSummaryIdx.get(repKey)] = summaryLine;
+        } else {
+          repeatSummaryIdx.set(repKey, lines.length);
+          lines.push(summaryLine);
+        }
+        return;
+      }
+
       refIdx++;
       const ref = `e${refIdx}`;
       const disabled = !!propVal(node.properties, 'disabled');
       const checked = propVal(node.properties, 'checked');
+      const pressed = propVal(node.properties, 'pressed');
       const expanded = propVal(node.properties, 'expanded');
       const selected = propVal(node.properties, 'selected');
       const focused = !!propVal(node.properties, 'focused');
@@ -124,6 +152,7 @@ function buildAxTreeFromCdp(nodes, maxNodes = 250, excludedBackendIds = null) {
         interactive: isInteractive,
         disabled: disabled || undefined,
         checked: checked !== undefined ? checked : undefined,
+        pressed: pressed !== undefined ? pressed : undefined,
         expanded: expanded !== undefined ? expanded : undefined,
         selected: selected !== undefined ? selected : undefined,
         focused: focused || undefined,
@@ -137,6 +166,7 @@ function buildAxTreeFromCdp(nodes, maxNodes = 250, excludedBackendIds = null) {
       if (level) attrs.push(`level=${level}`);
       if (value) attrs.push(`value=${JSON.stringify(value.slice(0, 60))}`);
       if (checked !== undefined && checked !== false) attrs.push(`checked=${checked}`);
+      if (pressed !== undefined) attrs.push(`pressed=${pressed}`);
       if (expanded !== undefined) attrs.push(`expanded=${expanded}`);
       if (selected) attrs.push('selected');
       if (focused) attrs.push('focused');
@@ -154,68 +184,382 @@ function buildAxTreeFromCdp(nodes, maxNodes = 250, excludedBackendIds = null) {
   }
 
   walk(nodes[0].nodeId, 0);
-  return { elements, refMap, treeText: lines.join('\n') };
+  return { elements, refMap, treeText: lines.join('\n'), lastRefIndex: refIdx, prunedCount };
 }
 
-async function captureDomFallback(wc, maxNodes = 250) {
+function withSoftTimeout(promise, ms, fallbackValue = null) {
+  let timer = null;
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise(resolve => {
+      timer = setTimeout(() => resolve(fallbackValue), ms);
+      if (timer.unref) timer.unref();
+    }),
+  ]).finally(() => { if (timer) clearTimeout(timer); });
+}
+
+async function detectVisibleModal(wc, timeoutMs = 150) {
+  if (!wc || typeof wc.executeJavaScript !== 'function') return { hasModal: false };
   const script = `(() => {
-    const sel = 'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="switch"],[contenteditable="true"],h1,h2,h3';
-    const els = Array.from(document.querySelectorAll(sel));
+    const cands = Array.from(document.querySelectorAll('dialog[open],[role="alertdialog"],[role="dialog"][aria-modal="true"]'));
+    let top = null;
+    for (const el of cands) {
+      if (el.closest && el.closest('#__panvo_muse_hud,[data-panvo-hud]')) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.01) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 40 || r.height < 30) continue;
+      if (r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth) continue;
+      top = el;
+    }
+    if (!top) return { hasModal: false };
+    const lbl = top.getAttribute('aria-label')
+      || (top.getAttribute('aria-labelledby') && document.getElementById(top.getAttribute('aria-labelledby'))?.innerText)
+      || top.querySelector('h1,h2,h3,[class*="title"],[class*="header"]')?.innerText
+      || '';
+    return { hasModal: true, modalLabel: String(lbl || '').replace(/\\s+/g, ' ').trim().slice(0, 80) };
+  })()`;
+  try {
+    const res = await withSoftTimeout(wc.executeJavaScript(script, true), timeoutMs, { hasModal: false });
+    if (res && res.hasModal === true) {
+      return { hasModal: true, modalLabel: String(res.modalLabel || '') };
+    }
+  } catch {}
+  return { hasModal: false };
+}
+
+async function getDomEpoch(wc, timeoutMs = 100) {
+  if (!wc || typeof wc.executeJavaScript !== 'function') return null;
+  const script = `(() => {
+    if (window.__panvoEpochVersion !== 3) {
+      if (window.__panvoEpochObserver && typeof window.__panvoEpochObserver.disconnect === 'function') {
+        try { window.__panvoEpochObserver.disconnect(); } catch {}
+      }
+      window.__panvoEpochVersion = 3;
+      window.__panvoEpochInstalled = true;
+      window.__panvoEpoch = Number(window.__panvoEpoch) || 1;
+      const bump = () => { window.__panvoEpoch = (window.__panvoEpoch || 0) + 1; };
+      const NOISE_TAGS = { VIDEO: 1, AUDIO: 1, CANVAS: 1, SVG: 1, PATH: 1, IMG: 1, SOURCE: 1, TRACK: 1 };
+      const isHudNode = (n) => {
+        if (!n || n.nodeType !== 1) return false;
+        if (n.id === '__panvo_muse_hud' || (n.hasAttribute && n.hasAttribute('data-panvo-hud'))) return true;
+        return !!(n.closest && n.closest('#__panvo_muse_hud,[data-panvo-hud]'));
+      };
+      const hasElementChange = (list) => {
+        if (!list || !list.length) return false;
+        for (let j = 0; j < list.length; j++) {
+          const n = list[j];
+          if (n && n.nodeType === 1 && !NOISE_TAGS[n.tagName] && !isHudNode(n)) return true;
+        }
+        return false;
+      };
+      try {
+        const mo = new MutationObserver((muts) => {
+          for (let i = 0; i < muts.length; i++) {
+            const m = muts[i];
+            const t = m.target;
+            if (t && t.closest && t.closest('#__panvo_muse_hud,[data-panvo-hud]')) continue;
+            if (t && t.tagName && NOISE_TAGS[t.tagName]) continue;
+            if (m.type === 'childList' && !hasElementChange(m.addedNodes) && !hasElementChange(m.removedNodes)) continue;
+            bump();
+            break;
+          }
+        });
+        window.__panvoEpochObserver = mo;
+        if (document.documentElement) {
+          mo.observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['disabled', 'aria-expanded', 'aria-selected', 'aria-checked', 'aria-hidden', 'aria-disabled', 'open', 'hidden', 'value', 'role'],
+          });
+        }
+      } catch {}
+      if (!window.__panvoEpochInputBound) {
+        window.__panvoEpochInputBound = true;
+        try {
+          document.addEventListener('input', bump, { capture: true, passive: true });
+          document.addEventListener('change', bump, { capture: true, passive: true });
+        } catch {}
+      }
+    }
+    const modals = document.querySelectorAll('dialog[open],[role="alertdialog"],[role="dialog"][aria-modal="true"]');
+    let visModals = 0;
+    for (let i = 0; i < modals.length; i++) {
+      const m = modals[i];
+      if (m.closest && m.closest('#__panvo_muse_hud,[data-panvo-hud]')) continue;
+      const r = m.getBoundingClientRect();
+      if (r.width >= 40 && r.height >= 30) visModals++;
+    }
+    return {
+      __panvoEpochProbe: true,
+      epoch: Number(window.__panvoEpoch) || 1,
+      scrollY: Math.round(window.scrollY || 0),
+      modalSig: String(visModals),
+    };
+  })()`;
+  try {
+    const res = await withSoftTimeout(wc.executeJavaScript(script, true), timeoutMs, null);
+    if (res && res.__panvoEpochProbe === true && typeof res.epoch === 'number') {
+      return { epoch: res.epoch, scrollY: Number(res.scrollY) || 0, modalSig: String(res.modalSig || '0') };
+    }
+  } catch {}
+  return null;
+}
+
+async function probePageState(wc, timeoutMs = 150) {
+  if (!wc || typeof wc.executeJavaScript !== 'function') return { hasModal: false, toasts: [] };
+  const script = `(() => {
+    const cands = Array.from(document.querySelectorAll('dialog[open],[role="alertdialog"],[role="dialog"][aria-modal="true"]'));
+    let top = null;
+    for (const el of cands) {
+      if (el.closest && el.closest('#__panvo_muse_hud,[data-panvo-hud]')) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.01) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 40 || r.height < 30) continue;
+      if (r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth) continue;
+      top = el;
+    }
+    let modalLabel = '';
+    if (top) {
+      const lbl = top.getAttribute('aria-label')
+        || (top.getAttribute('aria-labelledby') && document.getElementById(top.getAttribute('aria-labelledby'))?.innerText)
+        || top.querySelector('h1,h2,h3,[class*="title"],[class*="header"]')?.innerText
+        || '';
+      modalLabel = String(lbl || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+    }
+    const toastSel = '[role="alert"],[role="status"],[aria-live="assertive"],[class*="toast"],[class*="semi-toast"],[class*="arco-message"],[class*="ant-message"]';
+    const toasts = [];
+    const seen = new Set();
+    try {
+      const tNodes = document.querySelectorAll(toastSel);
+      for (let i = 0; i < tNodes.length && toasts.length < 3; i++) {
+        const el = tNodes[i];
+        if (el.closest && el.closest('#__panvo_muse_hud,[data-panvo-hud]')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.05) continue;
+        const txt = String(el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+        if (txt && !seen.has(txt)) { seen.add(txt); toasts.push(txt); }
+      }
+    } catch {}
+    return {
+      __panvoProbe: true,
+      hasModal: !!top,
+      modalLabel,
+      toasts,
+      epoch: typeof window.__panvoEpoch === 'number' ? window.__panvoEpoch : null,
+    };
+  })()`;
+  try {
+    const res = await withSoftTimeout(wc.executeJavaScript(script, true), timeoutMs, null);
+    if (res && res.__panvoProbe === true) {
+      return {
+        hasModal: res.hasModal === true,
+        modalLabel: String(res.modalLabel || ''),
+        toasts: Array.isArray(res.toasts) ? res.toasts.filter(Boolean).slice(0, 3) : [],
+        epoch: typeof res.epoch === 'number' ? res.epoch : null,
+      };
+    }
+    if (res && res.hasModal === true) {
+      return { hasModal: true, modalLabel: String(res.modalLabel || ''), toasts: [], epoch: null };
+    }
+  } catch {}
+  return { hasModal: false, modalLabel: '', toasts: [], epoch: null };
+}
+
+async function captureDomFallback(wc, maxNodesOrOpts = 250) {
+  const opts = (maxNodesOrOpts && typeof maxNodesOrOpts === 'object') ? maxNodesOrOpts : { maxNodes: maxNodesOrOpts };
+  const maxNodes = Math.min(Math.max(Number(opts.maxNodes) || 250, 10), 600);
+  const selector = opts.selector ? String(opts.selector).trim() : '';
+  const query = opts.query ? String(opts.query).trim() : '';
+  const viewportOnly = opts.viewportOnly === true;
+  const interactiveOnly = opts.interactiveOnly === true;
+  const focusModal = opts.focusModal !== false;
+  const includeText = opts.includeText !== false;
+  const startRefIndex = Math.max(0, Number(opts.startRefIndex) || 0);
+  const preserveExistingDomRefs = opts.preserveExistingDomRefs === true;
+  const gen = Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+
+  const script = `(() => {
+    const scopeSel = ${JSON.stringify(selector)};
+    const queryStr = ${JSON.stringify(query)};
+    const queryTokens = queryStr ? queryStr.toLowerCase().split(/\\s+/).filter(Boolean) : [];
+    const viewportOnly = ${JSON.stringify(viewportOnly)};
+    const interactiveOnly = ${JSON.stringify(interactiveOnly)};
+    const focusModal = ${JSON.stringify(focusModal)};
+    const includeText = ${JSON.stringify(includeText)};
+    const preserveRefs = ${JSON.stringify(preserveExistingDomRefs)};
+    const gen = ${JSON.stringify(gen)};
+    const maxN = ${maxNodes};
+
+    let root = document;
+    let scopedToModal = false;
+    let modalLabel = '';
+    let scopeNotFound = '';
+
+    if (scopeSel) {
+      try {
+        const found = document.querySelector(scopeSel);
+        if (!found) {
+          scopeNotFound = scopeSel;
+          return { title: document.title || '', url: location.href, elements: [], text: '', scopeNotFound };
+        }
+        root = found;
+      } catch (e) {
+        return { error: 'Invalid CSS selector "' + scopeSel + '": ' + String(e && e.message ? e.message : e) };
+      }
+    } else if (focusModal) {
+      const modals = Array.from(document.querySelectorAll('dialog[open],[role="alertdialog"],[role="dialog"][aria-modal="true"]'));
+      let topModal = null;
+      for (const m of modals) {
+        if (m.closest && m.closest('#__panvo_muse_hud,[data-panvo-hud]')) continue;
+        const cs = getComputedStyle(m);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.01) continue;
+        const r = m.getBoundingClientRect();
+        if (r.width < 40 || r.height < 30) continue;
+        if (r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth) continue;
+        topModal = m;
+      }
+      if (topModal) {
+        root = topModal;
+        scopedToModal = true;
+        const lbl = topModal.getAttribute('aria-label')
+          || (topModal.getAttribute('aria-labelledby') && document.getElementById(topModal.getAttribute('aria-labelledby'))?.innerText)
+          || topModal.querySelector('h1,h2,h3,[class*="title"],[class*="header"]')?.innerText
+          || '';
+        modalLabel = String(lbl || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+      }
+    }
+
+    if (!preserveRefs || !(window.__panvoDomRefs instanceof Map)) {
+      window.__panvoDomRefs = new Map();
+    } else if (window.__panvoDomRefs.size > 1500) {
+      window.__panvoDomRefs.clear();
+    }
+
+    const baseSel = 'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="searchbox"],[role="combobox"],[role="option"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[contenteditable="true"]';
+    const sel = interactiveOnly ? baseSel : (baseSel + ',h1,h2,h3,[role="heading"],[role="dialog"],[role="alertdialog"]');
+    const queryAllDeep = (startRoot, s, depth = 0, outArr = []) => {
+      if (!startRoot || depth > 6 || outArr.length >= maxN * 4) return outArr;
+      try {
+        const direct = startRoot.querySelectorAll(s);
+        for (let i = 0; i < direct.length; i++) outArr.push(direct[i]);
+        const all = startRoot.querySelectorAll('*');
+        for (let i = 0; i < all.length; i++) {
+          const n = all[i];
+          if (n.shadowRoot && !(n.closest && n.closest('#__panvo_muse_hud,[data-panvo-hud]'))) {
+            queryAllDeep(n.shadowRoot, s, depth + 1, outArr);
+          }
+        }
+      } catch {}
+      return outArr;
+    };
+    const els = queryAllDeep(root, sel);
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
     const out = [];
     for (const el of els) {
       if (el.closest && el.closest('#__panvo_muse_hud,[data-panvo-hud]')) continue;
-      if (out.length >= ${Math.min(Math.max(Number(maxNodes) || 250, 10), 600)}) break;
+      if (out.length >= maxN) break;
       const r = el.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) continue;
+      if (viewportOnly && (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw)) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.01) continue;
       const tag = el.tagName.toLowerCase();
-      const role = el.getAttribute('role') || (
+      const role = (el.getAttribute('role') || (
         tag === 'a' ? 'link' :
         tag === 'button' ? 'button' :
         tag === 'textarea' ? 'textbox' :
         tag === 'select' ? 'combobox' :
         tag === 'input' ? (el.type === 'checkbox' ? 'checkbox' : el.type === 'radio' ? 'radio' : (el.type === 'submit' || el.type === 'button' ? 'button' : 'textbox')) :
         /^h[1-6]$/.test(tag) ? 'heading' : 'generic'
-      );
+      )).toLowerCase();
       const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+      if (queryTokens.length) {
+        const hay = (name + ' ' + role + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.value || '')).toLowerCase();
+        let allMatch = true;
+        for (let t = 0; t < queryTokens.length; t++) {
+          if (!hay.includes(queryTokens[t])) { allMatch = false; break; }
+        }
+        if (!allMatch) continue;
+      }
       let css = tag;
       if (el.id) css = '#' + CSS.escape(el.id);
       else if (el.getAttribute('data-testid')) css = '[data-testid="' + el.getAttribute('data-testid').replace(/"/g, '\\\\"') + '"]';
       else if (el.name) css = tag + '[name="' + el.name.replace(/"/g, '\\\\"') + '"]';
+      const domRefId = gen + '_' + out.length;
+      window.__panvoDomRefs.set(domRefId, el);
+      const ariaPressed = el.getAttribute('aria-pressed');
+      const ariaSelected = el.getAttribute('aria-selected');
+      const ariaChecked = el.getAttribute('aria-checked');
+      const ariaExpanded = el.getAttribute('aria-expanded');
       out.push({
+        domRefId,
         role,
         tag,
         type: el.type || '',
         isSubmit: (tag === 'button' && (!el.type || el.type === 'submit')) || (tag === 'input' && el.type === 'submit'),
         name,
         value: (tag === 'input' || tag === 'textarea' || tag === 'select') ? String(el.value || '').slice(0, 100) : undefined,
-        disabled: !!el.disabled,
+        checked: (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) ? !!el.checked : (ariaChecked === 'true' ? true : (ariaChecked === 'false' ? false : undefined)),
+        pressed: ariaPressed === 'true' ? true : (ariaPressed === 'false' ? false : (ariaPressed || undefined)),
+        selected: ariaSelected === 'true' ? true : (ariaSelected === 'false' ? false : undefined),
+        expanded: ariaExpanded === 'true' ? true : (ariaExpanded === 'false' ? false : undefined),
+        disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
         selector: css,
         rect: { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), w: Math.round(r.width), h: Math.round(r.height) },
       });
     }
-    const text = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 6000);
-    return { title: document.title || '', url: location.href, elements: out, text };
+    const textRoot = root === document ? document.body : root;
+    const text = (includeText && !queryTokens.length) ? (textRoot?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 6000) : '';
+    return {
+      title: document.title || '',
+      url: location.href,
+      elements: out,
+      text,
+      scopedToModal,
+      modalLabel,
+    };
   })()`;
   const data = await wc.executeJavaScript(script, true);
+  if (data && data.error) throw new Error(data.error);
   const elements = [];
   const refMap = new Map();
   const lines = [];
-  (data.elements || []).forEach((el, idx) => {
-    const ref = `e${idx + 1}`;
-    const entry = { ref, ...el, interactive: el.role !== 'heading' };
+  let refIdx = startRefIndex;
+  (data?.elements || []).forEach((el) => {
+    refIdx++;
+    const ref = `e${refIdx}`;
+    const entry = { ref, ...el, interactive: el.role !== 'heading' && el.role !== 'dialog' && el.role !== 'alertdialog' };
     elements.push(entry);
     refMap.set(ref, entry);
-    const valPart = entry.value ? ` (value=${JSON.stringify(entry.value.slice(0, 50))})` : '';
-    lines.push(`- ${entry.role} ${JSON.stringify(entry.name || '')}${valPart} [ref=${ref}]`);
+    const attrs = [];
+    if (entry.value) attrs.push(`value=${JSON.stringify(entry.value.slice(0, 50))}`);
+    if (entry.checked) attrs.push('checked=true');
+    if (entry.pressed !== undefined) attrs.push(`pressed=${entry.pressed}`);
+    if (entry.expanded !== undefined) attrs.push(`expanded=${entry.expanded}`);
+    if (entry.selected) attrs.push('selected');
+    if (entry.disabled) attrs.push('disabled');
+    const attrPart = attrs.length ? ` (${attrs.join(', ')})` : '';
+    lines.push(`- ${entry.role} ${JSON.stringify(entry.name || '')}${attrPart} [ref=${ref}]`);
   });
   return {
-    title: data.title || '',
-    url: data.url || '',
+    title: data?.title || (typeof wc.getTitle === 'function' ? wc.getTitle() : ''),
+    url: data?.url || (typeof wc.getURL === 'function' ? wc.getURL() : ''),
     elements,
     refMap,
     treeText: lines.join('\n'),
-    text: data.text || '',
-    source: 'dom-fallback',
+    text: (includeText && !query) ? (data?.text || '') : undefined,
+    source: selector || viewportOnly || query || data?.scopedToModal ? 'dom-fast' : 'dom-fallback',
+    scopedToModal: !!data?.scopedToModal,
+    modalLabel: data?.modalLabel || undefined,
+    scope: query ? `query:${query}` : (selector || (data?.scopedToModal ? 'modal' : (viewportOnly ? 'viewport' : 'full'))),
+    scopeNotFound: data?.scopeNotFound || undefined,
+    lastRefIndex: refIdx,
   };
 }
 
@@ -250,41 +594,89 @@ async function collectHudBackendNodeIds(cdpSend) {
 async function captureAxSnapshot(wc, cdpSend, options = {}) {
   const maxNodes = Math.min(Math.max(Number(options.maxNodes) || 250, 20), 600);
   const includeText = options.includeText !== false;
+  const selector = options.selector ? String(options.selector).trim() : '';
+  const query = options.query ? String(options.query).trim() : '';
+  const viewportOnly = options.viewportOnly === true;
+  const interactiveOnly = options.interactiveOnly === true;
+  const focusModal = options.focusModal !== false;
+  const startRefIndex = Math.max(0, Number(options.startRefIndex) || 0);
+  const axTimeoutMs = Math.min(10000, Math.max(500, Number(options.axTimeoutMs) || 2500));
   let result = null;
+
+  const useFastDom = !!(selector || viewportOnly || query);
+  let modalDetected = false;
+  if (!useFastDom && focusModal && typeof wc.executeJavaScript === 'function') {
+    const m = await detectVisibleModal(wc, 150);
+    if (m.hasModal) modalDetected = true;
+  }
+
+  if (useFastDom || modalDetected) {
+    result = await captureDomFallback(wc, {
+      maxNodes,
+      selector,
+      query,
+      viewportOnly,
+      interactiveOnly,
+      focusModal,
+      includeText,
+      startRefIndex,
+      preserveExistingDomRefs: true,
+    });
+    if (!includeText || query) delete result.text;
+    result.timestamp = Date.now();
+    return result;
+  }
 
   if (typeof cdpSend === 'function') {
     try {
-      await cdpSend('Accessibility.enable').catch(() => {});
-      const [axRes, excludedIds] = await Promise.all([
-        cdpSend('Accessibility.getFullAXTree'),
-        collectHudBackendNodeIds(cdpSend),
-      ]);
-      const built = buildAxTreeFromCdp(axRes?.nodes, maxNodes, excludedIds);
-      if (built && built.elements.length > 0) {
-        let pageText = '';
-        if (includeText && typeof wc.executeJavaScript === 'function') {
-          try {
-            pageText = await wc.executeJavaScript(
-              `(document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 6000)`,
-              true
-            );
-          } catch {}
+      const axPromise = (async () => {
+        await cdpSend('Accessibility.enable').catch(() => {});
+        return Promise.all([
+          cdpSend('Accessibility.getFullAXTree'),
+          options.hudAlreadyHidden ? Promise.resolve(new Set()) : collectHudBackendNodeIds(cdpSend),
+        ]);
+      })();
+      const timed = await withSoftTimeout(axPromise, axTimeoutMs, null);
+      if (timed) {
+        const [axRes, excludedIds] = timed;
+        const built = buildAxTreeFromCdp(axRes?.nodes, maxNodes, excludedIds, { interactiveOnly, startRefIndex: 0 });
+        if (built && built.elements.length > 0) {
+          let pageText = '';
+          if (includeText && typeof wc.executeJavaScript === 'function') {
+            try {
+              pageText = await wc.executeJavaScript(
+                `(document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 6000)`,
+                true
+              );
+            } catch {}
+          }
+          result = {
+            title: typeof wc.getTitle === 'function' ? wc.getTitle() : '',
+            url: typeof wc.getURL === 'function' ? wc.getURL() : '',
+            elements: built.elements,
+            refMap: built.refMap,
+            treeText: built.treeText,
+            text: includeText ? pageText : undefined,
+            source: 'cdp-ax',
+            scope: 'full',
+            scopedToModal: false,
+            lastRefIndex: built.lastRefIndex,
+            ...(built.prunedCount > 0 ? { prunedCount: built.prunedCount } : {}),
+          };
         }
-        result = {
-          title: typeof wc.getTitle === 'function' ? wc.getTitle() : '',
-          url: typeof wc.getURL === 'function' ? wc.getURL() : '',
-          elements: built.elements,
-          refMap: built.refMap,
-          treeText: built.treeText,
-          text: includeText ? pageText : undefined,
-          source: 'cdp-ax',
-        };
       }
     } catch {}
   }
 
   if (!result) {
-    result = await captureDomFallback(wc, maxNodes);
+    result = await captureDomFallback(wc, {
+      maxNodes,
+      interactiveOnly,
+      focusModal: false,
+      includeText,
+      startRefIndex,
+      preserveExistingDomRefs: startRefIndex > 0,
+    });
     if (!includeText) delete result.text;
   }
 
@@ -331,6 +723,7 @@ function diffSnapshots(prevSnap, currSnap) {
     } else if (
       old.value !== el.value ||
       old.checked !== el.checked ||
+      old.pressed !== el.pressed ||
       old.expanded !== el.expanded ||
       old.selected !== el.selected ||
       old.disabled !== el.disabled
@@ -339,8 +732,8 @@ function diffSnapshots(prevSnap, currSnap) {
         ref: el.ref,
         role: el.role,
         name: el.name,
-        before: { value: old.value, checked: old.checked, expanded: old.expanded, disabled: old.disabled },
-        after: { value: el.value, checked: el.checked, expanded: el.expanded, disabled: el.disabled },
+        before: { value: old.value, checked: old.checked, pressed: old.pressed, expanded: old.expanded, disabled: old.disabled, selected: old.selected },
+        after: { value: el.value, checked: el.checked, pressed: el.pressed, expanded: el.expanded, disabled: el.disabled, selected: el.selected },
       });
     }
   }
@@ -364,8 +757,109 @@ function diffSnapshots(prevSnap, currSnap) {
   };
 }
 
+async function healRefInDom(wc, refEntry, doFocus = false) {
+  if (!wc || typeof wc.executeJavaScript !== 'function' || !refEntry || !refEntry.name) return null;
+  const targetName = String(refEntry.name || '').replace(/\s+/g, ' ').trim();
+  if (!targetName) return null;
+  const targetRole = String(refEntry.role || '').toLowerCase();
+  const bindKey = refEntry.domRefId || ('heal_' + (refEntry.ref || Date.now().toString(36)));
+  try {
+    const res = await wc.executeJavaScript(`(() => {
+      const wantName = ${JSON.stringify(targetName.toLowerCase())};
+      const wantRole = ${JSON.stringify(targetRole)};
+      const doFocus = ${JSON.stringify(!!doFocus)};
+      const bindKey = ${JSON.stringify(bindKey)};
+      const baseSel = 'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="searchbox"],[role="combobox"],[role="option"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[contenteditable="true"]';
+      const modals = Array.from(document.querySelectorAll('dialog[open],[role="alertdialog"],[role="dialog"][aria-modal="true"]'))
+        .filter(m => {
+          if (m.closest && m.closest('#__panvo_muse_hud,[data-panvo-hud]')) return false;
+          const r = m.getBoundingClientRect();
+          return r.width >= 40 && r.height >= 30;
+        });
+      const root = modals.length ? modals[modals.length - 1] : document;
+      const queryAllDeep = (startRoot, s, depth = 0, outArr = []) => {
+        if (!startRoot || depth > 6) return outArr;
+        try {
+          const direct = startRoot.querySelectorAll(s);
+          for (let i = 0; i < direct.length; i++) outArr.push(direct[i]);
+          const all = startRoot.querySelectorAll('*');
+          for (let i = 0; i < all.length; i++) {
+            const n = all[i];
+            if (n.shadowRoot && !(n.closest && n.closest('#__panvo_muse_hud,[data-panvo-hud]'))) {
+              queryAllDeep(n.shadowRoot, s, depth + 1, outArr);
+            }
+          }
+        } catch {}
+        return outArr;
+      };
+      const els = queryAllDeep(root, baseSel);
+      const exact = [];
+      for (const el of els) {
+        if (el.closest && el.closest('#__panvo_muse_hud,[data-panvo-hud]')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.01) continue;
+        const tag = el.tagName.toLowerCase();
+        const role = (el.getAttribute('role') || (
+          tag === 'a' ? 'link' :
+          tag === 'button' ? 'button' :
+          tag === 'textarea' ? 'textbox' :
+          tag === 'select' ? 'combobox' :
+          tag === 'input' ? (el.type === 'checkbox' ? 'checkbox' : el.type === 'radio' ? 'radio' : (el.type === 'submit' || el.type === 'button' ? 'button' : 'textbox')) :
+          'generic'
+        )).toLowerCase();
+        if (wantRole && role !== wantRole && !(wantRole === 'generic')) continue;
+        const n = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+        if (n === wantName) exact.push(el);
+      }
+      if (!exact.length) return null;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const inVp = exact.filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+      });
+      const chosen = inVp.length === 1 ? inVp[0] : (exact.length === 1 ? exact[0] : null);
+      if (!chosen) return null;
+      if (!(window.__panvoDomRefs instanceof Map)) window.__panvoDomRefs = new Map();
+      window.__panvoDomRefs.set(bindKey, chosen);
+      try { chosen.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
+      if (doFocus && typeof chosen.focus === 'function') chosen.focus();
+      const r = chosen.getBoundingClientRect();
+      return {
+        __panvoHealed: true,
+        bindKey,
+        focused: doFocus ? (document.activeElement === chosen || (chosen.getRootNode && chosen.getRootNode().activeElement === chosen)) : false,
+        x: Math.round(r.x + r.width / 2),
+        y: Math.round(r.y + r.height / 2),
+      };
+    })()`, true);
+    if (res && res.__panvoHealed === true && Number.isFinite(res.x) && Number.isFinite(res.y)) {
+      refEntry.domRefId = res.bindKey || bindKey;
+      return res;
+    }
+  } catch {}
+  return null;
+}
+
 async function resolveRefPoint(wc, cdpSend, refEntry) {
   if (!refEntry) return null;
+  if (refEntry.domRefId && typeof wc.executeJavaScript === 'function') {
+    try {
+      const pt = await wc.executeJavaScript(`(() => {
+        const el = window.__panvoDomRefs && window.__panvoDomRefs.get(${JSON.stringify(refEntry.domRefId)});
+        if (!el || !el.isConnected) return null;
+        try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 && r.height <= 0) return null;
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+      })()`, true);
+      if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+        return { ...pt, resolvedVia: 'dom-ref' };
+      }
+    } catch {}
+  }
   if (refEntry.backendDOMNodeId && typeof cdpSend === 'function') {
     try {
       await cdpSend('DOM.enable').catch(() => {});
@@ -399,6 +893,8 @@ async function resolveRefPoint(wc, cdpSend, refEntry) {
       }
     } catch {}
   }
+  const healed = await healRefInDom(wc, refEntry, false);
+  if (healed) return { x: healed.x, y: healed.y, resolvedVia: 'semantic-heal' };
   if (refEntry.selector && typeof wc.executeJavaScript === 'function') {
     try {
       const pt = await wc.executeJavaScript(`(() => {
@@ -408,7 +904,7 @@ async function resolveRefPoint(wc, cdpSend, refEntry) {
         const r = el.getBoundingClientRect();
         return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
       })()`, true);
-      if (pt) return { ...pt, resolvedVia: 'dom-selector' };
+      if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) return { ...pt, resolvedVia: 'dom-selector' };
     } catch {}
   }
   if (refEntry.rect && Number.isFinite(refEntry.rect.x)) {
@@ -419,6 +915,18 @@ async function resolveRefPoint(wc, cdpSend, refEntry) {
 
 async function focusRefNode(wc, cdpSend, refEntry) {
   if (!refEntry) return false;
+  if (refEntry.domRefId && typeof wc.executeJavaScript === 'function') {
+    try {
+      const focused = await wc.executeJavaScript(`(() => {
+        const el = window.__panvoDomRefs && window.__panvoDomRefs.get(${JSON.stringify(refEntry.domRefId)});
+        if (!el || !el.isConnected) return false;
+        try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
+        if (typeof el.focus === 'function') el.focus();
+        return document.activeElement === el || (el.getRootNode && el.getRootNode().activeElement === el);
+      })()`, true);
+      if (focused === true) return true;
+    } catch {}
+  }
   if (refEntry.backendDOMNodeId && typeof cdpSend === 'function') {
     try {
       await cdpSend('DOM.enable').catch(() => {});
@@ -427,7 +935,9 @@ async function focusRefNode(wc, cdpSend, refEntry) {
       return true;
     } catch {}
   }
-  const pt = await resolveRefPoint(wc, cdpSend, refEntry);
+  const healed = await healRefInDom(wc, refEntry, true);
+  if (healed && healed.focused) return true;
+  const pt = healed || (await resolveRefPoint(wc, cdpSend, refEntry));
   if (pt && typeof cdpSend === 'function') {
     await cdpSend('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
     await cdpSend('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
@@ -438,6 +948,9 @@ async function focusRefNode(wc, cdpSend, refEntry) {
 
 module.exports = {
   captureAxSnapshot,
+  detectVisibleModal,
+  getDomEpoch,
+  probePageState,
   diffSnapshots,
   resolveRefPoint,
   focusRefNode,

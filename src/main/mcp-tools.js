@@ -27,6 +27,7 @@ const TOOL_SCOPES = {
   browser_upload_file: 'interact',
   browser_key: 'interact',
   browser_scroll: 'interact',
+  browser_batch: 'interact',
   browser_wait: 'interact',
   browser_request_takeover: 'interact',
   browser_request_eval_permission: 'interact',
@@ -54,6 +55,7 @@ const WRITE_TOOLS = new Set([
   'browser_upload_file',
   'browser_key',
   'browser_scroll',
+  'browser_batch',
   'browser_eval',
   'browser_request_takeover',
   'browser_intercept_network',
@@ -72,7 +74,12 @@ const TOOL_DEFINITIONS = [
       'OWNERSHIP LOCK: Read-only tools (browser_list_windows, browser_snapshot, browser_screenshot, browser_get_logs, browser_get_network) can inspect any AI window; all write/mutating tools (navigate, click, type, paste, close, eval, upload, etc.) are strictly locked to the window\'s owner client unless released via browser_release_window. ' +
       'WHEN TO USE: Call this first at the start of a session to see if a window you need is already open (especially by alias) before calling browser_open. ' +
       'WHEN NOT TO USE: Do not poll this repeatedly to detect page changes — use browser_subscribe_changes + browser_poll_events instead.',
-    inputSchema: { type: 'object', properties: {} },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        onlyMine: { type: 'boolean', description: 'Only return AI windows owned by the current client (default false).' },
+      },
+    },
   },
   {
     name: 'browser_open',
@@ -191,16 +198,23 @@ const TOOL_DEFINITIONS = [
   {
     name: 'browser_snapshot',
     description:
-      'Capture a structured Accessibility Tree snapshot of the page with stable element refs (e1, e2, ...), roles, names, states, and optional diff against the previous snapshot. ' +
-      'WHEN TO USE: Always call this BEFORE clicking or typing so you can pass reliable `ref` IDs to browser_click/browser_type/browser_paste (immune to SPA layout shifts). Pass `diff: true` after an action to see only what was added, removed, or changed. ' +
-      'WHEN NOT TO USE: If you need to inspect visual layout, images, charts, or canvas content, use browser_screenshot instead.',
+      'Capture a structured page snapshot with stable element refs (e1, e2, ...), roles, names, states, and optional diff against the previous snapshot. ' +
+      'FAST SCOPING FOR HEAVY SPAs: On complex pages (e.g. Douyin, SaaS dashboards), pass `query` (e.g. `"发布"` or `"封面"` for instant ~20ms in-page text/role lookup), `viewportOnly: true`, `interactiveOnly: true`, or a CSS `selector` (e.g. `"main"`, `"form"`) to use the fast DOM channel instead of scanning the entire document. When a visible modal dialog is open and no `selector` is given, `focusModal: true` (default) automatically scopes to the topmost modal and merges new refs into existing page refs without discarding prior refs. With `diff: true`, unchanged pages hit an in-page DOM epoch cache and return `unchanged: true` immediately. ' +
+      'WHEN TO USE: Call before interacting with a new page or modal, or use `query` to find a specific control fast. ' +
+      'WHEN NOT TO USE: Do NOT re-snapshot after every single input field in a same-page form — reuse existing refs or batch them with `browser_batch`. For visual layout/charts/canvas, use browser_screenshot.',
     inputSchema: {
       type: 'object',
       properties: {
         winId: { type: 'string', description: 'Target window ID or alias.' },
-        diff: { type: 'boolean', description: 'If true, return a compact diff (added/removed/changed refs) compared to the last snapshot of this window.' },
-        includeText: { type: 'boolean', description: 'Include a readable plain-text excerpt of the page (default true).' },
-        maxNodes: { type: 'number', description: 'Maximum AX nodes to include (default 250, max 600).' },
+        diff: { type: 'boolean', description: 'If true, return a compact diff (added/removed/changed refs) compared to the last snapshot of this window (skips innerText and returns unchanged: true immediately if DOM epoch did not change).' },
+        query: { type: 'string', description: 'Fast in-page text/role/placeholder filter (e.g. "发布", "封面", "标题"). Routes directly to the fast DOM channel (~20ms) and merges matched refs into existing same-page refs.' },
+        selector: { type: 'string', description: 'Optional CSS selector to scope the snapshot to a specific container (e.g. "main", "form", "[role=dialog]"). Merges new refs with existing same-page refs.' },
+        viewportOnly: { type: 'boolean', description: 'Only include elements currently visible in the viewport (fast path for heavy SPAs, default false).' },
+        interactiveOnly: { type: 'boolean', description: 'Only include interactive controls (buttons, links, inputs, tabs, etc.), omitting static headings/regions (default false).' },
+        focusModal: { type: 'boolean', description: 'Automatically focus only the topmost visible modal dialog when present and no selector is specified (default true).' },
+        includeText: { type: 'boolean', description: 'Include a readable plain-text excerpt of the page (default true; ignored when diff or query is set).' },
+        forceRefresh: { type: 'boolean', description: 'Bypass the in-page DOM epoch cache and force a fresh snapshot (default false).' },
+        maxNodes: { type: 'number', description: 'Maximum nodes to include (default 250, max 600).' },
       },
       required: ['winId'],
     },
@@ -225,7 +239,8 @@ const TOOL_DEFINITIONS = [
   {
     name: 'browser_click',
     description:
-      'Click an element in an AI window. Prefer `ref` from the latest browser_snapshot (resolves the live DOM node even if the SPA reflowed), falling back to CSS `selector` or viewport `x`/`y`. ' +
+      'Click an element in an AI window. Prefer `ref` from the latest browser_snapshot (resolves the live DOM node and auto-heals across React/Vue re-renders), falling back to CSS `selector` or viewport `x`/`y`. ' +
+      'Returns lightweight `pageChanges` (`urlChanged`, `domChanged`, `modalOpen`, `toasts`) so you immediately see navigation, modal opens, or toast notices without blind re-snapshots. For multi-step sequences (e.g. click + type + click), prefer `browser_batch`. ' +
       'High-risk actions (submit, pay, checkout, delete, publish) automatically pause for user confirmation unless disabled in Settings; when confirmation is triggered, returns a `taskId` you can poll with browser_task_status. ' +
       'Example: `{"winId": "github", "ref": "e14"}`.',
     inputSchema: {
@@ -249,8 +264,8 @@ const TOOL_DEFINITIONS = [
     name: 'browser_type',
     description:
       'Focus an input element (by `ref` or `selector`) and type short text into it, optionally clearing existing text or pressing Enter to submit. ' +
-      'WHEN TO USE: Short inputs like search boxes, usernames, filter fields (example: `{"winId": "github", "ref": "e6", "text": "panvo", "clear": true, "submit": true}`). ' +
-      'WHEN NOT TO USE: For multi-line text, code blocks, Markdown, or rich-text editors (Monaco, CodeMirror, Notion, Slack), use browser_paste instead — it is instant and avoids editor auto-indent glitches.',
+      'WHEN TO USE: Single short input like a search box or filter field (example: `{"winId": "github", "ref": "e6", "text": "panvo", "clear": true, "submit": true}`). Existing same-page refs stay valid after typing, so do not re-snapshot between fields. ' +
+      'WHEN NOT TO USE: For filling multiple form fields at once, use `browser_batch`. For multi-line text, code blocks, Markdown, or rich-text editors, use `browser_paste`.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -268,7 +283,7 @@ const TOOL_DEFINITIONS = [
     name: 'browser_paste',
     description:
       'Instantly paste multi-line text, code, JSON, or rich text into the focused element or a target `ref`/`selector` using native paste / insertText semantics. ' +
-      'WHEN TO USE: Code editors (Monaco, CodeMirror, Ace), rich-text editors (ProseMirror, Quill, Notion, Gmail compose), or any text longer than ~50 characters. ' +
+      'WHEN TO USE: Code editors (Monaco, CodeMirror, Ace), rich-text editors (ProseMirror, Quill, Notion, Gmail compose), or any text longer than ~50 characters. Existing same-page refs stay valid after pasting; for multi-field forms, prefer `browser_batch`. ' +
       'Example: `{"winId": "editor", "ref": "e9", "text": "function hello() {\\n  return 42;\\n}", "clear": true}`.',
     inputSchema: {
       type: 'object',
@@ -331,6 +346,66 @@ const TOOL_DEFINITIONS = [
         to: { type: 'string', enum: ['top', 'bottom'], description: 'Jump directly to top or bottom of page/container.' },
       },
       required: ['winId'],
+    },
+  },
+  {
+    name: 'browser_batch',
+    description:
+      'Execute a sequence of up to 25 interactive steps (`click`, `type`, `paste`, `key`, `scroll`, `wait`) in a single tool call with zero extra LLM round-trips, optionally capturing a compact snapshot at the end. ' +
+      'WHEN TO USE: Filling multi-field forms (title + description + tags), clicking a button then waiting and typing, or any deterministic multi-step UI flow on heavy SPAs (e.g. Douyin Creator, SaaS consoles). ' +
+      'SAFETY: Enforces window ownership lock, tool permissions, and dangerous-action confirmation on every `click` step (pauses cleanly if a dangerous button is reached). ' +
+      'Example: `{"winId": "douyin", "steps": [{"action": "type", "ref": "e12", "text": "标题", "clear": true}, {"action": "paste", "ref": "e15", "text": "正文内容"}, {"action": "click", "ref": "e20"}], "snapshotAfter": true, "snapshotOptions": {"viewportOnly": true, "interactiveOnly": true}}`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        winId: { type: 'string', description: 'Target window ID or alias.' },
+        steps: {
+          type: 'array',
+          description: 'Ordered list of steps (1–25). Each step requires `action` ("click" | "type" | "paste" | "key" | "scroll" | "wait") plus that action\'s parameters.',
+          items: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', enum: ['click', 'type', 'paste', 'key', 'scroll', 'wait', 'navigate'] },
+              url: { type: 'string', description: 'Target URL when action is "navigate" (also useful inside a fallback step).' },
+              ref: { type: 'string' },
+              selector: { type: 'string' },
+              query: { type: 'string', description: 'Fast in-page text/role lookup (with clickable-card fallback) to target an element directly without a prior browser_snapshot.' },
+              visibleOnly: { type: 'boolean', description: 'Prefer visible in-viewport elements when resolving query (default true).' },
+              x: { type: 'number' },
+              y: { type: 'number' },
+              button: { type: 'string', enum: ['left', 'right', 'middle'] },
+              clickCount: { type: 'number' },
+              text: { type: 'string' },
+              clear: { type: 'boolean' },
+              submit: { type: 'boolean' },
+              key: { type: 'string' },
+              modifiers: { type: 'array', items: { type: 'string' } },
+              deltaX: { type: 'number' },
+              deltaY: { type: 'number' },
+              to: { type: 'string', enum: ['top', 'bottom'] },
+              ms: { type: 'number' },
+              waitForChange: { type: 'boolean', description: 'For wait steps: return immediately as soon as the URL or DOM epoch changes after the previous step (default timeoutMs 2000).' },
+              waitForUrlChange: { type: 'boolean', description: 'For wait steps: return immediately as soon as the URL changes after the previous step (default timeoutMs 2000).' },
+              urlIncludes: { type: 'string' },
+              timeoutMs: { type: 'number' },
+              requireConfirm: { type: 'boolean' },
+              confirmReason: { type: 'string' },
+              sensitive: { type: 'boolean', description: 'Mark sensitive/irreversible steps (e.g. password, OTP, payment): disables fallback and immediately aborts with a live viewport snapshot if it fails or times out.' },
+              onError: { type: 'string', enum: ['abort', 'continue'], description: 'Per-step error policy. "abort" disables fallback and stops immediately.' },
+              fallback: { type: 'object', description: 'Optional single-layer Plan B step executed locally if this step fails or times out (ignored when sensitive=true or onError="abort"; nested fallbacks are ignored).' },
+            },
+            required: ['action'],
+          },
+        },
+        stopOnError: { type: 'boolean', description: 'Stop executing remaining steps if a step fails (default true).' },
+        stepDelayMs: { type: 'number', description: 'Delay in ms between steps (default 40, max 2000).' },
+        snapshotAfter: { type: 'boolean', description: 'Capture a compact snapshot right after the batch finishes and include it in the response (default false).' },
+        snapshotOptions: {
+          type: 'object',
+          description: 'Optional snapshot parameters when snapshotAfter is true (`diff`, `selector`, `viewportOnly`, `interactiveOnly`, `focusModal`, `includeText`, `maxNodes`).',
+        },
+      },
+      required: ['winId', 'steps'],
     },
   },
   {
@@ -596,7 +671,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'browser_get_audit_logs',
     description:
-      'Retrieve recent AI operation audit logs showing which AI client called which tool on which window, with status and duration.',
+      'Retrieve recent AI operation audit logs and aggregated performance metrics (`totalCalls`, `avgDurationMs`, `p95DurationMs`, `slowCalls`, `snapshotCacheHitRate`, `healedRefs`, `topSlowTools`) showing which AI client called which tool on which window, with per-phase timing breakdown.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -635,6 +710,7 @@ function formatHudAction(toolName, args = {}, refMeta = null) {
     case 'browser_upload_file': return `正在上传 ${(Array.isArray(args.files) ? args.files.length : (args.filePath ? 1 : 0)) || 1} 个文件`;
     case 'browser_key': return `正在按键 ${args.key || ''}`;
     case 'browser_scroll': return '正在滚动页面';
+    case 'browser_batch': return `正在批量执行 ${Array.isArray(args.steps) ? args.steps.length : 0} 步操作`;
     case 'browser_wait': return args.text ? `等待「${shortText(args.text, 14)}」` : '正在等待页面就绪';
     case 'browser_eval': return '正在执行页面脚本';
     case 'browser_request_eval_permission': return args.wait ? 'AI 等待你操作' : '正在申请脚本执行权限';
@@ -693,6 +769,7 @@ const TOOL_PERMISSION_GROUPS = [
       { name: 'browser_upload_file', label: '上传本地文件', desc: '仅限 ~/Downloads 与临时目录（写锁）', defaultState: 'ask' },
       { name: 'browser_key', label: '发送按键/快捷键', desc: '发送单个按键或组合键（写锁）', defaultState: 'allow' },
       { name: 'browser_scroll', label: '滚动页面', desc: '滚动视口或指定容器（写锁）', defaultState: 'allow' },
+      { name: 'browser_batch', label: '批量执行多步操作', desc: '一次连续执行多步点击/填表/粘贴/按键/滚动/等待（写锁，保留危险确认）', defaultState: 'allow' },
       { name: 'browser_wait', label: '等待页面就绪', desc: '等待选择器、文本、URL 或固定延时', defaultState: 'allow' },
     ],
   },

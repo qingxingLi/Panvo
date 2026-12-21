@@ -33,7 +33,7 @@ function execInHudWorld(wc, code) {
 
 const I18N = {
   'zh-CN': {
-    name: '小灵',
+    name: 'Muse',
     operating: '正在操作',
     inControl: '你已接管',
     pausedSuffix: '已暂停',
@@ -59,7 +59,7 @@ const I18N = {
     },
   },
   'zh-TW': {
-    name: '小靈',
+    name: 'Muse',
     operating: '正在操作',
     inControl: '你已接管',
     pausedSuffix: '已暫停',
@@ -178,7 +178,7 @@ function resolveAvatarByKey(ctx, key) {
   if (!k) return '';
   if (k.startsWith('data:image/')) return k;
   const clean = k.replace(/^preset:/i, '').toLowerCase();
-  if (clean === 'muse' || clean === 'xiaoling') return getMuseAvatarDataUrl(ctx) || BUILTIN_SVG_AVATARS.ai;
+  if (clean === 'muse') return getMuseAvatarDataUrl(ctx) || BUILTIN_SVG_AVATARS.ai;
   if (clean === 'codex' || clean === 'chatgpt' || clean === 'gpt') return BUILTIN_SVG_AVATARS.openai;
   if (BUILTIN_SVG_AVATARS[clean]) return BUILTIN_SVG_AVATARS[clean];
   return '';
@@ -187,7 +187,7 @@ function resolveAvatarByKey(ctx, key) {
 function inferPresetKeyFromName(nameOrId) {
   const s = String(nameOrId || '').toLowerCase();
   if (!s) return 'ai';
-  if (/muse|小灵|小靈/.test(s)) return 'muse';
+  if (/muse/.test(s)) return 'muse';
   if (/claude|anthropic/.test(s)) return 'claude';
   if (/gemini|google/.test(s)) return 'gemini';
   if (/codex|openai|chatgpt|gpt/.test(s)) return 'openai';
@@ -222,7 +222,7 @@ function resolveAgentMeta(ctx, t, opts = {}, s = I18N['zh-CN']) {
     t?.aiOwnerClientId === 'muse' ||
     t?.profileId === 'muse' ||
     prof?.id === 'muse' ||
-    /^(muse|muse\s*助理|小灵|小靈)$/i.test(rawName);
+    /^(muse|muse\s*助理)$/i.test(rawName);
 
   const displayName = isMuseAgent ? s.name : (rawName || s.name);
   const accentColor = String(opts.accentColor || t?.aiOwnerColor || prof?.color || '#0074e8').trim() || '#0074e8';
@@ -344,6 +344,9 @@ function buildInjectScript(payload) {
       .root[data-watch="1"] .shield {
         pointer-events: auto;
         cursor: default;
+      }
+      .root.cdp-bypass .shield {
+        pointer-events: none !important;
       }
       .bar-wrap {
         position: fixed;
@@ -508,8 +511,9 @@ function buildInjectScript(payload) {
 
       const shield = document.createElement('div');
       shield.className = 'shield';
-      shield.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); }, true);
-      shield.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); }, true);
+      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart'].forEach(evtName => {
+        shield.addEventListener(evtName, (ev) => { ev.preventDefault(); ev.stopPropagation(); }, true);
+      });
       root.appendChild(shield);
 
       const frame = document.createElement('div');
@@ -637,6 +641,7 @@ function getWebContents(t) {
 function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
   const { ctx, t } = normalizeCtxTab(a, b);
   if (!isAiHudEligible(ctx, t)) return;
+  if (t?.humanTakeover) return;
   const wc = getWebContents(t);
   if (!wc) return;
   let actionKey = 'default';
@@ -681,6 +686,7 @@ function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
         t._museHudActiveUntil = 0;
         hideMuseHud(ctx, t);
       }, holdMs);
+      if (t._museHudTimer.unref) t._museHudTimer.unref();
     }
   }
 
@@ -698,6 +704,7 @@ function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
     sub,
     btnText: s.takeover,
   });
+  wc._panvoWatchShield = isWatchOnly;
   execInHudWorld(wc, script);
 }
 
@@ -731,6 +738,7 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
     sub: pausedText,
     btnText: s.done,
   });
+  wc._panvoWatchShield = false;
   execInHudWorld(wc, script);
 }
 
@@ -747,23 +755,52 @@ function hideMuseHud(a, b) {
   }
   const wc = getWebContents(t);
   if (!wc) return;
+  wc._panvoWatchShield = false;
   execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) el.remove(); })();`);
+}
+
+const PIP_SHIELD_ID = '__panvo_ai_pip_shield__';
+const cdpInputBypassDepth = new WeakMap();
+
+function isCdpInputActive(wcOrTab) {
+  const wc = getWebContents(wcOrTab);
+  if (!wc) return false;
+  return (cdpInputBypassDepth.get(wc) || 0) > 0;
 }
 
 function syncAiPipWheelGuard(t) {
   const wc = getWebContents(t);
   if (!wc) return;
-  const block = !!(t && t.aiManaged && t.aiPip);
+  const block = !!(t && t.aiManaged && t.aiPip && !t.humanTakeover);
+  wc._panvoPipGuarded = block;
   execInHudWorld(wc, `(() => {
-    window.__panvoAiPipBlockWheel = ${block ? 'true' : 'false'};
-    if (!window.__panvoAiPipWheelHooked) {
-      window.__panvoAiPipWheelHooked = true;
-      window.addEventListener('wheel', (ev) => {
-        if (window.__panvoAiPipBlockWheel && !window.__panvoAiPipAllowCdpWheel) {
+    const BLOCK = ${block ? 'true' : 'false'};
+    const SHIELD_ID = ${JSON.stringify(PIP_SHIELD_ID)};
+    window.__panvoAiPipBlockWheel = BLOCK;
+    window.__panvoAiPipBlockInput = BLOCK;
+    let shield = document.getElementById(SHIELD_ID);
+    if (BLOCK) {
+      if (!shield) {
+        shield = document.createElement('div');
+        shield.id = SHIELD_ID;
+        shield.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:transparent;pointer-events:auto;cursor:zoom-in;user-select:none;-webkit-user-select:none;';
+        (document.documentElement || document.body)?.appendChild(shield);
+      }
+      shield.style.pointerEvents = window.__panvoAiCdpInputBypass ? 'none' : 'auto';
+    } else if (shield) {
+      shield.remove();
+    }
+    if (!window.__panvoAiPipInputHooked) {
+      window.__panvoAiPipInputHooked = true;
+      const blockEv = (ev) => {
+        if ((window.__panvoAiPipBlockInput || window.__panvoAiPipBlockWheel) && !window.__panvoAiCdpInputBypass && !window.__panvoAiPipAllowCdpWheel) {
           ev.preventDefault();
           ev.stopImmediatePropagation();
         }
-      }, { capture: true, passive: false });
+      };
+      ['wheel', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'keydown', 'keypress', 'beforeinput', 'submit'].forEach(type => {
+        window.addEventListener(type, blockEv, { capture: true, passive: false });
+      });
     }
   })();`);
 }
@@ -771,7 +808,43 @@ function syncAiPipWheelGuard(t) {
 function setAiPipCdpWheelBypass(wcOrTab, allow) {
   const wc = getWebContents(wcOrTab);
   if (!wc) return Promise.resolve();
-  return execInHudWorld(wc, `(() => { window.__panvoAiPipAllowCdpWheel = ${allow ? 'true' : 'false'}; })();`);
+  const prev = cdpInputBypassDepth.get(wc) || 0;
+  const next = allow ? prev + 1 : Math.max(0, prev - 1);
+  if (next === 0) cdpInputBypassDepth.delete(wc); else cdpInputBypassDepth.set(wc, next);
+  if (allow && prev === 0 && next === 1 && wc._panvoPipGuarded === false && !wc._panvoWatchShield) {
+    wc._panvoBypassSkipped = true;
+    return Promise.resolve();
+  }
+  if (!allow && next === 0 && wc._panvoBypassSkipped) {
+    wc._panvoBypassSkipped = false;
+    return Promise.resolve();
+  }
+  if (allow && prev > 0) return Promise.resolve();
+  if (!allow && next > 0) return Promise.resolve();
+  const active = next > 0;
+  return execInHudWorld(wc, `(() => {
+    const active = ${active ? 'true' : 'false'};
+    window.__panvoAiPipAllowCdpWheel = active;
+    window.__panvoAiCdpInputBypass = active;
+    const s = document.getElementById(${JSON.stringify(PIP_SHIELD_ID)});
+    if (s) s.style.pointerEvents = active ? 'none' : (window.__panvoAiPipBlockInput ? 'auto' : 'none');
+    const hud = document.getElementById(${JSON.stringify(HUD_ID)});
+    const root = hud?.shadowRoot?.querySelector('.root');
+    if (root) root.classList.toggle('cdp-bypass', active);
+  })();`);
+}
+
+async function withAiCdpInputBypass(wcOrTab, fn) {
+  let t = null;
+  await Promise.race([
+    setAiPipCdpWheelBypass(wcOrTab, true),
+    new Promise(r => { t = setTimeout(r, 150); if (t.unref) t.unref(); }),
+  ]).finally(() => { if (t) clearTimeout(t); });
+  try {
+    return await fn();
+  } finally {
+    Promise.resolve(setAiPipCdpWheelBypass(wcOrTab, false)).catch(() => {});
+  }
 }
 
 function syncMuseHudOnLoad(a, b) {
@@ -815,30 +888,51 @@ function refreshAllMuseHuds(ctx, langOverride) {
   }
 }
 
+const hudHiddenDepth = new WeakMap();
+
 async function withMuseHudHidden(wcOrTab, fn) {
   const wc = wcOrTab?.view?.webContents || wcOrTab;
   const canToggle = wc && typeof wc.executeJavaScript === 'function' && !wc.isDestroyed();
   if (canToggle) {
-    await execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) el.style.display = 'none'; })();`);
+    const prev = hudHiddenDepth.get(wc) || 0;
+    hudHiddenDepth.set(wc, prev + 1);
+    if (prev === 0) {
+      await execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) el.style.display = 'none'; })();`);
+    }
   }
   try {
     return await fn();
   } finally {
-    if (canToggle && !wc.isDestroyed()) {
-      await execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) el.style.display = ''; })();`);
+    if (canToggle) {
+      const next = Math.max(0, (hudHiddenDepth.get(wc) || 1) - 1);
+      if (next === 0) {
+        hudHiddenDepth.delete(wc);
+        if (!wc.isDestroyed()) {
+          await execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) el.style.display = ''; })();`);
+        }
+      } else {
+        hudHiddenDepth.set(wc, next);
+      }
     }
   }
 }
 
 module.exports = {
   HUD_ID,
+  PIP_SHIELD_ID,
   BUILTIN_SVG_AVATARS,
+  getMuseAvatarDataUrl,
+  resolveAvatarByKey,
   isAiHudEligible,
+  isCdpInputActive,
   showMuseHud,
   showMuseTakeoverHud,
   hideMuseHud,
   syncAiPipWheelGuard,
+  syncAiPipInputGuard: syncAiPipWheelGuard,
   setAiPipCdpWheelBypass,
+  setAiCdpInputBypass: setAiPipCdpWheelBypass,
+  withAiCdpInputBypass,
   syncMuseHudOnLoad,
   refreshAllMuseHuds,
   clearMuseHudTimer,

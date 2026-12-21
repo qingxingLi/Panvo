@@ -608,7 +608,8 @@ api.onMenuAction(a=>{
   else if(a==='local-cmd-wallpaper-sync'){
     api.getStore().then(st=>{
       if(st?.settings){store.settings.bingIdx=st.settings.bingIdx;store.settings.customWallpaper=st.settings.customWallpaper;}
-      loadBingWallpaper(store.settings.bingIdx||0,false);
+      applyStoredWallpaper({notifyError:true});
+      if(windows.has('sys:settings')&&(setTab==='appearance'||setTab==='wallpaper'))fillSystem('settings');
     }).catch(()=>{});
   }
   else if(a==='settings-network'){setTab='network';openSystem('settings')}
@@ -806,23 +807,22 @@ api.onMcpEvent?.(d=>{
     const key='ai:'+d.winId+':'+Date.now();
     const initPr=aiPipRect();
     const W=makeWindow(key,{title:d.title||'AI 协同窗口',kind:'web',url:d.url||'about:blank',width:initPr.width,height:initPr.height,noFocus:true,onOpenDone:()=>reflowAiPipWindows()});
-    W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=true;W.pinned=true;W.dockUrl=d.url||'';
+    W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=true;W.pinned=false;W.dockUrl=d.url||'';
     W.aiLocation=loc;
     W.aiAlias=d.alias||'';W.aiOwnerClientName=d.ownerClientName||'';W.aiOwnerColor=d.ownerColor||'';
     W.tabs=[{id:d.winId,url:d.url||'',title:d.title||'AI 协同窗口',favicon:''}];
-    W.el.classList.add('is-ai','ai-pip','pinned');
+    W.el.classList.add('is-ai','ai-pip');
+    bumpWinZ(W);
     window.panvoWinElements?.registerElement?.(W.id,loc,{alias:W.aiAlias});
     if(loc==='drawer'){
       W.el.classList.add('in-drawer');
       api.winBounds(W.id,null);
     }else if(d.desktopBounds&&Number.isFinite(d.desktopBounds.x)&&Number.isFinite(d.desktopBounds.y)&&Number.isFinite(d.desktopBounds.width)&&Number.isFinite(d.desktopBounds.height)){
       W._customDesktopBounds={...d.desktopBounds};
-      if(++zPinTop>255)zPinTop=155;
-      Object.assign(W.el.style,{left:d.desktopBounds.x+'px',top:d.desktopBounds.y+'px',width:d.desktopBounds.width+'px',height:d.desktopBounds.height+'px',zIndex:zPinTop});
+      Object.assign(W.el.style,{left:d.desktopBounds.x+'px',top:d.desktopBounds.y+'px',width:d.desktopBounds.width+'px',height:d.desktopBounds.height+'px'});
     }else{
       const pr=aiPipRect(W);
-      if(++zPinTop>255)zPinTop=155;
-      Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px',zIndex:zPinTop});
+      Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px'});
     }
     const hudTxt=W.el.querySelector('.ai-hud-txt');
     if(hudTxt)hudTxt.textContent=idleHudLabel(W);
@@ -918,11 +918,13 @@ api.onMcpEvent?.(d=>{
     else window.panvoAiDrawer?.onWindowClosed?.(d.winId);
     return;
   }
-  const revealAiWin=async(ek,ew)=>{
+  const revealAiWin=async(ek,ew,opts=null)=>{
     if(!ew||ew.closing)return;
+    const mcpOpts=opts?.takeover?{takeover:true}:null;
     if(ew.aiLocation==='drawer'){
       if(window.panvoAiDrawer?.expandFromDrawer){
         await window.panvoAiDrawer.expandFromDrawer(ew.id,ek);
+        if(mcpOpts)api.mcpSetMode?.(ew.id,'normal',null,mcpOpts).catch(()=>{});
         return;
       }
       ew.aiReturnLocation='drawer';
@@ -930,7 +932,8 @@ api.onMcpEvent?.(d=>{
       if(ew.closing)return;
       window.panvoAiDrawer?.applyWindowLocation?.(ew,'desktop',undefined,'drawer');
     }
-    if(ew.aiPip)setAiPipMode(ew,false);
+    if(ew.aiPip)setAiPipMode(ew,false,true,mcpOpts);
+    else if(mcpOpts)api.mcpSetMode?.(ew.id,'normal',null,mcpOpts).catch(()=>{});
     if(ew.minimized)showWindow(ek);else focusWindow(ek);
   };
   if(d.type==='ai-window-focus'){
@@ -1114,7 +1117,7 @@ api.onMcpEvent?.(d=>{
     card.querySelector('[data-tk-focus]')?.addEventListener('click',()=>{
       card.remove();
       const entry=findAiWin(d.winId);
-      if(entry)revealAiWin(entry[0],entry[1]);
+      if(entry)revealAiWin(entry[0],entry[1],{takeover:true});
       layoutViews();
     });
     card.querySelector('[data-tk-done]')?.addEventListener('click',async()=>{
@@ -1148,7 +1151,7 @@ api.onMcpEvent?.(d=>{
     card.querySelector('[data-lg-ignore]')?.addEventListener('click',()=>{card.remove();layoutViews();});
     card.querySelector('[data-lg-takeover]')?.addEventListener('click',()=>{card.remove();
       const entry=findAiWin(d.winId);
-      if(entry)revealAiWin(entry[0],entry[1]);
+      if(entry)revealAiWin(entry[0],entry[1],{takeover:true});
       layoutViews();
     });
     host.prepend(card);
@@ -1231,17 +1234,7 @@ document.addEventListener('click',e=>{
   applySettings();renderDesktop();applyUILanguage();renderDock();
   api.getBadges?.().then(d=>{if(d){siteBadges=d.badges||{};badgeBgSites=d.bgSites||{};syncDesktopBadges();renderDock()}}).catch(()=>{});
   api.storeData().then(d=>{if(d?.sites){if(!storeData)storeData=d.sites;rebuildKnownSubdomainSets(storeData);syncDesktopBadges();renderDock()}}).catch(()=>{});
-  if(store.settings.customWallpaper){
-    if(String(store.settings.customWallpaper).startsWith('builtin:')){
-      const bid=String(store.settings.customWallpaper).slice(8);
-      const bw=findPanvoWallpaper(bid);
-      if(bw)applyWallpaperSrc(panvoWallpaperDataUri(bid),bw.name,bw.sub);
-      else loadBingWallpaper(store.settings.bingIdx||0,false);
-    }else{
-      applyWallpaperSrc(store.settings.customWallpaper,'自定义本地壁纸','本地图片');
-    }
-  }
-  else loadBingWallpaper(store.settings.bingIdx||0,false);
+  applyStoredWallpaper();
   const hasWidgetKind=kind=>Array.isArray(store?.widgets)&&store.widgets.some(w=>w&&(w.id===kind||w.kind===kind)&&w.enabled!==false);
   if(hasWidgetKind('weather'))refreshAllWeathers(false);
   if(hasWidgetKind('clock'))refreshCalendar(false);
