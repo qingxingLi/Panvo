@@ -42,6 +42,7 @@ jobs:
         run: npm ci
 
       - name: Lint & Unit Tests
+        timeout-minutes: 5
         run: |
           npm run lint:syntax
           npm test
@@ -80,6 +81,7 @@ jobs:
         run: npm ci
 
       - name: Lint & Unit Tests
+        timeout-minutes: 5
         run: |
           npm run lint:syntax
           npm test

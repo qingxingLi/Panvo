@@ -1488,11 +1488,12 @@ test('mcp: error page uses logical URL in savedAiWindows/snapshot/screenshot and
 
 test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), resetToolPermissions, and allowEval sync', async () => {
   const keepAlive = setInterval(() => {}, 25);
+  let mcp = null;
   try {
     const fakeStore = {
       settings: {
         mcp: {
-          enabled: true,
+          enabled: false,
           port: 19527,
           token: 'panvo_master_perm_test_1234567890',
           allowEval: false,
@@ -1536,7 +1537,7 @@ test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), re
     });
 
     let saveCount = 0;
-    const mcp = createMcpManager({
+    mcp = createMcpManager({
       app: { getVersion: () => '1.0.7' },
       wins,
       getMainWin: () => fakeMainWin,
@@ -1559,7 +1560,7 @@ test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), re
     assert.equal(st0.toolPermissions.ai_download_file, 'ask');
 
     // 2. Setting a tool to 'deny' blocks immediately with TOOL_DISABLED
-    mcp.updateConfig({ toolPermissions: { browser_list_windows: 'deny' } });
+    await mcp.updateConfig({ toolPermissions: { browser_list_windows: 'deny' } });
     const deniedList = await mcp.handleJsonRpc({
       jsonrpc: '2.0', id: 1, method: 'tools/call',
       params: { name: 'browser_list_windows', arguments: {} },
@@ -1574,7 +1575,7 @@ test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), re
     }, masterCtx);
     // Switch to 'ask' first
     await askDenyP;
-    mcp.updateConfig({ toolPermissions: { browser_list_windows: 'ask' } });
+    await mcp.updateConfig({ toolPermissions: { browser_list_windows: 'ask' } });
 
     const askDenyP2 = mcp.handleJsonRpc({
       jsonrpc: '2.0', id: 3, method: 'tools/call',
@@ -1619,17 +1620,17 @@ test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), re
     assert.ok(rendererEvents.some(e => e.type === 'tool-permission-updated' && e.toolName === 'browser_list_windows' && e.state === 'allow'));
 
     // 6. allowEval <-> toolPermissions.browser_eval bidirectional sync
-    mcp.updateConfig({ allowEval: true });
+    await mcp.updateConfig({ allowEval: true });
     assert.equal(mcp.getStatus().allowEval, true);
     assert.equal(mcp.getStatus().toolPermissions.browser_eval, 'allow');
 
-    mcp.updateConfig({ toolPermissions: { browser_eval: 'deny' } });
+    await mcp.updateConfig({ toolPermissions: { browser_eval: 'deny' } });
     assert.equal(mcp.getStatus().allowEval, false);
     assert.equal(mcp.getStatus().toolPermissions.browser_eval, 'deny');
 
     // 7. resetToolPermissions restores defaults and sets allowEval=false
-    mcp.updateConfig({ allowEval: true, toolPermissions: { browser_close: 'allow' } });
-    mcp.updateConfig({ resetToolPermissions: true });
+    await mcp.updateConfig({ allowEval: true, toolPermissions: { browser_close: 'allow' } });
+    await mcp.updateConfig({ resetToolPermissions: true });
     const stReset = mcp.getStatus();
     assert.equal(stReset.allowEval, false);
     assert.equal(stReset.toolPermissions.browser_eval, 'deny');
@@ -1637,6 +1638,7 @@ test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), re
     assert.equal(stReset.toolPermissions.browser_list_windows, 'allow');
   } finally {
     clearInterval(keepAlive);
+    await mcp?.stop?.().catch?.(() => {});
   }
 });
 
