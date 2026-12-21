@@ -1976,7 +1976,7 @@ api.onPopAction(async({act,id,k,v})=>{
     if(!next)return;
     const st=winState.find(x=>x.id===W.id);
     if(st)st.pref={...(st.pref||{}),...next};
-    else if(W.siteKey){store.sitePrefs=store.sitePrefs||{};store.sitePrefs[W.siteKey]={...(store.sitePrefs[W.siteKey]||{}),...next};}
+    else if(!W.aiManaged&&W.siteKey){store.sitePrefs=store.sitePrefs||{};store.sitePrefs[W.siteKey]={...(store.sitePrefs[W.siteKey]||{}),...next};}
   };
   if(act==='zoom'){
     if(k==='in')api.zoom(W.id,0.1);

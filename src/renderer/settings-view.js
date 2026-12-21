@@ -101,7 +101,7 @@ const SET_GROUPS=[
 ];
 const SET_SEARCH_INDEX=[
   {tab:'general',title:'默认搜索引擎',desc:'11 个内置引擎与自定义网址添加',kw:'搜索 引擎 必应 google bing 百度 自定义'},
-  {tab:'general',title:'启动行为与默认浏览模式',desc:'恢复上次窗口、工作区自启、自动手机/电脑模式阈值、设为默认浏览器',kw:'启动 恢复 工作区 默认浏览器 自动 手机 电脑 阈值'},
+  {tab:'general',title:'启动行为、关闭行为与默认浏览模式',desc:'恢复上次窗口、工作区自启、关闭主窗口最小化到托盘、自动手机/电脑模式阈值、设为默认浏览器',kw:'启动 恢复 工作区 关闭 托盘 后台 最小化 退出 默认浏览器 自动 手机 电脑 阈值'},
   {tab:'general',title:'下载设置',desc:'自定义下载保存目录与下载前询问',kw:'下载 路径 目录 保存 download'},
   {tab:'general',title:'语言与字体',desc:'界面语言、网页默认字体与字号调节',kw:'语言 字体 字号 font language'},
   {tab:'general',title:'快捷键速查',desc:'全局与窗口操作快捷键一览',kw:'快捷键 手势 ⌘ 键盘'},
@@ -256,6 +256,17 @@ function settingsPane(){
           <div class="set-ctl">
             <select class="set-sel" id="set-startup-ws">
               ${getWorkspaceGroups().map(g=>`<option value="${esc(g.id)}"${(s.startupWorkspaceId||getWorkspaceGroups()[0]?.id)===g.id?' selected':''}>${esc(g.name)} (${g.sites.length})</option>`).join('')}
+            </select>
+          </div>
+        </div>`:''}
+        ${_isWinPlatform?`
+        <div class="setrow">
+          <span class="set-lbl">关闭主窗口时</span><div class="sp"></div>
+          <div class="set-ctl">
+            <select class="set-sel" id="set-win-close-action">
+              <option value="ask"${(!s.winCloseAction||s.winCloseAction==='ask')?' selected':''}>每次询问</option>
+              <option value="tray"${s.winCloseAction==='tray'?' selected':''}>最小化到后台托盘</option>
+              <option value="quit"${s.winCloseAction==='quit'?' selected':''}>直接退出 Panvo</option>
             </select>
           </div>
         </div>`:''}

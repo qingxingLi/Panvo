@@ -478,9 +478,9 @@ async function captureDomFallback(wc, maxNodesOrOpts = 250) {
         tag === 'input' ? (el.type === 'checkbox' ? 'checkbox' : el.type === 'radio' ? 'radio' : (el.type === 'submit' || el.type === 'button' ? 'button' : 'textbox')) :
         /^h[1-6]$/.test(tag) ? 'heading' : 'generic'
       )).toLowerCase();
-      const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+      const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.getAttribute('data-placeholder') || el.title || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
       if (queryTokens.length) {
-        const hay = (name + ' ' + role + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.value || '')).toLowerCase();
+        const hay = (name + ' ' + role + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('data-placeholder') || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.value || '')).toLowerCase();
         let allMatch = true;
         for (let t = 0; t < queryTokens.length; t++) {
           if (!hay.includes(queryTokens[t])) { allMatch = false; break; }
@@ -810,7 +810,7 @@ async function healRefInDom(wc, refEntry, doFocus = false) {
           'generic'
         )).toLowerCase();
         if (wantRole && role !== wantRole && !(wantRole === 'generic')) continue;
-        const n = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+        const n = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.getAttribute('data-placeholder') || el.title || '').replace(/\\s+/g, ' ').trim().toLowerCase();
         if (n === wantName) exact.push(el);
       }
       if (!exact.length) return null;

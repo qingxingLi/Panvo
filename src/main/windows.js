@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, WebContentsView, webFrameMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, ShareMenu } = require('electron');
+const { app, BrowserWindow, WebContentsView, webFrameMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, ShareMenu, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -13,6 +13,192 @@ const logger = require('./logger');
 
 const SRC_DIR = path.join(__dirname, '..');
 const CONNECT_TIMEOUT_MS = 15000;
+
+function normalizeMuseMessageText(raw) {
+  return String(raw || '').replace(/\s+/g, ' ').trim();
+}
+
+function diffMuseAppendedMessages(prevSeq, curSeq) {
+  const prev = Array.isArray(prevSeq) ? prevSeq : [];
+  const cur = Array.isArray(curSeq) ? curSeq : [];
+  if (!cur.length) return [];
+  if (!prev.length) return cur.slice();
+  const maxK = Math.min(prev.length, cur.length);
+  for (let k = maxK; k >= 1; k--) {
+    let ok = true;
+    for (let i = 0; i < k; i++) {
+      if (prev[prev.length - k + i] !== cur[i]) { ok = false; break; }
+    }
+    if (ok) return cur.slice(k);
+  }
+  if (cur.length > prev.length) return cur.slice(prev.length);
+  if (cur.length === 1 && cur[0] !== prev[prev.length - 1]) return cur.slice();
+  return [];
+}
+
+function createMuseUnreadTracker() {
+  let seeded = false;
+  let isPrewarm = false;
+  let baseline = [];
+  let busyStartSeq = null;
+  let unreadCount = 0;
+  let pendingSig = '';
+  let pendingMsgs = [];
+  let pendingStableTicks = 0;
+  let lastActiveTasks = 0;
+  let lastMsgCommitAt = 0;
+
+  return {
+    getUnreadCount() {
+      return unreadCount;
+    },
+    beginMinimize({ prewarm = false } = {}) {
+      seeded = false;
+      isPrewarm = Boolean(prewarm);
+      baseline = [];
+      busyStartSeq = null;
+      pendingSig = '';
+      pendingMsgs = [];
+      pendingStableTicks = 0;
+      lastActiveTasks = 0;
+      if (isPrewarm) unreadCount = 0;
+    },
+    reset() {
+      seeded = false;
+      isPrewarm = false;
+      baseline = [];
+      busyStartSeq = null;
+      unreadCount = 0;
+      pendingSig = '';
+      pendingMsgs = [];
+      pendingStableTicks = 0;
+      lastActiveTasks = 0;
+      lastMsgCommitAt = 0;
+    },
+    observe({ messages = [], busy = false, activeTasks = 0, now = Date.now() } = {}) {
+      const cur = (Array.isArray(messages) ? messages : [])
+        .map(normalizeMuseMessageText)
+        .filter(t => t.length >= 2)
+        .slice(-12);
+      const liveTasks = Math.max(0, Number(activeTasks) || 0);
+      const taskJustFinished = lastActiveTasks > 0 && liveTasks === 0;
+      lastActiveTasks = liveTasks;
+      const effBusy = Boolean(busy) || liveTasks > 0;
+
+      if (!seeded) {
+        if (isPrewarm) {
+          // Cold-start prewarm: wait until idle & rendered, then silently seed baseline (never notify on history)
+          if (effBusy) return { unreadCount, delta: 0, notify: null };
+          const sig = cur.join('\u0001');
+          if (sig !== pendingSig) {
+            pendingSig = sig;
+            pendingStableTicks = 1;
+            return { unreadCount, delta: 0, notify: null };
+          }
+          pendingStableTicks++;
+          if (pendingStableTicks >= 2) {
+            baseline = cur.slice();
+            seeded = true;
+            pendingSig = '';
+            pendingStableTicks = 0;
+          }
+          return { unreadCount, delta: 0, notify: null };
+        }
+        if (effBusy) {
+          // User minimized right while Muse was already replying: capture pre-reply baseline so the finished reply counts as +1
+          if (busyStartSeq === null) {
+            busyStartSeq = cur.slice();
+          } else if (cur.length > busyStartSeq.length) {
+            baseline = busyStartSeq.slice();
+            seeded = true;
+            busyStartSeq = null;
+          } else if (
+            cur.length > 0
+            && cur.length === busyStartSeq.length
+            && cur[cur.length - 1] !== busyStartSeq[busyStartSeq.length - 1]
+          ) {
+            baseline = busyStartSeq.slice(0, -1);
+            seeded = true;
+            busyStartSeq = null;
+          }
+          return { unreadCount, delta: 0, notify: null };
+        }
+        if (busyStartSeq !== null) {
+          // Finished replying between minimize and first idle tick
+          const lastChanged = cur.length > 0
+            && cur.length === busyStartSeq.length
+            && cur[cur.length - 1] !== busyStartSeq[busyStartSeq.length - 1];
+          baseline = lastChanged ? busyStartSeq.slice(0, -1) : busyStartSeq.slice();
+          seeded = true;
+          busyStartSeq = null;
+          // Fall through to evaluate `cur` against `baseline`
+        } else {
+          baseline = cur.slice();
+          seeded = true;
+          return { unreadCount, delta: 0, notify: null };
+        }
+      }
+
+      if (!cur.length) {
+        if (taskJustFinished && !isPrewarm && now - lastMsgCommitAt > 3000) {
+          return { unreadCount, delta: 0, notify: { reason: 'task_done', delta: 0, unreadCount, preview: '' } };
+        }
+        return { unreadCount, delta: 0, notify: null };
+      }
+
+      const appended = diffMuseAppendedMessages(baseline, cur);
+      if (!appended.length) {
+        pendingSig = '';
+        pendingMsgs = [];
+        pendingStableTicks = 0;
+        if (taskJustFinished && !isPrewarm && now - lastMsgCommitAt > 3000) {
+          return { unreadCount, delta: 0, notify: { reason: 'task_done', delta: 0, unreadCount, preview: cur[cur.length - 1] || '' } };
+        }
+        return { unreadCount, delta: 0, notify: null };
+      }
+
+      if (effBusy) {
+        // Still streaming / running browser task: wait until settled before counting or notifying
+        pendingSig = appended.join('\u0001');
+        pendingMsgs = appended;
+        pendingStableTicks = 0;
+        return { unreadCount, delta: 0, notify: null };
+      }
+
+      const sig = appended.join('\u0001');
+      if (sig === pendingSig) {
+        pendingStableTicks++;
+      } else {
+        pendingSig = sig;
+        pendingMsgs = appended;
+        pendingStableTicks = 1;
+      }
+
+      if (pendingStableTicks < 2) {
+        return { unreadCount, delta: 0, notify: null };
+      }
+
+      const delta = pendingMsgs.length;
+      const preview = pendingMsgs[pendingMsgs.length - 1] || '';
+      baseline = cur.slice();
+      unreadCount = Math.min(999, unreadCount + delta);
+      pendingSig = '';
+      pendingMsgs = [];
+      pendingStableTicks = 0;
+      lastMsgCommitAt = now;
+      return {
+        unreadCount,
+        delta,
+        notify: {
+          reason: taskJustFinished ? 'task_done' : 'message',
+          delta,
+          unreadCount,
+          preview,
+        },
+      };
+    },
+  };
+}
 
 function describeLoadError(code, desc, opts = {}) {
   const isLan = !!opts.isLan;
@@ -211,7 +397,8 @@ function initWindows(ctx) {
   }
 
   function isMobileActive(t, pref) {
-    const p = pref || ctx.getSitePref(t?.siteKey);
+    const p = pref || ctx.getWinSitePref(t);
+    if (t?.aiManaged) return p.browseMode === 'mobile';
     return p.browseMode === 'mobile' || (p.browseMode === 'auto' && t?.autoMode === 'mobile');
   }
   function calcAiPipZoom(t, availW) {
@@ -403,7 +590,7 @@ function initWindows(ctx) {
   async function applySiteExtensions(t) {
     if (!t || !t.view || t.view.webContents.isDestroyed()) return;
     const wc = t.view.webContents;
-    const pref = ctx.getSitePref(t.siteKey);
+    const pref = ctx.getWinSitePref(t);
     const ext = pref.extensions || {};
     for (const key of t.cssKeys || []) { try { await wc.removeInsertedCSS(key); } catch {} }
     t.cssKeys = [];
@@ -597,8 +784,8 @@ function initWindows(ctx) {
   function createWin(url, siteKeyHint, reuseId, forceIncognito, profileId, opts) {
     const id = reuseId || ctx.nextId++;
     const initialKey = siteKeyHint || ctx.siteKeyOf(url);
-    const pref = ctx.getSitePref(initialKey);
     const isAi = !!opts?.aiManaged;
+    const pref = isAi ? ctx.getAiDefaultSitePref() : ctx.getSitePref(initialKey);
     const isIncog = !isAi && (!!forceIncognito || !!pref.incognito || pref.browseMode === 'incognito');
     const profId = (!isIncog && profileId && profileId !== 'default') ? String(profileId).replace(/[^a-zA-Z0-9_-]/g, '') : '';
     const profObj = profId ? (ctx.store?.profiles || []).find(p => p && p.id === profId) : null;
@@ -625,7 +812,7 @@ function initWindows(ctx) {
       view, wcId: wc.id, url: '', title: isAi ? 'AI 协同窗口' : '新窗口', favicon: '', loading: false, canBack: false, canFwd: false,
       zoom: initZoom, effectiveZoom: initZoom, autoFit: isAi ? true : (pref.autoFit !== false),
       aiNormalZoom: 1, aiAutoFit: true, pipContentW: 0,
-      muted: !!pref.muted, audible: false,
+      muted: isAi ? false : !!pref.muted, audible: false,
       incognito: isIncog, profileId: profId, aiManaged: isAi, lastActiveAt: Date.now(), sleeping: false, sleepingUrl: '',
       siteKey: initialKey, visible: false, bounds: null, cssKeys: [], fitTimer: null,
     };
@@ -652,7 +839,7 @@ function initWindows(ctx) {
     }
     if (t.muted) wc.setAudioMuted(true);
     const autoTh = Math.min(720, Math.max(460, Number(ctx.store?.settings?.autoMobileWidth) || 560));
-    if (pref.browseMode === 'mobile' || (pref.browseMode === 'auto' && (pref.width || 1160) <= autoTh)) {
+    if (!isAi && (pref.browseMode === 'mobile' || (pref.browseMode === 'auto' && (pref.width || 1160) <= autoTh))) {
       t.autoMode = 'mobile';
       wc.setUserAgent(ctx.MOBILE_UA, ctx.getAcceptLanguages());
     } else {
@@ -672,8 +859,10 @@ function initWindows(ctx) {
       const k = ctx.siteKeyOf(t.url);
       if (k && (!t.siteKey || (t._allowCrossNavUntil && Date.now() < t._allowCrossNavUntil))) {
         t.siteKey = k;
-        const p0 = ctx.getSitePref(k);
-        if (p0.muted && !t.muted) { t.muted = true; wc.setAudioMuted(true); }
+        if (!t.aiManaged) {
+          const p0 = ctx.getSitePref(k);
+          if (p0.muted && !t.muted) { t.muted = true; wc.setAudioMuted(true); }
+        }
       }
       if (!t.incognito && !t.aiManaged && t.siteKey && t.url && !t.url.startsWith('about:')) {
         const p = ctx.getSitePref(t.siteKey);
@@ -726,6 +915,9 @@ function initWindows(ctx) {
     wc.on('dom-ready', () => {
       if (t.aiManaged) syncAiPipWheelGuard(t);
     });
+    wc.on('did-frame-finish-load', () => {
+      if (t.aiManaged) syncAiPipWheelGuard(t);
+    });
     wc.on('did-finish-load', () => {
       clearLoadWatch();
       applySiteExtensions(t);
@@ -734,7 +926,7 @@ function initWindows(ctx) {
       if (!t.aiManaged && !t.incognito && MUSE_HOST_RE.test(String(wc.getURL() || ''))) {
         try { ctx.onMuseWebTabLoaded?.(wc); } catch {}
       }
-      if (ctx.getSitePref(t.siteKey).browseMode === 'reader') applyReaderMode(t, true);
+      if (ctx.getWinSitePref(t).browseMode === 'reader') applyReaderMode(t, true);
       clearTimeout(t.fitTimer);
       t.fitTimer = setTimeout(() => applyAutoFit(t), 200);
       clearTimeout(t.fitTimer2);
@@ -772,6 +964,7 @@ function initWindows(ctx) {
       t._lastHttpStatusText = String(httpStatusText || '');
       t.naturalContentW = 0; t.pipContentW = 0; t._lastFitW = 0; t._fitResetCount = 0; t.isMobileViewport = false;
       sync();
+      if (t.aiManaged) syncAiPipWheelGuard(t);
       if (!t.incognito) ctx.addHistory(u, wc.getTitle(), { aiManaged: !!t.aiManaged, aiClientName: t.aiOwnerClientName || '', profileId: t.profileId || '' });
     });
     wc.on('did-navigate-in-page', () => {
@@ -1674,6 +1867,12 @@ function initWindows(ctx) {
       }
     });
     ctx.win.on('focus', () => { if (ctx.edgeView && !edgeGuideTimer) startEdgeGuideLoop(); });
+    ctx.win.on('close', (ev) => {
+      ctx.handleWinClose?.(ev);
+    });
+    if (process.platform === 'win32') {
+      ctx.ensureWinTray?.();
+    }
     ctx.win.on('closed', () => {
       ctx.rendererExternalUrlReady = false;
       clearHtmlFsTimers();
@@ -1863,8 +2062,13 @@ function initWindows(ctx) {
   let extOrbName = 'Muse';
   let extOrbActivity = '';
   let extOrbPollTimer = null;
+  let extOrbPollBusy = false;
   let extOrbDirectUntil = 0;
   let extOrbClearTimer = null;
+  const museUnreadTracker = createMuseUnreadTracker();
+  let museUnreadLoggedSeed = false;
+  const activeMuseNotifications = new Set();
+  let lastMuseOsNotifyAt = 0;
   function getMuseOrbLabel() {
     return (extOrbActivity || '').trim() || (extOrbName || 'Muse').trim() || 'Muse';
   }
@@ -1877,6 +2081,96 @@ function initWindows(ctx) {
   function stopMuseOrbPoll() {
     if (extOrbPollTimer) { clearInterval(extOrbPollTimer); extOrbPollTimer = null; }
   }
+  function pushMuseOrbUnread(count = museUnreadTracker.getUnreadCount()) {
+    const n = Math.max(0, Math.min(999, Number(count) || 0));
+    if (extAvatarView?.webContents && !extAvatarView.webContents.isDestroyed()) {
+      extAvatarView.webContents.executeJavaScript(`window.__setMuseUnread?.(${n})`).catch(() => {});
+    }
+  }
+  function closeMuseNotifications() {
+    for (const n of [...activeMuseNotifications]) {
+      activeMuseNotifications.delete(n);
+      try { n.close(); } catch {}
+    }
+  }
+  function clearMuseUnread() {
+    museUnreadTracker.reset();
+    museUnreadLoggedSeed = false;
+    pushMuseOrbUnread(0);
+    closeMuseNotifications();
+  }
+  function beginMuseMinimizeTracking({ prewarm = false } = {}) {
+    museUnreadTracker.beginMinimize({ prewarm });
+    museUnreadLoggedSeed = false;
+    pushMuseOrbUnread(museUnreadTracker.getUnreadCount());
+  }
+  function sendMuseSystemNotification({ reason = 'message', delta = 1, unreadCount = 1, preview = '' } = {}) {
+    const notifyCfg = Object.assign(
+      { enabled: true, dnd: false, sound: true, preview: 'always', cooldownSec: 6 },
+      ctx.store?.settings?.notifications || {}
+    );
+    if (notifyCfg.enabled === false || notifyCfg.dnd === true) return false;
+    const now = Date.now();
+    const cooldownMs = Math.min(30000, Math.max(3000, (Number(notifyCfg.cooldownSec) || 6) * 1000));
+    if (now - lastMuseOsNotifyAt < cooldownMs) return false;
+    if (!Notification || typeof Notification.isSupported !== 'function' || !Notification.isSupported()) return false;
+    const lang = ctx.store?.settings?.language || 'zh-CN';
+    const isEn = lang === 'en-US';
+    const isTw = lang === 'zh-TW';
+    const name = (extOrbName || 'Muse').trim() || 'Muse';
+    const title = reason === 'task_done'
+      ? (isEn ? `${name} · Task Completed` : (isTw ? `${name} · 瀏覽器任務已完成` : `${name} · 浏览器任务已完成`))
+      : (unreadCount > 1
+        ? (isEn ? `${name} (${unreadCount} unread)` : (isTw ? `${name}（${unreadCount} 則未讀）` : `${name}（${unreadCount} 条未读）`))
+        : name);
+    const mainFocused = Boolean(ctx.win && !ctx.win.isDestroyed() && ctx.win.isFocused());
+    const hidePreview = notifyCfg.preview === 'never' || (notifyCfg.preview === 'unlocked' && !mainFocused);
+    const cleanPreview = normalizeMuseMessageText(preview).slice(0, 96);
+    const fallbackBody = reason === 'task_done'
+      ? (isEn ? 'Browser task finished. Click to view.' : (isTw ? '任務已完成，點擊展開查看' : '任务已完成，点击展开查看'))
+      : (isEn
+        ? `Received ${Math.max(1, delta)} new message${delta > 1 ? 's' : ''}`
+        : (isTw ? `收到 ${Math.max(1, delta)} 則新訊息` : `收到 ${Math.max(1, delta)} 条新消息`));
+    const body = (!hidePreview && cleanPreview) ? cleanPreview : fallbackBody;
+    let icon = undefined;
+    try {
+      const avSrc = resolveMuseOrbAvatar();
+      if (avSrc && avSrc.startsWith('data:image/')) {
+        const img = nativeImage.createFromDataURL(avSrc);
+        if (img && !img.isEmpty()) icon = img;
+      }
+    } catch {}
+    try {
+      const n = new Notification({
+        title,
+        body,
+        silent: notifyCfg.sound === false,
+        ...(icon ? { icon } : {}),
+      });
+      lastMuseOsNotifyAt = now;
+      activeMuseNotifications.add(n);
+      n.on('click', () => {
+        activeMuseNotifications.delete(n);
+        try {
+          if (ctx.win && !ctx.win.isDestroyed()) {
+            if (ctx.win.isMinimized()) ctx.win.restore();
+            ctx.win.show();
+            ctx.win.focus();
+          }
+          toggleExtDrawer({ forceOpen: true });
+        } catch {}
+      });
+      n.on('close', () => { activeMuseNotifications.delete(n); });
+      n.show();
+      if (process.platform === 'darwin' && !mainFocused) {
+        try { app.dock?.bounce?.('informational'); } catch {}
+      }
+      return true;
+    } catch (err) {
+      logger.debug('muse', 'OS notification failed', { error: String(err?.message || err) });
+      return false;
+    }
+  }
   function pushMuseOrbStatus() {
     const labelJson = JSON.stringify(getMuseOrbLabel());
     const nmJson = JSON.stringify(extOrbName || 'Muse');
@@ -1884,6 +2178,7 @@ function initWindows(ctx) {
     if (extAvatarView?.webContents && !extAvatarView.webContents.isDestroyed()) {
       extAvatarView.webContents.executeJavaScript(`window.__setMuseOrbStatus?.(${nmJson}, ${actJson}, ${labelJson})`).catch(() => {});
     }
+    pushMuseOrbUnread();
     if (extPopupMinimized) positionExtAvatar();
   }
   function setMuseOrbActivity(text, holdMs = 7000) {
@@ -1913,7 +2208,8 @@ function initWindows(ctx) {
   }
   let extAvatarLastCheckAt = 0;
   async function pollMuseActivityOnce(view) {
-    if (!extPopupMinimized || !view?.webContents || view.webContents.isDestroyed()) return;
+    if (!extPopupMinimized || extOrbPollBusy || !view?.webContents || view.webContents.isDestroyed()) return;
+    extOrbPollBusy = true;
     try {
       const frames = view.webContents.mainFrame?.framesInSubtree || [];
       const mf = frames.find(f => f && !f.isDestroyed() && MUSE_HOST_RE.test(String(f.url || '')));
@@ -1946,9 +2242,10 @@ function initWindows(ctx) {
             if (!nameRect || r.height < nameRect.height) { nameEl = el; nameRect = r; nameTxt = raw; }
           }
         }
-        // 1. Only inspect status text strictly inside the compact floating mascot widget container (never scrolled chat bubbles underneath)
+        // Locate floating mascot widget & composer subtrees first so bubble/status scanning excludes them
+        let widgetRoot = null;
         if (nameEl) {
-          let widgetRoot = nameEl.parentElement;
+          widgetRoot = nameEl.parentElement;
           let cur = widgetRoot;
           for (let i = 0; i < 4 && cur && cur !== document.body; i++) {
             const pr = cur.getBoundingClientRect();
@@ -1959,18 +2256,8 @@ function initWindows(ctx) {
               break;
             }
           }
-          if (widgetRoot && widgetRoot !== document.body) {
-            const wNodes = widgetRoot.querySelectorAll('div,span,p,button');
-            for (let i = 0; i < wNodes.length; i++) {
-              const el = wNodes[i];
-              if (el === nameEl || el.children.length > 1 || !isVisible(el)) continue;
-              const raw = (el.innerText || '').trim().replace(/\\s+/g, ' ');
-              if (!raw || raw === nameTxt || raw.length < 2 || raw.length > 28 || NOISE_RE.test(raw) || REPLY_QUOTE_RE.test(raw)) continue;
-              if (ACTIVE_RE.test(raw)) return [nameTxt || 'Muse', raw];
-            }
-          }
+          if (widgetRoot === document.body) widgetRoot = null;
         }
-        // 2. Check explicit active-progress phrases in the viewport (strictly matching ACTIVE_RE, never composer reply-quote banners or chat messages)
         let composerRoot = null;
         const compInp = document.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
         if (compInp) {
@@ -1981,38 +2268,112 @@ function initWindows(ctx) {
           }
           composerRoot = cur;
         }
-        let bestActive = null;
-        for (let i = 0; i < els.length; i++) {
-          const el = els[i];
-          if (el.children.length > 1 || !isVisible(el)) continue;
-          if (composerRoot && composerRoot.contains(el)) continue;
-          if (el.closest('textarea, input, [contenteditable="true"], [role="textbox"], [data-panvo-tab-chip="1"], [data-panvo-status-bar="1"]')) continue;
-          const r = el.getBoundingClientRect();
-          if (r.height > 44) continue;
-          const raw = (el.innerText || '').trim();
-          if (!raw || raw.includes('\\n') || raw.length < 2 || raw.length > 28 || NOISE_RE.test(raw) || REPLY_QUOTE_RE.test(raw)) continue;
-          if (ACTIVE_RE.test(raw)) {
-            if (!bestActive || r.top > bestActive.top) bestActive = { text: raw, top: r.top };
+        // Collect assistant-side reply bubbles (left-aligned rounded bubbles anywhere in chat DOM, including off-fold while hidden)
+        const collectAssistantMessages = () => {
+          const TASK_CARD_RE = /^(?:浏览器\\s*·|Browser\\s*·|\\d+\\s*条(?:新)?消息|\\d+\\s+new\\s+messages?$|让\\s*Muse\\s*控制此标签页|Panvo\\s+Local\\s+Command)/i;
+          const nodes = document.querySelectorAll('article, [role="article"], [data-role*="assistant" i], [data-sender*="assistant" i], div');
+          const cands = [];
+          for (let i = 0; i < nodes.length; i++) {
+            const el = nodes[i];
+            if (composerRoot && composerRoot.contains(el)) continue;
+            if (widgetRoot && widgetRoot.contains(el)) continue;
+            if (el.closest('header, nav, button, textarea, input, [contenteditable="true"], [role="textbox"], [data-panvo-tab-chip="1"], [data-panvo-status-bar="1"]')) continue;
+            const st = getComputedStyle(el);
+            if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.1) continue;
+            if (st.position === 'fixed' || st.position === 'sticky') continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 32 || r.height < 22 || r.height > Math.max(vh * 1.8, 900)) continue;
+            if (r.width > vw * 0.90) continue;
+            const leftGap = r.left;
+            const rightGap = vw - r.right;
+            // Left-aligned assistant bubble: hugged near left edge and strictly closer to left than right
+            if (leftGap < -4 || leftGap > vw * 0.22 || leftGap + 2 >= rightGap) continue;
+            const bg = st.backgroundColor || '';
+            const hasBubbleBg = bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)';
+            // Grouped chat bubbles often have small 4px left corners and 18px right corners; inspect max across all 4 corners
+            const maxRadius = Math.max(
+              parseFloat(st.borderTopLeftRadius) || 0,
+              parseFloat(st.borderTopRightRadius) || 0,
+              parseFloat(st.borderBottomLeftRadius) || 0,
+              parseFloat(st.borderBottomRightRadius) || 0
+            );
+            const isExplicitAssistant = el.matches('article, [role="article"], [data-role*="assistant" i], [data-sender*="assistant" i]');
+            if (!isExplicitAssistant && !(hasBubbleBg && maxRadius >= 8)) continue;
+            const txt = (el.innerText || '').trim().replace(/\\s+/g, ' ');
+            if (!txt || txt.length < 2 || txt.length > 2000) continue;
+            if (txt === nameTxt || NOISE_RE.test(txt) || ACTIVE_RE.test(txt) || REPLY_QUOTE_RE.test(txt) || TASK_CARD_RE.test(txt)) continue;
+            cands.push({ el, text: txt.slice(0, 240) });
+          }
+          // Prefer innermost bubble elements so an outer rounded container never swallows individual replies
+          const leaf = cands.filter(c => !cands.some(other => other !== c && c.el.contains(other.el)));
+          return leaf.slice(-12).map(item => item.text);
+        };
+        const messages = collectAssistantMessages();
+        let actText = '';
+        let busy = false;
+        // 1. Only inspect status text strictly inside the compact floating mascot widget container (never scrolled chat bubbles underneath)
+        if (widgetRoot) {
+          const wNodes = widgetRoot.querySelectorAll('div,span,p,button');
+          for (let i = 0; i < wNodes.length; i++) {
+            const el = wNodes[i];
+            if (el === nameEl || el.children.length > 1 || !isVisible(el)) continue;
+            const raw = (el.innerText || '').trim().replace(/\\s+/g, ' ');
+            if (!raw || raw === nameTxt || raw.length < 2 || raw.length > 28 || NOISE_RE.test(raw) || REPLY_QUOTE_RE.test(raw)) continue;
+            if (ACTIVE_RE.test(raw)) { actText = raw; busy = true; break; }
           }
         }
-        if (bestActive) return [nameTxt || 'Muse', bestActive.text];
+        // 2. Check explicit active-progress phrases in the viewport (strictly matching ACTIVE_RE, never composer reply-quote banners or chat messages)
+        if (!actText) {
+          let bestActive = null;
+          for (let i = 0; i < els.length; i++) {
+            const el = els[i];
+            if (el.children.length > 1 || !isVisible(el)) continue;
+            if (composerRoot && composerRoot.contains(el)) continue;
+            if (el.closest('textarea, input, [contenteditable="true"], [role="textbox"], [data-panvo-tab-chip="1"], [data-panvo-status-bar="1"]')) continue;
+            const r = el.getBoundingClientRect();
+            if (r.height > 44) continue;
+            const raw = (el.innerText || '').trim();
+            if (!raw || raw.includes('\\n') || raw.length < 2 || raw.length > 28 || NOISE_RE.test(raw) || REPLY_QUOTE_RE.test(raw)) continue;
+            if (ACTIVE_RE.test(raw)) {
+              if (!bestActive || r.top > bestActive.top) bestActive = { text: raw, top: r.top };
+            }
+          }
+          if (bestActive) { actText = bestActive.text; busy = true; }
+        }
         // 3. Visible stop-generating button indicates Muse is actively replying
-        const stopBtn = document.querySelector('button[aria-label*="停止"], button[aria-label*="stop" i], button[title*="停止"], button[title*="stop" i]');
-        if (stopBtn && isVisible(stopBtn)) {
-          return [nameTxt || 'Muse', '正在回复…'];
+        if (!actText) {
+          const stopBtn = document.querySelector('button[aria-label*="停止"], button[aria-label*="stop" i], button[title*="停止"], button[title*="stop" i]');
+          if (stopBtn && isVisible(stopBtn)) {
+            actText = '正在回复…';
+            busy = true;
+          }
         }
         // 4. Hidden internal status bar only when explicitly running in tabs
-        const sb = document.querySelector('[data-panvo-status-bar="1"]');
-        const stTxt = (sb?.textContent || '').trim();
-        if (stTxt && /(正在\\s*\\d+\\s*个标签页|is running in)/i.test(stTxt)) {
-          return [nameTxt || 'Muse', stTxt.slice(0, 28)];
+        if (!actText) {
+          const sb = document.querySelector('[data-panvo-status-bar="1"]');
+          const stTxt = (sb?.textContent || '').trim();
+          if (stTxt && /(正在\\s*\\d+\\s*个标签页|is running in)/i.test(stTxt)) {
+            actText = stTxt.slice(0, 28);
+            busy = true;
+          }
         }
-        // 5. Idle: return mascot name only so pill resets cleanly to "Muse"
-        return [nameTxt || 'Muse'];
+        return { name: nameTxt || 'Muse', activity: actText, busy, messages };
       })()`, false).catch(() => null);
+      let nextName = '';
+      let nextAct = '';
+      let isBusy = false;
+      let assistantMessages = null;
       if (Array.isArray(res) && res.length > 0) {
-        const nextName = (res[0] || '').slice(0, 18) || extOrbName;
-        const nextAct = (res.slice(1).join(' · ') || '').slice(0, 32);
+        nextName = (res[0] || '').slice(0, 18) || extOrbName;
+        nextAct = (res.slice(1).join(' · ') || '').slice(0, 32);
+        isBusy = Boolean(nextAct);
+      } else if (res && typeof res === 'object') {
+        nextName = String(res.name || '').slice(0, 18) || extOrbName;
+        nextAct = String(res.activity || '').slice(0, 32);
+        isBusy = Boolean(res.busy || nextAct);
+        if (Array.isArray(res.messages)) assistantMessages = res.messages;
+      }
+      if (nextName) {
         if (!nextAct && Date.now() < extOrbDirectUntil) {
           if (nextName !== extOrbName) {
             extOrbName = nextName;
@@ -2024,12 +2385,43 @@ function initWindows(ctx) {
           pushMuseOrbStatus();
         }
       }
+      if (assistantMessages !== null) {
+        let activeTasks = 0;
+        try {
+          const st = await view.webContents.executeJavaScript(`(async () => {
+            try {
+              const r = await chrome?.storage?.session?.get?.('muse.status');
+              return Number(r?.['muse.status']?.node?.activeTasks) || 0;
+            } catch { return 0; }
+          })()`, false).catch(() => 0);
+          activeTasks = Number(st) || 0;
+        } catch {}
+        const prevUnread = museUnreadTracker.getUnreadCount();
+        const obs = museUnreadTracker.observe({
+          messages: assistantMessages,
+          busy: isBusy,
+          activeTasks,
+        });
+        if (!museUnreadLoggedSeed && assistantMessages.length > 0) {
+          museUnreadLoggedSeed = true;
+          logger.info('muse-unread', 'poll-sample', { msgCount: assistantMessages.length, busy: isBusy, activeTasks, last: (assistantMessages[assistantMessages.length - 1] || '').slice(0, 48) });
+        }
+        if (obs.unreadCount !== prevUnread) {
+          pushMuseOrbUnread(obs.unreadCount);
+        }
+        if (obs.notify) {
+          const sent = sendMuseSystemNotification(obs.notify);
+          logger.info('muse-unread', 'notify', { unreadCount: obs.unreadCount, delta: obs.delta, reason: obs.notify.reason, sent });
+        }
+      }
       const now = Date.now();
       if (!extAvatarUrl || now - extAvatarLastCheckAt > 6000) {
         extAvatarLastCheckAt = now;
         captureMuseAvatar(view).catch(() => {});
       }
-    } catch {}
+    } catch {} finally {
+      extOrbPollBusy = false;
+    }
   }
   function startMuseOrbPoll(view) {
     stopMuseOrbPoll();
@@ -2250,9 +2642,10 @@ function initWindows(ctx) {
     extAvatarView.webContents.executeJavaScript(`window.__setMuseAvatar?.(${srcJson})`).catch(() => {});
     pushMuseOrbStatus();
   }
-  function museAvatarHTML(dark, avatarSrc) {
+  function museAvatarHTML(dark, avatarSrc, initUnread = 0) {
     const initSrc = JSON.stringify(avatarSrc || '');
     const initLbl = JSON.stringify(getMuseOrbLabel());
+    const initCount = Math.max(0, Math.min(999, Number(initUnread) || 0));
     return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
       *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;font-family:-apple-system,"SF Pro Text","PingFang SC","Microsoft YaHei UI",sans-serif}
       html,body{width:100%;height:100%;overflow:hidden;background:transparent}
@@ -2261,16 +2654,28 @@ function initWindows(ctx) {
         background:rgba(58,54,48,.86);backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);
         border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:background .15s}
       .pill:hover{background:rgba(68,64,58,.92)}
-      .orb{width:44px;height:44px;border-radius:50%;flex:none;background:#fff;
+      .orb-wrap{position:relative;width:44px;height:44px;flex:none}
+      .orb{width:44px;height:44px;border-radius:50%;background:#fff;
         display:flex;align-items:center;justify-content:center;overflow:hidden}
       .orb img{width:100%;height:100%;object-fit:cover;object-position:center top;display:none;-webkit-user-drag:none;user-select:none;pointer-events:none}
       .orb.has-img img{display:block}
       .orb .fb{color:#4f46e5;font-size:18px;font-weight:700}
       .orb.has-img .fb{display:none}
+      .badge{position:absolute;top:-2px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;
+        background:#ff3b30;color:#fff;font-size:11px;font-weight:700;line-height:15px;
+        display:none;align-items:center;justify-content:center;text-align:center;
+        border:1.5px solid rgba(58,54,48,.94);box-shadow:0 1px 4px rgba(0,0,0,.35);
+        pointer-events:none;z-index:2;transform-origin:center}
+      .badge.show{display:flex}
+      .badge.pop{animation:badgePop .32s cubic-bezier(.34,1.56,.64,1)}
+      @keyframes badgePop{0%{transform:scale(.5)}100%{transform:scale(1)}}
       .lbl{flex:1;min-width:0;font-size:14.5px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     </style></head><body class="${dark ? 'dark' : ''}">
       <div class="pill" id="wrap" title="点击展开 Muse（可自由拖动位置）">
-        <div class="orb" id="orb"><img id="av" alt="Muse" draggable="false"><span class="fb">M</span></div>
+        <div class="orb-wrap">
+          <div class="orb" id="orb"><img id="av" alt="Muse" draggable="false"><span class="fb">M</span></div>
+          <span class="badge" id="badge"></span>
+        </div>
         <div class="lbl" id="lbl"></div>
       </div>
     <script>
@@ -2278,7 +2683,9 @@ function initWindows(ctx) {
       const orb = document.getElementById('orb');
       const av = document.getElementById('av');
       const lbl = document.getElementById('lbl');
+      const badge = document.getElementById('badge');
       let activeSrc = '';
+      let prevUnread = 0;
       window.__setMuseAvatar = src => {
         const next = String(src || '').trim();
         if (!next) {
@@ -2302,8 +2709,27 @@ function initWindows(ctx) {
       window.__setMuseOrbStatus = (name, activity, label) => {
         lbl.textContent = label || activity || name || 'Muse';
       };
+      window.__setMuseUnread = count => {
+        const n = Math.max(0, Math.min(999, Number(count) || 0));
+        if (n > 0) {
+          badge.textContent = n > 99 ? '99+' : String(n);
+          badge.classList.add('show');
+          wrap.title = 'Muse（' + n + ' 条未读消息，点击展开）';
+          if (n > prevUnread) {
+            badge.classList.remove('pop');
+            void badge.offsetWidth;
+            badge.classList.add('pop');
+          }
+        } else {
+          badge.textContent = '';
+          badge.classList.remove('show', 'pop');
+          wrap.title = '点击展开 Muse（可自由拖动位置）';
+        }
+        prevUnread = n;
+      };
       window.__setMuseAvatar(${initSrc});
       window.__setMuseOrbStatus('', '', ${initLbl});
+      window.__setMuseUnread(${initCount});
       let down = false;
       const finish = () => {
         if (!down) return;
@@ -2357,7 +2783,10 @@ function initWindows(ctx) {
       stopExtAvatarDrag(false);
       if (extAvatarView === view) extAvatarView = null;
     });
-    awc.loadURL(museAvatarHTML(nativeTheme.shouldUseDarkColors, resolveMuseOrbAvatar())).catch(() => {});
+    awc.on('did-finish-load', () => {
+      pushMuseOrbUnread();
+    });
+    awc.loadURL(museAvatarHTML(nativeTheme.shouldUseDarkColors, resolveMuseOrbAvatar(), museUnreadTracker.getUnreadCount())).catch(() => {});
     return view;
   }
   function formatMuseAccelBadge(accel) {
@@ -3420,6 +3849,7 @@ function initWindows(ctx) {
       try { extShellView?.setVisible(false); } catch {}
       commitMinimize();
     }
+    if (!wasMinimized) beginMuseMinimizeTracking({ prewarm: false });
     startMuseOrbPoll(viewRef);
     if (wasMinimized) captureMuseAvatar(viewRef).catch(() => {});
     return { ok: true, open: false, pinned: true, minimized: true };
@@ -3680,6 +4110,7 @@ function initWindows(ctx) {
         extPopupPinned = true;
         if (ctx.extPopupMeta) ctx.extPopupMeta.pinned = true;
         stopMuseOrbPoll();
+        clearMuseUnread();
         try { extAvatarView?.setVisible(false); } catch {}
         const toRect = b ? getExtDrawerBounds(b) : null;
         positionExtDrawer();
@@ -3790,6 +4221,7 @@ function initWindows(ctx) {
     stopExtDrawerDrag();
     stopExtAvatarDrag(false);
     stopMuseOrbPoll();
+    clearMuseUnread();
     cancelExtMorph();
     extPopupPinned = false;
     extPopupMinimized = false;
@@ -3830,6 +4262,7 @@ function initWindows(ctx) {
       extPopupMinimized = false;
       if (ctx.extPopupMeta) ctx.extPopupMeta.pinned = true;
       stopMuseOrbPoll();
+      clearMuseUnread();
       try { extAvatarView?.setVisible(false); } catch {}
       positionExtDrawer();
       if (ctx.extPopupMeta?.useCmdChannel) {
@@ -3950,6 +4383,7 @@ function initWindows(ctx) {
         try { ctx.win.contentView.addChildView(av); } catch {}
         try { av.setVisible(true); } catch {}
       }
+      beginMuseMinimizeTracking({ prewarm: true });
       startMuseOrbPoll(view);
     }
     const isMuseFrameUrl = u => /^https?:\/\/([^/]+\.)?(muse\.ai|museai\.com)(\/|$)/i.test(String(u || ''));
@@ -5031,6 +5465,72 @@ function initWindows(ctx) {
     const stopMuseRevealPoll = () => { if (museRevealPoll) { clearInterval(museRevealPoll); museRevealPoll = null; } };
     if (isMuse) {
       logger.info(`[muse-timing] start prewarm=${!!prewarm} url=${targetUrl}`);
+      try {
+        if (pwc.debugger && typeof pwc.debugger.sendCommand === 'function' && typeof pwc.debugger.on === 'function' && !pwc.debugger.isAttached()) {
+          pwc.debugger.attach('1.3');
+          let netLogs = 0;
+          const netCap = 120;
+          const reqMeta = new Map();
+          const cleanUrl = (u) => {
+            const s = String(u || '');
+            const q = s.indexOf('?');
+            return (q >= 0 ? s.slice(0, q) : s).slice(0, 160);
+          };
+          const logNet = (kind, meta) => {
+            if (netLogs >= netCap) return;
+            netLogs++;
+            logger.info('muse-net', kind, meta);
+          };
+          pwc.debugger.on('message', (_ev, method, params, sessionId) => {
+            if (method === 'Target.attachedToTarget' && params?.sessionId) {
+              const sid = params.sessionId;
+              const tUrl = cleanUrl(params?.targetInfo?.url);
+              logNet('target-attached', { type: params?.targetInfo?.type, url: tUrl });
+              pwc.debugger.sendCommand('Network.enable', {}, sid).catch(() => {});
+              pwc.debugger.sendCommand('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sid).catch(() => {});
+            } else if (method === 'Network.webSocketCreated') {
+              logNet('ws-open', { url: cleanUrl(params?.url), hasSid: !!sessionId });
+            } else if (method === 'Network.webSocketFrameReceived') {
+              const op = params?.response?.opcode;
+              const payload = String(params?.response?.payloadData || '');
+              logNet('ws-recv', { op, len: payload.length, preview: payload.slice(0, 260) });
+            } else if (method === 'Network.eventSourceMessageReceived') {
+              const data = String(params?.data || '');
+              logNet('sse-recv', { eventName: params?.eventName, len: data.length, preview: data.slice(0, 260) });
+            } else if (method === 'Network.responseReceived') {
+              const rType = String(params?.type || '');
+              const rawUrl = String(params?.response?.url || '');
+              const mime = String(params?.response?.mimeType || '');
+              if ((rType === 'Fetch' || rType === 'XHR' || rType === 'EventSource' || /stream|event-stream|json/i.test(mime)) && !/\.(js|css|png|jpg|jpeg|svg|woff2?|ico|wasm)(\?|$)/i.test(rawUrl)) {
+                const cUrl = cleanUrl(rawUrl);
+                logNet('http-resp', { type: rType, status: params?.response?.status, mime: mime.slice(0, 48), url: cUrl });
+                if (params?.requestId && (/json|event-stream|text/i.test(mime))) {
+                  reqMeta.set(`${sessionId || ''}:${params.requestId}`, { url: cUrl, sid: sessionId || '' });
+                  if (reqMeta.size > 200) reqMeta.delete(reqMeta.keys().next().value);
+                }
+              }
+            } else if (method === 'Network.loadingFinished' && params?.requestId) {
+              const key = `${sessionId || ''}:${params.requestId}`;
+              const meta = reqMeta.get(key);
+              if (meta) {
+                reqMeta.delete(key);
+                if (netLogs < netCap) {
+                  pwc.debugger.sendCommand('Network.getResponseBody', { requestId: params.requestId }, meta.sid || undefined)
+                    .then((res) => {
+                      const body = String(res?.body || '');
+                      logNet('http-body', { url: meta.url, b64: !!res?.base64Encoded, len: body.length, preview: body.slice(0, 260) });
+                    })
+                    .catch(() => {});
+                }
+              }
+            }
+          });
+          pwc.debugger.sendCommand('Network.enable', {}).catch(() => {});
+          pwc.debugger.sendCommand('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }).catch(() => {});
+        }
+      } catch (err) {
+        logger.warn('muse-net', 'probe-attach-failed', { error: String(err?.message || err) });
+      }
       pwc.once('dom-ready', () => {
         logger.info(`[muse-timing] dom-ready +${Date.now() - museBootAt}ms prewarm=${!!prewarm}`);
         applyMuseShellCss();
@@ -5909,4 +6409,4 @@ function initWindows(ctx) {
   Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, ensureToastView, estimateToastWidth, stopSwitcherModWatch });
 }
 
-module.exports = { initWindows, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml };
+module.exports = { initWindows, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml, createMuseUnreadTracker, diffMuseAppendedMessages };

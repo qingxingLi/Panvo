@@ -31,6 +31,26 @@ function execInHudWorld(wc, code) {
   return wc.executeJavaScript(code).catch(() => {});
 }
 
+function execInChildFrames(wc, code) {
+  if (!wc || wc.isDestroyed()) return Promise.resolve();
+  const mainFrame = wc.mainFrame;
+  const frames = Array.isArray(mainFrame?.framesInSubtree) ? mainFrame.framesInSubtree : [];
+  if (frames.length <= 1) return Promise.resolve();
+  const tasks = [];
+  for (const frame of frames) {
+    if (!frame || frame === mainFrame) continue;
+    try {
+      if (typeof frame.isDestroyed === 'function' && frame.isDestroyed()) continue;
+      if (typeof frame.executeJavaScriptInIsolatedWorld === 'function') {
+        tasks.push(frame.executeJavaScriptInIsolatedWorld(HUD_WORLD_ID, [{ code }]).catch(() => {}));
+      } else if (typeof frame.executeJavaScript === 'function') {
+        tasks.push(frame.executeJavaScript(code).catch(() => {}));
+      }
+    } catch {}
+  }
+  return tasks.length ? Promise.all(tasks) : Promise.resolve();
+}
+
 const I18N = {
   'zh-CN': {
     name: 'Muse',
@@ -511,9 +531,15 @@ function buildInjectScript(payload) {
 
       const shield = document.createElement('div');
       shield.className = 'shield';
-      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart'].forEach(evtName => {
+      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove'].forEach(evtName => {
         shield.addEventListener(evtName, (ev) => { ev.preventDefault(); ev.stopPropagation(); }, true);
       });
+      shield.addEventListener('wheel', (ev) => {
+        if (!window.__panvoAiPipAllowCdpWheel) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+      }, { capture: true, passive: false });
       root.appendChild(shield);
 
       const frame = document.createElement('div');
@@ -740,6 +766,7 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
   });
   wc._panvoWatchShield = false;
   execInHudWorld(wc, script);
+  syncAiPipWheelGuard(t);
 }
 
 function hideMuseHud(a, b) {
@@ -761,6 +788,7 @@ function hideMuseHud(a, b) {
 
 const PIP_SHIELD_ID = '__panvo_ai_pip_shield__';
 const cdpInputBypassDepth = new WeakMap();
+const cdpWheelBypassDepth = new WeakMap();
 
 function isCdpInputActive(wcOrTab) {
   const wc = getWebContents(wcOrTab);
@@ -771,79 +799,158 @@ function isCdpInputActive(wcOrTab) {
 function syncAiPipWheelGuard(t) {
   const wc = getWebContents(t);
   if (!wc) return;
-  const block = !!(t && t.aiManaged && t.aiPip && !t.humanTakeover);
+  const block = !!(t && t.aiManaged && !t.humanTakeover);
+  const isPip = !!(t && t.aiPip);
   wc._panvoPipGuarded = block;
-  execInHudWorld(wc, `(() => {
+  const mainCode = `(() => {
     const BLOCK = ${block ? 'true' : 'false'};
+    const IS_PIP = ${isPip ? 'true' : 'false'};
     const SHIELD_ID = ${JSON.stringify(PIP_SHIELD_ID)};
+    const HUD_ID = ${JSON.stringify(HUD_ID)};
     window.__panvoAiPipBlockWheel = BLOCK;
     window.__panvoAiPipBlockInput = BLOCK;
-    let shield = document.getElementById(SHIELD_ID);
-    if (BLOCK) {
-      if (!shield) {
-        shield = document.createElement('div');
-        shield.id = SHIELD_ID;
-        shield.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:transparent;pointer-events:auto;cursor:zoom-in;user-select:none;-webkit-user-select:none;';
-        (document.documentElement || document.body)?.appendChild(shield);
+    window.__panvoAiPipIsPip = IS_PIP;
+    const ensureShield = () => {
+      let shield = document.getElementById(SHIELD_ID);
+      if (window.__panvoAiPipBlockInput && window.__panvoAiPipIsPip) {
+        if (!shield) {
+          shield = document.createElement('div');
+          shield.id = SHIELD_ID;
+          shield.style.cssText = 'position:fixed!important;inset:0!important;z-index:2147483647!important;background:transparent!important;pointer-events:auto!important;cursor:zoom-in!important;user-select:none!important;-webkit-user-select:none!important;';
+          (document.documentElement || document.body)?.appendChild(shield);
+        }
+        shield.style.pointerEvents = window.__panvoAiCdpInputBypass ? 'none' : 'auto';
+      } else if (shield) {
+        shield.remove();
       }
-      shield.style.pointerEvents = window.__panvoAiCdpInputBypass ? 'none' : 'auto';
-    } else if (shield) {
-      shield.remove();
-    }
+    };
+    ensureShield();
     if (!window.__panvoAiPipInputHooked) {
       window.__panvoAiPipInputHooked = true;
+      const isHudTarget = (ev) => {
+        if (window.__panvoAiPipIsPip) return false;
+        const hud = document.getElementById(HUD_ID);
+        if (!hud) return false;
+        if (ev.target === hud) return true;
+        if (typeof ev.composedPath === 'function') {
+          const path = ev.composedPath();
+          if (Array.isArray(path) && path.includes(hud)) return true;
+        }
+        return false;
+      };
       const blockEv = (ev) => {
-        if ((window.__panvoAiPipBlockInput || window.__panvoAiPipBlockWheel) && !window.__panvoAiCdpInputBypass && !window.__panvoAiPipAllowCdpWheel) {
+        if (ev.type === 'wheel') {
+          if ((window.__panvoAiPipBlockWheel || window.__panvoAiPipBlockInput) && !window.__panvoAiPipAllowCdpWheel) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            ensureShield();
+          }
+          return;
+        }
+        if (window.__panvoAiPipBlockInput && !window.__panvoAiCdpInputBypass && !isHudTarget(ev)) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          ensureShield();
+        }
+      };
+      ['wheel', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'keydown', 'keypress', 'beforeinput', 'submit'].forEach(type => {
+        window.addEventListener(type, blockEv, { capture: true, passive: false });
+      });
+      window.addEventListener('pointermove', () => {
+        if (window.__panvoAiPipBlockInput && window.__panvoAiPipIsPip && !document.getElementById(SHIELD_ID)) {
+          ensureShield();
+        }
+      }, { capture: true, passive: true });
+    }
+  })();`;
+  const childCode = `(() => {
+    const BLOCK = ${block ? 'true' : 'false'};
+    window.__panvoAiPipBlockWheel = BLOCK;
+    window.__panvoAiPipBlockInput = BLOCK;
+    if (!window.__panvoAiPipChildHooked) {
+      window.__panvoAiPipChildHooked = true;
+      const blockEv = (ev) => {
+        if (ev.type === 'wheel') {
+          if ((window.__panvoAiPipBlockWheel || window.__panvoAiPipBlockInput) && !window.__panvoAiPipAllowCdpWheel) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+          }
+          return;
+        }
+        if (window.__panvoAiPipBlockInput && !window.__panvoAiCdpInputBypass) {
           ev.preventDefault();
           ev.stopImmediatePropagation();
         }
       };
-      ['wheel', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'keydown', 'keypress', 'beforeinput', 'submit'].forEach(type => {
+      ['wheel', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'keydown', 'keypress', 'beforeinput', 'submit'].forEach(type => {
         window.addEventListener(type, blockEv, { capture: true, passive: false });
       });
     }
-  })();`);
+  })();`;
+  execInHudWorld(wc, mainCode);
+  execInChildFrames(wc, childCode);
 }
 
-function setAiPipCdpWheelBypass(wcOrTab, allow) {
+function setAiPipCdpWheelBypass(wcOrTab, allow, opts = {}) {
   const wc = getWebContents(wcOrTab);
   if (!wc) return Promise.resolve();
-  const prev = cdpInputBypassDepth.get(wc) || 0;
-  const next = allow ? prev + 1 : Math.max(0, prev - 1);
-  if (next === 0) cdpInputBypassDepth.delete(wc); else cdpInputBypassDepth.set(wc, next);
-  if (allow && prev === 0 && next === 1 && wc._panvoPipGuarded === false && !wc._panvoWatchShield) {
+  const wantWheel = !!(opts && opts.allowWheel);
+  const prevInput = cdpInputBypassDepth.get(wc) || 0;
+  const nextInput = allow ? prevInput + 1 : Math.max(0, prevInput - 1);
+  if (nextInput === 0) cdpInputBypassDepth.delete(wc); else cdpInputBypassDepth.set(wc, nextInput);
+
+  const prevWheel = cdpWheelBypassDepth.get(wc) || 0;
+  const nextWheel = wantWheel ? (allow ? prevWheel + 1 : Math.max(0, prevWheel - 1)) : prevWheel;
+  if (nextWheel === 0) cdpWheelBypassDepth.delete(wc); else cdpWheelBypassDepth.set(wc, nextWheel);
+
+  const prevInputActive = prevInput > 0;
+  const nextInputActive = nextInput > 0;
+  const prevWheelActive = prevWheel > 0;
+  const nextWheelActive = nextWheel > 0;
+
+  if (allow && !prevInputActive && !prevWheelActive && wc._panvoPipGuarded === false && !wc._panvoWatchShield) {
     wc._panvoBypassSkipped = true;
     return Promise.resolve();
   }
-  if (!allow && next === 0 && wc._panvoBypassSkipped) {
+  if (!allow && !nextInputActive && !nextWheelActive && wc._panvoBypassSkipped) {
     wc._panvoBypassSkipped = false;
     return Promise.resolve();
   }
-  if (allow && prev > 0) return Promise.resolve();
-  if (!allow && next > 0) return Promise.resolve();
-  const active = next > 0;
-  return execInHudWorld(wc, `(() => {
-    const active = ${active ? 'true' : 'false'};
-    window.__panvoAiPipAllowCdpWheel = active;
-    window.__panvoAiCdpInputBypass = active;
+  if (prevInputActive === nextInputActive && prevWheelActive === nextWheelActive) {
+    return Promise.resolve();
+  }
+  const mainCode = `(() => {
+    const inputActive = ${nextInputActive ? 'true' : 'false'};
+    const wheelActive = ${nextWheelActive ? 'true' : 'false'};
+    window.__panvoAiCdpInputBypass = inputActive;
+    window.__panvoAiPipAllowCdpWheel = wheelActive;
     const s = document.getElementById(${JSON.stringify(PIP_SHIELD_ID)});
-    if (s) s.style.pointerEvents = active ? 'none' : (window.__panvoAiPipBlockInput ? 'auto' : 'none');
+    if (s) s.style.pointerEvents = inputActive ? 'none' : (window.__panvoAiPipBlockInput ? 'auto' : 'none');
     const hud = document.getElementById(${JSON.stringify(HUD_ID)});
-    const root = hud?.shadowRoot?.querySelector('.root');
-    if (root) root.classList.toggle('cdp-bypass', active);
-  })();`);
+    const st = hud && window.__panvoHudStore && window.__panvoHudStore.get(hud);
+    const root = (st && st.shadow ? st.shadow : hud?.shadowRoot)?.querySelector('.root');
+    if (root) root.classList.toggle('cdp-bypass', inputActive);
+  })();`;
+  const childCode = `(() => {
+    window.__panvoAiCdpInputBypass = ${nextInputActive ? 'true' : 'false'};
+    window.__panvoAiPipAllowCdpWheel = ${nextWheelActive ? 'true' : 'false'};
+  })();`;
+  return Promise.all([
+    execInHudWorld(wc, mainCode),
+    execInChildFrames(wc, childCode),
+  ]);
 }
 
-async function withAiCdpInputBypass(wcOrTab, fn) {
+async function withAiCdpInputBypass(wcOrTab, fn, opts = {}) {
   let t = null;
   await Promise.race([
-    setAiPipCdpWheelBypass(wcOrTab, true),
+    setAiPipCdpWheelBypass(wcOrTab, true, opts),
     new Promise(r => { t = setTimeout(r, 150); if (t.unref) t.unref(); }),
   ]).finally(() => { if (t) clearTimeout(t); });
   try {
     return await fn();
   } finally {
-    Promise.resolve(setAiPipCdpWheelBypass(wcOrTab, false)).catch(() => {});
+    Promise.resolve(setAiPipCdpWheelBypass(wcOrTab, false, opts)).catch(() => {});
   }
 }
 

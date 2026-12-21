@@ -71,6 +71,33 @@ function initStore(ctx) {
       extensions: { ...defExt, ...(saved.extensions || {}) },
     };
   }
+  function getAiDefaultSitePref() {
+    return {
+      ...DEFAULT_SITE_PREF,
+      browseMode: 'desktop',
+      incognito: false,
+      muted: false,
+      rememberLastUrl: false,
+      extensions: { ...DEFAULT_SITE_PREF.extensions },
+    };
+  }
+  function getWinSitePref(t) {
+    if (t && t.aiManaged) {
+      const base = getAiDefaultSitePref();
+      const saved = (t.aiSitePref && typeof t.aiSitePref === 'object') ? t.aiSitePref : {};
+      return {
+        ...base,
+        ...saved,
+        incognito: false,
+        rememberLastUrl: false,
+        zoom: t.aiNormalZoom || saved.zoom || base.zoom,
+        autoFit: t.aiAutoFit !== undefined ? !!t.aiAutoFit : (saved.autoFit !== false),
+        muted: !!t.muted,
+        extensions: { ...base.extensions, ...(saved.extensions || {}) },
+      };
+    }
+    return getSitePref(t?.siteKey);
+  }
   function patchSitePref(siteKey, patch) {
     if (!siteKey || !ctx.store) return DEFAULT_SITE_PREF;
     ctx.store.sitePrefs = ctx.store.sitePrefs || {};
@@ -108,7 +135,7 @@ function initStore(ctx) {
     ctx.store.customSites = Array.isArray(ctx.store.customSites) ? ctx.store.customSites : [];
     scrubPrivateHistory(false);
     ctx.store.siteHealth = ctx.store.siteHealth && typeof ctx.store.siteHealth === 'object' ? ctx.store.siteHealth : {};
-    ctx.store.settings = Object.assign({ search: 'bing', theme: 'system', bingIdx: 0, dockSize: 48, permissionsAllow: true, sitePermRules: { camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'allow', clipboard: 'ask', mediaKeySystem: 'allow' }, notifications: { enabled: true, dnd: false, style: 'banner', sound: true, preview: 'always', badge: true, unreadFallback: true, cooldownSec: 12 }, passwordSave: true, passwordAutofill: true, passwordKeychainSync: true, downloadDir: '', downloadAsk: false, language: 'zh-CN', fontFamily: 'system', fontSize: 16, globalExtDefaults: { adBlock: true, allowCopy: false, darkAdapt: false, videoBoost: false }, extPinGlobalDefault: true, tabSleepEnabled: true, tabSleepMinutes: 30, tabSleepWhitelist: 'music.163.com, y.qq.com, qq.com, bilibili.com, qiye.163.com, 163.com, 126.com, yeah.net, exmail.qq.com, mail.google.com, outlook.live.com, outlook.office.com, mail.139.com', perfPreconnect: true, hwAccel: true, startupBehavior: 'blank', startupWorkspaceId: '', defaultBrowseMode: 'desktop', autoMobileWidth: 560, iconStyle: 'adaptive', weatherCity: '', smartProxy: true, customProxy: '', storeFeedUrl: '', hideDeadSites: false, weatherFields: { hiLo: true, feels: true, humidity: true, wind: false, uv: false, visibility: false }, customEngines: [], autoCheckUpdates: true, updateRepo: '', skippedUpdateVersion: '' }, ctx.store.settings);
+    ctx.store.settings = Object.assign({ search: 'bing', theme: 'system', bingIdx: 0, dockSize: 48, permissionsAllow: true, sitePermRules: { camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'allow', clipboard: 'ask', mediaKeySystem: 'allow' }, notifications: { enabled: true, dnd: false, style: 'banner', sound: true, preview: 'always', badge: true, unreadFallback: true, cooldownSec: 12 }, passwordSave: true, passwordAutofill: true, passwordKeychainSync: true, downloadDir: '', downloadAsk: false, language: 'zh-CN', fontFamily: 'system', fontSize: 16, globalExtDefaults: { adBlock: true, allowCopy: false, darkAdapt: false, videoBoost: false }, extPinGlobalDefault: true, tabSleepEnabled: true, tabSleepMinutes: 30, tabSleepWhitelist: 'music.163.com, y.qq.com, qq.com, bilibili.com, qiye.163.com, 163.com, 126.com, yeah.net, exmail.qq.com, mail.google.com, outlook.live.com, outlook.office.com, mail.139.com', perfPreconnect: true, hwAccel: true, startupBehavior: 'blank', startupWorkspaceId: '', winCloseAction: 'ask', defaultBrowseMode: 'desktop', autoMobileWidth: 560, iconStyle: 'adaptive', weatherCity: '', smartProxy: true, customProxy: '', storeFeedUrl: '', hideDeadSites: false, weatherFields: { hiLo: true, feels: true, humidity: true, wind: false, uv: false, visibility: false }, customEngines: [], autoCheckUpdates: true, updateRepo: '', skippedUpdateVersion: '' }, ctx.store.settings);
     ctx.store.passwords = Array.isArray(ctx.store.passwords) ? ctx.store.passwords : [];
     ctx.store.passwordNeverHosts = Array.isArray(ctx.store.passwordNeverHosts) ? ctx.store.passwordNeverHosts : [];
     if (safeStorage.isEncryptionAvailable()) {
@@ -301,7 +328,7 @@ function initStore(ctx) {
     });
     ctx.store.history = ctx.store.history.slice(0, 800); saveStoreSoon();
   }
-  Object.assign(ctx, { DEFAULT_SITE_PREF, siteKeyOf, getSitePref, patchSitePref, loadStore, saveStore, saveStoreSoon, flushStoreSave, normalizeInput, addHistory, isPrivateSiteUrl, scrubPrivateHistory });
+  Object.assign(ctx, { DEFAULT_SITE_PREF, siteKeyOf, getSitePref, getAiDefaultSitePref, getWinSitePref, patchSitePref, loadStore, saveStore, saveStoreSoon, flushStoreSave, normalizeInput, addHistory, isPrivateSiteUrl, scrubPrivateHistory });
 }
 
 module.exports = { initStore };

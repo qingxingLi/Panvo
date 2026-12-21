@@ -612,6 +612,14 @@ api.onMenuAction(a=>{
       if(windows.has('sys:settings')&&(setTab==='appearance'||setTab==='wallpaper'))fillSystem('settings');
     }).catch(()=>{});
   }
+  else if(a==='win-close-action-sync'){
+    api.getStore().then(st=>{
+      if(st?.settings&&st.settings.winCloseAction){
+        store.settings.winCloseAction=st.settings.winCloseAction;
+      }
+      if(windows.has('sys:settings')&&setTab==='general')fillSystem('settings');
+    }).catch(()=>{});
+  }
   else if(a==='settings-network'){setTab='network';openSystem('settings')}
   else if(a==='settings')openSystem('settings');
   else if(a==='store')openSystem('store');

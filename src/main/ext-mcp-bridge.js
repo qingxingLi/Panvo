@@ -334,7 +334,7 @@ function registerExtMcpBridge(ctx) {
       if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
       const mStr = String(method);
       return mStr.startsWith('Input.')
-        ? await withAiCdpInputBypass(wc, () => wc.debugger.sendCommand(mStr, commandParams || {}))
+        ? await withAiCdpInputBypass(wc, () => wc.debugger.sendCommand(mStr, commandParams || {}), { allowWheel: mStr === 'Input.dispatchMouseEvent' && commandParams?.type === 'mouseWheel' })
         : await wc.debugger.sendCommand(mStr, commandParams || {});
     };
 
