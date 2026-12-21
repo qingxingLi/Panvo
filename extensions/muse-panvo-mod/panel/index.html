@@ -1,0 +1,181 @@
+<!--
+  (c) Meta Platforms, Inc. and affiliates. Confidential and proprietary.
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      rel="preload"
+      href="../assets/OptimisticAI_VF_Optimized-SMjQIW-t.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <title>Muse</title>
+    <script src="../panvo-shim.js"></script>
+    <script type="module" crossorigin src="../assets/panel-DtN64NyU.js"></script>
+    <link rel="modulepreload" crossorigin href="../assets/MuseAvatar-t9Oo9is1.js">
+    <link rel="modulepreload" crossorigin href="../assets/Welcome-FikjDvsq.js">
+    <link rel="modulepreload" crossorigin href="../assets/useExtensionStatus-DiYoHoSP.js">
+    <link rel="modulepreload" crossorigin href="../assets/uiMessages-rhoWSwM0.js">
+    <link rel="stylesheet" crossorigin href="../assets/MuseAvatar-DxQ2dcj8.css">
+    <link rel="stylesheet" crossorigin href="../assets/Welcome-DcJvwmC4.css">
+    <style>
+      * { box-sizing: border-box; }
+      html, body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        background: transparent !important;
+        overflow: hidden;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      }
+      body {
+        padding: 6px;
+        display: flex;
+      }
+      #panvo-muse-shell {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        border-radius: 16px;
+        overflow: hidden;
+        background: rgba(252, 252, 254, 0.90);
+        -webkit-backdrop-filter: blur(24px) saturate(1.45);
+        backdrop-filter: blur(24px) saturate(1.45);
+        border: 1px solid rgba(20, 24, 40, 0.12);
+        box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+      }
+      #panvo-muse-bar {
+        flex: 0 0 32px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 8px 0 12px;
+        background: rgba(246, 248, 252, 0.78);
+        border-bottom: 1px solid rgba(20, 24, 40, 0.07);
+        color: #1d1d1f;
+        font-size: 12px;
+        user-select: none;
+      }
+      #panvo-muse-bar .title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      #panvo-muse-bar .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 99px;
+        background: linear-gradient(135deg, #3b82f6, #6366f1);
+        box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.18);
+      }
+      #panvo-muse-bar .right {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      #panvo-muse-bar .kbd {
+        font-size: 10px;
+        color: #64748b;
+        background: rgba(15, 23, 42, 0.06);
+        padding: 2px 6px;
+        border-radius: 6px;
+        font-weight: 500;
+        margin-right: 2px;
+      }
+      .panvo-muse-btn {
+        width: 22px;
+        height: 22px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: #64748b;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 15px;
+        line-height: 1;
+        padding: 0;
+        transition: background 0.14s ease, color 0.14s ease;
+      }
+      .panvo-muse-btn:hover {
+        background: rgba(15, 23, 42, 0.08);
+        color: #0f172a;
+      }
+      #root {
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: 0;
+        width: 100%;
+        height: auto;
+        position: relative;
+        overflow: hidden;
+      }
+      #root > *,
+      .panel,
+      .panel-chat,
+      .panel-frame {
+        width: 100% !important;
+        height: 100% !important;
+        min-width: 0 !important;
+        min-height: 0 !important;
+        max-height: 100% !important;
+      }
+      @media (prefers-color-scheme: dark) {
+        #panvo-muse-shell {
+          background: rgba(30, 32, 40, 0.88);
+          border-color: rgba(255, 255, 255, 0.15);
+          box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+        }
+        #panvo-muse-bar {
+          background: rgba(36, 39, 49, 0.78);
+          border-bottom-color: rgba(255, 255, 255, 0.08);
+          color: #f1f5f9;
+        }
+        #panvo-muse-bar .kbd {
+          color: #94a3b8;
+          background: rgba(255, 255, 255, 0.09);
+        }
+        .panvo-muse-btn {
+          color: #94a3b8;
+        }
+        .panvo-muse-btn:hover {
+          background: rgba(255, 255, 255, 0.13);
+          color: #f8fafc;
+        }
+      }
+      /* Panvo mod: allow inspecting & interacting with iframe before side_panel ready handshake completes,
+         but ONLY hide the loading curtain inside .panel-chat (never hide Sign In / Try Again / Welcome .panel-stage) */
+      .panel-frame {
+        opacity: 1 !important;
+        pointer-events: auto !important;
+      }
+      .panel-chat > .panel-stage,
+      .panel-chat .welcome-hello {
+        display: none !important;
+        pointer-events: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="panvo-muse-shell">
+      <div id="panvo-muse-bar">
+        <span class="title"><span class="dot"></span>Muse</span>
+        <span class="right">
+          <span class="kbd">⌥⇧M</span>
+          <button id="panvo-muse-min" class="panvo-muse-btn" type="button" title="最小化（保留会话）" aria-label="最小化">−</button>
+          <button id="panvo-muse-close" class="panvo-muse-btn" type="button" title="关闭" aria-label="关闭">×</button>
+        </span>
+      </div>
+      <div id="root"></div>
+    </div>
+  </body>
+</html>

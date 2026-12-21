@@ -399,18 +399,40 @@ app.whenReady().then(async () => {
           catch (err) { console.warn('[ext] loadExtension failed:', dir, err?.message || err); }
         }
       }
+      if (!ctx.findMuseExtension?.()) {
+        const bundledCandidates = [
+          path.join(__dirname, '..', 'extensions', 'muse-panvo-mod'),
+          process.resourcesPath ? path.join(process.resourcesPath, 'app', 'extensions', 'muse-panvo-mod') : '',
+        ].filter(Boolean);
+        for (const cand of bundledCandidates) {
+          const dir = ctx.findManifestDir?.(cand) || cand;
+          if (dir && fs.existsSync(path.join(dir, 'manifest.json'))) {
+            try {
+              await extApi.loadExtension(dir, { allowFileAccess: true });
+              loadedAnyExt = true;
+              break;
+            } catch (err) {
+              console.warn('[ext] load bundled Muse extension failed:', dir, err?.message || err);
+            }
+          }
+        }
+      }
+      if (loadedAnyExt) {
+        try { ctx.refreshNetAdBlockSessions?.(); } catch {}
+      }
     }
     if (ctx.findMuseExtension?.()) {
-      try { await ctx.ensureOneTimeLoginReset?.(); } catch {}
-      try { await ctx.syncMuseConfiguredFromSession?.(); } catch {}
+      try { ctx.ensureCmdChannelView?.(); } catch {}
       try { ctx.preconnectForUrl?.(ses, 'https' + '://muse.ai'); } catch {}
       try { ctx.preconnectForUrl?.(ses, 'https' + '://www.muse.ai'); } catch {}
       try { ctx.preconnectForUrl?.(ses, 'https' + '://hatch.ecto1.ai'); } catch {}
       try { ctx.preconnectForUrl?.(ses, 'https' + '://auth.meta.com'); } catch {}
       try { ctx.preconnectForUrl?.(ses, 'https' + '://www.facebook.com'); } catch {}
-      // Give the MV3 Service Worker time to finish loading and register listeners before opening panel/index.html.
+      try { await ctx.ensureOneTimeLoginReset?.(); } catch {}
+      try { await ctx.syncMuseConfiguredFromSession?.(); } catch {}
+      // Give the MV3 Service Worker brief time to register listeners before opening panel/index.html.
       if (loadedAnyExt) {
-        await new Promise(r => setTimeout(r, 400));
+        await new Promise(r => setTimeout(r, 180));
       }
       const museCfg = ctx.getMuseConfig?.();
       if (museCfg?.enabled !== false && museCfg?.prewarmOnStartup !== false) {
@@ -489,6 +511,7 @@ app.whenReady().then(async () => {
     if (sleptThisTick > 0) sendState();
   }, 25000).unref?.();
   app.on('before-quit', () => {
+    try { ctx.teardownCmdChannelView?.(); } catch {}
     try { ctx.mcpManager?.snapshotActiveAiWindows?.(); } catch {}
     ctx.flushStoreSave();
     if (ctx.appUpdater) ctx.appUpdater.stopAutoSchedule();

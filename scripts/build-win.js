@@ -231,6 +231,10 @@ async function main() {
     if (rel.startsWith('src/native/') && (rel.endsWith('.node') || rel.endsWith('.mm'))) return true;
     return false;
   });
+  const bundledExtDir = path.join(ROOT, 'extensions');
+  if (fs.existsSync(bundledExtDir)) {
+    copyFiltered(bundledExtDir, path.join(RESOURCES_APP, 'extensions'));
+  }
   if (fs.existsSync(ICO_PATH)) {
     fs.mkdirSync(path.join(RESOURCES_APP, 'build'), { recursive: true });
     fs.copyFileSync(ICO_PATH, path.join(RESOURCES_APP, 'build', 'icon.ico'));

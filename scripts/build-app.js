@@ -109,6 +109,13 @@ const appDir = path.join(resDir, 'app');
 fs.mkdirSync(appDir, { recursive: true });
 fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(appDir, 'package.json'));
 fs.cpSync(path.join(ROOT, 'src'), path.join(appDir, 'src'), { recursive: true });
+const bundledExtDir = path.join(ROOT, 'extensions');
+if (fs.existsSync(bundledExtDir)) {
+  fs.cpSync(bundledExtDir, path.join(appDir, 'extensions'), {
+    recursive: true,
+    filter: (src) => path.basename(src) !== '.DS_Store',
+  });
+}
 const customIcns = path.join(ROOT, 'build', 'icon.icns');
 if (fs.existsSync(customIcns)) {
   fs.copyFileSync(customIcns, path.join(resDir, 'icon.icns'));
