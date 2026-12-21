@@ -45,3 +45,5 @@ scripts/benchmark-*.js
 *.cer
 *.key
 *.mobileprovision
+
+.worktrees/
