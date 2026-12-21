@@ -793,6 +793,8 @@ test('windows: cold-start Muse prewarm attaches Gateway panelIntent after channe
     const winModPath = require.resolve('../src/main/windows');
     const localCmdModPath = require.resolve('../src/main/local-cmd');
     delete require.cache[winModPath];
+    delete require.cache[require.resolve('../src/main/win-fit')];
+    delete require.cache[require.resolve('../src/main/muse-drawer')];
     const { initWindows } = require('../src/main/windows');
     ({ stopLocalCmdServer } = require(localCmdModPath));
 
@@ -1045,6 +1047,8 @@ test('windows: cold start auto-dismisses leftover stale Gateway chip from previo
     const winModPath = require.resolve('../src/main/windows');
     const localCmdModPath = require.resolve('../src/main/local-cmd');
     delete require.cache[winModPath];
+    delete require.cache[require.resolve('../src/main/win-fit')];
+    delete require.cache[require.resolve('../src/main/muse-drawer')];
     const { initWindows } = require('../src/main/windows');
     const localCmd = require(localCmdModPath);
     stopLocalCmdServer = localCmd.stopLocalCmdServer;
@@ -1702,7 +1706,7 @@ test('muse unread tracker: seeds cold-start history silently, debounces streamin
 });
 
 test('muse avatar pill renders top-right unread badge and wires OS notification click-to-open', () => {
-  const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'windows.js'), 'utf8');
+  const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-drawer.js'), 'utf8');
   assert.ok(winSrc.includes('class="orb-wrap"'), 'minimized Muse avatar wraps orb in positioned .orb-wrap');
   assert.ok(winSrc.includes('class="badge" id="badge"'), 'minimized Muse avatar includes top-right unread badge element');
   assert.ok(winSrc.includes('window.__setMuseUnread = count =>'), 'minimized Muse avatar exposes __setMuseUnread updater');
@@ -1846,8 +1850,8 @@ test('ai-window: isolates sitePrefs from user per-site mobile/reader/muted/exten
   assert.ok(winSrc.includes('const pref = isAi ? ctx.getAiDefaultSitePref() : ctx.getSitePref(initialKey);'), 'createWin must isolate AI window initial pref');
   assert.ok(winSrc.includes("if (!isAi && (pref.browseMode === 'mobile'"), 'createWin must not apply MOBILE_UA to AI windows from user sitePref');
   assert.ok(winSrc.includes("if (ctx.getWinSitePref(t).browseMode === 'reader') applyReaderMode(t, true);"), 'did-finish-load must check getWinSitePref for reader mode');
-  const rendererWinSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'windows.js'), 'utf8');
-  assert.ok(rendererWinSrc.includes('else if(!W.aiManaged&&W.siteKey){store.sitePrefs='), 'renderer must not leak AI window prefs into store.sitePrefs');
+  const rendererPopSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'window-pop.js'), 'utf8');
+  assert.ok(rendererPopSrc.includes('else if(!W.aiManaged&&W.siteKey){store.sitePrefs='), 'renderer must not leak AI window prefs into store.sitePrefs');
 });
 
 
