@@ -150,10 +150,11 @@ test('UA sanitization strips Electron and Panvo tokens and Windows disables enab
 
 test('windows: auto-fit unlocks from 58% latch, render-process-gone caps crash reloads, and closeWindow uses WAAPI fade-out', () => {
   const winMainSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
-  assert.ok(winMainSrc.includes('rootClipped'), 'MEASURE_CONTENT_W_JS checks root overflow-x clipping');
-  assert.ok(winMainSrc.includes('cw > 200 && cw + 12 < t.naturalContentW'), 'applyAutoFit shrinks naturalContentW when contentW drops');
+  const winFitSrc = fs.readFileSync(path.join(__dirname, '../src/main/win-fit.js'), 'utf8');
+  assert.ok(winFitSrc.includes('rootClipped'), 'MEASURE_CONTENT_W_JS checks root overflow-x clipping');
+  assert.ok(winFitSrc.includes('cw > 200 && cw + 12 < t.naturalContentW'), 'applyAutoFit shrinks naturalContentW when contentW drops');
   assert.ok(winMainSrc.includes('t._crashTimes'), 'render-process-gone tracks crash timestamps in sliding window');
-  assert.ok(winMainSrc.includes('t._lastAutoModeReloadAt'), 'syncAutoBrowseMode applies reload cooldown');
+  assert.ok(winFitSrc.includes('t._lastAutoModeReloadAt'), 'syncAutoBrowseMode applies reload cooldown');
 
   const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
   const closeStart = winRenSrc.indexOf('async function closeWindow(');
@@ -194,9 +195,10 @@ test('windows: Windows animation optimizations (WAAPI open & FLIP rect, capture 
   assert.ok(cssSrc.includes('body.platform-win .win.resizing .win-resize-veil'), 'CSS disables backdrop-filter on resize veil on Windows');
 
   // 5. expandAddr uses CSS width transition (.pill-animating) instead of per-frame JS spring
-  const addrStart = winRenSrc.indexOf('function expandAddr(');
-  const addrEnd = winRenSrc.indexOf('\nlet activePopWin=', addrStart);
-  const addrBody = winRenSrc.slice(addrStart, addrEnd);
+  const winPopSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/window-pop.js'), 'utf8');
+  const addrStart = winPopSrc.indexOf('function expandAddr(');
+  const addrEnd = winPopSrc.indexOf('\nlet activePopWin=', addrStart);
+  const addrBody = winPopSrc.slice(addrStart, addrEnd);
   assert.ok(addrBody.includes("pill.classList.add('pill-animating')"), 'expandAddr uses CSS pill-animating transition');
   assert.ok(!addrBody.includes('springValues('), 'expandAddr no longer uses per-frame JS springValues');
   assert.ok(cssSrc.includes('.sitepill.pill-animating{transition:width .22s'), 'CSS defines .sitepill.pill-animating width transition');
@@ -363,7 +365,7 @@ test('AI PiP supervisor windows stay below user windows and shift alerts away fr
 
 test('pollMuseActivityOnce excludes composer reply-quote banners from minimized Muse orb status', () => {
   const vm = require('node:vm');
-  const winMainSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
+  const winMainSrc = fs.readFileSync(path.join(__dirname, '../src/main/muse-drawer.js'), 'utf8');
   const activeMatch = winMainSrc.match(/const ACTIVE_RE = (\/[^\n]+\/[a-z]*);/);
   const replyQuoteMatch = winMainSrc.match(/const REPLY_QUOTE_RE = (\/[^\n]+\/[a-z]*);/);
   assert.ok(activeMatch && replyQuoteMatch, 'ACTIVE_RE and REPLY_QUOTE_RE found in windows.js');
