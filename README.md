@@ -8,17 +8,17 @@
   <h1>Panvo</h1>
 
   <p>
-    <strong>A macOS Web OS browser built on Chromium — combining a spatial desktop, multi-window workspaces, and a local MCP server for isolated AI collaboration.</strong>
+    <strong>A cross-platform Web OS browser built on Chromium — combining a spatial desktop, multi-window workspaces, built-in Muse AI assistant, and a local MCP server for isolated AI collaboration.</strong>
   </p>
 
   <p>
-    <a href="#download--install-macos"><strong>⬇ Download V1.0.7 for macOS / Windows</strong></a>
+    <a href="#download--install-macos--windows"><strong>⬇ Download V1.0.8 for macOS / Windows</strong></a>
   </p>
 
   <p>
-    <code>V1.0.7 (1.0.7)</code> ·
+    <code>V1.0.8 (1.0.8)</code> ·
     <code>macOS 13+ &amp; Windows x64/arm64</code> ·
-    <code>Built-in Local MCP</code> ·
+    <code>Built-in Muse AI &amp; Local MCP</code> ·
     <code>Non-Commercial License</code>
   </p>
 
@@ -28,7 +28,7 @@
   </p>
 
   <p>
-    <a href="#download--install-macos">Download</a> ·
+    <a href="#download--install-macos--windows">Download</a> ·
     <a href="#why-panvo">Why Panvo</a> ·
     <a href="#key-features">Features</a> ·
     <a href="#ai-collaboration--mcp-server">AI & MCP</a> ·
@@ -44,14 +44,21 @@
 
 ---
 
-## Download & Install (macOS)
+## Download & Install (macOS / Windows)
 
-1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download **`Panvo-1.0.2-arm64.dmg`** (macOS 13+, Apple Silicon) along with its **`Panvo-1.0.2-arm64.dmg.sha256`** checksum file.
+### macOS (Apple Silicon, macOS 13+)
+
+1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download **`Panvo-1.0.8-arm64.dmg`** along with its **`Panvo-1.0.8-arm64.dmg.sha256`** checksum file.
 2. *(Optional)* Verify the download integrity before mounting:
    ```bash
-   shasum -a 256 -c Panvo-1.0.2-arm64.dmg.sha256
+   shasum -a 256 -c Panvo-1.0.8-arm64.dmg.sha256
    ```
 3. Open the `.dmg` file and drag **Panvo.app** into `/Applications`.
+
+### Windows (x64 / arm64)
+
+1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download the installer (**`Panvo-Setup-1.0.8-win-x64.exe`** / **`arm64`**) or portable archive (**`.zip`**) along with its `.sha256` checksum.
+2. Run the installer (or extract the portable ZIP) and launch **Panvo**. *(On first launch, Windows SmartScreen may show an unsigned-app notice; click **More info → Run anyway**.)*
 
 ### First Launch (No Apple Developer Certificate — How to Open)
 
@@ -146,11 +153,17 @@ Modern work happens inside web apps, yet traditional browsers still trap everyth
 
 ## AI Collaboration & MCP Server
 
-Panvo includes a **zero-dependency local MCP server** bound to loopback (`127.0.0.1:19527/mcp`) that lets MCP clients (Claude Desktop, Cursor, Gemini CLI, etc.) drive a dedicated, isolated AI browser container via Chrome DevTools Protocol (CDP 1.3):
+### Deep Built-in Muse Assistant (Zero-Config, Login-to-Use)
+- **Out-of-the-Box Integration**: The Muse assistant extension is bundled directly inside both macOS and Windows installers and auto-loaded on startup — **just sign in to your Muse account to invoke all browser collaboration tools immediately**, with zero manual MCP token or bridge setup.
+- **Unified Isolation & Governance**: Runs inside an isolated AI container with silent startup pre-warming, a compact Liquid Glass side drawer, corner PiP preview, and fine-grained permission controls shared with the MCP engine.
 
-- **Non-Intrusive Concurrency**: Dispatches CDP mouse/keyboard events inside the AI container without moving your OS cursor or stealing window focus.
-- **Live PiP Supervision**: AI windows open in a compact top-right Picture-in-Picture preview so you can watch progress while working in your own windows.
-- **Privacy Lock & Human Takeover**: When a login form or CAPTCHA is detected (or when the agent calls `browser_request_human_takeover`), Panvo alerts you, expands the window, and blocks AI screenshots, DOM inspection, and input until you click **Return Control to AI**.
+### Local MCP Server (33 Built-in Tools)
+Panvo also includes a **zero-dependency local MCP server** bound to loopback (`127.0.0.1:19527/mcp`) that lets external MCP clients (Claude Desktop, Cursor, Gemini CLI, etc.) drive dedicated, isolated AI browser containers via Chrome DevTools Protocol (CDP 1.3):
+
+- **Non-Intrusive Concurrency**: Dispatches CDP mouse/keyboard events inside the AI container without moving your OS cursor or stealing window focus, with multi-AI session isolation and `onlyMine` window scoping.
+- **Liquid Glass Side Drawer & Live PiP Supervision**: AI windows glide smoothly between the compact Liquid Glass side drawer and corner Picture-in-Picture previews so you can watch progress while working in your own windows.
+- **Privacy Lock & Human Takeover**: When a login form or CAPTCHA is detected (or when the agent calls `browser_request_takeover`), Panvo alerts you, expands the window, and blocks AI screenshots, DOM inspection, and input until you click **Return Control to AI**.
+- **High-Throughput & Safe Automation**: Supports `browser_batch` multi-step execution, DOM-epoch snapshot caching & incremental `diff`, click occlusion warnings, and 7 fine-grained 3-state permission categories (`allow` / `ask` / `off`).
 
 <table>
   <tr>
@@ -166,25 +179,17 @@ Panvo includes a **zero-dependency local MCP server** bound to loopback (`127.0.
 </table>
 
 <details>
-<summary><strong>View all 15 built-in MCP tools</strong></summary>
+<summary><strong>View all 33 built-in MCP tools (across 7 permission categories)</strong></summary>
 
-| Tool | Purpose | Default State |
+| Category | Tools | Highlights |
 | :--- | :--- | :--- |
-| `browser_list_windows` | List all active AI-managed isolated windows | Enabled |
-| `browser_open` | Open a URL in the isolated AI container (reuses active window by default) | Enabled |
-| `browser_set_window_mode` | Switch between top-right `pip` preview and `normal` interactive window | Enabled |
-| `browser_navigate` | Navigate to URL, back, forward, or reload | Enabled |
-| `browser_close` | Close an AI-managed window | Enabled |
-| `browser_snapshot` | Capture structured DOM element refs (`e1`, `e2`, …) and readable page text | Enabled |
-| `browser_click` | Click by ref, CSS selector, or viewport coordinates via CDP | Enabled |
-| `browser_type` | Type Unicode/CJK text into inputs (supports React/Vue controlled inputs) | Enabled |
-| `browser_press_key` | Dispatch keyboard shortcuts with modifiers | Enabled |
-| `browser_scroll` | Scroll page or bring an element ref into view | Enabled |
-| `browser_wait` | Wait for duration, selector, or visible text | Enabled |
-| `browser_screenshot` | Capture JPEG/PNG screenshots (even while backgrounded) | Enabled |
-| `browser_get_console_logs` | Read recent browser console output from an AI window | Enabled |
-| `browser_eval` | Evaluate JavaScript expressions in page context | **Disabled by default** (opt-in via Settings → AI Collab) |
-| `browser_request_human_takeover` | Pause automation with Privacy Lock for login, 2FA, or CAPTCHA | Enabled |
+| **Read & Inspect** | `browser_list_windows`, `browser_snapshot`, `browser_screenshot`, `browser_get_logs`, `browser_task_status`, `browser_poll_events`, `browser_get_audit_logs` | AX-tree snapshots with stable refs, DOM-epoch cache & `diff`, `onlyMine` filtering, surface screenshot fallback |
+| **Window Lifecycle** | `browser_open`, `browser_navigate`, `browser_close`, `browser_rename_window`, `browser_set_window_location`, `browser_restore_windows`, `browser_release_window` | Isolated AI containers, persistent aliases, drawer/desktop placement, ownership handoff |
+| **Page Interaction** | `browser_click`, `browser_type`, `browser_paste`, `browser_key`, `browser_scroll`, `browser_wait`, `browser_batch` | Non-intrusive CDP input, occlusion detection, multi-step batching, dangerous-action prompts |
+| **Files & Downloads** | `browser_upload_file`, `browser_list_downloads` | Controlled local file upload & AI download tracking |
+| **Network & Events** | `browser_get_network`, `browser_intercept_network`, `browser_subscribe_changes` | Network inspection, request interception, page-change event subscriptions |
+| **Recording & Replay** | `browser_start_recording`, `browser_stop_recording`, `browser_replay_recording` | Action recording and cross-page workflow replay |
+| **Takeover & Scripting** | `browser_request_takeover`, `browser_task_cancel`, `browser_eval`, `browser_request_eval_permission` | Privacy Lock human takeover; `browser_eval` disabled by default with temporary approval flow |
 
 </details>
 
@@ -267,12 +272,14 @@ npm run build:dmg
 ```text
 panvo/
 ├── .github/workflows/            # CI (syntax lint & unit tests) & macOS/Windows release workflow
+├── extensions/
+│   └── muse-panvo-mod/           # Bundled Muse assistant extension (auto-loaded on startup)
 ├── src/
-│   ├── main.js                   # Main process entrypoint & app lifecycle
+│   ├── main.js                   # Main process entrypoint, bundled Muse loader & app lifecycle
 │   ├── preload.js                # Context-isolated IPC bridge
 │   ├── main/
 │   │   ├── store.js              # Local JSON persistence & migration
-│   │   ├── windows.js            # WebContentsView lifecycle, tiling, error pages & AI PiP z-order
+│   │   ├── windows.js            # WebContentsView lifecycle, tiling, error pages, AI PiP & native overlays
 │   │   ├── sessions.js           # Isolated containers, proxy/PAC & UA sanitization
 │   │   ├── downloads.js          # Download manager & AI download tracking
 │   │   ├── passwords.js          # safeStorage vault & Keychain integration
@@ -282,11 +289,11 @@ panvo/
 │   │   ├── ipc-icons.js          # Site icon resolution & favicon cache IPC
 │   │   ├── ipc-widgets.js        # Calendar, weather & widget IPC
 │   │   ├── ipc-settings.js       # Settings, permissions, logs & updater IPC
-│   │   ├── ipc-windows.js        # Window management, site prefs & MCP mode IPC
+│   │   ├── ipc-windows.js        # Window management, site prefs, native toast & MCP mode IPC
 │   │   ├── ipc-extensions.js     # Chrome extension install, catalog & pin IPC
 │   │   ├── ipc-system.js         # System stats, drag, tray & OS integration IPC
 │   │   ├── mcp.js                # Local MCP HTTP server & CDP 1.3 automation engine
-│   │   ├── mcp-*.js              # Modular MCP auth, tools, AX snapshot, network, recorder & replay
+│   │   ├── mcp-*.js              # Modular MCP auth, 33 tools, AX snapshot, network, recorder & replay
 │   │   ├── panvo-mcp-bridge.js   # Zero-dependency stdio bridge for MCP clients
 │   │   ├── updater.js            # GitHub Releases checker & SHA-256 verification helper
 │   │   ├── logger.js             # Rotating structured logger & redacted diagnostic exporter
@@ -298,6 +305,7 @@ panvo/
 │       ├── core.js               # Core state, icons & rendering utilities
 │       ├── desktop.js            # Spatial desktop grid, folders & drag-and-drop
 │       ├── windows.js            # Multi-tab web window chrome, tiling & AI PiP reflow
+│       ├── ai-*.js               # Liquid Glass AI side drawer, notifications & glide animations
 │       ├── widgets.js            # Clock, Weather, System Monitor, Media & To-Do widgets
 │       ├── launchpad.js          # Fullscreen Launchpad & bookmark search
 │       ├── i18n.js               # Internationalization (zh-CN / zh-TW / en-US)
@@ -321,7 +329,9 @@ panvo/
 │   ├── core.test.js              # Core utilities, updater, logger, build & Windows/IPC regression tests
 │   ├── main-boot.test.js         # Main process boot & core IPC smoke test
 │   ├── mcp.test.js               # MCP server, security hardening & E2E replay tests
-│   └── renderer.test.js          # Renderer i18n, PiP layout, error pages & isolation tests
+│   ├── renderer.test.js          # Renderer i18n, PiP layout, error pages & isolation tests
+│   ├── ai-drawer.test.js         # Liquid Glass AI side drawer & takeover regression tests
+│   └── local-cmd.test.js         # Local command & Muse gateway regression tests
 └── build/                        # macOS .icns, Windows .ico / NSIS script & screenshots
 ```
 

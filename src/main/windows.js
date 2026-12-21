@@ -1685,13 +1685,16 @@ function initWindows(ctx) {
       ctx.flushStoreSave();
       try { teardownCmdChannelView(); } catch {}
       for (const id of [...ctx.wins.keys()]) closeWin(id);
-      for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, extShellView, extPopupView, extAvatarView, extMorphView, ctx.cmdChannelView, ctx.switcherView, ctx.dockTipView]) {
+      if (ctx.toastTimer) { clearTimeout(ctx.toastTimer); ctx.toastTimer = null; }
+      if (ctx.toastHideTimer) { clearTimeout(ctx.toastHideTimer); ctx.toastHideTimer = null; }
+      for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, extShellView, extPopupView, extAvatarView, extMorphView, ctx.cmdChannelView, ctx.switcherView, ctx.dockTipView, ctx.toastView]) {
         try { if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close(); } catch {}
       }
-      ctx.edgeView = null; ctx.findView = null; ctx.popView = null; ctx.pwdPromptView = null; extShellView = null; extPopupView = null; extAvatarView = null; extMorphView = null; extMorphReady = false; ctx.extPopupView = null; ctx.cmdChannelView = null; ctx.switcherView = null; ctx.dockTipView = null;
-      ctx.switcherReady = false; ctx.dockTipReady = false; ctx.switcherVisible = false; ctx.switcherArmed = false; ctx.popOpenState = null; ctx.extPopupMeta = null;
+      ctx.edgeView = null; ctx.findView = null; ctx.popView = null; ctx.pwdPromptView = null; extShellView = null; extPopupView = null; extAvatarView = null; extMorphView = null; extMorphReady = false; ctx.extPopupView = null; ctx.cmdChannelView = null; ctx.switcherView = null; ctx.dockTipView = null; ctx.toastView = null;
+      ctx.switcherReady = false; ctx.dockTipReady = false; ctx.toastReady = false; ctx.switcherVisible = false; ctx.switcherArmed = false; ctx.popOpenState = null; ctx.extPopupMeta = null;
       ctx.lastSwBoundsKey = ''; ctx.lastSwSig = '';
       ctx.dockTipVisible = false; ctx.lastDockTipBounds = ''; ctx.lastDockTipText = ''; ctx.lastDockTipDark = null;
+      ctx.toastVisible = false; ctx.lastToastBounds = '';
       ctx.popLoadedDark = null; ctx.lastWinOrderKey = '';
     });
     ctx.win.loadFile(path.join(SRC_DIR, 'index.html'));
@@ -3689,7 +3692,7 @@ function initWindows(ctx) {
   }
   function raiseSystemOverlays() {
     if (!ctx.win || ctx.win.isDestroyed()) return;
-    const overlays = [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, extShellView, extPopupView, extAvatarView, ctx.switcherView, ctx.dockTipView].filter(Boolean);
+    const overlays = [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, extShellView, extPopupView, extAvatarView, ctx.switcherView, ctx.dockTipView, ctx.toastView].filter(Boolean);
     if (!overlays.length) return;
     const overlaySet = new Set(overlays);
     const children = ctx.win.contentView.children || [];
@@ -5474,6 +5477,45 @@ function initWindows(ctx) {
     }
     return Math.max(56, Math.min(300, Math.ceil(w) + 46));
   }
+  function ensureToastView() {
+    if (!ctx.win || ctx.win.isDestroyed()) return null;
+    if (ctx.toastView) return ctx.toastView;
+    ctx.toastView = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
+    ctx.toastView.setBackgroundColor('#00000000');
+    ctx.win.contentView.addChildView(ctx.toastView);
+    ctx.toastView.setVisible(false);
+    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+      *{box-sizing:border-box;margin:0;padding:0;user-select:none}
+      html,body{width:100%;height:100%;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+      #t{max-width:calc(100% - 28px);padding:10px 22px;border-radius:999px;font-size:13.5px;font-weight:500;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+        background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(242,245,250,.90));color:#1d1d1f;border:1px solid rgba(20,24,40,.11);
+        box-shadow:0 12px 30px rgba(24,30,52,.18),0 3px 10px rgba(24,30,52,.08),inset 0 1px 0 rgba(255,255,255,.98);
+        opacity:0;transform:translateY(10px) scale(.94);transition:opacity .2s ease,transform .32s cubic-bezier(.22,1.32,.36,1)}
+      #t.show{opacity:1;transform:translateY(0) scale(1)}
+      body.dark #t{background:linear-gradient(180deg,rgba(46,48,58,.94),rgba(30,32,40,.92));color:#f5f5f7;border-color:rgba(255,255,255,.16);
+        box-shadow:0 14px 36px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.2)}
+    </style></head><body><div id="t"></div><script>
+      window.__setToast = (text, dark, show) => {
+        document.body.classList.toggle('dark', !!dark);
+        const el = document.getElementById('t');
+        if (!el) return;
+        if (typeof text === 'string') el.textContent = text;
+        if (show) { el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); }
+        else el.classList.remove('show');
+      };
+    </script></body></html>`;
+    ctx.toastView.webContents.once('did-finish-load', () => { ctx.toastReady = true; });
+    ctx.toastView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+    return ctx.toastView;
+  }
+  function estimateToastWidth(text) {
+    let w = 0;
+    for (const ch of String(text || '')) {
+      const code = ch.charCodeAt(0);
+      w += code > 255 ? 14.2 : (/[A-ZMW@]/.test(ch) ? 9.5 : 8.0);
+    }
+    return Math.max(108, Math.min(540, Math.ceil(w) + 84));
+  }
   function syncMuseLanguage(langOverride) {
     const lang = String(langOverride || ctx.store?.settings?.language || 'zh-CN');
     if (extPopupView?.webContents && !extPopupView.webContents.isDestroyed()) {
@@ -5578,7 +5620,7 @@ function initWindows(ctx) {
     if (extAvatarView && !extAvatarView.webContents.isDestroyed()) updateExtAvatarImage();
     try { buildMenu(); } catch {}
   }
-  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, isMuseDrawerSignedIn, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
+  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, isMuseDrawerSignedIn, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, ensureToastView, estimateToastWidth, stopSwitcherModWatch });
 }
 
 module.exports = { initWindows, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml };

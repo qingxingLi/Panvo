@@ -192,5 +192,5 @@ api.onIconUpdated?.(host=>{
   });
   hydrateIcons(document);
 });
-function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2200)}
+function toast(m){const text=String(m??'');if(typeof api?.showToast==='function'){const t=$('#toast');if(t){clearTimeout(t._h);t.classList.remove('show');}api.showToast({text,dark:document.body.classList.contains('dark')});return;}const t=$('#toast');if(!t)return;t.textContent=text;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2200)}
 async function save(){window._bmCacheVer=(window._bmCacheVer||0)+1;await api.setStore({bookmarks:store.bookmarks,settings:store.settings,dockPins:store.dockPins,trash:store.trash,widgets:store.widgets,todos:store.todos,gridLayout:store.gridLayout,desktopFolders:store.desktopFolders,workspaceGroups:store.workspaceGroups,searchHistory:store.searchHistory,profiles:store.profiles})}
