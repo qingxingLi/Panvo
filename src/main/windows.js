@@ -3455,6 +3455,29 @@ function initWindows(ctx) {
     startLocalCmdServer(ctx).then(loadCmdHome).catch(loadCmdHome);
     return view;
   }
+  function recreateCmdChannelView() {
+    const old = ctx.cmdChannelView;
+    if (old) {
+      ctx.cmdChannelView = null;
+      const owc = old.webContents;
+      try {
+        if (ctx.chromeExts && owc && !owc.isDestroyed()) {
+          ctx.chromeExts.removeTab?.(owc);
+        }
+      } catch {}
+      try {
+        if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(old);
+      } catch {}
+      try {
+        if (owc && !owc.isDestroyed()) {
+          if (owc.debugger?.isAttached?.()) owc.debugger.detach();
+          owc.removeAllListeners();
+          owc.close();
+        }
+      } catch {}
+    }
+    return ensureCmdChannelView();
+  }
   function prewarmMuseDrawer() {
     if (extPopupView || !ctx.win || ctx.win.isDestroyed()) return false;
     const mcfg = ctx.getMuseConfig?.();
@@ -3782,57 +3805,126 @@ function initWindows(ctx) {
       if (extPopupView !== view || pwc.isDestroyed()) return false;
       return pwc.executeJavaScript(`document.querySelector('.panel-chat')?.getAttribute('data-ready') === 'true'`).catch(() => false);
     };
+    const getMuseBridgeState = async () => {
+      if (extPopupView !== view || pwc.isDestroyed()) return null;
+      return pwc.executeJavaScript(`(async () => {
+        try {
+          if (!chrome?.storage?.session?.get) return null;
+          const res = await chrome.storage.session.get('muse.status');
+          const st = res && res['muse.status'];
+          if (!st) return null;
+          return {
+            conn: st.connection?.state || null,
+            welcomed: Boolean(st.node?.welcomed),
+            registered: Boolean(st.node?.registered),
+            tabTasks: st.node?.tabTasks || {},
+          };
+        } catch { return null; }
+      })()`).catch(() => null);
+    };
     const isMuseCmdAttached = async () => {
       if (extPopupView !== view || pwc.isDestroyed()) return true;
       const frames = (pwc.mainFrame?.framesInSubtree || pwc.mainFrame?.frames || []).filter(f => {
         try { return !f.isDestroyed() && isMuseFrameUrl(f.url); } catch { return false; }
       });
       for (const f of frames) {
-        const attached = await f.executeJavaScript(`(() => {
+        const res = await f.executeJavaScript(`(() => {
           const loopback = ['127','0','0','1'].join('.');
           const cmdHost = 'cmd.' + 'panvo.local';
           const isCmdText = s => /Panvo Local Command|MCP Gateway/i.test(s) || s.includes(cmdHost) || s.includes(loopback);
           const isPromptText = s => /让\\s*Muse\\s*控制|Allow\\s+Muse/i.test(s);
           const inp = document.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
-          if (!inp) return false;
+          if (!inp) return { attached: false, reason: 'no_input', url: location.href };
           let composer = inp.parentElement;
           for (let i = 0; i < 6 && composer && composer.parentElement && composer.parentElement !== document.body; i++) {
             const pr = composer.parentElement.getBoundingClientRect();
             if (pr.height > 260) break;
             composer = composer.parentElement;
           }
-          if (!composer) return false;
+          if (!composer) return { attached: false, reason: 'no_composer', url: location.href };
           const chips = [...composer.querySelectorAll('[data-panvo-tab-chip="1"]')];
-          if (chips.some(el => isCmdText(el.innerText || '') && !isPromptText(el.innerText || ''))) return true;
+          const chipHit = chips.some(el => isCmdText(el.innerText || el.textContent || '') && !isPromptText(el.innerText || el.textContent || ''));
+          if (chipHit) return { attached: true, reason: 'chip', url: location.href, txt: (composer.innerText || '').trim().slice(0, 120) };
           const txt = (composer.innerText || '').trim();
-          if (isPromptText(txt)) return false;
-          return isCmdText(txt);
-        })()`).catch(() => false);
-        if (attached) return true;
+          if (isPromptText(txt)) return { attached: false, reason: 'prompt_banner', url: location.href, txt: txt.slice(0, 120) };
+          return { attached: isCmdText(txt), reason: isCmdText(txt) ? 'composer_txt' : 'not_found', url: location.href, txt: txt.slice(0, 120) };
+        })()`).catch(() => ({ attached: false, reason: 'eval_err' }));
+        if (res && res.attached) {
+          view._lastMuseAttachDiag = res;
+          return true;
+        }
+        view._lastMuseAttachDiag = res;
       }
       return false;
     };
     let lastIntentFiredAt = 0;
+    let lastIntentTabId = -1;
+    let intentAttemptsOnSameTab = 0;
+    let lastCmdRotateAt = 0;
     const fireMusePanelIntent = async (force = false) => {
       if (!isMuse || !bindCmdChannel) return false;
       if (extPopupView !== view || pwc.isDestroyed()) return false;
-      const liveTabId = ensureCmdChannelReady();
+      let liveTabId = ensureCmdChannelReady();
       if (liveTabId < 0) return false;
-      if (!force && await isMuseCmdAttached()) return true;
+      if (!force && await isMuseCmdAttached()) {
+        intentAttemptsOnSameTab = 0;
+        return true;
+      }
+      // Muse 仅允许每个 tabId 归属单个对话；新建对话若沿用已被旧对话持有的 cwc.id，
+      // panel-DtN64NyU 会走 panel.reply_to_task 或 grants.mint 返回 { refused: 'owned' }。
+      // 检测到旧 tabId 已被占用或同 tabId 重试未挂上时，轮换为全新 tabId 的 Gateway 通道页。
+      const now = Date.now();
+      const bridgeState = await getMuseBridgeState();
+      if (!bridgeState || !bridgeState.welcomed || !bridgeState.registered) {
+        return false;
+      }
+      const tabOwnedByPrevThread = Boolean(bridgeState.tabTasks && bridgeState.tabTasks[liveTabId] != null);
+      const staleSameTab = lastIntentTabId === liveTabId && intentAttemptsOnSameTab >= 2;
+      let rotated = false;
+      if ((tabOwnedByPrevThread || staleSameTab) && now - lastCmdRotateAt >= 8000) {
+        lastCmdRotateAt = now;
+        rotated = true;
+        recreateCmdChannelView();
+        liveTabId = ensureCmdChannelReady();
+        if (liveTabId < 0) return false;
+        lastIntentTabId = liveTabId;
+        intentAttemptsOnSameTab = 0;
+      }
+      if (lastIntentTabId !== liveTabId) {
+        lastIntentTabId = liveTabId;
+        intentAttemptsOnSameTab = 1;
+      } else {
+        intentAttemptsOnSameTab++;
+      }
       lastIntentFiredAt = Date.now();
       const sendIntent = () => {
         if (extPopupView !== view || pwc.isDestroyed()) return;
         pwc.executeJavaScript(`(async () => {
           try {
-            if (!chrome?.windows?.getCurrent || !chrome?.storage?.session) return false;
+            if (!chrome?.windows?.getCurrent || !chrome?.storage?.session) return { ok: false, err: 'no_api' };
             const w = await chrome.windows.getCurrent();
-            if (!w || w.id == null) return false;
+            if (!w || w.id == null) return { ok: false, err: 'no_win' };
+            const tab = await chrome.tabs.get(${Number(liveTabId)}).catch(e => ({ err: String(e) }));
             await chrome.storage.session.set({
               'muse.panelIntent': { windowId: w.id, tabId: ${Number(liveTabId)}, trigger: 'strip', ts: Date.now() }
             });
-            return true;
-          } catch { return false; }
-        })()`).catch(() => {});
+            await new Promise(r => setTimeout(r, 120));
+            const remain = (await chrome.storage.session.get('muse.panelIntent'))?.['muse.panelIntent'] || null;
+            return {
+              ok: true,
+              winId: w.id,
+              tabId: ${Number(liveTabId)},
+              tabUrl: tab?.url || tab?.err || null,
+              consumedByPanel: remain == null,
+              rotated: ${rotated ? 'true' : 'false'},
+              tabOwnedByPrevThread: ${tabOwnedByPrevThread ? 'true' : 'false'},
+            };
+          } catch (e) { return { ok: false, err: String(e) }; }
+        })()`).then(r => {
+          if (intentAttemptsOnSameTab <= 2 || rotated) {
+            logger.info('muse-gw', 'sendIntentResult', r);
+          }
+        }).catch(() => {});
       };
       const cwc = ctx.cmdChannelView?.webContents;
       const readyUrl = cwc && !cwc.isDestroyed() ? (cwc.getURL() || '') : '';
@@ -3859,15 +3951,33 @@ function initWindows(ctx) {
       for (const tm of gatewayRecheckTimers) clearTimeout(tm);
       gatewayRecheckTimers.clear();
     };
+    let lastGwLogSig = '';
     const checkAndReattachGateway = async (minCooldownMs = 1500) => {
       if (!isMuse || !bindCmdChannel || gatewayGuardBusy) return;
       if (extPopupView !== view || pwc.isDestroyed()) return;
       gatewayGuardBusy = true;
       try {
         const ready = await isMusePanelReady();
-        if (!ready) return;
+        if (!ready) {
+          if (lastGwLogSig !== 'not_ready') {
+            lastGwLogSig = 'not_ready';
+            logger.info('muse-gw', 'panel not ready (data-ready != true)');
+          }
+          return;
+        }
         const attached = await isMuseCmdAttached();
-        if (!attached && Date.now() - lastIntentFiredAt >= minCooldownMs) {
+        const bs = await getMuseBridgeState();
+        const diagSig = `${attached}|${view._lastMuseAttachDiag?.reason || ''}|${view._lastMuseAttachDiag?.url || ''}|${bs?.conn || ''}|${bs?.registered ? 1 : 0}`;
+        if (diagSig !== lastGwLogSig) {
+          lastGwLogSig = diagSig;
+          logger.info('muse-gw', 'state', { attached, conn: bs?.conn, registered: bs?.registered, tabTasks: bs?.tabTasks, ...(view._lastMuseAttachDiag || {}) });
+        }
+        if (attached) {
+          intentAttemptsOnSameTab = 0;
+          return;
+        }
+        if (!bs || !bs.welcomed || !bs.registered) return;
+        if (Date.now() - lastIntentFiredAt >= minCooldownMs) {
           await fireMusePanelIntent(true);
         }
       } catch {} finally {
@@ -3903,6 +4013,7 @@ function initWindows(ctx) {
         if (!readyAt) readyAt = Date.now();
         const attached = await isMuseCmdAttached();
         if (attached) {
+          intentAttemptsOnSameTab = 0;
           stopAttachWatch();
           return;
         }
@@ -4961,7 +5072,7 @@ function initWindows(ctx) {
     if (extAvatarView && !extAvatarView.webContents.isDestroyed()) updateExtAvatarImage();
     try { buildMenu(); } catch {}
   }
-  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, isMuseDrawerSignedIn, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
+  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, isMuseDrawerSignedIn, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, stopSwitcherModWatch });
 }
 
 module.exports = { initWindows, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml };
