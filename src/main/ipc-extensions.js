@@ -58,11 +58,25 @@ function registerExtensionsIpc(ctx) {
     const extApi = ses.extensions || ses;
     if (extApi && extApi.getAllExtensions && extApi.loadExtension) {
       const loadedPaths = new Set(extApi.getAllExtensions().map(x => path.resolve(x.path || '')));
+      const allowExternalMuse = process.env.PANVO_EXTERNAL_MUSE === '1';
+      const hasLoadedMuse = Boolean(ctx.findMuseExtension?.());
+      const isMuseDir = (dir) => {
+        if (typeof ctx.isMuseExtDir === 'function') return ctx.isMuseExtDir(dir);
+        if (/muse[-_]?panvo/i.test(String(dir || ''))) return true;
+        try {
+          const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+          const nm = String(m?.name || '');
+          return /\bmuse\b/i.test(nm) && /panvo/i.test(nm);
+        } catch {
+          return false;
+        }
+      };
       for (const rawDir of ctx.store.chromeExtensions || []) {
         const dir = findManifestDir(rawDir) || rawDir;
-        if (dir && fs.existsSync(dir) && !loadedPaths.has(path.resolve(dir))) {
-          try { await extApi.loadExtension(dir, { allowFileAccess: true }); loadedPaths.add(path.resolve(dir)); } catch {}
-        }
+        if (!dir || !fs.existsSync(dir) || loadedPaths.has(path.resolve(dir))) continue;
+        // Never overwrite an already-loaded bundled Muse extension with a stale external copy from data.json
+        if (hasLoadedMuse && !allowExternalMuse && isMuseDir(dir)) continue;
+        try { await extApi.loadExtension(dir, { allowFileAccess: true }); loadedPaths.add(path.resolve(dir)); } catch {}
       }
     }
     const pinnedSet = new Set(getEffectivePinnedExts(siteKey));

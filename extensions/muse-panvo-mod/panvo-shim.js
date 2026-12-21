@@ -25,6 +25,139 @@
     } catch {}
   }
 
+  // Guard /api/hatch/extension-pairing in the MV3 Service Worker against slow/non-JSON fallback stalls:
+  // 1) If production.museai.com returns a slow/non-JSON HTTP 200 HTML page, fail fast (503) instead
+  //    of blocking Promise.all(rest) and poisoning connection state with pairing_http_200.
+  // 2) If primary https://muse.ai/api/hatch/extension-pairing hits a cold-start timeout/non-JSON
+  //    hiccup on attempt #1, retry once after 300ms (still respecting real 401 signedOut immediately).
+  if (typeof document === 'undefined' && typeof globalThis.fetch === 'function') {
+    const origFetch = globalThis.fetch.bind(globalThis);
+    const makeTimedInit = (init, timeoutMs) => {
+      const next = init && typeof init === 'object' ? { ...init } : {};
+      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+        next.signal = AbortSignal.timeout(timeoutMs);
+      }
+      return next;
+    };
+    const isJsonResp = (resp) => {
+      try {
+        const ct = String(resp?.headers?.get?.('content-type') || '').toLowerCase();
+        return ct.includes('application/json') || ct.includes('+json');
+      } catch {
+        return false;
+      }
+    };
+    globalThis.fetch = async function panvoGuardedFetch(input, init) {
+      const rawUrl = typeof input === 'string' ? input : String(input?.url || '');
+      const method = String(init?.method || input?.method || 'GET').toUpperCase();
+      if (method === 'POST' && /\/api\/hatch\/extension-pairing(?:\?|$)/i.test(rawUrl)) {
+        const isPrimaryMuse = /^https:\/\/muse\.ai\//i.test(rawUrl);
+        if (!isPrimaryMuse) {
+          const resp = await origFetch(input, makeTimedInit(init, 2500));
+          if (resp && resp.status === 401) return resp;
+          if (resp && resp.ok && !isJsonResp(resp)) {
+            try { resp.body?.cancel?.(); } catch {}
+            return new Response('', { status: 503 });
+          }
+          return resp;
+        }
+        let lastErr = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (attempt > 0) {
+            await new Promise((r) => setTimeout(r, 300));
+          }
+          try {
+            const resp = await origFetch(input, makeTimedInit(init, 6000));
+            if (resp && resp.status === 401) return resp;
+            if (resp && resp.ok && isJsonResp(resp)) return resp;
+            if (resp && resp.ok && !isJsonResp(resp)) {
+              try { resp.body?.cancel?.(); } catch {}
+              if (attempt === 0) continue;
+              return new Response('', { status: 503 });
+            }
+            if (resp && resp.status >= 500 && attempt === 0) {
+              try { resp.body?.cancel?.(); } catch {}
+              continue;
+            }
+            return resp;
+          } catch (err) {
+            lastErr = err;
+            if (attempt === 0) continue;
+          }
+        }
+        throw lastErr || new Error('pairing_fetch_failed');
+      }
+      return origFetch(input, init);
+    };
+  }
+
+  // Persist 'muse.pairing' across Electron cold starts even when native chrome.storage.session is frozen/non-writable.
+  // Exposes globalThis.__panvoPairing (used directly by background.js W/Xc/Zc) and also attempts to wrap
+  // chrome.storage.session for compatibility.
+  if (c.storage && c.storage.local && typeof c.storage.local.get === 'function') {
+    const PAIR_KEY = 'muse.pairing';
+    const PERSIST_KEY = '__panvo_muse_pairing_v1__';
+    const PAIR_TTL_MS = 12 * 60 * 60 * 1000;
+    const readPersistedPairing = async () => {
+      try {
+        const res = await c.storage.local.get(PERSIST_KEY);
+        const entry = res && res[PERSIST_KEY];
+        if (!entry || !entry.value || !entry.savedAt) return null;
+        if (Date.now() - Number(entry.savedAt) > PAIR_TTL_MS) {
+          c.storage.local.remove(PERSIST_KEY).catch?.(() => {});
+          return null;
+        }
+        return entry.value;
+      } catch {
+        return null;
+      }
+    };
+    const writePersistedPairing = async (val) => {
+      try {
+        if (val != null) {
+          await c.storage.local.set({ [PERSIST_KEY]: { value: val, savedAt: Date.now() } });
+        } else {
+          await c.storage.local.remove(PERSIST_KEY);
+        }
+      } catch {}
+    };
+    globalThis.__panvoPairing = {
+      async get() {
+        try {
+          if (c.storage.session && typeof c.storage.session.get === 'function') {
+            const cur = await c.storage.session.get(PAIR_KEY);
+            if (cur && cur[PAIR_KEY] != null) return cur[PAIR_KEY];
+          }
+        } catch {}
+        const cached = await readPersistedPairing();
+        if (cached != null) {
+          try {
+            if (c.storage.session && typeof c.storage.session.set === 'function') {
+              await c.storage.session.set({ [PAIR_KEY]: cached });
+            }
+          } catch {}
+        }
+        return cached;
+      },
+      async set(val) {
+        try {
+          if (c.storage.session && typeof c.storage.session.set === 'function') {
+            await c.storage.session.set({ [PAIR_KEY]: val });
+          }
+        } catch {}
+        await writePersistedPairing(val);
+      },
+      async remove() {
+        try {
+          if (c.storage.session && typeof c.storage.session.remove === 'function') {
+            await c.storage.session.remove(PAIR_KEY);
+          }
+        } catch {}
+        await writePersistedPairing(null);
+      },
+    };
+  }
+
   // storage.session fallback (backed by storage.local prefix so background & panel share state).
   // Because storage.local persists across Electron restarts, stamp each key with its write time
   // and purge/ignore entries older than the current Panvo boot timestamp (panvoBootAt) on cold start.
@@ -41,14 +174,17 @@
         if (Number.isFinite(rawBoot) && rawBoot > 0) panvoBootAt = rawBoot;
       }
     } catch {}
+    // Keep 'muse.pairing' cached across cold starts so background.js skips the 1-4s HTTP
+    // re-pairing round-trip on boot, while always purging ephemeral per-process session state.
+    const EPHEMERAL_BOOT_KEYS = new Set(['muse.status', 'muse.panelIntent', 'muse.tabGrants']);
     const isStaleEntry = (key, val, writtenAt) => {
+      if (key === 'muse.pairing') return false;
       const ts = Number(writtenAt) || 0;
-      if (panvoBootAt > 0 && ts < panvoBootAt) return true;
+      if (panvoBootAt > 0 && (EPHEMERAL_BOOT_KEYS.has(key) || ts > 0) && ts < panvoBootAt) return true;
       if (key === 'muse.panelIntent' && val && typeof val === 'object') {
         const intentTs = Number(val.ts) || ts;
         if (intentTs > 0 && Date.now() - intentTs > 30000) return true;
       }
-      if (key === 'muse.pairing' && ts > 0 && Date.now() - ts > 60000) return true;
       return false;
     };
     const stripPrefix = (changes) => {
@@ -274,10 +410,14 @@
     direct.onEvent((data) => emitToSw('event', data));
     direct.onDetach((data) => emitToSw('detach', data));
 
-    // Keep MV3 Service Worker (background.js) alive in Electron past the 30s idle termination window.
+    // Keep MV3 Service Worker (background.js) alive in Electron past the 30s idle termination window,
+    // and hold a reconnecting 'muse-ui' port so background.js keeps policy.wanted=true during cold-start
+    // prewarm instead of sitting in conn='idle' until manual user interaction.
     if (typeof c.runtime.connect === 'function') {
       let keepAlivePort = null;
+      let uiKeepAlivePort = null;
       let reconnectTimer = null;
+      let uiReconnectTimer = null;
       let keepAliveTimer = null;
       let unloaded = false;
       const scheduleReconnect = (delayMs = 1500) => {
@@ -285,6 +425,13 @@
         reconnectTimer = setTimeout(() => {
           reconnectTimer = null;
           connectKeepAlive();
+        }, delayMs);
+      };
+      const scheduleUiReconnect = (delayMs = 800) => {
+        if (unloaded || uiReconnectTimer) return;
+        uiReconnectTimer = setTimeout(() => {
+          uiReconnectTimer = null;
+          connectUiKeepAlive();
         }, delayMs);
       };
       const connectKeepAlive = () => {
@@ -302,9 +449,25 @@
           scheduleReconnect(2000);
         }
       };
+      const connectUiKeepAlive = () => {
+        if (unloaded || uiKeepAlivePort) return;
+        try {
+          const port = c.runtime.connect({ name: 'muse-ui' });
+          uiKeepAlivePort = port;
+          port.onDisconnect.addListener(() => {
+            if (uiKeepAlivePort === port) uiKeepAlivePort = null;
+            scheduleUiReconnect(1000);
+          });
+        } catch {
+          uiKeepAlivePort = null;
+          scheduleUiReconnect(1500);
+        }
+      };
       connectKeepAlive();
+      connectUiKeepAlive();
       keepAliveTimer = setInterval(() => {
         if (unloaded) return;
+        if (!uiKeepAlivePort) connectUiKeepAlive();
         if (keepAlivePort) {
           try {
             keepAlivePort.postMessage({ type: 'ping', ts: Date.now() });
@@ -322,9 +485,12 @@
         globalThis.addEventListener('unload', () => {
           unloaded = true;
           if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+          if (uiReconnectTimer) { clearTimeout(uiReconnectTimer); uiReconnectTimer = null; }
           if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
           try { keepAlivePort?.disconnect?.(); } catch {}
+          try { uiKeepAlivePort?.disconnect?.(); } catch {}
           keepAlivePort = null;
+          uiKeepAlivePort = null;
         }, { once: true });
       }
     }

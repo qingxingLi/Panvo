@@ -143,6 +143,7 @@ function initMuseAssistant(ctx) {
   let loginWin = null;
   let loginPollTimer = null;
   let postLoginWatchTimer = null;
+  let signingInActive = false;
 
   function stopLoginWatch() {
     if (loginPollTimer) { clearInterval(loginPollTimer); loginPollTimer = null; }
@@ -150,37 +151,91 @@ function initMuseAssistant(ctx) {
   function stopPostLoginWatch() {
     if (postLoginWatchTimer) { clearInterval(postLoginWatchTimer); postLoginWatchTimer = null; }
   }
+  function computeAuthState(installed, cfg) {
+    if (!installed) return 'not_installed';
+    if (cfg.configured) return 'ready';
+    return signingInActive ? 'signing_in' : 'signed_out';
+  }
+  function onMuseAuthVerified() {
+    const wasConfigured = getMuseConfig().configured;
+    const wasSigningIn = signingInActive;
+    signingInActive = false;
+    stopPostLoginWatch();
+    closeLoginWindow();
+    try { ctx.stopMuseShellLoginPoll?.(); } catch {}
+    updateMuseConfig({ configured: true, enabled: true, loginResetEpoch: MUSE_LOGIN_RESET_EPOCH });
+    try { ctx.openMuseDrawer?.(); } catch {}
+    try { ctx.syncMuseLanguage?.(); } catch {}
+    if (!wasConfigured || wasSigningIn) {
+      const db = ctx.getMuseDrawerBounds?.();
+      ctx.sendMain?.('muse-setup-event', {
+        step: 'completed',
+        authState: 'ready',
+        status: getMuseStatus(),
+        drawerWidth: db?.width || ctx.getMuseDrawerWidth?.() || 0,
+        drawerRightOffset: db?.rightOffset || 0,
+        drawerY: Number(db?.y) || 0,
+      });
+    }
+    return getMuseStatus();
+  }
+  function onMuseWebTabLoaded(wc) {
+    if (!wc || wc.isDestroyed()) return;
+    if (getMuseConfig().configured && !signingInActive) return;
+    const u = String(wc.getURL?.() || '');
+    if (/\/(login|signin|sign-in|auth|oauth|sso|register|signup)(\/|\?|$)/i.test(u)) return;
+    Promise.resolve(ctx.triggerMuseAuthSync?.()).catch(() => false).then(() => {
+      setTimeout(async () => {
+        if (getMuseConfig().configured && !signingInActive) return;
+        try {
+          const signedIn = Boolean(await ctx.isMuseDrawerSignedIn?.());
+          if (signedIn) onMuseAuthVerified();
+        } catch {}
+      }, 900);
+    });
+  }
   function startPostLoginWatch() {
     stopPostLoginWatch();
     if (getMuseConfig().configured) return;
     const startedAt = Date.now();
     const maxMs = 10 * 60 * 1000;
     let checking = false;
+    let lastSyncAt = 0;
+    let webSignedInSince = 0;
+    let didFallbackReload = false;
     postLoginWatchTimer = setInterval(async () => {
       if (checking) return;
       if (getMuseConfig().configured || Date.now() - startedAt > maxMs) {
+        if (Date.now() - startedAt > maxMs) signingInActive = false;
         stopPostLoginWatch();
         return;
       }
       checking = true;
       try {
-        const signedIn = await ctx.isMuseDrawerSignedIn?.();
-        if (signedIn && !getMuseConfig().configured) {
-          stopPostLoginWatch();
-          markMuseConfiguredIfNeeded();
-          try { ctx.openMuseDrawer?.(); } catch {}
-          const db = ctx.getMuseDrawerBounds?.();
-          ctx.sendMain?.('muse-setup-event', {
-            step: 'logged-in',
-            drawerWidth: db?.width || ctx.getMuseDrawerWidth?.() || 0,
-            drawerRightOffset: db?.rightOffset || 0,
-            drawerY: Number(db?.y) || 0,
-          });
+        const drawerSignedIn = Boolean(await ctx.isMuseDrawerSignedIn?.());
+        if (drawerSignedIn) {
+          onMuseAuthVerified();
+          return;
+        }
+        const webSignedIn = Boolean(await ctx.isMuseWebWindowSignedIn?.());
+        if (webSignedIn) {
+          const now = Date.now();
+          if (!webSignedInSince) webSignedInSince = now;
+          if (now - lastSyncAt > 2200) {
+            lastSyncAt = now;
+            await ctx.triggerMuseAuthSync?.();
+          }
+          if (!didFallbackReload && now - webSignedInSince > 4500) {
+            didFallbackReload = true;
+            await reopenFreshMuseDrawer(180);
+          }
+        } else {
+          webSignedInSince = 0;
         }
       } catch {} finally {
         checking = false;
       }
-    }, 1500);
+    }, 1000);
   }
 
   function closeLoginWindow() {
@@ -241,17 +296,26 @@ function initMuseAssistant(ctx) {
     });
   }
 
-  async function syncMuseConfiguredFromSession() {
-    if (getMuseConfig().configured) return true;
+  async function isMuseSignedIn() {
     let signedIn = false;
     try {
       signedIn = Boolean(await ctx.isMuseDrawerSignedIn?.());
     } catch {}
-    if (!signedIn) {
+    if (!signedIn && typeof ctx.isMuseWebWindowSignedIn === 'function') {
+      try {
+        signedIn = Boolean(await ctx.isMuseWebWindowSignedIn());
+      } catch {}
+    } else if (!signedIn) {
       try {
         signedIn = await hasMuseAuthSession();
       } catch {}
     }
+    return signedIn;
+  }
+
+  async function syncMuseConfiguredFromSession() {
+    if (getMuseConfig().configured) return true;
+    const signedIn = await isMuseSignedIn();
     if (signedIn) {
       markMuseConfiguredIfNeeded();
       return true;
@@ -261,25 +325,57 @@ function initMuseAssistant(ctx) {
 
   async function clearMuseLoginData() {
     closeLoginWindow();
+    ctx._museAllowSubFrame = false;
+    // 1) Close any open Muse web windows so in-memory SPAs cannot keep refreshing cookies or fake signed-in DOM
+    if (ctx.wins && typeof ctx.wins.values === 'function') {
+      for (const tab of [...ctx.wins.values()]) {
+        try {
+          const u = String(tab?.view?.webContents?.getURL?.() || tab?.url || '');
+          let host = '';
+          try { host = new URL(u).hostname.toLowerCase(); } catch {}
+          if (host && MUSE_DOMAINS.some(d => host === d || host.endsWith('.' + d))) {
+            ctx.closeWin?.(tab.id);
+          }
+        } catch {}
+      }
+    }
+    // 2) Clear chrome.storage.local & session inside live Muse drawer (wipes panvo-shim __panvo_sess__:muse.pairing)
+    try {
+      const pwc = ctx.extPopupView?.webContents;
+      if (pwc && !pwc.isDestroyed()) {
+        await pwc.executeJavaScript(`(async () => {
+          try { await chrome?.storage?.session?.clear?.(); } catch {}
+          try { await chrome?.storage?.local?.clear?.(); } catch {}
+        })()`).catch(() => {});
+      }
+    } catch {}
     try { ctx.closeExtPopupView?.(); } catch {}
     const ses = session.fromPartition(ctx.PARTITION);
     if (ses) {
+      const originSet = new Set();
+      for (const d of MUSE_DOMAINS) {
+        originSet.add('https://' + d);
+        originSet.add('https://www.' + d);
+        originSet.add('https://app.' + d);
+        originSet.add('https://chat.' + d);
+        originSet.add('https://auth.' + d);
+        originSet.add('https://accounts.' + d);
+        originSet.add('https://production.' + d);
+        originSet.add('https://hatch.' + d);
+      }
       try {
         const allCookies = await ses.cookies.get({});
         for (const c of allCookies) {
           const dom = String(c.domain || '').replace(/^\./, '').toLowerCase();
           if (MUSE_DOMAINS.some(d => dom === d || dom.endsWith('.' + d))) {
             const proto = c.secure ? 'https://' : 'http://';
+            originSet.add(`${proto}${dom}`);
             const url = `${proto}${dom}${c.path || '/'}`;
             try { await ses.cookies.remove(url, c.name); } catch {}
           }
         }
       } catch {}
-      const webOrigins = [];
-      for (const d of MUSE_DOMAINS) {
-        webOrigins.push('https://' + d, 'https://www.' + d, 'https://app.' + d, 'https://production.' + d, 'https://hatch.' + d);
-      }
-      await Promise.allSettled(webOrigins.map(origin => ses.clearStorageData({
+      await Promise.allSettled([...originSet].map(origin => ses.clearStorageData({
         origin,
         storages: ['cookies', 'localstorage', 'indexdb', 'websql', 'serviceworkers', 'cachestorage'],
       })));
@@ -323,9 +419,9 @@ function initMuseAssistant(ctx) {
         const val = String(c.value || '').trim();
         const isMuseDom = MUSE_DOMAINS.some(d => dom === d || dom.endsWith('.' + d));
         if (!isMuseDom || val.length < 8) return false;
-        if (/^(hatch_sess|hatch_native_auth_device)$/i.test(name)) return true;
-        if (/(csrf|xsrf|anon|anonymous|guest|visitor|device|telemetry|analytics|consent|pref|__cf)/i.test(name)) return false;
-        return /(token|session|sess|auth|sid|uid|clerk|supabase|__session|access|refresh)/i.test(name);
+        if (/^(hatch_sess|__session)$/i.test(name)) return true;
+        if (/(csrf|xsrf|anon|anonymous|guest|visitor|device|telemetry|analytics|consent|pref|__cf|state|nonce|verifier|pkce|oauth|login|signin)/i.test(name)) return false;
+        return /(hatch_sess|__session|access_token|refresh_token|id_token|supabase.*auth)/i.test(name);
       });
       ctx._museAllowSubFrame = ok;
       if (ok && !getMuseConfig().configured) {
@@ -514,13 +610,15 @@ function initMuseAssistant(ctx) {
 
   function getMuseStatus() {
     const hit = ctx.findMuseExtension?.() || null;
+    const cfg = getMuseConfig();
     return {
       installed: !!hit,
       id: hit?.id || '',
       name: hit?.name || 'Muse',
       version: hit?.version || '',
       path: hit?.path || '',
-      config: getMuseConfig(),
+      authState: computeAuthState(!!hit, cfg),
+      config: cfg,
       platform: process.platform,
     };
   }
@@ -539,13 +637,24 @@ function initMuseAssistant(ctx) {
       ctx.syncMuseLanguage?.();
       if (!getMuseConfig().configured) {
         const synced = await syncMuseConfiguredFromSession();
-        if (!synced && !getMuseConfig().configured) startPostLoginWatch();
+        if (synced) {
+          onMuseAuthVerified();
+        } else {
+          startPostLoginWatch();
+        }
       }
       const db = ctx.getMuseDrawerBounds?.();
       return { ok: true, drawerWidth: db?.width || ctx.getMuseDrawerWidth?.() || 0, drawerRightOffset: db?.rightOffset || 0, drawerY: Number(db?.y) || 0, status: getMuseStatus() };
     }
-    if (act === 'openLogin') {
-      return { ok: true, url: MUSE_ORIGIN };
+    if (act === 'openLogin' || act === 'reopenLoginPage') {
+      if (ctx.win && !ctx.win.isDestroyed()) {
+        ctx.win.webContents.send('open-window', { url: MUSE_ORIGIN, profileId: '', forceNew: true });
+      }
+      if (!getMuseConfig().configured) {
+        signingInActive = true;
+        startPostLoginWatch();
+      }
+      return { ok: true, url: MUSE_ORIGIN, status: getMuseStatus() };
     }
     if (act === 'startSetupLogin') {
       if (getMuseConfig().enabled === false) {
@@ -557,28 +666,64 @@ function initMuseAssistant(ctx) {
         ctx.toggleExtDrawer?.({ forceOpen: true, allowWhenDisabled: true });
       }
       ctx.syncMuseLanguage?.();
-      if (!getMuseConfig().configured) startPostLoginWatch();
+      const alreadyDrawer = Boolean(await ctx.isMuseDrawerSignedIn?.().catch?.(() => false));
+      if (alreadyDrawer) {
+        const status = onMuseAuthVerified();
+        return { ok: true, alreadySignedIn: true, status };
+      }
+      signingInActive = true;
+      const alreadyWeb = typeof ctx.isMuseWebWindowSignedIn === 'function'
+        ? Boolean(await ctx.isMuseWebWindowSignedIn().catch(() => false))
+        : false;
+      if (alreadyWeb) {
+        await ctx.triggerMuseAuthSync?.();
+      } else if (ctx.win && !ctx.win.isDestroyed()) {
+        ctx.win.webContents.send('open-window', { url: MUSE_ORIGIN, profileId: '', forceNew: true });
+      }
+      startPostLoginWatch();
+      const st = getMuseStatus();
+      ctx.sendMain?.('muse-setup-event', { step: 'signing-in', authState: st.authState, status: st });
       const db = ctx.getMuseDrawerBounds?.();
-      const drawerWidth = db?.width || ctx.getMuseDrawerWidth?.() || 0;
-      const drawerRightOffset = db?.rightOffset || 0;
-      const drawerY = Number(db?.y) || 0;
-      return { ok: true, drawerWidth, drawerRightOffset, drawerY, status: getMuseStatus() };
+      return { ok: true, drawerWidth: db?.width || ctx.getMuseDrawerWidth?.() || 0, drawerRightOffset: db?.rightOffset || 0, drawerY: Number(db?.y) || 0, status: st };
+    }
+    if (act === 'cancelSetupLogin') {
+      signingInActive = false;
+      stopPostLoginWatch();
+      closeLoginWindow();
+      const st = getMuseStatus();
+      ctx.sendMain?.('muse-setup-event', { step: 'cancelled', authState: st.authState, status: st });
+      return { ok: true, status: st };
     }
     if (act === 'finishLoginManual') {
-      closeLoginWindow();
-      stopPostLoginWatch();
-      await reopenFreshMuseDrawer(180);
-      await syncMuseConfiguredFromSession();
-      const db = ctx.getMuseDrawerBounds?.();
-      ctx.sendMain?.('muse-setup-event', { step: 'logged-in', drawerWidth: db?.width || ctx.getMuseDrawerWidth?.() || 0, drawerRightOffset: db?.rightOffset || 0, drawerY: Number(db?.y) || 0 });
-      return { ok: true };
+      const hadLoginWin = !!(loginWin && !loginWin.isDestroyed());
+      const drawerSignedIn = Boolean(await ctx.isMuseDrawerSignedIn?.().catch?.(() => false));
+      const webSignedIn = drawerSignedIn
+        ? true
+        : (typeof ctx.isMuseWebWindowSignedIn === 'function'
+          ? Boolean(await ctx.isMuseWebWindowSignedIn().catch(() => false))
+          : await hasMuseAuthSession());
+      const signedIn = drawerSignedIn || webSignedIn;
+      if (!signedIn) {
+        if (typeof ctx.openMuseDrawer === 'function') {
+          try { ctx.openMuseDrawer(); } catch {}
+        } else {
+          try { ctx.toggleExtDrawer?.({ forceOpen: true, allowWhenDisabled: true }); } catch {}
+        }
+        if (!getMuseConfig().configured) startPostLoginWatch();
+        return { ok: false, signedIn: false, error: 'not_signed_in', status: getMuseStatus() };
+      }
+      if (hadLoginWin || !drawerSignedIn) {
+        await reopenFreshMuseDrawer(180);
+      }
+      const status = onMuseAuthVerified();
+      return { ok: true, signedIn: true, status };
     }
     if (act === 'verifyDemo') {
       const hit = ctx.findMuseExtension?.();
       if (!hit) return { ok: false, installed: false, error: 'extension_missing' };
       try { ctx.openMuseDrawer?.(); } catch {}
       try { ctx.syncMuseLanguage?.(); } catch {}
-      const signedIn = await hasMuseAuthSession();
+      const signedIn = await isMuseSignedIn();
       return {
         ok: true,
         installed: true,
@@ -587,18 +732,28 @@ function initMuseAssistant(ctx) {
       };
     }
     if (act === 'completeSetup') {
-      stopPostLoginWatch();
-      updateMuseConfig({ configured: true, enabled: true, loginResetEpoch: MUSE_LOGIN_RESET_EPOCH });
-      try { ctx.syncMuseLanguage?.(); } catch {}
-      ctx.sendMain?.('muse-setup-event', { step: 'completed' });
-      return { ok: true, status: getMuseStatus() };
+      const signedIn = await isMuseSignedIn();
+      if (!signedIn) {
+        if (typeof ctx.openMuseDrawer === 'function') {
+          try { ctx.openMuseDrawer(); } catch {}
+        } else {
+          try { ctx.toggleExtDrawer?.({ forceOpen: true, allowWhenDisabled: true }); } catch {}
+        }
+        if (!getMuseConfig().configured) startPostLoginWatch();
+        return { ok: false, signedIn: false, error: 'not_signed_in', status: getMuseStatus() };
+      }
+      const status = onMuseAuthVerified();
+      return { ok: true, signedIn: true, status };
     }
     if (act === 'logoutAndReset') {
+      signingInActive = false;
       stopPostLoginWatch();
+      try { ctx.stopMuseShellLoginPoll?.(); } catch {}
       await clearMuseLoginData();
       updateMuseConfig({ configured: false, drawerPos: null, cachedAvatar: '', loginResetEpoch: MUSE_LOGIN_RESET_EPOCH });
-      ctx.sendMain?.('muse-setup-event', { step: 'reset' });
-      return { ok: true, status: getMuseStatus() };
+      const st = getMuseStatus();
+      ctx.sendMain?.('muse-setup-event', { step: 'reset', authState: st.authState, status: st });
+      return { ok: true, status: st };
     }
     if (act === 'reloadExtension') {
       const hit = ctx.findMuseExtension?.();
@@ -630,6 +785,18 @@ function initMuseAssistant(ctx) {
 
   ipcMain.handle('muse:status', async e => {
     ctx.assertMainSender?.(e);
+    if (typeof ctx.getMuseExtensionAuthStatus === 'function') {
+      const extAuth = await ctx.getMuseExtensionAuthStatus().catch(() => null);
+      if (extAuth?.available) {
+        if (extAuth.signedIn && !getMuseConfig().configured) {
+          markMuseConfiguredIfNeeded();
+        } else if (extAuth.state === 'signedOut' && getMuseConfig().configured) {
+          signingInActive = false;
+          updateMuseConfig({ configured: false });
+        }
+        return getMuseStatus();
+      }
+    }
     if (!getMuseConfig().configured) {
       await syncMuseConfiguredFromSession();
     }
@@ -656,6 +823,8 @@ function initMuseAssistant(ctx) {
     updateMuseConfig,
     markMuseConfiguredIfNeeded,
     syncMuseConfiguredFromSession,
+    onMuseAuthVerified,
+    onMuseWebTabLoaded,
     clearMuseLoginData,
     hasMuseAuthSession,
     ensureOneTimeLoginReset,

@@ -17,6 +17,9 @@ rsync -a --delete --exclude '.DS_Store' "$ROOT/src/" "$APP/Contents/Resources/ap
 if [ -d "$ROOT/extensions" ]; then
   rsync -a --delete --exclude '.DS_Store' "$ROOT/extensions/" "$APP/Contents/Resources/app/extensions/"
 fi
+if [ -d "$ROOT/patches/electron-chrome-extensions" ] && [ -d "$APP/Contents/Resources/app/node_modules/electron-chrome-extensions/dist" ]; then
+  rsync -a --exclude '.DS_Store' "$ROOT/patches/electron-chrome-extensions/" "$APP/Contents/Resources/app/node_modules/electron-chrome-extensions/dist/"
+fi
 cp "$ROOT/package.json" "$APP/Contents/Resources/app/package.json"
 if [ -f "$ROOT/build/icon.icns" ]; then
   cp "$ROOT/build/icon.icns" "$APP/Contents/Resources/icon.icns"

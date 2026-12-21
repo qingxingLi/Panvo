@@ -2278,6 +2278,49 @@ var getSessionFromEvent = (event) => {
 };
 var d8 = (0, import_debug8.default)("electron-chrome-extensions:router");
 var DEFAULT_SESSION = "_self";
+function loadCrxI18nBundle(event, fallbackSession, extId) {
+  try {
+    const ses = event?.sender?.session || event?.session || fallbackSession;
+    const extApi = ses?.extensions || ses;
+    const extApi2 = fallbackSession?.extensions || fallbackSession;
+    let ext = extId && extApi?.getExtension ? extApi.getExtension(extId) : null;
+    if (!ext && extId && extApi2?.getExtension) ext = extApi2.getExtension(extId);
+    if (!ext && extId && extApi2?.getAllExtensions) {
+      ext = extApi2.getAllExtensions().find((x) => x.id === extId) || null;
+    }
+    const messages = {};
+    if (ext?.path) {
+      const localesRoot = import_node_path.default.join(ext.path, "_locales");
+      const dirMap = new Map();
+      try {
+        if ((0, import_node_fs3.existsSync)(localesRoot)) {
+          for (const d of (0, import_node_fs3.readdirSync)(localesRoot)) {
+            dirMap.set(String(d).toLowerCase().replace(/-/g, "_"), d);
+          }
+        }
+      } catch {}
+      const defLoc = String(ext.manifest?.default_locale || "en").toLowerCase().replace(/-/g, "_");
+      const chain = [defLoc, "en", "en_us", "zh", "zh_hans", "zh_cn"];
+      const seenLoc = new Set();
+      for (const normLoc of chain) {
+        if (!normLoc || seenLoc.has(normLoc)) continue;
+        seenLoc.add(normLoc);
+        const actualDir = dirMap.get(normLoc) || normLoc;
+        const f = import_node_path.default.join(localesRoot, actualDir, "messages.json");
+        if (!(0, import_node_fs3.existsSync)(f)) continue;
+        try {
+          const raw = JSON.parse((0, import_node_fs3.readFileSync)(f, "utf8").replace(/^\uFEFF/, ""));
+          for (const [k, v] of Object.entries(raw || {})) {
+            messages[k.toLowerCase()] = v;
+          }
+        } catch {}
+      }
+    }
+    return { uiLanguage: "zh-CN", acceptLanguages: ["zh-CN", "zh", "en-US"], messages };
+  } catch {
+    return { uiLanguage: "zh-CN", acceptLanguages: ["zh-CN", "zh", "en-US"], messages: {} };
+  }
+}
 var gRoutingDelegate;
 var RoutingDelegate = class _RoutingDelegate {
   constructor() {
@@ -2343,9 +2386,20 @@ var RoutingDelegate = class _RoutingDelegate {
         serviceWorker.ipc.handle("crx-msg-remote", this.onRemoteMessage);
         serviceWorker.ipc.on("crx-add-listener", this.onAddListener);
         serviceWorker.ipc.on("crx-remove-listener", this.onRemoveListener);
+        serviceWorker.ipc.on("crx-i18n-bundle", (event, extId) => {
+          event.returnValue = loadCrxI18nBundle(event, observer.session, extId);
+        });
       }
     };
     observer.session.serviceWorkers.on("running-status-changed", maybeListenForWorkerEvents);
+    try {
+      const running = observer.session.serviceWorkers.getAllRunning?.();
+      if (running && typeof running === "object") {
+        for (const vid of Object.keys(running)) {
+          maybeListenForWorkerEvents({ runningStatus: "running", versionId: Number(vid) });
+        }
+      }
+    } catch {}
   }
 };
 var getHostId = (host) => host.id;
@@ -2726,47 +2780,7 @@ var ElectronChromeExtensions = class _ElectronChromeExtensions extends import_no
     if (!globalThis.__cayoCrxI18nRegistered) {
       globalThis.__cayoCrxI18nRegistered = true;
       import_electron10.ipcMain.on("crx-i18n-bundle", (event, extId) => {
-        try {
-          const ses = event.sender?.session || session2;
-          const extApi = ses?.extensions || ses;
-          const extApi2 = session2?.extensions || session2;
-          let ext = extId && extApi?.getExtension ? extApi.getExtension(extId) : null;
-          if (!ext && extId && extApi2?.getExtension) ext = extApi2.getExtension(extId);
-          if (!ext && extId && extApi2?.getAllExtensions) {
-            ext = extApi2.getAllExtensions().find((x) => x.id === extId) || null;
-          }
-          const messages = {};
-          if (ext?.path) {
-            const localesRoot = import_node_path.default.join(ext.path, "_locales");
-            const dirMap = new Map();
-            try {
-              if ((0, import_node_fs3.existsSync)(localesRoot)) {
-                for (const d of (0, import_node_fs3.readdirSync)(localesRoot)) {
-                  dirMap.set(String(d).toLowerCase().replace(/-/g, "_"), d);
-                }
-              }
-            } catch {}
-            const defLoc = String(ext.manifest?.default_locale || "en").toLowerCase().replace(/-/g, "_");
-            const chain = [defLoc, "en", "en_us", "zh", "zh_hans", "zh_cn"];
-            const seenLoc = new Set();
-            for (const normLoc of chain) {
-              if (!normLoc || seenLoc.has(normLoc)) continue;
-              seenLoc.add(normLoc);
-              const actualDir = dirMap.get(normLoc) || normLoc;
-              const f = import_node_path.default.join(localesRoot, actualDir, "messages.json");
-              if (!(0, import_node_fs3.existsSync)(f)) continue;
-              try {
-                const raw = JSON.parse((0, import_node_fs3.readFileSync)(f, "utf8").replace(/^\uFEFF/, ""));
-                for (const [k, v] of Object.entries(raw || {})) {
-                  messages[k.toLowerCase()] = v;
-                }
-              } catch {}
-            }
-          }
-          event.returnValue = { uiLanguage: "zh-CN", acceptLanguages: ["zh-CN", "zh", "en-US"], messages };
-        } catch {
-          event.returnValue = { uiLanguage: "zh-CN", acceptLanguages: ["zh-CN", "zh", "en-US"], messages: {} };
-        }
+        event.returnValue = loadCrxI18nBundle(event, session2, extId);
       });
     }
     const toCrxHeaders = (hdrs) => {
