@@ -483,7 +483,6 @@ function createMcpManager(deps) {
     const { id, t, wc } = getAiWin(winId, { allowDuringTakeover: !!fromRenderer, requireWrite: !fromRenderer, client });
     const isPip = mode === 'pip';
     t.aiPip = isPip;
-    syncAiPipWheelGuard(t);
     t.naturalContentW = 0;
     t.pipContentW = 0;
     t._lastFitW = 0;
@@ -495,6 +494,7 @@ function createMcpManager(deps) {
       if (isPip) {
         t.humanTakeover = false;
         hideMuseHud(hudCtx, t);
+        syncAiPipWheelGuard(t);
         emitToRenderer({ type: 'ai-takeover-state', winId: id, active: false });
       } else {
         t.humanTakeover = !!(opts?.takeover || t.humanTakeover || hasPendingTakeover);
@@ -508,6 +508,7 @@ function createMcpManager(deps) {
             watchOnly: true,
             holdMs: 0,
           });
+          syncAiPipWheelGuard(t);
         }
       }
       let returnedToDrawer = false;
@@ -558,6 +559,7 @@ function createMcpManager(deps) {
       if (isPip) releaseAiViewFocus(wc, true);
       sendState();
     } else {
+      syncAiPipWheelGuard(t);
       if (isPip) releaseAiViewFocus(wc, false);
       emitToRenderer({ type: 'ai-window-mode', winId: id, mode: isPip ? 'pip' : 'normal' });
       t._aiZoomFallbackTimer = setTimeout(() => {
@@ -903,7 +905,7 @@ function createMcpManager(deps) {
       let done = false;
       let domReadyTimer = null;
       const wid = winId != null ? Number(winId) : null;
-      const finish = (reason) => {
+      const finish = (reason, extra = null) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
@@ -914,7 +916,7 @@ function createMcpManager(deps) {
         wc.removeListener('destroyed', onDestroy);
         if (signal) signal.removeEventListener('abort', onAbort);
         if (wid != null) loadWaiters.get(wid)?.delete(onDestroy);
-        resolve({ loaded: reason === 'stop' || reason === 'dom-ready', reason });
+        resolve({ loaded: reason === 'stop' || reason === 'dom-ready', reason, ...(extra || {}) });
       };
       const onDomReady = () => {
         if (done || domReadyTimer) return;
@@ -922,8 +924,10 @@ function createMcpManager(deps) {
         if (domReadyTimer.unref) domReadyTimer.unref();
       };
       const onStop = () => finish('stop');
-      const onFail = (_e, errorCode, _desc, _url, isMainFrame) => {
-        if (isMainFrame !== false && errorCode !== -3) finish('fail');
+      const onFail = (_e, errorCode, desc, failedUrl, isMainFrame) => {
+        if (isMainFrame !== false && errorCode !== -3) {
+          finish('fail', { errorCode, errorDescription: String(desc || ''), failedUrl: String(failedUrl || '') });
+        }
       };
       const onDestroy = () => finish('destroyed');
       const onAbort = () => finish('aborted');
@@ -938,6 +942,46 @@ function createMcpManager(deps) {
       wc.on('did-fail-load', onFail);
       wc.once('destroyed', onDestroy);
     });
+  }
+
+  // Electron's wc.loadURL() blocks until did-finish-load (which can hang 60s+ on heavy SPAs/ads).
+  // Fire loadURL without blocking forever, and race against waitForPageLoad (dom-ready + 600ms / timeoutMs).
+  function startBoundedLoadURL(wc, targetUrl, timeoutMs = 15000, winId = null, waitForLoad = true) {
+    const ac = new AbortController();
+    const loadP = waitForLoad !== false ? waitForPageLoad(wc, timeoutMs, ac.signal, winId) : null;
+    let loadErr = null;
+    const rawLoadP = Promise.resolve(wc.loadURL(targetUrl)).catch((err) => {
+      if (err && err.code !== 'ERR_ABORTED') {
+        loadErr = err;
+        ac.abort();
+      }
+    });
+    const waitPromise = loadP
+      ? Promise.race([
+          loadP,
+          rawLoadP.then(() => (loadErr ? { loaded: false, reason: 'fail', error: loadErr } : loadP)),
+        ])
+      : rawLoadP.then(() => ({ loaded: !loadErr, reason: loadErr ? 'fail' : 'started', ...(loadErr ? { error: loadErr } : {}) }));
+    return { ac, waitPromise, getLoadError: () => loadErr };
+  }
+
+  async function inspectBlankLinkAtPoint(wc, x, y, winId = null) {
+    try {
+      const res = await cdpEval(wc, `(() => {
+        const el = document.elementFromPoint(${Math.round(x)}, ${Math.round(y)});
+        if (!el) return null;
+        const a = el.closest ? el.closest('a[href]') : null;
+        if (!a) return null;
+        const target = String(a.getAttribute('target') || '').trim().toLowerCase();
+        if (target !== '_blank') return null;
+        const href = a.href || '';
+        if (!(href.startsWith('http://') || href.startsWith('https://'))) return null;
+        return { href, text: (a.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80) };
+      })()`, false, winId);
+      return (res && !res.error && res.href) ? res : null;
+    } catch {
+      return null;
+    }
   }
 
   async function resolveTargetByRefOrSelector(id, wc, ref, selector) {
@@ -1879,19 +1923,16 @@ function createMcpManager(deps) {
             logger.debug('mcp', 'Pre-load debugger attach skipped (reused)', { winId, error: String(err?.message || err) });
           }
           if (isWinDestroyed(winId, wc)) throw new Error(`Window #${winId} closed while opening.`);
-          const ac = new AbortController();
           const tLoad = Date.now();
-          const loadP = args.waitForLoad !== false ? waitForPageLoad(wc, args.timeoutMs || 15000, ac.signal, winId) : null;
-          try { await wc.loadURL(targetUrl); } catch (err) {
-            if (err && err.code !== 'ERR_ABORTED') { ac.abort(); throw err; }
-          }
+          const { ac, waitPromise, getLoadError } = startBoundedLoadURL(wc, targetUrl, args.timeoutMs || 15000, winId, args.waitForLoad !== false);
           if (isWinDestroyed(winId, wc)) { ac.abort(); throw new Error(`Window #${winId} closed while loading.`); }
           if (args.mode === 'normal' || args.mode === 'pip') setAiWindowMode(winId, args.mode, false, null, client);
           emitToRenderer({ type: 'ai-window-opened', winId, url: targetUrl, title: t.title || targetUrl, reused: true, alias: t.aiAlias || null, ownerClientName: client.name, ownerColor: client.color });
-          if (loadP) {
-            const loadRes = await loadP;
+          if (args.waitForLoad !== false) {
+            const loadRes = await waitPromise;
             perf.loadMs = Date.now() - tLoad;
             if (loadRes?.reason === 'destroyed' || isWinDestroyed(winId, wc)) throw new Error(`Window #${winId} closed while loading.`);
+            if (getLoadError() && loadRes?.reason === 'fail' && loadRes?.error) throw loadRes.error;
             if (loadRes?.reason === 'dom-ready') await sleep(40);
           }
           persistSavedAiWindows();
@@ -1942,19 +1983,13 @@ function createMcpManager(deps) {
           }
           throw e;
         };
-        const ac = new AbortController();
         const tLoad = Date.now();
-        const loadP = (args.waitForLoad !== false && targetUrl !== 'about:blank')
-          ? waitForPageLoad(wc, args.timeoutMs || 15000, ac.signal, winId)
+        const shouldLoad = targetUrl !== 'about:blank' || (typeof wc.getURL === 'function' && wc.getURL() !== 'about:blank');
+        const bounded = shouldLoad
+          ? startBoundedLoadURL(wc, targetUrl, args.timeoutMs || 15000, winId, args.waitForLoad !== false && targetUrl !== 'about:blank')
           : null;
-        if (targetUrl !== 'about:blank' || (typeof wc.getURL === 'function' && wc.getURL() !== 'about:blank')) {
-          try {
-            await wc.loadURL(targetUrl);
-          } catch (err) {
-            if (err && err.code !== 'ERR_ABORTED') { ac.abort(); cleanupFailedOpen(err); }
-          }
-        }
-        if (isWinDestroyed(winId, wc)) { ac.abort(); cleanupFailedOpen(new Error(`Window #${winId} closed while loading.`)); }
+        const loadP = (args.waitForLoad !== false && targetUrl !== 'about:blank' && bounded) ? bounded.waitPromise : null;
+        if (isWinDestroyed(winId, wc)) { bounded?.ac?.abort(); cleanupFailedOpen(new Error(`Window #${winId} closed while loading.`)); }
         emitToRenderer({
           type: 'ai-window-opened',
           winId,
@@ -2190,9 +2225,21 @@ function createMcpManager(deps) {
           }
           t.aiOwnerClientId = null;
           t.aiOwnerClientName = null;
-          emitToRenderer({ type: 'ai-window-updated', winId: id, alias: t.aiAlias || null, ownerClientName: null });
+          if (t.humanTakeover) t.humanTakeover = false;
+          if (t.privacyLocked) t.privacyLocked = false;
+          for (const [tkId, item] of pendingTakeovers.entries()) {
+            if (item.winId === id) {
+              clearTimeout(item.timer);
+              pendingTakeovers.delete(tkId);
+              closeTakeoverNotification(tkId);
+              emitToRenderer({ type: 'takeover-resolved', id: tkId, winId: id, status: 'cancelled' });
+              finishTask(item.taskId, 'cancelled', null, 'Released via browser_release_window.');
+              try { item.resolve({ status: 'cancelled' }); } catch {}
+            }
+          }
+          emitToRenderer({ type: 'ai-window-updated', winId: id, alias: t.aiAlias || null, ownerClientName: null, privacyLocked: false });
           sendState();
-          return { content: [{ type: 'text', text: JSON.stringify({ ok: true, winId: id, action: 'released', ownerClientName: null }) }] };
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: true, winId: id, action: 'released', ownerClientName: null, privacyLocked: false }) }] };
         }
         if (t.aiOwnerClientId && t.aiOwnerClientId !== client.clientId && !auth.hasScope(client, 'admin')) {
           throw new Error(`Window #${id} is currently owned by "${t.aiOwnerClientName}".`);
@@ -2231,26 +2278,30 @@ function createMcpManager(deps) {
         } else {
           if (!args.url) throw new Error('url is required for goto action.');
           const targetUrl = validateAiUrl(args.url);
-          const ac = new AbortController();
-          loadP = args.waitForLoad !== false ? waitForPageLoad(wc, args.timeoutMs || 15000, ac.signal, id) : null;
-          try { await wc.loadURL(targetUrl); } catch (err) {
-            if (err && err.code !== 'ERR_ABORTED') { ac.abort(); throw err; }
-          }
-          if (isWinDestroyed(id, wc)) { ac.abort(); throw new Error(`Window #${id} closed while navigating.`); }
+          const bounded = startBoundedLoadURL(wc, targetUrl, args.timeoutMs || 15000, id, args.waitForLoad !== false);
+          loadP = args.waitForLoad !== false ? bounded.waitPromise : null;
+          if (isWinDestroyed(id, wc)) { bounded.ac.abort(); throw new Error(`Window #${id} closed while navigating.`); }
         }
+        let loadRes = null;
         if (loadP) {
-          const loadRes = await loadP;
+          loadRes = await loadP;
           perf.loadMs = Date.now() - tLoad;
           if (loadRes?.reason === 'destroyed' || isWinDestroyed(id, wc)) throw new Error(`Window #${id} closed while navigating.`);
         }
         persistSavedAiWindows();
+        const finalUrl = isWinDestroyed(id, wc) ? '' : wc.getURL();
+        const finalTitle = isWinDestroyed(id, wc) ? '' : wc.getTitle();
+        const loadFailed = loadRes?.reason === 'fail' || /^chrome-error:\/\//i.test(finalUrl);
+        const blocked = !!(loadFailed && (loadRes?.errorCode === -20 || /BLOCKED/i.test(loadRes?.errorDescription || '') || /BLOCKED/i.test(String(loadRes?.error?.message || ''))));
         return {
           content: [{
             type: 'text',
             text: JSON.stringify({
               winId: id,
-              url: isWinDestroyed(id, wc) ? '' : wc.getURL(),
-              title: isWinDestroyed(id, wc) ? '' : wc.getTitle(),
+              url: finalUrl,
+              title: finalTitle,
+              ...(loadRes?.reason ? { loadReason: loadRes.reason } : {}),
+              ...(loadFailed ? { loadFailed: true, ...(blocked ? { blocked: true } : {}), ...(loadRes?.errorDescription ? { errorDescription: loadRes.errorDescription } : {}) } : {}),
             }, null, 2),
           }],
         };
@@ -2288,12 +2339,58 @@ function createMcpManager(deps) {
           const occlusion = (args.ref || args.selector)
             ? await checkClickOcclusion(wc, x, y, args.selector || targetMeta?.selector || '', targetMeta, id).catch(() => null)
             : null;
+          const blankLink = ((args.button || 'left') === 'left' && (args.clickCount || 1) === 1)
+            ? await inspectBlankLinkAtPoint(wc, x, y, id)
+            : null;
           highlightRectBriefly(wc, rect).catch(() => {});
-          await dispatchMouseClick(wc, x, y, args.button || 'left', args.clickCount || 1, id);
-          await sleep(50);
+          let navigatedSameWindow = false;
+          if (blankLink?.href) {
+            const targetUrl = validateAiUrl(blankLink.href);
+            const bounded = startBoundedLoadURL(wc, targetUrl, 10000, id, true);
+            await bounded.waitPromise;
+            navigatedSameWindow = true;
+          } else {
+            let navStarted = false;
+            const onNavStart = (_e, _u, _inPlace, isMainFrame) => { if (isMainFrame !== false) navStarted = true; };
+            if (typeof wc.on === 'function') wc.on('did-start-navigation', onNavStart);
+            try {
+              await dispatchMouseClick(wc, x, y, args.button || 'left', args.clickCount || 1, id);
+              // Wait briefly for navigation commit or main-frame load start so urlChanged/navigating is accurate
+              const settleStart = Date.now();
+              while (Date.now() - settleStart < 320) {
+                await sleep(45);
+                if (wc.isDestroyed()) break;
+                const curUrl = wc.getURL() || '';
+                if (beforeUrl && curUrl && curUrl !== beforeUrl) break;
+                if (navStarted || (typeof wc.isLoadingMainFrame === 'function' && wc.isLoadingMainFrame())) {
+                  navStarted = true;
+                  const commitStart = Date.now();
+                  while (Date.now() - commitStart < 600) {
+                    await sleep(60);
+                    if (wc.isDestroyed()) break;
+                    const u2 = wc.getURL() || '';
+                    if (beforeUrl && u2 && u2 !== beforeUrl) break;
+                  }
+                  break;
+                }
+              }
+            } finally {
+              if (typeof wc.removeListener === 'function') wc.removeListener('did-start-navigation', onNavStart);
+            }
+            if (navStarted) {
+              const curUrlAfter = wc.isDestroyed() ? '' : (wc.getURL() || '');
+              if (!beforeUrl || curUrlAfter === beforeUrl) {
+                var clickStillNavigating = true;
+              }
+            }
+          }
           const pageChanges = await probePageChanges(wc, beforeUrl, beforeEpoch);
+          if (typeof clickStillNavigating !== 'undefined' && clickStillNavigating && !pageChanges.urlChanged) {
+            pageChanges.navigating = true;
+          }
           return {
             clicked: true, winId: id, x, y, resolvedVia,
+            ...(navigatedSameWindow ? { navigatedSameWindow: true, blankHref: blankLink.href } : {}),
             target: targetMeta ? { ref: targetMeta.ref || null, role: targetMeta.role, name: targetMeta.name } : null,
             url: wc.isDestroyed() ? '' : wc.getURL(),
             ...(occlusion?.occluded ? {
@@ -2473,7 +2570,7 @@ function createMcpManager(deps) {
             y: Math.max(10, Math.round((vp?.h || 600) / 2)),
             deltaX: dx,
             deltaY: dy,
-          }));
+          }), { allowWheel: true });
         }
         await sleep(40);
         const pos = await cdpEval(wc, '({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) })', false, id);
@@ -2533,7 +2630,18 @@ function createMcpManager(deps) {
           const cardExpr = `(() => {
             const q = ${JSON.stringify(q.toLowerCase())};
             const wantVisible = ${visibleOnly !== false ? 'true' : 'false'};
-            const nodes = Array.from(document.querySelectorAll('a, button, [role="button"], [role="tab"], [role="listitem"], .search-result-card, article, div, span, p, li'));
+            const modalEls = Array.from(document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"], [role="dialog"]'))
+              .filter(m => {
+                if (m.closest && m.closest('#__panvo_muse_hud,[data-panvo-hud]')) return false;
+                const r = m.getBoundingClientRect();
+                const cs = window.getComputedStyle(m);
+                return r.width >= 120 && r.height >= 80 && cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+              });
+            const rootScope = modalEls.length ? modalEls[modalEls.length - 1] : document;
+            let nodes = Array.from(rootScope.querySelectorAll('a, button, [role="button"], [role="tab"], [role="listitem"], .search-result-card, article, div, span, p, li'));
+            if (rootScope !== document && !nodes.some(el => (el.textContent || '').trim().toLowerCase().includes(q))) {
+              nodes = Array.from(document.querySelectorAll('a, button, [role="button"], [role="tab"], [role="listitem"], .search-result-card, article, div, span, p, li'));
+            }
             const matches = [];
             for (const el of nodes) {
               const txt = (el.textContent || '').trim().toLowerCase();
@@ -2657,7 +2765,16 @@ function createMcpManager(deps) {
                 },
               };
             }
+            const blankLink = ((step.button || 'left') === 'left' && (step.clickCount || 1) === 1)
+              ? await inspectBlankLinkAtPoint(wc, x, y, id)
+              : null;
             highlightRectBriefly(wc, rect).catch(() => {});
+            if (blankLink?.href) {
+              const targetUrl = validateAiUrl(blankLink.href);
+              const bounded = startBoundedLoadURL(wc, targetUrl, 10000, id, true);
+              await bounded.waitPromise;
+              return { index: idx, action, ok: true, x, y, resolvedVia, navigatedSameWindow: true, blankHref: blankLink.href };
+            }
             await dispatchMouseClick(wc, x, y, step.button || 'left', step.clickCount || 1, id);
             return { index: idx, action, ok: true, x, y, resolvedVia };
           }
@@ -2708,7 +2825,7 @@ function createMcpManager(deps) {
               const dy = step.deltaY !== undefined ? Number(step.deltaY) : (to === 'up' ? -amt : to === 'left' || to === 'right' ? 0 : amt);
               await withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.dispatchMouseEvent', {
                 type: 'mouseWheel', x: 400, y: 300, deltaX: dx, deltaY: dy,
-              }));
+              }), { allowWheel: true });
             }
             return { index: idx, action, ok: true };
           }
@@ -2749,14 +2866,12 @@ function createMcpManager(deps) {
           if (action === 'navigate') {
             if (!step.url) throw new Error(`Step ${idx}: navigate requires url.`);
             const targetUrl = validateAiUrl(step.url);
-            const ac = new AbortController();
-            const loadP = waitForPageLoad(wc, Math.min(15000, Math.max(500, Number(step.timeoutMs) || 10000)), ac.signal, id);
-            try { await wc.loadURL(targetUrl); } catch (err) {
-              if (err && err.code !== 'ERR_ABORTED') { ac.abort(); throw err; }
-            }
-            if (isWinDestroyed(id, wc)) { ac.abort(); throw new Error(`Window #${id} closed while navigating.`); }
-            await loadP;
-            return { index: idx, action, ok: true, url: wc.isDestroyed() ? targetUrl : wc.getURL() };
+            const bounded = startBoundedLoadURL(wc, targetUrl, Math.min(15000, Math.max(500, Number(step.timeoutMs) || 10000)), id, true);
+            if (isWinDestroyed(id, wc)) { bounded.ac.abort(); throw new Error(`Window #${id} closed while navigating.`); }
+            const loadRes = await bounded.waitPromise;
+            const finalUrl = wc.isDestroyed() ? targetUrl : wc.getURL();
+            const loadFailed = loadRes?.reason === 'fail' || /^chrome-error:\/\//i.test(finalUrl);
+            return { index: idx, action, ok: !loadFailed, url: finalUrl, ...(loadRes?.reason ? { loadReason: loadRes.reason } : {}), ...(loadFailed ? { loadFailed: true } : {}) };
           }
           throw new Error(`Step ${idx}: unsupported action "${action}".`);
         };
@@ -3220,6 +3335,7 @@ function createMcpManager(deps) {
         const { id, t, wc } = getAiWin(args.winId, { allowDuringTakeover: true, requireWrite: true, client });
         const locationBeforeTakeover = windowSurface.normalizeLocation(t.aiLocation, 'desktop');
         t.humanTakeover = true;
+        syncAiPipWheelGuard(t);
         detachDebugger(wc);
         const reason = String(args.reason || '需要人工协助完成当前操作').trim();
         const waitMode = args.wait === true || (args.wait === undefined && (args.async === false || (args.async === undefined && isLegacyTakeover)));
@@ -3245,7 +3361,7 @@ function createMcpManager(deps) {
             const liveTitle = (curWc && !curWc.isDestroyed() && typeof curWc.getTitle === 'function' ? curWc.getTitle() : '') || cur?.title || '';
             const annotations = Array.isArray(cur?.aiPendingAnnotations) ? cur.aiPendingAnnotations.splice(0) : [];
             if (onTimeout === 'return') {
-              if (cur) { cur.humanTakeover = false; hideMuseHud(hudCtx, cur); touchAiWin(cur); }
+              if (cur) { cur.humanTakeover = false; hideMuseHud(hudCtx, cur); syncAiPipWheelGuard(cur); touchAiWin(cur); }
               if (locationBeforeTakeover === 'drawer' && cur && !cur._closed) {
                 cur.aiPip = true;
                 windowSurface.setLocation(id, 'drawer');
@@ -3510,7 +3626,8 @@ function createMcpManager(deps) {
         const winIdFilter = args.winId !== undefined ? resolveWinId(args.winId) : null;
         let list = auditLogs.slice();
         if (!client.isMaster) {
-          list = list.filter(l => l.clientId === client.clientId);
+          const allowedClients = client.clientId === 'muse' ? new Set(['muse', 'ext_bridge']) : new Set([client.clientId]);
+          list = list.filter(l => allowedClients.has(l.clientId));
         }
         if (args.clientName) {
           const q = String(args.clientName).toLowerCase();

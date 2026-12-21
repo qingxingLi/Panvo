@@ -184,6 +184,12 @@ function wireSettingsPane(body){
   if(stSel)stSel.onchange=()=>{store.settings.startupBehavior=stSel.value;save();refreshSettingsMain(body)};
   const stWs=main.querySelector('#set-startup-ws');
   if(stWs)stWs.onchange=()=>{store.settings.startupWorkspaceId=stWs.value;save()};
+  const winCloseSel=main.querySelector('#set-win-close-action');
+  if(winCloseSel)winCloseSel.onchange=()=>{
+    store.settings.winCloseAction=winCloseSel.value;
+    save();
+    toast(winCloseSel.value==='tray'?'关闭主窗口时将最小化到后台托盘':winCloseSel.value==='quit'?'关闭主窗口时将直接退出 Panvo':'关闭主窗口时将每次询问');
+  };
   const nwSel=main.querySelector('#set-newwin');
   if(nwSel)nwSel.onchange=()=>{store.settings.newWindowBehavior=nwSel.value;save();refreshSettingsMain(body)};
   const nwUrl=main.querySelector('#set-newwin-url');

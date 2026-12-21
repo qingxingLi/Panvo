@@ -423,7 +423,8 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
     if (patch && patch.settings && ('smartProxy' in patch.settings || 'customProxy' in patch.settings)) ctx.applyProxyRules();
     if (patch && patch.settings && 'shortcuts' in patch.settings) ctx.buildMenu();
     if (patch && patch.settings && ('fontSize' in patch.settings || 'fontFamily' in patch.settings)) ctx.broadcastWebTypography();
-    if (patch && patch.settings && 'language' in patch.settings) { ctx.applyWebLanguage(); ctx.buildMenu(); ctx.syncMuseLanguage?.(); }
+    if (patch && patch.settings && 'language' in patch.settings) { ctx.applyWebLanguage(); ctx.buildMenu(); ctx.rebuildWinTrayMenu?.(); ctx.syncMuseLanguage?.(); }
+    if (patch && patch.settings && 'winCloseAction' in patch.settings) ctx.rebuildWinTrayMenu?.();
     if (patch && ((patch.settings && 'notifications' in patch.settings) || 'notifySites' in patch)) ctx.broadcastBadges(true);
     if (changedExtKeys.length) {
       for (const t of ctx.wins.values()) ctx.applySiteExtensions(t);

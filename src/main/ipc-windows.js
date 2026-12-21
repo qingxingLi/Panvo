@@ -428,26 +428,45 @@ function registerWindowsIpc(ctx) {
     const isAi = !!(t && t.aiManaged);
     if (isAi) {
       const p = patch && typeof patch === 'object' ? patch : {};
-      const base = t.aiSitePref || { ...ctx.DEFAULT_SITE_PREF, extensions: { ...(ctx.DEFAULT_SITE_PREF?.extensions || {}) } };
+      const base = t.aiSitePref || ctx.getAiDefaultSitePref();
       const next = {
         ...base,
         ...p,
+        incognito: false,
+        rememberLastUrl: false,
         extensions: { ...(base.extensions || {}), ...(p.extensions || {}) },
       };
       t.aiSitePref = next;
       if (t.view?.webContents && !t.view.webContents.isDestroyed()) {
-        if (p.muted !== undefined) { t.muted = !!next.muted; t.view.webContents.setAudioMuted(t.muted); }
+        const wc = t.view.webContents;
+        if (p.muted !== undefined) { t.muted = !!next.muted; wc.setAudioMuted(t.muted); }
         if (!t.aiPip) {
           if (p.zoom !== undefined) {
             const nz = Math.min(2.5, Math.max(0.5, Number(p.zoom) || 1));
             t.aiNormalZoom = nz; t.zoom = nz; t.effectiveZoom = nz;
-            t.view.webContents.setZoomFactor(nz);
+            wc.setZoomFactor(nz);
           }
           if (p.autoFit !== undefined) { t.aiAutoFit = !!p.autoFit; ctx.applyAutoFit(t); }
         }
+        if (p.extensions) ctx.applySiteExtensions(t);
+        if (p.browseMode !== undefined) {
+          if (next.browseMode === 'reader') {
+            ctx.applyReaderMode(t, true);
+          } else {
+            ctx.applyReaderMode(t, false);
+            const isMob = next.browseMode === 'mobile';
+            t.autoMode = isMob ? 'mobile' : 'desktop';
+            const wantUA = isMob ? ctx.MOBILE_UA : ctx.DESKTOP_UA;
+            if (wantUA && wc.getUserAgent() !== wantUA) {
+              t.naturalContentW = 0;
+              wc.setUserAgent(wantUA);
+              wc.reload();
+            }
+          }
+        }
         ctx.sendState();
       }
-      return next;
+      return ctx.getWinSitePref(t);
     }
     const next = ctx.patchSitePref(key, patch);
     if (t && t.view?.webContents && !t.view.webContents.isDestroyed()) {
@@ -563,7 +582,16 @@ function registerWindowsIpc(ctx) {
     const isAi = !!(t && t.aiManaged);
     if (!isAi && key && ctx.store.sitePrefs) { delete ctx.store.sitePrefs[key]; ctx.saveStore(); }
     if (t) {
-      if (isAi) t.aiSitePref = null;
+      if (isAi) {
+        t.aiSitePref = null;
+        t.autoMode = 'desktop';
+        ctx.applyReaderMode(t, false);
+        if (ctx.DESKTOP_UA && t.view?.webContents && !t.view.webContents.isDestroyed() && t.view.webContents.getUserAgent() !== ctx.DESKTOP_UA) {
+          t.naturalContentW = 0;
+          t.view.webContents.setUserAgent(ctx.DESKTOP_UA);
+          t.view.webContents.reload();
+        }
+      }
       t.muted = false;
       t.view.webContents.setAudioMuted(false);
       if (isAi && t.aiPip) {
@@ -581,7 +609,7 @@ function registerWindowsIpc(ctx) {
       ctx.applyAutoFit(t);
       ctx.sendState();
     }
-    return isAi ? { ...ctx.DEFAULT_SITE_PREF, extensions: { ...(ctx.DEFAULT_SITE_PREF?.extensions || {}) } } : ctx.getSitePref(key);
+    return isAi ? ctx.getWinSitePref(t) : ctx.getSitePref(key);
   });
   ipcMain.on('win:devtools', (e, id) => {
     const wc = ctx.wins.get(id)?.view?.webContents;

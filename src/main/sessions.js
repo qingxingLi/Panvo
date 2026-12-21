@@ -252,7 +252,7 @@ function initSessions(ctx) {
         }
         if (hit) {
           const t = details.webContentsId ? ctx.winsByWcId.get(details.webContentsId) : null;
-          const enabled = t ? (ctx.getSitePref(t.siteKey).extensions?.adBlock !== false) : true;
+          const enabled = t ? ((ctx.getWinSitePref ? ctx.getWinSitePref(t) : ctx.getSitePref(t.siteKey)).extensions?.adBlock !== false) : true;
           if (enabled) return cb({ cancel: true });
         }
         cb({});

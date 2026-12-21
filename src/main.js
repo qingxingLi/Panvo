@@ -54,11 +54,15 @@ function handleExternalUrl(raw) {
     pendingExternalUrls.push(u);
     return;
   }
-  if (!ctx.win || ctx.win.isDestroyed()) ctx.createWindow();
-  if (ctx.win && !ctx.win.isDestroyed()) {
-    if (ctx.win.isMinimized()) ctx.win.restore();
-    ctx.win.show();
-    ctx.win.focus();
+  if (ctx.showMainFromTray) {
+    ctx.showMainFromTray();
+  } else {
+    if (!ctx.win || ctx.win.isDestroyed()) ctx.createWindow();
+    if (ctx.win && !ctx.win.isDestroyed()) {
+      if (ctx.win.isMinimized()) ctx.win.restore();
+      ctx.win.show();
+      ctx.win.focus();
+    }
   }
   if (process.platform === 'darwin') app.focus({ steal: true });
   if (ctx.rendererExternalUrlReady && ctx.win && !ctx.win.isDestroyed()) {
@@ -72,7 +76,9 @@ if (!gotSingleLock) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
-    if (ctx.win && !ctx.win.isDestroyed()) {
+    if (ctx.showMainFromTray) {
+      ctx.showMainFromTray();
+    } else if (ctx.win && !ctx.win.isDestroyed()) {
       if (ctx.win.isMinimized()) ctx.win.restore();
       ctx.win.show();
       ctx.win.focus();
@@ -160,7 +166,7 @@ function sendState() {
         id, url: t.url, title: t.title, favicon: t.favicon, loading: t.loading,
         canBack: t.canBack, canFwd: t.canFwd, zoom: t.zoom, effectiveZoom: t.effectiveZoom || t.zoom,
         muted: t.muted, audible: !!t.audible, sleeping: !!t.sleeping, siteKey: t.siteKey, autoMode: t.autoMode || 'desktop', profileId: t.profileId || '', aiManaged: !!t.aiManaged,
-        pref: { ...ctx.getSitePref(t.siteKey), incognito: !!t.incognito },
+        pref: { ...ctx.getWinSitePref(t), incognito: !!t.incognito },
       })),
       focusedId: ctx.focusedId,
     });
@@ -176,12 +182,14 @@ const { initPasswords } = require('./main/passwords');
 const { initDownloads } = require('./main/downloads');
 const { initSessions } = require('./main/sessions');
 const { initWindows } = require('./main/windows');
+const { initWinTray } = require('./main/win-tray');
 const { initMuseAssistant } = require('./main/muse-assistant');
 const { initIpc } = require('./main/ipc');
 
 const ctx = {
   // Mutable shared state
   win: null,
+  isQuitting: false,
   store: null,
   DESKTOP_UA: '',
   nextId: 1,
@@ -239,6 +247,7 @@ initPasswords(ctx);
 initDownloads(ctx);
 initSessions(ctx);
 initWindows(ctx);
+initWinTray(ctx);
 initMuseAssistant(ctx);
 initIpc(ctx);
 
@@ -465,6 +474,7 @@ app.whenReady().then(async () => {
         try { ctx.prewarmMuseDrawer?.(); } catch {}
       }
     }
+    try { ctx.rebuildWinTrayMenu?.(); } catch {}
   })();
   setTimeout(() => {
     ctx.appUpdater = createUpdater({
@@ -537,6 +547,8 @@ app.whenReady().then(async () => {
     if (sleptThisTick > 0) sendState();
   }, 25000).unref?.();
   app.on('before-quit', () => {
+    ctx.isQuitting = true;
+    try { ctx.destroyWinTray?.(); } catch {}
     try { ctx.teardownCmdChannelView?.(); } catch {}
     try { ctx.mcpManager?.snapshotActiveAiWindows?.(); } catch {}
     ctx.flushStoreSave();

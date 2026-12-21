@@ -7,7 +7,7 @@ const http = require('http');
 const crypto = require('crypto');
 const { captureAxSnapshot, resolveRefPoint } = require('./mcp-ax');
 const { WRITE_TOOLS, ALL_SCOPES } = require('./mcp-tools');
-const { showMuseHud, showMuseTakeoverHud, withMuseHudHidden, withAiCdpInputBypass } = require('./muse-hud');
+const { showMuseHud, showMuseTakeoverHud, syncAiPipWheelGuard, withMuseHudHidden, withAiCdpInputBypass } = require('./muse-hud');
 
 const CMD_HOST = 'cmd.panvo.local';
 const LOOPBACK_HOST = '127.0.0.1';
@@ -166,17 +166,19 @@ function startLocalCmdServer(ctx) {
           summary: `[local-cmd] 内部错误: ${String(err?.message || err).slice(0, 80)}`,
         };
       }
-      try {
-        ctx.mcpManager?.recordBridgeAudit?.({
-          clientId: 'ext_bridge',
-          clientName: 'Muse (本地网关)',
-          winId: result.winId ?? ctx.focusedId ?? null,
-          tool: result.auditTool || 'browser_navigate',
-          summary: `[本地网关] ${result.summary}`,
-          status: result.ok ? 'ok' : 'error',
-          durationMs: Date.now() - t0,
-        });
-      } catch {}
+      if (!result?.mcpAudited) {
+        try {
+          ctx.mcpManager?.recordBridgeAudit?.({
+            clientId: 'ext_bridge',
+            clientName: 'Muse (本地网关)',
+            winId: result.winId ?? ctx.focusedId ?? null,
+            tool: result.auditTool || 'browser_navigate',
+            summary: `[本地网关] ${result.summary}`,
+            status: result.ok ? 'ok' : 'error',
+            durationMs: Date.now() - t0,
+          });
+        } catch {}
+      }
 
       const secHeaders = {
         'Cache-Control': 'no-store',
@@ -725,7 +727,7 @@ function buildDocsPage(ctx) {
     openTabs,
     routes: [
       { path: '/ping', tier: 'core', params: {}, desc: '连通性检测' },
-      { path: '/batch', tier: 'core', params: { steps: 'JSON array of paths/urls or {path,params} (max 12)', stopOnError: '0|1 (default 0)' }, desc: '单次导航顺序批量执行多条网关指令，减少串行导航耗时' },
+      { path: '/batch', tier: 'core', params: { steps: 'JSON array e.g. ["/ping","/tab/list"] (max 12)', stopOnError: '0|1 (default 0)' }, desc: '单次导航顺序批量执行多条网关指令（steps 须为 JSON 数组）' },
       { path: '/page/snapshot', tier: 'read', params: { id: 'optional winId', maxChars: 'optional' }, desc: '获取窗口无障碍树 (@eN 引用) 与正文摘要' },
       { path: '/page/screenshot', tier: 'read', params: { id: 'optional winId', format: 'jpeg|png', raw: '0|1' }, desc: '窗口截图兜底（内嵌图片 + 元数据）' },
       { path: '/page/read', tier: 'read', params: { id: 'optional winId', maxChars: 'optional' }, desc: '快速读取页面可见正文与标题' },
@@ -746,9 +748,9 @@ function buildDocsPage(ctx) {
       { path: '/page/eval', tier: 'write-confirm', params: { id: 'optional winId', code: 'JS expr' }, desc: '执行页面脚本（需确认）' },
       { path: '/page/takeover', tier: 'write-confirm', params: { id: 'optional winId', reason: 'string' }, desc: '请求人工接管窗口' },
       { path: '/mcp/tools', tier: 'mcp', params: {}, desc: `列出全部 ${mcpCount} 个 Panvo MCP 工具定义` },
-      { path: '/mcp/call', tier: 'mcp', params: { tool: 'MCP tool name', args: 'JSON string' }, desc: '通过网关直接调用任意 Panvo MCP 工具' },
+      { path: '/mcp/call', tier: 'mcp', params: { tool: 'MCP tool name', args: 'JSON string (or typed query params)' }, desc: '通过网关直接调用任意 Panvo MCP 工具（推荐传 args JSON，也自动转换常见数值/布尔 query 参数）' },
       { path: '/settings', tier: 'settings', params: {}, desc: '隔离设置状态页' },
-      { path: '/settings/wallpaper', tier: 'settings', params: { mode: 'next|today', url: 'optional http/https image URL' }, desc: '切换必应壁纸或设置自定义网络壁纸 URL' },
+      { path: '/settings/wallpaper', tier: 'settings', params: { mode: 'optional next|today (omit to read)', url: 'optional http/https image URL' }, desc: '无参只读当前壁纸状态；传 mode=next|today 或 url 时修改壁纸' },
       { path: '/settings/font', tier: 'settings', params: { family: 'string', size: '12..24' }, desc: '读取或修改全局网页字体/字号' },
       { path: '/settings/whitelist', tier: 'settings', params: { op: 'list|add|remove', domain: 'host' }, desc: '管理标签休眠白名单' },
     ],
@@ -1512,8 +1514,11 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
   if (pathname === '/page/scroll') {
     const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/scroll ${target.error}` };
-    const dir = String(params.get('dir') || 'down').toLowerCase();
-    const amount = Math.max(50, Math.min(5000, Number(params.get('amount')) || 600));
+    const rawAmtParam = params.get('amount') ?? params.get('y') ?? params.get('deltaY');
+    const parsedAmt = rawAmtParam !== null ? Number(rawAmtParam) : NaN;
+    let dir = String(params.get('dir') || '').toLowerCase();
+    if (!dir) dir = (Number.isFinite(parsedAmt) && parsedAmt < 0) ? 'up' : 'down';
+    const amount = Math.max(50, Math.min(5000, Number.isFinite(parsedAmt) && parsedAmt !== 0 ? Math.abs(parsedAmt) : 600));
     showMuseHud(ctx, target.t, 'scroll', dir);
     await target.wc.executeJavaScript(`(() => {
       const d = ${JSON.stringify(dir)};
@@ -1549,6 +1554,7 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/takeover ${target.error}` };
     const reason = String(params.get('reason') || '需要你人工操作（如登录、扫码或验证）').slice(0, 200);
     target.t.humanTakeover = true;
+    syncAiPipWheelGuard(target.t);
     showMuseTakeoverHud(ctx, target.t, reason);
     ctx.focusedId = target.id;
     if (ctx.win && !ctx.win.isDestroyed()) {
@@ -1595,11 +1601,31 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
       }
     }
     if (!args || typeof args !== 'object' || Array.isArray(args)) args = {};
+    const toolDef = Array.isArray(ctx.mcpManager?.TOOL_DEFINITIONS)
+      ? ctx.mcpManager.TOOL_DEFINITIONS.find((d) => d && d.name === toolName)
+      : null;
+    const schemaProps = toolDef?.inputSchema?.properties || {};
+    const coerceQueryVal = (key, raw) => {
+      const prop = schemaProps[key];
+      const t = prop?.type;
+      if (t === 'number' || t === 'integer') {
+        const n = Number(raw);
+        if (raw !== '' && Number.isFinite(n)) return n;
+      } else if (t === 'boolean') {
+        const low = String(raw).trim().toLowerCase();
+        if (low === 'true' || low === '1') return true;
+        if (low === 'false' || low === '0') return false;
+      } else if (t === 'array' || t === 'object') {
+        try { return JSON.parse(raw); } catch {}
+      }
+      if (key === 'winId' && /^\d+$/.test(raw)) return Number(raw);
+      return raw;
+    };
     for (const [k, v] of params.entries()) {
       if (k === 'tool' || k === 'args') continue;
-      if (k === 'id' && args.winId === undefined) { args.winId = /^\d+$/.test(v) ? Number(v) : v; continue; }
+      if (k === 'id' && args.winId === undefined) { args.winId = coerceQueryVal('winId', v); continue; }
       if (args[k] === undefined) {
-        args[k] = k === 'winId' && /^\d+$/.test(v) ? Number(v) : v;
+        args[k] = coerceQueryVal(k, v);
       }
     }
     const cdpMethod = mapMcpToolToMuseCdpMethod(toolName);
@@ -1629,17 +1655,19 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
       if (imgBlock) {
         const mime = imgBlock.mimeType || 'image/jpeg';
         const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Panvo Local Command &amp; MCP Gateway [${getLocalCmdBootTag()}] - ${escHtml(toolName)}</title><style>body{margin:0;padding:16px;font-family:ui-monospace,Menlo,monospace;background:#0f1117;color:#e2e8f0}img{display:block;max-width:100%;height:auto;border-radius:10px;margin-bottom:12px}pre{margin:0;padding:12px;border-radius:10px;background:#161922;font-size:12px;white-space:pre-wrap}</style></head><body><img src="data:${escHtml(mime)};base64,${imgBlock.data}"><pre>${escHtml(JSON.stringify({ ok: true, tool: toolName }, null, 2))}</pre></body></html>`;
-        return { handled: true, ok: true, title: toolName, html, dataUrl: makeDataUrl(html), auditTool: toolName, summary: `[local-cmd] /mcp/call ${toolName} (image)` };
+        return { handled: true, ok: true, title: toolName, html, dataUrl: makeDataUrl(html), auditTool: toolName, mcpAudited: true, summary: `[local-cmd] /mcp/call ${toolName} (image)` };
       }
       return {
         ...makeJsonPage(true, { ok: true, tool: toolName, result: mcpRes, openTabs: compactOpenTabs(ctx) }, toolName),
         auditTool: toolName,
+        mcpAudited: true,
         summary: `[local-cmd] /mcp/call ${toolName}`,
       };
     } catch (e) {
       return {
         ...makeJsonPage(false, { ok: false, tool: toolName, error: String(e?.message || e) }, `${toolName} ERR`),
         auditTool: toolName,
+        mcpAudited: true,
         summary: `[local-cmd] /mcp/call ${toolName} 失败`,
       };
     }
@@ -1669,7 +1697,20 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
         summary: `[local-cmd] /settings/wallpaper?url=${targetUrl.slice(0, 80)}`,
       };
     }
-    const mode = String(params.get('mode') || 'next').trim().toLowerCase();
+    if (!params.has('mode')) {
+      const s = ctx.store?.settings || {};
+      return {
+        ...makeJsonPage(true, {
+          ok: true,
+          readOnly: true,
+          bingIdx: Number(s.bingIdx) || 0,
+          customWallpaper: s.customWallpaper || '',
+          hint: 'Pass ?mode=next, ?mode=today, or ?url=https://... to change wallpaper',
+        }),
+        summary: '[local-cmd] /settings/wallpaper (只读)',
+      };
+    }
+    const mode = String(params.get('mode') || '').trim().toLowerCase();
     if (mode !== 'next' && mode !== 'today') {
       return { ...makeJsonPage(false, { ok: false, error: 'INVALID_MODE', allowed: ['next', 'today'] }), summary: `[local-cmd] /settings/wallpaper 无效模式: ${mode}` };
     }

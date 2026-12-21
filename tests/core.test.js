@@ -1442,6 +1442,417 @@ test('electron-chrome-extensions patch: registers crx-i18n-bundle sync IPC on MV
   }
 });
 
+test('Windows close prompt, remember preference, and system tray menu', async () => {
+  const { normalizeWinCloseAction, getWinTrayCopy, initWinTray } = require('../src/main/win-tray');
+
+  assert.equal(normalizeWinCloseAction(undefined), 'ask');
+  assert.equal(normalizeWinCloseAction('TRAY'), 'tray');
+  assert.equal(normalizeWinCloseAction('quit'), 'quit');
+  assert.equal(normalizeWinCloseAction('invalid'), 'ask');
+  assert.equal(getWinTrayCopy('zh-CN').menuQuit, '退出 Panvo');
+  assert.equal(getWinTrayCopy('zh-TW').menuQuit, '退出 Panvo');
+  assert.equal(getWinTrayCopy('en-US').menuQuit, 'Quit Panvo');
+
+  const createHarness = (initialAction = 'ask', platform = 'win32') => {
+    let hidden = false;
+    let skipTaskbar = false;
+    let shownCount = 0;
+    let focusedCount = 0;
+    let quitCount = 0;
+    let saveCount = 0;
+    let museOpened = 0;
+    let updateChecked = 0;
+    const sentMain = [];
+    const balloons = [];
+    let trayInstances = [];
+    let nextDialogResult = { response: 2, checkboxChecked: false };
+    let dialogCalls = [];
+
+    class FakeTray {
+      constructor(icon) {
+        this.icon = icon;
+        this.destroyed = false;
+        this.handlers = new Map();
+        this.contextMenu = null;
+        this.tooltip = '';
+        trayInstances.push(this);
+      }
+      setToolTip(t) { this.tooltip = t; }
+      setContextMenu(m) { this.contextMenu = m; }
+      on(ev, fn) { this.handlers.set(ev, fn); }
+      emit(ev) { this.handlers.get(ev)?.(); }
+      displayBalloon(opts) { balloons.push(opts); }
+      isDestroyed() { return this.destroyed; }
+      destroy() { this.destroyed = true; }
+    }
+
+    const ctx = {
+      isQuitting: false,
+      store: { settings: { language: 'zh-CN', winCloseAction: initialAction } },
+      win: {
+        isDestroyed: () => false,
+        isMinimized: () => false,
+        restore: () => {},
+        hide: () => { hidden = true; },
+        show: () => { hidden = false; shownCount++; },
+        focus: () => { focusedCount++; },
+        setSkipTaskbar: (v) => { skipTaskbar = !!v; },
+      },
+      saveStore: () => { saveCount++; },
+      sendMain: (ch, arg) => { sentMain.push([ch, arg]); },
+      findMuseExtension: () => ({ id: 'muse-ext' }),
+      getMuseConfig: () => ({ enabled: true }),
+      toggleExtDrawer: () => { museOpened++; },
+      appUpdater: { checkForUpdates: () => { updateChecked++; } },
+    };
+
+    initWinTray(ctx, {
+      platform,
+      app: { quit: () => { quitCount++; } },
+      Tray: FakeTray,
+      Menu: { buildFromTemplate: (tpl) => ({ template: tpl }) },
+      dialog: {
+        showMessageBox: async (_parent, opts) => {
+          dialogCalls.push(opts);
+          return nextDialogResult;
+        },
+      },
+      nativeImage: {
+        createFromPath: () => ({ isEmpty: () => false }),
+        createEmpty: () => ({ isEmpty: () => true }),
+      },
+    });
+
+    return {
+      ctx,
+      setDialogResult: (r) => { nextDialogResult = r; },
+      state: () => ({
+        hidden, skipTaskbar, shownCount, focusedCount, quitCount,
+        saveCount, museOpened, updateChecked, sentMain, balloons,
+        trayInstances, dialogCalls,
+      }),
+    };
+  };
+
+  // 1) Ask mode -> Minimize to tray + Remember
+  {
+    const h = createHarness('ask', 'win32');
+    h.setDialogResult({ response: 0, checkboxChecked: true });
+    let prevented = false;
+    const intercepted = h.ctx.handleWinClose({ preventDefault: () => { prevented = true; } });
+    assert.equal(intercepted, true);
+    assert.equal(prevented, true);
+    await new Promise(r => setImmediate(r));
+    const st = h.state();
+    assert.equal(st.dialogCalls.length, 1);
+    assert.equal(st.hidden, true);
+    assert.equal(st.skipTaskbar, true);
+    assert.equal(h.ctx.store.settings.winCloseAction, 'tray');
+    assert.equal(st.saveCount, 1);
+    assert.equal(st.balloons.length, 1);
+    assert.deepEqual(st.sentMain.at(-1), ['menu-action', 'win-close-action-sync']);
+    assert.equal(st.trayInstances.length, 1);
+
+    // Click tray icon -> restores window & taskbar entry
+    st.trayInstances[0].emit('click');
+    const stAfter = h.state();
+    assert.equal(stAfter.hidden, false);
+    assert.equal(stAfter.skipTaskbar, false);
+    assert.equal(stAfter.shownCount, 1);
+    assert.equal(stAfter.focusedCount, 1);
+
+    // Subsequent close now hides directly without dialog
+    let prevented2 = false;
+    h.ctx.handleWinClose({ preventDefault: () => { prevented2 = true; } });
+    assert.equal(prevented2, true);
+    assert.equal(h.state().dialogCalls.length, 1);
+    assert.equal(h.state().hidden, true);
+    assert.equal(h.state().balloons.length, 1, 'tray balloon should show at most once per session');
+  }
+
+  // 2) Ask mode -> Quit + Remember
+  {
+    const h = createHarness('ask', 'win32');
+    h.setDialogResult({ response: 1, checkboxChecked: true });
+    h.ctx.handleWinClose({ preventDefault: () => {} });
+    await new Promise(r => setImmediate(r));
+    const st = h.state();
+    assert.equal(h.ctx.store.settings.winCloseAction, 'quit');
+    assert.equal(h.ctx.isQuitting, true);
+    assert.equal(st.quitCount, 1);
+  }
+
+  // 3) Ask mode -> Cancel keeps window open & does not change preference
+  {
+    const h = createHarness('ask', 'win32');
+    h.setDialogResult({ response: 2, checkboxChecked: true });
+    h.ctx.handleWinClose({ preventDefault: () => {} });
+    await new Promise(r => setImmediate(r));
+    const st = h.state();
+    assert.equal(h.ctx.store.settings.winCloseAction, 'ask');
+    assert.equal(st.hidden, false);
+    assert.equal(st.quitCount, 0);
+  }
+
+  // 4) Non-Windows (macOS) & isQuitting bypass
+  {
+    const mac = createHarness('ask', 'darwin');
+    let prevented = false;
+    assert.equal(mac.ctx.handleWinClose({ preventDefault: () => { prevented = true; } }), false);
+    assert.equal(prevented, false);
+
+    const quitting = createHarness('tray', 'win32');
+    quitting.ctx.isQuitting = true;
+    let preventedQ = false;
+    assert.equal(quitting.ctx.handleWinClose({ preventDefault: () => { preventedQ = true; } }), false);
+    assert.equal(preventedQ, false);
+  }
+
+  // 5) Tray right-click menu items & actions
+  {
+    const h = createHarness('tray', 'win32');
+    const tray = h.ctx.ensureWinTray();
+    assert.ok(tray && tray.contextMenu && Array.isArray(tray.contextMenu.template));
+    const tpl = tray.contextMenu.template;
+    const labels = tpl.filter(i => i.label).map(i => i.label);
+    assert.ok(labels.includes('显示 Panvo 主窗口'));
+    assert.ok(labels.includes('打开 Muse 助理'));
+    assert.ok(labels.includes('设置…'));
+    assert.ok(labels.includes('关闭主窗口时'));
+    assert.ok(labels.includes('检查更新'));
+    assert.ok(labels.includes('退出 Panvo'));
+
+    const closeSub = tpl.find(i => i.label === '关闭主窗口时').submenu;
+    assert.equal(closeSub.find(i => i.label === '最小化到后台托盘').checked, true);
+    closeSub.find(i => i.label === '每次询问').click();
+    assert.equal(h.ctx.store.settings.winCloseAction, 'ask');
+
+    tpl.find(i => i.label === '打开 Muse 助理').click();
+    assert.equal(h.state().museOpened, 1);
+
+    tpl.find(i => i.label === '检查更新').click();
+    assert.equal(h.state().updateChecked, 1);
+
+    tpl.find(i => i.label === '退出 Panvo').click();
+    assert.equal(h.ctx.isQuitting, true);
+    assert.equal(h.state().quitCount, 1);
+    assert.equal(tray.isDestroyed(), true);
+  }
+});
+
+test('muse unread tracker: seeds cold-start history silently, debounces streaming, counts repeated replies, and notifies on minimize/task done', () => {
+  const { createMuseUnreadTracker, diffMuseAppendedMessages } = require('../src/main/windows');
+
+  // Sequence diff handles identical repeated replies and sliding windows
+  assert.deepEqual(diffMuseAppendedMessages(['好的', '好的'], ['好的', '好的', '好的']), ['好的']);
+  assert.deepEqual(diffMuseAppendedMessages(['m1', 'm2', 'm3'], ['m2', 'm3', 'm4']), ['m4']);
+  assert.deepEqual(diffMuseAppendedMessages(['m1'], ['m1', 'm2', 'm3']), ['m2', 'm3']);
+
+  const tracker = createMuseUnreadTracker();
+
+  // 1. Cold-start prewarm must NOT notify on pre-existing historical messages
+  tracker.beginMinimize({ prewarm: true });
+  let r = tracker.observe({ messages: ['旧消息1', '旧消息2'], busy: false, now: 1000 });
+  assert.equal(r.unreadCount, 0);
+  assert.equal(r.notify, null);
+  r = tracker.observe({ messages: ['旧消息1', '旧消息2'], busy: false, now: 1800 });
+  assert.equal(r.unreadCount, 0);
+  assert.equal(r.notify, null);
+
+  // 2. While minimized, a new reply streams in: must NOT notify while busy=true
+  r = tracker.observe({ messages: ['旧消息1', '旧消息2', '正在输出...'], busy: true, now: 2600 });
+  assert.equal(r.unreadCount, 0);
+  assert.equal(r.notify, null);
+  // First idle tick -> waits 1 more tick for stability
+  r = tracker.observe({ messages: ['旧消息1', '旧消息2', '已完成查询，共有 3 条结果'], busy: false, now: 3400 });
+  assert.equal(r.unreadCount, 0);
+  assert.equal(r.notify, null);
+  // Second stable idle tick -> commits +1 unread and triggers notification
+  r = tracker.observe({ messages: ['旧消息1', '旧消息2', '已完成查询，共有 3 条结果'], busy: false, now: 4200 });
+  assert.equal(r.unreadCount, 1);
+  assert.equal(r.delta, 1);
+  assert.equal(r.notify?.reason, 'message');
+  assert.equal(r.notify?.preview, '已完成查询，共有 3 条结果');
+
+  // 3. Repeated identical reply still increments unread to 2
+  tracker.observe({ messages: ['旧消息1', '旧消息2', '已完成查询，共有 3 条结果', '已完成查询，共有 3 条结果'], busy: false, now: 5000 });
+  r = tracker.observe({ messages: ['旧消息1', '旧消息2', '已完成查询，共有 3 条结果', '已完成查询，共有 3 条结果'], busy: false, now: 5800 });
+  assert.equal(r.unreadCount, 2);
+  assert.equal(r.delta, 1);
+
+  // 4. Expanding Muse resets unread count cleanly
+  tracker.reset();
+  assert.equal(tracker.getUnreadCount(), 0);
+
+  // 5. User sends message and minimizes immediately while Muse is ALREADY streaming (busy=true)
+  tracker.beginMinimize({ prewarm: false });
+  r = tracker.observe({ messages: ['旧消息1', '前半段'], busy: true, now: 10000 });
+  assert.equal(r.unreadCount, 0);
+  r = tracker.observe({ messages: ['旧消息1', '前半段+后半段完整回复'], busy: true, now: 10800 });
+  assert.equal(r.unreadCount, 0);
+  tracker.observe({ messages: ['旧消息1', '前半段+后半段完整回复'], busy: false, now: 11600 });
+  r = tracker.observe({ messages: ['旧消息1', '前半段+后半段完整回复'], busy: false, now: 12400 });
+  assert.equal(r.unreadCount, 1);
+  assert.equal(r.notify?.preview, '前半段+后半段完整回复');
+
+  // 6. Browser task finishes without a new text bubble -> emits task_done notification
+  tracker.observe({ messages: ['旧消息1', '前半段+后半段完整回复'], busy: true, activeTasks: 1, now: 20000 });
+  r = tracker.observe({ messages: ['旧消息1', '前半段+后半段完整回复'], busy: false, activeTasks: 0, now: 21000 });
+  assert.equal(r.notify?.reason, 'task_done');
+});
+
+test('muse avatar pill renders top-right unread badge and wires OS notification click-to-open', () => {
+  const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'windows.js'), 'utf8');
+  assert.ok(winSrc.includes('class="orb-wrap"'), 'minimized Muse avatar wraps orb in positioned .orb-wrap');
+  assert.ok(winSrc.includes('class="badge" id="badge"'), 'minimized Muse avatar includes top-right unread badge element');
+  assert.ok(winSrc.includes('window.__setMuseUnread = count =>'), 'minimized Muse avatar exposes __setMuseUnread updater');
+  assert.ok(winSrc.includes('sendMuseSystemNotification'), 'windows.js wires native OS notifications for Muse');
+  assert.ok(winSrc.includes('toggleExtDrawer({ forceOpen: true })'), 'clicking Muse OS notification expands Muse drawer');
+  assert.ok(winSrc.includes('clearMuseUnread()'), 'opening or closing Muse drawer clears unread count and notifications');
+  assert.ok(winSrc.includes('borderTopRightRadius') && winSrc.includes('borderBottomRightRadius'), 'grouped assistant bubbles with 4px left corners still match via max corner radius');
+  assert.ok(!winSrc.includes('r.bottom > compTop + 4'), 'off-fold proactive messages appended below composer fold while hidden must not be dropped');
+});
+
+test('muse-hud: syncAiPipWheelGuard blocks both PiP and expanded watch-only AI windows, injects child frames, and splits CDP wheel bypass', async () => {
+  const { syncAiPipWheelGuard, withAiCdpInputBypass } = require('../src/main/muse-hud');
+  const mainScripts = [];
+  const childScripts = [];
+  const mainFrame = { isDestroyed: () => false };
+  const childFrame = {
+    isDestroyed: () => false,
+    executeJavaScriptInIsolatedWorld: async (_w, [{ code }]) => { childScripts.push(code); },
+  };
+  mainFrame.framesInSubtree = [mainFrame, childFrame];
+  const mockWc = {
+    isDestroyed: () => false,
+    mainFrame,
+    executeJavaScriptInIsolatedWorld: async (_w, [{ code }]) => { mainScripts.push(code); },
+    executeJavaScript: async (code) => { mainScripts.push(code); },
+  };
+
+  // 1) PiP AI window -> blocked in main + child iframe, IS_PIP = true
+  const tab = { aiManaged: true, aiPip: true, humanTakeover: false, view: { webContents: mockWc } };
+  syncAiPipWheelGuard(tab);
+  assert.equal(mockWc._panvoPipGuarded, true);
+  assert.ok(mainScripts.at(-1).includes('const BLOCK = true;') && mainScripts.at(-1).includes('const IS_PIP = true;'));
+  assert.ok(childScripts.at(-1).includes('const BLOCK = true;'));
+
+  // 2) Expanded watch-only AI window (aiPip: false, humanTakeover: false) -> STILL blocked (BLOCK = true, IS_PIP = false)
+  mainScripts.length = 0;
+  childScripts.length = 0;
+  tab.aiPip = false;
+  syncAiPipWheelGuard(tab);
+  assert.equal(mockWc._panvoPipGuarded, true);
+  assert.ok(mainScripts.at(-1).includes('const BLOCK = true;') && mainScripts.at(-1).includes('const IS_PIP = false;'));
+  assert.ok(childScripts.at(-1).includes('const BLOCK = true;'));
+
+  // 3) CDP click/type bypass (default allowWheel=false) keeps wheelActive = false and toggles closed shadow via __panvoHudStore
+  mainScripts.length = 0;
+  childScripts.length = 0;
+  await withAiCdpInputBypass(mockWc, async () => {
+    assert.ok(mainScripts.at(-1).includes('const inputActive = true;') && mainScripts.at(-1).includes('const wheelActive = false;'));
+    assert.ok(mainScripts.at(-1).includes('window.__panvoHudStore'));
+    assert.ok(childScripts.at(-1).includes('window.__panvoAiPipAllowCdpWheel = false;'));
+  });
+  assert.ok(mainScripts.at(-1).includes('const inputActive = false;') && mainScripts.at(-1).includes('const wheelActive = false;'));
+
+  // 4) CDP wheel bypass (allowWheel=true) temporarily enables wheelActive = true and restores false after
+  mainScripts.length = 0;
+  childScripts.length = 0;
+  await withAiCdpInputBypass(mockWc, async () => {
+    assert.ok(mainScripts.at(-1).includes('const inputActive = true;') && mainScripts.at(-1).includes('const wheelActive = true;'));
+    assert.ok(childScripts.at(-1).includes('window.__panvoAiPipAllowCdpWheel = true;'));
+  }, { allowWheel: true });
+  assert.ok(mainScripts.at(-1).includes('const inputActive = false;') && mainScripts.at(-1).includes('const wheelActive = false;'));
+
+  // 5) Human takeover unblocks main + child frames
+  mainScripts.length = 0;
+  childScripts.length = 0;
+  tab.humanTakeover = true;
+  syncAiPipWheelGuard(tab);
+  assert.equal(mockWc._panvoPipGuarded, false);
+  assert.ok(mainScripts.at(-1).includes('const BLOCK = false;'));
+  assert.ok(childScripts.at(-1).includes('const BLOCK = false;'));
+
+  // 6) Verify windows.js and ext-mcp-bridge.js wiring
+  const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'windows.js'), 'utf8');
+  assert.ok(winSrc.includes("wc.on('did-frame-finish-load'"), 'windows.js must re-sync wheel guard on did-frame-finish-load');
+  const bridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ext-mcp-bridge.js'), 'utf8');
+  assert.ok(bridgeSrc.includes("allowWheel: mStr === 'Input.dispatchMouseEvent' && commandParams?.type === 'mouseWheel'"), 'ext-mcp-bridge must only allowWheel for mouseWheel CDP events');
+});
+
+test('ai-window: isolates sitePrefs from user per-site mobile/reader/muted/extension settings', () => {
+  const Module = require('node:module');
+  const origLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') {
+      return { app: { getPath: () => '/tmp' }, safeStorage: { isEncryptionAvailable: () => false } };
+    }
+    return origLoad.apply(this, arguments);
+  };
+  let initStore;
+  try {
+    delete require.cache[require.resolve('../src/main/store')];
+    ({ initStore } = require('../src/main/store'));
+  } finally {
+    Module._load = origLoad;
+  }
+  const ctx = {
+    VIDEO_SITES: new Set(['bilibili.com']),
+    store: {
+      settings: { defaultBrowseMode: 'mobile', globalExtDefaults: { darkAdapt: true, pageTranslate: true } },
+      sitePrefs: {
+        'bilibili.com': {
+          browseMode: 'mobile',
+          width: 420,
+          muted: true,
+          incognito: true,
+          rememberLastUrl: true,
+          extensions: { adBlock: false, darkAdapt: true, pageTranslate: true },
+        },
+      },
+    },
+  };
+  initStore(ctx);
+
+  // Normal user tab inherits user sitePrefs
+  const userPref = ctx.getWinSitePref({ aiManaged: false, siteKey: 'bilibili.com' });
+  assert.equal(userPref.browseMode, 'mobile');
+  assert.equal(userPref.muted, true);
+  assert.equal(userPref.extensions.darkAdapt, true);
+
+  // AI-managed window ignores user sitePrefs and global defaultBrowseMode/globalExtDefaults
+  const aiTab = { aiManaged: true, siteKey: 'bilibili.com', muted: false, aiNormalZoom: 1, aiAutoFit: true };
+  const aiPref = ctx.getWinSitePref(aiTab);
+  assert.equal(aiPref.browseMode, 'desktop');
+  assert.equal(aiPref.muted, false);
+  assert.equal(aiPref.incognito, false);
+  assert.equal(aiPref.rememberLastUrl, false);
+  assert.equal(aiPref.extensions.adBlock, true);
+  assert.equal(aiPref.extensions.darkAdapt, false);
+  assert.equal(aiPref.extensions.pageTranslate, false);
+
+  // Per-AI-window override applies only to that AI window and never mutates user sitePrefs
+  aiTab.aiSitePref = { browseMode: 'mobile', extensions: { darkAdapt: true } };
+  const aiOverridden = ctx.getWinSitePref(aiTab);
+  assert.equal(aiOverridden.browseMode, 'mobile');
+  assert.equal(aiOverridden.extensions.darkAdapt, true);
+  assert.equal(aiOverridden.incognito, false);
+
+  // Wiring checks across main.js / windows.js / ipc-windows.js / renderer/windows.js
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  assert.ok(mainSrc.includes('pref: { ...ctx.getWinSitePref(t), incognito: !!t.incognito }'), 'sendState must send getWinSitePref(t) for AI windows');
+  const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'windows.js'), 'utf8');
+  assert.ok(winSrc.includes('const pref = isAi ? ctx.getAiDefaultSitePref() : ctx.getSitePref(initialKey);'), 'createWin must isolate AI window initial pref');
+  assert.ok(winSrc.includes("if (!isAi && (pref.browseMode === 'mobile'"), 'createWin must not apply MOBILE_UA to AI windows from user sitePref');
+  assert.ok(winSrc.includes("if (ctx.getWinSitePref(t).browseMode === 'reader') applyReaderMode(t, true);"), 'did-finish-load must check getWinSitePref for reader mode');
+  const rendererWinSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'windows.js'), 'utf8');
+  assert.ok(rendererWinSrc.includes('else if(!W.aiManaged&&W.siteKey){store.sitePrefs='), 'renderer must not leak AI window prefs into store.sitePrefs');
+});
+
+
+
+
 
 
 

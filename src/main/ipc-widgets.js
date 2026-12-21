@@ -69,7 +69,7 @@ function registerWidgetsIpc(ctx, { fetchBuf }) {
     let allowed = false;
     for (const t of ctx.wins.values()) {
       if (t && t.wcId === senderId) {
-        const pref = ctx.getSitePref(t.siteKey);
+        const pref = ctx.getWinSitePref ? ctx.getWinSitePref(t) : ctx.getSitePref(t.siteKey);
         allowed = !!pref?.extensions?.pageTranslate;
         break;
       }
