@@ -250,6 +250,9 @@ async function main() {
     dependencies: PKG.dependencies || {},
   };
   fs.writeFileSync(path.join(RESOURCES_APP, 'package.json'), JSON.stringify(prodPkg, null, 2) + '\n', 'utf8');
+  if (fs.existsSync(path.join(ROOT, 'CHANGELOG.md'))) {
+    fs.copyFileSync(path.join(ROOT, 'CHANGELOG.md'), path.join(RESOURCES_APP, 'CHANGELOG.md'));
+  }
 
   // Copy runtime dependencies (including transitive deps like debug/ms) if present
   const rootNodeModules = path.join(ROOT, 'node_modules');

@@ -108,6 +108,9 @@ fs.rmSync(path.join(resDir, 'default_app.asar'), { force: true });
 const appDir = path.join(resDir, 'app');
 fs.mkdirSync(appDir, { recursive: true });
 fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(appDir, 'package.json'));
+if (fs.existsSync(path.join(ROOT, 'CHANGELOG.md'))) {
+  fs.copyFileSync(path.join(ROOT, 'CHANGELOG.md'), path.join(appDir, 'CHANGELOG.md'));
+}
 fs.cpSync(path.join(ROOT, 'src'), path.join(appDir, 'src'), { recursive: true });
 const bundledExtDir = path.join(ROOT, 'extensions');
 if (fs.existsSync(bundledExtDir)) {

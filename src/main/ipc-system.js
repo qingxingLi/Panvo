@@ -40,7 +40,7 @@ function registerSystemIpc(ctx) {
       if (!fs.existsSync(clPath)) return '';
       const raw = fs.readFileSync(clPath, 'utf8').replace(/\r\n?/g, '\n');
       const escaped = String(version || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(`^## \\[${escaped}\\][^\n]*\n([\s\S]*?)(?=\n## \[|$)`, 'm');
+      const re = new RegExp(`(?:^|\\n)## \\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\[|$)`);
       const m = raw.match(re);
       return m ? m[1].trim() : '';
     } catch {

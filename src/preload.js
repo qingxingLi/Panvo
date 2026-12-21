@@ -95,6 +95,7 @@ contextBridge.exposeInMainWorld('api', {
   hideSwitcher: () => ipcRenderer.send('switcher:hide'),
   showDockTip: payload => ipcRenderer.send('dock-tip:show', payload),
   hideDockTip: () => ipcRenderer.send('dock-tip:hide'),
+  showToast: payload => ipcRenderer.send('toast:show', payload),
   onHtmlFullscreen: fn => ipcRenderer.on('html-fullscreen', (e, d) => fn(d)),
   onFocusReveal: fn => ipcRenderer.on('focus-reveal', (e, d) => fn(d)),
   copyText: t => ipcRenderer.send('copy-text', t),

@@ -673,6 +673,46 @@ function registerWindowsIpc(ctx) {
     ctx.dockTipVisible = false;
     if (ctx.dockTipView) ctx.dockTipView.setVisible(false);
   });
+  ipcMain.on('toast:show', (e, payload) => {
+    if (!ctx.win || ctx.win.isDestroyed() || !payload) return;
+    const text = String(payload.text || '').trim();
+    if (!text) return;
+    const tv = ctx.ensureToastView?.();
+    if (!tv) return;
+    const dark = payload.dark !== undefined ? !!payload.dark : nativeTheme.shouldUseDarkColors;
+    const durationMs = Math.max(800, Math.min(8000, Number(payload.durationMs) || 2200));
+    const cb = ctx.win.getContentBounds();
+    const w = Math.min(Math.max(120, cb.width - 24), ctx.estimateToastWidth(text));
+    const h = 68;
+    const x = Math.round(Math.max(12, (cb.width - w) / 2));
+    const y = Math.round(Math.max(40, cb.height - 118 - h / 2 - 12));
+    const bKey = `${x},${y},${w},${h}`;
+    if (bKey !== ctx.lastToastBounds) {
+      ctx.lastToastBounds = bKey;
+      tv.setBounds({ x, y, width: w, height: h });
+    }
+    const runShow = () => tv.webContents.executeJavaScript(`window.__setToast && window.__setToast(${JSON.stringify(text)}, ${dark ? 'true' : 'false'}, true)`).catch(() => {});
+    if (ctx.toastReady) runShow();
+    else tv.webContents.once('did-finish-load', runShow);
+    ctx.win.contentView.addChildView(tv);
+    tv.setVisible(true);
+    ctx.toastVisible = true;
+    if (ctx.raiseSystemOverlays) ctx.raiseSystemOverlays();
+    if (ctx.toastTimer) clearTimeout(ctx.toastTimer);
+    if (ctx.toastHideTimer) clearTimeout(ctx.toastHideTimer);
+    ctx.toastTimer = setTimeout(() => {
+      ctx.toastTimer = null;
+      if (!ctx.toastView || ctx.toastView.webContents.isDestroyed()) return;
+      ctx.toastView.webContents.executeJavaScript(`window.__setToast && window.__setToast(null, ${dark ? 'true' : 'false'}, false)`).catch(() => {});
+      ctx.toastHideTimer = setTimeout(() => {
+        ctx.toastHideTimer = null;
+        ctx.toastVisible = false;
+        if (ctx.toastView) ctx.toastView.setVisible(false);
+      }, 240);
+      ctx.toastHideTimer?.unref?.();
+    }, durationMs);
+    ctx.toastTimer?.unref?.();
+  });
   ipcMain.on('edge:target', (e, t) => {
     const same = ctx.edgeTarget && t && ctx.edgeTarget.id === t.id;
     const prevRevealed = same ? !!ctx.edgeTarget._revealed : false;
@@ -704,6 +744,7 @@ function registerWindowsIpc(ctx) {
       if (ctx.pwdPromptView) ctx.win.contentView.addChildView(ctx.pwdPromptView);
       if (ctx.switcherView) ctx.win.contentView.addChildView(ctx.switcherView);
       if (ctx.dockTipView) ctx.win.contentView.addChildView(ctx.dockTipView);
+      if (ctx.toastView) ctx.win.contentView.addChildView(ctx.toastView);
     };
     const topId = list[list.length - 1];
     const isSingleRaise =

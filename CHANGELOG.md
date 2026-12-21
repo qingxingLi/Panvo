@@ -5,6 +5,18 @@ All notable changes to **Panvo** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.8] - 2026-12-21
+
+### Added
+- **Built-in Muse Assistant (Zero-Config, Login-to-Use)**: Bundled the Muse assistant extension (`extensions/muse-panvo-mod`) directly into both macOS and Windows installers with automatic startup loading—just sign in to your Muse account to invoke all browser collaboration tools immediately without manual MCP token or bridge configuration.
+- **MCP Batching, Caching & Multi-AI Scoping**: Added `browser_batch` multi-step execution, DOM-epoch `browser_snapshot` caching (`forceRefresh` + compact unchanged `diff`), `browser_click` occlusion warnings (filtering internal `__panvo_*` overlays via `elementsFromPoint`), `browser_restore_windows` cap & drawer overflow, and `browser_list_windows({ onlyMine: true })`.
+- **Native Top-Most Toast Overlay**: Upgraded bottom toast notifications (`toast()`) to a native transparent `WebContentsView` (`ctx.toastView`) pinned at the top of `raiseSystemOverlays()` so webpage windows never cover or clip toast pills.
+
+### Fixed
+- **Local Release Notes & Packaging**: Fixed regex escaping bug in `readCurrentReleaseNotes()` (`src/main/ipc-system.js`) and bundled `CHANGELOG.md` into macOS & Windows app packages so **Settings → About → Current Version Release Notes** displays reliably.
+- **Muse Stability & Cold-Start**: Added cold-start gateway auto-rebind and automatic command-channel view rotation on `tabId` conflict.
+- **MCP Approval & Screenshot Reliability**: Added pre-ask parameter validation, `browser_screenshot` `fromSurface: true` with `2800ms` timeout `capturePage()` fallback, and `mcp.test.js` server teardown plus GitHub Actions workflow timeout/concurrency guards.
+
 ## [1.0.7] - 2026-12-19
 
 ### Added

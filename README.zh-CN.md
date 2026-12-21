@@ -8,17 +8,17 @@
   <h1>Panvo</h1>
 
   <p>
-    <strong>面向 macOS 的 Chromium 桌面级 Web OS 浏览器 —— 融合空间桌面、多窗口工作区与本地 MCP 隔离 AI 协同。</strong>
+    <strong>跨平台 Chromium 桌面级 Web OS 浏览器 —— 融合空间桌面、多窗口工作区、内置 Muse AI 助理与本地 MCP 隔离协同。</strong>
   </p>
 
   <p>
-    <a href="#下载与安装macos"><strong>⬇ 下载 V1.0.7 安装包（macOS / Windows）</strong></a>
+    <a href="#下载与安装macos--windows"><strong>⬇ 下载 V1.0.8 安装包（macOS / Windows）</strong></a>
   </p>
 
   <p>
-    <code>V1.0.7 (1.0.7)</code> ·
+    <code>V1.0.8 (1.0.8)</code> ·
     <code>macOS 13+ &amp; Windows x64/arm64</code> ·
-    <code>内置本地 MCP 服务</code> ·
+    <code>内置 Muse 助理 &amp; 本地 MCP</code> ·
     <code>非商业使用协议（禁止商用）</code>
   </p>
 
@@ -28,7 +28,7 @@
   </p>
 
   <p>
-    <a href="#下载与安装macos">下载安装</a> ·
+    <a href="#下载与安装macos--windows">下载安装</a> ·
     <a href="#为什么做-panvo">设计理念</a> ·
     <a href="#核心功能">核心功能</a> ·
     <a href="#ai-协同与本地-mcp-服务">AI 与 MCP</a> ·
@@ -44,14 +44,21 @@
 
 ---
 
-## 下载与安装（macOS）
+## 下载与安装（macOS / Windows）
 
-1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载 **`Panvo-1.0.2-arm64.dmg`**（支持 macOS 13+，Apple Silicon）以及配套校验文件 **`Panvo-1.0.2-arm64.dmg.sha256`**。
+### macOS（Apple Silicon，macOS 13+）
+
+1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载 **`Panvo-1.0.8-arm64.dmg`** 以及配套校验文件 **`Panvo-1.0.8-arm64.dmg.sha256`**。
 2. *（可选）* 挂载前校验安装包完整性：
    ```bash
-   shasum -a 256 -c Panvo-1.0.2-arm64.dmg.sha256
+   shasum -a 256 -c Panvo-1.0.8-arm64.dmg.sha256
    ```
 3. 双击打开 `.dmg` 镜像，将 **Panvo.app** 拖入 `/Applications`（应用程序）文件夹。
+
+### Windows（x64 / arm64）
+
+1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载安装版（**`Panvo-Setup-1.0.8-win-x64.exe`** / **`arm64`**）或免安装便携包（**`.zip`**）及对应 `.sha256` 校验文件。
+2. 运行安装程序（或解压便携包）即可启动 **Panvo**。*（首次运行如遇 Windows SmartScreen 未签名提示，点击 **更多信息 → 仍要运行** 即可。）*
 
 ### 首次打开说明（无苹果开发者证书）
 
@@ -146,11 +153,17 @@
 
 ## AI 协同与本地 MCP 服务
 
-Panvo 内置 **零外部依赖的本地 MCP 服务**（仅监听回环地址 `127.0.0.1:19527/mcp`），支持 Claude Desktop、Cursor、Gemini CLI 等 MCP 客户端通过 Chrome DevTools Protocol (CDP 1.3) 驱动专属的 AI 隔离容器：
+### 深度内置 Muse 助理（登录即用，零配置上手）
+- **开箱即用**：macOS 与 Windows 双端安装包已直接内置 Muse 助理扩展并在启动时自动加载，**只需登录 Muse 账号即可直接调用全部浏览器协同工具**，无需手动配置 MCP 令牌或外部桥接。
+- **隔离容器与统一治理**：独立 AI 容器隔离 Cookie 与会话，支持静默预热、液态玻璃侧边抽屉与角落画中画预览，并与本地 MCP 引擎共享细粒度权限管控。
 
-- **非侵入式并行**：通过 CDP 协议在 AI 容器内派发点击与输入事件，不抢占系统鼠标指针，也不打断你当前的前台窗口。
-- **右上角画中画监看**：AI 协同窗口默认以紧凑画中画浮窗呈现，可随时观察进度或切为正常窗口接管。
+### 本地 MCP 服务（33 个内置工具）
+Panvo 同时内置 **零外部依赖的本地 MCP 服务**（仅监听回环地址 `127.0.0.1:19527/mcp`），支持 Claude Desktop、Cursor、Gemini CLI 等外部 MCP 客户端通过 Chrome DevTools Protocol (CDP 1.3) 驱动专属的 AI 隔离容器：
+
+- **非侵入式并行**：通过 CDP 协议在 AI 容器内派发点击与输入事件，不抢占系统鼠标指针，也不打断当前前台窗口；支持多 AI 会话隔离与 `onlyMine` 窗口范围过滤。
+- **液态玻璃侧边抽屉与画中画监看**：AI 窗口可在液态玻璃侧边抽屉与角落画中画浮窗之间丝滑过渡，随时观察执行进度或点击展开接管。
 - **隐私锁定与人工接管**：遇到登录表单、双因素认证或验证码时自动暂停并弹窗提示，期间禁止 AI 截屏、读取 DOM 或注入输入，完成登录后点击 **交还 AI 控制权** 即可继续。
+- **高吞吐与安全护栏**：支持 `browser_batch` 批量动作执行、DOM Epoch 快照缓存与增量 `diff`、点击遮挡检测告警，以及 7 大类三态权限管控（`允许` / `询问` / `关闭`）。
 
 <table>
   <tr>
@@ -166,25 +179,17 @@ Panvo 内置 **零外部依赖的本地 MCP 服务**（仅监听回环地址 `12
 </table>
 
 <details>
-<summary><strong>展开查看全部 15 个内置 MCP 工具</strong></summary>
+<summary><strong>展开查看全部 33 个内置 MCP 工具（7 大权限分类）</strong></summary>
 
-| 工具名称 | 功能说明 | 默认状态 |
+| 分类 | 工具列表 | 核心能力 |
 | :--- | :--- | :--- |
-| `browser_list_windows` | 列出当前活跃的 AI 隔离窗口 | 默认开启 |
-| `browser_open` | 在 AI 隔离容器中打开网页（默认复用活跃窗口） | 默认开启 |
-| `browser_set_window_mode` | 切换右上角 `pip` 画中画预览与 `normal` 正常交互窗口 | 默认开启 |
-| `browser_navigate` | 跳转网址、后退、前进或刷新 | 默认开启 |
-| `browser_close` | 关闭指定的 AI 窗口 | 默认开启 |
-| `browser_snapshot` | 提取结构化页面元素引用（`e1`, `e2`…）与可读文本 | 默认开启 |
-| `browser_click` | 通过引用、CSS 选择器或坐标派发 CDP 点击 | 默认开启 |
-| `browser_type` | 输入中文/Unicode 文本（兼容 React/Vue 受控输入框） | 默认开启 |
-| `browser_press_key` | 派发组合快捷键与按键事件 | 默认开启 |
-| `browser_scroll` | 滚动页面或将指定元素滚动至视口内 | 默认开启 |
-| `browser_wait` | 等待指定时长、元素出现或文本可见 | 默认开启 |
-| `browser_screenshot` | 截取窗口画面（支持后台无焦点截屏） | 默认开启 |
-| `browser_get_console_logs` | 读取 AI 窗口最近的控制台日志 | 默认开启 |
-| `browser_eval` | 在页面上下文执行 JavaScript 表达式 | **默认关闭**（需在 设置 → AI 协同 手动开启） |
-| `browser_request_human_takeover` | 触发隐私锁定并请求人工接管（登录 / 2FA / 验证码） | 默认开启 |
+| **读取与观测** | `browser_list_windows`, `browser_snapshot`, `browser_screenshot`, `browser_get_logs`, `browser_task_status`, `browser_poll_events`, `browser_get_audit_logs` | 无障碍树快照与稳定引用、DOM 缓存与增量 `diff`、`onlyMine` 过滤、后台截图兜底 |
+| **窗口管理** | `browser_open`, `browser_navigate`, `browser_close`, `browser_rename_window`, `browser_set_window_location`, `browser_restore_windows`, `browser_release_window` | 独立 AI 隔离容器、持久窗口别名、桌面/抽屉切换、跨 AI 所有权交接 |
+| **页面交互** | `browser_click`, `browser_type`, `browser_paste`, `browser_key`, `browser_scroll`, `browser_wait`, `browser_batch` | 非侵入式 CDP 输入、元素遮挡检测告警、多步批处理、高危操作确认 |
+| **文件与下载** | `browser_upload_file`, `browser_list_downloads` | 受控本地文件上传与 AI 下载追踪 |
+| **网络与事件** | `browser_get_network`, `browser_intercept_network`, `browser_subscribe_changes` | 网络请求观测与拦截、页面变化事件订阅 |
+| **录制与回放** | `browser_start_recording`, `browser_stop_recording`, `browser_replay_recording` | 操作流录制与跨页回放 |
+| **接管与脚本** | `browser_request_takeover`, `browser_task_cancel`, `browser_eval`, `browser_request_eval_permission` | 隐私锁定人工接管；`browser_eval` 默认关闭并支持临时审批授权 |
 
 </details>
 
@@ -267,12 +272,14 @@ npm run build:dmg
 ```text
 panvo/
 ├── .github/workflows/            # CI（语法检查与单元测试）及 macOS / Windows 发布工作流
+├── extensions/
+│   └── muse-panvo-mod/           # 内置 Muse 助理扩展（启动时自动加载）
 ├── src/
-│   ├── main.js                   # 主进程入口与应用生命周期
+│   ├── main.js                   # 主进程入口、内置 Muse 加载与应用生命周期
 │   ├── preload.js                # Context-isolated IPC 桥接层
 │   ├── main/
 │   │   ├── store.js              # 本地 JSON 持久化与配置迁移
-│   │   ├── windows.js            # WebContentsView 生命周期、平铺、错误页与 AI PiP 层级
+│   │   ├── windows.js            # WebContentsView 生命周期、平铺、错误页、AI PiP 与原生浮层
 │   │   ├── sessions.js           # 隔离容器、智能代理/PAC 与 UA 清理
 │   │   ├── downloads.js          # 下载管理与 AI 下载追踪
 │   │   ├── passwords.js          # safeStorage 密码库与钥匙串联动
@@ -282,11 +289,11 @@ panvo/
 │   │   ├── ipc-icons.js          # 站点图标解析与 Favicon 缓存 IPC
 │   │   ├── ipc-widgets.js        # 日历、天气与小组件 IPC
 │   │   ├── ipc-settings.js       # 设置、权限、日志与更新检查 IPC
-│   │   ├── ipc-windows.js        # 窗口管理、站点偏好与 MCP 模式 IPC
+│   │   ├── ipc-windows.js        # 窗口管理、站点偏好、原生 Toast 与 MCP 模式 IPC
 │   │   ├── ipc-extensions.js     # Chrome 扩展安装、目录与固定栏 IPC
 │   │   ├── ipc-system.js         # 系统监控、窗口拖拽、托盘与系统集成 IPC
 │   │   ├── mcp.js                # 本地 MCP HTTP 服务与 CDP 1.3 自动化引擎
-│   │   ├── mcp-*.js              # 模块化 MCP 鉴权、工具、AX 快照、网络、录制与回放
+│   │   ├── mcp-*.js              # 模块化 MCP 鉴权、33 工具、AX 快照、网络、录制与回放
 │   │   ├── panvo-mcp-bridge.js   # 零依赖 MCP Stdio 桥接脚本
 │   │   ├── updater.js            # GitHub Releases 版本检测与 SHA-256 校验工具
 │   │   ├── logger.js             # 按日轮转结构化日志与脱敏导出模块
@@ -298,6 +305,7 @@ panvo/
 │       ├── core.js               # 核心状态、图标与渲染工具
 │       ├── desktop.js            # 空间桌面网格、文件夹与拖拽管理
 │       ├── windows.js            # 多标签网页窗口壳、分屏平铺与 AI PiP 排版
+│       ├── ai-*.js               # 液态玻璃 AI 侧边抽屉、通知与滑行动画
 │       ├── widgets.js            # 时钟、天气、系统监控、媒体与待办小组件
 │       ├── launchpad.js          # 全屏启动台与书签搜索
 │       ├── i18n.js               # 多语言翻译（简体中文 / 繁體中文 / English）
@@ -321,7 +329,9 @@ panvo/
 │   ├── core.test.js              # 核心工具、更新器、日志、构建与 Windows/IPC 回归测试
 │   ├── main-boot.test.js         # 主进程启动与核心 IPC 冒烟测试
 │   ├── mcp.test.js               # MCP 服务、安全加固与端到端回放测试
-│   └── renderer.test.js          # 渲染层多语言、PiP 布局、错误页与隔离回归测试
+│   ├── renderer.test.js          # 渲染层多语言、PiP 布局、错误页与隔离回归测试
+│   ├── ai-drawer.test.js         # 液态玻璃 AI 侧边抽屉与接管回归测试
+│   └── local-cmd.test.js         # 本地命令与 Muse 网关回归测试
 └── build/                        # macOS .icns、Windows .ico / NSIS 脚本与界面截图
 ```
 
