@@ -155,6 +155,11 @@ if (runtimeDeps.length) {
       dereference: true,
     });
   }
+  const crxPatchDir = path.join(ROOT, 'patches', 'electron-chrome-extensions');
+  const crxDestDist = path.join(destNodeModules, 'electron-chrome-extensions', 'dist');
+  if (fs.existsSync(crxPatchDir) && fs.existsSync(crxDestDist)) {
+    fs.cpSync(crxPatchDir, crxDestDist, { recursive: true, force: true });
+  }
 }
 
 const crypto = require('crypto');

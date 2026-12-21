@@ -708,11 +708,18 @@ function mapMcpToolToMuseCdpMethod(toolName) {
 function buildDocsPage(ctx) {
   const mcpCount = Array.isArray(ctx?.mcpManager?.TOOL_DEFINITIONS) ? ctx.mcpManager.TOOL_DEFINITIONS.length : 32;
   const openTabs = compactOpenTabs(ctx);
+  const quickstart = [
+    '1) Read pages via /page/snapshot?id=<winId> (AX tree + @eN refs); use /page/screenshot?id=<winId> as visual fallback on video/SPA pages.',
+    '2) Manage tabs/workspaces via /tab/list, /tab/open?url=..., /tab/close?id=..., /workspace/open (defaults to isolated "Muse" container).',
+    '3) Interact via /page/click, /page/type, /page/key (write actions prompt user confirmation in Panvo); combine multi-step calls via /batch?steps=[...].',
+    `4) Call all ${mcpCount} Panvo MCP tools via /mcp/tools & /mcp/call, and browser settings via /settings/*; keep this Gateway tab attached.`,
+  ];
   const manifest = {
     service: 'panvo-local-cmd',
     host: CMD_HOST,
     security: 'strict-initiator-check + muse-isolated-container + write-confirm',
     routing: 'Gateway-first multi-tab dispatcher: stay attached to this Gateway page and pass ?id=<winId> to target any open website below, call /settings/* for browser settings, or combine multiple commands into a single navigation via /batch?steps=[...].',
+    quickstart,
     defaultContainer: ctx?.getMuseProfileId?.() || 'muse',
     activeWinId: _lastMuseWinId || (openTabs.find((t) => t.focused)?.id ?? openTabs[0]?.id ?? null),
     openTabs,
@@ -755,7 +762,14 @@ function buildDocsPage(ctx) {
   return makeHtmlPage(
     `Panvo Local Command & MCP Gateway [${getLocalCmdBootTag()}]`,
     `<h1>Panvo 本地指令与 MCP 网关</h1>
-     <p class="sub">域名：<code>https://${CMD_HOST}</code> · 默认常驻本 Gateway 页统一调度多个网站（按 <code>?id=窗口ID</code> 精准操作任意网页，系统设置直接调用 <code>/settings/*</code>）</p>
+     <p class="sub">域名：<code>https://${CMD_HOST}</code> · 常驻本页统一调度多窗口与全部 ${mcpCount} 项 MCP 工具（无需用户手动发送配置指令）</p>
+     <h2>Muse 快速协同规范（Quickstart）</h2>
+     <ol style="margin:0 0 14px;padding-left:18px;font-size:13px;line-height:1.65">
+       <li><strong>读网页</strong>：优先 <code>/page/snapshot?id=窗口ID</code>（无障碍树与 <code>@eN</code> 引用），视频站或复杂 SPA 用 <code>/page/screenshot?id=窗口ID</code> 截图兜底。</li>
+       <li><strong>窗口与工作区</strong>：使用 <code>/tab/list</code>、<code>/tab/open?url=...</code>、<code>/tab/close</code>、<code>/workspace/open</code>（默认在「Muse 助理」独立隔离容器打开）。</li>
+       <li><strong>交互与批处理</strong>：点击/输入走 <code>/page/click</code>、<code>/page/type</code>（写操作由 Panvo 弹窗确认），多步指令可用 <code>/batch?steps=[...]</code> 单次合并执行。</li>
+       <li><strong>MCP 与设置</strong>：通过 <code>/mcp/tools</code>、<code>/mcp/call</code> 调用全部 ${mcpCount} 项 MCP 工具，浏览器设置走 <code>/settings/*</code>。</li>
+     </ol>
      <h2>当前已打开的可控窗口（openTabs: ${openTabs.length}）</h2>
      <table><thead><tr><th>窗口 ID</th><th>标题与网址</th><th>容器</th><th>快捷操作</th></tr></thead><tbody>${tabRows}</tbody></table>
      <h2>可用指令路由</h2>

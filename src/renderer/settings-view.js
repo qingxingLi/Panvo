@@ -679,12 +679,13 @@ function settingsPane(){
     return `<h3>AI 协同</h3>
       <div class="set-sec">AI 助理</div>
       <div class="setgroup">
-        <div class="setrow link" data-sub="ai-muse" id="muse-entry-row">
+        <div class="setrow" id="muse-entry-row">
           <span class="set-lbl nowrap">Muse 助理</span><div class="sp"></div>
           <div class="set-ctl" style="gap:8px">
             <span class="set-val" id="muse-brief-status">检测中…</span>
-            <button type="button" class="btn pri sm" id="muse-entry-cta" style="display:none">开始配置</button>
-            <span class="chev" id="muse-entry-chev">${svg('chevron-right',15)}</span>
+            <button type="button" class="btn pri sm" id="muse-entry-cta" style="display:none">登录 Muse</button>
+            <button type="button" class="btn sm" id="muse-entry-cancel" style="display:none">取消</button>
+            <span class="chev" id="muse-entry-chev" style="display:none">${svg('chevron-right',15)}</span>
           </div>
         </div>
       </div>

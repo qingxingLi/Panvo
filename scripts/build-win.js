@@ -272,6 +272,11 @@ async function main() {
       }
     } catch {}
   }
+  const crxPatchDir = path.join(ROOT, 'patches', 'electron-chrome-extensions');
+  const crxDestDist = path.join(RESOURCES_APP, 'node_modules', 'electron-chrome-extensions', 'dist');
+  if (fs.existsSync(crxPatchDir) && fs.existsSync(crxDestDist)) {
+    copyFiltered(crxPatchDir, crxDestDist);
+  }
 
   tryPatchExeWithRcedit(panvoExe);
 

@@ -254,7 +254,7 @@ app.whenReady().then(async () => {
   ctx.installLanCertTrust(session.defaultSession);
   ctx.installLanCertTrust(session.fromPartition(PARTITION));
   ctx.applyNativeTheme();
-  ctx.applyProxyRules();
+  const applyProxyPromise = ctx.applyProxyRules();
   nativeTheme.on('updated', () => {
     const dark = nativeTheme.shouldUseDarkColors;
     ctx.syncDockIcon(dark);
@@ -388,39 +388,65 @@ app.whenReady().then(async () => {
   (async () => {
     const extApi = ses.extensions || ses;
     let loadedAnyExt = false;
+    const isMuseExtDir = (dir) => {
+      if (/muse[-_]?panvo/i.test(String(dir || ''))) return true;
+      try {
+        const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+        const nm = String(m?.name || '');
+        return /\bmuse\b/i.test(nm) && /panvo/i.test(nm);
+      } catch {
+        return false;
+      }
+    };
+    ctx.isMuseExtDir = isMuseExtDir;
     if (extApi && extApi.loadExtension) {
-      for (const rawDir of ctx.store.chromeExtensions || []) {
-        const dir = ctx.findManifestDir(rawDir) || rawDir;
-        if (dir && fs.existsSync(dir)) {
-          try {
-            await extApi.loadExtension(dir, { allowFileAccess: true });
-            loadedAnyExt = true;
-          }
-          catch (err) { console.warn('[ext] loadExtension failed:', dir, err?.message || err); }
+      const bundledCandidates = [
+        path.join(__dirname, '..', 'extensions', 'muse-panvo-mod'),
+        process.resourcesPath ? path.join(process.resourcesPath, 'app', 'extensions', 'muse-panvo-mod') : '',
+      ].filter(Boolean);
+      let bundledMuseDir = '';
+      for (const cand of bundledCandidates) {
+        const d = ctx.findManifestDir?.(cand) || cand;
+        if (d && fs.existsSync(path.join(d, 'manifest.json'))) {
+          bundledMuseDir = d;
+          break;
         }
       }
-      if (!ctx.findMuseExtension?.()) {
-        const bundledCandidates = [
-          path.join(__dirname, '..', 'extensions', 'muse-panvo-mod'),
-          process.resourcesPath ? path.join(process.resourcesPath, 'app', 'extensions', 'muse-panvo-mod') : '',
-        ].filter(Boolean);
-        for (const cand of bundledCandidates) {
-          const dir = ctx.findManifestDir?.(cand) || cand;
-          if (dir && fs.existsSync(path.join(dir, 'manifest.json'))) {
-            try {
-              await extApi.loadExtension(dir, { allowFileAccess: true });
-              loadedAnyExt = true;
-              break;
-            } catch (err) {
-              console.warn('[ext] load bundled Muse extension failed:', dir, err?.message || err);
-            }
-          }
+      const allowExternalMuse = process.env.PANVO_EXTERNAL_MUSE === '1';
+      if (bundledMuseDir && !allowExternalMuse) {
+        try {
+          await extApi.loadExtension(bundledMuseDir, { allowFileAccess: true });
+          loadedAnyExt = true;
+        } catch (err) {
+          console.warn('[ext] load bundled Muse extension failed:', bundledMuseDir, err?.message || err);
+        }
+      }
+      for (const rawDir of ctx.store.chromeExtensions || []) {
+        const dir = ctx.findManifestDir(rawDir) || rawDir;
+        if (!dir || !fs.existsSync(dir)) continue;
+        if (bundledMuseDir && !allowExternalMuse && isMuseExtDir(dir)) continue;
+        try {
+          await extApi.loadExtension(dir, { allowFileAccess: true });
+          loadedAnyExt = true;
+        } catch (err) {
+          console.warn('[ext] loadExtension failed:', dir, err?.message || err);
+        }
+      }
+      if (!ctx.findMuseExtension?.() && bundledMuseDir) {
+        try {
+          await extApi.loadExtension(bundledMuseDir, { allowFileAccess: true });
+          loadedAnyExt = true;
+        } catch (err) {
+          console.warn('[ext] load bundled Muse extension fallback failed:', bundledMuseDir, err?.message || err);
         }
       }
       if (loadedAnyExt) {
         try { ctx.refreshNetAdBlockSessions?.(); } catch {}
       }
     }
+    // Wait briefly for proxy rules (with loopback DIRECT bypass) before creating cmdChannelView
+    // so the initial Gateway load never stalls in-flight across a proxy reconfiguration.
+    await Promise.race([applyProxyPromise.catch(() => {}), new Promise(r => setTimeout(r, 400))]);
     if (ctx.findMuseExtension?.()) {
       try { ctx.ensureCmdChannelView?.(); } catch {}
       try { ctx.preconnectForUrl?.(ses, 'https' + '://muse.ai'); } catch {}

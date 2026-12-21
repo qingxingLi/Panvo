@@ -7,7 +7,7 @@ const { fileURLToPath } = require('url');
 const { AI_PARTITION } = require('./mcp');
 const { sanitizePopHtml } = require('./utils');
 const { normHostOf, rootDomainOf } = require('../shared/site-key');
-const { CMD_HOST, getLocalCmdBootTag, getLocalCmdBootAt, getLocalCmdPort, isLocalCmdUrl, isLocalCmdLoopbackUrl, startLocalCmdServer } = require('./local-cmd');
+const { CMD_HOST, getLocalCmdBootTag, getLocalCmdBootAt, getLocalCmdPort, isLocalCmdUrl, isLocalCmdLoopbackUrl, getLocalCmdRedirectUrl, startLocalCmdServer } = require('./local-cmd');
 const { showMuseHud, showMuseTakeoverHud, hideMuseHud, syncAiPipWheelGuard, isCdpInputActive, syncMuseHudOnLoad, refreshAllMuseHuds, clearMuseHudTimer, getMuseAvatarDataUrl, resolveAvatarByKey } = require('./muse-hud');
 const logger = require('./logger');
 
@@ -731,6 +731,9 @@ function initWindows(ctx) {
       applySiteExtensions(t);
       syncMuseHudOnLoad(ctx, t);
       syncAiPipWheelGuard(t);
+      if (!t.aiManaged && !t.incognito && MUSE_HOST_RE.test(String(wc.getURL() || ''))) {
+        try { ctx.onMuseWebTabLoaded?.(wc); } catch {}
+      }
       if (ctx.getSitePref(t.siteKey).browseMode === 'reader') applyReaderMode(t, true);
       clearTimeout(t.fitTimer);
       t.fitTimer = setTimeout(() => applyAutoFit(t), 200);
@@ -2581,29 +2584,49 @@ function initWindows(ctx) {
     if (extShellLoginPollTimer) { clearInterval(extShellLoginPollTimer); extShellLoginPollTimer = null; }
   }
   function startMuseShellLoginPoll() {
-    stopMuseShellLoginPoll();
+    if (extShellLoginPollTimer) return;
     const startedAt = Date.now();
     let checking = false;
+    let lastSyncAt = 0;
+    let webSignedInSince = 0;
+    let didFallbackReload = false;
     extShellLoginPollTimer = setInterval(async () => {
       if (checking) return;
       if (Date.now() - startedAt > 10 * 60 * 1000) { stopMuseShellLoginPoll(); return; }
       if (!extPopupView || !extShellView) { stopMuseShellLoginPoll(); return; }
       checking = true;
       try {
-        const ok = await ctx.hasMuseAuthSession?.();
-        if (ok) {
+        const drawerSignedIn = Boolean(await isMuseDrawerSignedIn().catch(() => false));
+        if (drawerSignedIn) {
           stopMuseShellLoginPoll();
-          ctx._museAllowSubFrame = true;
-          setMuseShellState('loading');
-          const ext = findMuseExtension();
-          if (ext && extPopupView) {
-            const wasMin = extPopupMinimized;
-            closeExtPopupView();
-            openExtPopupView({ winId: null, extId: ext.id, url: ext.url, pinned: !wasMin, useCmdChannel: true });
+          try { ctx.onMuseAuthVerified?.(); } catch {}
+          return;
+        }
+        const webSignedIn = Boolean(await isMuseWebWindowSignedIn().catch(() => false));
+        if (webSignedIn) {
+          const now = Date.now();
+          if (!webSignedInSince) webSignedInSince = now;
+          if (now - lastSyncAt > 2200) {
+            lastSyncAt = now;
+            await triggerMuseAuthSync();
           }
+          if (!didFallbackReload && now - webSignedInSince > 4500) {
+            didFallbackReload = true;
+            ctx._museAllowSubFrame = true;
+            setMuseShellState('loading');
+            try { await session.fromPartition(ctx.PARTITION)?.cookies?.flushStore?.(); } catch {}
+            const ext = findMuseExtension();
+            if (ext && extPopupView) {
+              const wasMin = extPopupMinimized;
+              closeExtPopupView();
+              openExtPopupView({ winId: null, extId: ext.id, url: ext.url, pinned: !wasMin, useCmdChannel: true });
+            }
+          }
+        } else {
+          webSignedInSince = 0;
         }
       } catch {} finally { checking = false; }
-    }, 1200);
+    }, 1000);
   }
   function museMorphHTML() {
     return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
@@ -2888,6 +2911,19 @@ function initWindows(ctx) {
     if (!extPopupView || !ctx.win || ctx.win.isDestroyed()) return;
     const b = ctx.win.getContentBounds();
     const rect = getExtDrawerBounds(b);
+    if (extPopupPrewarmed) {
+      // Keep prewarmed Muse off-screen (clipped outside window) with full logical size
+      // so Chromium renders BeginMainFrame/rAF inside the cross-origin muse.ai iframe.
+      try {
+        extPopupView.setBounds({
+          x: -20000,
+          y: -20000,
+          width: Math.max(200, rect.width - 2),
+          height: Math.max(200, rect.height - MUSE_SHELL_HEADER_H - 1),
+        });
+      } catch {}
+      return;
+    }
     if (extDrawerPos) extDrawerPos = { x: rect.x, y: rect.y };
     layoutMuseViews(rect.x, rect.y, rect.width, rect.height);
   }
@@ -3434,6 +3470,7 @@ function initWindows(ctx) {
     });
     ctx.cmdChannelView = view;
     const cwc = view.webContents;
+    try { cwc.setMaxListeners?.(30); } catch {}
     ctx.installSessionHandlers(cwc.session);
     ctx.installLanCertTrust(cwc.session);
     ctx.installNetAdBlock(cwc.session);
@@ -3467,17 +3504,46 @@ function initWindows(ctx) {
       } catch (err) { console.warn('[cmd-channel] addTab:', err?.message || err); }
     }
     let cmdFailRetries = 0;
-    const loadCmdHome = () => {
+    let cmdStallRetries = 0;
+    let cmdLoadWatchTimer = null;
+    const clearCmdLoadWatch = () => {
+      if (cmdLoadWatchTimer) { clearTimeout(cmdLoadWatchTimer); cmdLoadWatchTimer = null; }
+    };
+    const getCmdHomeUrl = () => getLocalCmdRedirectUrl('https' + '://' + CMD_HOST + '/') || ('https' + '://' + CMD_HOST + '/');
+    const loadCmdHome = (forceReload = false) => {
       if (ctx.cmdChannelView !== view || cwc.isDestroyed()) return;
       const u = cwc.getURL() || '';
-      if (isLocalCmdUrl(u) || isLocalCmdLoopbackUrl(u)) return;
-      cwc.loadURL('https' + '://' + CMD_HOST + '/').catch(() => {});
+      if (!forceReload && (isLocalCmdUrl(u) || isLocalCmdLoopbackUrl(u))) return;
+      const target = getCmdHomeUrl();
+      cwc._cmdLoadStartedAt = Date.now();
+      clearCmdLoadWatch();
+      cmdLoadWatchTimer = setTimeout(() => {
+        cmdLoadWatchTimer = null;
+        if (ctx.cmdChannelView !== view || cwc.isDestroyed()) return;
+        const curU = cwc.getURL() || '';
+        if (isLocalCmdUrl(curU) || isLocalCmdLoopbackUrl(curU)) return;
+        cmdStallRetries++;
+        logger.warn('cmd-channel', 'load-stalled', { tabId: cwc.id, url: curU, target, isLoading: cwc.isLoading(), stallRetries: cmdStallRetries });
+        try { cwc.stop(); } catch {}
+        if (cmdStallRetries <= 2) {
+          startLocalCmdServer(ctx).then(() => loadCmdHome(true)).catch(() => loadCmdHome(true));
+        } else {
+          recreateCmdChannelView();
+        }
+      }, 1500);
+      cwc.loadURL(target).catch((err) => {
+        logger.warn('cmd-channel', 'loadURL-error', { tabId: cwc.id, target, error: String(err?.message || err).slice(0, 140) });
+      });
     };
+    cwc.once('destroyed', clearCmdLoadWatch);
     cwc.on('did-finish-load', () => {
       if (ctx.cmdChannelView !== view || cwc.isDestroyed()) return;
       const cur = cwc.getURL() || '';
       if (!isLocalCmdUrl(cur) && !isLocalCmdLoopbackUrl(cur)) return;
+      clearCmdLoadWatch();
       cmdFailRetries = 0;
+      cmdStallRetries = 0;
+      logger.info('cmd-channel', 'ready', { tabId: cwc.id, url: cur });
       if (ctx.chromeExts && ctx.win && !ctx.win.isDestroyed()) {
         try {
           if (ctx.chromeExts.ctx?.store) {
@@ -3493,23 +3559,27 @@ function initWindows(ctx) {
         try { extPopupView._ensureGatewayAttached?.(); } catch {}
       }
     });
-    cwc.on('did-fail-load', (_ev, code, _desc, _url, isMainFrame) => {
-      if (!isMainFrame || code === -3 || cmdFailRetries >= 4) return;
+    cwc.on('did-fail-load', (_ev, code, desc, failedUrl, isMainFrame) => {
+      if (!isMainFrame || code === -3) return;
+      clearCmdLoadWatch();
+      logger.warn('cmd-channel', 'did-fail-load', { code, desc, url: failedUrl, retries: cmdFailRetries });
+      if (cmdFailRetries >= 4) return;
       cmdFailRetries++;
       const delay = cmdFailRetries * 500;
-      setTimeout(() => startLocalCmdServer(ctx).then(loadCmdHome).catch(loadCmdHome), delay);
+      setTimeout(() => startLocalCmdServer(ctx).then(() => loadCmdHome(true)).catch(() => loadCmdHome(true)), delay);
     });
     cwc.on('render-process-gone', (_ev, details) => {
       if (ctx.cmdChannelView !== view || cwc.isDestroyed()) return;
+      clearCmdLoadWatch();
       logger.warn('[cmd-channel] render-process-gone:', details?.reason || 'unknown');
       setTimeout(() => {
         if (ctx.cmdChannelView !== view || cwc.isDestroyed()) return;
         startLocalCmdServer(ctx)
-          .then(() => cwc.loadURL('https' + '://' + CMD_HOST + '/').catch(() => {}))
-          .catch(() => cwc.loadURL('https' + '://' + CMD_HOST + '/').catch(() => {}));
+          .then(() => loadCmdHome(true))
+          .catch(() => loadCmdHome(true));
       }, 300);
     });
-    startLocalCmdServer(ctx).then(loadCmdHome).catch(loadCmdHome);
+    startLocalCmdServer(ctx).then(() => loadCmdHome(false)).catch(() => loadCmdHome(false));
     return view;
   }
   function teardownCmdChannelView() {
@@ -3864,8 +3934,14 @@ function initWindows(ctx) {
       extShellView.setVisible(false);
     }
     ctx.win.contentView.addChildView(view);
-    view.setVisible(false);
     place(initW, initH, true);
+    if (isMuse && prewarm) {
+      // Off-screen visible prewarm keeps Chromium's compositor active for the cross-origin muse.ai iframe
+      // so panel.ready and Gateway attachment complete in the background before the user opens Muse.
+      view.setVisible(true);
+    } else {
+      view.setVisible(false);
+    }
     if (isMuse && prewarm && ctx.getMuseConfig?.().configured) {
       const av = ensureExtAvatarView();
       if (av) {
@@ -3896,11 +3972,18 @@ function initWindows(ctx) {
         } catch {}
       }
       const curUrl = cwc.getURL() || '';
-      if (!cwc.isLoading() && !isCmdChannelReadyUrl(curUrl)) {
+      const loadStalled = cwc.isLoading() && !isCmdChannelReadyUrl(curUrl) && cwc._cmdLoadStartedAt && (Date.now() - cwc._cmdLoadStartedAt > 1800);
+      if (loadStalled) {
+        try { cwc.stop(); } catch {}
+      }
+      if ((!cwc.isLoading() || loadStalled) && !isCmdChannelReadyUrl(curUrl)) {
         startLocalCmdServer(ctx).then(() => {
-          if (cwc.isDestroyed() || cwc.isLoading()) return;
+          if (cwc.isDestroyed()) return;
           const nowUrl = cwc.getURL() || '';
-          if (!isCmdChannelReadyUrl(nowUrl)) cwc.loadURL('https' + '://' + CMD_HOST + '/').catch(() => {});
+          if (isCmdChannelReadyUrl(nowUrl)) return;
+          const directHome = getLocalCmdRedirectUrl('https' + '://' + CMD_HOST + '/') || ('https' + '://' + CMD_HOST + '/');
+          cwc._cmdLoadStartedAt = Date.now();
+          cwc.loadURL(directHome).catch(() => {});
         }).catch(() => {});
       }
       return cwc.id;
@@ -3918,15 +4001,36 @@ function initWindows(ctx) {
           const st = res && res['muse.status'];
           if (!st) return null;
           return {
+            browserCore: st.browserCore?.state || null,
             conn: st.connection?.state || null,
+            connError: st.connection?.lastError || null,
             welcomed: Boolean(st.node?.welcomed),
             registered: Boolean(st.node?.registered),
+            nodeError: st.node?.lastError || null,
+            connGen: st.node?.connectionGeneration ?? null,
             activeTasks: Number(st.node?.activeTasks) || 0,
             workingTabs: Number(st.node?.workingTabs) || 0,
             tabTasks: st.node?.tabTasks || {},
           };
         } catch { return null; }
       })()`).catch(() => null);
+    };
+    // Require a live registered cloud bridge (conn==='connected' && welcomed && registered)
+    // before minting a tab.grant; attaching before registration produces an unreachable chip
+    // where Muse reports the tab is attached in UI but cannot be controlled from the cloud VM.
+    const isMuseBridgeReadyForGrant = (bs) => Boolean(
+      bs
+      && bs.welcomed
+      && bs.registered
+      && bs.conn === 'connected'
+    );
+    const settlePrewarmVisibilityAfterAttach = () => {
+      if (!isMuse || !extPopupPrewarmed || !extPopupMinimized || extPopupView !== view) return;
+      setTimeout(() => {
+        if (extPopupView === view && extPopupPrewarmed && extPopupMinimized) {
+          try { view.setVisible(false); } catch {}
+        }
+      }, 400);
     };
     const museBootAt = Date.now();
     let everAttached = false;
@@ -3941,6 +4045,54 @@ function initWindows(ctx) {
     let intentAttemptsOnSameTab = 0;
     let lastCmdRotateAt = 0;
     let staleDismissInFlight = false;
+    let lastBridgeWakeAt = 0;
+    let bridgeRecoverCount = 0;
+    let settingUpSince = 0;
+    let wasRegistered = false;
+    let lastIntentBlockSig = '';
+    let lastWatchErrAt = 0;
+    const logIntentBlocked = (reason, extra = {}) => {
+      const sig = `${reason}|${extra.liveTabId ?? ''}|${extra.cwcUrl || ''}`;
+      if (sig === lastIntentBlockSig) return;
+      lastIntentBlockSig = sig;
+      logger.info('muse-gw', 'intentBlocked', { reason, elapsedMs: Date.now() - museBootAt, ...extra });
+    };
+    const recoverMuseBridgeIfNeeded = async (bs) => {
+      if (!bs || bs.registered) {
+        settingUpSince = 0;
+        return;
+      }
+      const now = Date.now();
+      if (bs.conn === 'settingUp') {
+        if (!settingUpSince) settingUpSince = now;
+        if (now - settingUpSince < 10000) return;
+      } else {
+        settingUpSince = 0;
+        if (bs.conn !== 'idle' && bs.conn !== 'error' && bs.conn !== 'unpaired') return;
+      }
+      if (extPopupView !== view || pwc.isDestroyed()) return;
+      const minGapMs = bs.conn === 'settingUp' ? 8000 : ((bs.conn === 'error' && bridgeRecoverCount === 0) ? 1200 : 4000);
+      if (now - lastBridgeWakeAt < minGapMs) return;
+      lastBridgeWakeAt = now;
+      bridgeRecoverCount++;
+      logger.info('muse-gw', 'bridgeRecover', { conn: bs.conn, connError: bs.connError || null, nodeError: bs.nodeError || null, elapsedMs: now - museBootAt });
+      await pwc.executeJavaScript(`(() => {
+        try {
+          if (typeof chrome !== 'undefined' && chrome.runtime) {
+            if (!window.__panvoMuseUiPort && typeof chrome.runtime.connect === 'function') {
+              const p = chrome.runtime.connect({ name: 'muse-ui' });
+              window.__panvoMuseUiPort = p;
+              p.onDisconnect?.addListener?.(() => {
+                if (window.__panvoMuseUiPort === p) window.__panvoMuseUiPort = null;
+              });
+            }
+            if (typeof chrome.runtime.sendMessage === 'function') {
+              chrome.runtime.sendMessage({ type: 'connect' }, () => { void chrome.runtime?.lastError; });
+            }
+          }
+        } catch {}
+      })()`).catch(() => {});
+    };
     const clearStaleGatewayChipIfNeeded = async ({ allowUntagged = false, rotateChannel = true, hasActiveMuseTask = false, recentRealCmd = false } = {}) => {
       if (staleDismissInFlight || hasActiveMuseTask || recentRealCmd) return { dismissed: 0, rotated: false };
       if (extPopupView !== view || pwc.isDestroyed()) return { dismissed: 0, rotated: false };
@@ -4220,7 +4372,8 @@ function initWindows(ctx) {
       try {
         dismissStaleGatewayChips({ allowUntagged: true, dismissAll: true }).catch(() => {});
         if (!pwc.isDestroyed()) {
-          pwc.executeJavaScript(`try { chrome?.storage?.session?.clear?.(); } catch {}`).catch(() => {});
+          // Preserve muse.pairing so next cold start skips HTTP re-pairing; clear ephemeral per-process session keys.
+          pwc.executeJavaScript(`try { chrome?.storage?.session?.remove?.(['muse.status', 'muse.panelIntent', 'muse.tabGrants']); } catch {}`).catch(() => {});
         }
       } catch {}
     };
@@ -4263,9 +4416,12 @@ function initWindows(ctx) {
       intentInFlight = true;
       try {
         let liveTabId = ensureCmdChannelReady();
-        if (liveTabId < 0) return false;
+        if (liveTabId < 0) {
+          logIntentBlocked('no_cmd_channel', { liveTabId });
+          return false;
+        }
         const bridgeState = bridgeStateHint || await getMuseBridgeState();
-        if (!bridgeState || !bridgeState.welcomed || !bridgeState.registered) {
+        if (!isMuseBridgeReadyForGrant(bridgeState)) {
           return false;
         }
         if (!force && await isMuseCmdAttached(bridgeState)) {
@@ -4290,10 +4446,11 @@ function initWindows(ctx) {
         if (isActivelyRunningCdp) {
           return true;
         }
+        const cwcLiveUrl = cwcLive && !cwcLive.isDestroyed() ? (cwcLive.getURL() || '') : '';
         const cmdBusyForRotate = Boolean(
           cwcLive && !cwcLive.isDestroyed() && (
             cwcLive.debugger?.isAttached?.()
-            || cwcLive.isLoading()
+            || (cwcLive.isLoading() && isCmdChannelReadyUrl(cwcLiveUrl))
             || hasActiveMuseTask
             || recentRealCmd
           )
@@ -4322,25 +4479,40 @@ function initWindows(ctx) {
         const tabOwnedByPrevThread = Boolean(bridgeState.tabTasks && bridgeState.tabTasks[liveTabId] != null);
         const minAttemptsBeforeRotate = everAttached ? 2 : 1;
         const minRotateCooldownMs = everAttached ? 8000 : 2500;
-        const staleSameTab = diagReason !== 'no_input' && diagReason !== 'no_frame' && lastIntentTabId === liveTabId && intentAttemptsOnSameTab >= minAttemptsBeforeRotate;
+        const staleSameTab = Boolean(bridgeState.registered) && diagReason !== 'no_input' && diagReason !== 'no_frame' && lastIntentTabId === liveTabId && intentAttemptsOnSameTab >= minAttemptsBeforeRotate;
         if (!rotated && !cmdBusyForRotate && (tabOwnedByPrevThread || staleSameTab) && now - lastCmdRotateAt >= minRotateCooldownMs) {
           lastCmdRotateAt = now;
           rotated = true;
           recreateCmdChannelView();
           liveTabId = ensureCmdChannelReady();
-          if (liveTabId < 0) return false;
+          if (liveTabId < 0) {
+            logIntentBlocked('no_cmd_channel_after_rotate', { liveTabId });
+            return false;
+          }
           lastIntentTabId = liveTabId;
           intentAttemptsOnSameTab = 0;
         }
         const cwc = ctx.cmdChannelView?.webContents;
-        if (!cwc || cwc.isDestroyed() || cwc.id !== liveTabId) return false;
+        if (!cwc || cwc.isDestroyed() || cwc.id !== liveTabId) {
+          logIntentBlocked('cwc_mismatch', { liveTabId, cwcId: cwc && !cwc.isDestroyed() ? cwc.id : -1 });
+          return false;
+        }
         const readyOk = await waitForCmdChannelUrlReady(cwc, 2500);
         if (extPopupView !== view || pwc.isDestroyed()) return false;
         const cwcNow = ctx.cmdChannelView?.webContents;
-        if (!readyOk || !cwcNow || cwcNow.isDestroyed() || cwcNow.id !== liveTabId || !isCmdChannelReadyUrl(cwcNow.getURL() || '')) {
+        const cwcNowUrl = cwcNow && !cwcNow.isDestroyed() ? (cwcNow.getURL() || '') : '';
+        if (!readyOk || !cwcNow || cwcNow.isDestroyed() || cwcNow.id !== liveTabId || !isCmdChannelReadyUrl(cwcNowUrl)) {
+          logIntentBlocked('cmd_url_not_ready', {
+            liveTabId,
+            cwcId: cwcNow && !cwcNow.isDestroyed() ? cwcNow.id : -1,
+            cwcUrl: cwcNowUrl.slice(0, 120),
+            isLoading: Boolean(cwcNow && !cwcNow.isDestroyed() && cwcNow.isLoading()),
+            readyOk,
+          });
           ensureCmdChannelReady();
           return false;
         }
+        lastIntentBlockSig = '';
         if (ctx.chromeExts && ctx.win && !ctx.win.isDestroyed()) {
           try {
             if (ctx.chromeExts.ctx?.store) {
@@ -4353,31 +4525,34 @@ function initWindows(ctx) {
             ctx.chromeExts.api?.tabs?.createTabDetails?.(cwcNow);
           } catch {}
         }
-        const r = await pwc.executeJavaScript(`(async () => {
-          try {
-            if (!chrome?.windows?.getCurrent || !chrome?.storage?.session) return { ok: false, err: 'no_api' };
-            const w = await chrome.windows.getCurrent();
-            if (!w || w.id == null) return { ok: false, err: 'no_win' };
-            const tab = await chrome.tabs.get(${Number(liveTabId)}).catch(e => ({ err: String(e) }));
-            if (!tab || tab.err || tab.id == null || tab.id < 0 || !/^https?:\\/\\//i.test(String(tab.url || ''))) {
-              return { ok: false, err: 'tab_not_ready', tabId: ${Number(liveTabId)}, tabUrl: tab?.url || tab?.err || null };
-            }
-            await chrome.storage.session.set({
-              'muse.panelIntent': { windowId: w.id, tabId: ${Number(liveTabId)}, trigger: 'strip', ts: Date.now() }
-            });
-            await new Promise(res => setTimeout(res, 50));
-            const remain = (await chrome.storage.session.get('muse.panelIntent'))?.['muse.panelIntent'] || null;
-            return {
-              ok: true,
-              winId: w.id,
-              tabId: ${Number(liveTabId)},
-              tabUrl: tab.url,
-              consumedByPanel: remain == null,
-              rotated: ${rotated ? 'true' : 'false'},
-              tabOwnedByPrevThread: ${tabOwnedByPrevThread ? 'true' : 'false'},
-            };
-          } catch (e) { return { ok: false, err: String(e) }; }
-        })()`).catch(e => ({ ok: false, err: String(e) }));
+        const r = await Promise.race([
+          pwc.executeJavaScript(`(async () => {
+            try {
+              if (!chrome?.windows?.getCurrent || !chrome?.storage?.session) return { ok: false, err: 'no_api' };
+              const w = await chrome.windows.getCurrent();
+              if (!w || w.id == null) return { ok: false, err: 'no_win' };
+              const tab = await chrome.tabs.get(${Number(liveTabId)}).catch(e => ({ err: String(e) }));
+              if (!tab || tab.err || tab.id == null || tab.id < 0 || !/^https?:\\/\\//i.test(String(tab.url || ''))) {
+                return { ok: false, err: 'tab_not_ready', tabId: ${Number(liveTabId)}, tabUrl: tab?.url || tab?.err || null };
+              }
+              await chrome.storage.session.set({
+                'muse.panelIntent': { windowId: w.id, tabId: ${Number(liveTabId)}, trigger: 'strip', ts: Date.now() }
+              });
+              await new Promise(res => setTimeout(res, 50));
+              const remain = (await chrome.storage.session.get('muse.panelIntent'))?.['muse.panelIntent'] || null;
+              return {
+                ok: true,
+                winId: w.id,
+                tabId: ${Number(liveTabId)},
+                tabUrl: tab.url,
+                consumedByPanel: remain == null,
+                rotated: ${rotated ? 'true' : 'false'},
+                tabOwnedByPrevThread: ${tabOwnedByPrevThread ? 'true' : 'false'},
+              };
+            } catch (e) { return { ok: false, err: String(e) }; }
+          })()`).catch(e => ({ ok: false, err: String(e) })),
+          new Promise(resolve => setTimeout(() => resolve({ ok: false, err: 'intent_js_timeout', tabId: liveTabId }), 4000)),
+        ]);
         if (r && r.ok) {
           const sentNow = Date.now();
           lastIntentFiredAt = sentNow;
@@ -4434,32 +4609,47 @@ function initWindows(ctx) {
         }
         const bs = await getMuseBridgeState();
         const attached = await isMuseCmdAttached(bs);
-        const diagSig = `${attached}|${view._lastMuseAttachDiag?.reason || ''}|${view._lastMuseAttachDiag?.url || ''}|${bs?.conn || ''}|${bs?.registered ? 1 : 0}`;
+        const diagSig = `${attached}|${view._lastMuseAttachDiag?.reason || ''}|${view._lastMuseAttachDiag?.url || ''}|${bs?.browserCore || ''}|${bs?.conn || ''}|${bs?.connError || ''}|${bs?.registered ? 1 : 0}`;
         if (diagSig !== lastGwLogSig) {
           lastGwLogSig = diagSig;
-          logger.info('muse-gw', 'state', { attached, conn: bs?.conn, registered: bs?.registered, activeTasks: bs?.activeTasks, tabTasks: bs?.tabTasks, ...(view._lastMuseAttachDiag || {}) });
+          logger.info('muse-gw', 'state', { attached, browserCore: bs?.browserCore, conn: bs?.conn, connError: bs?.connError, nodeError: bs?.nodeError, welcomed: bs?.welcomed, registered: bs?.registered, activeTasks: bs?.activeTasks, tabTasks: bs?.tabTasks, elapsedMs: Date.now() - museBootAt, ...(view._lastMuseAttachDiag || {}) });
+        }
+        await recoverMuseBridgeIfNeeded(bs);
+        if (bs?.registered && !wasRegistered) {
+          wasRegistered = true;
+          nextIntentAllowedAt = 0;
+          lastIntentFiredAt = 0;
         }
         if (attached) {
-          if (!everAttached) {
-            logger.info('muse-gw', 'attached', { elapsedMs: Date.now() - museBootAt, reason: view._lastMuseAttachDiag?.reason || '' });
+          if (isMuseBridgeReadyForGrant(bs)) {
+            if (!everAttached) {
+              logger.info('muse-gw', 'attached', { elapsedMs: Date.now() - museBootAt, reason: view._lastMuseAttachDiag?.reason || '' });
+            }
+            everAttached = true;
+            intentAttemptsOnSameTab = 0;
+            settlePrewarmVisibilityAfterAttach();
           }
-          everAttached = true;
-          intentAttemptsOnSameTab = 0;
           return;
         }
-        // 即使桥接尚未完成 welcomed/registered，一旦发现上一次进程残留的旧芯片立即并行清理并准备好全新 tabId
+        // 即使桥接尚未完成就绪，一旦发现上一次进程残留的旧芯片立即并行清理并准备好全新 tabId
         if (view._lastMuseAttachDiag?.reason === 'stale_chip') {
           const allowUntagged = view._lastMuseAttachDiag?.staleKind === 'cold_start_unverified';
           await clearStaleGatewayChipIfNeeded({ allowUntagged, rotateChannel: true });
         }
-        if (!bs || !bs.welcomed || !bs.registered) return;
+        if (!isMuseBridgeReadyForGrant(bs)) return;
         if (!isComposerReadyForIntent()) return;
         const nowTs = Date.now();
         const effectiveCooldown = everAttached ? minCooldownMs : Math.min(minCooldownMs, 650);
         if (nowTs >= nextIntentAllowedAt && nowTs - lastIntentFiredAt >= effectiveCooldown) {
           await fireMusePanelIntent(true, bs);
         }
-      } catch {} finally {
+      } catch (err) {
+        const errNow = Date.now();
+        if (errNow - lastWatchErrAt > 5000) {
+          lastWatchErrAt = errNow;
+          logger.warn('muse-gw', 'guardError', { error: String(err?.message || err).slice(0, 160) });
+        }
+      } finally {
         gatewayGuardBusy = false;
       }
     };
@@ -4504,13 +4694,22 @@ function initWindows(ctx) {
           if (!ready) return;
           const bs = await getMuseBridgeState();
           const attached = await isMuseCmdAttached(bs);
+          await recoverMuseBridgeIfNeeded(bs);
+          if (bs?.registered && !wasRegistered) {
+            wasRegistered = true;
+            nextIntentAllowedAt = 0;
+            lastIntentFiredAt = 0;
+          }
           if (attached) {
-            if (!everAttached) {
-              logger.info('muse-gw', 'attached', { elapsedMs: Date.now() - museBootAt, reason: view._lastMuseAttachDiag?.reason || '' });
+            if (isMuseBridgeReadyForGrant(bs)) {
+              if (!everAttached) {
+                logger.info('muse-gw', 'attached', { elapsedMs: Date.now() - museBootAt, reason: view._lastMuseAttachDiag?.reason || '' });
+              }
+              everAttached = true;
+              intentAttemptsOnSameTab = 0;
+              settlePrewarmVisibilityAfterAttach();
+              stopAttachWatch();
             }
-            everAttached = true;
-            intentAttemptsOnSameTab = 0;
-            stopAttachWatch();
             return;
           }
           // 发现上次进程残留的旧芯片立即清理并轮换新 tabId，不等 SW 握手完成后再清
@@ -4518,7 +4717,7 @@ function initWindows(ctx) {
             const allowUntagged = view._lastMuseAttachDiag?.staleKind === 'cold_start_unverified';
             await clearStaleGatewayChipIfNeeded({ allowUntagged, rotateChannel: true });
           }
-          if (!bs || !bs.welcomed || !bs.registered) return;
+          if (!isMuseBridgeReadyForGrant(bs)) return;
           if (!isComposerReadyForIntent()) return;
           const now = Date.now();
           if (!bridgeReadyAt) bridgeReadyAt = now;
@@ -4527,7 +4726,13 @@ function initWindows(ctx) {
             await fireMusePanelIntent(true, bs);
           }
           if (now - bridgeReadyAt > 20000) stopAttachWatch();
-        } catch {} finally {
+        } catch (err) {
+          const errNow = Date.now();
+          if (errNow - lastWatchErrAt > 5000) {
+            lastWatchErrAt = errNow;
+            logger.warn('muse-gw', 'watchError', { error: String(err?.message || err).slice(0, 160) });
+          }
+        } finally {
           watchTickBusy = false;
         }
       };
@@ -4759,6 +4964,11 @@ function initWindows(ctx) {
     pwc.setWindowOpenHandler(({ url: cu }) => {
       if (cu && !cu.startsWith('javascript:') && cu !== 'about:blank' && ctx.win && !ctx.win.isDestroyed()) {
         ctx.win.webContents.send('open-window', isMuse ? { url: cu, profileId: '', forceNew: true } : { url: cu });
+        if (isMuse) {
+          Promise.resolve(isMuseDrawerSignedIn()).catch(() => false).then(signedIn => {
+            if (!signedIn && extPopupView === view) startMuseShellLoginPoll();
+          });
+        }
       }
       return { action: 'deny' };
     });
@@ -4804,6 +5014,7 @@ function initWindows(ctx) {
         }
         if (sz?.hasContent) {
           extPopupContentReady = true;
+          if (isMuse && sz.hasWelcome) startMuseShellLoginPoll();
           if (isMuse && !museContentLogged) {
             museContentLogged = true;
             logger.info(`[muse-timing] content-ready +${Date.now() - museBootAt}ms welcome=${!!sz.hasWelcome} notice=${!!sz.hasNotice} chat=${!!sz.hasReadyChat} textLen=${sz.rootTextLen || 0} prewarm=${!!prewarm}`);
@@ -5526,9 +5737,60 @@ function initWindows(ctx) {
   function openMuseDrawer() {
     return toggleExtDrawer({ forceOpen: true, allowWhenDisabled: true });
   }
+  async function getMuseExtensionAuthStatus() {
+    const pwc = extPopupView?.webContents;
+    if (!pwc || pwc.isDestroyed()) {
+      return { available: false, state: 'unknown', signedIn: false, vmId: null, hasIdentity: false, welcomed: false };
+    }
+    try {
+      const st = await pwc.executeJavaScript(`(async () => {
+        try {
+          const res = await chrome?.storage?.session?.get?.('muse.status');
+          return res?.['muse.status'] || null;
+        } catch { return null; }
+      })()`).catch(() => null);
+      if (!st || typeof st !== 'object') {
+        return { available: false, state: 'unknown', signedIn: false, vmId: null, hasIdentity: false, welcomed: false };
+      }
+      const connState = String(st.connection?.state || 'unpaired');
+      const vmId = st.connection?.vmId || null;
+      const hasIdentity = Boolean(st.identity);
+      const welcomed = Boolean(st.node?.welcomed);
+      // Strict sign-in check: node.welcomed is only the local browserCore SDK handshake and is true
+      // even when signed out. Only treat Muse as signed in when pairing produced a real vmId/identity
+      // and the connection is connected (or actively connecting with a paired vmId).
+      const signedIn = (connState === 'connected' || (connState === 'connecting' && Boolean(vmId)))
+        && Boolean(vmId || hasIdentity);
+      return { available: true, state: connState, signedIn, vmId, hasIdentity, welcomed };
+    } catch {
+      return { available: false, state: 'unknown', signedIn: false, vmId: null, hasIdentity: false, welcomed: false };
+    }
+  }
+  async function triggerMuseAuthSync() {
+    try { await session.fromPartition(ctx.PARTITION)?.cookies?.flushStore?.(); } catch {}
+    const pwc = extPopupView?.webContents;
+    if (!pwc || pwc.isDestroyed()) return false;
+    try {
+      return Boolean(await pwc.executeJavaScript(`(() => {
+        try {
+          const p = chrome?.runtime?.connect?.({ name: 'muse-ui' });
+          if (p) setTimeout(() => { try { p.disconnect(); } catch {} }, 800);
+          return true;
+        } catch { return false; }
+      })()`).catch(() => false));
+    } catch { return false; }
+  }
   async function isMuseDrawerSignedIn() {
     const pwc = extPopupView?.webContents;
     if (!pwc || pwc.isDestroyed()) return false;
+    const extAuth = await getMuseExtensionAuthStatus();
+    if (extAuth.available) {
+      if (extAuth.signedIn) {
+        try { ctx.markMuseConfiguredIfNeeded?.(); } catch {}
+        return true;
+      }
+      if (extAuth.state === 'signedOut') return false;
+    }
     try {
       const shellReady = await pwc.executeJavaScript(`(() => {
         const chat = document.querySelector('.panel-chat');
@@ -5564,6 +5826,30 @@ function initWindows(ctx) {
       }
       return !!frameSignedIn;
     } catch { return false; }
+  }
+  async function isMuseWebWindowSignedIn() {
+    if (!ctx.wins || typeof ctx.wins.values !== 'function') return false;
+    for (const tab of ctx.wins.values()) {
+      const wc = tab?.view?.webContents;
+      if (!wc || wc.isDestroyed()) continue;
+      const u = String(wc.getURL?.() || '');
+      if (!MUSE_HOST_RE.test(u)) continue;
+      if (/\/(login|signin|sign-in|auth|oauth|sso|register|signup)(\/|\?|$)/i.test(u)) continue;
+      const ok = await wc.executeJavaScript(`(() => {
+        if (document.querySelector('input[type="password"]')) return false;
+        const txt = (document.body?.innerText || '').trim().slice(0, 1200);
+        if (txt.length < 10) return false;
+        if (/(\\b(sign in|log in|continue with google|continue with apple)\\b|立即登录|账号登录|扫码登录|登录\\s*Muse)/i.test(txt)) return false;
+        const composers = [...document.querySelectorAll('textarea,[contenteditable="true"],[role="textbox"]')];
+        return composers.some(el => {
+          if (el.closest('form,[class*="login" i],[class*="auth" i],[class*="signin" i]')) return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 40 && r.height > 18;
+        });
+      })()`).catch(() => false);
+      if (ok) return true;
+    }
+    return false;
   }
   function getMuseDrawerWidth() {
     const b = ctx.win && !ctx.win.isDestroyed() ? ctx.win.getContentBounds() : { width: 1280 };
@@ -5620,7 +5906,7 @@ function initWindows(ctx) {
     if (extAvatarView && !extAvatarView.webContents.isDestroyed()) updateExtAvatarImage();
     try { buildMenu(); } catch {}
   }
-  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, isMuseDrawerSignedIn, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, ensureToastView, estimateToastWidth, stopSwitcherModWatch });
+  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, ensureToastView, estimateToastWidth, stopSwitcherModWatch });
 }
 
 module.exports = { initWindows, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml };
