@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { CMD_HOST, getLocalCmdBootTag, handleLocalCmd, capturePageSnapshot } = require('../src/main/local-cmd');
+const { CMD_HOST, getLocalCmdBootTag, handleLocalCmd, capturePageSnapshot, isAllowedLocalCmdInitiator } = require('../src/main/local-cmd');
 const { buildAxTreeFromCdp, diffSnapshots } = require('../src/main/mcp-ax');
 
 const BASE = 'https' + '://' + CMD_HOST;
@@ -404,4 +404,58 @@ test('capturePageSnapshot returns partial result promptly when page JS/CDP stall
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
   assert.ok(mainSrc.includes('if (isGatewayTabUrl(u))'), 'createTab must route Gateway URLs to hidden cmdChannelView');
   assert.ok(mainSrc.includes('if (isGatewayTabUrl(tabUrl)) return false;'), 'revealExtTab must never pop Gateway tabs to foreground');
+});
+
+test('gateway initiator auth accepts any installed MV3 extension (not only Muse) while blocking uninstalled extensions, web origins, and anti-bot login CDP', async () => {
+  const genericExtId = 'abcdefghijklmnopabcdefghijklmnop';
+  const unknownExtId = 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz';
+  const aiTab = { id: 10, profileId: 'muse', aiManaged: true, aiOwnerClientId: 'muse', incognito: false, _closed: false };
+  const personalTab = { id: 11, profileId: '', aiManaged: false, incognito: false, _closed: false };
+  const winsByWcId = new Map([[101, aiTab], [102, personalTab]]);
+
+  const ctx = {
+    findMuseExtension: () => null, // Muse not installed
+    getAllExtensions: () => [{ id: genericExtId, name: 'Generic MV3 Agent' }],
+    getMuseProfileId: () => 'muse',
+    winsByWcId,
+  };
+
+  // Installed generic MV3 extension initiator is allowed (Service Worker or Frame)
+  assert.equal(isAllowedLocalCmdInitiator(ctx, {
+    initiator: `chrome-extension://${genericExtId}`,
+    resourceType: 'xhr',
+    webContentsId: 0,
+  }), true);
+
+  // AI tab mainFrame navigation initiated by installed generic MV3 extension is allowed
+  assert.equal(isAllowedLocalCmdInitiator(ctx, {
+    initiator: `chrome-extension://${genericExtId}`,
+    resourceType: 'mainFrame',
+    webContentsId: 101,
+  }), true);
+
+  // Uninstalled chrome-extension:// ID is rejected
+  assert.equal(isAllowedLocalCmdInitiator(ctx, {
+    initiator: `chrome-extension://${unknownExtId}`,
+    resourceType: 'xhr',
+    webContentsId: 0,
+  }), false);
+
+  // Regular web page & personal tab are rejected
+  assert.equal(isAllowedLocalCmdInitiator(ctx, {
+    initiator: 'https://evil.example.com',
+    resourceType: 'mainFrame',
+    webContentsId: 102,
+  }), false);
+  assert.equal(isAllowedLocalCmdInitiator(ctx, {
+    initiator: 'https://evil.example.com',
+    resourceType: 'mainFrame',
+    webContentsId: 101,
+  }), false);
+
+  // Anti-bot login page CDP remains blocked in Gateway /page/click
+  const loginCtx = makeMockCtx({}, { url: 'https://accounts.google.com/v3/signin/identifier', title: 'Sign in - Google Accounts' });
+  const clickRes = await handleLocalCmd(loginCtx, `${BASE}/page/click?index=2&text=Next&verifyMs=0`);
+  assert.equal(clickRes.ok, false);
+  assert.match(String(clickRes.data?.message || clickRes.data?.error || ''), /ANTI_BOT_CDP_BLOCKED/);
 });
