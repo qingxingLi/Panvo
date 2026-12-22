@@ -2,6 +2,25 @@
 
 本文件记录 **Panvo** 的所有重要变更。
 
+## [1.0.9] - 2026-12-22
+
+### 新增
+- **顶层主题切换光晕与波前同步擦除过渡**：新增顶层 `WebContentsView` 主题切换光晕叠加层（约 1.2s，不冻结、不模糊前景网页），并与网页自上而下的 GPU 擦除暗色适配过渡按波前同步。
+- **地址栏自动补全、顶部进度条与链接预览**：新增 `.addr` 地址栏历史/书签自动补全、顶部平滑加载进度条、前后台标签打开区分以及悬停链接预览。
+- **Windows 双模式 E2E 冒烟测试套件**：新增 Windows 核显实机与 CI Playwright Electron E2E 冒烟测试套件（`scripts/win-e2e-smoke.js`、`scripts/run-win-test.bat`、`.github/workflows/win-e2e.yml`）。
+- **Windows 托盘提示与菜单**：新增 Windows 最小化托盘提示与托盘菜单。
+
+### 变更
+- **网页暗色适配默认开启**：默认开启网页暗色适配（`darkAdapt`），并优化原生暗色站点跳过检测，避免二次反色。
+- **MCP 动作缓存与性能优化**：加固站点动作缓存（`mcp-action-cache.js`）的分区隔离、强匹配漂移校验、审计统计隔离、`0o600` 落盘与容器联动清理；收窄无 `webRequest` 权限扩展的网络拦截、扩充预连接与追踪规则，并优化缩放双次测量缓存。
+- **架构模块化拆分**：从 `src/main/windows.js` 拆出 `muse-drawer.js`、`win-fit.js`、`win-tray.js`，渲染层拆出 `src/renderer/window-pop.js`。
+- **更新说明本地化与 README 精简**：**设置 → 关于 → 当前版本更新说明** 支持按界面语言优先读取 `CHANGELOG.zh-CN.md`（英文回退 `CHANGELOG.md`），并将两份文件同步打入 macOS 与 Windows 安装包；移除 `README.md` 与 `README.zh-CN.md` 中的硬编码版本号，下载说明改用通配符。
+
+### 修复
+- **Muse 最小化未读提醒与统一弹窗样式**：基于 `MutationObserver`（消费 `mutSeq` 并在 `stopMuseOrbPoll` 时断开）打通 Muse 最小化未读提醒，并将应用内未读弹窗统一为 Panvo 标准 `.panvo-alert` 样式。
+- **GLSL `#define` 转义与窗口切换器图标**：修复 `themeSweepView` 内联脚本中的 GLSL `#define` 换行转义，消除主题切换时对前景网页的冻结，并统一窗口切换器图标来源。
+- **冷启动 IPC 死锁与 AI 小窗隔离**：修复 MV3 Service Worker `crx-i18n-bundle` 同步 IPC 死锁导致的 30 秒冷启动延迟，加固 Muse 通道页挂载与双端补丁打包，并统一 AI 小窗操作拦截与站点配置隔离。
+
 ## [1.0.8] - 2026-12-21
 
 ### 新增
