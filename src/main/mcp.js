@@ -16,6 +16,7 @@ const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, TOOL_PERMISSION_STATES, TOOL
 const { captureAxSnapshot, detectVisibleModal, getDomEpoch, probePageState, diffSnapshots, resolveRefPoint, focusRefNode, isDangerousAction } = require('./mcp-ax');
 const { buildMutationObserverScript } = require('./mcp-recorder');
 const { showMuseHud, showMuseTakeoverHud, hideMuseHud, syncAiPipWheelGuard, withAiCdpInputBypass, withMuseHudHidden } = require('./muse-hud');
+const { shouldDetachDebuggerForUrl, ANTI_BOT_CDP_BLOCKED_ERR } = require('./anti-bot');
 const {
   AI_PARTITION,
   LOCAL_HOST,
@@ -774,6 +775,7 @@ function createMcpManager(deps) {
       const isEventObj = legacyMessage === undefined && e && typeof e === 'object' && ('message' in e || 'level' in e);
       const rawLevel = isEventObj ? e.level : legacyLevel;
       const rawMessage = isEventObj ? e.message : legacyMessage;
+      if (String(rawMessage || '').startsWith('__PANVO_HUD_ACT__:')) return;
       const rawLine = isEventObj ? (e.lineNumber ?? e.line) : legacyLine;
       const rawSourceId = isEventObj ? e.sourceId : legacySourceId;
       const list = consoleLogs.get(id) || [];
@@ -914,10 +916,14 @@ function createMcpManager(deps) {
 
   async function ensureDebugger(wc, winId = null) {
     if (isWinDestroyed(winId, wc)) throw new Error('WebContents is destroyed.');
+    const curUrl = typeof wc.getURL === 'function' ? wc.getURL() : '';
+    if (shouldDetachDebuggerForUrl(curUrl)) throw new Error(ANTI_BOT_CDP_BLOCKED_ERR);
     if (wc._panvoCdpPromise) return wc._panvoCdpPromise;
     wc._panvoCdpPromise = (async () => {
       await primeBlankRenderer(wc);
       if (isWinDestroyed(winId, wc)) throw new Error('WebContents is destroyed.');
+      const afterUrl = typeof wc.getURL === 'function' ? wc.getURL() : '';
+      if (shouldDetachDebuggerForUrl(afterUrl)) throw new Error(ANTI_BOT_CDP_BLOCKED_ERR);
       if (!wc.debugger.isAttached()) {
         wc.debugger.attach('1.3');
         wc._panvoCdpEnabled = false;

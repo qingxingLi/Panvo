@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const { execFile } = require('child_process');
 const { createMcpManager, AI_PARTITION } = require('./main/mcp');
-const { stopLocalCmdServer } = require('./main/local-cmd');
+const { isLocalCmdUrl, isLocalCmdLoopbackUrl, getLocalCmdRedirectUrl, startLocalCmdServer, stopLocalCmdServer } = require('./main/local-cmd');
 const { normalizeInputWith, sanitizePopHtml } = require('./main/utils');
 const { normHostOf, rootDomainOf, resolveSiteKey } = require('./shared/site-key');
 const { decodeHtmlEntities, escapeHtmlAttr, parseNetscapeBookmarksHtml, buildProxyPacScriptWith } = require('./main/bookmarks-io');
@@ -281,13 +281,19 @@ app.whenReady().then(async () => {
   const ses = session.fromPartition(PARTITION);
   ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:panvo|(?:perch|cayo)-browser)\/[^\s]+/gi, '');
   ses.setUserAgent(ctx.DESKTOP_UA);
+  const isGatewayTabUrl = (raw) => isLocalCmdUrl(raw) || isLocalCmdLoopbackUrl(raw);
   const revealExtTab = (tab, forceReveal = true) => {
     if (!tab || tab.isDestroyed?.()) return false;
     if (ctx.cmdChannelView?.webContents && ctx.cmdChannelView.webContents === tab) return false;
+    try {
+      const tabUrl = tab.getURL?.() || '';
+      if (isGatewayTabUrl(tabUrl)) return false;
+    } catch {}
     for (const [wid, tw] of wins.entries()) {
       const wc = tw?.view?.webContents;
       if (wc && !wc.isDestroyed() && wc === tab) {
         if (tw._addingToExt) return false;
+        if (isGatewayTabUrl(tw.url) || isGatewayTabUrl(wc.getURL?.())) return false;
         tw.extBackground = false;
         ctx.focusedId = wid;
         if (ctx.win && !ctx.win.isDestroyed()) {
@@ -314,6 +320,17 @@ app.whenReady().then(async () => {
         session: ses,
         createTab: async details => {
           const u = details?.url || 'about:blank';
+          if (isGatewayTabUrl(u)) {
+            await startLocalCmdServer(ctx).catch(() => {});
+            const cv = ctx.ensureCmdChannelView?.();
+            const cwc = cv?.webContents;
+            if (cv && cwc && !cwc.isDestroyed()) {
+              try { cv.setVisible(false); } catch {}
+              const target = getLocalCmdRedirectUrl(u) || u;
+              cwc.loadURL(target).catch(() => {});
+              return [cwc, ctx.win];
+            }
+          }
           const isBg = details?.active === false;
           const isExtPage = String(u).startsWith('chrome-extension://');
           const museExt = ctx.findMuseExtension?.();
@@ -340,6 +357,7 @@ app.whenReady().then(async () => {
         },
         removeTab: tab => {
           if (!tab) return;
+          if (ctx.cmdChannelView?.webContents && ctx.cmdChannelView.webContents === tab) return;
           for (const [wid, tw] of wins.entries()) {
             const wc = tw?.view?.webContents;
             if (wc === tab) {
@@ -361,7 +379,8 @@ app.whenReady().then(async () => {
           const res = await origTabsUpdate(event, arg1, arg2);
           const tabId = typeof arg1 === 'number' ? arg1 : undefined;
           const props = (typeof arg1 === 'object' ? arg1 : arg2) || {};
-          if (props && props.active === true) {
+          const isGwUrl = Boolean(props && props.url && isGatewayTabUrl(props.url));
+          if (props && props.active === true && !isGwUrl) {
             const tab = tabId != null
               ? ctx.chromeExts.ctx?.store?.getTabById?.(tabId)
               : ctx.chromeExts.ctx?.store?.getActiveTabOfCurrentWindow?.();

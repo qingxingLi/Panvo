@@ -601,15 +601,21 @@ function buildInjectScript(payload) {
       const btnTxt = document.createElement('span');
       btnTxt.className = 'btn-txt';
       btn.appendChild(btnTxt);
-      btn.addEventListener('click', (ev) => {
+      const fireHudAction = (ev) => {
         if (!ev.isTrusted) return;
         ev.preventDefault();
         ev.stopPropagation();
         const st = store.get(host);
         if (!st || !st.nonce) return;
-        const q = '?nonce=' + encodeURIComponent(st.nonce);
-        window.location.href = (st.mode === 'takeover' ? 'panvo-muse-hud://resume' : 'panvo-muse-hud://takeover') + q;
+        const act = st.mode === 'takeover' ? 'resume' : 'takeover';
+        // Primary channel: Isolated-world console-message bypasses page beforeunload/CSP/navigation locks.
+        try { console.debug('__PANVO_HUD_ACT__:' + act + ':' + st.nonce); } catch {}
+      };
+      btn.addEventListener('pointerdown', (ev) => {
+        if (!ev.isTrusted || ev.button !== 0) return;
+        ev.stopPropagation();
       }, true);
+      btn.addEventListener('click', fireHudAction, true);
       wrap.appendChild(btn);
 
       root.appendChild(wrap);
@@ -732,6 +738,7 @@ function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
   });
   wc._panvoWatchShield = isWatchOnly;
   execInHudWorld(wc, script);
+  if (t && t.aiManaged) syncAiPipWheelGuard(t);
 }
 
 function showMuseTakeoverHud(a, b, reasonOrOpts) {
@@ -1004,7 +1011,11 @@ async function withMuseHudHidden(wcOrTab, fn) {
     const prev = hudHiddenDepth.get(wc) || 0;
     hudHiddenDepth.set(wc, prev + 1);
     if (prev === 0) {
-      await execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) el.style.display = 'none'; })();`);
+      let t = null;
+      await Promise.race([
+        execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) el.style.display = 'none'; })();`),
+        new Promise(r => { t = setTimeout(r, 250); if (t.unref) t.unref(); }),
+      ]).finally(() => { if (t) clearTimeout(t); });
     }
   }
   try {
@@ -1015,7 +1026,7 @@ async function withMuseHudHidden(wcOrTab, fn) {
       if (next === 0) {
         hudHiddenDepth.delete(wc);
         if (!wc.isDestroyed()) {
-          await execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) el.style.display = ''; })();`);
+          Promise.resolve(execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) el.style.display = ''; })();`)).catch(() => {});
         }
       } else {
         hudHiddenDepth.set(wc, next);

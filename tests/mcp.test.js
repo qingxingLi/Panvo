@@ -3099,6 +3099,120 @@ test('MCP L1 action cache security: partition isolation, strict drift check, iso
   }
 });
 
+test('local-cmd /page/snapshot & /page/read: strips footer/ICP/SEO noise, defaults to interactive+viewport & skips text on query/includeText=0', async () => {
+  const { CMD_HOST, handleLocalCmd, cleanExtractedText } = require('../src/main/local-cmd');
+
+  // 1. cleanExtractedText strips ICP/legal/footer/SEO hot-search noise and deduplicates lines
+  const noisy = [
+    '「Panvo开发日记」EP01 空间多窗口浏览器',
+    '「Panvo开发日记」EP01 空间多窗口浏览器',
+    '开源免费，支持 macOS 与 Windows。',
+    '暂时没有更多了',
+    '广告投放',
+    '用户服务协议',
+    '隐私政策',
+    '违法和不良信息举报：400-140-2108 feedback@douyin.com | 算法推荐专项举报',
+    '京ICP备16016397号-3 | 信息网络传播视听节目许可证 0126733 | 电子营业执照',
+    '京公网安备11010802050006号 | 互联网宗教信息服务许可证',
+    '热门：抖音网页版抖音游戏常熟我重生了 #我重生了 #大学生 #儿童睡前故事 #绘本故事 #评分9.5分以上的小说',
+  ].join('\n');
+
+  const cleaned = cleanExtractedText(noisy, { maxChars: 1200 });
+  assert.ok(cleaned.text.includes('「Panvo开发日记」EP01'), 'real content must be kept');
+  assert.ok(cleaned.text.includes('开源免费'), 'real body line must be kept');
+  assert.equal(cleaned.text.split('「Panvo开发日记」EP01').length - 1, 1, 'consecutive duplicate lines must be collapsed');
+  for (const bad of ['京ICP备', '公网安备', '违法和不良信息举报', '广告投放', '用户服务协议', '暂时没有更多了', '热门：抖音网页版']) {
+    assert.ok(!cleaned.text.includes(bad), `footer/SEO noise "${bad}" must be stripped`);
+  }
+
+  // 2. handleLocalCmd /page/snapshot & /page/read
+  const longBody = '主内容段落。\n'.repeat(250) + noisy;
+  const mockWc = {
+    isDestroyed: () => false,
+    getURL: () => 'https://example.com/creator',
+    getTitle: () => 'Creator Page',
+    debugger: {
+      isAttached: () => true,
+      attach: () => {},
+      sendCommand: async () => ({}),
+    },
+    executeJavaScript: async (expr) => {
+      const s = String(expr || '');
+      if (s.includes('__panvoDomRefs') || s.includes('queryTokens')) {
+        return {
+          title: 'Creator Page',
+          url: 'https://example.com/creator',
+          elements: [{ domRefId: 'q_0', role: 'button', name: '关注', tag: 'button', rect: { x: 10, y: 10, width: 50, height: 30 } }],
+          text: '',
+          scopedToModal: false,
+          modalLabel: '',
+        };
+      }
+      if (s.includes('rawText')) {
+        const extractText = !s.includes('if (false)');
+        return {
+          title: 'Creator Page',
+          url: 'https://example.com/creator',
+          description: 'desc',
+          headings: ['Panvo'],
+          rawText: extractText ? longBody : '',
+        };
+      }
+      return null;
+    },
+  };
+
+  const wins = new Map();
+  wins.set(901, {
+    id: 901,
+    aiManaged: true,
+    aiPartition: 'persist:muse',
+    containerId: 'muse',
+    url: 'https://example.com/creator',
+    title: 'Creator Page',
+    view: { webContents: mockWc },
+  });
+
+  const ctx = {
+    wins,
+    store: { settings: { mcp: { enabled: true }, museBridgePerms: { dom: 'allow' } } },
+    getMuseProfileId: () => 'muse',
+    getMainWin: () => null,
+    mcpManager: null,
+  };
+
+  const parseJsonBody = (res) => {
+    assert.ok(res && res.data && typeof res.data === 'object', 'response should include structured data');
+    return res.data;
+  };
+
+  // Default /page/snapshot caps cleaned summary text to <= 1200 chars and strips footer noise
+  const snapDefault = parseJsonBody(await handleLocalCmd(ctx, `https://${CMD_HOST}/page/snapshot?id=901`));
+  assert.equal(snapDefault.ok, true);
+  assert.ok(snapDefault.text.length <= 1200, 'default snapshot summary text must be capped at 1200 chars');
+  assert.ok(!snapDefault.text.includes('京ICP备'), 'default snapshot must strip ICP noise');
+
+  // /page/snapshot with query skips page text by default
+  const snapQuery = parseJsonBody(await handleLocalCmd(ctx, `https://${CMD_HOST}/page/snapshot?id=901&query=%E5%85%B3%E6%B3%A8`));
+  assert.equal(snapQuery.ok, true);
+  assert.equal(snapQuery.text, '', 'query snapshot should omit page text by default');
+  assert.equal(snapQuery.textLength, 0);
+
+  // /page/snapshot with includeText=0 skips page text
+  const snapNoText = parseJsonBody(await handleLocalCmd(ctx, `https://${CMD_HOST}/page/snapshot?id=901&includeText=0`));
+  assert.equal(snapNoText.text, '');
+  assert.equal(snapNoText.textLength, 0);
+
+  // /page/read strips footer noise by default, while raw=1 keeps raw text
+  const readCleaned = parseJsonBody(await handleLocalCmd(ctx, `https://${CMD_HOST}/page/read?id=901`));
+  assert.equal(readCleaned.ok, true);
+  assert.ok(!readCleaned.text.includes('京ICP备'), '/page/read default should strip ICP noise');
+  const readRaw = parseJsonBody(await handleLocalCmd(ctx, `https://${CMD_HOST}/page/read?id=901&raw=1`));
+  assert.equal(readRaw.ok, true);
+  assert.ok(readRaw.text.includes('京ICP备'), '/page/read?raw=1 should preserve raw text');
+});
+
+
 
 
 

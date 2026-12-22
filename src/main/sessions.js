@@ -37,6 +37,73 @@ function parseWindowsProxyOutput(stdout) {
   return { detected, http, socks, summary };
 }
 
+function buildChromeClientHints(ua, opts = {}) {
+  const uaStr = String(ua || '');
+  const chromeMatch = uaStr.match(/Chrome\/(\d+)(?:\.(\d+\.\d+\.\d+))?/i);
+  const fallbackFull = String(opts.chromeVersion || process.versions?.chrome || '136.0.0.0');
+  const fallbackMajor = (fallbackFull.match(/^(\d+)/) || [])[1] || '136';
+  const major = chromeMatch ? chromeMatch[1] : fallbackMajor;
+  const fullVersion = (chromeMatch && chromeMatch[2]) ? `${major}.${chromeMatch[2]}` : (major === fallbackMajor ? fallbackFull : `${major}.0.0.0`);
+  const isMobile = /\b(?:Mobile|Android|iPhone|iPod)\b/i.test(uaStr);
+  let platform = 'macOS';
+  if (/\bAndroid\b/i.test(uaStr)) platform = 'Android';
+  else if (/\b(?:iPhone|iPad|iPod)\b/i.test(uaStr)) platform = 'iOS';
+  else if (/\bWindows\b/i.test(uaStr)) platform = 'Windows';
+  else if (/\bLinux\b/i.test(uaStr) && !/\bAndroid\b/i.test(uaStr)) platform = 'Linux';
+  else if ((opts.platform || process.platform) === 'win32') platform = 'Windows';
+  else if ((opts.platform || process.platform) === 'linux') platform = 'Linux';
+  return {
+    major,
+    fullVersion,
+    secChUa: `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not.A/Brand";v="99"`,
+    secChUaFullVersionList: `"Chromium";v="${fullVersion}", "Google Chrome";v="${fullVersion}", "Not.A/Brand";v="99.0.0.0"`,
+    secChUaMobile: isMobile ? '?1' : '?0',
+    secChUaPlatform: `"${platform}"`,
+  };
+}
+
+function applyClientHintsHeaders(requestHeaders, opts = {}) {
+  const rawUrl = String(opts.url || '');
+  if (rawUrl) {
+    if (!/^https?:\/\//i.test(rawUrl)) return requestHeaders;
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      if (host === CMD_HOST || host === '127.0.0.1' || host === 'localhost') return requestHeaders;
+    } catch {
+      return requestHeaders;
+    }
+  }
+  const headers = { ...(requestHeaders || {}) };
+  const findKey = (lower) => Object.keys(headers).find((k) => k.toLowerCase() === lower);
+  const setHeader = (name, value) => {
+    const lower = name.toLowerCase();
+    for (const k of Object.keys(headers)) {
+      if (k.toLowerCase() === lower && k !== name) delete headers[k];
+    }
+    headers[name] = value;
+  };
+  const uaKey = findKey('user-agent');
+  let ua = uaKey ? String(headers[uaKey] || '') : String(opts.fallbackUa || '');
+  if (ua && /\b(?:Electron|panvo|(?:perch|cayo)-browser)\//i.test(ua)) {
+    ua = ua.replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:panvo|(?:perch|cayo)-browser)\/[^\s]+/gi, '');
+    if (uaKey) headers[uaKey] = ua;
+  }
+  const isHttpsOrUnspecified = !rawUrl || /^https:\/\//i.test(rawUrl);
+  if (isHttpsOrUnspecified) {
+    const hints = buildChromeClientHints(ua || opts.fallbackUa || '', opts);
+    setHeader('Sec-CH-UA', hints.secChUa);
+    setHeader('Sec-CH-UA-Mobile', hints.secChUaMobile);
+    setHeader('Sec-CH-UA-Platform', hints.secChUaPlatform);
+    if (findKey('sec-ch-ua-full-version-list')) {
+      setHeader('Sec-CH-UA-Full-Version-List', hints.secChUaFullVersionList);
+    }
+    if (findKey('sec-ch-ua-full-version')) {
+      setHeader('Sec-CH-UA-Full-Version', `"${hints.fullVersion}"`);
+    }
+  }
+  return headers;
+}
+
 function initSessions(ctx) {
   startLocalCmdServer(ctx).catch(() => {});
   const installedSessionHandlers = new WeakSet();
@@ -46,11 +113,24 @@ function initSessions(ctx) {
     if (!ses || installedSessionHandlers.has(ses)) return;
     installedSessionHandlers.add(ses);
     if (!ctx.DESKTOP_UA) {
-      ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:perch|cayo)-browser\/[^\s]+/gi, '');
+      ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:panvo|(?:perch|cayo)-browser)\/[^\s]+/gi, '');
     }
     if (ctx.DESKTOP_UA && ses.getUserAgent() !== ctx.DESKTOP_UA) {
       try { ses.setUserAgent(ctx.DESKTOP_UA); } catch {}
     }
+    try {
+      ses.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, cb) => {
+        try {
+          const requestHeaders = applyClientHintsHeaders(details.requestHeaders, {
+            url: details.url,
+            fallbackUa: ctx.DESKTOP_UA,
+          });
+          cb({ requestHeaders });
+        } catch {
+          cb({});
+        }
+      });
+    } catch {}
     const resolvePermRule = (permission, details) => {
       const rules = ctx.store.settings.sitePermRules || {};
       const fallback = ctx.store.settings.permissionsAllow !== false ? 'ask' : 'deny';
@@ -450,4 +530,4 @@ function initSessions(ctx) {
   Object.assign(ctx, { installSessionHandlers, preconnectForUrl, installNetAdBlock, refreshNetAdBlockSessions, applyProxyToSession, applyProxyRules, getAcceptLanguages, applyWebLanguage, applyWebTypographyToWC, broadcastWebTypography });
 }
 
-module.exports = { initSessions, parseWindowsProxyOutput };
+module.exports = { initSessions, parseWindowsProxyOutput, buildChromeClientHints, applyClientHintsHeaders };
