@@ -277,8 +277,29 @@ function initWinFit(ctx) {
     }
     const dark = nativeTheme.shouldUseDarkColors;
     if (ext.darkAdapt && dark) {
-      await injectCSS(':root{color-scheme:dark!important}html{filter:invert(.92) hue-rotate(180deg)!important;background:#111!important}img,video,picture,canvas,svg,iframe{filter:invert(1) hue-rotate(180deg)!important}');
-      wc.executeJavaScript("document.documentElement?.removeAttribute('data-panvo-video-dark')").catch(() => {});
+      await injectCSS('html[data-panvo-dark-adapt="1"]{color-scheme:dark!important;filter:invert(.92) hue-rotate(180deg)!important;background:#111!important}html[data-panvo-dark-adapt="1"] img,html[data-panvo-dark-adapt="1"] video,html[data-panvo-dark-adapt="1"] picture,html[data-panvo-dark-adapt="1"] canvas,html[data-panvo-dark-adapt="1"] svg,html[data-panvo-dark-adapt="1"] iframe{filter:invert(1) hue-rotate(180deg)!important}');
+      wc.executeJavaScript(`(() => {
+        const root = document.documentElement;
+        if (!root) return;
+        root.removeAttribute('data-panvo-video-dark');
+        root.removeAttribute('data-panvo-dark-adapt');
+        const metaCs = (document.querySelector('meta[name="color-scheme"]')?.getAttribute('content') || '').toLowerCase();
+        const rootCs = (getComputedStyle(root).colorScheme || '').toLowerCase();
+        const bodyCs = document.body ? (getComputedStyle(document.body).colorScheme || '').toLowerCase() : '';
+        if (/\\bdark\\b/.test(metaCs) || rootCs === 'dark' || bodyCs === 'dark' || /\\bdark\\b/.test(rootCs) || /\\bdark\\b/.test(bodyCs)) {
+          return;
+        }
+        const lum = el => {
+          if (!el) return null;
+          const bg = getComputedStyle(el).backgroundColor;
+          const m = bg && bg.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+          if (!m || (m[4] !== undefined && parseFloat(m[4]) < 0.1)) return null;
+          return (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) / 255;
+        };
+        const l = lum(document.body) ?? lum(root);
+        if (l !== null && l <= 0.45) return;
+        root.setAttribute('data-panvo-dark-adapt', '1');
+      })()`).catch(() => {});
     } else if (ctx.VIDEO_SITES.has(t.siteKey)) {
       if (dark) {
         await injectCSS('html[data-panvo-video-dark="1"]{filter:invert(.92) hue-rotate(180deg)!important;background:#111!important;color-scheme:dark!important}html[data-panvo-video-dark="1"] img,html[data-panvo-video-dark="1"] video,html[data-panvo-video-dark="1"] picture,html[data-panvo-video-dark="1"] canvas,html[data-panvo-video-dark="1"] svg,html[data-panvo-video-dark="1"] iframe{filter:invert(1) hue-rotate(180deg)!important}');
@@ -287,6 +308,7 @@ function initWinFit(ctx) {
       wc.executeJavaScript(`(() => {
         const root = document.documentElement;
         if (!root) return;
+        root.removeAttribute('data-panvo-dark-adapt');
         const dark = ${dark ? 'true' : 'false'};
         root.style.colorScheme = dark ? 'dark' : 'light';
         ${isYt ? "if (dark) root.setAttribute('dark', ''); else root.removeAttribute('dark');" : ''}
@@ -303,7 +325,7 @@ function initWinFit(ctx) {
         else root.removeAttribute('data-panvo-video-dark');
       })()`).catch(() => {});
     } else {
-      wc.executeJavaScript("document.documentElement?.removeAttribute('data-panvo-video-dark')").catch(() => {});
+      wc.executeJavaScript("document.documentElement?.removeAttribute('data-panvo-video-dark');document.documentElement?.removeAttribute('data-panvo-dark-adapt')").catch(() => {});
     }
     if (ext.videoBoost) {
       wc.executeJavaScript(`(() => {
