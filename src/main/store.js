@@ -20,7 +20,7 @@ function initStore(ctx) {
     proxyMode: 'auto', // 'auto' | 'direct' | 'proxy'
     width: 1160,
     height: 720,
-    extensions: { adBlock: true, allowCopy: false, darkAdapt: false, videoBoost: false, pageTranslate: false },
+    extensions: { adBlock: true, allowCopy: false, darkAdapt: true, videoBoost: false, pageTranslate: false },
   };
   let knownSubdomainApps = null;
   let multiProductRoots = null;
@@ -78,7 +78,7 @@ function initStore(ctx) {
       incognito: false,
       muted: false,
       rememberLastUrl: false,
-      extensions: { ...DEFAULT_SITE_PREF.extensions },
+      extensions: { ...DEFAULT_SITE_PREF.extensions, darkAdapt: false },
     };
   }
   function getWinSitePref(t) {
@@ -135,7 +135,7 @@ function initStore(ctx) {
     ctx.store.customSites = Array.isArray(ctx.store.customSites) ? ctx.store.customSites : [];
     scrubPrivateHistory(false);
     ctx.store.siteHealth = ctx.store.siteHealth && typeof ctx.store.siteHealth === 'object' ? ctx.store.siteHealth : {};
-    ctx.store.settings = Object.assign({ search: 'bing', theme: 'system', bingIdx: 0, dockSize: 48, permissionsAllow: true, sitePermRules: { camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'allow', clipboard: 'ask', mediaKeySystem: 'allow' }, notifications: { enabled: true, dnd: false, style: 'banner', sound: true, preview: 'always', badge: true, unreadFallback: true, cooldownSec: 12 }, passwordSave: true, passwordAutofill: true, passwordKeychainSync: true, downloadDir: '', downloadAsk: false, language: 'zh-CN', fontFamily: 'system', fontSize: 16, globalExtDefaults: { adBlock: true, allowCopy: false, darkAdapt: false, videoBoost: false }, extPinGlobalDefault: true, tabSleepEnabled: true, tabSleepMinutes: 30, tabSleepWhitelist: 'music.163.com, y.qq.com, qq.com, bilibili.com, qiye.163.com, 163.com, 126.com, yeah.net, exmail.qq.com, mail.google.com, outlook.live.com, outlook.office.com, mail.139.com', perfPreconnect: true, hwAccel: true, startupBehavior: 'blank', startupWorkspaceId: '', winCloseAction: 'ask', defaultBrowseMode: 'desktop', autoMobileWidth: 560, iconStyle: 'adaptive', weatherCity: '', smartProxy: true, customProxy: '', storeFeedUrl: '', hideDeadSites: false, weatherFields: { hiLo: true, feels: true, humidity: true, wind: false, uv: false, visibility: false }, customEngines: [], autoCheckUpdates: true, updateRepo: '', skippedUpdateVersion: '' }, ctx.store.settings);
+    ctx.store.settings = Object.assign({ search: 'bing', theme: 'system', bingIdx: 0, dockSize: 48, permissionsAllow: true, sitePermRules: { camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'allow', clipboard: 'ask', mediaKeySystem: 'allow' }, notifications: { enabled: true, dnd: false, style: 'banner', sound: true, preview: 'always', badge: true, unreadFallback: true, cooldownSec: 12 }, passwordSave: true, passwordAutofill: true, passwordKeychainSync: true, downloadDir: '', downloadAsk: false, language: 'zh-CN', fontFamily: 'system', fontSize: 16, globalExtDefaults: { adBlock: true, allowCopy: false, darkAdapt: true, videoBoost: false }, extPinGlobalDefault: true, tabSleepEnabled: true, tabSleepMinutes: 30, tabSleepWhitelist: 'music.163.com, y.qq.com, qq.com, bilibili.com, qiye.163.com, 163.com, 126.com, yeah.net, exmail.qq.com, mail.google.com, outlook.live.com, outlook.office.com, mail.139.com', perfPreconnect: true, hwAccel: true, startupBehavior: 'blank', startupWorkspaceId: '', winCloseAction: 'ask', defaultBrowseMode: 'desktop', autoMobileWidth: 560, iconStyle: 'adaptive', weatherCity: '', smartProxy: true, customProxy: '', storeFeedUrl: '', hideDeadSites: false, weatherFields: { hiLo: true, feels: true, humidity: true, wind: false, uv: false, visibility: false }, customEngines: [], autoCheckUpdates: true, updateRepo: '', skippedUpdateVersion: '' }, ctx.store.settings);
     ctx.store.passwords = Array.isArray(ctx.store.passwords) ? ctx.store.passwords : [];
     ctx.store.passwordNeverHosts = Array.isArray(ctx.store.passwordNeverHosts) ? ctx.store.passwordNeverHosts : [];
     if (safeStorage.isEncryptionAvailable()) {
@@ -165,7 +165,7 @@ function initStore(ctx) {
     }
     ctx.store.settings.sitePermRules = Object.assign({ camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'allow', clipboard: 'ask', mediaKeySystem: 'allow' }, ctx.store.settings.sitePermRules || {});
     ctx.store.settings.notifications = Object.assign({ enabled: true, dnd: false, style: 'banner', sound: true, preview: 'always', badge: true, unreadFallback: true, cooldownSec: 12 }, ctx.store.settings.notifications || {});
-    ctx.store.settings.globalExtDefaults = Object.assign({ adBlock: true, allowCopy: false, darkAdapt: false, videoBoost: false, pageTranslate: false }, ctx.store.settings.globalExtDefaults || {});
+    ctx.store.settings.globalExtDefaults = Object.assign({ adBlock: true, allowCopy: false, darkAdapt: true, videoBoost: false, pageTranslate: false }, ctx.store.settings.globalExtDefaults || {});
     ctx.store.settings.weatherFields = Object.assign({ hiLo: true, feels: true, humidity: true, wind: false, uv: false, visibility: false }, ctx.store.settings.weatherFields || {});
     ctx.store.settings.mcp = Object.assign({ enabled: true, port: 19527, token: '' }, ctx.store.settings.mcp || {});
     if (!ctx.store.profiles.some(p => p && (p.id === 'ai_default' || p.partition === 'persist:cayo_ai_agent'))) {
@@ -210,6 +210,13 @@ function initStore(ctx) {
         ctx.store.settings.sitePermRules.clipboard = 'ask';
       }
       ctx.store._migClipboardAsk = true;
+      saveStore();
+    }
+    if (!ctx.store._migDarkAdaptDefaultOn) {
+      if (!ctx.store.settings.darkAdaptUserSet && ctx.store.settings.globalExtDefaults.darkAdapt === false) {
+        ctx.store.settings.globalExtDefaults.darkAdapt = true;
+      }
+      ctx.store._migDarkAdaptDefaultOn = true;
       saveStore();
     }
     return ctx.store;

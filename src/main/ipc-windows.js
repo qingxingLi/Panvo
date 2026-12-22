@@ -753,6 +753,8 @@ function registerWindowsIpc(ctx) {
     }, durationMs);
     ctx.toastTimer?.unref?.();
   });
+  ipcMain.handle('theme:sweep', (e, payload) => ctx.playThemeSweep?.(payload) || { ok: false });
+  ipcMain.on('theme:sweep-stop', () => ctx.stopThemeSweep?.());
   ipcMain.on('edge:target', (e, t) => {
     const same = ctx.edgeTarget && t && ctx.edgeTarget.id === t.id;
     const prevRevealed = same ? !!ctx.edgeTarget._revealed : false;
@@ -786,6 +788,7 @@ function registerWindowsIpc(ctx) {
       if (ctx.switcherView) ctx.win.contentView.addChildView(ctx.switcherView);
       if (ctx.dockTipView) ctx.win.contentView.addChildView(ctx.dockTipView);
       if (ctx.toastView) ctx.win.contentView.addChildView(ctx.toastView);
+      if (ctx.themeSweepView) ctx.win.contentView.addChildView(ctx.themeSweepView);
     };
     const topId = list[list.length - 1];
     const isSingleRaise =
