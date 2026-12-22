@@ -407,20 +407,27 @@ function wireSettingsPane(body){
     });
     const extInst=main.querySelector('#set-ext-inst');
     const loadExtList=async()=>{
-      const list=await api.listExtensions().catch(()=>[]);
+      const [list,spList]=await Promise.all([
+        api.listExtensions().catch(()=>[]),
+        api.listSidePanelExts?.().catch(()=>[]),
+      ]);
+      const spIds=new Set((spList||[]).map(s=>s.id));
       const box=main.querySelector('#set-ext-list');
       if(box&&box.isConnected){
         box.innerHTML=list.length?list.map(x=>{
           const uiUrl=x.optionsUrl||x.popupUrl||'';
+          const hasSp=spIds.has(x.id);
           return `<div class="setrow">
             <span class="perm-ic" style="background:linear-gradient(180deg,#6366f1,#4f46e5)">${svg('puzzle',15)}</span>
             <span class="set-lbl">${esc(x.name)}</span>
             <div class="sp"></div>
             <div class="set-ctl">
+              ${hasSp?'<span class="perm-st sys">支持小窗</span>':''}
               <span class="perm-st ok">v${esc(x.version||'1.0')}</span>
-              ${uiUrl?`<select class="set-sel" data-ext-act="${esc(x.id)}" data-ext-url="${esc(uiUrl)}" data-ext-name="${esc(x.name)}" data-ext-path="${esc(x.path||'')}" data-gs-action="1">
+              ${(uiUrl||hasSp)?`<select class="set-sel" data-ext-act="${esc(x.id)}" data-ext-url="${esc(uiUrl)}" data-ext-name="${esc(x.name)}" data-ext-path="${esc(x.path||'')}" data-gs-action="1">
                 <option value="">操作…</option>
-                <option value="open">打开插件界面</option>
+                ${hasSp?'<option value="sidepanel">打开侧边小窗</option>':''}
+                ${uiUrl?'<option value="open">打开插件界面</option>':''}
                 <option value="remove">移除扩展</option>
               </select>`:`<button class="btn danger sm" data-rm-ext="${esc(x.id)}" data-rm-path="${esc(x.path||'')}">移除</button>`}
             </div>
@@ -428,7 +435,10 @@ function wireSettingsPane(body){
         }).join(''):'<div class="setrow" style="color:var(--muted)">尚未加载本地 Chrome 扩展</div>';
         upgradeGlassSelects(box);
         box.querySelectorAll('[data-ext-act]').forEach(sel=>sel.onchange=async()=>{
-          if(sel.value==='open'){
+          if(sel.value==='sidepanel'){
+            const r=await api.openExtSidePanel?.(sel.dataset.extAct).catch(()=>null);
+            if(r&&!r.ok)toast('打开小窗失败：'+(r.error||''));
+          }else if(sel.value==='open'){
             openWeb(sel.dataset.extUrl,sel.dataset.extName||'插件管理',true,sel,null,true,{newWindow:true});
           }else if(sel.value==='remove'){
             const rmId=sel.dataset.extAct;
