@@ -14,9 +14,7 @@ BUILT_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 printf '{"gitHash":"%s","builtAt":"%s"}\n' "$GIT_HASH" "$BUILT_AT" > "$ROOT/src/main/build-meta.json"
 
 rsync -a --delete --exclude '.DS_Store' "$ROOT/src/" "$APP/Contents/Resources/app/src/"
-if [ -d "$ROOT/extensions" ]; then
-  rsync -a --delete --exclude '.DS_Store' "$ROOT/extensions/" "$APP/Contents/Resources/app/extensions/"
-fi
+rm -rf "$APP/Contents/Resources/app/extensions"
 if [ -d "$ROOT/patches/electron-chrome-extensions" ] && [ -d "$APP/Contents/Resources/app/node_modules/electron-chrome-extensions/dist" ]; then
   rsync -a --exclude '.DS_Store' "$ROOT/patches/electron-chrome-extensions/" "$APP/Contents/Resources/app/node_modules/electron-chrome-extensions/dist/"
 fi
