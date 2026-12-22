@@ -428,6 +428,15 @@ app.whenReady().then(async () => {
       }
     };
     ctx.isMuseExtDir = isMuseExtDir;
+    const mv3CompatPreload = path.join(__dirname, 'mv3-compat-preload.js');
+    if (typeof ses.registerPreloadScript === 'function' && fs.existsSync(mv3CompatPreload)) {
+      try {
+        ses.registerPreloadScript({ type: 'service-worker', filePath: mv3CompatPreload });
+        ses.registerPreloadScript({ type: 'frame', filePath: mv3CompatPreload });
+      } catch (err) {
+        console.warn('[ext] registerPreloadScript mv3-compat failed:', err?.message || err);
+      }
+    }
     if (extApi && extApi.loadExtension) {
       const bundledCandidates = [
         path.join(__dirname, '..', 'extensions', 'muse-panvo-mod'),
