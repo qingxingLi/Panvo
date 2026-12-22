@@ -1638,7 +1638,10 @@ function closeOtherTabs(W,keepTabId){
 }
 async function addTabToWindow(W,url,title,noFocus=false){
   const same=(W.tabs||[]).find(t=>{const st=winState.find(x=>x.id===t.id);return (st?.url||t.url)===url});
-  if(same){switchWinTab(W,same.id,noFocus);return}
+  if(same){
+    if(!noFocus)switchWinTab(W,same.id,false);
+    return;
+  }
   let targetPlayerKey='';
   try{
     const pu=new URL(url);
@@ -1650,7 +1653,7 @@ async function addTabToWindow(W,url,title,noFocus=false){
       try{const cu=new URL(cur);return cu.origin+cu.pathname===targetPlayerKey}catch{return false}
     });
     if(playerTab){
-      switchWinTab(W,playerTab.id,noFocus);
+      if(!noFocus)switchWinTab(W,playerTab.id,false);
       const curUrl=(winState.find(x=>x.id===playerTab.id)?.url)||playerTab.url;
       if(curUrl!==url)api.navigate(playerTab.id,url);
       return;
@@ -1659,8 +1662,13 @@ async function addTabToWindow(W,url,title,noFocus=false){
   const cOpts={...(W.profileId?{profileId:W.profileId}:{}),...(noFocus?{extBackground:true}:{})};
   const newId=await api.createWin(url,W.siteKey,Object.keys(cOpts).length?cOpts:undefined);
   if(!W.el.isConnected||W.closing||!windows.has(W.el.dataset.key)){api.closeWin(newId);return}
-  if(W.id)api.winBounds(W.id,null);
   W.tabs.push({id:newId,url,title:title||url,favicon:''});
+  if(noFocus&&W.id){
+    renderWinTabs(W,true);
+    syncWebWindows();layoutViews();renderDock();
+    return;
+  }
+  if(W.id)api.winBounds(W.id,null);
   W.id=newId;W.url=url;W.title=title||url;
   W.el.querySelector('.pill-compact').dataset.pkey='';
   const pill=W.el.querySelector('.sitepill');

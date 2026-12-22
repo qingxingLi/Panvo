@@ -5,7 +5,12 @@ const fs = require('fs');
 const { sanitizePopHtml } = require('./utils');
 
 function registerWindowsIpc(ctx) {
-  ipcMain.handle('win:create', (e, url, siteKeyHint, opts) => ctx.createWin(url, siteKeyHint, undefined, !!opts?.incognito, opts?.profileId || '', opts?.initialBounds ? { initialBounds: opts.initialBounds } : undefined));
+  ipcMain.handle('win:create', (e, url, siteKeyHint, opts) => {
+    const createOpts = {};
+    if (opts?.initialBounds) createOpts.initialBounds = opts.initialBounds;
+    if (opts?.extBackground) createOpts.extBackground = true;
+    return ctx.createWin(url, siteKeyHint, undefined, !!opts?.incognito, opts?.profileId || '', Object.keys(createOpts).length ? createOpts : undefined);
+  });
   ipcMain.on('net:preconnect', (e, url) => {
     if (ctx.store?.settings?.perfPreconnect === false || !url) return;
     try { ctx.preconnectForUrl(session.fromPartition(ctx.PARTITION), url); } catch {}
@@ -105,6 +110,7 @@ function registerWindowsIpc(ctx) {
   ipcMain.handle('win:hide-now', (e, ids, detach = false) => {
     const list = Array.isArray(ids) ? ids : [ids];
     for (const id of list) {
+      if (ctx.linkPreviewOwnerId === id) ctx.hideLinkPreview?.(true, id);
       const t = ctx.wins.get(id);
       if (t && t.view && !t._closed) {
         try {
@@ -126,6 +132,7 @@ function registerWindowsIpc(ctx) {
     const t = ctx.wins.get(id);
     if (t && (t._closed || t._closing)) return;
     if (t && t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) return;
+    if (ctx.linkPreviewOwnerId && ctx.linkPreviewOwnerId !== id) ctx.hideLinkPreview?.(true);
     ctx.focusedId = id;
     if (t) {
       t.lastActiveAt = Date.now();
@@ -294,6 +301,7 @@ function registerWindowsIpc(ctx) {
     const t = ctx.wins.get(id);
     if (!t || t._closed || t._closing || !t.view || !t.view.webContents || t.view.webContents.isDestroyed()) return;
     if (t.aiManaged && t.aiLocation === 'drawer') {
+      if (ctx.linkPreviewOwnerId === id) ctx.hideLinkPreview?.(true, id);
       if (t.visible) {
         try { t.view.setVisible(false); } catch {}
         t.visible = false;
@@ -301,6 +309,7 @@ function registerWindowsIpc(ctx) {
       return;
     }
     if (!b || ctx.viewsHidden) {
+      if (ctx.linkPreviewOwnerId === id) ctx.hideLinkPreview?.(true, id);
       if (t.visible) {
         t.view.setVisible(false);
         t.visible = false;
@@ -390,8 +399,10 @@ function registerWindowsIpc(ctx) {
   });
   ipcMain.on('views:hidden', (e, hidden) => {
     ctx.viewsHidden = !!hidden;
-    if (ctx.viewsHidden) for (const t of ctx.wins.values()) { if (t.visible) { t.view.setVisible(false); t.visible = false; } }
-    else ctx.sendMain('relayout');
+    if (ctx.viewsHidden) {
+      ctx.hideLinkPreview?.(true);
+      for (const t of ctx.wins.values()) { if (t.visible) { t.view.setVisible(false); t.visible = false; } }
+    } else ctx.sendMain('relayout');
   });
   ipcMain.on('win:navigate', (e, id, text) => {
     const t = ctx.wins.get(id); if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) return;
@@ -621,6 +632,7 @@ function registerWindowsIpc(ctx) {
 
   ipcMain.on('switcher:show', (e, payload) => {
     if (!ctx.win || ctx.win.isDestroyed() || !payload) return;
+    if (!payload.idxOnly) ctx.hideLinkPreview?.(true);
     if (payload.idxOnly) {
       if (ctx.switcherView && ctx.switcherReady) {
         ctx.switcherView.webContents.executeJavaScript(`window.__setSwIdx && window.__setSwIdx(${payload.idx | 0})`).catch(() => {});
@@ -767,6 +779,7 @@ function registerWindowsIpc(ctx) {
     const raiseOverlays = () => {
       if (ctx.raiseSystemOverlays) { ctx.raiseSystemOverlays(); return; }
       if (ctx.edgeView) ctx.win.contentView.addChildView(ctx.edgeView);
+      if (ctx.linkPreviewView) ctx.win.contentView.addChildView(ctx.linkPreviewView);
       if (ctx.findView) ctx.win.contentView.addChildView(ctx.findView);
       if (ctx.popView) ctx.win.contentView.addChildView(ctx.popView);
       if (ctx.pwdPromptView) ctx.win.contentView.addChildView(ctx.pwdPromptView);
@@ -812,6 +825,7 @@ function registerWindowsIpc(ctx) {
   // sanitizePopHtml imported from ./main/utils
   ipcMain.on('pop:open', async (e, payload) => {
     if (!ctx.popView || !payload) return;
+    ctx.hideLinkPreview?.(true);
     const dark = nativeTheme.shouldUseDarkColors;
     const b = payload.bounds || { x: 100, y: 80, width: 316, height: 240 };
     const html = sanitizePopHtml(payload.html);
