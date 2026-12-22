@@ -814,12 +814,19 @@ test('Regression 12: ai-drawer renders clickable Muse unread alert card in #panv
   sandbox.window.panvoAiDrawer.init();
   assert.equal(typeof museEventCb, 'function', 'ai-drawer init must subscribe to api.onMuseSetupEvent');
 
-  // 1. Emit muse-unread-alert -> renders card in #panvo-alerts
+  // 1. Emit muse-unread-alert -> renders card in #panvo-alerts using standard .panvo-alert structure
   museEventCb({ type: 'muse-unread-alert', title: 'Muse（2 条未读）', body: '已整理好报告', unreadCount: 2 });
   assert.equal(alertsChildren.length, 1);
   const card = alertsChildren[0];
   assert.equal(card.dataset.museUnreadAlert, '1');
-  assert.ok(card.innerHTML.includes('Muse（2 条未读）') && card.innerHTML.includes('已整理好报告'));
+  assert.equal(card.className, 'panvo-alert is-ai panvo-muse-alert');
+  assert.ok(card.innerHTML.includes('class="panvo-alert-ic"'), 'must use standard .panvo-alert-ic avatar container');
+  assert.ok(card.innerHTML.includes('class="panvo-alert-txt"'), 'must use standard .panvo-alert-txt container');
+  assert.ok(card.innerHTML.includes('class="panvo-alert-site"'), 'must use standard .panvo-alert-site meta header');
+  assert.ok(card.innerHTML.includes('Muse') && card.innerHTML.includes('2 条未读') && card.innerHTML.includes('刚刚'));
+  assert.ok(card.innerHTML.includes('class="panvo-alert-body"') && card.innerHTML.includes('已整理好报告'));
+  assert.ok(card.innerHTML.includes('class="panvo-alert-btns"') && card.innerHTML.includes('class="pri"'));
+  assert.ok(!card.innerHTML.includes('panvo-alert-acts') && !card.innerHTML.includes('class="primary"'));
   assert.ok(layoutCalls >= 1);
 
   // 2. Clicking "展开 Muse" button dismisses card and calls api.toggleExtDrawer({ forceOpen: true })
@@ -828,9 +835,15 @@ test('Regression 12: ai-drawer renders clickable Muse unread alert card in #panv
   assert.equal(toggleCalls.length, 1);
   assert.equal(toggleCalls[0]?.forceOpen, true);
 
-  // 3. Emit alert again, then muse-unread-clear -> dismisses card automatically
-  museEventCb({ type: 'muse-unread-alert', title: 'Muse', body: '新消息' });
+  // 3. Emit alert with data:image avatar + task_done reason, then muse-unread-clear -> dismisses card automatically
+  museEventCb({ type: 'muse-unread-alert', title: 'Muse', body: '分析完成', reason: 'task_done', avatarSrc: 'data:image/png;base64,AAAA' });
   assert.equal(alertsChildren.length, 1);
+  assert.ok(alertsChildren[0].innerHTML.includes('任务完成') && alertsChildren[0].innerHTML.includes('data:image/png;base64,AAAA'));
   museEventCb({ type: 'muse-unread-clear' });
   assert.equal(alertsChildren.length, 0);
+
+  // 4. Scoped CSS check in src/styles/system-apps.css
+  const sysCss = fs.readFileSync(path.join(__dirname, '../src/styles/system-apps.css'), 'utf8');
+  assert.ok(sysCss.includes('.panvo-alert.panvo-muse-alert'), 'system-apps.css must define scoped .panvo-alert.panvo-muse-alert styles');
+  assert.ok(sysCss.includes('.panvo-alert.panvo-muse-alert .panvo-muse-pill'), 'system-apps.css must style the Muse unread capsule badge');
 });

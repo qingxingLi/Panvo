@@ -376,15 +376,18 @@
     if(!host||!ev)return;
     dismissMuseUnreadAlert();
     const escFn=typeof esc==='function'?esc:(s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
-    const title=String(ev.title||'Muse');
+    const unreadNum=Number.isFinite(Number(ev.unreadCount))?Math.max(0,Math.floor(Number(ev.unreadCount))):0;
+    const badgeText=ev.reason==='task_done'
+      ? '任务完成'
+      : (unreadNum>1?`${Math.min(999,unreadNum)} 条未读`:(unreadNum===1?'1 条未读':'新消息'));
     const body=String(ev.body||'收到新消息');
-    const av=typeof ev.avatarSrc==='string'&&ev.avatarSrc.startsWith('data:image/')
-      ? `<img src="${escFn(ev.avatarSrc)}" alt="Muse" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex:none">`
-      : `<span class="aid-dot" style="width:10px;height:10px;border-radius:50%;background:#6366f1;flex:none;margin-top:4px"></span>`;
+    const avInner=typeof ev.avatarSrc==='string'&&ev.avatarSrc.startsWith('data:image/')
+      ? `<img src="${escFn(ev.avatarSrc)}" alt="Muse">`
+      : `<span class="panvo-muse-fb" aria-hidden="true">M</span>`;
     const card=document.createElement('div');
-    card.className='panvo-alert is-ai';
+    card.className='panvo-alert is-ai panvo-muse-alert';
     card.dataset.museUnreadAlert='1';
-    card.innerHTML=`<div class="panvo-alert-top" style="cursor:pointer">${av}<div class="panvo-alert-meta"><div class="panvo-alert-title">${escFn(title)}</div><div class="panvo-alert-body">${escFn(body)}</div></div></div><div class="panvo-alert-acts"><button type="button" data-muse-alert-close="1">关闭</button><button type="button" class="primary" data-muse-alert-open="1">展开 Muse</button></div>`;
+    card.innerHTML=`<div class="panvo-alert-top"><div class="panvo-alert-ic">${avInner}</div><div class="panvo-alert-txt"><div class="panvo-alert-site"><span class="panvo-muse-head"><span class="panvo-muse-name">Muse</span><span class="panvo-muse-pill">${escFn(badgeText)}</span></span><span class="panvo-muse-time">刚刚</span></div><div class="panvo-alert-body">${escFn(body)}</div></div></div><div class="panvo-alert-btns"><button type="button" data-muse-alert-close="1">关闭</button><button type="button" class="pri" data-muse-alert-open="1">展开 Muse</button></div>`;
     const openMuse=()=>{
       dismissMuseUnreadAlert();
       api.toggleExtDrawer?.({forceOpen:true});
