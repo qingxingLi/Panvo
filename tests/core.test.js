@@ -1128,242 +1128,6 @@ test('windows: cold start auto-dismisses leftover stale Gateway chip from previo
   }
 });
 
-test('panvo-shim: forces visible state for prewarmed panel and isolates/purges stale pre-boot storage.session entries', async () => {
-  const vm = require('node:vm');
-  const shimSrc = fs.readFileSync(path.join(__dirname, '..', 'extensions', 'muse-panvo-mod', 'panvo-shim.js'), 'utf8');
-  const bootAt = Date.now();
-  const localData = {
-    '__panvo_sess__:muse.pairing': { target: { origin: 'https://muse.ai', vmId: 'vm_1' }, credentials: { vmId: 'vm_1' } },
-    '__panvo_sess_ts__:muse.pairing': bootAt - 120000,
-    '__panvo_sess__:muse.status': { node: { welcomed: true, registered: true, tabTasks: { 5: 'stale-old-task' } } },
-    '__panvo_sess_ts__:muse.status': bootAt - 5000,
-    '__panvo_sess__:muse.panelIntent': { windowId: 1, tabId: 5, ts: bootAt - 5000 },
-    '__panvo_sess_ts__:muse.panelIntent': bootAt - 5000,
-    '__panvo_sess__:muse.tabGrants': { tab_old: { tabId: 5, expiresAtMs: bootAt + 60000 } },
-    '__panvo_sess_ts__:muse.tabGrants': bootAt - 5000,
-    '__panvo_sess__:fresh.key': 'alive',
-    '__panvo_sess_ts__:fresh.key': bootAt + 10,
-    'muse.chatZoom': 100,
-  };
-  const doc = {
-    readyState: 'complete',
-    visibilityState: 'hidden',
-    hidden: true,
-    documentElement: null,
-    body: null,
-    querySelectorAll: () => [],
-  };
-  const connectedPorts = [];
-  const unloadListeners = [];
-  const sandbox = {
-    console,
-    Date,
-    URLSearchParams,
-    Promise,
-    Set,
-    Map,
-    Array,
-    Object,
-    Number,
-    String,
-    Boolean,
-    setTimeout,
-    clearTimeout,
-    setInterval,
-    clearInterval,
-    addEventListener: (ev, fn) => { if (ev === 'unload') unloadListeners.push(fn); },
-    document: doc,
-    location: { search: `?tabId=5&panvoBootAt=${bootAt}` },
-    navigator: { userAgent: 'Mozilla/5.0 Macintosh' },
-    __panvoExtCdp: { onEvent: () => {}, onDetach: () => {} },
-    chrome: {
-      storage: {
-        local: {
-          get: async (keys) => {
-            if (keys == null) return { ...localData };
-            const list = Array.isArray(keys) ? keys : [keys];
-            const out = {};
-            for (const k of list) if (Object.prototype.hasOwnProperty.call(localData, k)) out[k] = localData[k];
-            return out;
-          },
-          set: async (items) => { Object.assign(localData, items); },
-          remove: async (keys) => { for (const k of (Array.isArray(keys) ? keys : [keys])) delete localData[k]; },
-        },
-        onChanged: { addListener: () => {}, removeListener: () => {} },
-      },
-      runtime: {
-        id: 'muse-test',
-        getManifest: () => ({ version: '2.1.106' }),
-        onMessage: { addListener: () => {} },
-        sendMessage: () => {},
-        connect: ({ name }) => {
-          connectedPorts.push(name);
-          return { name, postMessage: () => {}, disconnect: () => {}, onDisconnect: { addListener: () => {} } };
-        },
-      },
-      tabs: {},
-    },
-  };
-  sandbox.globalThis = sandbox;
-  vm.runInNewContext(shimSrc, sandbox);
-
-  assert.equal(doc.visibilityState, 'visible', 'prewarmed panel must report visibilityState=visible so iframe.panel-frame mounts immediately');
-  assert.equal(doc.hidden, false, 'prewarmed panel must report hidden=false');
-  assert.ok(connectedPorts.includes('muse-ui'), 'panel shim must connect muse-ui keepalive port so background.js exits idle immediately on cold start');
-
-  // Stale ephemeral keys must be ignored on cold start while muse.pairing & fresh keys are preserved
-  const readRes = await sandbox.chrome.storage.session.get(['muse.pairing', 'muse.status', 'muse.panelIntent', 'muse.tabGrants', 'fresh.key']);
-  assert.equal(readRes['muse.pairing']?.target?.vmId, 'vm_1', 'cached muse.pairing must survive cold start to avoid 1-4s HTTP re-pairing');
-  assert.equal(readRes['muse.status'], undefined, 'stale pre-boot muse.status must be ignored on cold start');
-  assert.equal(readRes['muse.panelIntent'], undefined, 'stale pre-boot muse.panelIntent must be ignored on cold start');
-  assert.equal(readRes['muse.tabGrants'], undefined, 'stale pre-boot muse.tabGrants must be ignored on cold start');
-  assert.equal(readRes['fresh.key'], 'alive', 'fresh current-boot session key must be preserved');
-
-  // Background purge removes stale ephemeral keys from storage.local while leaving muse.pairing & non-session keys intact
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(localData['__panvo_sess__:muse.pairing']?.target?.vmId, 'vm_1');
-  assert.equal(localData['__panvo_sess__:muse.status'], undefined);
-  assert.equal(localData['__panvo_sess__:muse.panelIntent'], undefined);
-  assert.equal(localData['__panvo_sess__:muse.tabGrants'], undefined);
-  assert.equal(localData['__panvo_sess__:fresh.key'], 'alive');
-  assert.equal(localData['muse.chatZoom'], 100);
-  for (const fn of unloadListeners) fn();
-});
-
-test('panvo-shim: Service Worker fetch guard fast-fails non-JSON pairing fallback and retries primary muse.ai once', async () => {
-  const vm = require('node:vm');
-  const shimSrc = fs.readFileSync(path.join(__dirname, '..', 'extensions', 'muse-panvo-mod', 'panvo-shim.js'), 'utf8');
-  let primaryCalls = 0;
-  let fallbackCalls = 0;
-  let cancelledFallbackBody = false;
-  const mockFetch = async (url) => {
-    const s = String(url);
-    if (s.includes('production.museai.com/api/hatch/extension-pairing')) {
-      fallbackCalls++;
-      return {
-        ok: true,
-        status: 200,
-        headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'text/html; charset=utf-8' : '') },
-        body: { cancel: () => { cancelledFallbackBody = true; } },
-      };
-    }
-    if (s.includes('muse.ai/api/hatch/extension-pairing')) {
-      primaryCalls++;
-      if (primaryCalls === 1) throw new Error('cold_start_timeout');
-      return {
-        ok: true,
-        status: 200,
-        headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/json' : '') },
-        json: async () => ({ version: 2, vmId: 'vm_ok' }),
-      };
-    }
-    return { ok: true, status: 200, headers: { get: () => 'text/plain' } };
-  };
-  const swSandbox = {
-    console,
-    Date,
-    URLSearchParams,
-    Promise,
-    Set,
-    Map,
-    Array,
-    Object,
-    Number,
-    String,
-    Boolean,
-    Error,
-    Response,
-    AbortSignal,
-    setTimeout,
-    clearTimeout,
-    setInterval: () => 0,
-    clearInterval: () => {},
-    fetch: mockFetch,
-    chrome: {
-      storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} }, onChanged: { addListener: () => {}, removeListener: () => {} } },
-      runtime: { id: 'muse-sw-test', onConnect: { addListener: () => {} }, onMessage: { addListener: () => {} }, getManifest: () => ({ version: '2.1.106' }) },
-      tabs: {},
-    },
-  };
-  swSandbox.globalThis = swSandbox;
-  vm.runInNewContext(shimSrc, swSandbox);
-
-  const fbResp = await swSandbox.fetch('https://production.museai.com/api/hatch/extension-pairing', { method: 'POST' });
-  assert.equal(fallbackCalls, 1);
-  assert.equal(cancelledFallbackBody, true, 'non-JSON HTTP 200 fallback body must be cancelled immediately');
-  assert.equal(fbResp.status, 503, 'non-JSON HTTP 200 fallback must fast-fail as 503 instead of pairing_http_200');
-
-  const priResp = await swSandbox.fetch('https://muse.ai/api/hatch/extension-pairing', { method: 'POST' });
-  assert.equal(primaryCalls, 2, 'primary muse.ai pairing must auto-retry once on cold-start failure');
-  assert.equal(priResp.status, 200);
-  const body = await priResp.json();
-  assert.equal(body.vmId, 'vm_ok');
-});
-
-test('panvo-shim: mirrors and re-hydrates muse.pairing across cold starts even when native chrome.storage.session is frozen', async () => {
-  const vm = require('node:vm');
-  const shimSrc = fs.readFileSync(path.join(__dirname, '..', 'extensions', 'muse-panvo-mod', 'panvo-shim.js'), 'utf8');
-  const bgSrc = fs.readFileSync(path.join(__dirname, '..', 'extensions', 'muse-panvo-mod', 'background.js'), 'utf8');
-  assert.ok(bgSrc.includes('globalThis.__panvoPairing'), 'background.js W/Xc/Zc must route muse.pairing through __panvoPairing');
-  const localData = {};
-  const makeSessionStore = () => {
-    const data = {};
-    return Object.freeze({
-      get: async (keys) => {
-        if (keys == null) return { ...data };
-        const list = Array.isArray(keys) ? keys : (typeof keys === 'string' ? [keys] : Object.keys(keys));
-        const out = {};
-        for (const k of list) if (Object.prototype.hasOwnProperty.call(data, k)) out[k] = data[k];
-        return out;
-      },
-      set: async (items) => { Object.assign(data, items); },
-      remove: async (keys) => { for (const k of (Array.isArray(keys) ? keys : [keys])) delete data[k]; },
-      clear: async () => { for (const k of Object.keys(data)) delete data[k]; },
-    });
-  };
-  const makeSwSandbox = () => {
-    const sb = {
-      console, Date, URLSearchParams, Promise, Set, Map, Array, Object, Number, String, Boolean, Error,
-      setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
-      chrome: {
-        storage: Object.freeze({
-          session: makeSessionStore(),
-          local: {
-            get: async (keys) => {
-              const list = Array.isArray(keys) ? keys : [keys];
-              const out = {};
-              for (const k of list) if (Object.prototype.hasOwnProperty.call(localData, k)) out[k] = localData[k];
-              return out;
-            },
-            set: async (items) => { Object.assign(localData, items); },
-            remove: async (keys) => { for (const k of (Array.isArray(keys) ? keys : [keys])) delete localData[k]; },
-          },
-          onChanged: { addListener: () => {}, removeListener: () => {} },
-        }),
-        runtime: { id: 'muse-sw-test', onConnect: { addListener: () => {} }, onMessage: { addListener: () => {} }, sendMessage: () => {}, getManifest: () => ({ version: '2.1.106' }) },
-        tabs: {},
-      },
-    };
-    sb.globalThis = sb;
-    vm.runInNewContext(shimSrc, sb);
-    return sb;
-  };
-
-  // Boot 1: save muse.pairing via __panvoPairing -> mirrored into storage.local
-  const boot1 = makeSwSandbox();
-  await boot1.__panvoPairing.set({ target: { origin: 'https://muse.ai', vmId: 'vm_42' }, credentials: { vmId: 'vm_42' } });
-  assert.ok(localData.__panvo_muse_pairing_v1__, 'muse.pairing must be mirrored into storage.local');
-
-  // Boot 2: fresh empty frozen native storage.session -> transparently re-hydrated from storage.local
-  const boot2 = makeSwSandbox();
-  const hydrated = await boot2.__panvoPairing.get();
-  assert.equal(hydrated?.credentials?.vmId, 'vm_42', 'cold start must hydrate cached muse.pairing from storage.local');
-
-  // Explicit remove (e.g. sign-out) purges the persisted mirror too
-  await boot2.__panvoPairing.remove();
-  assert.equal(localData.__panvo_muse_pairing_v1__, undefined, 'removing muse.pairing must purge persisted mirror');
-});
-
 test('electron-chrome-extensions patch: registers crx-i18n-bundle sync IPC on MV3 ServiceWorker ipc to prevent 30s freeze', () => {
   const patchPath = path.join(__dirname, '..', 'patches', 'electron-chrome-extensions', 'cjs', 'index.js');
   const distPath = path.join(__dirname, '..', 'node_modules', 'electron-chrome-extensions', 'dist', 'cjs', 'index.js');
@@ -1371,8 +1135,10 @@ test('electron-chrome-extensions patch: registers crx-i18n-bundle sync IPC on MV
   assert.equal(fs.readFileSync(distPath, 'utf8'), patchSrc, 'node_modules copy must match patches/electron-chrome-extensions/cjs/index.js');
   assert.ok(patchSrc.includes('serviceWorker.ipc.on("crx-i18n-bundle"'), 'ServiceWorker ipc must handle crx-i18n-bundle sync IPC');
 
-  // Verify the runtime handler sets event.returnValue synchronously with real Muse _locales messages
-  const museExtDir = path.join(__dirname, '..', 'extensions', 'muse-panvo-mod');
+  // Verify the runtime handler sets event.returnValue synchronously with extension _locales messages
+  const museExtDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-crx-i18n-'));
+  fs.mkdirSync(path.join(museExtDir, '_locales', 'en'), { recursive: true });
+  fs.writeFileSync(path.join(museExtDir, '_locales', 'en', 'messages.json'), JSON.stringify({ appName: { message: 'Sample Ext' } }));
   const swIpcListeners = new Map();
   const swStatusCbs = [];
   const fakeWorker = {
@@ -1437,12 +1203,13 @@ test('electron-chrome-extensions patch: registers crx-i18n-bundle sync IPC on MV
     handler(syncEvent, 'jnakhhjmpmoohbjgfccbccfoifnmbdjd');
     assert.ok(syncEvent.returnValue && typeof syncEvent.returnValue === 'object', 'event.returnValue must be set synchronously');
     assert.equal(syncEvent.returnValue.uiLanguage, 'zh-CN');
-    assert.ok(Object.keys(syncEvent.returnValue.messages || {}).length > 0, 'bundled Muse i18n messages must be returned');
+    assert.ok(Object.keys(syncEvent.returnValue.messages || {}).length > 0, 'extension i18n messages must be returned');
   } finally {
     Module._load = origLoad;
     if (prevReg !== undefined) globalThis.__cayoCrxI18nRegistered = prevReg;
     else delete globalThis.__cayoCrxI18nRegistered;
     delete require.cache[require.resolve(patchPath)];
+    fs.rmSync(museExtDir, { recursive: true, force: true });
   }
 });
 

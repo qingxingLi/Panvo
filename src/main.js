@@ -438,44 +438,14 @@ app.whenReady().then(async () => {
       }
     }
     if (extApi && extApi.loadExtension) {
-      const bundledCandidates = [
-        path.join(__dirname, '..', 'extensions', 'muse-panvo-mod'),
-        process.resourcesPath ? path.join(process.resourcesPath, 'app', 'extensions', 'muse-panvo-mod') : '',
-      ].filter(Boolean);
-      let bundledMuseDir = '';
-      for (const cand of bundledCandidates) {
-        const d = ctx.findManifestDir?.(cand) || cand;
-        if (d && fs.existsSync(path.join(d, 'manifest.json'))) {
-          bundledMuseDir = d;
-          break;
-        }
-      }
-      const allowExternalMuse = process.env.PANVO_EXTERNAL_MUSE === '1';
-      if (bundledMuseDir && !allowExternalMuse) {
-        try {
-          await extApi.loadExtension(bundledMuseDir, { allowFileAccess: true });
-          loadedAnyExt = true;
-        } catch (err) {
-          console.warn('[ext] load bundled Muse extension failed:', bundledMuseDir, err?.message || err);
-        }
-      }
       for (const rawDir of ctx.store.chromeExtensions || []) {
         const dir = ctx.findManifestDir(rawDir) || rawDir;
         if (!dir || !fs.existsSync(dir)) continue;
-        if (bundledMuseDir && !allowExternalMuse && isMuseExtDir(dir)) continue;
         try {
           await extApi.loadExtension(dir, { allowFileAccess: true });
           loadedAnyExt = true;
         } catch (err) {
           console.warn('[ext] loadExtension failed:', dir, err?.message || err);
-        }
-      }
-      if (!ctx.findMuseExtension?.() && bundledMuseDir) {
-        try {
-          await extApi.loadExtension(bundledMuseDir, { allowFileAccess: true });
-          loadedAnyExt = true;
-        } catch (err) {
-          console.warn('[ext] load bundled Muse extension fallback failed:', bundledMuseDir, err?.message || err);
         }
       }
       if (loadedAnyExt) {
