@@ -12,11 +12,10 @@
   </p>
 
   <p>
-    <a href="#download--install-macos--windows"><strong>⬇ Download V1.0.8 for macOS / Windows</strong></a>
+    <a href="#download--install-macos--windows"><strong>⬇ Download Latest for macOS / Windows</strong></a>
   </p>
 
   <p>
-    <code>V1.0.8 (1.0.8)</code> ·
     <code>macOS 13+ &amp; Windows x64/arm64</code> ·
     <code>Built-in Muse AI &amp; Local MCP</code> ·
     <code>Non-Commercial License</code>
@@ -48,16 +47,16 @@
 
 ### macOS (Apple Silicon, macOS 13+)
 
-1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download **`Panvo-1.0.8-arm64.dmg`** along with its **`Panvo-1.0.8-arm64.dmg.sha256`** checksum file.
+1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download **`Panvo-*-arm64.dmg`** along with its **`Panvo-*-arm64.dmg.sha256`** checksum file.
 2. *(Optional)* Verify the download integrity before mounting:
    ```bash
-   shasum -a 256 -c Panvo-1.0.8-arm64.dmg.sha256
+   shasum -a 256 -c Panvo-*-arm64.dmg.sha256
    ```
 3. Open the `.dmg` file and drag **Panvo.app** into `/Applications`.
 
 ### Windows (x64 / arm64)
 
-1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download the installer (**`Panvo-Setup-1.0.8-win-x64.exe`** / **`arm64`**) or portable archive (**`.zip`**) along with its `.sha256` checksum.
+1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download the installer (**`Panvo-Setup-*-win-x64.exe`** / **`arm64`**) or portable archive (**`.zip`**) along with its `.sha256` checksum.
 2. Run the installer (or extract the portable ZIP) and launch **Panvo**. *(On first launch, Windows SmartScreen may show an unsigned-app notice; click **More info → Run anyway**.)*
 
 ### First Launch (No Apple Developer Certificate — How to Open)
@@ -78,7 +77,7 @@ Choose either method below (one-time setup after installing to `/Applications`):
   3. Confirm with Touch ID or your macOS password, then click **Open**.
   *(On macOS 13–14, you can also Right-Click `/Applications/Panvo.app` → **Open** → **Open**.)*
 
-> **Intel Macs**: Prebuilt V1.0 DMG targets Apple Silicon (`arm64`). Intel users can build locally using [Build from Source](#build-from-source).
+> **Intel Macs**: Prebuilt DMG targets Apple Silicon (`arm64`). Intel users can build locally using [Build from Source](#build-from-source).
 >
 > **Naming Note**: Panvo was originally developed under the working name **Cayo**. To preserve backward compatibility with existing local user profiles, cookies, and CSS/session keys, some internal identifiers (such as storage partition names and wallpaper filenames) still contain `cayo`.
 
