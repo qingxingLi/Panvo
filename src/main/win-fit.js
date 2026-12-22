@@ -59,35 +59,52 @@ function initWinFit(ctx) {
       try { t.view.webContents.setZoomFactor(targetZoom); } catch {}
     }
   }
-  const MEASURE_CONTENT_W_JS = `(() => {
+  function buildMeasureContentWJs(skipScanOnMobileVp = false) {
+    return `(() => {
     const vw = window.innerWidth || 0;
-    const de = document.documentElement, bd = document.body;
     const vpMeta = document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '';
     const hasMobileVp = /width\\s*=\\s*device-width/i.test(vpMeta);
+    if (vw <= 120 || (${skipScanOnMobileVp ? 'true' : 'false'} && hasMobileVp)) {
+      return { vw, sw: vw, contentW: 0, hasMobileVp };
+    }
+    const de = document.documentElement, bd = document.body;
     const deOx = de ? getComputedStyle(de).overflowX : '';
     const bdOx = bd ? getComputedStyle(bd).overflowX : '';
     const rootClipped = deOx === 'hidden' || deOx === 'clip' || bdOx === 'hidden' || bdOx === 'clip';
-    let sw = rootClipped ? vw : Math.max(de ? de.scrollWidth : 0, bd ? bd.scrollWidth : 0);
+    const rawSw = Math.max(de ? de.scrollWidth : 0, bd ? bd.scrollWidth : 0);
+    const rawSh = Math.max(de ? de.scrollHeight : 0, bd ? bd.scrollHeight : 0);
+    const appEl = document.getElementById('app') || document.getElementById('root') || document.getElementById('i_cecream');
+    const sig = vw + '|' + (rootClipped ? 1 : 0) + '|' + rawSw + '|' + rawSh + '|' + (bd ? bd.childElementCount : 0) + '|' + (appEl ? appEl.childElementCount : 0) + '|' + (hasMobileVp ? 1 : 0) + '|' + location.href;
+    const prev = window.__panvoFitCache;
+    if (prev && prev.sig === sig) {
+      return { vw: prev.vw, sw: prev.sw, contentW: prev.contentW, hasMobileVp: prev.hasMobileVp };
+    }
+    let sw = rootClipped ? vw : rawSw;
     let contentW = 0;
     const sels = 'body > *, #app > *, #i_cecream > *, header, nav, main, [class*="header"], [class*="layout"], [class*="container"], [class*="wrapper"]';
     const nodes = document.querySelectorAll(sels);
     const cap = Math.min(nodes.length, 60);
+    const clippedCache = new WeakMap();
+    const isAncestorClipped = (el) => {
+      const p = el.parentElement;
+      if (!p || p === de || p === bd) return false;
+      const hit = clippedCache.get(p);
+      if (hit !== undefined) return hit;
+      const ox = getComputedStyle(p).overflowX;
+      const res = (ox === 'hidden' || ox === 'clip' || ox === 'auto' || ox === 'scroll') || isAncestorClipped(p);
+      clippedCache.set(p, res);
+      return res;
+    };
     for (let i = 0; i < cap; i++) {
       const el = nodes[i];
-      const st = getComputedStyle(el);
-      if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 200 || r.height < 20) continue;
       if (r.right <= 0 || r.left >= vw) continue;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) continue;
       if (st.position === 'fixed' && r.width <= vw) continue;
       if (st.position === 'absolute' && r.width > vw * 1.8) continue;
-      let clipped = false, p = el.parentElement;
-      while (p && p !== de && p !== bd) {
-        const ox = getComputedStyle(p).overflowX;
-        if (ox === 'hidden' || ox === 'clip' || ox === 'auto' || ox === 'scroll') { clipped = true; break; }
-        p = p.parentElement;
-      }
-      if (clipped) continue;
+      if (isAncestorClipped(el)) continue;
       const mw = parseFloat(st.minWidth) || 0;
       const validMw = (mw > 200 && mw <= 2200) ? Math.ceil(mw) : 0;
       if (!rootClipped) sw = Math.max(sw, Math.ceil(r.right), validMw);
@@ -95,103 +112,122 @@ function initWinFit(ctx) {
       if (validMw) contentW = Math.max(contentW, validMw);
       if (r.width < vw - 16) contentW = Math.max(contentW, Math.ceil(r.width));
     }
+    window.__panvoFitCache = { sig, vw, sw, contentW, hasMobileVp };
     return { vw, sw, contentW, hasMobileVp };
   })()`;
+  }
+  const MEASURE_CONTENT_W_JS = buildMeasureContentWJs(false);
+  const MEASURE_CONTENT_W_MOBILE_JS = buildMeasureContentWJs(true);
   async function applyAutoFit(t) {
     if (!t || !t.view || t.view.webContents.isDestroyed()) return;
+    if (t._autoFitRunning) {
+      t._autoFitPending = true;
+      return;
+    }
+    t._autoFitRunning = true;
+    t._autoFitPending = false;
     const wc = t.view.webContents;
-    if (t.aiManaged && t.aiPip) {
-      const availW = t.bounds?.width || 0;
-      if (availW < 80) {
-        const z = calcAiPipZoom(t, 240);
-        t.zoom = z; t.effectiveZoom = z;
-        try { if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z); } catch {}
+    try {
+      if (t.aiManaged && t.aiPip) {
+        const availW = t.bounds?.width || 0;
+        if (availW < 80) {
+          const z = calcAiPipZoom(t, 240);
+          t.zoom = z; t.effectiveZoom = z;
+          try { if (Math.abs((wc.getZoomFactor() || 1) - z) >= 0.01) wc.setZoomFactor(z); } catch {}
+          return;
+        }
+        try {
+          let curZoom = wc.getZoomFactor() || 1;
+          if (curZoom > 0.45) {
+            const initZ = calcAiPipZoom(t, availW);
+            curZoom = initZ;
+            t.zoom = initZ; t.effectiveZoom = initZ;
+            wc.setZoomFactor(initZ);
+          }
+          const m = await wc.executeJavaScript(MEASURE_CONTENT_W_JS).catch(() => null);
+          if (t._closed || !t.aiPip || wc.isDestroyed()) return;
+          if (m && m.vw > 120) {
+            if (m.sw > m.vw + 12) t.pipContentW = Math.ceil(m.sw);
+            else if (t.pipContentW && m.vw >= t.pipContentW && curZoom >= calcAiPipZoom({ pipContentW: 0 }, availW) - 0.01) t.pipContentW = 0;
+            t._lastFitW = availW;
+          }
+          const nextZoom = calcAiPipZoom(t, availW);
+          t.zoom = nextZoom; t.effectiveZoom = nextZoom;
+          if (Math.abs(nextZoom - (wc.getZoomFactor() || 1)) >= 0.015) {
+            wc.setZoomFactor(nextZoom);
+          }
+          ctx.sendState();
+        } catch {}
+        return;
+      }
+      const isAiExpanded = !!(t.aiManaged && !t.aiPip);
+      const pref = isAiExpanded ? { autoFit: t.aiAutoFit !== false, zoom: t.aiNormalZoom || 1, browseMode: 'desktop' } : ctx.getSitePref(t.siteKey);
+      const autoFit = isAiExpanded ? (t.aiAutoFit !== false) : (t.autoFit !== false);
+      const baseZoom = Math.min(2.5, Math.max(0.5, Number(isAiExpanded ? (t.aiNormalZoom || 1) : (t.zoom || 1)) || 1));
+      if (!autoFit || !t.bounds || t.bounds.width < 200) {
+        t.effectiveZoom = baseZoom;
+        try { wc.setZoomFactor(baseZoom); } catch {}
+        ctx.sendState();
         return;
       }
       try {
         let curZoom = wc.getZoomFactor() || 1;
-        if (curZoom > 0.45) {
-          const initZ = calcAiPipZoom(t, availW);
-          curZoom = initZ;
-          t.zoom = initZ; t.effectiveZoom = initZ;
-          wc.setZoomFactor(initZ);
+        if (isAiExpanded && curZoom < 0.5) {
+          curZoom = baseZoom;
+          t.zoom = baseZoom;
+          t.effectiveZoom = baseZoom;
+          try { wc.setZoomFactor(baseZoom); } catch {}
         }
-        const m = await wc.executeJavaScript(MEASURE_CONTENT_W_JS).catch(() => null);
-        if (t._closed || !t.aiPip || wc.isDestroyed()) return;
-        if (m && m.vw > 120) {
-          if (m.sw > m.vw + 12) t.pipContentW = Math.ceil(m.sw);
-          else if (t.pipContentW && m.vw >= t.pipContentW && curZoom >= calcAiPipZoom({ pipContentW: 0 }, availW) - 0.01) t.pipContentW = 0;
+        const mobileModeActive = !isAiExpanded && isMobileActive(t, pref);
+        const m = await wc.executeJavaScript(mobileModeActive ? MEASURE_CONTENT_W_MOBILE_JS : MEASURE_CONTENT_W_JS).catch(() => null);
+        if (t._closed || (t.aiManaged && t.aiPip) || wc.isDestroyed()) return;
+        if (m && m.vw > 200) {
+          t.isMobileViewport = !!m.hasMobileVp;
+          if (mobileModeActive && m.hasMobileVp) {
+            t.naturalContentW = 0;
+            if (Math.abs(curZoom - baseZoom) >= 0.02) {
+              t.effectiveZoom = baseZoom;
+              wc.setZoomFactor(baseZoom);
+            }
+            ctx.sendState();
+            return;
+          }
+          const availW = t.bounds.width;
+          if (m.sw > m.vw + 12) {
+            t.naturalContentW = Math.ceil(m.sw);
+          } else if (t.naturalContentW) {
+            const cw = Number(m.contentW) || 0;
+            if (cw > 200 && cw + 12 < t.naturalContentW) {
+              t.naturalContentW = cw * baseZoom <= availW + 12 ? 0 : Math.ceil(cw);
+            } else if (m.vw >= t.naturalContentW && availW >= t.naturalContentW * baseZoom - 12) {
+              t.naturalContentW = 0;
+            } else if (cw === 0 && curZoom < baseZoom - 0.03 && (t._fitResetCount || 0) < 2) {
+              t._fitResetCount = (t._fitResetCount || 0) + 1;
+              t.naturalContentW = 0;
+            }
+          }
           t._lastFitW = availW;
-        }
-        const nextZoom = calcAiPipZoom(t, availW);
-        t.zoom = nextZoom; t.effectiveZoom = nextZoom;
-        if (Math.abs(nextZoom - (wc.getZoomFactor() || 1)) >= 0.015) {
-          wc.setZoomFactor(nextZoom);
-        }
-        ctx.sendState();
-      } catch {}
-      return;
-    }
-    const isAiExpanded = !!(t.aiManaged && !t.aiPip);
-    const pref = isAiExpanded ? { autoFit: t.aiAutoFit !== false, zoom: t.aiNormalZoom || 1, browseMode: 'desktop' } : ctx.getSitePref(t.siteKey);
-    const autoFit = isAiExpanded ? (t.aiAutoFit !== false) : (t.autoFit !== false);
-    const baseZoom = Math.min(2.5, Math.max(0.5, Number(isAiExpanded ? (t.aiNormalZoom || 1) : (t.zoom || 1)) || 1));
-    if (!autoFit || !t.bounds || t.bounds.width < 200) {
-      t.effectiveZoom = baseZoom;
-      try { wc.setZoomFactor(baseZoom); } catch {}
-      ctx.sendState();
-      return;
-    }
-    try {
-      let curZoom = wc.getZoomFactor() || 1;
-      if (isAiExpanded && curZoom < 0.5) {
-        curZoom = baseZoom;
-        t.zoom = baseZoom;
-        t.effectiveZoom = baseZoom;
-        try { wc.setZoomFactor(baseZoom); } catch {}
-      }
-      const m = await wc.executeJavaScript(MEASURE_CONTENT_W_JS).catch(() => null);
-      if (t._closed || (t.aiManaged && t.aiPip) || wc.isDestroyed()) return;
-      if (m && m.vw > 200) {
-        t.isMobileViewport = !!m.hasMobileVp;
-        if (!isAiExpanded && isMobileActive(t, pref) && m.hasMobileVp) {
-          t.naturalContentW = 0;
-          if (Math.abs(curZoom - baseZoom) >= 0.02) {
+          const neededW = (t.naturalContentW || 0) * baseZoom;
+          if (t.naturalContentW && neededW > availW + 12) {
+            const nextZoom = Math.max(0.58, Math.min(baseZoom, +((availW - 4) / t.naturalContentW).toFixed(2)));
+            if (Math.abs(nextZoom - curZoom) >= 0.03) {
+              t.effectiveZoom = nextZoom;
+              wc.setZoomFactor(nextZoom);
+            }
+          } else if (Math.abs(curZoom - baseZoom) >= 0.03) {
             t.effectiveZoom = baseZoom;
             wc.setZoomFactor(baseZoom);
           }
-          ctx.sendState();
-          return;
         }
-        const availW = t.bounds.width;
-        if (m.sw > m.vw + 12) {
-          t.naturalContentW = Math.ceil(m.sw);
-        } else if (t.naturalContentW) {
-          const cw = Number(m.contentW) || 0;
-          if (cw > 200 && cw + 12 < t.naturalContentW) {
-            t.naturalContentW = cw * baseZoom <= availW + 12 ? 0 : Math.ceil(cw);
-          } else if (m.vw >= t.naturalContentW && availW >= t.naturalContentW * baseZoom - 12) {
-            t.naturalContentW = 0;
-          } else if (cw === 0 && curZoom < baseZoom - 0.03 && (t._fitResetCount || 0) < 2) {
-            t._fitResetCount = (t._fitResetCount || 0) + 1;
-            t.naturalContentW = 0;
-          }
-        }
-        t._lastFitW = availW;
-        const neededW = (t.naturalContentW || 0) * baseZoom;
-        if (t.naturalContentW && neededW > availW + 12) {
-          const nextZoom = Math.max(0.58, Math.min(baseZoom, +((availW - 4) / t.naturalContentW).toFixed(2)));
-          if (Math.abs(nextZoom - curZoom) >= 0.03) {
-            t.effectiveZoom = nextZoom;
-            wc.setZoomFactor(nextZoom);
-          }
-        } else if (Math.abs(curZoom - baseZoom) >= 0.03) {
-          t.effectiveZoom = baseZoom;
-          wc.setZoomFactor(baseZoom);
-        }
+        ctx.sendState();
+      } catch {}
+    } finally {
+      t._autoFitRunning = false;
+      if (t._autoFitPending && !t._closed && t.view && !t.view.webContents.isDestroyed()) {
+        t._autoFitPending = false;
+        setImmediate(() => applyAutoFit(t));
       }
-      ctx.sendState();
-    } catch {}
+    }
   }
   async function applySiteExtensions(t) {
     if (!t || !t.view || t.view.webContents.isDestroyed()) return;
