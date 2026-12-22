@@ -7,7 +7,7 @@ function applyTheme(dark){
   if(gtt){gtt.classList.toggle('is-dark',!!dark);gtt.setAttribute('aria-checked',String(!!dark));}
 }
 const PANVO_THEME_TURN={
-  gather:120,hold:1,strike:1,snap:180,release:120,run:520,ramp:80,peek:0.08,
+  gather:220,hold:1,strike:1,snap:180,release:160,run:950,ramp:110,peek:0.08,
   tight:28,curve:0.12,alpha:1.05,brightness:1.15,dim:1.15,swell:0.15,tones:0,soft:1.2,dusk:0.06
 };
 const PANVO_THEME_PALETTE={
@@ -113,8 +113,9 @@ function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
   if(!force&&nextDark===document.body.classList.contains('dark')){applyTheme(nextDark);onFrozen?.();return;}
   if(document.hidden||matchMedia('(prefers-reduced-motion: reduce)').matches){applyTheme(nextDark);onFrozen?.();return;}
   if(panvoSweepAbort){panvoSweepAbort();panvoSweepAbort=null;}
+  const hasOverlayApi=typeof api!=='undefined'&&typeof api?.playThemeSweep==='function';
   const b=panvoSweepBandOf();
-  if(!b){applyTheme(nextDark);onFrozen?.();return;}
+  if(!b&&!hasOverlayApi){applyTheme(nextDark);onFrozen?.();return;}
   const S=PANVO_THEME_TURN;
   const pal=PANVO_THEME_PALETTE[nextDark?'dark':'light'];
   const cl=(v,lo=0,hi=1)=>Math.min(hi,Math.max(lo,v));
@@ -137,27 +138,33 @@ function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
     pts.push(`${(1.02*W).toFixed(1)}px ${((pos+3)*H).toFixed(1)}px`,`${(-0.02*W).toFixed(1)}px ${((pos+3)*H).toFixed(1)}px`);
     return `polygon(${pts.join(', ')})`;
   };
-  const{canvas,gl,at}=b;
   const root=document.documentElement;
-  canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);
-  canvas.style.width=`${W}px`;canvas.style.height=`${H}px`;
-  gl.viewport(0,0,canvas.width,canvas.height);
-  gl.uniform2f(at.uRes,canvas.width,canvas.height);
-  gl.uniform1f(at.uTight,S.tight);
-  gl.uniform2f(at.uTravel,travel.start,travel.end);
-  gl.uniform1f(at.uHue,b.hue);
-  gl.uniform1f(at.uBrightness,nextDark?S.dim:S.brightness);
-  gl.uniform1f(at.uSwell,S.swell);
-  gl.uniform1f(at.uCurve,S.curve);
-  gl.uniform1f(at.uCenter,center);
-  gl.uniform2f(at.uOrigin,ox*dpr,oy*dpr);
-  gl.uniform1f(at.uTones,S.tones);
-  gl.uniform3f(at.uPalA,pal.a[0],pal.a[1],pal.a[2]);
-  gl.uniform3f(at.uPalB,pal.b[0],pal.b[1],pal.b[2]);
-  gl.uniform3f(at.uPalC,pal.c[0],pal.c[1],pal.c[2]);
-  gl.uniform3f(at.uPalD,pal.d[0],pal.d[1],pal.d[2]);
-  gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
-  if(!canvas.isConnected)document.body.appendChild(canvas);
+  let useLocalCanvas=false;
+  const initLocalCanvas=()=>{
+    if(!b||useLocalCanvas)return;
+    const{canvas,gl,at}=b;
+    canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);
+    canvas.style.width=`${W}px`;canvas.style.height=`${H}px`;
+    gl.viewport(0,0,canvas.width,canvas.height);
+    gl.uniform2f(at.uRes,canvas.width,canvas.height);
+    gl.uniform1f(at.uTight,S.tight);
+    gl.uniform2f(at.uTravel,travel.start,travel.end);
+    gl.uniform1f(at.uHue,b.hue);
+    gl.uniform1f(at.uBrightness,nextDark?S.dim:S.brightness);
+    gl.uniform1f(at.uSwell,S.swell);
+    gl.uniform1f(at.uCurve,S.curve);
+    gl.uniform1f(at.uCenter,center);
+    gl.uniform2f(at.uOrigin,ox*dpr,oy*dpr);
+    gl.uniform1f(at.uTones,S.tones);
+    gl.uniform3f(at.uPalA,pal.a[0],pal.a[1],pal.a[2]);
+    gl.uniform3f(at.uPalB,pal.b[0],pal.b[1],pal.b[2]);
+    gl.uniform3f(at.uPalC,pal.c[0],pal.c[1],pal.c[2]);
+    gl.uniform3f(at.uPalD,pal.d[0],pal.d[1],pal.d[2]);
+    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+    if(!canvas.isConnected)document.body.appendChild(canvas);
+    useLocalCanvas=true;
+  };
+  if(!hasOverlayApi)initLocalCanvas();
   themeSweepLockUntil=Date.now()+S.gather+S.run+160;
   panvoSweepPlaying=true;
   let themeApplied=false;
@@ -166,21 +173,8 @@ function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
     themeApplied=true;
     applyTheme(nextDark);
   };
-  const unfreezeSweepWins=()=>{
-    let changed=false;
-    for(const w of windows.values()){
-      if(w._sweepFrozen){
-        w._sweepFrozen=false;
-        changed=true;
-        const img=w.el?.querySelector('img.thumb');
-        if(img)img.style.filter='';
-        if(!w.frozen)clearWinThumb(w);
-      }
-    }
-    if(changed)layoutViews();
-  };
-  // Do not freeze/hide foreground WebContentsViews with static thumbnails during theme sweep;
-  // notify caller immediately so theme persistence & native dark-adapt run without delay.
+  // Never freeze/hide foreground WebContentsViews during theme sweep;
+  // notify caller immediately so theme persistence & native dark-adapt run right away.
   onFrozen?.();
   let phase='waiting',rafId=0,transition=null,clips=[];
   const began=performance.now();
@@ -195,20 +189,35 @@ function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
   };
   const leave=()=>{
     transition?.skipTransition();
-    unfreezeSweepWins();
   };
   const finish=()=>{
     cancelAnimationFrame(rafId);
     applyThemeOnce();
     transition?.skipTransition();
     settle();
-    unfreezeSweepWins();
-    canvas.remove();
+    if(b?.canvas)b.canvas.remove();
+    useLocalCanvas=false;
+    try{api?.stopThemeSweep?.();}catch{}
     panvoSweepPlaying=false;
     panvoSweepAbort=null;
   };
   const onInput=()=>finish();
   for(const t of INPUT)addEventListener(t,onInput,{capture:true,passive:true});
+  if(hasOverlayApi){
+    Promise.resolve(api.playThemeSweep({dark:nextDark,ox,oy,width:W,height:H,turn:S,palette:pal}))
+      .then(res=>{
+        if(!panvoSweepPlaying)return;
+        if(!res?.ok){
+          if(b)initLocalCanvas();
+          else finish();
+        }
+      })
+      .catch(()=>{
+        if(!panvoSweepPlaying)return;
+        if(b)initLocalCanvas();
+        else finish();
+      });
+  }
   const startRun=()=>{
     runAt=performance.now();rampFrom=state.strength;breakFrom=state.gather;phase='run';
   };
@@ -264,12 +273,15 @@ function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
       if(k>=1){finish();return;}
     }
     state={gather,progress,strength};
-    gl.uniform1f(at.uTime,(time-b.born)/1000);
-    gl.uniform1f(at.uProgress,progress);
-    gl.uniform1f(at.uAlpha,cl(strength*S.alpha,0,1.5));
-    gl.uniform1f(at.uDusk,cl(S.dusk)*cl(gather));
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    if(useLocalCanvas&&b){
+      const{gl,at}=b;
+      gl.uniform1f(at.uTime,(time-b.born)/1000);
+      gl.uniform1f(at.uProgress,progress);
+      gl.uniform1f(at.uAlpha,cl(strength*S.alpha,0,1.5));
+      gl.uniform1f(at.uDusk,cl(S.dusk)*cl(gather));
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    }
     rafId=requestAnimationFrame(step);
   };
   rafId=requestAnimationFrame(step);

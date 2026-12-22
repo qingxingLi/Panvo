@@ -283,12 +283,6 @@ function initWinFit(ctx) {
         if (!root) return;
         root.removeAttribute('data-panvo-video-dark');
         root.removeAttribute('data-panvo-dark-adapt');
-        const metaCs = (document.querySelector('meta[name="color-scheme"]')?.getAttribute('content') || '').toLowerCase();
-        const rootCs = (getComputedStyle(root).colorScheme || '').toLowerCase();
-        const bodyCs = document.body ? (getComputedStyle(document.body).colorScheme || '').toLowerCase() : '';
-        if (/\\bdark\\b/.test(metaCs) || rootCs === 'dark' || bodyCs === 'dark' || /\\bdark\\b/.test(rootCs) || /\\bdark\\b/.test(bodyCs)) {
-          return;
-        }
         const lum = el => {
           if (!el) return null;
           const bg = getComputedStyle(el).backgroundColor;
@@ -298,6 +292,13 @@ function initWinFit(ctx) {
         };
         const l = lum(document.body) ?? lum(root);
         if (l !== null && l <= 0.45) return;
+        if (l === null) {
+          const isDarkOnly = s => /^\\s*(?:only\\s+)?dark\\s*$/.test(String(s || '').toLowerCase());
+          const metaCs = document.querySelector('meta[name="color-scheme"]')?.getAttribute('content') || '';
+          const rootCs = getComputedStyle(root).colorScheme || '';
+          const bodyCs = document.body ? (getComputedStyle(document.body).colorScheme || '') : '';
+          if (isDarkOnly(metaCs) || isDarkOnly(rootCs) || isDarkOnly(bodyCs)) return;
+        }
         root.setAttribute('data-panvo-dark-adapt', '1');
       })()`).catch(() => {});
     } else if (ctx.VIDEO_SITES.has(t.siteKey)) {
