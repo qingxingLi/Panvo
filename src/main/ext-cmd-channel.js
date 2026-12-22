@@ -1,12 +1,4 @@
 'use strict';
-const { WebContentsView } = require('electron');
-const {
-  CMD_HOST,
-  isLocalCmdUrl,
-  isLocalCmdLoopbackUrl,
-  getLocalCmdRedirectUrl,
-  startLocalCmdServer,
-} = require('./local-cmd');
 const logger = require('./logger');
 
 /**
@@ -14,6 +6,14 @@ const logger = require('./logger');
  * 通过共享 state 读取当前侧边栏弹窗视图状态，不强依赖特定扩展。
  */
 function initExtCmdChannel(ctx, state) {
+  const { WebContentsView } = require('electron');
+  const {
+    CMD_HOST,
+    isLocalCmdUrl,
+    isLocalCmdLoopbackUrl,
+    getLocalCmdRedirectUrl,
+    startLocalCmdServer,
+  } = require('./local-cmd');
   function isMuseGatewayLocked() {
     return Boolean(
       state.extPopupView && !state.extPopupView.webContents.isDestroyed()
