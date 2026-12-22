@@ -216,12 +216,17 @@
     try {
       ipcRenderer.on('ext:cdp-event', (_e, payload) => {
         if (!payload) return;
-        const source = { tabId: payload.tabId, ...(payload.sessionId ? { sessionId: payload.sessionId } : {}) };
+        const source = payload.source && typeof payload.source === 'object'
+          ? { ...payload.source }
+          : { tabId: payload.tabId, ...(payload.sessionId ? { sessionId: payload.sessionId } : {}) };
         onEvent._emit(source, payload.method, payload.params || {});
       });
       ipcRenderer.on('ext:cdp-detach', (_e, payload) => {
         if (!payload) return;
-        onDetach._emit({ tabId: payload.tabId }, payload.reason || 'target_closed');
+        const source = payload.source && typeof payload.source === 'object'
+          ? { ...payload.source }
+          : { tabId: payload.tabId };
+        onDetach._emit(source, payload.reason || 'target_closed');
       });
     } catch {}
     safeDefine(chromeObj, 'debugger', {
@@ -244,7 +249,8 @@
         return invokeWithCb(p, callback);
       },
       getTargets(cb) {
-        return invokeWithCb(Promise.resolve([]), cb);
+        const p = ipcRenderer.invoke('ext:cdp-get-targets').catch(() => []);
+        return invokeWithCb(p, cb);
       },
       onEvent,
       onDetach,

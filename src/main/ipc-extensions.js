@@ -455,7 +455,7 @@ function registerExtensionsIpc(ctx) {
     }
     return out;
   });
-  ipcMain.handle('ext:open-side-panel', async (_e, extId, opts = {}) => {
+  async function handleOpenSidePanel(_e, extId, opts = {}) {
     const ses = session.fromPartition(ctx.PARTITION);
     const extApi = ses.extensions || ses;
     const loaded = extApi && extApi.getAllExtensions ? extApi.getAllExtensions() : [];
@@ -481,9 +481,10 @@ function registerExtensionsIpc(ctx) {
       return { ok: true, id: hit.id, url: panelUrl };
     }
     return { ok: false, error: '宿主侧边栏尚未就绪' };
-  });
+  }
+  ipcMain.handle('ext:open-side-panel', handleOpenSidePanel);
   const extSessionStorage = new Map();
-  ipcMain.handle('ext:session-storage', (_e, payload = {}) => {
+  function handleSessionStorage(_e, payload = {}) {
     const extId = String(payload.extId || 'default');
     if (!extSessionStorage.has(extId)) extSessionStorage.set(extId, new Map());
     const store = extSessionStorage.get(extId);
@@ -527,7 +528,54 @@ function registerExtensionsIpc(ctx) {
       return {};
     }
     return {};
-  });
+  }
+  ipcMain.handle('ext:session-storage', handleSessionStorage);
+  // Electron 35+ MV3 Service Worker runs on its own sw.ipc channel; mirror compat IPC handlers there.
+  const hookedCompatSw = new WeakSet();
+  function wireCompatServiceWorkerIpc(sw) {
+    if (!sw || hookedCompatSw.has(sw) || typeof sw.ipc?.handle !== 'function') return;
+    hookedCompatSw.add(sw);
+    try { sw.ipc.handle('ext:open-side-panel', handleOpenSidePanel); } catch {}
+    try { sw.ipc.handle('ext:session-storage', handleSessionStorage); } catch {}
+  }
+  const ensureCompatSwIpcWired = () => {
+    try {
+      if (typeof app?.isReady === 'function' && !app.isReady()) {
+        if (!ensureCompatSwIpcWired._waiting) {
+          ensureCompatSwIpcWired._waiting = true;
+          app.whenReady().then(() => {
+            ensureCompatSwIpcWired._waiting = false;
+            ensureCompatSwIpcWired();
+          }).catch(() => { ensureCompatSwIpcWired._waiting = false; });
+        }
+        return;
+      }
+      const ses = session.fromPartition(ctx.PARTITION);
+      if (!ses?.serviceWorkers || ses._panvoExtCompatSwWired) return;
+      ses._panvoExtCompatSwWired = true;
+      const wireByVersionId = (versionId) => {
+        try {
+          const sw = typeof ses.serviceWorkers.getFromVersionID === 'function'
+            ? ses.serviceWorkers.getFromVersionID(Number(versionId))
+            : null;
+          if (sw) wireCompatServiceWorkerIpc(sw);
+        } catch {}
+      };
+      const running = typeof ses.serviceWorkers.getAllRunning === 'function' ? ses.serviceWorkers.getAllRunning() : null;
+      if (running && typeof running === 'object') {
+        for (const vid of Object.keys(running)) wireByVersionId(vid);
+      }
+      if (typeof ses.serviceWorkers.on === 'function') {
+        ses.serviceWorkers.on('running-status-changed', (details) => {
+          if (details && details.versionId != null) wireByVersionId(details.versionId);
+        });
+        ses.serviceWorkers.on('registration-completed', (details) => {
+          if (details && details.versionId != null) wireByVersionId(details.versionId);
+        });
+      }
+    } catch {}
+  };
+  ensureCompatSwIpcWired();
   ipcMain.handle('ext:install-github', async (e, catId) => {
     ctx.assertMainSender(e);
     const item = getMergedExtCatalog().find(x => x.id === catId);
