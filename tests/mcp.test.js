@@ -2849,7 +2849,9 @@ test('MCP L1 action cache security: partition isolation, strict drift check, iso
       name: '关注',
     });
     assert.equal(c.flushSync(), true);
-    assert.equal(fs.statSync(tmpFile).mode & 0o777, 0o600, 'action cache file must be written with mode 0600');
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(tmpFile).mode & 0o777, 0o600, 'action cache file must be written with mode 0600');
+    }
 
     // Legacy v1 unscoped file must not be loaded across partitions
     fs.writeFileSync(legacyFile, JSON.stringify({
@@ -3085,7 +3087,9 @@ test('MCP L1 action cache security: partition isolation, strict drift check, iso
       assert.equal(clearRes.clearedActionCache, 1);
       assert.equal(mcp.actionCache.get('https://example.com/user/12345', 'click', '关注', { scope: 'persist:ai_client_a' }), null);
       assert.ok(mcp.actionCache.get('https://example.com/user/12345', 'click', '关注', { scope: 'persist:ai_client_b' }), 'other partition cache must remain intact');
-      assert.equal(fs.statSync(mcpCacheFile).mode & 0o777, 0o600);
+      if (process.platform !== 'win32') {
+        assert.equal(fs.statSync(mcpCacheFile).mode & 0o777, 0o600);
+      }
     } finally {
       try { fs.unlinkSync(mcpCacheFile); } catch {}
     }
