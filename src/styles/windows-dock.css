@@ -655,7 +655,35 @@ body.dark .ai-scope-chip{background:rgba(34,211,238,.18);color:#67e8f9}
  .sitepill.open .dyn-ip{display:none}
 }
 @keyframes spin{to{transform:rotate(360deg)}}
-.progress{height:2.5px;flex:none;background:transparent}.progress i{display:block;height:100%;width:0;background:var(--ink);transition:width .35s var(--ease);border-radius:2px}
+@keyframes progShimmer{from{transform:translateX(-100%)}to{transform:translateX(260%)}}
+.progress{position:relative;height:2.5px;flex:none;background:transparent;overflow:hidden;pointer-events:none}
+.progress i{position:relative;display:block;height:100%;width:0;opacity:0;border-radius:0 2px 2px 0;
+ background:linear-gradient(90deg,#0a84ff 0%,#38bdf8 62%,#6366f1 100%);
+ transition:width .24s var(--ease),opacity .26s var(--ease);overflow:hidden}
+.progress.loading i{width:var(--load-p,14%)!important;opacity:1;box-shadow:0 0 8px rgba(10,132,255,.45)}
+.progress.loading i::after{content:"";position:absolute;inset:0;width:42%;
+ background:linear-gradient(90deg,transparent,rgba(255,255,255,.65),transparent);
+ animation:progShimmer 1.15s ease-in-out infinite;will-change:transform}
+.progress.done i{width:100%!important;opacity:0;transition:width .18s var(--ease),opacity .26s var(--ease) .12s}
+.win.focus-mode .progress,.win.win-fs .progress{position:absolute;top:0;left:0;right:0;z-index:25}
+body.platform-win .win.animating .progress i::after,
+body.platform-win .win.dragging .progress i::after{animation:none;display:none}
+#sh-drop.addr-ac{padding:6px;display:flex;flex-direction:column;gap:2px}
+#sh-drop.addr-ac:not(.show){display:none}
+.addr-ac-list{max-height:min(320px,46vh);overflow-y:auto;display:flex;flex-direction:column;gap:2px}
+.addr-ac-list::-webkit-scrollbar{width:5px}
+.addr-ac-list::-webkit-scrollbar-thumb{background:rgba(120,120,128,.28);border-radius:999px}
+.addr-ac-row{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:10px;cursor:pointer;transition:background .12s}
+.addr-ac-row:hover,.addr-ac-row.on{background:rgba(10,132,255,.12)}
+.addr-ac-row .addr-ac-ic{width:24px;height:24px;border-radius:7px;font-size:11px;flex:none;box-shadow:0 2px 6px rgba(0,0,0,.1)}
+.addr-ac-meta{flex:1;min-width:0}
+.addr-ac-t{font-size:12.5px;font-weight:550;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.addr-ac-u{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.addr-ac-tag{flex:none;font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:999px}
+.addr-ac-tag.bm{background:rgba(245,158,11,.15);color:#b45309}
+.addr-ac-tag.hist{background:rgba(120,120,128,.12);color:var(--muted)}
+.addr-ac-foot{display:flex;align-items:center;gap:12px;padding:5px 8px 2px;margin-top:2px;border-top:1px solid var(--line);font-size:10.5px;color:var(--muted)}
+.addr-ac-foot kbd{font-family:inherit;font-size:10px;padding:1px 4px;border-radius:4px;background:rgba(120,120,128,.14);color:var(--ink);margin-right:2px}
 .findbar{display:none;align-items:center;gap:6px;padding:6px 12px;flex:none;background:var(--fill)}
 .findbar.show{display:flex;animation:pop .25s var(--spring)}
 .findbar input{flex:1;background:#fff;border:1px solid var(--line);border-radius:9px;color:var(--ink);padding:7px 11px;outline:0;-webkit-user-select:text}
