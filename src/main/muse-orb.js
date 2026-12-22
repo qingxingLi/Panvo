@@ -1,6 +1,7 @@
 'use strict';
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { getMuseAvatarDataUrl, resolveAvatarByKey } = require('./muse-hud');
 const logger = require('./logger');
 
