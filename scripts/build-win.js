@@ -253,6 +253,9 @@ async function main() {
   if (fs.existsSync(path.join(ROOT, 'CHANGELOG.md'))) {
     fs.copyFileSync(path.join(ROOT, 'CHANGELOG.md'), path.join(RESOURCES_APP, 'CHANGELOG.md'));
   }
+  if (fs.existsSync(path.join(ROOT, 'CHANGELOG.zh-CN.md'))) {
+    fs.copyFileSync(path.join(ROOT, 'CHANGELOG.zh-CN.md'), path.join(RESOURCES_APP, 'CHANGELOG.zh-CN.md'));
+  }
 
   // Copy runtime dependencies (including transitive deps like debug/ms) if present
   const rootNodeModules = path.join(ROOT, 'node_modules');

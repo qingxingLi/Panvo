@@ -34,23 +34,27 @@ function registerSystemIpc(ctx) {
       return null;
     }
   });
-  function readCurrentReleaseNotes(version) {
-    try {
-      const clPath = path.join(__dirname, '../../CHANGELOG.md');
-      if (!fs.existsSync(clPath)) return '';
-      const raw = fs.readFileSync(clPath, 'utf8').replace(/\r\n?/g, '\n');
-      const escaped = String(version || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(`(?:^|\\n)## \\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\[|$)`);
-      const m = raw.match(re);
-      return m ? m[1].trim() : '';
-    } catch {
-      return '';
+  function readCurrentReleaseNotes(version, lang = 'zh-CN') {
+    const isEn = String(lang || '').toLowerCase().startsWith('en');
+    const files = isEn ? ['CHANGELOG.md', 'CHANGELOG.zh-CN.md'] : ['CHANGELOG.zh-CN.md', 'CHANGELOG.md'];
+    const escaped = String(version || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?:^|\\n)## \\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\[|$)`);
+    for (const file of files) {
+      try {
+        const clPath = path.join(__dirname, '../../', file);
+        if (!fs.existsSync(clPath)) continue;
+        const raw = fs.readFileSync(clPath, 'utf8').replace(/\r\n?/g, '\n');
+        const m = raw.match(re);
+        if (m && m[1].trim()) return m[1].trim();
+      } catch {}
     }
+    return '';
   }
   ipcMain.handle('app-info', () => {
     const version = app.getVersion() || ctx.pkgMeta.version || '1.0.0';
     const defaultRepo = parseGitHubRepo(ctx.pkgMeta.repository);
     const repo = ctx.appUpdater ? ctx.appUpdater.getEffectiveRepo() : (parseGitHubRepo(ctx.store?.settings?.updateRepo) || defaultRepo);
+    const lang = ctx.store?.settings?.language || 'zh-CN';
     return {
       electron: process.versions.electron,
       chrome: process.versions.chrome,
@@ -62,7 +66,7 @@ function registerSystemIpc(ctx) {
       osRelease: os.release(),
       defaultRepo,
       repo,
-      currentReleaseNotes: readCurrentReleaseNotes(version),
+      currentReleaseNotes: readCurrentReleaseNotes(version, lang),
     };
   });
   ipcMain.handle('app:check-update', async (e, opts) => {
