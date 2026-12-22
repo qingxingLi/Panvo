@@ -482,6 +482,52 @@ function registerExtensionsIpc(ctx) {
     }
     return { ok: false, error: '宿主侧边栏尚未就绪' };
   });
+  const extSessionStorage = new Map();
+  ipcMain.handle('ext:session-storage', (_e, payload = {}) => {
+    const extId = String(payload.extId || 'default');
+    if (!extSessionStorage.has(extId)) extSessionStorage.set(extId, new Map());
+    const store = extSessionStorage.get(extId);
+    const op = payload.op;
+    if (op === 'get') {
+      const keys = payload.keys;
+      const res = {};
+      if (keys == null) {
+        for (const [k, v] of store.entries()) res[k] = v;
+      } else if (typeof keys === 'string') {
+        if (store.has(keys)) res[keys] = store.get(keys);
+      } else if (Array.isArray(keys)) {
+        for (const k of keys) if (store.has(k)) res[k] = store.get(k);
+      } else if (typeof keys === 'object') {
+        for (const [k, defVal] of Object.entries(keys)) res[k] = store.has(k) ? store.get(k) : defVal;
+      }
+      return res;
+    }
+    if (op === 'set') {
+      const changes = {};
+      const items = payload.items && typeof payload.items === 'object' ? payload.items : {};
+      for (const [k, v] of Object.entries(items)) {
+        changes[k] = { oldValue: store.get(k), newValue: v };
+        store.set(k, v);
+      }
+      return changes;
+    }
+    if (op === 'remove') {
+      const list = Array.isArray(payload.keys) ? payload.keys : [payload.keys];
+      const changes = {};
+      for (const k of list) {
+        if (store.has(k)) {
+          changes[k] = { oldValue: store.get(k), newValue: undefined };
+          store.delete(k);
+        }
+      }
+      return changes;
+    }
+    if (op === 'clear') {
+      store.clear();
+      return {};
+    }
+    return {};
+  });
   ipcMain.handle('ext:install-github', async (e, catId) => {
     ctx.assertMainSender(e);
     const item = getMergedExtCatalog().find(x => x.id === catId);
