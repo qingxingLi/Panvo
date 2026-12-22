@@ -271,28 +271,49 @@ function copyMusePromptText(text, copiedMsg) {
 
 function openPanvoStoreAiCategory() {
   if (typeof closeSettings === 'function') { try { closeSettings(); } catch {} }
-  if (typeof openStore === 'function') { try { openStore(); } catch {} }
-  setTimeout(() => {
-    const tab = document.querySelector('[data-ext-cat="ai"]')
-      || Array.from(document.querySelectorAll('.wsapp-cat, .st-cat, .store-cat, button, [role="tab"]'))
-        .find(el => /AI\s*[与與&]\s*[侧側]?[边邊]?[栏欄]?|AI\s*&?\s*Side/i.test((el.dataset?.cat || '') + ' ' + (el.textContent || '')));
-    if (tab) { tab.click(); return; }
-    const fallback = Array.from(document.querySelectorAll('.wsapp-cat, .st-cat, .store-cat, button, [role="tab"]'))
-      .find(el => el.dataset?.cat === '浏览器插件' || el.dataset?.cat === '开源插件' || /浏览器插件|瀏覽器外掛|开源插件|Extension/i.test(el.textContent || ''));
-    if (fallback) fallback.click();
-  }, 160);
+  if (typeof storeView !== 'undefined') storeView = 'browse';
+  if (typeof storeQuery !== 'undefined') storeQuery = '';
+  if (typeof openSystem === 'function') { try { openSystem('store'); } catch {} }
+  else if (typeof openStore === 'function') { try { openStore(); } catch {} }
+  let tries = 0;
+  let clickedExtCat = false;
+  const pick = () => {
+    tries++;
+    const win = typeof windows !== 'undefined' ? windows.get('sys:store') : null;
+    const root = win?.el || document;
+    const subTabs = root.querySelector('#wse-cat-tabs');
+    if (subTabs) {
+      const aiTab = subTabs.querySelector('[data-ext-cat="ai"]')
+        || Array.from(subTabs.querySelectorAll('button, [data-ext-cat]'))
+          .find(el => /AI\s*[与與&]\s*[侧側]?[边邊]?[栏欄]?|AI\s*&?\s*Side/i.test(el.textContent || ''));
+      if (aiTab) { aiTab.click(); return; }
+    }
+    const cats = root.querySelector('#wsa-cats');
+    if (cats && !clickedExtCat) {
+      const btns = Array.from(cats.querySelectorAll('.wsapp-cat, .st-cat, .store-cat, button, [role="tab"]'));
+      const extBtn = btns.find(el => el.dataset?.cat === '浏览器插件' || el.dataset?.cat === '开源插件' || /浏览器插件|瀏覽器外掛|开源插件|Extension/i.test((el.dataset?.cat || '') + ' ' + (el.textContent || '')));
+      if (extBtn) { clickedExtCat = true; extBtn.click(); }
+    }
+    if (tries < 18) setTimeout(pick, 65);
+  };
+  setTimeout(pick, 60);
 }
 
 async function copyLocalMcpConfigFromSettings() {
   const t = museT();
   let port = Number(store?.settings?.mcp?.port) || 0;
+  let token = String(store?.settings?.mcp?.token || '').trim();
   if (typeof api !== 'undefined' && typeof api.mcpStatus === 'function') {
     try {
       const st = await api.mcpStatus();
       port = Number(st?.port || st?.configuredPort || port) || port;
+      if (st?.token && typeof st.token === 'string' && st.token.trim()) {
+        token = st.token.trim();
+      }
     } catch {}
   }
   if (!port) port = 19527;
+  const authVal = `Bearer ${token || '<YOUR_PANVO_MCP_TOKEN>'}`;
   const proto = ['ht', 'tp://'].join('');
   const host = ['127', '0', '0', '1'].join('.');
   const cfg = JSON.stringify({
@@ -300,6 +321,9 @@ async function copyLocalMcpConfigFromSettings() {
       panvo: {
         type: 'http',
         url: `${proto}${host}:${port}/mcp`,
+        headers: {
+          Authorization: authVal,
+        },
       },
     },
   }, null, 2);
