@@ -73,6 +73,7 @@ function createMcpManager(deps) {
     normalizeInput,
     sendState,
     raiseSystemOverlays,
+    hasFocusedExtPopup,
   } = deps;
   const appRef = appDep || app;
 
@@ -182,6 +183,7 @@ function createMcpManager(deps) {
     saveStore,
     emitToRenderer: payload => emitToRenderer(payload),
     raiseSystemOverlays,
+    hasFocusedExtPopup,
     sendState,
     hasPendingTakeover: id => hasPendingTakeover(id),
     logger,
@@ -566,6 +568,7 @@ function createMcpManager(deps) {
   }
   function releaseAiViewFocus(wc, force = false) {
     try {
+      if (hasFocusedExtPopup?.()) return;
       const isFocused = !!(wc && !wc.isDestroyed() && typeof wc.isFocused === 'function' && wc.isFocused());
       if (!force && !isFocused) return;
       const mw = getMainWin?.();

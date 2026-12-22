@@ -65,6 +65,7 @@ function createWindowSurface(deps) {
     saveStore,
     emitToRenderer,
     raiseSystemOverlays,
+    hasFocusedExtPopup,
     sendState,
     hasPendingTakeover,
     logger,
@@ -121,7 +122,7 @@ function createWindowSurface(deps) {
     } catch {}
     t.visible = false;
     t.aiRendering = false;
-    if (wasFocused) {
+    if (wasFocused && !hasFocusedExtPopup?.()) {
       try {
         const mw = getMainWin?.();
         if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {

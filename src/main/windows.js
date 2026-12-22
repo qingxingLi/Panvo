@@ -299,7 +299,7 @@ function initWindows(ctx) {
     }
     view.setBorderRadius(12); // 与渲染层内嵌网页卡片圆角（12px）严格同心对齐
     try { view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#18191d' : '#ffffff'); } catch {}
-    ctx.win.contentView.addChildView(view);
+    try { ctx.win.contentView.addChildView(view, 0); } catch { ctx.win.contentView.addChildView(view); }
     ctx.lastWinOrderKey = '';
     raiseSystemOverlays();
     view.setVisible(false);
@@ -1538,7 +1538,25 @@ function initWindows(ctx) {
       prevIdx = idx;
     }
     if (alreadyOrdered) return;
+    const museOverlaySet = new Set(ctx.getMuseOverlayViews?.() || []);
     const hadExtFocus = !!ctx.hasFocusedExtPopup?.();
+    const extIsAboveNonOverlay = hadExtFocus && [...museOverlaySet].every(v => {
+      const i = children.indexOf(v);
+      return i === -1 || i > highestNonOverlay;
+    });
+    if (extIsAboveNonOverlay) {
+      // Keep already-mounted Muse overlay views undisturbed so macOS IME/NSResponder isn't reset.
+      let insertPos = highestNonOverlay + 1;
+      for (const v of overlays) {
+        if (museOverlaySet.has(v)) continue;
+        const curIdx = children.indexOf(v);
+        if (curIdx > highestNonOverlay) continue;
+        const targetIdx = (curIdx >= 0 && curIdx < insertPos) ? Math.max(0, insertPos - 1) : insertPos;
+        try { ctx.win.contentView.addChildView(v, targetIdx); } catch { try { ctx.win.contentView.addChildView(v); } catch {} }
+        if (curIdx < 0) insertPos++;
+      }
+      return;
+    }
     for (const v of overlays) {
       try { ctx.win.contentView.addChildView(v); } catch {}
     }
