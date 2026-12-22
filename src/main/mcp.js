@@ -297,12 +297,12 @@ function createMcpManager(deps) {
   }
 
   async function verifyActionCacheEntry(wc, winId, entry, queryText, visibleOnly = true) {
-    if (!entry || !entry.selector) return null;
+    const qNorm = String(queryText || '').trim().toLowerCase();
+    if (!entry || !entry.selector || !qNorm) return null;
     try {
       const res = await cdpEval(wc, `(() => {
         const sel = ${JSON.stringify(entry.selector)};
-        const q = ${JSON.stringify(String(queryText || '').trim().toLowerCase())};
-        const wantName = ${JSON.stringify(String(entry.name || '').trim().toLowerCase())};
+        const q = ${JSON.stringify(qNorm)};
         const wantVisible = ${visibleOnly !== false ? 'true' : 'false'};
         let list = [];
         try { list = Array.from(document.querySelectorAll(sel)); } catch { return null; }
@@ -316,7 +316,7 @@ function createMcpManager(deps) {
           const inVp = r.top >= 0 && r.left >= 0 && r.top < window.innerHeight && r.left < window.innerWidth;
           if (wantVisible && !inVp) continue;
           const text = ((el.getAttribute('aria-label') || '') + ' ' + (el.textContent || '') + ' ' + (el.getAttribute('placeholder') || '') + ' ' + (el.getAttribute('data-placeholder') || '') + ' ' + (el.getAttribute('title') || '')).replace(/\s+/g, ' ').trim().toLowerCase();
-          const driftOk = !q || text.includes(q) || (wantName && text.includes(wantName));
+          const driftOk = Boolean(q && text.includes(q));
           if (!driftOk) continue;
           candidates.push({
             inVp,
@@ -2673,7 +2673,8 @@ function createMcpManager(deps) {
       }
 
       case 'browser_batch': {
-        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        const { id, t, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        const cacheScope = t?.aiPartition || client?.partition || AI_PARTITION;
         const steps = Array.isArray(args.steps) ? args.steps : [];
         if (!steps.length) throw new Error('steps must be a non-empty array.');
         if (steps.length > 25) throw new Error('browser_batch supports at most 25 steps per call.');
@@ -2700,7 +2701,7 @@ function createMcpManager(deps) {
           if (!q) throw new Error('query must be a non-empty string.');
           const curUrl = wc.isDestroyed() ? '' : (wc.getURL() || '');
           if (allowCache && curUrl) {
-            const cached = actionCache.get(curUrl, actionName, q);
+            const cached = actionCache.get(curUrl, actionName, q, { scope: cacheScope });
             if (cached) {
               const verified = await verifyActionCacheEntry(wc, id, cached.entry, q, visibleOnly !== false);
               if (verified) {
@@ -2738,6 +2739,7 @@ function createMcpManager(deps) {
                   : await extractStableSelectorAtPoint(wc, pt.x, pt.y, id);
                 if (learned?.selector) {
                   actionCache.recordSuccess(curUrl, actionName, q, {
+                    scope: cacheScope,
                     selector: learned.selector,
                     role: learned.role || picked.role || '',
                     tag: learned.tag || picked.tag || '',
@@ -2805,6 +2807,7 @@ function createMcpManager(deps) {
               const learned = await extractStableSelectorAtPoint(wc, cardHit.x, cardHit.y, id);
               if (learned?.selector) {
                 actionCache.recordSuccess(curUrl, actionName, q, {
+                  scope: cacheScope,
                   selector: learned.selector,
                   role: learned.role || cardHit.meta?.role || '',
                   tag: learned.tag || cardHit.meta?.tag || '',
@@ -3026,6 +3029,7 @@ function createMcpManager(deps) {
             const fbUrl = wc.isDestroyed() ? '' : (wc.getURL() || '');
             if (fbUrl) {
               actionCache.recordSuccess(fbUrl, primaryStep.action || safeFb.action || 'click', primaryStep.query, {
+                scope: cacheScope,
                 selector: safeFb.selector,
                 name: primaryStep.query,
               });
@@ -3814,7 +3818,7 @@ function createMcpManager(deps) {
           .map(st => ({ tool: st.tool, calls: st.calls, avgMs: Math.round(st.totalMs / st.calls), maxMs: st.maxMs }))
           .sort((a, b) => b.avgMs - a.avgMs || b.maxMs - a.maxMs)
           .slice(0, 3);
-        const cacheStats = actionCache.getStats();
+        const cacheStats = actionCache.getStats(client.isMaster ? null : (client.partition || AI_PARTITION));
         const metrics = {
           totalCalls,
           errorCalls,
@@ -4266,10 +4270,13 @@ function createMcpManager(deps) {
   }
 
   async function clearAiContainerData(partition = AI_PARTITION) {
-    const ses = session.fromPartition(partition || AI_PARTITION);
+    const targetPartition = partition || AI_PARTITION;
+    const ses = session.fromPartition(targetPartition);
     await ses.clearStorageData();
     await ses.clearCache();
-    return { ok: true };
+    const clearedCache = actionCache.clear({ scope: targetPartition });
+    actionCache.flushSync();
+    return { ok: true, clearedActionCache: clearedCache.cleared };
   }
 
   function getAuditLogs(filter = {}) {
