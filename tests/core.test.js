@@ -1706,7 +1706,7 @@ test('muse unread tracker: seeds cold-start history silently, debounces streamin
 });
 
 test('muse avatar pill renders top-right unread badge and wires OS notification click-to-open', () => {
-  const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-drawer.js'), 'utf8');
+  const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-orb.js'), 'utf8');
   assert.ok(winSrc.includes('class="orb-wrap"'), 'minimized Muse avatar wraps orb in positioned .orb-wrap');
   assert.ok(winSrc.includes('class="badge" id="badge"'), 'minimized Muse avatar includes top-right unread badge element');
   assert.ok(winSrc.includes('window.__setMuseUnread = count =>'), 'minimized Muse avatar exposes __setMuseUnread updater');
@@ -1901,7 +1901,7 @@ test('muse unread tracker: persistent activeTasks=1 and stuck busy=true do not d
 });
 
 test('muse-drawer: in-app unread alert fallback works without OS Notification support, clears on expand, rescans cache periodically, and redacts chat text in logs', async () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-drawer.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-orb.js'), 'utf8');
   assert.ok(src.includes('obsState.lastMessages.length > 0'), 'obsState cache must not freeze on empty message list');
   assert.ok(src.includes('(nowMs - (obsState.lastScanAt || 0)) < 2400'), 'obsState cache must rescan periodically');
   assert.ok(src.includes('lastLen: lastMsg.length, lastHash'), 'muse-unread poll-sample log must record redacted length/hash');
@@ -2456,7 +2456,7 @@ test('focus-guard: main.js wires hasFocusedExtPopup and mcp.js guards releaseAiV
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
   const mcpSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'mcp.js'), 'utf8');
   const windowsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'windows.js'), 'utf8');
-  const drawerSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-drawer.js'), 'utf8');
+  const drawerSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ext-cmd-channel.js'), 'utf8');
 
   assert.match(mainSrc, /createMcpManager\(\{[\s\S]*?hasFocusedExtPopup:\s*\(\)\s*=>\s*!!ctx\.hasFocusedExtPopup\?\.\(\)/);
   assert.match(mcpSrc, /function releaseAiViewFocus\(wc,\s*force = false\)\s*\{\s*try\s*\{\s*if \(hasFocusedExtPopup\?\.\(\)\) return;/);
@@ -2585,9 +2585,12 @@ test('muse-alert-overlay: top-most native WebContentsView pins top-right without
   }
 
   const drawerSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-drawer.js'), 'utf8');
+  const orbSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-orb.js'), 'utf8');
   const aiDrawerSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ai-drawer.js'), 'utf8');
   assert.ok(drawerSrc.includes('ctx.showMuseAlertOverlay'), 'muse-drawer.js must trigger native overlay');
   assert.ok(drawerSrc.includes('ctx.hideMuseAlertOverlay'), 'muse-drawer.js must hide native overlay on clear');
+  assert.ok(orbSrc.includes('state.hooks.showMuseAlertOverlay'), 'muse-orb.js must trigger native overlay via hooks');
+  assert.ok(orbSrc.includes('state.hooks.hideMuseAlertOverlay'), 'muse-orb.js must hide native overlay via hooks');
   assert.ok(aiDrawerSrc.includes('if(ev.nativeOverlay)'), 'renderer ai-drawer.js must skip duplicate DOM alert');
 });
 
