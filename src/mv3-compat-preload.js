@@ -41,7 +41,18 @@
 
   function invokeWithCb(promise, cb) {
     if (typeof cb === 'function') {
-      promise.then((res) => cb(res), () => cb(undefined));
+      promise.then(
+        (res) => {
+          try { if (chromeObj.runtime) delete chromeObj.runtime.lastError; } catch {}
+          cb(res);
+        },
+        (err) => {
+          try { if (chromeObj.runtime) chromeObj.runtime.lastError = { message: String(err?.message || err || 'Unknown error') }; } catch {}
+          try { cb(undefined); } finally {
+            try { if (chromeObj.runtime) delete chromeObj.runtime.lastError; } catch {}
+          }
+        }
+      );
       return;
     }
     return promise;
@@ -59,6 +70,15 @@
     } catch {
       try { target[key] = value; } catch {}
     }
+  }
+
+  // Pitfall guard #1: Keep prewarmed/minimized side-panel frames reported as visible
+  // so extensions mount their UI and complete handshakes during background prewarm.
+  if (isExtFrame && typeof document !== 'undefined') {
+    try {
+      Object.defineProperty(document, 'visibilityState', { get: () => 'visible', configurable: true });
+      Object.defineProperty(document, 'hidden', { get: () => false, configurable: true });
+    } catch {}
   }
 
   // 1. chrome.sidePanel -> Panvo host side-drawer
@@ -165,6 +185,30 @@
     });
   }
 
+  // Pitfall guard #2: chrome.tabs missing MV3 methods & events in electron-chrome-extensions
+  if (chromeObj.tabs && typeof chromeObj.tabs === 'object') {
+    if (!chromeObj.tabs.group) {
+      safeDefine(chromeObj.tabs, 'group', (opts, cb) => {
+        const gid = opts?.groupId != null ? opts.groupId : (chromeObj.tabGroups?._allocGroup?.() ?? 1);
+        return invokeWithCb(Promise.resolve(gid), cb);
+      });
+    }
+    if (!chromeObj.tabs.ungroup) {
+      safeDefine(chromeObj.tabs, 'ungroup', (_tabIds, cb) => invokeWithCb(Promise.resolve(), cb));
+    }
+    if (!chromeObj.tabs.discard) {
+      safeDefine(chromeObj.tabs, 'discard', (tabId, cb) => {
+        const p = typeof chromeObj.tabs.get === 'function'
+          ? Promise.resolve(chromeObj.tabs.get(tabId)).catch(() => undefined)
+          : Promise.resolve(undefined);
+        return invokeWithCb(p, cb);
+      });
+    }
+    for (const ev of ['onReplaced', 'onActivated', 'onCreated', 'onRemoved', 'onUpdated']) {
+      if (!chromeObj.tabs[ev]) safeDefine(chromeObj.tabs, ev, makeEvent());
+    }
+  }
+
   // 3. chrome.debugger -> direct IPC bridge to Panvo ext-mcp-bridge.js
   if (!chromeObj.debugger && ipcRenderer) {
     const onEvent = makeEvent();
@@ -207,49 +251,79 @@
     });
   }
 
-  // 4. chrome.storage.session -> safe in-memory fallback if missing
+  // Pitfall guard #3: Shared chrome.storage.session across Service Worker <-> Panel frames
+  // Backed by main-process per-extension in-memory Map (auto-cleared on Panvo restart).
   if (chromeObj.storage && !chromeObj.storage.session) {
-    const mem = new Map();
+    const extId = () => chromeObj.runtime?.id || 'default';
+    const localMem = new Map();
     const onChanged = makeEvent();
     safeDefine(chromeObj.storage, 'session', {
       get(keys, cb) {
+        if (ipcRenderer) {
+          return invokeWithCb(
+            ipcRenderer.invoke('ext:session-storage', { op: 'get', extId: extId(), keys }).catch(() => ({})),
+            cb
+          );
+        }
         const res = {};
         if (keys == null) {
-          for (const [k, v] of mem.entries()) res[k] = v;
+          for (const [k, v] of localMem.entries()) res[k] = v;
         } else if (typeof keys === 'string') {
-          if (mem.has(keys)) res[keys] = mem.get(keys);
+          if (localMem.has(keys)) res[keys] = localMem.get(keys);
         } else if (Array.isArray(keys)) {
-          for (const k of keys) if (mem.has(k)) res[k] = mem.get(k);
+          for (const k of keys) if (localMem.has(k)) res[k] = localMem.get(k);
         } else if (typeof keys === 'object') {
-          for (const [k, defVal] of Object.entries(keys)) res[k] = mem.has(k) ? mem.get(k) : defVal;
+          for (const [k, defVal] of Object.entries(keys)) res[k] = localMem.has(k) ? localMem.get(k) : defVal;
         }
         return invokeWithCb(Promise.resolve(res), cb);
       },
       set(items, cb) {
+        if (ipcRenderer) {
+          return invokeWithCb(
+            ipcRenderer.invoke('ext:session-storage', { op: 'set', extId: extId(), items: items || {} }).then((changes) => {
+              if (changes && Object.keys(changes).length) onChanged._emit(changes, 'session');
+            }),
+            cb
+          );
+        }
         const changes = {};
         if (items && typeof items === 'object') {
           for (const [k, v] of Object.entries(items)) {
-            changes[k] = { oldValue: mem.get(k), newValue: v };
-            mem.set(k, v);
+            changes[k] = { oldValue: localMem.get(k), newValue: v };
+            localMem.set(k, v);
           }
           if (Object.keys(changes).length) onChanged._emit(changes, 'session');
         }
         return invokeWithCb(Promise.resolve(), cb);
       },
       remove(keys, cb) {
+        if (ipcRenderer) {
+          return invokeWithCb(
+            ipcRenderer.invoke('ext:session-storage', { op: 'remove', extId: extId(), keys }).then((changes) => {
+              if (changes && Object.keys(changes).length) onChanged._emit(changes, 'session');
+            }),
+            cb
+          );
+        }
         const list = Array.isArray(keys) ? keys : [keys];
         const changes = {};
         for (const k of list) {
-          if (mem.has(k)) {
-            changes[k] = { oldValue: mem.get(k), newValue: undefined };
-            mem.delete(k);
+          if (localMem.has(k)) {
+            changes[k] = { oldValue: localMem.get(k), newValue: undefined };
+            localMem.delete(k);
           }
         }
         if (Object.keys(changes).length) onChanged._emit(changes, 'session');
         return invokeWithCb(Promise.resolve(), cb);
       },
       clear(cb) {
-        mem.clear();
+        if (ipcRenderer) {
+          return invokeWithCb(
+            ipcRenderer.invoke('ext:session-storage', { op: 'clear', extId: extId() }).then(() => undefined),
+            cb
+          );
+        }
+        localMem.clear();
         return invokeWithCb(Promise.resolve(), cb);
       },
       setAccessLevel(_opts, cb) {
@@ -406,5 +480,116 @@
       openPopup(cb) { return invokeWithCb(Promise.resolve(), cb); },
       onClicked: makeEvent(),
     });
+  }
+
+  // Pitfall guard #4: chrome.runtime missing MV3 methods & events
+  if (chromeObj.runtime && typeof chromeObj.runtime === 'object') {
+    for (const ev of ['onConnectExternal', 'onInstalled', 'onStartup']) {
+      if (!chromeObj.runtime[ev]) safeDefine(chromeObj.runtime, ev, makeEvent());
+    }
+    if (!chromeObj.runtime.getPlatformInfo) {
+      safeDefine(chromeObj.runtime, 'getPlatformInfo', (cb) => {
+        const plat = typeof process !== 'undefined' ? process.platform : 'darwin';
+        const arch = typeof process !== 'undefined' ? process.arch : 'arm64';
+        const os = plat === 'win32' ? 'win' : (plat === 'darwin' ? 'mac' : 'linux');
+        const info = { os, arch: arch === 'arm64' ? 'arm64' : 'x86-64', nacl_arch: arch === 'arm64' ? 'arm64' : 'x86-64' };
+        return invokeWithCb(Promise.resolve(info), cb);
+      });
+    }
+    if (!chromeObj.runtime.connectNative) {
+      safeDefine(chromeObj.runtime, 'connectNative', (name) => {
+        const onDisconnect = makeEvent();
+        const onMessage = makeEvent();
+        const port = {
+          name: String(name || ''),
+          onDisconnect,
+          onMessage,
+          postMessage() {},
+          disconnect() {},
+        };
+        queueMicrotask(() => {
+          try { chromeObj.runtime.lastError = { message: `Native messaging host "${name}" is not supported in Panvo.` }; } catch {}
+          try { onDisconnect._emit(port); } finally {
+            try { delete chromeObj.runtime.lastError; } catch {}
+          }
+        });
+        return port;
+      });
+    }
+  }
+
+  // Pitfall guard #5: MV3 Service Worker 30s idle keep-alive
+  if (isSw && chromeObj.runtime) {
+    try {
+      chromeObj.runtime.onConnect?.addListener?.((port) => {
+        if (port?.name === 'panvo-sw-keepalive') {
+          port.onMessage?.addListener?.(() => {});
+        }
+      });
+      chromeObj.runtime.onMessage?.addListener?.((msg, _sender, sendResponse) => {
+        if (msg && msg.__panvoSwPing) {
+          try { sendResponse({ ok: true }); } catch {}
+          return true;
+        }
+      });
+    } catch {}
+  } else if (isExtFrame && chromeObj.runtime && typeof chromeObj.runtime.connect === 'function') {
+    let keepAlivePort = null;
+    let keepAliveTimer = null;
+    let unloaded = false;
+    const ensureKeepAlive = () => {
+      if (unloaded || keepAlivePort) return;
+      try {
+        const port = chromeObj.runtime.connect({ name: 'panvo-sw-keepalive' });
+        keepAlivePort = port;
+        port.onDisconnect?.addListener?.(() => {
+          if (keepAlivePort === port) keepAlivePort = null;
+        });
+      } catch {
+        keepAlivePort = null;
+      }
+    };
+    ensureKeepAlive();
+    keepAliveTimer = setInterval(() => {
+      if (unloaded) return;
+      ensureKeepAlive();
+      try { keepAlivePort?.postMessage?.({ type: 'ping', ts: Date.now() }); } catch { keepAlivePort = null; }
+      try { chromeObj.runtime.sendMessage?.({ __panvoSwPing: true }, () => { void chromeObj.runtime?.lastError; }); } catch {}
+    }, 20000);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('unload', () => {
+        unloaded = true;
+        if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
+        try { keepAlivePort?.disconnect?.(); } catch {}
+        keepAlivePort = null;
+      });
+    }
+  }
+
+  // Pitfall guard #6: Strip `inert` from extension side-panel iframes so UI remains
+  // interactive before/without Chrome's native side_panel ready handshake.
+  if (isExtFrame && typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+    const stripInert = () => {
+      try {
+        for (const el of document.querySelectorAll('iframe[inert]')) {
+          el.removeAttribute('inert');
+        }
+      } catch {}
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', stripInert, { once: true });
+    } else {
+      stripInert();
+    }
+    try {
+      const mo = new MutationObserver(stripInert);
+      const startObs = () => {
+        if (document.documentElement) {
+          mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['inert'] });
+        }
+      };
+      if (document.documentElement) startObs();
+      else document.addEventListener('DOMContentLoaded', startObs, { once: true });
+    } catch {}
   }
 })();
