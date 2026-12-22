@@ -432,44 +432,108 @@ function initMuseDrawer(ctx) {
           }
           composerRoot = cur;
         }
-        // Collect assistant-side reply bubbles (left-aligned rounded bubbles anywhere in chat DOM, including off-fold while hidden)
+        // Install lightweight in-iframe MutationObserver once to track live chat DOM updates
+        if (!window.__panvoMuseChatObs && document.body && typeof MutationObserver !== 'undefined') {
+          const obsState = { mutSeq: 0, lastMutAt: 0 };
+          const obs = new MutationObserver((muts) => {
+            for (let i = 0; i < muts.length; i++) {
+              const t = muts[i].target;
+              const el = t && t.nodeType === 1 ? t : t?.parentElement;
+              if (!el) continue;
+              if (el.closest('textarea, input, [contenteditable="true"], [role="textbox"], [data-panvo-tab-chip="1"], [data-panvo-status-bar="1"]')) continue;
+              obsState.mutSeq++;
+              obsState.lastMutAt = Date.now();
+              break;
+            }
+          });
+          obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+          window.__panvoMuseChatObs = { obs, state: obsState };
+        }
+        // Collect assistant-side reply messages using a two-tier strategy:
+        // Tier 1: semantic/bubble/markdown blocks inside the chat scroll container (excluding right-aligned user bubbles)
+        // Tier 2: left-aligned prose fallback (<p>/<li>/<pre>/<blockquote>) if Muse renders unboxed text
         const collectAssistantMessages = () => {
-          const TASK_CARD_RE = /^(?:浏览器\\s*·|Browser\\s*·|\\d+\\s*条(?:新)?消息|\\d+\\s+new\\s+messages?$|让\\s*Muse\\s*控制此标签页|Panvo\\s+Local\\s+Command)/i;
-          const nodes = document.querySelectorAll('article, [role="article"], [data-role*="assistant" i], [data-sender*="assistant" i], div');
+          const TASK_CARD_RE = /^(?:浏览器(?:\\s*·|\\s+(?:正在|已完成|失败|已取消|等待|即将))|Browser(?:\\s*·|\\s+(?:Starting|Running|Completed|Failed|Cancelled|Waiting))|\\d+\\s*条(?:新)?消息|\\d+\\s+new\\s+messages?$|让\\s*Muse\\s*控制此标签页|Panvo\\s+Local\\s+Command)/i;
+          const TIME_DIVIDER_RE = /^(?:今天|昨天|前天|Today|Yesterday|\\d{1,2}:\\d{2}(?:\\s*[AP]M)?|(?:上午|下午|凌晨|晚上)\\s*\\d{1,2}:\\d{2}|\\d{4}[/-]\\d{1,2}[/-]\\d{1,2})$/i;
+          const isUserAligned = (r) => {
+            const leftGap = r.left;
+            const rightGap = vw - r.right;
+            return rightGap >= -4 && rightGap <= vw * 0.24 && leftGap > rightGap + 18 && r.width <= vw * 0.86;
+          };
+          const isLeftOrFlowAligned = (r) => r.left >= -4 && r.left <= vw * 0.28 && !isUserAligned(r);
+          const isExcludedEl = (el) => {
+            if (!el) return true;
+            if (composerRoot && composerRoot.contains(el)) return true;
+            if (widgetRoot && widgetRoot.contains(el)) return true;
+            if (el.closest('header, nav, aside, button, textarea, input, [contenteditable="true"], [role="textbox"], [data-panvo-tab-chip="1"], [data-panvo-status-bar="1"]')) return true;
+            return false;
+          };
+          // Find primary scrollable chat thread container so we ignore outer chrome
+          let chatRoot = document.querySelector('main, [role="log"], [role="feed"]') || document.body;
+          let bestScrollArea = 0;
+          const scrollCands = document.querySelectorAll('main, section, div');
+          for (let i = 0; i < scrollCands.length; i++) {
+            const sc = scrollCands[i];
+            if (isExcludedEl(sc)) continue;
+            const st = getComputedStyle(sc);
+            if (!/(auto|scroll)/i.test(st.overflowY || '')) continue;
+            if (sc.scrollHeight <= sc.clientHeight + 20 || sc.clientHeight < 120) continue;
+            const area = sc.clientWidth * sc.clientHeight;
+            if (area > bestScrollArea) {
+              bestScrollArea = area;
+              chatRoot = sc;
+            }
+          }
+          const isNoiseText = (txt) => !txt || txt.length < 2 || txt.length > 2400 || txt === nameTxt || NOISE_RE.test(txt) || ACTIVE_RE.test(txt) || REPLY_QUOTE_RE.test(txt) || TASK_CARD_RE.test(txt) || TIME_DIVIDER_RE.test(txt);
+          const nodes = chatRoot.querySelectorAll('article, [role="article"], [role="listitem"], [data-role*="assistant" i], [data-sender*="assistant" i], [data-author*="assistant" i], [data-message-author-role="assistant"], div, section, li');
           const cands = [];
           for (let i = 0; i < nodes.length; i++) {
             const el = nodes[i];
-            if (composerRoot && composerRoot.contains(el)) continue;
-            if (widgetRoot && widgetRoot.contains(el)) continue;
-            if (el.closest('header, nav, button, textarea, input, [contenteditable="true"], [role="textbox"], [data-panvo-tab-chip="1"], [data-panvo-status-bar="1"]')) continue;
+            if (el === chatRoot || isExcludedEl(el)) continue;
             const st = getComputedStyle(el);
             if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.1) continue;
             if (st.position === 'fixed' || st.position === 'sticky') continue;
             const r = el.getBoundingClientRect();
-            if (r.width < 32 || r.height < 22 || r.height > Math.max(vh * 1.8, 900)) continue;
-            if (r.width > vw * 0.90) continue;
-            const leftGap = r.left;
-            const rightGap = vw - r.right;
-            // Left-aligned assistant bubble: hugged near left edge and strictly closer to left than right
-            if (leftGap < -4 || leftGap > vw * 0.22 || leftGap + 2 >= rightGap) continue;
+            if (r.width < 28 || r.height < 18 || r.height > Math.max(vh * 2.2, 1200)) continue;
+            if (r.width > vw * 0.96) continue;
+            if (!isLeftOrFlowAligned(r)) continue;
             const bg = st.backgroundColor || '';
-            const hasBubbleBg = bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)';
-            // Grouped chat bubbles often have small 4px left corners and 18px right corners; inspect max across all 4 corners
+            const hasBubbleBg = Boolean(bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)' && !/^rgba\\(\\s*0\\s*,\\s*0\\s*,\\s*0\\s*,\\s*0\\s*\\)$/.test(bg));
+            const hasBubbleBox = Boolean((st.backgroundImage && st.backgroundImage !== 'none') || (st.boxShadow && st.boxShadow !== 'none') || ((parseFloat(st.borderTopWidth) || 0) >= 1 && st.borderTopStyle !== 'none'));
             const maxRadius = Math.max(
               parseFloat(st.borderTopLeftRadius) || 0,
               parseFloat(st.borderTopRightRadius) || 0,
               parseFloat(st.borderBottomLeftRadius) || 0,
               parseFloat(st.borderBottomRightRadius) || 0
             );
-            const isExplicitAssistant = el.matches('article, [role="article"], [data-role*="assistant" i], [data-sender*="assistant" i]');
-            if (!isExplicitAssistant && !(hasBubbleBg && maxRadius >= 8)) continue;
+            const isExplicitAssistant = el.matches('article, [role="article"], [data-role*="assistant" i], [data-sender*="assistant" i], [data-author*="assistant" i], [data-message-author-role="assistant"]');
+            const isStyledBubble = (hasBubbleBg || hasBubbleBox) && maxRadius >= 6;
+            const isMessageClass = el.matches('[class*="markdown" i], [class*="prose" i], [class*="assistant" i], [class*="message" i], [class*="bubble" i]') && r.height <= Math.max(vh * 1.6, 800);
+            if (!isExplicitAssistant && !isStyledBubble && !isMessageClass) continue;
             const txt = (el.innerText || '').trim().replace(/\\s+/g, ' ');
-            if (!txt || txt.length < 2 || txt.length > 2000) continue;
-            if (txt === nameTxt || NOISE_RE.test(txt) || ACTIVE_RE.test(txt) || REPLY_QUOTE_RE.test(txt) || TASK_CARD_RE.test(txt)) continue;
+            if (isNoiseText(txt)) continue;
             cands.push({ el, text: txt.slice(0, 240) });
           }
-          // Prefer innermost bubble elements so an outer rounded container never swallows individual replies
-          const leaf = cands.filter(c => !cands.some(other => other !== c && c.el.contains(other.el)));
+          // Prefer innermost bubble/message elements so outer thread wrappers never swallow individual replies
+          let leaf = cands.filter(c => !cands.some(other => other !== c && c.el.contains(other.el)));
+          // Tier 2 fallback: plain left-aligned prose blocks if Tier 1 matched nothing
+          if (!leaf.length) {
+            const proseNodes = chatRoot.querySelectorAll('p, li, pre, blockquote');
+            const proseCands = [];
+            for (let i = 0; i < proseNodes.length; i++) {
+              const el = proseNodes[i];
+              if (isExcludedEl(el)) continue;
+              const st = getComputedStyle(el);
+              if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.1) continue;
+              const r = el.getBoundingClientRect();
+              if (r.width < 24 || r.height < 16 || r.height > Math.max(vh * 1.8, 900) || r.width > vw * 0.96) continue;
+              if (!isLeftOrFlowAligned(r)) continue;
+              const txt = (el.innerText || '').trim().replace(/\\s+/g, ' ');
+              if (isNoiseText(txt)) continue;
+              proseCands.push({ el, text: txt.slice(0, 240) });
+            }
+            leaf = proseCands.filter(c => !proseCands.some(other => other !== c && c.el.contains(other.el)));
+          }
           return leaf.slice(-12).map(item => item.text);
         };
         const messages = collectAssistantMessages();
@@ -3604,72 +3668,6 @@ function initMuseDrawer(ctx) {
     const stopMuseRevealPoll = () => { if (museRevealPoll) { clearInterval(museRevealPoll); museRevealPoll = null; } };
     if (isMuse) {
       logger.info(`[muse-timing] start prewarm=${!!prewarm} url=${targetUrl}`);
-      try {
-        if (pwc.debugger && typeof pwc.debugger.sendCommand === 'function' && typeof pwc.debugger.on === 'function' && !pwc.debugger.isAttached()) {
-          pwc.debugger.attach('1.3');
-          let netLogs = 0;
-          const netCap = 120;
-          const reqMeta = new Map();
-          const cleanUrl = (u) => {
-            const s = String(u || '');
-            const q = s.indexOf('?');
-            return (q >= 0 ? s.slice(0, q) : s).slice(0, 160);
-          };
-          const logNet = (kind, meta) => {
-            if (netLogs >= netCap) return;
-            netLogs++;
-            logger.info('muse-net', kind, meta);
-          };
-          pwc.debugger.on('message', (_ev, method, params, sessionId) => {
-            if (method === 'Target.attachedToTarget' && params?.sessionId) {
-              const sid = params.sessionId;
-              const tUrl = cleanUrl(params?.targetInfo?.url);
-              logNet('target-attached', { type: params?.targetInfo?.type, url: tUrl });
-              pwc.debugger.sendCommand('Network.enable', {}, sid).catch(() => {});
-              pwc.debugger.sendCommand('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sid).catch(() => {});
-            } else if (method === 'Network.webSocketCreated') {
-              logNet('ws-open', { url: cleanUrl(params?.url), hasSid: !!sessionId });
-            } else if (method === 'Network.webSocketFrameReceived') {
-              const op = params?.response?.opcode;
-              const payload = String(params?.response?.payloadData || '');
-              logNet('ws-recv', { op, len: payload.length, preview: payload.slice(0, 260) });
-            } else if (method === 'Network.eventSourceMessageReceived') {
-              const data = String(params?.data || '');
-              logNet('sse-recv', { eventName: params?.eventName, len: data.length, preview: data.slice(0, 260) });
-            } else if (method === 'Network.responseReceived') {
-              const rType = String(params?.type || '');
-              const rawUrl = String(params?.response?.url || '');
-              const mime = String(params?.response?.mimeType || '');
-              if ((rType === 'Fetch' || rType === 'XHR' || rType === 'EventSource' || /stream|event-stream|json/i.test(mime)) && !/\.(js|css|png|jpg|jpeg|svg|woff2?|ico|wasm)(\?|$)/i.test(rawUrl)) {
-                const cUrl = cleanUrl(rawUrl);
-                logNet('http-resp', { type: rType, status: params?.response?.status, mime: mime.slice(0, 48), url: cUrl });
-                if (params?.requestId && (/json|event-stream|text/i.test(mime))) {
-                  reqMeta.set(`${sessionId || ''}:${params.requestId}`, { url: cUrl, sid: sessionId || '' });
-                  if (reqMeta.size > 200) reqMeta.delete(reqMeta.keys().next().value);
-                }
-              }
-            } else if (method === 'Network.loadingFinished' && params?.requestId) {
-              const key = `${sessionId || ''}:${params.requestId}`;
-              const meta = reqMeta.get(key);
-              if (meta) {
-                reqMeta.delete(key);
-                if (netLogs < netCap) {
-                  pwc.debugger.sendCommand('Network.getResponseBody', { requestId: params.requestId }, meta.sid || undefined)
-                    .then((res) => {
-                      const body = String(res?.body || '');
-                      logNet('http-body', { url: meta.url, b64: !!res?.base64Encoded, len: body.length, preview: body.slice(0, 260) });
-                    })
-                    .catch(() => {});
-                }
-              }
-            }
-          });
-          pwc.debugger.sendCommand('Network.enable', {}).catch(() => {});
-          pwc.debugger.sendCommand('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }).catch(() => {});
-        }
-      } catch (err) {
-        logger.warn('muse-net', 'probe-attach-failed', { error: String(err?.message || err) });
-      }
       pwc.once('dom-ready', () => {
         logger.info(`[muse-timing] dom-ready +${Date.now() - museBootAt}ms prewarm=${!!prewarm}`);
         applyMuseShellCss();
