@@ -1063,21 +1063,22 @@ async function renderStoreApp(body,forceReload=false){
       });
       const exts=baseExts.filter(x=>matchExtCat(x,storeExtCat));
       body.querySelector('#wsa-title').innerHTML=`浏览器插件<small>${exts.length} 个扩展</small>`;
+      const bSt='color:#fff;height:30px;padding:0 13px;border-radius:9px;font-size:12.5px;';
       scrollEl.innerHTML=`
         <div class="wsapp-hero" style="background:linear-gradient(135deg,#0f766e 0%,#0284c7 55%,#4f46e5 100%)">
           <div class="h-tag">BROWSER EXTENSIONS · CHROME WEB STORE &amp; GITHUB</div>
           <h4>中文浏览器插件商店</h4>
-          <p>支持 Chrome 应用商店原版 CRX 直装与 GitHub 开源扩展一键加载，已装扩展可随时打开侧边小窗</p>
+          <p>原版直装 · 支持侧边小窗</p>
           <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;position:relative;z-index:1;flex-wrap:wrap">
             <input id="wse-cws-in" placeholder="粘贴 Chrome 商店链接或 32 位 ID 一键安装" style="flex:1;min-width:240px;height:34px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.16);color:#fff;font-size:12.5px;outline:0;backdrop-filter:blur(8px)">
             <button class="btn ghost sm" id="wse-cws-btn" style="background:#fff;color:#0f172a;border:0;height:34px;padding:0 16px;border-radius:10px;font-size:12.5px;font-weight:700;flex:none">一键安装</button>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;position:relative;z-index:1">
-            <button class="btn ghost sm" id="wse-cws-browse" style="background:rgba(255,255,255,.26);color:#fff;border:1px solid rgba(255,255,255,.38);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px;font-weight:600">浏览 Chrome 应用商店</button>
-            <button class="btn ghost sm" id="wse-zip" style="background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.3);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px">安装本地 ZIP/CRX</button>
-            <button class="btn ghost sm" id="wse-dir" style="background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.3);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px">加载本地目录</button>
-            <button class="btn ghost sm" id="wse-sync" style="background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.24);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px">同步 GitHub 开源目录</button>
-            <button class="btn ghost sm" id="wse-mgr" style="background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.24);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px">管理已装插件</button>
+            <button class="btn ghost sm" id="wse-cws-browse" style="${bSt}background:rgba(255,255,255,.26);border:1px solid rgba(255,255,255,.38);font-weight:600">浏览 Chrome 应用商店</button>
+            <button class="btn ghost sm" id="wse-zip" style="${bSt}background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.3)">安装本地 ZIP/CRX</button>
+            <button class="btn ghost sm" id="wse-dir" style="${bSt}background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.3)">加载本地目录</button>
+            <button class="btn ghost sm" id="wse-sync" style="${bSt}background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.24)">同步 GitHub 开源目录</button>
+            <button class="btn ghost sm" id="wse-mgr" style="${bSt}background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.24)">管理已装插件</button>
           </div>
         </div>
         <div id="wse-cat-tabs" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
