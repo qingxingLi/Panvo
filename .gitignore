@@ -10,6 +10,7 @@ src/main/build-meta.json
 # Logs & Runtime Data
 *.log
 logs/
+test-results/
 
 # OS & Editor Files
 .DS_Store
