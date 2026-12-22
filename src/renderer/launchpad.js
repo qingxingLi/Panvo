@@ -830,7 +830,17 @@ function renderLaunchpad(q,noAnim=false){
   $('#catm-ok').onclick=()=>{const v=$('#catm-in').value.trim();const fn=catModalCb;catModalCb=null;closeModal('#catmodal');if(v&&fn)fn(v)};
   $('#catm-in')?.addEventListener('keydown',e=>{if(e.key==='Enter')$('#catm-ok').click()});
 })();
-let storeFilter='all',storeQuery='',storeView='browse',storeHealthMap={},storeChecking=false,storeFeedUrl='',storeHideDead=false;
+let storeFilter='all',storeQuery='',storeView='browse',storeHealthMap={},storeChecking=false,storeFeedUrl='',storeHideDead=false,storeExtCat='all';
+const EXT_STORE_CATS_FALLBACK=[
+  {id:'all',label:'全部',icon:'layout-grid'},
+  {id:'featured',label:'精选推荐',icon:'sparkles'},
+  {id:'ai',label:'AI 与侧边栏',icon:'bot'},
+  {id:'translate',label:'翻译与阅读',icon:'languages'},
+  {id:'privacy',label:'隐私与净化',icon:'shield'},
+  {id:'productivity',label:'效率与工具',icon:'zap'},
+  {id:'devtools',label:'开发者工具',icon:'code-2'},
+  {id:'appearance',label:'外观与脚本',icon:'moon'},
+];
 api.onStoreHealthProgress?.(({done,total,url,result})=>{
   if(url&&result){
     storeHealthMap[url]=result;
@@ -874,10 +884,17 @@ async function renderStoreApp(body,forceReload=false){
     storeFeedUrl=d.feedUrl||'';
     storeHideDead=!!d.hideDeadSites;
   }
-  const extCatalog=await api.listExtCatalog().catch(()=>[]);
+  if(storeCat==='开源插件')storeCat='浏览器插件';
+  const [extCatalogRaw,extCatsRaw]=await Promise.all([
+    api.listExtCatalog?.().catch(()=>[]),
+    api.listExtCategories?.().catch(()=>[]),
+  ]);
+  const extCatalog=Array.isArray(extCatalogRaw)?extCatalogRaw:[];
+  const extCategories=(Array.isArray(extCatsRaw)&&extCatsRaw.length)?extCatsRaw:EXT_STORE_CATS_FALLBACK;
+  if(!extCategories.some(c=>c.id===storeExtCat))storeExtCat='all';
   const catCounts=new Map();
   storeData.forEach(s=>{const c=s.categoryName||s.category||'其他';catCounts.set(c,(catCounts.get(c)||0)+1)});
-  const cats=[['全部',storeData.length],['开源插件',extCatalog.length],...catCounts.entries()];
+  const cats=[['全部',storeData.length],['浏览器插件',extCatalog.length],...catCounts.entries()];
   const addedUrls=()=>new Set((store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).map(b=>normalizeBookmarkUrl(b.url)));
   body.innerHTML=`
     <div class="wsapp">
@@ -1026,55 +1043,135 @@ async function renderStoreApp(body,forceReload=false){
     if(io){io.disconnect();io=null}
     const added=addedUrls();
     const q=storeQuery.trim().toLowerCase();
-    if(storeCat==='开源插件'){
+    if(storeCat==='浏览器插件'){
       hdRight.style.display='flex';
       if(chkBtn)chkBtn.style.display='none';
-      const exts=extCatalog.filter(x=>{
+      const matchExtCat=(x,cid)=>{
+        if(cid==='all')return true;
+        if(cid==='featured')return !!x.featured;
+        return x.category===cid;
+      };
+      const baseExts=extCatalog.filter(x=>{
         if(storeFilter==='added'&&!x.installed)return false;
         if(storeFilter==='unadded'&&x.installed)return false;
         if(!q)return true;
-        return (x.name||'').toLowerCase().includes(q)||(x.desc||'').toLowerCase().includes(q)||(x.tag||'').toLowerCase().includes(q)||(x.repo||'').toLowerCase().includes(q);
+        return (x.name||'').toLowerCase().includes(q)
+          ||(x.desc||'').toLowerCase().includes(q)
+          ||(x.tag||'').toLowerCase().includes(q)
+          ||(x.repo||'').toLowerCase().includes(q)
+          ||(x.cwsId||'').toLowerCase().includes(q);
       });
-      body.querySelector('#wsa-title').innerHTML=`开源插件<small>${exts.length} 个精选 GitHub 开源扩展</small>`;
+      const exts=baseExts.filter(x=>matchExtCat(x,storeExtCat));
+      body.querySelector('#wsa-title').innerHTML=`浏览器插件<small>${exts.length} 个扩展</small>`;
       scrollEl.innerHTML=`
         <div class="wsapp-hero" style="background:linear-gradient(135deg,#0f766e 0%,#0284c7 55%,#4f46e5 100%)">
-          <div class="h-tag">OPEN-SOURCE EXTENSIONS · GITHUB UPSTREAM</div>
-          <h4>精选开源浏览器插件市场</h4>
-          <p>直连 GitHub Releases 官方上游自动下载解压并加载到 Chromium 内核，一键安装与卸载</p>
+          <div class="h-tag">BROWSER EXTENSIONS · CHROME WEB STORE &amp; GITHUB</div>
+          <h4>中文浏览器插件商店</h4>
+          <p>支持 Chrome 应用商店原版 CRX 直装与 GitHub 开源扩展一键加载，已装扩展可随时打开侧边小窗</p>
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;position:relative;z-index:1;flex-wrap:wrap">
+            <input id="wse-cws-in" placeholder="粘贴 Chrome 商店链接或 32 位 ID 一键安装" style="flex:1;min-width:240px;height:34px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.16);color:#fff;font-size:12.5px;outline:0;backdrop-filter:blur(8px)">
+            <button class="btn ghost sm" id="wse-cws-btn" style="background:#fff;color:#0f172a;border:0;height:34px;padding:0 16px;border-radius:10px;font-size:12.5px;font-weight:700;flex:none">一键安装</button>
+          </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;position:relative;z-index:1">
-            <button class="btn ghost sm" id="wse-sync" style="background:rgba(255,255,255,.26);color:#fff;border:1px solid rgba(255,255,255,.38);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px;font-weight:600">从 GitHub 上游同步 (100+)</button>
-            <button class="btn ghost sm" id="wse-zip" style="background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.3);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px">导入本地 .zip / .crx 扩展包…</button>
-            <button class="btn ghost sm" id="wse-mgr" style="background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.24);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px">在设置中管理已装插件</button>
+            <button class="btn ghost sm" id="wse-cws-browse" style="background:rgba(255,255,255,.26);color:#fff;border:1px solid rgba(255,255,255,.38);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px;font-weight:600">浏览 Chrome 应用商店</button>
+            <button class="btn ghost sm" id="wse-zip" style="background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.3);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px">安装本地 ZIP/CRX</button>
+            <button class="btn ghost sm" id="wse-dir" style="background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.3);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px">加载本地目录</button>
+            <button class="btn ghost sm" id="wse-sync" style="background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.24);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px">同步 GitHub 开源目录</button>
+            <button class="btn ghost sm" id="wse-mgr" style="background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.24);height:30px;padding:0 13px;border-radius:9px;font-size:12.5px">管理已装插件</button>
           </div>
         </div>
-        ${exts.length?`<div class="wsapp-grid">${exts.map(x=>`
-          <div class="wsapp-card" data-ext-home="${esc(x.home)}">
-            ${(()=>{const safeCol=/^#[0-9a-f]{3,8}$/i.test(String(x.color||''))?x.color:'#6366f1';return `<div class="tile" style="background:${safeCol};box-shadow:0 4px 12px ${safeCol}44">${svg(x.icon||'puzzle',22)}</div>`;})()}
+        <div id="wse-cat-tabs" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+          ${extCategories.map(c=>{
+            const cnt=baseExts.filter(x=>matchExtCat(x,c.id)).length;
+            const on=storeExtCat===c.id;
+            return `<button type="button" data-ext-cat="${esc(c.id)}" style="display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 12px;border-radius:999px;border:1px solid ${on?'transparent':'var(--line)'};background:${on?'#007aff':'var(--card)'};color:${on?'#fff':'var(--ink)'};font-size:12.5px;font-weight:${on?'600':'500'};cursor:pointer;transition:background .14s,color .14s,border-color .14s">${svg(c.icon||'layout-grid',13)}<span>${esc(c.label)}</span><span style="font-size:11px;opacity:${on?'.88':'.55'};font-variant-numeric:tabular-nums">${cnt}</span></button>`;
+          }).join('')}
+        </div>
+        ${exts.length?`<div class="wsapp-grid">${exts.map(x=>{
+          const safeCol=/^#[0-9a-f]{3,8}$/i.test(String(x.color||''))?x.color:'#6366f1';
+          const isCws=x.source==='chrome-web-store';
+          const srcBadge=isCws
+            ?'<span class="wsapp-cust-tag">Chrome 商店原版</span>'
+            :'<span class="wsapp-hdot ok">GitHub 开源</span>';
+          const spBadge=x.supportsSidePanel
+            ?'<span class="vpn-tag">支持小窗</span>'
+            :'';
+          const canOpenSp=!!(x.installed&&x.supportsSidePanel&&x.loadedId);
+          return `<div class="wsapp-card" data-ext-home="${esc(x.home||'')}">
+            <div class="tile" style="background:${safeCol};box-shadow:0 4px 12px ${safeCol}44">${svg(x.icon||'puzzle',22)}</div>
             <div class="meta">
-              <div class="name"><span>${esc(x.name)}</span><span class="wsapp-cust-tag">${esc(x.tag)}</span>${x.stars?`<span class="wsapp-hdot ok">★ ${x.stars>=1000?(x.stars/1000).toFixed(1)+'k':x.stars}</span>`:''}${x.version?`<span class="wsapp-hdot ok">v${esc(x.version)}</span>`:''}</div>
+              <div class="name"><span>${esc(x.name)}</span>${srcBadge}${spBadge}${x.stars?`<span class="wsapp-hdot ok">★ ${x.stars>=1000?(x.stars/1000).toFixed(1)+'k':x.stars}</span>`:''}${x.version?`<span class="wsapp-hdot ok">v${esc(x.version)}</span>`:''}</div>
               <div class="desc" title="${esc(x.desc)}">${esc(x.desc)}</div>
             </div>
-            <button class="act ${x.installed?'added':''}" data-ext-act="${esc(x.id)}" data-ext-loaded="${esc(x.loadedId||'')}" data-ext-path="${esc(x.loadedPath||'')}">${x.installed?'已安装':'安装'}</button>
-          </div>`).join('')}</div>`:'<div class="wsapp-empty">没有找到匹配的开源插件</div>'}`;
+            <div style="display:flex;align-items:center;gap:6px;flex:none">
+              ${canOpenSp?`<button class="act" data-ext-sp="${esc(x.loadedId)}" title="打开扩展侧边小窗">打开小窗</button>`:''}
+              <button class="act ${x.installed?'added':''}" data-ext-act="${esc(x.id)}" data-ext-src="${esc(x.source||'github')}" data-ext-cws="${esc(x.cwsId||'')}" data-ext-loaded="${esc(x.loadedId||'')}" data-ext-path="${esc(x.loadedPath||'')}">${x.installed?'已安装':'安装'}</button>
+            </div>
+          </div>`;
+        }).join('')}</div>`:'<div class="wsapp-empty">没有找到匹配的浏览器插件</div>'}`;
+      const cwsIn=scrollEl.querySelector('#wse-cws-in');
+      const cwsBtn=scrollEl.querySelector('#wse-cws-btn');
+      const doCwsInstall=async()=>{
+        const raw=(cwsIn?.value||'').trim();
+        if(!raw){toast('请粘贴 Chrome 应用商店链接或 32 位扩展 ID');cwsIn?.focus();return}
+        if(cwsBtn){cwsBtn.disabled=true;cwsBtn.textContent='安装中…'}
+        const r=await api.installCwsExt?.(raw).catch(()=>null);
+        if(r?.ok){
+          if(cwsIn)cwsIn.value='';
+          toast(`已安装插件：${r.name}${r.version?' v'+r.version:''}`);
+          refreshAllPinnedExtBars();
+          renderStoreApp(body,false);
+        }else{
+          if(cwsBtn){cwsBtn.disabled=false;cwsBtn.textContent='一键安装'}
+          toast('安装失败：'+(r?.error||'请检查链接/ID 或网络代理设置'));
+        }
+      };
+      cwsBtn?.addEventListener('click',doCwsInstall);
+      cwsIn?.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();doCwsInstall()}});
+      scrollEl.querySelector('#wse-cws-browse')?.addEventListener('click',ev=>{
+        const cwsItem=extCatalog.find(x=>x.source==='chrome-web-store'&&x.home);
+        let cwsHome='https'+'://chromewebstore.google.com/';
+        if(cwsItem?.home){try{cwsHome=new URL(cwsItem.home).origin+'/'}catch{}}
+        openWeb(cwsHome,'Chrome 应用商店',false,ev.currentTarget);
+      });
+      scrollEl.querySelector('#wse-zip')?.addEventListener('click',async()=>{
+        const r=await api.installZipExt().catch(()=>null);
+        if(r?.ok){toast('已安装扩展：'+r.name);refreshAllPinnedExtBars();renderStoreApp(body,false)}
+        else if(r?.error)toast('安装失败：'+r.error);
+      });
+      scrollEl.querySelector('#wse-dir')?.addEventListener('click',async()=>{
+        const r=await api.loadExtensionDir().catch(()=>null);
+        if(r?.ok){toast('已加载扩展：'+r.name);refreshAllPinnedExtBars();renderStoreApp(body,false)}
+        else if(r?.error)toast('加载失败：'+r.error);
+      });
       scrollEl.querySelector('#wse-sync')?.addEventListener('click',async ev=>{
         const b=ev.currentTarget;b.disabled=true;b.textContent='正在同步 GitHub 上游…';
         const r=await api.syncExtUpstream().catch(()=>null);
         if(r?.ok){toast(`已同步 GitHub 上游，共收录 ${r.count+8} 款高星开源插件`);renderStoreApp(body,false)}
-        else{b.disabled=false;b.textContent='从 GitHub 上游同步 (100+)';toast('上游同步失败：'+(r?.error||'请检查网络或代理'))}
-      });
-      scrollEl.querySelector('#wse-zip')?.addEventListener('click',async()=>{
-        const r=await api.installZipExt().catch(()=>null);
-        if(r?.ok){toast('已安装扩展：'+r.name);renderStoreApp(body,false)}
-        else if(r?.error)toast('安装失败：'+r.error);
+        else{b.disabled=false;b.textContent='同步 GitHub 开源目录';toast('上游同步失败：'+(r?.error||'请检查网络或代理'))}
       });
       scrollEl.querySelector('#wse-mgr')?.addEventListener('click',()=>{setTab='extensions';openSystem('settings')});
+      scrollEl.querySelectorAll('[data-ext-cat]').forEach(btn=>btn.onclick=()=>{
+        storeExtCat=btn.dataset.extCat||'all';
+        renderList();
+      });
       scrollEl.querySelectorAll('[data-ext-home]').forEach(card=>card.onclick=e=>{
         if(e.target.closest('button'))return;
-        openWeb(card.dataset.extHome,card.querySelector('.name span')?.textContent||'GitHub',false,card);
+        const home=card.dataset.extHome||'';
+        if(!/^https?:\/\//i.test(home))return;
+        openWeb(home,card.querySelector('.name span')?.textContent||'插件详情',false,card);
+      });
+      scrollEl.querySelectorAll('[data-ext-sp]').forEach(btn=>btn.onclick=async e=>{
+        e.stopPropagation();
+        const lid=btn.dataset.extSp;if(!lid)return;
+        const r=await api.openExtSidePanel?.(lid).catch(()=>null);
+        if(r&&!r.ok)toast('打开小窗失败：'+(r.error||''));
       });
       scrollEl.querySelectorAll('[data-ext-act]').forEach(btn=>btn.onclick=async e=>{
         e.stopPropagation();
         const cid=btn.dataset.extAct;
+        const src=btn.dataset.extSrc||'github';
+        const cwsId=btn.dataset.extCws||'';
         if(btn.classList.contains('added')){
           const lid=btn.dataset.extLoaded,lp=btn.dataset.extPath;
           confirmDlg('卸载插件','确定要移除此已安装的浏览器插件？',async()=>{
@@ -1083,20 +1180,22 @@ async function renderStoreApp(body,forceReload=false){
               store.pinnedExtensions=r.pinnedExtensions||(store.pinnedExtensions||[]).filter(x=>x!==lid);
               Object.values(store.sitePrefs||{}).forEach(p=>{if(Array.isArray(p?.pinnedExtensions))p.pinnedExtensions=p.pinnedExtensions.filter(x=>x!==lid)});
               refreshAllPinnedExtBars();
-            }
-            if(r?.ok){toast('已卸载插件');renderStoreApp(body,false)}
-            else toast('卸载失败：'+(r?.error||''));
+              toast('已卸载插件');renderStoreApp(body,false);
+            }else toast('卸载失败：'+(r?.error||''));
           });
           return;
         }
         btn.disabled=true;btn.textContent='安装中…';
-        const r=await api.installGithubExt(cid).catch(()=>null);
+        const r=src==='chrome-web-store'
+          ?await api.installCwsExt?.(cwsId||cid).catch(()=>null)
+          :await api.installGithubExt?.(cid).catch(()=>null);
         if(r?.ok){
           toast(`已安装插件：${r.name}${r.version?' v'+r.version:''}`);
+          refreshAllPinnedExtBars();
           renderStoreApp(body,false);
         }else{
           btn.disabled=false;btn.textContent='安装';
-          if(r?.needManual&&r.url){
+          if(r?.needManual&&r.url&&/^https?:\/\//i.test(r.url)){
             toast(r.error);
             openWeb(r.url,'GitHub Releases',false,btn);
           }else{

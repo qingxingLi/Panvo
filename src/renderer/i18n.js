@@ -168,22 +168,31 @@ const UI_DICT_EN={
   '购物与生活':'Shopping & Life','云盘与工具':'Cloud & Tools','其他':'Other',
   '时间轴':'Timeline','按网站分组':'By Site','搜索记录':'Search History','常访统计':'Most Visited',
   '批量管理':'Manage','退出管理':'Done','本周':'This Week','进行中':'Active',
-  '开源插件':'Open-Source Extensions','搜索门户':'Search & Portals','影音视频':'Video & Media',
+  '开源插件':'Open-Source Extensions','浏览器插件':'Browser Extensions','搜索门户':'Search & Portals','影音视频':'Video & Media',
   '视频':'Video','音乐':'Music','社交':'Social','常用推荐':'Featured','购物':'Shopping',
   '新闻资讯':'News & Media','生活服务':'Lifestyle','旅行出行':'Travel','办公效率':'Productivity',
   '在线工具':'Online Tools','AI工具':'AI Tools','AI 工具':'AI Tools','开发':'Developer',
   '开发编程':'Developer','设计':'Design','设计灵感':'Design','游戏':'Games','游戏娱乐':'Games',
   '财经':'Finance','健康':'Health','资源下载':'Downloads','阅读写作':'Reading & Writing',
   '云盘存储':'Cloud Storage','效率办公':'Productivity','精选':'Featured',
+  '精选推荐':'Featured','AI 与侧边栏':'AI & Side Panel','翻译与阅读':'Translate & Reading',
+  '隐私与净化':'Privacy & AdBlock','效率与工具':'Productivity & Tools','开发者工具':'Developer Tools','外观与脚本':'Appearance & Scripts',
+  'Chrome 商店原版':'Chrome Web Store','GitHub 开源':'GitHub Open Source','支持小窗':'Side Panel',
+  '打开小窗':'Open Panel','打开侧边小窗':'Open Side Panel',
   '检测可用性':'Check Health','检测中…':'Checking…','精选推荐 · WEB STORE':'FEATURED · WEB STORE',
   '一键添加到桌面，以 macOS 独立窗口形态沉浸使用':'Add to desktop in one click and run as a native macOS window',
   '没有找到匹配的网站，试试换个关键词或分类':'No matching sites found. Try another keyword or category.',
   '获取':'Get','自定义':'Custom','需代理':'Proxy','从商店移除此自定义网站':'Remove Custom Site from Store',
-  '精选开源浏览器插件市场':'Curated Open-Source Extensions',
+  '精选开源浏览器插件市场':'Curated Open-Source Extensions','中文浏览器插件商店':'Browser Extension Store',
+  '支持 Chrome 应用商店原版 CRX 直装与 GitHub 开源扩展一键加载，已装扩展可随时打开侧边小窗':'Install official CRX extensions from Chrome Web Store or open-source releases from GitHub, with Side Panel support',
+  '粘贴 Chrome 商店链接或 32 位 ID 一键安装':'Paste Chrome Web Store URL or 32-char ID',
+  '一键安装':'Install','浏览 Chrome 应用商店':'Browse Chrome Web Store','Chrome 应用商店':'Chrome Web Store',
+  '安装本地 ZIP/CRX':'Install Local ZIP/CRX','加载本地目录':'Load Local Folder','管理已装插件':'Manage Extensions',
   '直连 GitHub Releases 官方上游自动下载解压并加载到 Chromium 内核，一键安装与卸载':'Downloads directly from GitHub Releases and loads into Chromium with one-click install & uninstall',
-  '从 GitHub 上游同步 (100+)':'Sync from GitHub (100+)','正在同步 GitHub 上游…':'Syncing from GitHub…',
+  '从 GitHub 上游同步 (100+)':'Sync from GitHub (100+)','同步 GitHub 开源目录':'Sync GitHub Catalog','正在同步 GitHub 上游…':'Syncing from GitHub…',
   '导入本地 .zip / .crx 扩展包…':'Import Local .zip / .crx…','在设置中管理已装插件':'Manage Installed Extensions',
-  '没有找到匹配的开源插件':'No matching extensions found','已安装':'Installed','安装':'Install',
+  '没有找到匹配的开源插件':'No matching extensions found','没有找到匹配的浏览器插件':'No matching browser extensions found',
+  '已安装':'Installed','安装':'Install','安装中…':'Installing…',
   '永久删除全部项目？':'Permanently delete all items?',
   '标准搜索胶囊（4×1），支持下拉切换 8 家内置及自定义引擎与 ⌘K':'Standard search bar (4×1) with 8 built-in/custom engines & ⌘K',
   '宽幅搜索胶囊（6×1），输入长网址与关键词更舒展':'Wide search bar (6×1) with extra room for long URLs & queries',
@@ -408,22 +417,31 @@ const UI_DICT_TW={
   '购物与生活':'購物與生活','云盘与工具':'雲端與工具','其他':'其他',
   '时间轴':'時間軸','按网站分组':'依網站分組','搜索记录':'搜尋記錄','常访统计':'常訪統計',
   '批量管理':'批次管理','退出管理':'完成','本周':'本週','进行中':'進行中',
-  '开源插件':'開源擴充功能','搜索门户':'搜尋入口','影音视频':'影音影片',
+  '开源插件':'開源擴充功能','浏览器插件':'瀏覽器擴充功能','搜索门户':'搜尋入口','影音视频':'影音影片',
   '视频':'影片','音乐':'音樂','社交':'社交','常用推荐':'常用推薦','购物':'購物',
   '新闻资讯':'新聞資訊','生活服务':'生活服務','旅行出行':'旅遊出行','学习教育':'學習教育',
   '办公效率':'辦公效率','在线工具':'線上工具','AI工具':'AI 工具','AI 工具':'AI 工具','开发':'開發',
   '开发编程':'開發程式','设计':'設計','设计灵感':'設計靈感','游戏':'遊戲','游戏娱乐':'遊戲娛樂',
   '财经':'財經','健康':'健康','资源下载':'資源下載','阅读写作':'閱讀寫作',
   '云盘存储':'雲端儲存','效率办公':'效率辦公','精选':'精選',
+  '精选推荐':'精選推薦','AI 与侧边栏':'AI 與側邊欄','翻译与阅读':'翻譯與閱讀',
+  '隐私与净化':'隱私與淨化','效率与工具':'效率與工具','开发者工具':'開發者工具','外观与脚本':'外觀與指令碼',
+  'Chrome 商店原版':'Chrome 商店原版','GitHub 开源':'GitHub 開源','支持小窗':'支援小窗',
+  '打开小窗':'開啟小窗','打开侧边小窗':'開啟側邊小窗',
   '检测可用性':'偵測可用性','检测中…':'偵測中…','精选推荐 · WEB STORE':'精選推薦 · WEB STORE',
   '一键添加到桌面，以 macOS 独立窗口形态沉浸使用':'一鍵加入桌面，以 macOS 獨立視窗沉浸使用',
   '没有找到匹配的网站，试试换个关键词或分类':'找不到符合的網站，試試換個關鍵字或分類',
   '获取':'取得','自定义':'自訂','需代理':'需代理','从商店移除此自定义网站':'從商店移除此自訂網站',
-  '精选开源浏览器插件市场':'精選開源瀏覽器擴充市場',
+  '精选开源浏览器插件市场':'精選開源瀏覽器擴充市場','中文浏览器插件商店':'中文瀏覽器擴充商店',
+  '支持 Chrome 应用商店原版 CRX 直装与 GitHub 开源扩展一键加载，已装扩展可随时打开侧边小窗':'支援 Chrome 線上應用程式商店原版 CRX 直裝與 GitHub 開源擴充一鍵載入，已裝擴充可隨時開啟側邊小窗',
+  '粘贴 Chrome 商店链接或 32 位 ID 一键安装':'貼上 Chrome 商店連結或 32 位 ID 一鍵安裝',
+  '一键安装':'一鍵安裝','浏览 Chrome 应用商店':'瀏覽 Chrome 應用程式商店','Chrome 应用商店':'Chrome 應用程式商店',
+  '安装本地 ZIP/CRX':'安裝本機 ZIP/CRX','加载本地目录':'載入本機目錄','管理已装插件':'管理已裝擴充',
   '直连 GitHub Releases 官方上游自动下载解压并加载到 Chromium 内核，一键安装与卸载':'直連 GitHub Releases 官方上游自動下載解壓並載入 Chromium 核心，一鍵安裝與解除安裝',
-  '从 GitHub 上游同步 (100+)':'從 GitHub 上游同步 (100+)','正在同步 GitHub 上游…':'正在同步 GitHub 上游…',
+  '从 GitHub 上游同步 (100+)':'從 GitHub 上游同步 (100+)','同步 GitHub 开源目录':'同步 GitHub 開源目錄','正在同步 GitHub 上游…':'正在同步 GitHub 上游…',
   '导入本地 .zip / .crx 扩展包…':'匯入本機 .zip / .crx 擴充套件…','在设置中管理已装插件':'在設定中管理已安裝擴充功能',
-  '没有找到匹配的开源插件':'找不到符合的開源擴充功能','已安装':'已安裝','安装':'安裝',
+  '没有找到匹配的开源插件':'找不到符合的開源擴充功能','没有找到匹配的浏览器插件':'找不到符合的瀏覽器擴充功能',
+  '已安装':'已安裝','安装':'安裝','安装中…':'安裝中…',
   '永久删除全部项目？':'永久刪除全部項目？',
   '标准搜索胶囊（4×1），支持下拉切换 8 家内置及自定义引擎与 ⌘K':'標準搜尋膠囊（4×1），支援下拉切換 8 家內建及自訂引擎與 ⌘K',
   '宽幅搜索胶囊（6×1），输入长网址与关键词更舒展':'寬幅搜尋膠囊（6×1），輸入長網址與關鍵字更舒展',
@@ -580,6 +598,7 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^(\d+)\s*个网站$/)))return lead+m[1]+(m[1]==='1'?' site':' sites')+tail;
     if((m=trimmed.match(/^探索\s*(\d+\+?)\s*精选网页应用$/)))return lead+'Explore '+m[1]+' Curated Web Apps'+tail;
     if((m=trimmed.match(/^(\d+)\s*个精选\s*GitHub\s*开源扩展$/)))return lead+m[1]+' curated GitHub extensions'+tail;
+    if((m=trimmed.match(/^(\d+)\s*个扩展$/)))return lead+m[1]+(m[1]==='1'?' extension':' extensions')+tail;
     if((m=trimmed.match(/^检测中\s*(\d+)\/(\d+)…$/)))return lead+'Checking '+m[1]+'/'+m[2]+'…'+tail;
     if((m=trimmed.match(/^共\s*(\d+)\s*个实例，可独立调整尺寸或移除$/)))return lead+m[1]+(m[1]==='1'?' widget':' widgets')+' on desktop · resize or remove individually'+tail;
     if((m=trimmed.match(/^城市：(.+)$/)))return lead+'City: '+(UI_DICT_EN[m[1]]||m[1])+tail;
@@ -667,6 +686,7 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^(\d+)\s*个网站$/)))return lead+m[1]+' 個網站'+tail;
     if((m=trimmed.match(/^探索\s*(\d+\+?)\s*精选网页应用$/)))return lead+'探索 '+m[1]+' 精選網頁應用'+tail;
     if((m=trimmed.match(/^(\d+)\s*个精选\s*GitHub\s*开源扩展$/)))return lead+m[1]+' 個精選 GitHub 開源擴充功能'+tail;
+    if((m=trimmed.match(/^(\d+)\s*个扩展$/)))return lead+m[1]+' 個擴充功能'+tail;
     if((m=trimmed.match(/^检测中\s*(\d+)\/(\d+)…$/)))return lead+'偵測中 '+m[1]+'/'+m[2]+'…'+tail;
     if((m=trimmed.match(/^共\s*(\d+)\s*个实例，可独立调整尺寸或移除$/)))return lead+'共 '+m[1]+' 個執行個體，可獨立調整尺寸或移除'+tail;
     if((m=trimmed.match(/^城市：(.+)$/)))return lead+'城市：'+(UI_DICT_TW[m[1]]||m[1])+tail;

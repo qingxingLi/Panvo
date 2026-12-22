@@ -326,7 +326,11 @@ async function renderWinPop(W){
   } else if(W.popMode==='ext'){
     const ext=pref.extensions||{};
     const sk=W.siteKey||hostKeyOf(W.url);
-    const chromeExts=await api.listExtensions(sk).catch(()=>[]);
+    const [chromeExts,sidePanelExts]=await Promise.all([
+      api.listExtensions(sk).catch(()=>[]),
+      api.listSidePanelExts?.().catch(()=>[]),
+    ]);
+    const sidePanelIds=new Set((sidePanelExts||[]).map(s=>s.id));
     const builtins=[
       ['adBlock','shield','广告与弹窗净化','隐藏常见横幅与悬浮广告','linear-gradient(135deg,#ef4444,#dc2626)'],
       ['allowCopy','clipboard-check','解除复制限制','恢复选中文本与右键复制','linear-gradient(135deg,#3b82f6,#2563eb)'],
@@ -342,12 +346,18 @@ async function renderWinPop(W){
       <div class="div"></div>
       ${chromeExts.map(x=>{
         const targetUrl=x.popupUrl||x.optionsUrl||'';
+        const hasSidePanel=sidePanelIds.has(x.id);
         const safeExtIcon=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';
         const extIc=safeExtIcon?`<img src="${safeExtIcon}" style="width:18px;height:18px;border-radius:5px;object-fit:contain;flex:none">`:ic('puzzle');
+        const spBtn=hasSidePanel?`<a href="perch-pop://opensidepanel?id=${wid}&k=${encodeURIComponent(x.id)}" title="打开扩展侧边小窗" style="height:22px;padding:0 7px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;flex:none;text-decoration:none;font-size:11px;font-weight:600;color:#007aff;background:rgba(0,122,255,.12);white-space:nowrap">打开小窗</a>`:'';
         const pinBtn=targetUrl?`<a href="perch-pop://pinext?id=${wid}&k=${encodeURIComponent(x.id)}" title="${x.pinned?'从当前网站工具栏取消固定':'固定到当前网站工具栏'}" style="width:24px;height:24px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;flex:none;color:${x.pinned?'#007aff':'inherit'};opacity:${x.pinned?'1':'.45'};background:${x.pinned?'rgba(0,122,255,.12)':'transparent'}">${svg('pin',13)}</a>`:'';
-        return targetUrl
-          ? `<div class="row" style="padding-right:4px" title="v${esc(x.version)} · 点击打开浮窗"><a class="rl" style="text-decoration:none;color:inherit;cursor:pointer;min-width:0;overflow:hidden" href="perch-pop://openext?id=${wid}&k=${encodeURIComponent(x.id)}&v=${encodeURIComponent(targetUrl)}">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></a>${pinBtn}</div>`
-          : `<a class="row act" href="perch-pop://mgrext?id=${wid}" title="v${esc(x.version)} · 已启用（后台生效）"><span class="rl" style="min-width:0;overflow:hidden">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></span><span style="opacity:.55;font-size:11.5px;flex:none">管理 ›</span></a>`;
+        if(targetUrl){
+          return `<div class="row" style="padding-right:4px" title="v${esc(x.version)} · 点击打开浮窗"><a class="rl" style="text-decoration:none;color:inherit;cursor:pointer;min-width:0;overflow:hidden" href="perch-pop://openext?id=${wid}&k=${encodeURIComponent(x.id)}&v=${encodeURIComponent(targetUrl)}">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></a><span style="display:inline-flex;align-items:center;gap:4px;flex:none">${spBtn}${pinBtn}</span></div>`;
+        }
+        if(hasSidePanel){
+          return `<div class="row" style="padding-right:4px" title="v${esc(x.version)} · 点击打开小窗"><a class="rl" style="text-decoration:none;color:inherit;cursor:pointer;min-width:0;overflow:hidden" href="perch-pop://opensidepanel?id=${wid}&k=${encodeURIComponent(x.id)}">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></a>${spBtn}</div>`;
+        }
+        return `<a class="row act" href="perch-pop://mgrext?id=${wid}" title="v${esc(x.version)} · 已启用（后台生效）"><span class="rl" style="min-width:0;overflow:hidden">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></span><span style="opacity:.55;font-size:11.5px;flex:none">管理 ›</span></a>`;
       }).join('')}
       <div style="padding-top:6px;display:flex;gap:6px"><a class="btn" style="flex:1" href="perch-pop://loadext?id=${wid}">${svg('plus',14)}加载本地扩展</a><a class="btn" style="flex:1" href="perch-pop://mgrext?id=${wid}">管理插件</a></div>`;
   } else if(W.popMode==='prefs'){
@@ -477,6 +487,10 @@ api.onPopAction(async({act,id,k,v})=>{
     if(!res?.nativePopup&&(res?.fallbackUrl||extUrl)){
       openWeb(res?.fallbackUrl||extUrl,'扩展面板',true,null,null,true,{newWindow:true});
     }
+  } else if(act==='opensidepanel'){
+    closeWinPop(W);
+    const res=await api.openExtSidePanel?.(k||'').catch(()=>null);
+    if(res&&!res.ok)toast('打开小窗失败：'+(res.error||''));
   } else if(act==='mgrext'){
     closeWinPop(W);
     setTab='extensions';openSystem('settings');
