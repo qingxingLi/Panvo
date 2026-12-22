@@ -70,6 +70,16 @@ const MUSE_I18N = {
     ask: '询问',
     allow: '允许',
     directCount: '项直通',
+    notInstalledStore: '未安装 · 前往商店',
+    installedSidePanels: (n) => `已安装 ${n} 个侧边栏扩展`,
+    guideTitle: '安装 AI 与侧边栏扩展',
+    guideDesc: '前往商店安装，或复制 MCP 配置',
+    guideStoreBtn: '前往 Panvo 商店安装',
+    guideMcpBtn: '一键复制本地 MCP 配置',
+    mcpCopiedToast: '已复制本地 MCP 配置',
+    mcpCopyFailToast: '复制失败，请在「MCP 服务」中查看',
+    otherSidePanelsSec: '已安装的侧边栏扩展',
+    openSidePanelBtn: '打开侧边栏',
   },
   'zh-TW': {
     back: 'AI 協同',
@@ -141,6 +151,16 @@ const MUSE_I18N = {
     ask: '詢問',
     allow: '允許',
     directCount: '項直通',
+    notInstalledStore: '未安裝 · 前往商店',
+    installedSidePanels: (n) => `已安裝 ${n} 個側邊欄擴充`,
+    guideTitle: '安裝 AI 與側邊欄擴充',
+    guideDesc: '前往商店安裝，或複製 MCP 設定',
+    guideStoreBtn: '前往 Panvo 商店安裝',
+    guideMcpBtn: '一鍵複製本機 MCP 設定',
+    mcpCopiedToast: '已複製本機 MCP 設定',
+    mcpCopyFailToast: '複製失敗，請在「MCP 服務」中檢視',
+    otherSidePanelsSec: '已安裝的側邊欄擴充',
+    openSidePanelBtn: '開啟側邊欄',
   },
   'en-US': {
     back: 'AI Collab',
@@ -212,6 +232,16 @@ const MUSE_I18N = {
     ask: 'Ask',
     allow: 'Allow',
     directCount: 'allowed',
+    notInstalledStore: 'Not Installed · Store',
+    installedSidePanels: (n) => `${n} side panel ext${n > 1 ? 's' : ''}`,
+    guideTitle: 'Install AI & Side Panel Extensions',
+    guideDesc: 'Install from Store or copy MCP config',
+    guideStoreBtn: 'Open Panvo Store',
+    guideMcpBtn: 'Copy Local MCP Config',
+    mcpCopiedToast: 'Local MCP config copied',
+    mcpCopyFailToast: 'Copy failed — check MCP settings',
+    otherSidePanelsSec: 'Installed Side Panel Extensions',
+    openSidePanelBtn: 'Open Side Panel',
   },
 };
 
@@ -244,19 +274,27 @@ function openPanvoStoreAiCategory() {
   if (typeof openStore === 'function') { try { openStore(); } catch {} }
   setTimeout(() => {
     const tab = document.querySelector('[data-ext-cat="ai"]')
-      || Array.from(document.querySelectorAll('.st-cat, .store-cat, button, [role="tab"]'))
-        .find(el => /AI\s*与侧边栏|AI\s*&\s*Side/i.test(el.textContent || ''));
+      || Array.from(document.querySelectorAll('.wsapp-cat, .st-cat, .store-cat, button, [role="tab"]'))
+        .find(el => /AI\s*[与與&]\s*[侧側]?[边邊]?[栏欄]?|AI\s*&?\s*Side/i.test((el.dataset?.cat || '') + ' ' + (el.textContent || '')));
     if (tab) { tab.click(); return; }
-    const fallback = Array.from(document.querySelectorAll('.st-cat, .store-cat, button, [role="tab"]'))
-      .find(el => /开源插件|扩展|Extension/i.test(el.textContent || ''));
+    const fallback = Array.from(document.querySelectorAll('.wsapp-cat, .st-cat, .store-cat, button, [role="tab"]'))
+      .find(el => el.dataset?.cat === '浏览器插件' || el.dataset?.cat === '开源插件' || /浏览器插件|瀏覽器外掛|开源插件|Extension/i.test(el.textContent || ''));
     if (fallback) fallback.click();
   }, 160);
 }
 
 async function copyLocalMcpConfigFromSettings() {
+  const t = museT();
+  let port = Number(store?.settings?.mcp?.port) || 0;
+  if (typeof api !== 'undefined' && typeof api.mcpStatus === 'function') {
+    try {
+      const st = await api.mcpStatus();
+      port = Number(st?.port || st?.configuredPort || port) || port;
+    } catch {}
+  }
+  if (!port) port = 19527;
   const proto = ['ht', 'tp://'].join('');
   const host = ['127', '0', '0', '1'].join('.');
-  const port = 19280;
   const cfg = JSON.stringify({
     mcpServers: {
       panvo: {
@@ -267,9 +305,9 @@ async function copyLocalMcpConfigFromSettings() {
   }, null, 2);
   try {
     await navigator.clipboard.writeText(cfg);
-    toast('已复制本地 MCP 配置，可粘贴到 Claude / Cursor 等客户端');
+    toast(t.mcpCopiedToast);
   } catch {
-    toast('复制失败，请手动在「AI 协同 → MCP 服务」查看配置');
+    toast(t.mcpCopyFailToast);
   }
 }
 
@@ -280,13 +318,13 @@ function renderMuseSettingsSubPage() {
     <div id="muse-guide-wrap" style="display:none">
       <div class="setgroup muse-wiz-card">
         <div class="muse-wiz-hd">
-          <div class="muse-wiz-title">安装 AI 与侧边栏扩展</div>
-          <span class="perm-st warn">未安装</span>
+          <div class="muse-wiz-title">${esc(t.guideTitle)}</div>
+          <span class="perm-st warn">${esc(t.notInstalled)}</span>
         </div>
-        <div class="muse-wiz-desc" style="font-size:13px;line-height:1.55;color:var(--tx2, #64748b);margin:10px 0 14px">当前未安装 Muse 扩展。前往 Panvo 商店「AI 与侧边栏」分类安装原版扩展（支持任意声明了 side_panel 的 Chrome 扩展），或复制本地 MCP 配置接入外部 AI 客户端。</div>
+        <div class="muse-wiz-desc" style="font-size:13px;line-height:1.5;color:var(--tx2, #64748b);margin:8px 0 14px">${esc(t.guideDesc)}</div>
         <div class="muse-wiz-actions" style="display:flex;gap:8px;flex-wrap:wrap">
-          <button type="button" class="btn pri sm" id="muse-guide-store">前往 Panvo 商店安装</button>
-          <button type="button" class="btn sm" id="muse-guide-mcp">一键复制本地 MCP 配置</button>
+          <button type="button" class="btn pri sm" id="muse-guide-store">${esc(t.guideStoreBtn)}</button>
+          <button type="button" class="btn sm" id="muse-guide-mcp">${esc(t.guideMcpBtn)}</button>
         </div>
       </div>
       <div id="muse-other-sidepanels" style="display:none;margin-top:14px"></div>
@@ -496,7 +534,7 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
 
     if (briefEl) {
       if (!st.installed) {
-        briefEl.textContent = `${t.notInstalled} · 前往商店`;
+        briefEl.textContent = t.notInstalledStore;
         if (entryCta) entryCta.style.display = 'none';
         if (entryCancel) entryCancel.style.display = 'none';
         if (entryChev) entryChev.style.display = '';
@@ -505,7 +543,7 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
           api.listSidePanelExts().then((list) => {
             if (!briefEl.isConnected) return;
             const n = Array.isArray(list) ? list.length : 0;
-            if (n > 0) briefEl.textContent = `已安装 ${n} 个侧边栏扩展`;
+            if (n > 0) briefEl.textContent = t.installedSidePanels(n);
           }).catch(() => {});
         }
       } else if (!isCfg) {
@@ -550,11 +588,11 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
             const items = Array.isArray(list) ? list : [];
             if (!items.length) { listBox.style.display = 'none'; listBox.innerHTML = ''; return; }
             listBox.style.display = '';
-            listBox.innerHTML = `<div class="set-sec">已安装的侧边栏扩展</div><div class="setgroup">${items.map((ext) => `
+            listBox.innerHTML = `<div class="set-sec">${esc(t.otherSidePanelsSec)}</div><div class="setgroup">${items.map((ext) => `
               <div class="setrow">
                 <span class="set-lbl nowrap">${esc(ext.name || ext.id)}</span>
                 <div class="sp"></div>
-                <div class="set-ctl"><button type="button" class="btn sm" data-open-sp="${esc(ext.id)}">打开侧边栏</button></div>
+                <div class="set-ctl"><button type="button" class="btn sm" data-open-sp="${esc(ext.id)}">${esc(t.openSidePanelBtn)}</button></div>
               </div>`).join('')}</div>`;
             listBox.querySelectorAll('[data-open-sp]').forEach((btn) => {
               btn.addEventListener('click', () => {

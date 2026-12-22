@@ -413,15 +413,22 @@
         const cats=root.querySelector('#wsa-cats');
         if(cats){
           const btns=[...cats.querySelectorAll('.wsapp-cat')];
-          const aiBtn=btns.find(b=>b.dataset.extCat==='ai'||b.dataset.cat==='ai'||/AI\s*与侧边栏|AI\s*&?\s*Sidebar/i.test((b.dataset.cat||'')+' '+(b.textContent||'')));
+          const aiBtn=btns.find(b=>b.dataset.extCat==='ai'||b.dataset.cat==='ai'||/AI\s*[与與&]\s*[侧側]?[边邊]?[栏欄]?|AI\s*&?\s*Side/i.test((b.dataset.cat||'')+' '+(b.textContent||'')));
           if(aiBtn){aiBtn.click();return;}
-          const extBtn=btns.find(b=>b.dataset.cat==='开源插件');
+          const extBtn=btns.find(b=>b.dataset.cat==='浏览器插件'||b.dataset.cat==='开源插件'||/浏览器插件|瀏覽器外掛|开源插件|Extensions/i.test((b.dataset.cat||'')+' '+(b.textContent||'')));
           if(extBtn&&tries>=4){extBtn.click();return;}
         }
         if(tries<10)setTimeout(pick,70);
       };
       setTimeout(pick,40);
     }catch{}
+  }
+
+  function getMcpCopiedToastText(){
+    const lang=typeof store!=='undefined'?String(store?.settings?.language||'zh-CN'):'zh-CN';
+    if(/^zh[-_]?(tw|hk|mo|hant)/i.test(lang))return '已複製本機 MCP 設定，可直接貼上至外部 AI 用戶端';
+    if(/^en/i.test(lang))return 'Local MCP config copied — paste into your AI client';
+    return '已复制本地 MCP 配置，可直接粘贴到外部 AI 客户端';
   }
 
   function init(){
@@ -447,7 +454,7 @@
         }else if(ev.type==='muse-unread-clear')dismissMuseUnreadAlert();
         else if(ev.type==='open-ext-store-category')openStoreAiCategory();
         else if(ev.type==='mcp-config-copied'){
-          if(typeof toast==='function')toast('已复制本地 MCP 配置，可直接粘贴到外部 AI 客户端');
+          if(typeof toast==='function')toast(getMcpCopiedToastText());
         }
       });
     }

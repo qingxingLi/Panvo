@@ -6,6 +6,16 @@ const crypto = require('crypto');
 const { CMD_HOST, getLocalCmdBootTag, getLocalCmdBootAt, getLocalCmdPort, isLocalCmdUrl, isLocalCmdLoopbackUrl, getLocalCmdRedirectUrl, startLocalCmdServer } = require('./local-cmd');
 const { refreshAllMuseHuds, getMuseAvatarDataUrl, resolveAvatarByKey } = require('./muse-hud');
 const { getSidePanelPathFromManifest } = require('./cws-crx');
+const {
+  getSidePanelShellStrings,
+  buildSidePanelShellHTML,
+  resolveExtDisplayName,
+  isMuseExtensionObj: isMuseExtObj,
+  listSidePanelExtensionsFromSession,
+  buildLocalMcpConfigJson: buildLocalMcpConfigJsonForCtx,
+  SIDE_PANEL_FULLBLEED_CSS,
+  SIDE_PANEL_DE_INERT_JS,
+} = require('./muse-side-panel-ui');
 const logger = require('./logger');
 
 const SRC_DIR = path.join(__dirname, '..');
@@ -1145,188 +1155,14 @@ function initMuseDrawer(ctx) {
       .replace(/Shift\+/gi, '⇧');
   }
   function museShellHTML(dark) {
-    const badge = formatMuseAccelBadge(ctx.getMuseConfig?.().shortcut || 'Alt+Shift+M');
-    return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
-      *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-user-select:none}
-      html,body{width:100%;height:100%;overflow:hidden;background:transparent}
-      body{padding:${MUSE_SHELL_PAD_TOP}px ${MUSE_SHELL_PAD_X}px ${MUSE_SHELL_PAD_BOTTOM}px ${MUSE_SHELL_PAD_X}px}
-      .shell{width:100%;height:100%;border-radius:16px;display:flex;flex-direction:column;overflow:hidden;
-        background:rgba(247,248,252,.97);border:1px solid rgba(15,23,42,.24);
-        box-shadow:0 12px 26px -4px rgba(15,23,42,.22),0 4px 10px -1px rgba(15,23,42,.14),0 0 0 .5px rgba(15,23,42,.12),inset 0 1px 0 rgba(255,255,255,.95);
-        backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);color:#1d1d1f}
-      body.dark .shell{background:rgba(26,28,36,.95);border-color:rgba(255,255,255,.18);
-        box-shadow:0 14px 28px -4px rgba(0,0,0,.55),0 4px 12px rgba(0,0,0,.36),0 0 0 .5px rgba(255,255,255,.08),inset 0 1px 0 rgba(255,255,255,.14);color:#f5f5f7}
-      .hd{position:relative;height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 12px;flex:none;
-        cursor:grab;border-bottom:1px solid rgba(15,23,42,.07)}
-      .hd:active{cursor:grabbing}
-      body.dark .hd{border-bottom-color:rgba(255,255,255,.08)}
-      .lights{display:flex;align-items:center;gap:7px;z-index:1}
-      .tl{width:12px;height:12px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
-        text-decoration:none;cursor:pointer;position:relative;transition:filter .12s,transform .1s}
-      .tl:active{transform:scale(.9);filter:brightness(.88)}
-      .tl.red{background:#ff5f57;border:.5px solid rgba(224,68,62,.85)}
-      .tl.yel{background:#febc2e;border:.5px solid rgba(216,158,36,.85)}
-      .tl.grn{background:#28c840;border:.5px solid rgba(26,171,41,.85)}
-      .tl svg{width:7px;height:7px;stroke:rgba(70,12,8,.78);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;fill:none;opacity:0;transition:opacity .12s}
-      .tl.yel svg{stroke:rgba(120,72,0,.82)}
-      .tl.grn svg{stroke:rgba(0,82,16,.82)}
-      .lights:hover .tl svg{opacity:1}
-      .brand{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;pointer-events:none;max-width:48%;overflow:hidden}
-      .dot{width:7px;height:7px;border-radius:50%;background:linear-gradient(135deg,#38bdf8,#6366f1);box-shadow:0 0 0 2.5px rgba(99,102,241,.16);flex:none}
-      .title{font-size:12.5px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .hd-right{display:flex;align-items:center;gap:6px;z-index:2}
-      .ext-sw{display:none;max-width:112px;height:22px;padding:0 18px 0 7px;border-radius:999px;font-size:11px;font-weight:500;
-        color:inherit;background:rgba(15,23,42,.06);border:1px solid rgba(15,23,42,.12);outline:none;cursor:pointer;
-        text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
-      body.dark .ext-sw{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14)}
-      .ext-sw:hover{border-color:rgba(99,102,241,.45)}
-      .body-slot{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;opacity:.72}
-      .spin{width:20px;height:20px;border-radius:50%;border:2px solid rgba(99,102,241,.22);border-top-color:#6366f1;animation:sp .8s linear infinite}
-      body.dark .spin{border-color:rgba(255,255,255,.16);border-top-color:#818cf8}
-      .load-txt{font-size:12px;font-weight:500;opacity:.7}
-      .login-slot,.guide-slot{flex:1;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center}
-      .lg-badge{width:54px;height:54px;border-radius:16px;display:flex;align-items:center;justify-content:center;
-        background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;font-size:24px;font-weight:700;
-        box-shadow:0 10px 24px rgba(99,102,241,.28)}
-      .lg-title{font-size:16px;font-weight:600;letter-spacing:-.01em}
-      .lg-sub{font-size:12.5px;opacity:.68;line-height:1.55;max-width:260px}
-      .lg-btn{margin-top:6px;display:inline-flex;align-items:center;justify-content:center;min-width:148px;height:36px;padding:0 18px;
-        border-radius:999px;background:linear-gradient(135deg,#4f46e5,#6366f1);color:#fff;font-size:13px;font-weight:600;
-        text-decoration:none;box-shadow:0 6px 16px rgba(79,70,229,.28);transition:transform .12s,filter .12s}
-      .lg-btn:hover{filter:brightness(1.06)}
-      .lg-btn:active{transform:scale(.97)}
-      .lg-btn-sec{display:inline-flex;align-items:center;justify-content:center;min-width:148px;height:34px;padding:0 16px;
-        border-radius:999px;border:1px solid rgba(15,23,42,.16);background:rgba(15,23,42,.04);color:inherit;font-size:12.5px;font-weight:500;
-        text-decoration:none;transition:background .12s,border-color .12s}
-      body.dark .lg-btn-sec{border-color:rgba(255,255,255,.18);background:rgba(255,255,255,.06)}
-      .lg-btn-sec:hover{border-color:rgba(99,102,241,.45)}
-      .guide-tip{font-size:11.5px;opacity:.58;line-height:1.5;max-width:260px}
-      .lg-retry{font-size:12px;opacity:.62;color:inherit;text-decoration:none;padding:4px 8px;border-radius:8px;transition:opacity .12s}
-      .lg-retry:hover{opacity:.95}
-      @keyframes sp{to{transform:rotate(360deg)}}
-    </style></head><body class="${dark ? 'dark' : ''}"><div class="shell">
-      <div class="hd" id="hd" title="按住拖动移动窗口">
-        <div class="lights">
-          <a class="tl red" href="panvo-ext://close" title="关闭窗口"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></a>
-          <a class="tl yel" id="tl-min" href="panvo-ext://minimize" title="最小化到顶部 (${badge})"><svg viewBox="0 0 12 12"><path d="M2.5 6h7"/></svg></a>
-          <a class="tl grn" href="panvo-ext://toggle-size" title="切换迷你/标准尺寸"><svg viewBox="0 0 12 12"><path d="M3 7.5V9h1.5M9 4.5V3H7.5M3 9l6-6"/></svg></a>
-        </div>
-        <div class="brand"><span class="dot"></span><span class="title" id="shell-title">Muse</span></div>
-        <div class="hd-right">
-          <select class="ext-sw" id="ext-switcher" title="切换侧边栏扩展"></select>
-        </div>
-      </div>
-      <div class="body-slot" id="loading-slot">
-        <div class="spin"></div>
-        <div class="load-txt" id="load-txt">正在加载侧边栏…</div>
-        <div id="loading-slow" style="display:none;flex-direction:column;align-items:center;gap:8px;margin-top:8px">
-          <div style="font-size:11.5px;opacity:.62;max-width:230px;line-height:1.45" id="slow-hint">扩展响应较慢，可重试或直接打开网页</div>
-          <div style="display:flex;gap:8px;margin-top:2px">
-            <a class="lg-btn" style="min-width:96px;height:30px;font-size:12px;margin-top:0;padding:0 14px" href="panvo-ext://reload">重新加载</a>
-            <a class="lg-retry" style="display:inline-flex;align-items:center;height:30px;padding:0 10px;border:1px solid rgba(128,128,128,.28);border-radius:999px;opacity:.85" href="panvo-ext://signin">打开网页</a>
-          </div>
-        </div>
-      </div>
-      <div class="login-slot" id="login-slot">
-        <div class="lg-badge">M</div>
-        <div class="lg-title">登录 Muse</div>
-        <div class="lg-sub">登录账号后即可在侧边栏使用 Muse</div>
-        <a class="lg-btn" href="panvo-ext://signin">登录 Muse</a>
-        <a class="lg-retry" href="panvo-ext://reload">已登录？刷新重试</a>
-      </div>
-      <div class="guide-slot" id="guide-slot">
-        <div class="lg-badge">AI</div>
-        <div class="lg-title">安装侧边栏 AI 扩展</div>
-        <div class="lg-sub">当前尚未安装 AI 或侧边栏扩展。前往 Panvo 商店「AI 与侧边栏」分类安装原版扩展，或复制本地 MCP 配置接入外部 AI 客户端。</div>
-        <a class="lg-btn" href="panvo-ext://open-store-ai">前往 Panvo 商店</a>
-        <a class="lg-btn-sec" id="guide-copy-mcp" href="panvo-ext://copy-mcp">复制本地 MCP 配置</a>
-        <div class="guide-tip" id="guide-tip">支持任意声明了 side_panel 的 Chrome 扩展</div>
-      </div>
-    </div><script>
-      window.__setMuseShortcut = txt => {
-        const m = document.getElementById('tl-min'); if (m) m.title = '最小化到顶部 (' + txt + ')';
-      };
-      window.__setShellHeader = (title, items, activeId) => {
-        const t = document.getElementById('shell-title');
-        const name = String(title || '侧边栏').trim() || '侧边栏';
-        if (t) t.textContent = name;
-        const lt = document.getElementById('load-txt');
-        if (lt) lt.textContent = '正在连接 ' + name + '…';
-        const sw = document.getElementById('ext-switcher');
-        if (sw) {
-          const list = Array.isArray(items) ? items : [];
-          if (list.length >= 2) {
-            sw.innerHTML = '';
-            for (const it of list) {
-              const opt = document.createElement('option');
-              opt.value = String(it.id || '');
-              opt.textContent = String(it.name || it.id || '扩展');
-              if (opt.value && opt.value === String(activeId || '')) opt.selected = true;
-              sw.appendChild(opt);
-            }
-            sw.style.display = 'inline-block';
-          } else {
-            sw.style.display = 'none';
-          }
-        }
-      };
-      const swEl = document.getElementById('ext-switcher');
-      if (swEl) {
-        swEl.addEventListener('change', () => {
-          const id = String(swEl.value || '').trim();
-          if (id) location.href = 'panvo-ext://switch-ext?id=' + encodeURIComponent(id);
-        });
-      }
-      let slowTm = null;
-      const armSlowTimer = () => {
-        if (slowTm) clearTimeout(slowTm);
-        slowTm = setTimeout(() => {
-          const ld = document.getElementById('loading-slot');
-          if (ld && getComputedStyle(ld).display !== 'none') {
-            window.__setMuseLoadingSlow?.(true, '正在同步登录态，若未登录可直接打开网页');
-          }
-        }, 2000);
-      };
-      window.__setMuseShellState = mode => {
-        const ld = document.getElementById('loading-slot');
-        const lg = document.getElementById('login-slot');
-        const gd = document.getElementById('guide-slot');
-        const sl = document.getElementById('loading-slow');
-        const isLogin = mode === 'login';
-        const isGuide = mode === 'guide';
-        const isReady = mode === 'ready';
-        if (ld) ld.style.display = (!isLogin && !isGuide && !isReady) ? 'flex' : 'none';
-        if (lg) lg.style.display = isLogin ? 'flex' : 'none';
-        if (gd) gd.style.display = isGuide ? 'flex' : 'none';
-        if (sl && (isLogin || isGuide || isReady)) sl.style.display = 'none';
-        if (isLogin || isGuide || isReady) { if (slowTm) { clearTimeout(slowTm); slowTm = null; } }
-        else armSlowTimer();
-      };
-      window.__setMuseLoadingSlow = (show, msg) => {
-        const sl = document.getElementById('loading-slow');
-        const hint = document.getElementById('slow-hint');
-        if (hint && msg) hint.textContent = msg;
-        if (sl) sl.style.display = show ? 'flex' : 'none';
-      };
-      armSlowTimer();
-      const hd = document.getElementById('hd');
-      let dragging = false;
-      const endDrag = () => {
-        if (!dragging) return;
-        dragging = false;
-        location.href = 'panvo-ext://drag-end';
-      };
-      hd.addEventListener('pointerdown', e => {
-        if (e.button !== 0 || e.target.closest('a,button,select,option')) return;
-        dragging = true;
-        try { hd.setPointerCapture(e.pointerId); } catch {}
-        location.href = 'panvo-ext://drag-start';
-      });
-      hd.addEventListener('pointerup', endDrag);
-      hd.addEventListener('pointercancel', endDrag);
-      hd.addEventListener('lostpointercapture', endDrag);
-      window.addEventListener('blur', endDrag);
-    </script></body></html>`);
+    return buildSidePanelShellHTML({
+      dark,
+      lang: ctx.store?.settings?.language || 'zh-CN',
+      shortcut: ctx.getMuseConfig?.().shortcut || 'Alt+Shift+M',
+      padTop: MUSE_SHELL_PAD_TOP,
+      padX: MUSE_SHELL_PAD_X,
+      padBottom: MUSE_SHELL_PAD_BOTTOM,
+    });
   }
   function ensureExtShellView() {
     if (extShellView?.webContents && !extShellView.webContents.isDestroyed()) {
@@ -1448,8 +1284,9 @@ function initMuseDrawer(ctx) {
     }
   }
   function syncExtShellHeader(title, activeId) {
+    const t = getSidePanelShellStrings(ctx.store?.settings?.language);
     const items = listSidePanelExtensions().map(x => ({ id: x.id, name: x.name }));
-    const header = { title: String(title || '侧边栏').trim() || '侧边栏', items, activeId: String(activeId || '') };
+    const header = { title: String(title || t.titleDefault).trim() || t.titleDefault, items, activeId: String(activeId || '') };
     extShellPendingHeader = header;
     if (extShellView?.webContents && !extShellView.webContents.isDestroyed()) {
       extShellView.webContents.executeJavaScript(
@@ -1711,33 +1548,6 @@ function initMuseDrawer(ctx) {
       extPopupView.setBounds({ x: px, y: py, width: pw, height: ph });
     }
   }
-  function resolveExtDisplayName(ext) {
-    const raw = String(ext?.name || ext?.manifest?.name || '').trim();
-    if (raw && !/^__MSG_/.test(raw)) return raw;
-    if (ext?.path && /^__MSG_(.+)__$/.test(raw)) {
-      const key = raw.slice(6, -2);
-      const locs = [ext?.manifest?.default_locale, 'zh_CN', 'en'].filter(Boolean);
-      for (const loc of locs) {
-        try {
-          const p = path.join(ext.path, '_locales', loc, 'messages.json');
-          if (!fs.existsSync(p)) continue;
-          const msgs = JSON.parse(fs.readFileSync(p, 'utf8'));
-          const hit = msgs?.[key]?.message || msgs?.[key.toLowerCase()]?.message;
-          if (hit) return String(hit).trim();
-        } catch {}
-      }
-    }
-    return raw || ext?.id || '扩展';
-  }
-  function isMuseExtensionObj(x) {
-    if (!x) return false;
-    if (String(x.id || '').toLowerCase() === MUSE_CWS_ID) return true;
-    const name = String(x?.name || x?.manifest?.name || '');
-    const desc = String(x?.manifest?.description || '');
-    const p = String(x?.path || '');
-    return /\bmuse\b|muse\s*(ai|assistant|extension|panvo)/i.test(name)
-      || /muse\.ai|museai\.com|muse-panvo/i.test(desc + ' ' + p);
-  }
   function isMuseExtIdOrUrl(extId, url) {
     const idStr = String(extId || '');
     const urlStr = String(url || '');
@@ -1750,14 +1560,14 @@ function initMuseDrawer(ctx) {
       const ses = session.fromPartition(ctx.PARTITION);
       const extApi = ses.extensions || ses;
       const list = extApi && extApi.getAllExtensions ? extApi.getAllExtensions() : [];
-      const hit = list.find(isMuseExtensionObj);
+      const hit = list.find(x => isMuseExtObj(x, MUSE_CWS_ID));
       if (!hit) return null;
       const m = hit.manifest || {};
       const rel = getSidePanelPathFromManifest(m) || m.action?.default_popup || '';
       if (!rel) return null;
       return {
         id: hit.id,
-        name: resolveExtDisplayName(hit) || 'Muse',
+        name: resolveExtDisplayName(hit, 'Muse') || 'Muse',
         version: m.version || hit.version || '',
         path: hit.path || '',
         url: `chrome-extension://${hit.id}/${String(rel).replace(/^\/+/, '')}`,
@@ -1767,41 +1577,11 @@ function initMuseDrawer(ctx) {
   }
   function listSidePanelExtensions() {
     try {
-      const ses = session.fromPartition(ctx.PARTITION);
-      const extApi = ses.extensions || ses;
-      const list = extApi && extApi.getAllExtensions ? extApi.getAllExtensions() : [];
-      const out = [];
-      for (const x of list) {
-        const m = x?.manifest || {};
-        const isMuse = isMuseExtensionObj(x);
-        const rel = getSidePanelPathFromManifest(m) || (isMuse ? (m.action?.default_popup || '') : '');
-        if (!rel) continue;
-        out.push({
-          id: x.id,
-          name: resolveExtDisplayName(x),
-          version: m.version || x.version || '',
-          path: String(rel).replace(/^\/+/, ''),
-          url: `chrome-extension://${x.id}/${String(rel).replace(/^\/+/, '')}`,
-          isMuse,
-        });
-      }
-      out.sort((a, b) => (b.isMuse ? 1 : 0) - (a.isMuse ? 1 : 0) || a.name.localeCompare(b.name));
-      return out;
+      return listSidePanelExtensionsFromSession(session.fromPartition(ctx.PARTITION), MUSE_CWS_ID);
     } catch { return []; }
   }
   function buildLocalMcpConfigJson() {
-    const port = Number(ctx.mcpPort || 19280) || 19280;
-    const proto = ['ht', 'tp://'].join('');
-    const host = ['127', '0', '0', '1'].join('.');
-    const endpoint = `${proto}${host}:${port}/mcp`;
-    return JSON.stringify({
-      mcpServers: {
-        panvo: {
-          type: 'http',
-          url: endpoint,
-        },
-      },
-    }, null, 2);
+    return buildLocalMcpConfigJsonForCtx(ctx);
   }
   function openEmptySidePanelGuide() {
     if (!ctx.win || ctx.win.isDestroyed()) return { ok: false, error: '主窗口不可用' };
@@ -1813,7 +1593,8 @@ function initMuseDrawer(ctx) {
     extPopupMinimized = false;
     extPopupPrewarmed = false;
     activeSidePanelMeta = null;
-    syncExtShellHeader('侧边栏扩展', '');
+    const t = getSidePanelShellStrings(ctx.store?.settings?.language);
+    syncExtShellHeader(t.guideHeaderTitle, '');
     setMuseShellState('guide');
     positionExtDrawer();
     shell.setVisible(true);
@@ -4162,35 +3943,18 @@ function initMuseDrawer(ctx) {
           logger.info(`[muse-timing] slow-check +${Date.now() - museBootAt}ms ${JSON.stringify(diag)}`);
         }).catch(() => {});
         if (extShellView?.webContents && !extShellView.webContents.isDestroyed()) {
-          extShellView.webContents.executeJavaScript(`window.__setMuseLoadingSlow?.(true, '连接超时或扩展仍在初始化，可重试或直接打开网页')`).catch(() => {});
+          const slowMsg = getSidePanelShellStrings(ctx.store?.settings?.language).slowTimeoutHint;
+          extShellView.webContents.executeJavaScript(`window.__setMuseLoadingSlow?.(true, ${JSON.stringify(slowMsg)})`).catch(() => {});
         }
       }, 5000);
       pwc.once('destroyed', () => clearTimeout(slowCheckTimer));
       pwc.loadURL(targetUrl).catch(() => { clearTimeout(slowCheckTimer); reveal(); });
     } else {
       if (useHostShell) {
-        const DE_INERT_JS = `(() => {
-          try {
-            const strip = (root) => {
-              if (!root || !root.querySelectorAll) return;
-              if (root.hasAttribute && root.hasAttribute('inert')) { root.removeAttribute('inert'); root.inert = false; }
-              root.querySelectorAll('[inert]').forEach(el => { try { el.removeAttribute('inert'); el.inert = false; } catch {} });
-              if (document.body && getComputedStyle(document.body).pointerEvents === 'none') {
-                document.body.style.pointerEvents = 'auto';
-              }
-            };
-            strip(document.documentElement);
-            if (!window.__panvoHostDeInertObs && document.documentElement) {
-              const obs = new MutationObserver(() => strip(document.documentElement));
-              obs.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['inert'] });
-              window.__panvoHostDeInertObs = obs;
-            }
-          } catch {}
-        })();`;
         const applySidePanelHostAdapt = () => {
           if (pwc.isDestroyed()) return;
-          pwc.insertCSS('html,body{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow-x:hidden!important}').catch(() => {});
-          pwc.executeJavaScript(DE_INERT_JS).catch(() => {});
+          pwc.insertCSS(SIDE_PANEL_FULLBLEED_CSS).catch(() => {});
+          pwc.executeJavaScript(SIDE_PANEL_DE_INERT_JS).catch(() => {});
         };
         pwc.on('dom-ready', applySidePanelHostAdapt);
         pwc.on('did-finish-load', applySidePanelHostAdapt);
@@ -4209,6 +3973,10 @@ function initMuseDrawer(ctx) {
 
   function syncMuseLanguage(langOverride) {
     const lang = String(langOverride || ctx.store?.settings?.language || 'zh-CN');
+    if (extShellView?.webContents && !extShellView.webContents.isDestroyed()) {
+      const t = getSidePanelShellStrings(lang);
+      extShellView.webContents.executeJavaScript(`window.__setShellLang?.(${JSON.stringify(t)})`).catch(() => {});
+    }
     if (extPopupView?.webContents && !extPopupView.webContents.isDestroyed()) {
       extPopupView.webContents.executeJavaScript(`try { chrome?.storage?.local?.set?.({ 'panvo.lang': ${JSON.stringify(lang)} }); } catch {}`).catch(() => {});
     }
