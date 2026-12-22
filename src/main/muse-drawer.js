@@ -154,6 +154,31 @@ function createMuseUnreadTracker() {
         return { unreadCount, delta: 0, notify: null };
       }
 
+      // When a new message arrives while earlier pending messages were already waiting to stabilize,
+      // commit those earlier finished messages immediately so rapid bursts never starve notifications.
+      if (appended.length > 1 && pendingMsgs.length > 0 && appended.length > pendingMsgs.length) {
+        const completed = appended.slice(0, -1);
+        const latest = appended[appended.length - 1];
+        const delta = completed.length;
+        baseline = cur.slice(0, cur.length - 1);
+        unreadCount = Math.min(999, unreadCount + delta);
+        pendingSig = latest;
+        pendingMsgs = [latest];
+        pendingStableTicks = 1;
+        lastMsgCommitAt = now;
+        return {
+          unreadCount,
+          delta,
+          notify: {
+            reason: 'message',
+            delta,
+            unreadCount,
+            preview: completed[completed.length - 1] || '',
+            messages: completed.slice(),
+          },
+        };
+      }
+
       const sig = appended.join('\u0001');
       if (sig === pendingSig) {
         pendingStableTicks++;
@@ -172,6 +197,7 @@ function createMuseUnreadTracker() {
 
       const delta = pendingMsgs.length;
       const preview = pendingMsgs[pendingMsgs.length - 1] || '';
+      const committedMsgs = pendingMsgs.slice();
       baseline = cur.slice();
       unreadCount = Math.min(999, unreadCount + delta);
       pendingSig = '';
@@ -186,6 +212,7 @@ function createMuseUnreadTracker() {
           delta,
           unreadCount,
           preview,
+          messages: committedMsgs,
         },
       };
     },
@@ -271,6 +298,7 @@ function initMuseDrawer(ctx) {
     museUnreadLoggedSeed = false;
     pushMuseOrbUnread(0);
     closeMuseNotifications();
+    try { ctx.hideMuseAlertOverlay?.(); } catch {}
     try { ctx.sendMain?.('muse-setup-event', { type: 'muse-unread-clear' }); } catch {}
   }
   function beginMuseMinimizeTracking({ prewarm = false } = {}) {
@@ -278,7 +306,7 @@ function initMuseDrawer(ctx) {
     museUnreadLoggedSeed = false;
     pushMuseOrbUnread(museUnreadTracker.getUnreadCount());
   }
-  function sendMuseSystemNotification({ reason = 'message', delta = 1, unreadCount = 1, preview = '' } = {}) {
+  function sendMuseSystemNotification({ reason = 'message', delta = 1, unreadCount = 1, preview = '', messages = null } = {}) {
     const notifyCfg = Object.assign(
       { enabled: true, dnd: false, sound: true, preview: 'always', cooldownSec: 6 },
       ctx.store?.settings?.notifications || {}
@@ -286,7 +314,7 @@ function initMuseDrawer(ctx) {
     if (notifyCfg.enabled === false || notifyCfg.dnd === true) return { ok: false, osSent: false, inAppSent: false };
     const now = Date.now();
     const cooldownMs = Math.min(30000, Math.max(3000, (Number(notifyCfg.cooldownSec) || 6) * 1000));
-    if (now - lastMuseOsNotifyAt < cooldownMs) return { ok: false, osSent: false, inAppSent: false };
+    const allowOsNotify = (now - lastMuseOsNotifyAt) >= cooldownMs;
     const lang = ctx.store?.settings?.language || 'zh-CN';
     const isEn = lang === 'en-US';
     const isTw = lang === 'zh-TW';
@@ -315,9 +343,29 @@ function initMuseDrawer(ctx) {
         if (img && !img.isEmpty()) icon = img;
       }
     } catch {}
-    lastMuseOsNotifyAt = now;
-    // Always emit an in-app notification card so unsigned/local builds with blocked macOS Notification permissions still show visible alerts
-    let inAppSent = false;
+    // Render Muse unread alerts in the top-most native overlay (same layer as Dock tip/toast).
+    // Enqueue each newly committed message so rapid consecutive messages glide in one by one without drops.
+    let nativeOverlay = false;
+    try {
+      const rawItems = (!hidePreview && Array.isArray(messages) && messages.length > 1)
+        ? messages.map(m => normalizeMuseMessageText(m).slice(0, 96)).filter(Boolean)
+        : [body];
+      const baseUnread = Math.max(1, unreadCount - rawItems.length + 1);
+      for (let i = 0; i < rawItems.length; i++) {
+        const res = ctx.showMuseAlertOverlay?.({
+          title,
+          body: rawItems[i],
+          unreadCount: Math.min(999, baseUnread + i),
+          delta: 1,
+          reason: (i === rawItems.length - 1) ? reason : 'message',
+          avatarSrc,
+          ts: now + i,
+        });
+        if (res?.ok) nativeOverlay = true;
+      }
+    } catch {}
+    // Always emit an in-app notification event so listeners stay synced and non-native fallback environments still show cards.
+    let inAppSent = nativeOverlay;
     try {
       if (typeof ctx.sendMain === 'function') {
         ctx.sendMain('muse-setup-event', {
@@ -328,14 +376,17 @@ function initMuseDrawer(ctx) {
           delta,
           reason,
           avatarSrc,
+          nativeOverlay,
           ts: now,
         });
         inAppSent = true;
       }
     } catch {}
     let osSent = false;
-    if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+    if (allowOsNotify && Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
       try {
+        lastMuseOsNotifyAt = now;
+        closeMuseNotifications();
         const n = new Notification({
           title,
           body,

@@ -417,8 +417,10 @@
       museAlertSubscribed=true;
       api.onMuseSetupEvent(ev=>{
         if(!ev||typeof ev!=='object')return;
-        if(ev.type==='muse-unread-alert')showMuseUnreadAlert(ev);
-        else if(ev.type==='muse-unread-clear')dismissMuseUnreadAlert();
+        if(ev.type==='muse-unread-alert'){
+          if(ev.nativeOverlay){dismissMuseUnreadAlert();return;}
+          showMuseUnreadAlert(ev);
+        }else if(ev.type==='muse-unread-clear')dismissMuseUnreadAlert();
       });
     }
     renderDrawer();
