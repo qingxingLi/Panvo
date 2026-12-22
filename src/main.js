@@ -392,6 +392,7 @@ app.whenReady().then(async () => {
     app, wins, getMainWin: () => ctx.win, getStore: () => ctx.store, saveStore: ctx.saveStore,
     createWin: ctx.createWin, closeWin: ctx.closeWin, normalizeInput: ctx.normalizeInput, sendState,
     raiseSystemOverlays: ctx.raiseSystemOverlays,
+    hasFocusedExtPopup: () => !!ctx.hasFocusedExtPopup?.(),
   });
   ctx.mcpManager.start().catch(err => console.warn('[mcp] start failed:', err?.message || err));
   (async () => {

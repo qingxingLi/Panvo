@@ -2327,3 +2327,140 @@ test('windows: themeSweepView sits topmost in raiseSystemOverlays, plays when re
 
 
 
+
+test('focus-guard: windowSurface.applySleep skips main-window focus when Muse popup is focused', () => {
+  const { createWindowSurface } = require('../src/main/window-surface');
+  let mainFocused = 0;
+  let popupFocused = true;
+  const mockMw = {
+    isDestroyed: () => false,
+    getContentBounds: () => ({ width: 1280, height: 800 }),
+    webContents: { isDestroyed: () => false, focus: () => { mainFocused += 1; } },
+  };
+  const win = {
+    _closed: false,
+    aiManaged: true,
+    aiLogicalBounds: { x: 0, y: 0, width: 800, height: 600 },
+    view: {
+      setBounds: () => {},
+      setVisible: () => {},
+      webContents: {
+        isDestroyed: () => false,
+        isFocused: () => true,
+        setBackgroundThrottling: () => {},
+      },
+    },
+  };
+  const surface = createWindowSurface({
+    wins: new Map([[1, win]]),
+    getMainWin: () => mockMw,
+    getConfig: () => ({}),
+    saveStore: () => {},
+    emitToRenderer: () => {},
+    raiseSystemOverlays: () => {},
+    hasFocusedExtPopup: () => popupFocused,
+    sendState: () => {},
+    hasPendingTakeover: () => false,
+    logger: null,
+  });
+
+  surface.applySleep(win);
+  assert.equal(mainFocused, 0, 'must not steal focus from focused Muse mini-window');
+
+  popupFocused = false;
+  surface.applySleep(win);
+  assert.equal(mainFocused, 1, 'should restore focus to main window when Muse mini-window is not focused');
+});
+
+test('focus-guard: raiseSystemOverlays leaves focused Muse popup untouched when above non-overlays', () => {
+  const Module = require('module');
+  const EventEmitter = require('events');
+  const origLoad = Module._load;
+  const makeView = (name) => {
+    const wc = new EventEmitter();
+    wc.isDestroyed = () => false;
+    wc.isFocused = () => false;
+    wc.loadURL = () => Promise.resolve();
+    wc.setBackgroundThrottling = () => {};
+    return { name, webContents: wc, setBounds: () => {}, setVisible: () => {}, setBackgroundColor: () => {}, setBorderRadius: () => {} };
+  };
+  Module._load = function patched(request, parent, isMain) {
+    if (request === 'electron') {
+      return {
+        app: { getPath: () => '/tmp', isPackaged: false, on: () => {} },
+        BrowserWindow: class {},
+        WebContentsView: class { constructor() { return makeView('wcv'); } },
+        session: { fromPartition: () => ({}) },
+        nativeTheme: { shouldUseDarkColors: false, on: () => {} },
+        Menu: { buildFromTemplate: () => ({ popup: () => {} }) },
+        dialog: {},
+        shell: { openExternal: () => {} },
+        clipboard: { writeText: () => {} },
+        ipcMain: { handle: () => {}, on: () => {} },
+        webContents: { fromId: () => null },
+        screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }) },
+      };
+    }
+    return origLoad.apply(this, arguments);
+  };
+  try {
+    delete require.cache[require.resolve('../src/main/windows')];
+    const { initWindows } = require('../src/main/windows');
+    const webView = makeView('web');
+    const edgeView = makeView('edge');
+    const extPopupView = makeView('extPopup');
+    const toastView = makeView('toast');
+    const children = [edgeView, webView, extPopupView, toastView];
+    const addedViews = [];
+    let extRefocusCalls = 0;
+    const ctx = {
+      win: {
+        isDestroyed: () => false,
+        contentView: {
+          children,
+          addChildView(v, idx) {
+            addedViews.push({ v, idx });
+            const cur = children.indexOf(v);
+            if (cur >= 0) children.splice(cur, 1);
+            if (typeof idx === 'number') children.splice(idx, 0, v);
+            else children.push(v);
+          },
+        },
+      },
+      edgeView,
+      toastView,
+      getMuseOverlayViews: () => [extPopupView],
+      hasFocusedExtPopup: () => true,
+      focusExtPopupIfAlive: () => { extRefocusCalls += 1; },
+      store: { settings: {} },
+      sendMain: () => {},
+      sendState: () => {},
+    };
+    initWindows(ctx);
+    ctx.getMuseOverlayViews = () => [extPopupView];
+    ctx.hasFocusedExtPopup = () => true;
+    ctx.focusExtPopupIfAlive = () => { extRefocusCalls += 1; };
+    ctx.raiseSystemOverlays();
+
+    assert.equal(addedViews.some(entry => entry.v === extPopupView), false, 'focused extPopupView must not be re-added');
+    assert.equal(extRefocusCalls, 0, 'must not call focusExtPopupIfAlive when extPopupView was left untouched');
+    assert.ok(children.indexOf(edgeView) > children.indexOf(webView), 'misordered non-Muse overlay should still move above webView');
+    assert.ok(children.indexOf(extPopupView) > children.indexOf(edgeView), 'extPopupView must remain above edgeView');
+    assert.ok(children.indexOf(toastView) > children.indexOf(extPopupView), 'toastView must remain above extPopupView');
+  } finally {
+    Module._load = origLoad;
+  }
+});
+
+test('focus-guard: main.js wires hasFocusedExtPopup and mcp.js guards releaseAiViewFocus', () => {
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  const mcpSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'mcp.js'), 'utf8');
+  const windowsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'windows.js'), 'utf8');
+  const drawerSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-drawer.js'), 'utf8');
+
+  assert.match(mainSrc, /createMcpManager\(\{[\s\S]*?hasFocusedExtPopup:\s*\(\)\s*=>\s*!!ctx\.hasFocusedExtPopup\?\.\(\)/);
+  assert.match(mcpSrc, /function releaseAiViewFocus\(wc,\s*force = false\)\s*\{\s*try\s*\{\s*if \(hasFocusedExtPopup\?\.\(\)\) return;/);
+  assert.match(mcpSrc, /createWindowSurface\(\{[\s\S]*?hasFocusedExtPopup,/);
+  assert.match(windowsSrc, /addChildView\(view,\s*0\)/);
+  assert.match(drawerSrc, /addChildView\(view,\s*0\)/);
+});

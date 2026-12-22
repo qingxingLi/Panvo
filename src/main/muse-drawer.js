@@ -2194,7 +2194,7 @@ function initMuseDrawer(ctx) {
     try { cwc.setBackgroundThrottling(false); } catch {}
     view.setVisible(false);
     view.setBounds({ x: 0, y: 0, width: 800, height: 600 });
-    try { ctx.win.contentView.addChildView(view); } catch {}
+    try { ctx.win.contentView.addChildView(view, 0); } catch { try { ctx.win.contentView.addChildView(view); } catch {} }
     ctx.raiseSystemOverlays?.();
     cwc.on('will-navigate', (ev, navUrl) => {
       if (isLocalCmdUrl(navUrl) || isLocalCmdLoopbackUrl(navUrl)) return;
