@@ -184,10 +184,37 @@ const UI_DICT_EN={
   '没有找到匹配的网站，试试换个关键词或分类':'No matching sites found. Try another keyword or category.',
   '获取':'Get','自定义':'Custom','需代理':'Proxy','从商店移除此自定义网站':'Remove Custom Site from Store',
   '精选开源浏览器插件市场':'Curated Open-Source Extensions','中文浏览器插件商店':'Browser Extension Store',
-  '支持 Chrome 应用商店原版 CRX 直装与 GitHub 开源扩展一键加载，已装扩展可随时打开侧边小窗':'Install official CRX extensions from Chrome Web Store or open-source releases from GitHub, with Side Panel support',
+  '原版直装 · 支持侧边小窗':'Official CRX · Side Panel Ready',
   '粘贴 Chrome 商店链接或 32 位 ID 一键安装':'Paste Chrome Web Store URL or 32-char ID',
   '一键安装':'Install','浏览 Chrome 应用商店':'Browse Chrome Web Store','Chrome 应用商店':'Chrome Web Store',
   '安装本地 ZIP/CRX':'Install Local ZIP/CRX','加载本地目录':'Load Local Folder','管理已装插件':'Manage Extensions',
+  '打开扩展侧边小窗':'Open extension side panel','插件详情':'Extension Details',
+  '卸载插件':'Uninstall Extension','确定要移除此已安装的浏览器插件？':'Remove this installed browser extension?',
+  '请粘贴 Chrome 应用商店链接或 32 位扩展 ID':'Paste a Chrome Web Store URL or 32-char extension ID','已卸载插件':'Extension uninstalled',
+  '请检查链接/ID 或网络代理设置':'Check the URL/ID or proxy settings','请检查网络或代理设置':'Check your network or proxy settings','请检查网络或代理':'Check your network or proxy',
+  'Muse AI 助手':'Muse AI Assistant','沉浸式翻译':'Immersive Translate','Tampermonkey（油猴）':'Tampermonkey',
+  'Bitwarden 密码管理器':'Bitwarden Password Manager','SingleFile 网页归档':'SingleFile Web Archiver','Vimium 键盘导航':'Vimium Keyboard Navigation',
+  'Violentmonkey（暴力猴）':'Violentmonkey','Bitwarden 密码库':'Bitwarden Vault',
+  '官方原版 Muse AI 浏览器扩展，支持 Panvo 侧边小窗与受控网页协作（第三方扩展）':'Official Muse AI browser extension with Panvo Side Panel & controlled web collaboration (3rd-party)',
+  '主流双语对照网页翻译与 PDF/字幕翻译插件，保留原排版阅读外文内容':'Bilingual web, PDF, and subtitle translator that preserves original page layout',
+  '轻量级 MV3 广告与追踪器拦截器，低内存占用且无需持续后台权限':'Lightweight MV3 ad & tracker blocker with low memory footprint and no persistent background permission',
+  '为任意网站精细调节深色模式、亮度与对比度的老牌护眼扩展':'Classic eye-care extension with fine-grained dark mode, brightness, and contrast for any site',
+  '最受欢迎的浏览器用户脚本管理器，支持 GreasyFork 等站点海量增强脚本':'Popular userscript manager supporting thousands of enhancement scripts from GreasyFork & more',
+  '开源跨平台端到端加密密码库，支持网页登录自动填充与密钥管理':'Open-source cross-platform E2E encrypted password vault with web autofill & passkey management',
+  '一键将完整网页（含图片、字体与样式）打包保存为单个离线 HTML 文件':'Save complete web pages (with images, fonts, and styles) into a single offline HTML file',
+  '全键盘快捷操作网页滚动、链接跳转与窗口切换，双手不离键盘':'Full keyboard shortcuts for scrolling, link navigation, and window switching',
+  'React 官方开发者调试工具，检查组件树、Props、Hooks 与渲染性能':'Official React DevTools to inspect component trees, props, hooks, and render performance',
+  'Vue 官方开发者调试工具，实时检查组件层级、状态管理与事件流':'Official Vue DevTools to inspect component hierarchy, state management, and events in real time',
+  '自动美化高亮接口返回的 JSON 数据，支持折叠展开与路径检索':'Auto-format and highlight JSON responses with collapsible trees and path search',
+  '轻量级 MV3 开源广告与追踪器拦截器，低内存高性能':'Lightweight MV3 open-source ad & tracker blocker with low memory and high performance',
+  '为任意网站实时生成舒适的暗黑护眼阅读主题':'Generates comfortable dark reading themes for any website in real time',
+  '开源用户脚本管理器，兼容 GreasyFork 海量增强脚本':'Open-source userscript manager compatible with GreasyFork scripts',
+  '一键将完整网页（含图片样式）保存为单个离线 HTML 文件':'Save a complete web page with images and styles as a single offline HTML file',
+  'EFF 出品智能反追踪插件，自动识别并拦截隐形跟踪器':'EFF smart anti-tracking extension that automatically detects and blocks invisible trackers',
+  '知名开源跨平台密码管理器，端到端加密自动填充':'Popular open-source cross-platform password manager with E2E encrypted autofill',
+  '黑客级全键盘快捷键浏览网页，双手不离键盘':'Keyboard-driven web browsing with fast shortcuts, hands never leave the keyboard',
+  'Vue 官方开源开发者工具，实时检查组件树与状态':'Official open-source Vue DevTools to inspect component trees and state in real time',
+  'GitHub 开源 Chromium 浏览器扩展':'Open-source Chromium browser extension on GitHub',
   '直连 GitHub Releases 官方上游自动下载解压并加载到 Chromium 内核，一键安装与卸载':'Downloads directly from GitHub Releases and loads into Chromium with one-click install & uninstall',
   '从 GitHub 上游同步 (100+)':'Sync from GitHub (100+)','同步 GitHub 开源目录':'Sync GitHub Catalog','正在同步 GitHub 上游…':'Syncing from GitHub…',
   '导入本地 .zip / .crx 扩展包…':'Import Local .zip / .crx…','在设置中管理已装插件':'Manage Installed Extensions',
@@ -433,10 +460,37 @@ const UI_DICT_TW={
   '没有找到匹配的网站，试试换个关键词或分类':'找不到符合的網站，試試換個關鍵字或分類',
   '获取':'取得','自定义':'自訂','需代理':'需代理','从商店移除此自定义网站':'從商店移除此自訂網站',
   '精选开源浏览器插件市场':'精選開源瀏覽器擴充市場','中文浏览器插件商店':'中文瀏覽器擴充商店',
-  '支持 Chrome 应用商店原版 CRX 直装与 GitHub 开源扩展一键加载，已装扩展可随时打开侧边小窗':'支援 Chrome 線上應用程式商店原版 CRX 直裝與 GitHub 開源擴充一鍵載入，已裝擴充可隨時開啟側邊小窗',
+  '原版直装 · 支持侧边小窗':'原版直裝 · 支援側邊小窗',
   '粘贴 Chrome 商店链接或 32 位 ID 一键安装':'貼上 Chrome 商店連結或 32 位 ID 一鍵安裝',
   '一键安装':'一鍵安裝','浏览 Chrome 应用商店':'瀏覽 Chrome 應用程式商店','Chrome 应用商店':'Chrome 應用程式商店',
   '安装本地 ZIP/CRX':'安裝本機 ZIP/CRX','加载本地目录':'載入本機目錄','管理已装插件':'管理已裝擴充',
+  '打开扩展侧边小窗':'開啟擴充側邊小窗','插件详情':'擴充詳情',
+  '卸载插件':'解除安裝擴充','确定要移除此已安装的浏览器插件？':'確定要移除此已安裝的瀏覽器擴充功能？',
+  '请粘贴 Chrome 应用商店链接或 32 位扩展 ID':'請貼上 Chrome 應用程式商店連結或 32 位擴充 ID','已卸载插件':'已解除安裝擴充',
+  '请检查链接/ID 或网络代理设置':'請檢查連結/ID 或網路代理設定','请检查网络或代理设置':'請檢查網路或代理設定','请检查网络或代理':'請檢查網路或代理',
+  'Muse AI 助手':'Muse AI 助手','沉浸式翻译':'沉浸式翻譯','Tampermonkey（油猴）':'Tampermonkey（油猴）',
+  'Bitwarden 密码管理器':'Bitwarden 密碼管理器','SingleFile 网页归档':'SingleFile 網頁歸檔','Vimium 键盘导航':'Vimium 鍵盤導覽',
+  'Violentmonkey（暴力猴）':'Violentmonkey（暴力猴）','Bitwarden 密码库':'Bitwarden 密碼庫',
+  '官方原版 Muse AI 浏览器扩展，支持 Panvo 侧边小窗与受控网页协作（第三方扩展）':'官方原版 Muse AI 瀏覽器擴充功能，支援 Panvo 側邊小窗與受控網頁協作（第三方擴充）',
+  '主流双语对照网页翻译与 PDF/字幕翻译插件，保留原排版阅读外文内容':'主流雙語對照網頁翻譯與 PDF/字幕翻譯擴充，保留原排版閱讀外文內容',
+  '轻量级 MV3 广告与追踪器拦截器，低内存占用且无需持续后台权限':'輕量級 MV3 廣告與追蹤器攔截器，低記憶體佔用且無需持續背景權限',
+  '为任意网站精细调节深色模式、亮度与对比度的老牌护眼扩展':'為任意網站精細調整深色模式、亮度與對比度的經典護眼擴充',
+  '最受欢迎的浏览器用户脚本管理器，支持 GreasyFork 等站点海量增强脚本':'最受歡迎的瀏覽器使用者指令碼管理器，支援 GreasyFork 等網站海量增強指令碼',
+  '开源跨平台端到端加密密码库，支持网页登录自动填充与密钥管理':'開源跨平台端對端加密密碼庫，支援網頁登入自動填寫與金鑰管理',
+  '一键将完整网页（含图片、字体与样式）打包保存为单个离线 HTML 文件':'一鍵將完整網頁（含圖片、字體與樣式）打包儲存為單一離線 HTML 檔案',
+  '全键盘快捷操作网页滚动、链接跳转与窗口切换，双手不离键盘':'全鍵盤快速操作網頁捲動、連結跳轉與視窗切換，雙手不離鍵盤',
+  'React 官方开发者调试工具，检查组件树、Props、Hooks 与渲染性能':'React 官方開發者除錯工具，檢查元件樹、Props、Hooks 與渲染效能',
+  'Vue 官方开发者调试工具，实时检查组件层级、状态管理与事件流':'Vue 官方開發者除錯工具，即時檢查元件層級、狀態管理與事件流',
+  '自动美化高亮接口返回的 JSON 数据，支持折叠展开与路径检索':'自動美化高亮度顯示介面回傳的 JSON 資料，支援摺疊展開與路徑檢索',
+  '轻量级 MV3 开源广告与追踪器拦截器，低内存高性能':'輕量級 MV3 開源廣告與追蹤器攔截器，低記憶體高效能',
+  '为任意网站实时生成舒适的暗黑护眼阅读主题':'為任意網站即時產生舒適的暗黑護眼閱讀主題',
+  '开源用户脚本管理器，兼容 GreasyFork 海量增强脚本':'開源使用者指令碼管理器，相容 GreasyFork 海量增強指令碼',
+  '一键将完整网页（含图片样式）保存为单个离线 HTML 文件':'一鍵將完整網頁（含圖片樣式）儲存為單一離線 HTML 檔案',
+  'EFF 出品智能反追踪插件，自动识别并拦截隐形跟踪器':'EFF 出品智慧反追蹤擴充，自動識別並攔截隱形追蹤器',
+  '知名开源跨平台密码管理器，端到端加密自动填充':'知名開源跨平台密碼管理器，端對端加密自動填寫',
+  '黑客级全键盘快捷键浏览网页，双手不离键盘':'極客級全鍵盤快速鍵瀏覽網頁，雙手不離鍵盤',
+  'Vue 官方开源开发者工具，实时检查组件树与状态':'Vue 官方開源開發者工具，即時檢查元件樹與狀態',
+  'GitHub 开源 Chromium 浏览器扩展':'GitHub 開源 Chromium 瀏覽器擴充功能',
   '直连 GitHub Releases 官方上游自动下载解压并加载到 Chromium 内核，一键安装与卸载':'直連 GitHub Releases 官方上游自動下載解壓並載入 Chromium 核心，一鍵安裝與解除安裝',
   '从 GitHub 上游同步 (100+)':'從 GitHub 上游同步 (100+)','同步 GitHub 开源目录':'同步 GitHub 開源目錄','正在同步 GitHub 上游…':'正在同步 GitHub 上游…',
   '导入本地 .zip / .crx 扩展包…':'匯入本機 .zip / .crx 擴充套件…','在设置中管理已装插件':'在設定中管理已安裝擴充功能',
@@ -599,6 +653,14 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^探索\s*(\d+\+?)\s*精选网页应用$/)))return lead+'Explore '+m[1]+' Curated Web Apps'+tail;
     if((m=trimmed.match(/^(\d+)\s*个精选\s*GitHub\s*开源扩展$/)))return lead+m[1]+' curated GitHub extensions'+tail;
     if((m=trimmed.match(/^(\d+)\s*个扩展$/)))return lead+m[1]+(m[1]==='1'?' extension':' extensions')+tail;
+    if((m=trimmed.match(/^已安装(?:插件|扩展)：(.+)$/)))return lead+'Installed extension: '+m[1]+tail;
+    if((m=trimmed.match(/^已加载扩展：(.+)$/)))return lead+'Loaded extension: '+m[1]+tail;
+    if((m=trimmed.match(/^安装失败：(.*)$/)))return lead+'Install failed: '+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^加载失败：(.*)$/)))return lead+'Load failed: '+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^卸载失败：(.*)$/)))return lead+'Uninstall failed: '+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^上游同步失败：(.*)$/)))return lead+'Upstream sync failed: '+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^打开小窗失败：(.*)$/)))return lead+'Failed to open side panel: '+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^已同步 GitHub 上游，共收录\s*(\d+)\s*款高星开源插件$/)))return lead+'Synced from GitHub: '+m[1]+' open-source extensions'+tail;
     if((m=trimmed.match(/^检测中\s*(\d+)\/(\d+)…$/)))return lead+'Checking '+m[1]+'/'+m[2]+'…'+tail;
     if((m=trimmed.match(/^共\s*(\d+)\s*个实例，可独立调整尺寸或移除$/)))return lead+m[1]+(m[1]==='1'?' widget':' widgets')+' on desktop · resize or remove individually'+tail;
     if((m=trimmed.match(/^城市：(.+)$/)))return lead+'City: '+(UI_DICT_EN[m[1]]||m[1])+tail;
@@ -687,6 +749,14 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^探索\s*(\d+\+?)\s*精选网页应用$/)))return lead+'探索 '+m[1]+' 精選網頁應用'+tail;
     if((m=trimmed.match(/^(\d+)\s*个精选\s*GitHub\s*开源扩展$/)))return lead+m[1]+' 個精選 GitHub 開源擴充功能'+tail;
     if((m=trimmed.match(/^(\d+)\s*个扩展$/)))return lead+m[1]+' 個擴充功能'+tail;
+    if((m=trimmed.match(/^已安装(?:插件|扩展)：(.+)$/)))return lead+'已安裝擴充：'+m[1]+tail;
+    if((m=trimmed.match(/^已加载扩展：(.+)$/)))return lead+'已載入擴充：'+m[1]+tail;
+    if((m=trimmed.match(/^安装失败：(.*)$/)))return lead+'安裝失敗：'+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^加载失败：(.*)$/)))return lead+'載入失敗：'+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^卸载失败：(.*)$/)))return lead+'解除安裝失敗：'+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^上游同步失败：(.*)$/)))return lead+'上游同步失敗：'+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^打开小窗失败：(.*)$/)))return lead+'開啟小窗失敗：'+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^已同步 GitHub 上游，共收录\s*(\d+)\s*款高星开源插件$/)))return lead+'已同步 GitHub 上游，共收錄 '+m[1]+' 款高星開源擴充'+tail;
     if((m=trimmed.match(/^检测中\s*(\d+)\/(\d+)…$/)))return lead+'偵測中 '+m[1]+'/'+m[2]+'…'+tail;
     if((m=trimmed.match(/^共\s*(\d+)\s*个实例，可独立调整尺寸或移除$/)))return lead+'共 '+m[1]+' 個執行個體，可獨立調整尺寸或移除'+tail;
     if((m=trimmed.match(/^城市：(.+)$/)))return lead+'城市：'+(UI_DICT_TW[m[1]]||m[1])+tail;
