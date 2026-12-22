@@ -566,3 +566,231 @@ test('Track 4: ext-mcp-bridge accepts non-Muse MV3 Frame & SW, blocks uninstalle
     webContentsId: 0,
   }), false);
 });
+
+// ==================== Round 2 Closed-Loop Regression Assertions (fe7421f) ====================
+
+test('Round 2 Bug 1: ipc-extensions mirrors ext:session-storage & ext:open-side-panel to running and newly started SWs', async () => {
+  const swEvents = new Map();
+  const makeMockSw = (id) => {
+    const map = new Map();
+    return {
+      id,
+      scope: `${SCHEME_EXT}aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/`,
+      isDestroyed: () => false,
+      ipc: { handle: (ch, fn) => map.set(ch, fn) },
+      handlers: map,
+    };
+  };
+  const runningSw = makeMockSw(101);
+  const startedSw = makeMockSw(102);
+  const regSw = makeMockSw(103);
+  const swById = new Map([
+    [runningSw.id, runningSw],
+    [startedSw.id, startedSw],
+    [regSw.id, regSw],
+  ]);
+
+  const fakeExts = [
+    { id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', name: 'Demo SidePanel', version: '1.0.0', path: '', manifest: { side_panel: { default_path: 'panel.html' } } },
+  ];
+  const origLoad = Module._load;
+  Module._load = function patched(req) {
+    if (req === 'electron') {
+      return {
+        app: { getPath: () => '/tmp', isReady: () => true },
+        ipcMain: { handle: () => {}, on: () => {} },
+        session: {
+          fromPartition: () => ({
+            extensions: { getAllExtensions: () => fakeExts },
+            getUserAgent: () => 'Chrome/136.0.0.0',
+            setUserAgent: () => {},
+            serviceWorkers: {
+              getAllRunning: () => ({ [runningSw.id]: runningSw }),
+              getFromVersionID: (vid) => swById.get(vid),
+              on: (ev, fn) => {
+                if (!swEvents.has(ev)) swEvents.set(ev, []);
+                swEvents.get(ev).push(fn);
+              },
+            },
+          }),
+        },
+        dialog: {},
+        net: {},
+      };
+    }
+    return origLoad.apply(this, arguments);
+  };
+  try {
+    delete require.cache[require.resolve('../src/main/ipc-extensions')];
+    const { registerExtensionsIpc } = require('../src/main/ipc-extensions');
+    const opened = [];
+    registerExtensionsIpc({
+      PARTITION: 'persist:test',
+      store: { chromeExtensions: [], pinnedExtensions: [], sitePrefs: {} },
+      assertMainSender: () => {},
+      openExtSidePanel: async (id, opts) => { opened.push({ id, opts }); },
+      saveStore: () => {},
+      refreshNetAdBlockSessions: () => {},
+    });
+
+    // Already running SW must be wired immediately
+    assert.ok(runningSw.handlers.has('ext:session-storage'));
+    assert.ok(runningSw.handlers.has('ext:open-side-panel'));
+
+    // Newly started SW via running-status-changed
+    for (const fn of swEvents.get('running-status-changed') || []) {
+      fn({ versionId: startedSw.id, runningStatus: 'running' });
+    }
+    assert.ok(startedSw.handlers.has('ext:session-storage'));
+    assert.ok(startedSw.handlers.has('ext:open-side-panel'));
+
+    // Newly registered SW via registration-completed
+    for (const fn of swEvents.get('registration-completed') || []) {
+      fn({ versionId: regSw.id });
+    }
+    assert.ok(regSw.handlers.has('ext:session-storage'));
+    assert.ok(regSw.handlers.has('ext:open-side-panel'));
+
+    // Roundtrip via SW ipc handler
+    await runningSw.handlers.get('ext:session-storage')({}, { op: 'set', extId: 'sw-ext', items: { k: 'v1' } });
+    const got = await startedSw.handlers.get('ext:session-storage')({}, { op: 'get', extId: 'sw-ext', keys: 'k' });
+    assert.deepEqual(got, { k: 'v1' });
+
+    const openRes = await regSw.handlers.get('ext:open-side-panel')({}, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', { forceOpen: true });
+    assert.equal(openRes.ok, true);
+    assert.equal(opened.length, 1);
+  } finally {
+    Module._load = origLoad;
+  }
+});
+
+test('Round 2 Bug 2: mv3-compat-preload debugger.getTargets invokes ext:cdp-get-targets & events parse payload.source', async () => {
+  const calls = [];
+  const mockTargets = [{ id: 't1', tabId: 501, type: 'page', title: 'AI Tab' }];
+  const env = runMv3CompatInSandbox({
+    isSw: false,
+    ipcInvoke: async (ch, ...args) => {
+      calls.push({ ch, args });
+      if (ch === 'ext:cdp-get-targets') return mockTargets;
+      return { ok: true };
+    },
+  });
+
+  const gotTargets = await env.chrome.debugger.getTargets();
+  assert.deepEqual(gotTargets, mockTargets);
+  assert.ok(calls.some((c) => c.ch === 'ext:cdp-get-targets'));
+
+  const events = [];
+  const detaches = [];
+  env.chrome.debugger.onEvent.addListener((src, method, params) => events.push({ src, method, params }));
+  env.chrome.debugger.onDetach.addListener((src, reason) => detaches.push({ src, reason }));
+
+  // Nested payload.source.tabId format (from ext-mcp-bridge)
+  env.emitIpc('ext:cdp-event', { source: { tabId: 501 }, method: 'Page.loadEventFired', params: { ts: 1 } });
+  env.emitIpc('ext:cdp-detach', { source: { tabId: 501 }, reason: 'target_closed' });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].src.tabId, 501);
+  assert.equal(events[0].method, 'Page.loadEventFired');
+  assert.equal(detaches.length, 1);
+  assert.equal(detaches[0].src.tabId, 501);
+  assert.equal(detaches[0].reason, 'target_closed');
+
+  // Legacy flat payload.tabId fallback still works
+  env.emitIpc('ext:cdp-event', { tabId: 502, method: 'Runtime.consoleAPICalled', params: {} });
+  assert.equal(events[1].src.tabId, 502);
+});
+
+test('Round 2 Bug 3: ai-drawer.js & settings-muse.js jump to Store AI category in two-step sequence', () => {
+  const aiDrawerSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'ai-drawer.js'), 'utf8');
+  const settingsMuseSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-muse.js'), 'utf8');
+
+  for (const [name, src] of [['ai-drawer.js', aiDrawerSrc], ['settings-muse.js', settingsMuseSrc]]) {
+    assert.match(src, /openSystem\('store'\)/, `${name} must open store window`);
+    assert.ok(src.includes('#wsa-cats') && src.includes('.wsapp-cat'), `${name} must locate top-level store categories`);
+    assert.match(src, /浏览器插件/, `${name} must switch to 浏览器插件 category first`);
+    assert.ok(src.includes('#wse-cat-tabs') && src.includes('[data-ext-cat="ai"]'), `${name} must then click AI sub-category tab`);
+  }
+});
+
+test('Round 2 Bug 4: settings-muse.js & muse-side-panel-ui.js output real/19527 MCP port with Bearer auth header', () => {
+  const { buildLocalMcpConfigJson, DEFAULT_MCP_PORT } = require('../src/main/muse-side-panel-ui');
+  assert.equal(DEFAULT_MCP_PORT, 19527);
+
+  // Default fallback port + placeholder Bearer token
+  const defaultCfg = JSON.parse(buildLocalMcpConfigJson({}));
+  assert.match(defaultCfg.mcpServers.panvo.url, /:19527\/mcp$/);
+  assert.match(defaultCfg.mcpServers.panvo.headers.Authorization, /^Bearer /);
+
+  // Live mcpManager status port & token override
+  const liveCfg = JSON.parse(buildLocalMcpConfigJson({
+    mcpManager: { getStatus: () => ({ port: 19888, token: 'tok-live-xyz' }) },
+  }));
+  assert.match(liveCfg.mcpServers.panvo.url, /:19888\/mcp$/);
+  assert.equal(liveCfg.mcpServers.panvo.headers.Authorization, 'Bearer tok-live-xyz');
+
+  // Renderer settings-muse.js aligns with api.mcpStatus(), 19527 fallback, and Bearer header
+  const settingsMuseSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-muse.js'), 'utf8');
+  assert.match(settingsMuseSrc, /api\.mcpStatus/);
+  assert.match(settingsMuseSrc, /19527/);
+  assert.match(settingsMuseSrc, /`Bearer \$\{token/);
+  assert.match(settingsMuseSrc, /Authorization:\s*authVal/);
+});
+
+test('Round 2 Bug 5: local-cmd validateLocalCmdOrigin strictly fails closed (403) when 0 extensions installed', () => {
+  const { validateLocalCmdOrigin } = require('../src/main/local-cmd');
+  const emptyCtx = {
+    findMuseExtension: () => null,
+    getAllExtensions: () => [],
+  };
+
+  // No Origin header -> allowed (non-CORS loopback/direct request)
+  assert.equal(validateLocalCmdOrigin(emptyCtx, '').allowed, true);
+
+  // External web Origin -> 403
+  const extWeb = validateLocalCmdOrigin(emptyCtx, `${SCHEME_HTTPS}evil.panvo.test`);
+  assert.equal(extWeb.allowed, false);
+  assert.equal(extWeb.status, 403);
+
+  // Arbitrary chrome-extension:// Origin when 0 extensions installed -> 403 (fail-closed)
+  const fakeExt = validateLocalCmdOrigin(emptyCtx, `${SCHEME_EXT}eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee`);
+  assert.equal(fakeExt.allowed, false);
+  assert.equal(fakeExt.status, 403);
+
+  // Installed extension Origin -> allowed
+  const installedCtx = {
+    findMuseExtension: () => null,
+    getAllExtensions: () => [{ id: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', name: 'Installed Ext' }],
+  };
+  const okExt = validateLocalCmdOrigin(installedCtx, `${SCHEME_EXT}eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee`);
+  assert.equal(okExt.allowed, true);
+});
+
+test('Round 2 Split Contract: initMuseDrawer mounts all 33 ctx methods and preserves module exports', () => {
+  const museDrawer = require('../src/main/muse-drawer');
+  assert.equal(typeof museDrawer.initMuseDrawer, 'function');
+  assert.equal(typeof museDrawer.createMuseUnreadTracker, 'function');
+  assert.equal(typeof museDrawer.diffMuseAppendedMessages, 'function');
+
+  const ctx = {
+    PARTITION: 'persist:test',
+    wins: new Map(),
+    store: { settings: { language: 'zh-CN' } },
+    getMuseConfig: () => ({}),
+  };
+  museDrawer.initMuseDrawer(ctx);
+
+  const expectedMethods = [
+    'closeExtPopupView', 'dismissExtPopupView', 'openExtPopupView', 'openExtSidePanel',
+    'listSidePanelExtensions', 'findMuseExtension', 'ensureCmdChannelView', 'teardownCmdChannelView',
+    'recreateCmdChannelView', 'isMuseGatewayLocked', 'prewarmMuseDrawer', 'toggleExtDrawer',
+    'openMuseDrawer', 'getMuseExtensionAuthStatus', 'triggerMuseAuthSync', 'isMuseDrawerSignedIn',
+    'isMuseWebWindowSignedIn', 'stopMuseShellLoginPoll', 'getMuseDrawerWidth', 'getMuseDrawerBounds',
+    'setMuseOrbActivity', 'syncMuseLanguage', 'applyMuseUiConfig', 'sendContextToMuse',
+    'isMuseHostUrl', 'getMuseOverlayViews', 'hasFocusedExtPopup', 'focusExtPopupIfAlive',
+    'ensureMuseGatewayAttachedIfOpen', 'repositionMuseViews', 'resetMuseViewsOnMainClosed',
+    'closeUnpinnedExtPopup', 'syncMuseTheme',
+  ];
+  for (const m of expectedMethods) {
+    assert.equal(typeof ctx[m], 'function', `ctx.${m} must be mounted by initMuseDrawer`);
+  }
+});
