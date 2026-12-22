@@ -12,11 +12,10 @@
   </p>
 
   <p>
-    <a href="#下载与安装macos--windows"><strong>⬇ 下载 V1.0.8 安装包（macOS / Windows）</strong></a>
+    <a href="#下载与安装macos--windows"><strong>⬇ 下载最新版本安装包（macOS / Windows）</strong></a>
   </p>
 
   <p>
-    <code>V1.0.8 (1.0.8)</code> ·
     <code>macOS 13+ &amp; Windows x64/arm64</code> ·
     <code>内置 Muse 助理 &amp; 本地 MCP</code> ·
     <code>非商业使用协议（禁止商用）</code>
@@ -48,16 +47,16 @@
 
 ### macOS（Apple Silicon，macOS 13+）
 
-1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载 **`Panvo-1.0.8-arm64.dmg`** 以及配套校验文件 **`Panvo-1.0.8-arm64.dmg.sha256`**。
+1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载 **`Panvo-*-arm64.dmg`** 以及配套校验文件 **`Panvo-*-arm64.dmg.sha256`**。
 2. *（可选）* 挂载前校验安装包完整性：
    ```bash
-   shasum -a 256 -c Panvo-1.0.8-arm64.dmg.sha256
+   shasum -a 256 -c Panvo-*-arm64.dmg.sha256
    ```
 3. 双击打开 `.dmg` 镜像，将 **Panvo.app** 拖入 `/Applications`（应用程序）文件夹。
 
 ### Windows（x64 / arm64）
 
-1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载安装版（**`Panvo-Setup-1.0.8-win-x64.exe`** / **`arm64`**）或免安装便携包（**`.zip`**）及对应 `.sha256` 校验文件。
+1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载安装版（**`Panvo-Setup-*-win-x64.exe`** / **`arm64`**）或免安装便携包（**`.zip`**）及对应 `.sha256` 校验文件。
 2. 运行安装程序（或解压便携包）即可启动 **Panvo**。*（首次运行如遇 Windows SmartScreen 未签名提示，点击 **更多信息 → 仍要运行** 即可。）*
 
 ### 首次打开说明（无苹果开发者证书）
@@ -218,7 +217,7 @@ Panvo 同时内置 **零外部依赖的本地 MCP 服务**（仅监听回环地�
 
 - **仅限本机回环**：MCP HTTP 服务仅绑定 `127.0.0.1`（不监听局域网或公网接口），并强制校验 256-bit Bearer Token。除非你主动做端口转发，外部主机无法访问该端口。
 - **令牌泄露的影响范围**：本机进程或他人一旦获取 `PANVO_MCP_TOKEN`，即等同于获得 **AI 隔离容器内全部窗口的操控权限**（打开网页、读 DOM/截屏、点击与输入），但**无法**读取你的个人浏览窗口 Cookie、已保存密码或非 AI 隔离容器数据。请妥善保护客户端配置文件权限（`chmod 600`），切勿提交到 Git；若怀疑泄露，立即在 **设置 → AI 协同 → 重新生成令牌** 中作废旧令牌。
-- **`browser_eval` 默认关闭**：允许任意 JS 执行在已登录页面中具有较高权限风险，因此 V1.0 将 `browser_eval` 设为 **默认禁用**。仅在需要深度页面调试时，可在 **设置 → AI 协同** 中手动开启 **允许 AI 执行页面脚本 (`browser_eval`)**。
+- **`browser_eval` 默认关闭**：允许任意 JS 执行在已登录页面中具有较高权限风险，因此默认将 `browser_eval` 设为 **禁用**。仅在需要深度页面调试时，可在 **设置 → AI 协同** 中手动开启 **允许 AI 执行页面脚本 (`browser_eval`)**。
 
 ---
 
