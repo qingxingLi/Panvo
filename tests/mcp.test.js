@@ -2593,6 +2593,244 @@ test('MCP audit hardening: pre-ask validation, screenshot fallback, snapshot cac
   }
 });
 
+test('MCP L1 action cache: key normalization, persistence, drift eviction, browser_batch exposure & reuse', async () => {
+  const os = require('os');
+  const fs = require('fs');
+  const path = require('path');
+  const { normalizePathPrefix, createActionCache } = require('../src/main/mcp-action-cache');
+
+  // 1. Dynamic segment stripping
+  assert.equal(normalizePathPrefix('/user/MS4wLjABAAAAbsEkiVbKt7yhYoBK8_PkNTQoPAgRiLzOyrBc-sYHSdo'), '/user');
+  assert.equal(normalizePathPrefix('/bangumi/play/ep9026818'), '/bangumi/play');
+  assert.equal(normalizePathPrefix('/jingxuan/search/AI'), '/jingxuan/search');
+  assert.equal(normalizePathPrefix('/'), '/');
+
+  // 2. Disk persistence, hit/miss auto-eviction, host-scoped clear
+  const tmpFile = path.join(os.tmpdir(), `panvo-action-cache-test-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+  try {
+    const cache1 = createActionCache({ filePath: tmpFile, maxConsecutiveMisses: 2 });
+    const baseUserUrl = 'https://example.com' + '/user/MS4wLjABAAAAbsEkiVbKt7yhYoBK8_PkNTQoPAgRiLzOyrBc-sYHSdo';
+    const altUserUrl = 'https://example.com' + '/user/99999999999999999999';
+    const thirdUserUrl = 'https://example.com' + '/user/123456';
+    const navRootUrl = 'https://example.org/';
+    const navSubUrl = 'https://example.org' + '/variety/';
+
+    cache1.recordSuccess(baseUserUrl, 'click', '发送消息', {
+      selector: '[data-placeholder="发送消息"]',
+      role: 'textbox',
+      name: '发送消息',
+    });
+    cache1.recordSuccess(navRootUrl, 'click', '综艺', {
+      selector: 'a[href="/variety/"]',
+      role: 'link',
+      name: '综艺',
+    });
+    assert.equal(cache1.flushSync(), true);
+
+    const cache2 = createActionCache({ filePath: tmpFile, maxConsecutiveMisses: 2 });
+    const hit1 = cache2.get(altUserUrl, 'click', '发送消息');
+    assert.ok(hit1 && hit1.entry.selector === '[data-placeholder="发送消息"]');
+    cache2.recordHit(hit1.key);
+    assert.equal(cache2.getStats().hits, 1);
+
+    // Host-wide fallback for global nav learned on '/'
+    const navHit = cache2.get(navSubUrl, 'click', '综艺');
+    assert.ok(navHit && navHit.entry.selector === 'a[href="/variety/"]');
+
+    // Auto-evict after 2 consecutive misses
+    const m1 = cache2.recordMiss(hit1.key);
+    assert.equal(m1.evicted, false);
+    const m2 = cache2.recordMiss(hit1.key);
+    assert.equal(m2.evicted, true);
+    assert.equal(cache2.get(thirdUserUrl, 'click', '发送消息'), null);
+
+    // Clear by host
+    const cleared = cache2.clear('example.org');
+    assert.equal(cleared.cleared, 1);
+    assert.equal(cache2.size(), 0);
+  } finally {
+    try { fs.unlinkSync(tmpFile); } catch {}
+  }
+
+  // 3. End-to-end MCP tools/list exposure + browser_batch action-cache hit & sensitive bypass
+  const store = {
+    settings: {
+      mcp: {
+        enabled: true,
+        port: 19527,
+        confirmDangerousActions: false,
+        toolPermissions: {},
+      },
+    },
+  };
+  const wins = new Map();
+  let cacheEntryVerified = true;
+  let axCallCount = 0;
+
+  const mockWc = {
+    isDestroyed: () => false,
+    getURL: () => 'https://example.com' + '/user/MS4wLjABAAAAtestuser1234567890',
+    getTitle: () => 'Test Creator',
+    isLoadingMainFrame: () => false,
+    on: () => {},
+    once: () => {},
+    removeListener: () => {},
+    debugger: {
+      isAttached: () => true,
+      attach: () => {},
+      detach: () => {},
+      on: () => {},
+      sendCommand: async (method, params) => {
+        if (method === 'Runtime.evaluate') {
+          const expr = String(params?.expression || '');
+          if (expr.includes('const driftOk =')) {
+            if (!cacheEntryVerified) return { result: { value: null } };
+            return {
+              result: {
+                value: {
+                  inVp: true,
+                  x: 320,
+                  y: 420,
+                  rect: { x: 300, y: 405, width: 40, height: 30 },
+                  meta: { role: 'button', tag: 'button', name: '关注', selector: 'button[data-e2e="follow-btn"]' },
+                },
+              },
+            };
+          }
+          if (expr.includes("const attrs = ['data-e2e'")) {
+            return { result: { value: { selector: 'button[data-e2e="follow-btn"]', tag: 'button', role: 'button' } } };
+          }
+          if (expr.includes("target !== '_blank'")) {
+            return { result: { value: null } };
+          }
+          if (expr.includes('queryTokens')) {
+            axCallCount++;
+            return {
+              result: {
+                value: {
+                  source: 'dom-fast',
+                  elements: [{ ref: 'e1', role: 'button', name: '关注', tag: 'button', selector: 'button[data-e2e="follow-btn"]', rect: { x: 300, y: 405, width: 40, height: 30 } }],
+                },
+              },
+            };
+          }
+          return { result: { value: { x: 320, y: 420, resolvedVia: 'selector' } } };
+        }
+        return {};
+      },
+    },
+    executeJavaScript: async (expr) => {
+      const s = String(expr || '');
+      if (s.includes('__panvoEpochProbe')) return { __panvoEpochProbe: true, epoch: 1, scrollY: 0, modalSig: '0' };
+      if (s.includes('hasModal')) return { hasModal: false, toasts: [], epoch: 1 };
+      if (s.includes('queryTokens')) {
+        axCallCount++;
+        return {
+          title: 'Test Creator',
+          url: mockWc.getURL(),
+          elements: [{ domRefId: 'q_0', role: 'button', name: '关注', tag: 'button', selector: 'button[data-e2e="follow-btn"]', rect: { x: 300, y: 405, width: 40, height: 30 } }],
+          text: '',
+          scopedToModal: false,
+          modalLabel: '',
+        };
+      }
+      if (s.includes('__panvoDomRefs') && s.includes('getBoundingClientRect')) {
+        return { x: 320, y: 420, rect: { x: 300, y: 405, w: 40, h: 30 } };
+      }
+      return null;
+    },
+  };
+
+  wins.set(701, {
+    id: 701,
+    aiManaged: true,
+    aiOwnerClientId: 'cli_cache_test',
+    aiOwnerClientName: 'CacheTester',
+    aiAlias: 'cache-win',
+    aiPip: false,
+    aiLocation: 'desktop',
+    aiRendering: true,
+    view: { webContents: mockWc },
+  });
+
+  const mcp = createMcpManager({
+    wins,
+    getStore: () => store,
+    saveStore: () => {},
+    getMainWin: () => null,
+    createWin: () => 701,
+    closeWin: () => {},
+    sendState: () => {},
+    actionCachePath: false,
+  });
+
+  const clientCtx = {
+    clientId: 'cli_cache_test',
+    name: 'CacheTester',
+    color: '#8b5cf6',
+    partition: 'persist:ai_cachetester',
+    scopes: ['read', 'interact', 'navigate', 'window', 'eval', 'network', 'record', 'admin'],
+    isMaster: true,
+  };
+
+  // Verify tools/list exposes refreshed browser_batch schema
+  const listRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }, clientCtx);
+  const batchTool = listRes.result.tools.find(t => t.name === 'browser_batch');
+  assert.ok(batchTool, 'browser_batch must be exposed in tools/list');
+  const stepProps = batchTool.inputSchema.properties.steps.items.properties;
+  for (const key of ['query', 'visibleOnly', 'url', 'waitForChange', 'waitForUrlChange', 'sensitive', 'onError', 'fallback']) {
+    assert.ok(stepProps[key], `browser_batch step schema must expose "${key}"`);
+  }
+  assert.ok(stepProps.action.enum.includes('navigate'), 'browser_batch action enum must include navigate');
+
+  // Sensitive step must NOT populate actionCache
+  await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_batch', arguments: { winId: 701, steps: [{ action: 'click', query: '关注', sensitive: true }] } },
+  }, clientCtx);
+  assert.equal(mcp.actionCache.size(), 0, 'sensitive step must not be cached');
+
+  // First normal query click learns selector via query-fast
+  const run1 = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_batch', arguments: { winId: 701, steps: [{ action: 'click', query: '关注' }] } },
+  }, clientCtx)).result.content[0].text);
+  assert.equal(run1.ok, true);
+  assert.equal(run1.results[0].resolvedVia, 'query-fast');
+  assert.equal(mcp.actionCache.size(), 1);
+  const axCallsAfterRun1 = axCallCount;
+
+  // Second normal query click hits L1 action-cache without re-scanning AX/DOM
+  const run2 = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 4, method: 'tools/call',
+    params: { name: 'browser_batch', arguments: { winId: 701, steps: [{ action: 'click', query: '关注' }] } },
+  }, clientCtx)).result.content[0].text);
+  assert.equal(run2.ok, true);
+  assert.equal(run2.results[0].resolvedVia, 'action-cache');
+  assert.equal(axCallCount, axCallsAfterRun1, 'action-cache hit should skip full query snapshot');
+
+  // Drift miss falls back seamlessly to query-fast and records cache miss
+  cacheEntryVerified = false;
+  const run3 = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 5, method: 'tools/call',
+    params: { name: 'browser_batch', arguments: { winId: 701, steps: [{ action: 'click', query: '关注' }] } },
+  }, clientCtx)).result.content[0].text);
+  assert.equal(run3.ok, true);
+  assert.equal(run3.results[0].resolvedVia, 'query-fast');
+  assert.ok(axCallCount > axCallsAfterRun1, 'drift miss should fall back to query-fast');
+
+  // Audit logs expose actionCacheHits & actionCacheHitRate
+  const auditRes = JSON.parse((await mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 6, method: 'tools/call',
+    params: { name: 'browser_get_audit_logs', arguments: { limit: 10 } },
+  }, clientCtx)).result.content[0].text);
+  assert.equal(auditRes.metrics.actionCacheHits, 1);
+  assert.equal(auditRes.metrics.actionCacheLookups, 2);
+  assert.equal(auditRes.metrics.actionCacheHitRate, 0.5);
+  assert.equal(auditRes.metrics.actionCacheEntries, 1);
+});
+
+
 
 
 
