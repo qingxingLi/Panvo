@@ -202,6 +202,10 @@ function isSearchOccludedByWindow(card){
 function repositionSearchHistory(){
   const drop=$('#sh-drop');
   if(!drop||!drop.classList.contains('show'))return;
+  if(drop.dataset.mode==='addr'){
+    if(typeof repositionAddrAutocomplete==='function')repositionAddrAutocomplete();
+    return;
+  }
   if(!activeShAnchor||!activeShAnchor.isConnected||isSearchOccludedByWindow(activeShAnchor)){closeSearchHistory();return}
   const r=activeShAnchor.getBoundingClientRect();
   const w=Math.max(260,r.width);
@@ -212,6 +216,11 @@ function repositionSearchHistory(){
 function closeSearchHistory(blurInput=false){
   const drop=$('#sh-drop');
   activeShAnchor=null;
+  if(drop&&drop.dataset.mode==='addr'){
+    if(typeof closeAddrAutocomplete==='function')closeAddrAutocomplete();
+    else{drop.dataset.mode='';drop.classList.remove('show','addr-ac');layoutViews();}
+    return;
+  }
   if(drop&&drop.classList.contains('show')){
     drop.classList.remove('show');
     if(blurInput&&document.activeElement?.closest?.('.w-search'))document.activeElement.blur();
@@ -242,6 +251,9 @@ function openSearchHistory(card,inp){
   const matched=kw?all.filter(it=>String(it.q||'').toLowerCase().includes(kw)):all;
   if(kw&&!matched.length){closeSearchHistory(false);return}
   activeShAnchor=card;
+  drop.dataset.mode='search';
+  drop.classList.remove('addr-ac');
+  drop.style.maxHeight='';
   const items=matched.slice(0,5);
   const r=card.getBoundingClientRect();
   const w=Math.max(260,r.width);
@@ -295,7 +307,14 @@ function openSearchHistory(card,inp){
 }
 let winJustFocusedAt=0;
 window.addEventListener('focus',()=>{winJustFocusedAt=Date.now()});
-document.addEventListener('pointerdown',e=>{if(!e.target.closest?.('#sh-drop,.w-search'))closeSearchHistory(true)},true);
+document.addEventListener('pointerdown',e=>{
+  const drop=$('#sh-drop');
+  if(drop?.dataset.mode==='addr'){
+    if(!e.target.closest?.('#sh-drop,.sitepill')&&typeof closeAddrAutocomplete==='function')closeAddrAutocomplete();
+    return;
+  }
+  if(!e.target.closest?.('#sh-drop,.w-search'))closeSearchHistory(true);
+},true);
 window.addEventListener('blur',()=>{closeSearchHistory(true);closeEngineDropdown()});
 window.addEventListener('resize',()=>repositionSearchHistory());
 function openEngineManager(){

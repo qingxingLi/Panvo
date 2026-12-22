@@ -51,6 +51,12 @@ body.dark .dyn-btn:hover{background:rgba(255,255,255,.12)}
 body.dark .dyn-ip{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.14);color:#f5f5f7}
 body.dark .dyn-ip:hover{background:rgba(255,255,255,.17)}
 body.dark .sitepill .spin{border-color:rgba(255,255,255,.2);border-top-color:#fff}
+body.dark .progress i{background:linear-gradient(90deg,#3898ff 0%,#5ac8fa 62%,#818cf8 100%)}
+body.dark .progress.loading i{box-shadow:0 0 10px rgba(90,200,250,.55)}
+body.dark .addr-ac-row:hover,body.dark .addr-ac-row.on{background:rgba(56,152,255,.22)}
+body.dark .addr-ac-tag.bm{background:rgba(251,191,36,.2);color:#fcd34d}
+body.dark .addr-ac-tag.hist{background:rgba(255,255,255,.1);color:rgba(245,245,247,.72)}
+body.dark .addr-ac-foot kbd{background:rgba(255,255,255,.14);color:#f5f5f7}
 body.dark .addrbar,body.dark .findbar{background:transparent}
 body.dark .addrbar input,body.dark .findbar input{background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.14);color:#f5f5f7}
 body.dark .addrbar input:focus{background:rgba(255,255,255,.14);box-shadow:0 0 0 3px rgba(255,255,255,.16)}
