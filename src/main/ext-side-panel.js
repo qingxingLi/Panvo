@@ -1,9 +1,7 @@
 'use strict';
-const { app, WebContentsView, webFrameMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { CMD_HOST, getLocalCmdBootTag, getLocalCmdBootAt, getLocalCmdPort, isLocalCmdUrl, isLocalCmdLoopbackUrl, getLocalCmdRedirectUrl, startLocalCmdServer } = require('./local-cmd');
 const { refreshAllMuseHuds } = require('./muse-hud');
 const { getSidePanelPathFromManifest } = require('./cws-crx');
 const {
@@ -23,6 +21,8 @@ const logger = require('./logger');
  * 通过 state.hooks 与可选增强层（Muse Orb / Gateway 通道）解耦协作。
  */
 function initExtSidePanel(ctx, state) {
+  const { app, WebContentsView, webFrameMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme } = require('electron');
+  const { CMD_HOST, getLocalCmdBootTag, getLocalCmdBootAt, getLocalCmdPort, isLocalCmdUrl, isLocalCmdLoopbackUrl, getLocalCmdRedirectUrl, startLocalCmdServer } = require('./local-cmd');
   function applyMuseZoom() {
     if (state.extPopupView?.webContents && !state.extPopupView.webContents.isDestroyed()) {
       try { state.extPopupView.webContents.setZoomFactor(state.extDrawerCompact ? 0.86 : 1.0); } catch {}
@@ -979,7 +979,7 @@ function initExtSidePanel(ctx, state) {
           // proactively rotate in parallel with chip unmount so the first panelIntent never collides.
           lastCmdRotateAt = Date.now();
           rotated = true;
-          recreateCmdChannelView();
+          state.hooks.recreateCmdChannelView?.();
           const freshId = ensureCmdChannelReady();
           if (freshId >= 0) {
             lastIntentTabId = freshId;
@@ -1344,7 +1344,7 @@ function initExtSidePanel(ctx, state) {
         if (!rotated && !cmdBusyForRotate && (tabOwnedByPrevThread || staleSameTab) && now - lastCmdRotateAt >= minRotateCooldownMs) {
           lastCmdRotateAt = now;
           rotated = true;
-          recreateCmdChannelView();
+          state.hooks.recreateCmdChannelView?.();
           liveTabId = ensureCmdChannelReady();
           if (liveTabId < 0) {
             logIntentBlocked('no_cmd_channel_after_rotate', { liveTabId });
@@ -1816,7 +1816,7 @@ function initExtSidePanel(ctx, state) {
         minimizeExtPopupView();
       } else if (target.startsWith('panvo-ext://avatar-drag-start')) {
         ev.preventDefault();
-        startExtAvatarDrag();
+        state.hooks.startExtAvatarDrag?.();
       } else if (target.startsWith('panvo-ext://avatar-drag-end')) {
         ev.preventDefault();
         state.hooks.stopExtAvatarDrag?.(true);
@@ -1837,7 +1837,7 @@ function initExtSidePanel(ctx, state) {
       if (cu && !cu.startsWith('javascript:') && cu !== 'about:blank' && ctx.win && !ctx.win.isDestroyed()) {
         ctx.win.webContents.send('open-window', isMuse ? { url: cu, profileId: '', forceNew: true } : { url: cu });
         if (isMuse) {
-          Promise.resolve(isMuseDrawerSignedIn()).catch(() => false).then(signedIn => {
+          Promise.resolve(state.hooks.isMuseDrawerSignedIn?.()).catch(() => false).then(signedIn => {
             if (!signedIn && state.extPopupView === view) state.hooks.startMuseShellLoginPoll?.();
           });
         }
@@ -2051,7 +2051,7 @@ function initExtSidePanel(ctx, state) {
     if (cfg.enabled === false) {
       closeExtPopupView();
     } else if (cfg.configured && !state.extPopupView) {
-      try { prewarmMuseDrawer(); } catch {}
+      try { state.hooks.prewarmMuseDrawer?.(); } catch {}
     }
     state.extDrawerCompact = cfg.defaultSize !== 'standard';
     if (state.extPopupView && !state.extPopupMinimized && !state.extPopupView.webContents.isDestroyed()) {

@@ -1,5 +1,4 @@
 'use strict';
-const { app, WebContentsView, webFrameMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { getMuseAvatarDataUrl, resolveAvatarByKey } = require('./muse-hud');
@@ -223,6 +222,7 @@ function createMuseUnreadTracker() {
  * 仅在检测到已安装 Muse 扩展或 Muse 抽屉激活时运行。
  */
 function initMuseOrb(ctx, state) {
+  const { app, WebContentsView, webFrameMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, Notification } = require('electron');
   function getMuseOrbLabel() {
     return (state.extOrbActivity || '').trim() || (state.extOrbName || 'Muse').trim() || 'Muse';
   }
@@ -254,7 +254,7 @@ function initMuseOrb(ctx, state) {
     }
   }
   function closeMuseNotifications() {
-    for (const n of [...activeMuseNotifications]) {
+    for (const n of [...state.activeMuseNotifications]) {
       state.activeMuseNotifications.delete(n);
       try { n.close(); } catch {}
     }
