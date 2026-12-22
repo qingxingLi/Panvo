@@ -171,15 +171,45 @@ function initSessions(ctx) {
     'cnzz.com', '51.la', 'umeng.com', 'mediav.com', 'criteo.com', 'taboola.com', 'outbrain.com',
     'scorecardresearch.com', 'hotjar.com', 'clarity.ms', 'adsrvr.org', 'adnxs.com', 'pubmatic.com',
     'rubiconproject.com', 'openx.net', 'casalemedia.com', 'sharethrough.com', 'quantserve.com',
+    'dup.baidustatic.com', 'cbjs.baidu.com', 'als.baidu.com',
+    'tanx.com', 'alimama.com', 'mmstat.com', 'alilog.com',
+    'e.qq.com', 'gdt.qq.com', 'beacon.qq.com', 'tajs.qq.com', 'pingjs.qq.com',
+    'ad.weibo.com', 'beacon.sina.com.cn', 'bat.bing.com',
+    'adservice.google.com', 'amazon-adsystem.com', 'adroll.com',
+    'doubleverify.com', 'moatads.com', 'adsafeprotected.com', 'demdex.net', 'omtrdc.net',
+    'adform.net', 'smartadserver.com', 'indexww.com', '3lift.com', 'bidswitch.net',
+    'teads.tv', 'mgid.com', 'revcontent.com', 'mouseflow.com', 'crazyegg.com',
   ]);
   const SITE_PRECONNECT_CDNS = {
     'jd.com': ['https://img10.360buyimg.com', 'https://img11.360buyimg.com', 'https://img14.360buyimg.com', 'https://misc.360buyimg.com', 'https://api.m.jd.com'],
     'taobao.com': ['https://g.alicdn.com', 'https://gw.alicdn.com', 'https://img.alicdn.com', 'https://h5api.m.taobao.com'],
     'tmall.com': ['https://g.alicdn.com', 'https://gw.alicdn.com', 'https://img.alicdn.com'],
     'bilibili.com': ['https://i0.hdslb.com', 'https://s1.hdslb.com', 'https://api.bilibili.com'],
+    'zhihu.com': ['static.zhihu.com', 'pic1.zhimg.com'],
+    'weibo.com': ['h5.sinaimg.cn', 'wx1.sinaimg.cn'],
+    'meituan.com': ['p0.meituan.net'],
+    'github.com': ['github.githubassets.com', 'avatars.githubusercontent.com'],
   };
   const AD_TRACKER_PATTERNS = [...AD_TRACKER_HOSTS].flatMap(h => ['*' + '://' + h + '/*', '*' + '://*.' + h + '/*']);
   const recentPreconnects = new Map();
+  function preconnectOrigin(ses, rawOrigin, numSockets, now) {
+    if (!rawOrigin) return;
+    const originUrl = rawOrigin.includes('://') ? rawOrigin : ('https' + '://' + rawOrigin);
+    if ((recentPreconnects.get(originUrl) || 0) + 25000 > now) return;
+    recentPreconnects.set(originUrl, now);
+    if (recentPreconnects.size > 120) {
+      for (const [k, ts] of recentPreconnects) {
+        if (now - ts > 60000) recentPreconnects.delete(k);
+      }
+      if (recentPreconnects.size > 120) {
+        for (const k of recentPreconnects.keys()) {
+          recentPreconnects.delete(k);
+          if (recentPreconnects.size <= 120) break;
+        }
+      }
+    }
+    try { ses.preconnect({ url: originUrl, numSockets }); } catch {}
+  }
   function preconnectForUrl(ses, rawUrl) {
     if (!ses || !rawUrl || !/^https?:\/\//i.test(rawUrl)) return;
     try {
@@ -187,14 +217,10 @@ function initSessions(ctx) {
       const now = Date.now();
       const key = u.origin;
       if ((recentPreconnects.get(key) || 0) + 25000 > now) return;
-      recentPreconnects.set(key, now);
-      if (recentPreconnects.size > 120) {
-        for (const [k, ts] of recentPreconnects) { if (now - ts > 60000) recentPreconnects.delete(k); }
-      }
-      ses.preconnect({ url: u.origin, numSockets: 4 });
+      preconnectOrigin(ses, key, 4, now);
       const rd = rootDomainOf(rawUrl);
       const cdns = SITE_PRECONNECT_CDNS[rd];
-      if (cdns) cdns.forEach(c => { try { ses.preconnect({ url: c, numSockets: 2 }); } catch {} });
+      if (cdns) cdns.forEach(c => preconnectOrigin(ses, c, 2, now));
     } catch {}
   }
   function extractFastHost(rawUrl) {
@@ -210,6 +236,28 @@ function initSessions(ctx) {
     if (colon >= 0 && colon < end) end = colon;
     return s.slice(start, end).toLowerCase();
   }
+  function hasWebRequestExtension(ses) {
+    if (!ses || !ctx.chromeExts) return false;
+    const crxSession = ctx.chromeExts.ctx?.session;
+    if (crxSession && crxSession !== ses) return false;
+    const listeners = ctx.chromeExts.ctx?.router?.listeners;
+    if (listeners && typeof listeners.get === 'function') {
+      const onBeforeReq = listeners.get('webRequest.onBeforeRequest');
+      if (Array.isArray(onBeforeReq) && onBeforeReq.length > 0) return true;
+    }
+    const extApi = ses.extensions || ses;
+    const loaded = (extApi && typeof extApi.getAllExtensions === 'function') ? extApi.getAllExtensions() : [];
+    if (!Array.isArray(loaded) || loaded.length === 0) return false;
+    return loaded.some(ext => {
+      const m = ext?.manifest;
+      if (!m || typeof m !== 'object') return false;
+      const perms = [
+        ...(Array.isArray(m.permissions) ? m.permissions : []),
+        ...(Array.isArray(m.optional_permissions) ? m.optional_permissions : []),
+      ];
+      return perms.includes('webRequest') || perms.includes('webRequestBlocking');
+    });
+  }
   const installedAdBlockSessions = new WeakMap();
   function refreshNetAdBlockSessions() {
     try { installNetAdBlock(session.fromPartition(ctx.PARTITION)); } catch {}
@@ -220,9 +268,8 @@ function initSessions(ctx) {
   }
   function installNetAdBlock(ses) {
     if (!ses) return;
-    const extApi = ses.extensions || ses;
-    const hasLoadedExts = Boolean(extApi && typeof extApi.getAllExtensions === 'function' && extApi.getAllExtensions().length > 0);
-    const hasExtWebReqNow = !!(ctx.chromeExts && (hasLoadedExts || (Array.isArray(ctx.store?.chromeExtensions) && ctx.store.chromeExtensions.length > 0)));
+    // 仅当已加载扩展声明了 webRequest/webRequestBlocking 权限或已注册监听时才放宽到全量拦截
+    const hasExtWebReqNow = hasWebRequestExtension(ses);
     const mode = hasExtWebReqNow ? 'ext' : 'adonly';
     if (installedAdBlockSessions.get(ses) === mode) return;
     installedAdBlockSessions.set(ses, mode);
