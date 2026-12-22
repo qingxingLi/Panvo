@@ -51,20 +51,64 @@ function isLocalCmdUrl(rawUrl) {
  * Blocks ALL regular web pages and cross-site subresources (<img>, <script>, <iframe>, fetch/XHR).
  * Only allows:
  *   1) Dedicated Panvo cmdChannelView mainFrame navigation
- *   2) Muse extension side-panel / drawer WebContents
- *   3) Authenticated Muse chrome-extension:// initiators
- *   4) Muse/AI isolated-container tab mainFrame navigation from empty, Muse extension, or Gateway self origin
+ *   2) Extension side-panel / drawer WebContents
+ *   3) Installed chrome-extension:// initiators (Muse or any installed MV3 extension)
+ *   4) AI isolated-container tab mainFrame navigation from empty, installed extension, or Gateway self origin
  */
+function getInstalledGatewayExtensions(ctx) {
+  const map = new Map();
+  const addExt = (ext) => {
+    if (!ext || typeof ext !== 'object') return;
+    const id = String(ext.id || '').trim().toLowerCase();
+    if (!id) return;
+    if (!map.has(id)) {
+      map.set(id, {
+        id: String(ext.id).trim(),
+        name: String(ext.name || ext.manifest?.name || '').trim(),
+      });
+    }
+  };
+  try {
+    const fromCtx = typeof ctx?.getAllExtensions === 'function' ? ctx.getAllExtensions() : null;
+    if (Array.isArray(fromCtx)) fromCtx.forEach(addExt);
+  } catch {}
+  try {
+    let ses = ctx?.session || null;
+    if (!ses && ctx?.PARTITION) {
+      const electron = require('electron');
+      if (typeof electron?.session?.fromPartition === 'function') {
+        ses = electron.session.fromPartition(ctx.PARTITION);
+      }
+    }
+    const extApi = ses?.extensions || ses;
+    const loaded = typeof extApi?.getAllExtensions === 'function' ? extApi.getAllExtensions() : null;
+    if (Array.isArray(loaded)) loaded.forEach(addExt);
+  } catch {}
+  try {
+    const museExt = ctx?.findMuseExtension?.();
+    if (museExt) addExt(museExt);
+  } catch {}
+  return map;
+}
+
+function findInstalledGatewayExtension(ctx, rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s.toLowerCase().startsWith('chrome-extension://')) return null;
+  let host = '';
+  try { host = new URL(s).hostname.toLowerCase(); } catch { return null; }
+  if (!host) return null;
+  const installed = getInstalledGatewayExtensions(ctx);
+  const ext = installed.get(host);
+  if (!ext) return null;
+  const museId = String(ctx?.findMuseExtension?.()?.id || '').trim().toLowerCase();
+  return { ...ext, isMuse: Boolean(museId && host === museId) };
+}
+
 function isAllowedGatewayNavOrigin(ctx, rawInitiator) {
   const initiator = String(rawInitiator || '').trim().toLowerCase();
   if (!initiator) return true;
   if (initiator.startsWith('chrome-extension://')) {
-    try {
-      const museExtId = String(ctx?.findMuseExtension?.()?.id || '').toLowerCase();
-      return !!(museExtId && new URL(initiator).hostname.toLowerCase() === museExtId);
-    } catch {
-      return false;
-    }
+    return Boolean(findInstalledGatewayExtension(ctx, initiator));
   }
   if (initiator === 'https://' + CMD_HOST || initiator === 'http://' + CMD_HOST) return true;
   if (_port && initiator === 'http://' + LOOPBACK_HOST + ':' + _port) return true;
@@ -84,12 +128,9 @@ function isAllowedLocalCmdInitiator(ctx, details) {
   }
   const initiator = String(details.initiator || '').trim();
   if (initiator.toLowerCase().startsWith('chrome-extension://')) {
-    try {
-      const museExtId = String(ctx?.findMuseExtension?.()?.id || '').toLowerCase();
-      if (museExtId && new URL(initiator).hostname.toLowerCase() === museExtId) {
-        return true;
-      }
-    } catch {}
+    if (findInstalledGatewayExtension(ctx, initiator)) {
+      return true;
+    }
   }
   if (details.resourceType === 'mainFrame' && wcId) {
     const tw = ctx?.winsByWcId?.get?.(wcId);
@@ -132,10 +173,19 @@ function startLocalCmdServer(ctx) {
         return;
       }
       const origin = String(req.headers.origin || '').trim().toLowerCase();
-      if (origin && !origin.startsWith('chrome-extension://')) {
-        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Forbidden origin');
-        return;
+      let originExt = null;
+      if (origin) {
+        if (!origin.startsWith('chrome-extension://')) {
+          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Forbidden origin');
+          return;
+        }
+        originExt = findInstalledGatewayExtension(ctx, origin);
+        if (!originExt && getInstalledGatewayExtensions(ctx).size > 0) {
+          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Forbidden extension origin');
+          return;
+        }
       }
       const fetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
       if (fetchSite === 'cross-site') {
@@ -168,10 +218,14 @@ function startLocalCmdServer(ctx) {
         };
       }
       if (!result?.mcpAudited) {
+        const auditClientId = originExt && !originExt.isMuse ? `ext_${originExt.id.toLowerCase().slice(0, 12)}` : 'ext_bridge';
+        const auditClientName = originExt && !originExt.isMuse
+          ? `${originExt.name || originExt.id.slice(0, 8)} (本地网关)`
+          : 'Muse (本地网关)';
         try {
           ctx.mcpManager?.recordBridgeAudit?.({
-            clientId: 'ext_bridge',
-            clientName: 'Muse (本地网关)',
+            clientId: auditClientId,
+            clientName: auditClientName,
             winId: result.winId ?? ctx.focusedId ?? null,
             tool: result.auditTool || 'browser_navigate',
             summary: `[本地网关] ${result.summary}`,

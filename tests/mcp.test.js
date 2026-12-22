@@ -3212,6 +3212,171 @@ test('local-cmd /page/snapshot & /page/read: strips footer/ICP/SEO noise, defaul
   assert.ok(readRaw.text.includes('京ICP备'), '/page/read?raw=1 should preserve raw text');
 });
 
+test('ext-mcp-bridge: generic MV3 extension (Frame & Service Worker) shares unified permissions, audit, cross-container & anti-bot guards', async () => {
+  const { Module } = require('./_electron-mock');
+  const handlers = new Map();
+  const swHandlers = new Map();
+  const prevLoad = Module._load;
+  const bridgePath = require.resolve('../src/main/ext-mcp-bridge');
+  delete require.cache[bridgePath];
+
+  const genericExtId = 'abcdefghijklmnopabcdefghijklmnop';
+  const installedList = [{ id: genericExtId, name: 'Generic MV3 Agent' }];
+  const fakeSession = {
+    extensions: { getAllExtensions: () => installedList },
+    registerPreloadScript: () => {},
+    serviceWorkers: {
+      getAllRunning: () => ({}),
+      on: () => {},
+    },
+  };
+
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') {
+      return {
+        app: { isReady: () => true, getVersion: () => '1.0.0' },
+        ipcMain: { handle: (ch, fn) => handlers.set(ch, fn) },
+        session: { fromPartition: () => fakeSession },
+        Notification: { isSupported: () => false },
+        nativeImage: { createFromBuffer: () => ({ getSize: () => ({ width: 800, height: 600 }) }) },
+      };
+    }
+    return prevLoad.apply(this, arguments);
+  };
+
+  try {
+    const { registerExtMcpBridge, assertExtSender } = require('../src/main/ext-mcp-bridge');
+
+    const audits = [];
+    const permCalls = [];
+    let allowCrossWrite = false;
+
+    const makeTabWc = (wcId, url) => {
+      let attached = false;
+      const listeners = new Map();
+      return {
+        id: wcId,
+        isDestroyed: () => false,
+        getURL: () => url,
+        getTitle: () => 'Test Page',
+        debugger: {
+          isAttached: () => attached,
+          attach: () => { attached = true; },
+          detach: () => { attached = false; },
+          on: (ev, fn) => listeners.set(ev, fn),
+          sendCommand: async (method) => ({ ok: true, method }),
+          _emit: (ev, ...args) => listeners.get(ev)?.(...args),
+        },
+        executeJavaScript: async () => true,
+      };
+    };
+
+    const aiWc = makeTabWc(501, 'https://example.com/dashboard');
+    const personalWc = makeTabWc(502, 'https://bank.example.com/account');
+    const incognitoWc = makeTabWc(503, 'https://example.com/private');
+    const googleLoginWc = makeTabWc(504, 'https://accounts.google.com/v3/signin/identifier');
+
+    const wins = new Map([
+      [11, { id: 11, title: 'Gemini Tab', url: 'https://example.com/dashboard', aiManaged: true, aiOwnerClientId: 'gemini', aiOwnerClientName: 'Gemini', profileId: 'ai_gemini', incognito: false, humanTakeover: false, view: { webContents: aiWc } }],
+      [12, { id: 12, title: 'Personal Bank', url: 'https://bank.example.com/account', aiManaged: false, profileId: '', incognito: false, humanTakeover: false, view: { webContents: personalWc } }],
+      [13, { id: 13, title: 'Incognito', url: 'https://example.com/private', aiManaged: true, aiOwnerClientId: 'gemini', incognito: true, humanTakeover: false, view: { webContents: incognitoWc } }],
+      [14, { id: 14, title: 'Google Login', url: 'https://accounts.google.com/v3/signin/identifier', aiManaged: true, aiOwnerClientId: 'gemini', aiOwnerClientName: 'Gemini', incognito: false, humanTakeover: false, view: { webContents: googleLoginWc } }],
+    ]);
+
+    const ctx = {
+      PARTITION: 'persist:panvo',
+      session: fakeSession,
+      wins,
+      focusedId: 11,
+      findMuseExtension: () => null, // Muse NOT installed — must still work for generic MV3 extension
+      getMuseProfileId: () => 'muse',
+      checkMuseCdpPermission: async (opts) => {
+        permCalls.push(opts);
+        if (opts.forceAsk) {
+          return allowCrossWrite ? { allowed: true } : { allowed: false, reason: 'USER_DENIED_CROSS_CONTAINER' };
+        }
+        return { allowed: true };
+      },
+      mcpManager: {
+        recordBridgeAudit: (entry) => audits.push(entry),
+      },
+    };
+
+    const bridge = registerExtMcpBridge(ctx);
+
+    // 1. Reject non-extension & uninstalled extension senders
+    assert.throws(() => assertExtSender({ sender: { getURL: () => 'https://evil.example.com/' } }, ctx), /FORBIDDEN/);
+    assert.throws(() => assertExtSender({ sender: { getURL: () => 'chrome-extension://zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz/panel.html' } }, ctx), /FORBIDDEN/);
+
+    // 2. Generic MV3 Frame sender passes auth, attach, read-only CDP, cross-container write confirm, and detach
+    const frameEvent = {
+      sender: {
+        getURL: () => `chrome-extension://${genericExtId}/sidepanel.html`,
+        isDestroyed: () => false,
+        send: () => {},
+        once: () => {},
+      },
+    };
+    const attachRes = await handlers.get('ext:cdp-attach')(frameEvent, { tabId: 501 }, '1.3');
+    assert.equal(attachRes.ok, true);
+    assert.equal(audits[audits.length - 1].clientId, `ext_${genericExtId.slice(0, 12)}`);
+    assert.match(audits[audits.length - 1].clientName, /Generic MV3 Agent/);
+
+    // Cross-container read-only CDP succeeds without forceAsk
+    const roRes = await handlers.get('ext:cdp-send-command')(frameEvent, { tabId: 501 }, 'DOM.getDocument', {});
+    assert.equal(roRes.ok, true);
+    assert.equal(permCalls[permCalls.length - 1].forceAsk, false);
+
+    // Cross-container write CDP forces user confirmation and blocks when denied
+    await assert.rejects(
+      () => handlers.get('ext:cdp-send-command')(frameEvent, { tabId: 501 }, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: 10, y: 10 }),
+      /USER_DENIED_CROSS_CONTAINER/
+    );
+    assert.equal(permCalls[permCalls.length - 1].forceAsk, true);
+    assert.equal(permCalls[permCalls.length - 1].crossContainerOwner, 'Gemini');
+
+    // Once user approves, cross-container write succeeds
+    allowCrossWrite = true;
+    const writeRes = await handlers.get('ext:cdp-send-command')(frameEvent, { tabId: 501 }, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: 10, y: 10 });
+    assert.equal(writeRes.ok, true);
+    allowCrossWrite = false;
+
+    const detachRes = await handlers.get('ext:cdp-detach')(frameEvent, { tabId: 501 });
+    assert.equal(detachRes.ok, true);
+
+    // 3. Generic MV3 Service Worker sender via wireServiceWorkerIpc (sw.ipc.handle)
+    const swEventsReceived = [];
+    const fakeSw = {
+      scope: `chrome-extension://${genericExtId}/`,
+      send: (ch, payload) => swEventsReceived.push({ ch, payload }),
+      ipc: { handle: (ch, fn) => swHandlers.set(ch, fn) },
+    };
+    bridge.wireServiceWorkerIpc(fakeSw);
+    const swAttach = await swHandlers.get('ext:cdp-attach')({}, { tabId: 501 }, '1.3');
+    assert.equal(swAttach.ok, true);
+    const swRead = await swHandlers.get('ext:cdp-send-command')({}, { tabId: 501 }, 'DOM.getDocument', {});
+    assert.equal(swRead.ok, true);
+    aiWc.debugger._emit('message', {}, 'Page.loadEventFired', { timestamp: 1 });
+    assert.ok(swEventsReceived.some(e => e.ch === 'ext:cdp-event' && e.payload.method === 'Page.loadEventFired'), 'SW subscriber must receive CDP events');
+    const swDetach = await swHandlers.get('ext:cdp-detach')({}, { tabId: 501 });
+    assert.equal(swDetach.ok, true);
+
+    // 4. Personal & incognito windows remain strictly forbidden
+    await assert.rejects(() => handlers.get('ext:cdp-attach')(frameEvent, { tabId: 502 }), /FORBIDDEN/);
+    await assert.rejects(() => swHandlers.get('ext:cdp-attach')({}, { tabId: 503 }), /FORBIDDEN/);
+
+    // 5. Anti-bot ANTI_BOT_CDP_BLOCKED remains enforced on both attach and sendCommand
+    await assert.rejects(() => handlers.get('ext:cdp-attach')(frameEvent, { tabId: 504 }), /ANTI_BOT_CDP_BLOCKED/);
+    assert.equal(audits[audits.length - 1].status, 'denied');
+    await assert.rejects(() => swHandlers.get('ext:cdp-send-command')({}, { tabId: 504 }, 'DOM.getDocument', {}), /ANTI_BOT_CDP_BLOCKED/);
+    assert.equal(audits[audits.length - 1].status, 'denied');
+  } finally {
+    Module._load = prevLoad;
+    delete require.cache[bridgePath];
+  }
+});
+
+
 
 
 
