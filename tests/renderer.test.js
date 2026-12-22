@@ -495,13 +495,14 @@ test('theme-wallpaper: applyThemeWithSweep uses ~1.2s top-level overlay without 
   const h1 = makeHarness({ overlayResult: { ok: true }, hasLocalGl: true });
   h1.ctx.applyThemeWithSweep(true, null, true, h1.onFrozen);
   await Promise.resolve();
-  assert.equal(h1.state().onFrozenCalled, 1, 'onFrozen callback invoked immediately');
+  assert.equal(h1.state().onFrozenCalled, 0, 'onFrozen waits for sweep wave rather than snapping web page at t=0');
   assert.equal(h1.webWin._sweepFrozen, false, 'foreground web window is never sweep-frozen');
   assert.equal(h1.state().playCalls.length, 1, 'invokes top-level api.playThemeSweep');
   assert.equal(h1.state().playCalls[0].dark, true);
   assert.equal(h1.state().canvasAppended, false, 'does not append local canvas when overlay succeeds');
   assert.ok(h1.listeners.has('pointerdown'), 'pointerdown listener registered immediately');
   h1.listeners.get('pointerdown')();
+  assert.equal(h1.state().onFrozenCalled, 1, 'input interruption guarantees onFrozen / native theme sync still runs');
   assert.equal(h1.state().appliedDark, true, 'input interruption still guarantees theme is applied');
   assert.equal(h1.state().stopCalls, 1, 'input interruption calls api.stopThemeSweep');
 

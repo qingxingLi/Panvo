@@ -173,9 +173,23 @@ function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
     themeApplied=true;
     applyTheme(nextDark);
   };
-  // Never freeze/hide foreground WebContentsViews during theme sweep;
-  // notify caller immediately so theme persistence & native dark-adapt run right away.
-  onFrozen?.();
+  let nativeCommitted=false;
+  const commitNativeThemeOnce=()=>{
+    if(nativeCommitted)return;
+    nativeCommitted=true;
+    onFrozen?.();
+  };
+  let nativeTriggerY=0.10;
+  try{
+    if(typeof windows!=='undefined'&&windows&&typeof windows.values==='function'){
+      const visWeb=[...windows.values()].filter(w=>w&&!w.closing&&!w.minimized&&w.kind==='web'&&w.el);
+      const focusW=(typeof focused!=='undefined'&&focused?visWeb.find(w=>w.id===focused):null)||visWeb[visWeb.length-1];
+      if(focusW&&typeof focusW.el.getBoundingClientRect==='function'){
+        const wr=focusW.el.getBoundingClientRect();
+        if(wr&&wr.height>40)nativeTriggerY=cl((wr.top+wr.height*0.08)/Math.max(1,H),0.04,0.36);
+      }
+    }
+  }catch{}
   let phase='waiting',rafId=0,transition=null,clips=[];
   const began=performance.now();
   let runAt=0,rampFrom=1,breakFrom=1,state={gather:0,progress:0,strength:0};
@@ -193,6 +207,7 @@ function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
   const finish=()=>{
     cancelAnimationFrame(rafId);
     applyThemeOnce();
+    commitNativeThemeOnce();
     transition?.skipTransition();
     settle();
     if(b?.canvas)b.canvas.remove();
@@ -268,6 +283,8 @@ function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
       gather=breakFrom*go;
       progress=S.peek+(1-S.peek)*(1-(1-k)**2.4);
       strength=((1-k)**1.2)*(rampFrom+(1-rampFrom)*smooth(cl(since/S.ramp)));
+      const waveY=travel.start+(travel.end-travel.start)*progress;
+      if(!nativeCommitted&&waveY>=nativeTriggerY)commitNativeThemeOnce();
       for(const c of clips)c.currentTime=cl(progress)*1000;
       if(transition&&progress>=gone)leave();
       if(k>=1){finish();return;}

@@ -1829,10 +1829,10 @@ function initWindows(ctx) {
       try { if (t.view && !t.view.webContents.isDestroyed()) t.view.setBackgroundColor(bg); } catch {}
     }
   }
-  function syncAllTabsTheme() {
+  function syncAllTabsTheme(dark, opts = {}) {
     for (const t of ctx.wins.values()) {
       if (!t || t._closed || t.sleeping || !t.view || t.view.webContents.isDestroyed()) continue;
-      applySiteExtensions(t);
+      applySiteExtensions(t, opts);
     }
   }
   function syncDockIcon(dark) {
@@ -1857,8 +1857,9 @@ function initWindows(ctx) {
       ctx.linkPreviewView.webContents.executeJavaScript(`window.__setLinkPreviewDark && window.__setLinkPreviewDark(${dark ? 'true' : 'false'})`).catch(() => {});
     }
     if (ctx._lastSyncedThemeDark !== dark) {
+      const animateSweep = ctx._lastSyncedThemeDark !== undefined;
       ctx._lastSyncedThemeDark = dark;
-      syncAllTabsTheme(dark);
+      syncAllTabsTheme(dark, { animateSweep });
     }
     if (ctx.win && !ctx.win.isDestroyed()) {
       ctx.win.setBackgroundColor(dark ? '#111216' : '#e8ecf2');
