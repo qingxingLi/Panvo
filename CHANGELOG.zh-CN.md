@@ -1,0 +1,80 @@
+# 更新日志
+
+本文件记录 **Panvo** 的所有重要变更。
+
+## [1.0.8] - 2026-12-21
+
+### 新增
+- **内置 Muse 助理（零配置，登录即用）**：将 Muse 助理扩展（`extensions/muse-panvo-mod`）直接内置到 macOS 与 Windows 安装包中并自动加载，登录 Muse 账号即可直接调用全部浏览器协作工具，无需手动配置 MCP 令牌或桥接服务。
+- **MCP 批处理、快照缓存与多 AI 隔离**：新增 `browser_batch` 多步批量执行、基于 DOM 纪元的 `browser_snapshot` 缓存（支持 `forceRefresh` 与精简 `diff`）、`browser_click` 遮挡检测提示（通过 `elementsFromPoint` 过滤内部 `__panvo_*` 浮层）、`browser_restore_windows` 上限与抽屉溢出收纳，以及 `browser_list_windows({ onlyMine: true })`。
+- **原生置顶轻提示浮层**：将底部 `toast()` 轻提示升级为原生透明 `WebContentsView`（`ctx.toastView`），固定在 `raiseSystemOverlays()` 最顶层，避免网页窗口遮挡或裁切提示条。
+
+### 修复
+- **本地更新说明与打包**：修复 `readCurrentReleaseNotes()`（`src/main/ipc-system.js`）的正则转义问题，并将 `CHANGELOG.md` 一并打入 macOS 与 Windows 应用包，确保 **设置 → 关于 → 当前版本更新说明** 稳定显示。
+- **Muse 稳定性与冷启动**：新增冷启动网关自动重绑，以及 `tabId` 冲突时的命令通道视图自动轮换。
+- **MCP 审批与截图可靠性**：补充审批前参数校验、`browser_screenshot` 的 `fromSurface: true` 与 `2800ms` 超时回退 `capturePage()`，以及 `mcp.test.js` 服务回收与 GitHub Actions 工作流超时/并发保护。
+
+## [1.0.7] - 2026-12-19
+
+### 新增
+- **AI 画中画侧边抽屉与液态玻璃 UI**：新增 `window-surface.js`、`ai-notify.js`、`ai-drawer.js`、`ai-animations.js`、`window-elements.js` 与 `ai-drawer.css`，提供液态玻璃视觉、单行抽屉头部、整卡点击展开及 11 项回归测试（`tests/ai-drawer.test.js`）。
+- **平滑 AI 窗口编排动画**：用纯 GPU `transform + opacity` 收缩滑行动画（`animateSmoothShrink`）替代旧的关机特效，新增丝带抽拉过渡、抽屉卡片 FLIP 重排、HTML diff 缓存与 `is-entering` 防闪入场，以及模块级 `activeGlideMap` 并发画中画滑行管理。
+
+### 修复
+- **桌面画中画正文点击展开**：将 `ai-pip-clicked`（通过 `input-event` 判断 AI 边界内真实 `mouseDown`）与 `wc.on('focus')` 解耦，点击桌面画中画网页正文即可平滑展开，且不触发误选文字或破坏焦点隔离。
+- **接管与抽屉解耦**：折叠抽屉时不再取消进行中的接管状态（保持 `humanTakeover` 与隐私锁直到显式完成或取消），修复旧的 `is-fullscreen` 类名清理为 `win-fs`，在 `_pipFlipping` 期间保护 `_layoutViewsNow`，并根据 `mode` 高亮 `eval` 权限卡片主按钮。
+
+## [1.0.6] - 2026-12-19
+
+### 变更
+- **IPC 与测试套件模块化**：将单体 `src/main/ipc.js` 拆分为 6 个独立模块（`ipc-icons.js`、`ipc-widgets.js`、`ipc-settings.js`、`ipc-windows.js`、`ipc-extensions.js`、`ipc-system.js`），并将 `tests/unit.test.js` 拆分为 5 个测试套件（42 项测试）。
+- **桌面右键刷新**：桌面右键「刷新」改为仅重载桌面 UI 数据（小组件、固定扩展栏与桌面图标），不再关闭已打开的用户或 AI 窗口，并跳过已禁用的日历/天气小组件。
+- **设置反馈入口**：在 **设置 → 关于** 中新增反馈邮箱入口。
+
+### 修复
+- **macOS 与 Windows QA 审计（14 项修复）**：
+  - **P0**：修复 macOS 设置 → 权限中的 `ReferenceError: calCache is not defined`；修复 Windows Chrome 扩展解压路径校验正则误拒合法扩展的问题。
+  - **P1**：严格隔离 AI 窗口与用户的站点独立配置；保持 `pwdPromptView` 与 `extPopupView` 位于置顶 AI 画中画监督窗口之上；避免无电池 Windows 台式机或网络统计超时时反复拉起 `powershell.exe`；在 `savedAiWindows` 中保存逻辑 URL 而非 `data:text/html` 错误页；在 `browser_open` 加载失败时清理孤立窗口并回填审计字段。
+  - **P2**：错误页下的 `browser_snapshot` / `browser_screenshot` 返回逻辑 URL；对齐 Windows 局域网错误按钮跳转至 `windowsdefender://network/`；从内置错误页重试时绕过跨站拦截；保护异步挂载的 SPA 免受 HTTP ≥ 400 白屏误判；限制窄视口下 `#panvo-alerts` 偏移；Windows 扩展安装路径改为大小写不敏感匹配；优化 Windows 打包（`build-ico.js` 跨平台回退、NSIS `PerMonitorV2` DPI、`APP_VI_VERSION` 与多 DPI 拖拽边界保留）。
+- **错误页与 AI 窗口隔离**：新增友好网络/HTTP 错误诊断页，隔离 AI 窗口免于用户窗口复用与会话快照，并统一一/二级右键菜单玻璃背景渲染。
+
+## [1.0.5] - 2026-12-18
+
+### 新增
+- **Windows x64 / arm64 支持**：新增 Windows 构建流水线（`scripts/build-win.js`、`scripts/build-ico.js`、`build/installer.nsi`）、系统状态/代理/快捷键适配，以及统一的 GitHub Actions 双语发布工作流。
+- **单窗口独立缩放与设置更新说明**：按窗口隔离缩放比例，并在 **设置 → 关于** 中支持安全 Markdown 渲染与完整滚动查看 GitHub 更新说明。
+
+### 变更与修复
+- **MCP 安全与模块化**：拆分为 `mcp-auth.js`、`mcp-network.js`、`mcp-replay.js`、`mcp-tools.js`、`mcp-ax.js`、`mcp-recorder.js`，加固上传/恢复/认证/脚本执行，并修复 10 项 QA 问题与空白窗口 CDP 卡顿崩溃。
+- **Windows 稳定性与打磨**：修复 Windows 外部链接启动时的主进程 TDZ 崩溃，优化开关窗动画与快捷键，增大 Windows 图标填充比例，并修复 NSIS UTF-8 乱码与 HiDPI 字体。
+
+## [1.0.2] - 2026-12-18
+
+### 新增
+- **AI 协同与 MCP 服务重大升级（31 项工具）**：支持无障碍树 `browser_snapshot`（稳定 `ref` ID 与增量 `diff`）、异步任务轮询、剪贴板粘贴、网络读取/拦截、文件上传、AI 下载追踪、命名窗口别名持久化恢复、操作录制回放与事件订阅。
+- **多 AI 会话隔离**：独立客户端容器分区、归属锁、分级令牌管理、临时 `eval` 审批、危险操作确认、画中画 HUD 状态浮层与脱敏审计日志。
+- **分账号历史记录与免责声明**：支持按个人默认、自定义容器与 AI 协同窗口筛选历史记录；更新 `LICENSE`、`README.md` 与 `README.zh-CN.md`。
+
+### 变更与修复
+- **Google 登录兼容**：保留 Panvo UA 并在人工接管时分离 CDP，避免 Google「浏览器可能不安全」登录拦截。
+- **自动桌面/移动模式**：跨过宽度阈值时立即切换，无需等待拖拽结束。
+- **AI 窗口打磨**：红色 AI Dock 状态点、多画中画自动收缩重排防底部裁切、修复 `#panvo-alerts` 定位、严格校验 MCP 未知参数并拦截 `data:` URL 回退搜索。
+
+## [1.0.1] - 2026-12-18
+
+### 变更
+- **主进程与渲染层模块化**：将主进程 `src/main.js` 拆分为 9 个模块，渲染层 `src/renderer/system-apps.js` 拆分为 5 个模块。
+- **品牌统一**：清理 `src/` 中剩余非持久化旧标识，同时保留向后兼容的数据迁移、会话分区与环境变量回退。
+
+### 修复
+- **AI 接管过渡**：使用 GPU 合成 FLIP 动画与快照占位替代阶梯式原生视图缩放。
+- **设置国际化与布局**：补全 **设置 → 关于** 与 **设置 → AI 协同** 的英文/繁体中文文案，修复 `.setmain .btn.sm` 按钮文字裁切。
+- **实时图标解析与必应跳转**：修复 `rootDomainOf` 导入缺失，并启用 `cn.bing.com ↔ www.bing.com` 双向重定向回退。
+
+## [1.0.0] - 2026-12-17
+
+### 新增
+- **V1.0 公开版（品牌升级为 Panvo）**：统一产品品牌、浅/深色图标、`package.json`、设置关于页与 `Info.plist`。
+- **GitHub Releases 更新检查与 SHA-256 校验**：支持启动与定时后台检查、应用内更新横幅、DMG 伴生 `.sha256` 校验文件及本地校验。
+- **结构化运行日志与脱敏诊断导出**：按日轮转并自动清理 7 天前日志，支持在 **设置 → 关于 → 导出日志…** 一键导出脱敏诊断包。
+- **安全加固**：MCP `browser_eval` 默认关闭并需显式开启；加固 `autoplay-policy` 与局域网 HTTPS→HTTP 回退策略；通过 `patches/` 与 `scripts/postinstall.js` 固化扩展补丁。

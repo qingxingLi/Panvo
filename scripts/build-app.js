@@ -111,6 +111,9 @@ fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(appDir, 'package.json
 if (fs.existsSync(path.join(ROOT, 'CHANGELOG.md'))) {
   fs.copyFileSync(path.join(ROOT, 'CHANGELOG.md'), path.join(appDir, 'CHANGELOG.md'));
 }
+if (fs.existsSync(path.join(ROOT, 'CHANGELOG.zh-CN.md'))) {
+  fs.copyFileSync(path.join(ROOT, 'CHANGELOG.zh-CN.md'), path.join(appDir, 'CHANGELOG.zh-CN.md'));
+}
 fs.cpSync(path.join(ROOT, 'src'), path.join(appDir, 'src'), { recursive: true });
 const bundledExtDir = path.join(ROOT, 'extensions');
 if (fs.existsSync(bundledExtDir)) {
