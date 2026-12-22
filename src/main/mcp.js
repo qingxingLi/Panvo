@@ -29,6 +29,7 @@ const {
 } = require('./mcp-auth');
 const { createMcpNetwork } = require('./mcp-network');
 const { createMcpReplay } = require('./mcp-replay');
+const { createActionCache } = require('./mcp-action-cache');
 const { createWindowSurface } = require('./window-surface');
 const { createAiNotify } = require('./ai-notify');
 
@@ -246,6 +247,100 @@ function createMcpManager(deps) {
     publishPageEvent: (id, ev, data) => publishPageEvent(id, ev, data),
     emitToRenderer,
   });
+  let actionCachePath = deps.actionCachePath !== undefined ? deps.actionCachePath : null;
+  if (actionCachePath === null && deps.actionCachePath !== false) {
+    try {
+      const ud = appRef && typeof appRef.getPath === 'function' ? appRef.getPath('userData') : '';
+      if (ud) actionCachePath = path.join(ud, 'ai-action-cache.json');
+    } catch {}
+  }
+  const actionCache = createActionCache({ filePath: actionCachePath });
+
+  async function extractStableSelectorAtPoint(wc, x, y, winId = null) {
+    try {
+      const res = await cdpEval(wc, `(() => {
+        const raw = document.elementFromPoint(${Math.round(x)}, ${Math.round(y)});
+        if (!raw) return null;
+        const el = (raw.closest && raw.closest('a, button, input, textarea, [role="button"], [role="tab"], [contenteditable="true"]')) || raw;
+        const tag = (el.tagName || '').toLowerCase();
+        const esc = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        const id = el.id || '';
+        if (id && id.length <= 48 && !/^\d/.test(id) && !/[0-9a-f]{10,}/i.test(id)) {
+          try { if (document.querySelectorAll('#' + CSS.escape(id)).length === 1) return { selector: '#' + CSS.escape(id), tag, role: el.getAttribute('role') || tag }; } catch {}
+        }
+        const attrs = ['data-e2e', 'data-testid', 'data-test-id', 'data-placeholder', 'placeholder', 'aria-label', 'name'];
+        for (const attr of attrs) {
+          const val = el.getAttribute(attr);
+          if (!val || val.length > 80) continue;
+          const sel = tag + '[' + attr + '="' + esc(val) + '"]';
+          try {
+            const cnt = document.querySelectorAll(sel).length;
+            if (cnt >= 1 && cnt <= 3) return { selector: sel, tag, role: el.getAttribute('role') || tag, placeholder: el.getAttribute('placeholder') || el.getAttribute('data-placeholder') || '' };
+          } catch {}
+        }
+        if (tag === 'a') {
+          const href = el.getAttribute('href') || '';
+          if (href && href.length <= 96 && !href.startsWith('javascript:')) {
+            const sel = 'a[href="' + esc(href) + '"]';
+            try {
+              const cnt = document.querySelectorAll(sel).length;
+              if (cnt >= 1 && cnt <= 3) return { selector: sel, tag, role: 'link' };
+            } catch {}
+          }
+        }
+        return null;
+      })()`, false, winId);
+      return (res && !res.error && res.selector) ? res : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function verifyActionCacheEntry(wc, winId, entry, queryText, visibleOnly = true) {
+    if (!entry || !entry.selector) return null;
+    try {
+      const res = await cdpEval(wc, `(() => {
+        const sel = ${JSON.stringify(entry.selector)};
+        const q = ${JSON.stringify(String(queryText || '').trim().toLowerCase())};
+        const wantName = ${JSON.stringify(String(entry.name || '').trim().toLowerCase())};
+        const wantVisible = ${visibleOnly !== false ? 'true' : 'false'};
+        let list = [];
+        try { list = Array.from(document.querySelectorAll(sel)); } catch { return null; }
+        if (!list.length) return null;
+        const candidates = [];
+        for (const el of list) {
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+          const cs = window.getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+          const inVp = r.top >= 0 && r.left >= 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+          if (wantVisible && !inVp) continue;
+          const text = ((el.getAttribute('aria-label') || '') + ' ' + (el.textContent || '') + ' ' + (el.getAttribute('placeholder') || '') + ' ' + (el.getAttribute('data-placeholder') || '') + ' ' + (el.getAttribute('title') || '')).replace(/\s+/g, ' ').trim().toLowerCase();
+          const driftOk = !q || text.includes(q) || (wantName && text.includes(wantName));
+          if (!driftOk) continue;
+          candidates.push({
+            inVp,
+            x: Math.round(r.left + r.width / 2),
+            y: Math.round(r.top + r.height / 2),
+            rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+            meta: {
+              role: el.getAttribute('role') || (el.tagName || '').toLowerCase(),
+              tag: (el.tagName || '').toLowerCase(),
+              name: (el.getAttribute('aria-label') || el.textContent || el.getAttribute('placeholder') || el.getAttribute('data-placeholder') || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+              selector: sel,
+            },
+          });
+        }
+        if (!candidates.length) return null;
+        candidates.sort((a, b) => (b.inVp - a.inVp));
+        return candidates[0];
+      })()`, false, winId);
+      return (res && !res.error && typeof res.x === 'number' && typeof res.y === 'number') ? res : null;
+    } catch {
+      return null;
+    }
+  }
+
   const replay = createMcpReplay({
     getConfig,
     saveStore,
@@ -2600,9 +2695,28 @@ function createMcpManager(deps) {
         let failedAt = null;
         let lastChangeBaseline = { url: beforeUrl, epoch: beforeEpoch };
 
-        const resolveTargetByQuery = async (queryText, visibleOnly = true) => {
+        const resolveTargetByQuery = async (queryText, visibleOnly = true, actionName = 'click', allowCache = true) => {
           const q = String(queryText || '').trim();
           if (!q) throw new Error('query must be a non-empty string.');
+          const curUrl = wc.isDestroyed() ? '' : (wc.getURL() || '');
+          if (allowCache && curUrl) {
+            const cached = actionCache.get(curUrl, actionName, q);
+            if (cached) {
+              const verified = await verifyActionCacheEntry(wc, id, cached.entry, q, visibleOnly !== false);
+              if (verified) {
+                actionCache.recordHit(cached.key);
+                perf.actionCacheHits = (perf.actionCacheHits || 0) + 1;
+                return {
+                  x: verified.x,
+                  y: verified.y,
+                  rect: verified.rect,
+                  meta: verified.meta,
+                  resolvedVia: 'action-cache',
+                };
+              }
+              actionCache.recordMiss(cached.key);
+            }
+          }
           const dbg = await ensureDebugger(wc, id);
           const cdpSend = (m, p) => dbg.sendCommand(m, p);
           const qSnap = await withMuseHudHidden(wc, () => captureAxSnapshot(wc, cdpSend, {
@@ -2618,6 +2732,20 @@ function createMcpManager(deps) {
             const picked = candidates.find(el => String(el.name || '').trim().toLowerCase() === qLower) || candidates[0];
             const pt = await resolveRefPoint(wc, cdpSend, picked);
             if (pt) {
+              if (allowCache && curUrl) {
+                const learned = picked.selector
+                  ? { selector: picked.selector, role: picked.role, tag: picked.tag }
+                  : await extractStableSelectorAtPoint(wc, pt.x, pt.y, id);
+                if (learned?.selector) {
+                  actionCache.recordSuccess(curUrl, actionName, q, {
+                    selector: learned.selector,
+                    role: learned.role || picked.role || '',
+                    tag: learned.tag || picked.tag || '',
+                    name: picked.name || q,
+                    placeholder: learned.placeholder || '',
+                  });
+                }
+              }
               return {
                 x: pt.x,
                 y: pt.y,
@@ -2673,6 +2801,18 @@ function createMcpManager(deps) {
           })()`;
           const cardHit = await cdpEval(wc, cardExpr, false, id);
           if (cardHit && !cardHit.error) {
+            if (allowCache && curUrl) {
+              const learned = await extractStableSelectorAtPoint(wc, cardHit.x, cardHit.y, id);
+              if (learned?.selector) {
+                actionCache.recordSuccess(curUrl, actionName, q, {
+                  selector: learned.selector,
+                  role: learned.role || cardHit.meta?.role || '',
+                  tag: learned.tag || cardHit.meta?.tag || '',
+                  name: cardHit.meta?.name || q,
+                  placeholder: learned.placeholder || '',
+                });
+              }
+            }
             return { x: cardHit.x, y: cardHit.y, rect: cardHit.rect, meta: cardHit.meta, resolvedVia: 'query-card-fallback' };
           }
           throw new Error(`No visible interactive or clickable element matches query "${q}".`);
@@ -2719,7 +2859,7 @@ function createMcpManager(deps) {
               const info = await resolveTargetByRefOrSelector(id, wc, step.ref, step.selector);
               x = info.x; y = info.y; targetMeta = info.meta; rect = info.rect; resolvedVia = info.resolvedVia;
             } else if (step.query) {
-              const info = await resolveTargetByQuery(step.query, step.visibleOnly !== false);
+              const info = await resolveTargetByQuery(step.query, step.visibleOnly !== false, action, step.sensitive !== true && step.onError !== 'abort');
               x = info.x; y = info.y; targetMeta = info.meta; rect = info.rect; resolvedVia = info.resolvedVia;
             } else if (typeof step.x === 'number' && typeof step.y === 'number') {
               x = Math.round(step.x); y = Math.round(step.y);
@@ -2790,7 +2930,7 @@ function createMcpManager(deps) {
               highlightRectBriefly(wc, info.rect).catch(() => {});
               await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
             } else if (step.query) {
-              const info = await resolveTargetByQuery(step.query);
+              const info = await resolveTargetByQuery(step.query, step.visibleOnly !== false, action, step.sensitive !== true && step.onError !== 'abort');
               highlightRectBriefly(wc, info.rect).catch(() => {});
               await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
             }
@@ -2877,11 +3017,20 @@ function createMcpManager(deps) {
         };
 
         let abortedSensitive = false;
-        const runSingleFallback = async (fbStep, idx, reason) => {
+        const runSingleFallback = async (fbStep, idx, reason, primaryStep = null) => {
           const safeFb = { ...fbStep };
           delete safeFb.fallback;
           const fbRes = await runOneStep(safeFb, idx);
           if (fbRes && fbRes.__pauseForConfirm) return fbRes;
+          if (primaryStep && primaryStep.query && primaryStep.sensitive !== true && primaryStep.onError !== 'abort' && safeFb.selector && fbRes?.ok) {
+            const fbUrl = wc.isDestroyed() ? '' : (wc.getURL() || '');
+            if (fbUrl) {
+              actionCache.recordSuccess(fbUrl, primaryStep.action || safeFb.action || 'click', primaryStep.query, {
+                selector: safeFb.selector,
+                name: primaryStep.query,
+              });
+            }
+          }
           return { ...fbRes, usedFallback: true, ...reason };
         };
 
@@ -2914,7 +3063,7 @@ function createMcpManager(deps) {
               };
             }
             if (stepRes && stepRes.timedOut === true && allowFallback) {
-              stepRes = await runSingleFallback(curStep.fallback, i, { primaryTimedOut: true, primaryAction: curStep.action });
+              stepRes = await runSingleFallback(curStep.fallback, i, { primaryTimedOut: true, primaryAction: curStep.action }, curStep);
               if (stepRes && stepRes.__pauseForConfirm) {
                 const pageChanges = await probePageChanges(wc, beforeUrl, beforeEpoch);
                 return {
@@ -3665,6 +3814,7 @@ function createMcpManager(deps) {
           .map(st => ({ tool: st.tool, calls: st.calls, avgMs: Math.round(st.totalMs / st.calls), maxMs: st.maxMs }))
           .sort((a, b) => b.avgMs - a.avgMs || b.maxMs - a.maxMs)
           .slice(0, 3);
+        const cacheStats = actionCache.getStats();
         const metrics = {
           totalCalls,
           errorCalls,
@@ -3674,6 +3824,10 @@ function createMcpManager(deps) {
           snapshotCalls,
           snapshotCacheHits,
           snapshotCacheHitRate: snapshotCalls ? +(snapshotCacheHits / snapshotCalls).toFixed(2) : 0,
+          actionCacheHits: cacheStats.hits,
+          actionCacheLookups: cacheStats.lookups,
+          actionCacheHitRate: cacheStats.hitRate,
+          actionCacheEntries: cacheStats.entries,
           healedRefs,
           topSlowTools,
         };
@@ -4359,6 +4513,7 @@ function createMcpManager(deps) {
     onWindowClosed,
     handleJsonRpc,
     handleToolCall,
+    actionCache,
     TOOL_DEFINITIONS,
     authenticateRequest: auth.authenticateRequest,
     checkAuth: auth.checkAuth,
