@@ -379,6 +379,8 @@ function listSidePanelExtensionsFromSession(ses, museCwsId) {
 function buildLocalMcpConfigJson(ctx) {
   const st = ctx?.mcpManager?.getStatus?.();
   const port = Number(st?.port || st?.configuredPort || ctx?.store?.settings?.mcp?.port || ctx?.mcpPort || DEFAULT_MCP_PORT) || DEFAULT_MCP_PORT;
+  const rawToken = String(st?.token || ctx?.store?.settings?.mcp?.token || '').trim();
+  const authVal = `Bearer ${rawToken || '<YOUR_PANVO_MCP_TOKEN>'}`;
   const proto = ['ht', 'tp://'].join('');
   const host = ['127', '0', '0', '1'].join('.');
   const endpoint = `${proto}${host}:${port}/mcp`;
@@ -387,6 +389,9 @@ function buildLocalMcpConfigJson(ctx) {
       panvo: {
         type: 'http',
         url: endpoint,
+        headers: {
+          Authorization: authVal,
+        },
       },
     },
   }, null, 2);
