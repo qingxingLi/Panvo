@@ -1,7 +1,7 @@
 // System apps: System window launcher & Settings event wiring
 const SYSTEM={
  settings:{title:'设置',icon:'settings',w:880,h:600},
- store:{title:'网页商店',icon:'store',w:980,h:650},
+ store:{title:'Panvo 商店',icon:'store',w:980,h:650},
  widgets:{title:'小组件库',icon:'layout-panel-left',w:940,h:620},
  history:{title:'历史记录',icon:'history',w:760,h:560},
  downloads:{title:'下载',icon:'download',w:700,h:520},
@@ -426,7 +426,7 @@ function wireSettingsPane(body){
               <span class="perm-st ok">v${esc(x.version||'1.0')}</span>
               ${(uiUrl||hasSp)?`<select class="set-sel" data-ext-act="${esc(x.id)}" data-ext-url="${esc(uiUrl)}" data-ext-name="${esc(x.name)}" data-ext-path="${esc(x.path||'')}" data-gs-action="1">
                 <option value="">操作…</option>
-                ${hasSp?'<option value="sidepanel">打开侧边小窗</option>':''}
+                ${hasSp?'<option value="sidepanel">打开扩展小窗</option>':''}
                 ${uiUrl?'<option value="open">打开插件界面</option>':''}
                 <option value="remove">移除扩展</option>
               </select>`:`<button class="btn danger sm" data-rm-ext="${esc(x.id)}" data-rm-path="${esc(x.path||'')}">移除</button>`}

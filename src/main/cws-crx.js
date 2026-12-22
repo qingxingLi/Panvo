@@ -29,7 +29,7 @@ const CURATED_CWS_CATALOG = [
     tag: 'AI 侧边栏',
     icon: 'bot',
     color: '#6366f1',
-    desc: '官方原版 Muse AI 浏览器扩展，支持 Panvo 侧边小窗与受控网页协作（第三方扩展）',
+    desc: '官方原版 Muse AI 浏览器扩展，支持 Panvo 扩展小窗与受控网页协作（第三方扩展）',
     home: CWS_DETAIL_BASE + 'jnakhhjmpmoohbjgfccbccfoifnmbdjd',
   },
   {

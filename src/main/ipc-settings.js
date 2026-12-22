@@ -668,7 +668,7 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
   });
   ipcMain.handle('store:export-json', async () => {
     const r = await dialog.showSaveDialog(ctx.win, {
-      title: '导出网页商店目录 JSON',
+      title: '导出 Panvo 商店目录 JSON',
       defaultPath: 'panvo-webstore.json',
       filters: [{ name: 'JSON', extensions: ['json'] }],
     });
