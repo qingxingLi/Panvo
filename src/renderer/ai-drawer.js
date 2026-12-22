@@ -406,19 +406,24 @@
       if(typeof storeQuery!=='undefined')storeQuery='';
       if(typeof openSystem==='function')openSystem('store');
       let tries=0;
+      let clickedExtCat=false;
       const pick=()=>{
         tries++;
         const win=typeof windows!=='undefined'?windows.get('sys:store'):null;
         const root=win?.el||document;
-        const cats=root.querySelector('#wsa-cats');
-        if(cats){
-          const btns=[...cats.querySelectorAll('.wsapp-cat')];
-          const aiBtn=btns.find(b=>b.dataset.extCat==='ai'||b.dataset.cat==='ai'||/AI\s*[与與&]\s*[侧側]?[边邊]?[栏欄]?|AI\s*&?\s*Side/i.test((b.dataset.cat||'')+' '+(b.textContent||'')));
-          if(aiBtn){aiBtn.click();return;}
-          const extBtn=btns.find(b=>b.dataset.cat==='浏览器插件'||b.dataset.cat==='开源插件'||/浏览器插件|瀏覽器外掛|开源插件|Extensions/i.test((b.dataset.cat||'')+' '+(b.textContent||'')));
-          if(extBtn&&tries>=4){extBtn.click();return;}
+        const subTabs=root.querySelector('#wse-cat-tabs');
+        if(subTabs){
+          const aiTab=subTabs.querySelector('[data-ext-cat="ai"]')
+            ||[...subTabs.querySelectorAll('button,[data-ext-cat]')].find(b=>/AI\s*[与與&]\s*[侧側]?[边邊]?[栏欄]?|AI\s*&?\s*Side/i.test(b.textContent||''));
+          if(aiTab){aiTab.click();return;}
         }
-        if(tries<10)setTimeout(pick,70);
+        const cats=root.querySelector('#wsa-cats');
+        if(cats&&!clickedExtCat){
+          const btns=[...cats.querySelectorAll('.wsapp-cat')];
+          const extBtn=btns.find(b=>b.dataset.cat==='浏览器插件'||b.dataset.cat==='开源插件'||/浏览器插件|瀏覽器外掛|开源插件|Extensions/i.test((b.dataset.cat||'')+' '+(b.textContent||'')));
+          if(extBtn){clickedExtCat=true;extBtn.click();}
+        }
+        if(tries<18)setTimeout(pick,65);
       };
       setTimeout(pick,40);
     }catch{}
