@@ -602,7 +602,7 @@ function settingsPane(){
   }
 
   if(setTab==='extensions'){
-    const gext=Object.assign({adBlock:true,allowCopy:false,darkAdapt:false,videoBoost:false,pageTranslate:false},s.globalExtDefaults||{});
+    const gext=Object.assign({adBlock:true,allowCopy:false,darkAdapt:true,videoBoost:false,pageTranslate:false},s.globalExtDefaults||{});
     const builtins=[
       ['adBlock','shield','广告与弹窗净化','#ef4444,#dc2626'],
       ['allowCopy','clipboard-check','解除复制与右键限制','#3b82f6,#2563eb'],

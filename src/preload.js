@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('api', {
   setStore: p => ipcRenderer.invoke('store:set', p),
   getTheme: () => ipcRenderer.invoke('theme:get'),
   onThemeChanged: fn => ipcRenderer.on('theme-changed', (e, d) => fn(d)),
+  playThemeSweep: payload => ipcRenderer.invoke('theme:sweep', payload),
+  stopThemeSweep: () => ipcRenderer.send('theme:sweep-stop'),
   bingWallpaper: (idx, force) => ipcRenderer.invoke('wallpaper:bing', idx, !!force),
   pickLocalWallpaper: () => ipcRenderer.invoke('wallpaper:pick-local'),
   getWeather: (city, force) => ipcRenderer.invoke('weather:get', city, !!force),

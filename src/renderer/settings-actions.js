@@ -395,9 +395,10 @@ function wireSettingsPane(body){
   if(setTab==='extensions'&&!setSearchQuery.trim()){
     main.querySelectorAll('[data-gext]').forEach(sw=>sw.onclick=async()=>{
       const k=sw.dataset.gext;
-      store.settings.globalExtDefaults=Object.assign({adBlock:true,allowCopy:false,darkAdapt:false,videoBoost:false},store.settings.globalExtDefaults||{});
+      store.settings.globalExtDefaults=Object.assign({adBlock:true,allowCopy:false,darkAdapt:true,videoBoost:false},store.settings.globalExtDefaults||{});
       const on=!store.settings.globalExtDefaults[k];
       store.settings.globalExtDefaults[k]=on;
+      if(k==='darkAdapt')store.settings.darkAdaptUserSet=true;
       for(const p of Object.values(store.sitePrefs||{})){if(p?.extensions)delete p.extensions[k]}
       sw.classList.toggle('on',on);
       sw.setAttribute('aria-checked',String(on));
