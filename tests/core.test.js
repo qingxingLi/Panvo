@@ -2063,6 +2063,264 @@ test('muse-drawer: in-app unread alert fallback works without OS Notification su
   }
 });
 
+test('store: globalExtDefaults.darkAdapt defaults to true, migrates legacy unset configs, and respects user/site opt-outs', () => {
+  const Module = require('node:module');
+  const origLoad = Module._load;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-darkadapt-'));
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') {
+      return { app: { getPath: () => tmpDir }, safeStorage: { isEncryptionAvailable: () => false } };
+    }
+    return origLoad.apply(this, arguments);
+  };
+  try {
+    delete require.cache[require.resolve('../src/main/store')];
+    const { initStore } = require('../src/main/store');
+    const makeCtx = () => ({ VIDEO_SITES: new Set(['bilibili.com']), DEFAULT_BOOKMARKS: [], store: null, dataFile: () => path.join(tmpDir, 'store.json') });
+
+    // 1. Fresh store defaults globalExtDefaults.darkAdapt to true
+    const c1 = makeCtx();
+    initStore(c1);
+    c1.loadStore();
+    assert.equal(c1.store.settings.globalExtDefaults.darkAdapt, true);
+    assert.equal(c1.getSitePref('google.com').extensions.darkAdapt, true);
+    assert.equal(c1.getWinSitePref({ aiManaged: true, siteKey: 'google.com' }).extensions.darkAdapt, false);
+
+    // 2. Legacy store with darkAdapt: false and no darkAdaptUserSet migrates to true once
+    const storeFile = path.join(tmpDir, 'store.json');
+    fs.writeFileSync(storeFile, JSON.stringify({
+      settings: { globalExtDefaults: { adBlock: true, darkAdapt: false, pageTranslate: false } },
+      sitePrefs: { 'optout.example.com': { extensions: { darkAdapt: false } } },
+    }));
+    const c2 = makeCtx();
+    initStore(c2);
+    c2.loadStore();
+    assert.equal(c2.store.settings.globalExtDefaults.darkAdapt, true, 'legacy unset darkAdapt:false migrates to true');
+    assert.equal(c2.store._migDarkAdaptDefaultOn, true);
+    assert.equal(c2.getSitePref('google.com').extensions.darkAdapt, true);
+    assert.equal(c2.getSitePref('optout.example.com').extensions.darkAdapt, false, 'per-site opt-out stays false');
+
+    // 3. Explicit user opt-out (darkAdaptUserSet: true) is respected and never overridden by migration
+    fs.writeFileSync(storeFile, JSON.stringify({
+      settings: { darkAdaptUserSet: true, globalExtDefaults: { adBlock: true, darkAdapt: false, pageTranslate: false } },
+      sitePrefs: {},
+    }));
+    const c3 = makeCtx();
+    initStore(c3);
+    c3.loadStore();
+    assert.equal(c3.store.settings.globalExtDefaults.darkAdapt, false, 'explicit user opt-out stays false');
+    assert.equal(c3.getSitePref('google.com').extensions.darkAdapt, false);
+  } finally {
+    Module._load = origLoad;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('win-fit: applySiteExtensions darkens white color-scheme light-dark pages, skips native dark pages, and clears on light mode', async () => {
+  const vm = require('node:vm');
+  const Module = require('node:module');
+  const origLoad = Module._load;
+  const mockTheme = { shouldUseDarkColors: true };
+  Module._load = function (req, parent, isMain) {
+    if (req === 'electron') return { nativeTheme: mockTheme };
+    return origLoad.apply(this, arguments);
+  };
+  let initWinFit;
+  try {
+    delete require.cache[require.resolve('../src/main/win-fit')];
+    ({ initWinFit } = require('../src/main/win-fit'));
+  } finally {
+    Module._load = origLoad;
+  }
+  const scripts = [];
+  const insertedCss = [];
+  const removedCss = [];
+  const ctx = {
+    VIDEO_SITES: new Set(['bilibili.com']),
+    store: { settings: { theme: 'dark', globalExtDefaults: { darkAdapt: true } }, sitePrefs: {} },
+    getWinSitePref: () => ({ extensions: { darkAdapt: true, adBlock: false, pageTranslate: false } }),
+    applyWebTypographyToWC: async () => {},
+    publicPwdList: () => [],
+  };
+  initWinFit(ctx);
+  const tab = {
+    siteKey: 'google.com',
+    cssKeys: [],
+    view: {
+      webContents: {
+        isDestroyed: () => false,
+        insertCSS: (css) => { const k = 'css_' + insertedCss.length; insertedCss.push(css); return Promise.resolve(k); },
+        removeInsertedCSS: (key) => { removedCss.push(key); return Promise.resolve(); },
+        executeJavaScript: (code) => { scripts.push(code); return Promise.resolve(); },
+      },
+    },
+  };
+
+  const runInjected = (code, { bodyBg, rootBg, bodyScheme = 'normal', rootScheme = 'normal' }) => {
+    const attrs = new Map();
+    const root = {
+      setAttribute: (k, v) => attrs.set(k, v),
+      removeAttribute: (k) => attrs.delete(k),
+      getAttribute: (k) => attrs.get(k),
+    };
+    const body = { _isBody: true };
+    const sb = vm.createContext({
+      document: { documentElement: root, body, querySelector: () => null },
+      getComputedStyle: (el) => ({
+        backgroundColor: el === body ? bodyBg : rootBg,
+        colorScheme: el === body ? bodyScheme : rootScheme,
+      }),
+    });
+    vm.runInContext(code, sb);
+    return attrs.get('data-panvo-dark-adapt') || null;
+  };
+
+  // 1. Dark mode: triggers dark-adapt CSS insert + detection script
+  mockTheme.shouldUseDarkColors = true;
+  await ctx.applySiteExtensions(tab);
+  assert.ok(insertedCss.some(c => c.includes('data-panvo-dark-adapt="1"')), 'dark-adapt CSS injected');
+  const darkScript = scripts.find(s => s.includes("setAttribute('data-panvo-dark-adapt', '1')"));
+  assert.ok(darkScript, 'dark-adapt detection script executed');
+
+  // White page declaring color-scheme: light dark (e.g. Google homepage) -> darkened
+  assert.equal(
+    runInjected(darkScript, { bodyBg: 'rgb(255, 255, 255)', rootBg: 'rgb(255, 255, 255)', rootScheme: 'light dark' }),
+    '1',
+    'white page with color-scheme: light dark must be darkened'
+  );
+  // Native dark page -> skipped (no double inversion)
+  assert.equal(
+    runInjected(darkScript, { bodyBg: 'rgb(18, 18, 18)', rootBg: 'rgb(18, 18, 18)', rootScheme: 'dark' }),
+    null,
+    'native dark page must be skipped'
+  );
+  // Transparent page with explicit dark-only color-scheme -> skipped
+  assert.equal(
+    runInjected(darkScript, { bodyBg: 'rgba(0, 0, 0, 0)', rootBg: 'rgba(0, 0, 0, 0)', rootScheme: 'dark' }),
+    null,
+    'transparent dark-only color-scheme page must be skipped'
+  );
+
+  // 2. Switch back to light mode -> removes data-panvo-dark-adapt & previous CSS keys
+  scripts.length = 0;
+  removedCss.length = 0;
+  mockTheme.shouldUseDarkColors = false;
+  await ctx.applySiteExtensions(tab);
+  assert.ok(scripts.some(s => s.includes("removeAttribute('data-panvo-dark-adapt')")), 'light mode removes data-panvo-dark-adapt');
+  assert.ok(removedCss.length >= 2, 'light mode removes previously inserted dark-adapt CSS keys');
+});
+
+test('windows: themeSweepView sits topmost in raiseSystemOverlays, plays when ready, and hides cleanly on stopThemeSweep', async () => {
+  const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'windows.js'), 'utf8');
+  const raiseIdx = winSrc.indexOf('function raiseSystemOverlays()');
+  const raiseEnd = winSrc.indexOf('\n  }', raiseIdx);
+  assert.ok(raiseIdx > 0 && raiseEnd > raiseIdx);
+  const raiseBody = winSrc.slice(raiseIdx, raiseEnd);
+  assert.ok(raiseBody.includes('ctx.themeSweepView'), 'raiseSystemOverlays must include ctx.themeSweepView');
+  assert.ok(
+    raiseBody.lastIndexOf('ctx.themeSweepView') > raiseBody.lastIndexOf('ctx.toastView'),
+    'themeSweepView must be raised above toastView and all other views'
+  );
+
+  const Module = require('node:module');
+  const { EventEmitter } = require('node:events');
+  const origLoad = Module._load;
+  const createdViews = [];
+  class MockWc extends EventEmitter {
+    constructor() {
+      super();
+      this._destroyed = false;
+      this.executed = [];
+    }
+    isDestroyed() { return this._destroyed; }
+    setBackgroundThrottling() {}
+    loadURL() { return Promise.resolve(); }
+    executeJavaScript(code) { this.executed.push(code); return Promise.resolve(true); }
+    close() { this._destroyed = true; }
+  }
+  class MockView {
+    constructor() {
+      this.webContents = new MockWc();
+      this._visible = false;
+      this._bounds = { x: 0, y: 0, width: 0, height: 0 };
+      createdViews.push(this);
+    }
+    setVisible(v) { this._visible = !!v; }
+    setBounds(b) { this._bounds = b; }
+    setBackgroundColor() {}
+  }
+  const customElectron = {
+    app: { getVersion: () => '1.0.0', getPath: () => '/tmp' },
+    BrowserWindow: class {},
+    WebContentsView: MockView,
+    webFrameMain: { fromId: () => null },
+    session: { fromPartition: () => ({ extensions: { getAllExtensions: () => [] } }) },
+    Menu: { buildFromTemplate: () => ({}), setApplicationMenu: () => {} },
+    MenuItem: class {},
+    shell: {},
+    clipboard: { writeText: () => {} },
+    screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }) },
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => true, getSize: () => ({ width: 0, height: 0 }) }) },
+    nativeTheme: { shouldUseDarkColors: false },
+    ShareMenu: class {},
+  };
+  Module._load = function (req, parent, isMain) {
+    if (req === 'electron') return customElectron;
+    return origLoad.apply(this, arguments);
+  };
+  try {
+    delete require.cache[require.resolve('../src/main/windows')];
+    const { initWindows } = require('../src/main/windows');
+    const children = [];
+    const ctx = {
+      PARTITION: 'persist:main',
+      win: {
+        id: 1,
+        isDestroyed: () => false,
+        getContentBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
+        contentView: {
+          addChildView(v) {
+            const i = children.indexOf(v);
+            if (i >= 0) children.splice(i, 1);
+            children.push(v);
+          },
+          removeChildView(v) {
+            const i = children.indexOf(v);
+            if (i >= 0) children.splice(i, 1);
+          },
+        },
+        webContents: { isDestroyed: () => false, send: () => {}, focus: () => {} },
+      },
+      wins: new Map(),
+      store: { settings: {} },
+      sendMain: () => {},
+      sendState: () => {},
+    };
+    initWindows(ctx);
+
+    // 1. Before did-finish-load, playThemeSweep gracefully returns { ok: false }
+    const rUnready = await ctx.playThemeSweep({ dark: true, turn: { gather: 220, run: 950 } });
+    assert.equal(rUnready.ok, false);
+
+    // 2. After did-finish-load, playThemeSweep shows overlay at full bounds and raises topmost
+    ctx.themeSweepView.webContents.emit('did-finish-load');
+    const rOk = await ctx.playThemeSweep({ dark: true, ox: 1200, oy: 20, turn: { gather: 220, run: 950 } });
+    assert.equal(rOk.ok, true);
+    assert.equal(ctx.themeSweepVisible, true);
+    assert.equal(ctx.themeSweepView._visible, true);
+    assert.deepEqual(ctx.themeSweepView._bounds, { x: 0, y: 0, width: 1280, height: 800 });
+    assert.equal(children.at(-1), ctx.themeSweepView, 'themeSweepView must be the topmost child view');
+
+    // 3. stopThemeSweep hides and collapses bounds to 0x0 immediately
+    ctx.stopThemeSweep();
+    assert.equal(ctx.themeSweepVisible, false);
+    assert.equal(ctx.themeSweepView._visible, false);
+    assert.deepEqual(ctx.themeSweepView._bounds, { x: 0, y: 0, width: 0, height: 0 });
+  } finally {
+    Module._load = origLoad;
+  }
+});
+
 
 
 

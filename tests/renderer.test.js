@@ -393,7 +393,7 @@ test('pollMuseActivityOnce excludes composer reply-quote banners from minimized 
   assert.equal(accept('Thinking'), true, 'English thinking status stays accepted');
 });
 
-test('theme-wallpaper: applyThemeWithSweep does not freeze foreground web views and finishes promptly on input', () => {
+test('theme-wallpaper: applyThemeWithSweep uses ~1.2s top-level overlay without freezing web views and falls back cleanly', async () => {
   const vm = require('node:vm');
   const src = fs.readFileSync(path.join(__dirname, '../src/renderer/theme-wallpaper.js'), 'utf8');
   const turnStart = src.indexOf('const PANVO_THEME_TURN=');
@@ -402,7 +402,10 @@ test('theme-wallpaper: applyThemeWithSweep does not freeze foreground web views 
   const turnCtx = vm.createContext({});
   vm.runInContext(src.slice(turnStart, turnEnd) + '\nthis.__turn = PANVO_THEME_TURN;', turnCtx);
   const turn = turnCtx.__turn;
-  assert.ok(turn.gather + turn.run <= 1000, `theme sweep total duration (${turn.gather + turn.run}ms) should stay <= 1000ms`);
+  const totalMs = turn.gather + turn.run;
+  assert.equal(turn.gather, 220, 'gather duration tuned to 220ms');
+  assert.equal(turn.run, 950, 'run duration tuned to 950ms');
+  assert.ok(totalMs >= 1150 && totalMs <= 1350, `theme sweep total duration (${totalMs}ms) should be within 1.15–1.35s`);
 
   const fnStart = src.indexOf('function applyThemeWithSweep(');
   const fnEnd = src.indexOf('\nfunction initAppTopbar(', fnStart);
@@ -412,68 +415,109 @@ test('theme-wallpaper: applyThemeWithSweep does not freeze foreground web views 
   assert.ok(!fnBody.includes('_sweepFrozen=true'), 'applyThemeWithSweep must not freeze foreground WebContentsViews');
   assert.ok(fnBody.includes('const onInput=()=>finish();'), 'user input during sweep immediately finishes and cleans up');
 
-  let appliedDark = null;
-  let onFrozenCalled = 0;
-  let canvasRemoved = false;
-  const listeners = new Map();
-  const webWin = { id: 42, kind: 'web', minimized: false, closing: false, frozen: false, _sweepFrozen: false, el: { isConnected: true, querySelector: () => null } };
-  const fakeCanvas = {
-    isConnected: true,
-    style: {},
-    width: 0,
-    height: 0,
-    remove() { canvasRemoved = true; },
+  const makeHarness = ({ overlayResult = { ok: true }, hasLocalGl = true } = {}) => {
+    let appliedDark = null;
+    let onFrozenCalled = 0;
+    let canvasAppended = false;
+    let canvasRemoved = false;
+    let playCalls = [];
+    let stopCalls = 0;
+    const listeners = new Map();
+    const webWin = { id: 42, kind: 'web', minimized: false, closing: false, frozen: false, _sweepFrozen: false, el: { isConnected: true, querySelector: () => null } };
+    const fakeCanvas = {
+      isConnected: false,
+      style: {},
+      width: 0,
+      height: 0,
+      remove() { this.isConnected = false; canvasRemoved = true; },
+    };
+    const noop = () => {};
+    const fakeGl = {
+      COLOR_BUFFER_BIT: 16384,
+      TRIANGLE_STRIP: 5,
+      viewport: noop,
+      uniform1f: noop,
+      uniform2f: noop,
+      uniform3f: noop,
+      clearColor: noop,
+      clear: noop,
+      drawArrays: noop,
+    };
+    const ctx = vm.createContext({
+      PANVO_THEME_TURN: turn,
+      PANVO_THEME_PALETTE: { dark: { a: [0, 0, 0], b: [0, 0, 0], c: [0, 0, 0], d: [0, 0, 0] }, light: { a: [0, 0, 0], b: [0, 0, 0], c: [0, 0, 0], d: [0, 0, 0] } },
+      themeSweepLockUntil: 0,
+      panvoSweepPlaying: false,
+      panvoSweepAbort: null,
+      innerWidth: 1280,
+      innerHeight: 800,
+      devicePixelRatio: 1,
+      Date,
+      Math,
+      Promise,
+      performance: { now: () => 100 },
+      matchMedia: () => ({ matches: false }),
+      $: () => null,
+      api: {
+        playThemeSweep: (p) => { playCalls.push(p); return Promise.resolve(overlayResult); },
+        stopThemeSweep: () => { stopCalls++; },
+      },
+      document: {
+        hidden: false,
+        body: {
+          classList: { contains: () => false },
+          appendChild: (el) => { el.isConnected = true; canvasAppended = true; },
+        },
+        documentElement: { setAttribute: noop, removeAttribute: noop },
+      },
+      windows: new Map([['w1', webWin]]),
+      panvoSweepBandOf: () => (hasLocalGl ? { canvas: fakeCanvas, gl: fakeGl, at: {}, hue: 0.1, born: 0 } : null),
+      panvoSweepVeil: () => null,
+      applyTheme: d => { appliedDark = d; },
+      layoutViews: noop,
+      clearWinThumb: noop,
+      requestAnimationFrame: () => 7,
+      cancelAnimationFrame: noop,
+      addEventListener: (t, fn) => listeners.set(t, fn),
+      removeEventListener: (t) => listeners.delete(t),
+    });
+    vm.runInContext(fnBody, ctx);
+    return {
+      ctx,
+      webWin,
+      listeners,
+      state: () => ({ appliedDark, onFrozenCalled, canvasAppended, canvasRemoved, playCalls, stopCalls }),
+      onFrozen: () => { onFrozenCalled++; },
+    };
   };
-  const noop = () => {};
-  const fakeGl = {
-    COLOR_BUFFER_BIT: 16384,
-    TRIANGLE_STRIP: 5,
-    viewport: noop,
-    uniform1f: noop,
-    uniform2f: noop,
-    uniform3f: noop,
-    clearColor: noop,
-    clear: noop,
-    drawArrays: noop,
-  };
-  const ctx = vm.createContext({
-    PANVO_THEME_TURN: turn,
-    PANVO_THEME_PALETTE: { dark: { a: [0, 0, 0], b: [0, 0, 0], c: [0, 0, 0], d: [0, 0, 0] }, light: { a: [0, 0, 0], b: [0, 0, 0], c: [0, 0, 0], d: [0, 0, 0] } },
-    themeSweepLockUntil: 0,
-    panvoSweepPlaying: false,
-    panvoSweepAbort: null,
-    innerWidth: 1280,
-    innerHeight: 800,
-    devicePixelRatio: 1,
-    Date,
-    Math,
-    performance: { now: () => 100 },
-    matchMedia: () => ({ matches: false }),
-    $: () => null,
-    document: {
-      hidden: false,
-      body: { classList: { contains: () => false }, appendChild: noop },
-      documentElement: { setAttribute: noop, removeAttribute: noop },
-    },
-    windows: new Map([['w1', webWin]]),
-    panvoSweepBandOf: () => ({ canvas: fakeCanvas, gl: fakeGl, at: {}, hue: 0.1, born: 0 }),
-    panvoSweepVeil: () => null,
-    applyTheme: d => { appliedDark = d; },
-    layoutViews: noop,
-    clearWinThumb: noop,
-    requestAnimationFrame: () => 7,
-    cancelAnimationFrame: noop,
-    addEventListener: (t, fn) => listeners.set(t, fn),
-    removeEventListener: (t) => listeners.delete(t),
-  });
-  vm.runInContext(fnBody, ctx);
-  ctx.applyThemeWithSweep(true, null, true, () => { onFrozenCalled++; });
-  assert.equal(onFrozenCalled, 1, 'onFrozen callback invoked immediately');
-  assert.equal(webWin._sweepFrozen, false, 'foreground web window is never sweep-frozen');
-  assert.ok(listeners.has('pointerdown'), 'pointerdown listener registered immediately');
-  listeners.get('pointerdown')();
-  assert.equal(appliedDark, true, 'input interruption still guarantees theme is applied');
-  assert.equal(canvasRemoved, true, 'input interruption immediately cleans up sweep canvas');
+
+  // 1. Primary path: uses top-level overlay view without appending local canvas or freezing web view
+  const h1 = makeHarness({ overlayResult: { ok: true }, hasLocalGl: true });
+  h1.ctx.applyThemeWithSweep(true, null, true, h1.onFrozen);
+  await Promise.resolve();
+  assert.equal(h1.state().onFrozenCalled, 1, 'onFrozen callback invoked immediately');
+  assert.equal(h1.webWin._sweepFrozen, false, 'foreground web window is never sweep-frozen');
+  assert.equal(h1.state().playCalls.length, 1, 'invokes top-level api.playThemeSweep');
+  assert.equal(h1.state().playCalls[0].dark, true);
+  assert.equal(h1.state().canvasAppended, false, 'does not append local canvas when overlay succeeds');
+  assert.ok(h1.listeners.has('pointerdown'), 'pointerdown listener registered immediately');
+  h1.listeners.get('pointerdown')();
+  assert.equal(h1.state().appliedDark, true, 'input interruption still guarantees theme is applied');
+  assert.equal(h1.state().stopCalls, 1, 'input interruption calls api.stopThemeSweep');
+
+  // 2. Fallback path A: overlay unready ({ ok: false }) falls back smoothly to local WebGL canvas
+  const h2 = makeHarness({ overlayResult: { ok: false }, hasLocalGl: true });
+  h2.ctx.applyThemeWithSweep(true, null, true, h2.onFrozen);
+  await new Promise(r => setImmediate(r));
+  assert.equal(h2.state().canvasAppended, true, 'falls back to local canvas when overlay returns ok:false');
+  h2.listeners.get('pointerdown')();
+  assert.equal(h2.state().canvasRemoved, true, 'cleanup removes fallback canvas');
+
+  // 3. Fallback path B: overlay unready AND WebGL unavailable finishes cleanly without error
+  const h3 = makeHarness({ overlayResult: { ok: false }, hasLocalGl: false });
+  h3.ctx.applyThemeWithSweep(true, null, true, h3.onFrozen);
+  await new Promise(r => setImmediate(r));
+  assert.equal(h3.state().appliedDark, true, 'applies theme cleanly when neither overlay nor WebGL is available');
 });
 
 test('app: pushSwitcherView / resolveSwitcherWebIcon prioritizes Desktop/Dock resolved icon and surface bg over raw pill favicon', () => {
