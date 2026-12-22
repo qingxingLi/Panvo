@@ -1,7 +1,8 @@
 'use strict';
 // Extension -> Panvo MCP bridge
-// Intercepts chrome.debugger (CDP) calls from chrome-extension:// pages,
-// enforces Panvo's existing 3-state MCP tool permissions, and records audit logs.
+// Intercepts chrome.debugger (CDP) calls from installed chrome-extension:// frames & MV3 service workers,
+// enforces Panvo's existing 3-state MCP tool permissions, cross-container isolation, anti-bot guards,
+// and records audit logs.
 const { app, ipcMain, session } = require('electron');
 const path = require('path');
 const os = require('os');
@@ -89,11 +90,67 @@ function summarizeCdp(method, params) {
   return `[扩展桥接] ${m}`;
 }
 
+function getInstalledExtensions(ctx) {
+  const map = new Map();
+  const addExt = (ext) => {
+    if (!ext || typeof ext !== 'object') return;
+    const id = String(ext.id || '').trim().toLowerCase();
+    if (!id) return;
+    if (!map.has(id)) {
+      map.set(id, {
+        id: String(ext.id).trim(),
+        name: String(ext.name || ext.manifest?.name || '').trim(),
+      });
+    }
+  };
+  try {
+    const fromCtx = typeof ctx?.getAllExtensions === 'function' ? ctx.getAllExtensions() : null;
+    if (Array.isArray(fromCtx)) fromCtx.forEach(addExt);
+  } catch {}
+  try {
+    const ses = ctx?.session || (ctx?.PARTITION && typeof session?.fromPartition === 'function'
+      ? session.fromPartition(ctx.PARTITION)
+      : null);
+    const extApi = ses?.extensions || ses;
+    const loaded = typeof extApi?.getAllExtensions === 'function' ? extApi.getAllExtensions() : null;
+    if (Array.isArray(loaded)) loaded.forEach(addExt);
+  } catch {}
+  try {
+    const museExt = ctx?.findMuseExtension?.();
+    if (museExt) addExt(museExt);
+  } catch {}
+  return map;
+}
+
+function getExtSenderUrl(event) {
+  const candidates = [
+    typeof event?.sender?.getURL === 'function' ? event.sender.getURL() : '',
+    event?.senderFrame?.url,
+    event?.serviceWorker?.scope,
+    event?.serviceWorker?.url,
+    event?.sender?.scope,
+    event?.sender?.url,
+  ];
+  for (const c of candidates) {
+    const s = String(c || '').trim();
+    if (s) return s;
+  }
+  return '';
+}
+
 function isMuseOwnTarget(ctx, t) {
   if (!t || t._closed || t.incognito) return false;
   const museProfId = ctx.getMuseProfileId?.() || 'muse';
   if (t.aiOwnerClientId && t.aiOwnerClientId !== 'muse') return false;
   return !!(t.aiOwnerClientId === 'muse' || (t.profileId && t.profileId === museProfId));
+}
+
+function isCallerOwnTarget(ctx, t, caller) {
+  if (!t || t._closed || t.incognito) return false;
+  if (!caller || caller.isMuse) return isMuseOwnTarget(ctx, t);
+  const ownerId = String(t.aiOwnerClientId || '').trim().toLowerCase();
+  if (!ownerId) return false;
+  return ownerId === String(caller.clientId || '').toLowerCase() || ownerId === String(caller.extId || '').toLowerCase();
 }
 
 function isAllowedAiTarget(ctx, t) {
@@ -126,22 +183,42 @@ function validateCdpUploadFiles(files) {
 }
 
 function assertExtSender(event, ctx) {
-  const url = String(event?.sender?.getURL?.() || '');
-  if (!url.startsWith('chrome-extension://')) {
+  const url = getExtSenderUrl(event);
+  if (!url.toLowerCase().startsWith('chrome-extension://')) {
     throw new Error('FORBIDDEN: ext CDP bridge only accepts chrome-extension:// senders');
-  }
-  const museId = String(ctx?.findMuseExtension?.()?.id || '').toLowerCase();
-  if (!museId) {
-    throw new Error('FORBIDDEN: Muse extension is not installed');
   }
   let senderHost = '';
   try { senderHost = new URL(url).hostname.toLowerCase(); } catch {}
-  if (senderHost !== museId) {
-    throw new Error('FORBIDDEN: ext CDP bridge only accepts the installed Muse extension');
+  if (!senderHost) {
+    throw new Error('FORBIDDEN: invalid chrome-extension:// sender URL');
   }
+  const installed = getInstalledExtensions(ctx);
+  const ext = installed.get(senderHost);
+  if (!ext) {
+    throw new Error('FORBIDDEN: ext CDP bridge only accepts installed chrome-extension:// senders');
+  }
+  const museId = String(ctx?.findMuseExtension?.()?.id || '').trim().toLowerCase();
+  const isMuse = Boolean(museId && senderHost === museId);
+  const isServiceWorker = Boolean(
+    event?.serviceWorker ||
+    (!event?.senderFrame && typeof event?.sender?.getURL !== 'function' && (event?.sender?.scope || event?.sender?.url))
+  );
+  const clientId = isMuse ? BRIDGE_CLIENT_ID : `ext_${senderHost.slice(0, 12)}`;
+  const clientName = isMuse
+    ? BRIDGE_CLIENT_NAME
+    : `${ext.name || senderHost.slice(0, 8)} (扩展桥接)`;
+  return {
+    extId: ext.id,
+    extName: ext.name || ext.id,
+    isMuse,
+    isServiceWorker,
+    clientId,
+    clientName,
+    url,
+  };
 }
 
-function resolveTargetWindow(ctx, target = {}) {
+function resolveTargetWindow(ctx, target = {}, caller = null) {
   const tabId = Number(target?.tabId);
   if (Number.isFinite(tabId) && tabId > 0) {
     for (const [winId, t] of ctx.wins.entries()) {
@@ -149,8 +226,9 @@ function resolveTargetWindow(ctx, target = {}) {
       if (wc && !wc.isDestroyed() && wc.id === tabId) {
         if (!isAllowedAiTarget(ctx, t)) throw new Error('FORBIDDEN: 仅允许访问 AI 隔离容器窗口，禁止访问个人窗口');
         if (t.humanTakeover) throw new Error('PRIVACY_LOCKED: 该窗口正在人工隐私接管中');
-        const own = isMuseOwnTarget(ctx, t);
-        return { winId, t, wc, crossContainer: !own, owner: own ? 'Muse' : getTargetOwnerLabel(t) };
+        const own = isCallerOwnTarget(ctx, t, caller);
+        const owner = own ? (caller?.isMuse !== false ? 'Muse' : (caller.extName || caller.clientId)) : getTargetOwnerLabel(t);
+        return { winId, t, wc, crossContainer: !own, owner };
       }
     }
     const cwc = ctx.cmdChannelView?.webContents;
@@ -163,8 +241,9 @@ function resolveTargetWindow(ctx, target = {}) {
     const wc = t?.view?.webContents;
     if (wc && !wc.isDestroyed() && isAllowedAiTarget(ctx, t)) {
       if (t.humanTakeover) throw new Error('PRIVACY_LOCKED: 该窗口正在人工隐私接管中');
-      const own = isMuseOwnTarget(ctx, t);
-      return { winId: ctx.focusedId, t, wc, crossContainer: !own, owner: own ? 'Muse' : getTargetOwnerLabel(t) };
+      const own = isCallerOwnTarget(ctx, t, caller);
+      const owner = own ? (caller?.isMuse !== false ? 'Muse' : (caller.extName || caller.clientId)) : getTargetOwnerLabel(t);
+      return { winId: ctx.focusedId, t, wc, crossContainer: !own, owner };
     }
   }
   return null;
@@ -172,46 +251,34 @@ function resolveTargetWindow(ctx, target = {}) {
 
 function registerExtMcpBridge(ctx) {
   const hookedWc = new WeakSet();
-  const subscribers = new Set(); // WebContents of extension panels/pages listening to CDP events
+  const hookedSw = new WeakSet();
+  const subscribers = new Set(); // WebContents or ServiceWorkerMain instances listening to CDP events
 
-  const ensurePreloadRegistered = () => {
+  function isSubDestroyed(sub) {
     try {
-      if (typeof app?.isReady === 'function' && !app.isReady()) {
-        if (!ensurePreloadRegistered._waiting) {
-          ensurePreloadRegistered._waiting = true;
-          app.whenReady().then(() => {
-            ensurePreloadRegistered._waiting = false;
-            ensurePreloadRegistered();
-          }).catch(() => {
-            ensurePreloadRegistered._waiting = false;
-          });
-        }
-        return;
-      }
-      const ses = session.fromPartition(ctx.PARTITION);
-      if (typeof ses.registerPreloadScript === 'function' && !ses._panvoExtBridgePreloadAdded) {
-        ses.registerPreloadScript({
-          type: 'frame',
-          filePath: path.join(__dirname, '..', 'ext-bridge-preload.js'),
-        });
-        ses._panvoExtBridgePreloadAdded = true;
-      }
-    } catch (err) {
-      console.warn('[ext-mcp-bridge] registerPreloadScript failed:', err?.message || err);
+      return typeof sub?.isDestroyed === 'function' ? Boolean(sub.isDestroyed()) : false;
+    } catch {
+      return true;
     }
-  };
-  ensurePreloadRegistered();
+  }
 
-  function trackSubscriber(sender) {
-    if (!sender || sender.isDestroyed() || subscribers.has(sender)) return;
-    subscribers.add(sender);
-    sender.once('destroyed', () => subscribers.delete(sender));
+  function trackSubscriber(event) {
+    const sub = event?.serviceWorker || event?.sender;
+    if (!sub || typeof sub.send !== 'function' || isSubDestroyed(sub) || subscribers.has(sub)) return;
+    subscribers.add(sub);
+    if (typeof sub.once === 'function') {
+      try { sub.once('destroyed', () => subscribers.delete(sub)); } catch {}
+    }
   }
 
   function broadcast(channel, payload) {
-    for (const wc of [...subscribers]) {
-      if (wc.isDestroyed()) { subscribers.delete(wc); continue; }
-      try { wc.send(channel, payload); } catch {}
+    for (const sub of [...subscribers]) {
+      if (isSubDestroyed(sub)) { subscribers.delete(sub); continue; }
+      try {
+        sub.send(channel, payload);
+      } catch {
+        subscribers.delete(sub);
+      }
     }
   }
 
@@ -226,24 +293,24 @@ function registerExtMcpBridge(ctx) {
     });
   }
 
-  function recordAudit(entry) {
+  function recordAudit(caller, entry) {
     try {
       ctx.mcpManager?.recordBridgeAudit?.({
-        clientId: BRIDGE_CLIENT_ID,
-        clientName: BRIDGE_CLIENT_NAME,
+        clientId: caller?.clientId || BRIDGE_CLIENT_ID,
+        clientName: caller?.clientName || BRIDGE_CLIENT_NAME,
         ...entry,
       });
     } catch {}
   }
 
-  ipcMain.handle('ext:cdp-get-targets', async (event) => {
-    assertExtSender(event, ctx);
-    trackSubscriber(event.sender);
+  async function handleGetTargets(event) {
+    const caller = assertExtSender(event, ctx);
+    trackSubscriber(event);
     const out = [];
     for (const [winId, t] of ctx.wins.entries()) {
       const wc = t?.view?.webContents;
       if (!wc || wc.isDestroyed() || !isAllowedAiTarget(ctx, t)) continue;
-      const own = isMuseOwnTarget(ctx, t);
+      const own = isCallerOwnTarget(ctx, t, caller);
       out.push({
         id: String(wc.id),
         tabId: wc.id,
@@ -252,7 +319,7 @@ function registerExtMcpBridge(ctx) {
         title: t.title || wc.getTitle() || '',
         url: t.url || wc.getURL() || '',
         attached: wc.debugger.isAttached(),
-        owner: own ? 'Muse' : getTargetOwnerLabel(t),
+        owner: own ? (caller.isMuse ? 'Muse' : caller.extName) : getTargetOwnerLabel(t),
         crossContainer: !own,
         access: own ? 'read_write' : 'read_only',
       });
@@ -273,17 +340,17 @@ function registerExtMcpBridge(ctx) {
       });
     }
     return out;
-  });
+  }
 
-  ipcMain.handle('ext:cdp-attach', async (event, target, protocolVersion = '1.3') => {
-    assertExtSender(event, ctx);
-    trackSubscriber(event.sender);
-    const resolved = resolveTargetWindow(ctx, target);
+  async function handleAttach(event, target, protocolVersion = '1.3') {
+    const caller = assertExtSender(event, ctx);
+    trackSubscriber(event);
+    const resolved = resolveTargetWindow(ctx, target, caller);
     if (!resolved) throw new Error('Target tab not found');
     const { winId, wc, isCmdChannel } = resolved;
     const curUrl = typeof wc?.getURL === 'function' ? wc.getURL() : '';
     if (!isCmdChannel && shouldDetachDebuggerForUrl(curUrl)) {
-      recordAudit({
+      recordAudit(caller, {
         winId,
         tool: 'browser_snapshot',
         summary: `[扩展桥接] debugger.attach blocked (${curUrl.slice(0, 120)})`,
@@ -299,7 +366,7 @@ function registerExtMcpBridge(ctx) {
       if (!wc.debugger.isAttached()) {
         wc.debugger.attach(String(protocolVersion || '1.3'));
       }
-      recordAudit({
+      recordAudit(caller, {
         winId,
         tool: 'browser_snapshot',
         summary: `[扩展桥接] debugger.attach (tabId=${wc.id})`,
@@ -308,7 +375,7 @@ function registerExtMcpBridge(ctx) {
       });
       return { ok: true, tabId: wc.id, winId };
     } catch (err) {
-      recordAudit({
+      recordAudit(caller, {
         winId,
         tool: 'browser_snapshot',
         summary: `[扩展桥接] debugger.attach (tabId=${wc.id})`,
@@ -318,17 +385,17 @@ function registerExtMcpBridge(ctx) {
       });
       throw err;
     }
-  });
+  }
 
-  ipcMain.handle('ext:cdp-detach', async (event, target) => {
-    assertExtSender(event, ctx);
-    const resolved = resolveTargetWindow(ctx, target);
+  async function handleDetach(event, target) {
+    const caller = assertExtSender(event, ctx);
+    const resolved = resolveTargetWindow(ctx, target, caller);
     if (!resolved) return { ok: false };
     const { winId, wc } = resolved;
     const t0 = Date.now();
     try {
       if (wc.debugger.isAttached()) wc.debugger.detach();
-      recordAudit({
+      recordAudit(caller, {
         winId,
         tool: 'browser_snapshot',
         summary: `[扩展桥接] debugger.detach (tabId=${wc.id})`,
@@ -339,17 +406,25 @@ function registerExtMcpBridge(ctx) {
     } catch (err) {
       return { ok: false, error: String(err?.message || err) };
     }
-  });
+  }
 
-  ipcMain.handle('ext:cdp-send-command', async (event, target, method, commandParams = {}) => {
-    assertExtSender(event, ctx);
-    trackSubscriber(event.sender);
-    const resolved = resolveTargetWindow(ctx, target);
+  async function handleSendCommand(event, target, method, commandParams = {}) {
+    const caller = assertExtSender(event, ctx);
+    trackSubscriber(event);
+    const resolved = resolveTargetWindow(ctx, target, caller);
     if (!resolved) throw new Error('Target tab not found');
     const { winId, wc, isCmdChannel } = resolved;
     const curUrl = typeof wc?.getURL === 'function' ? wc.getURL() : '';
     if (!isCmdChannel && shouldDetachDebuggerForUrl(curUrl)) {
       try { if (wc.debugger?.isAttached?.()) wc.debugger.detach(); } catch {}
+      recordAudit(caller, {
+        winId,
+        tool: mapCdpToMcpTool(method),
+        summary: `[扩展桥接] ${String(method || '')} blocked (${curUrl.slice(0, 120)})`,
+        status: 'denied',
+        error: ANTI_BOT_CDP_BLOCKED_ERR,
+        durationMs: 0,
+      });
       throw new Error(ANTI_BOT_CDP_BLOCKED_ERR);
     }
     wireDebuggerEvents(winId, wc);
@@ -369,7 +444,7 @@ function registerExtMcpBridge(ctx) {
       ? `[跨容器:${resolved.owner}] ${summary}`
       : summary;
 
-    // Muse 独立权限直通（O(1) 判定；跨容器写/控制操作强制弹窗确认）
+    // 统一权限校验（跨容器写/控制操作强制弹窗确认）
     if (!isHarmless || needCrossContainerApproval) {
       let check = null;
       if (typeof ctx.checkMuseCdpPermission === 'function') {
@@ -377,8 +452,8 @@ function registerExtMcpBridge(ctx) {
           method: methodStr,
           winId,
           summary: effectiveSummary,
-          clientId: BRIDGE_CLIENT_ID,
-          clientName: BRIDGE_CLIENT_NAME,
+          clientId: caller.clientId,
+          clientName: caller.clientName,
           forceAsk: needCrossContainerApproval,
           crossContainerOwner: needCrossContainerApproval ? resolved.owner : '',
         });
@@ -389,15 +464,15 @@ function registerExtMcpBridge(ctx) {
         };
       } else if (ctx.mcpManager?.checkBridgePermission) {
         check = await ctx.mcpManager.checkBridgePermission({
-          clientId: BRIDGE_CLIENT_ID,
-          clientName: BRIDGE_CLIENT_NAME,
+          clientId: caller.clientId,
+          clientName: caller.clientName,
           winId,
           toolName,
           summary: effectiveSummary,
         });
       }
       if (check && !check.allowed) {
-        recordAudit({
+        recordAudit(caller, {
           winId,
           tool: toolName,
           summary: effectiveSummary,
@@ -431,7 +506,7 @@ function registerExtMcpBridge(ctx) {
         wireDebuggerEvents(winId, wc);
         res = await runCdp();
       }
-      recordAudit({
+      recordAudit(caller, {
         winId,
         tool: toolName,
         summary,
@@ -440,7 +515,7 @@ function registerExtMcpBridge(ctx) {
       });
       return res;
     } catch (err) {
-      recordAudit({
+      recordAudit(caller, {
         winId,
         tool: toolName,
         summary,
@@ -450,9 +525,87 @@ function registerExtMcpBridge(ctx) {
       });
       throw err;
     }
-  });
+  }
 
-  return { ensurePreloadRegistered };
+  function wireServiceWorkerIpc(sw) {
+    if (!sw || hookedSw.has(sw) || typeof sw.ipc?.handle !== 'function') return;
+    hookedSw.add(sw);
+    const wrapSwEvent = (ev) => ({
+      ...(ev && typeof ev === 'object' ? ev : {}),
+      serviceWorker: ev?.serviceWorker || sw,
+      sender: ev?.sender || sw,
+    });
+    sw.ipc.handle('ext:cdp-get-targets', (ev) => handleGetTargets(wrapSwEvent(ev)));
+    sw.ipc.handle('ext:cdp-attach', (ev, target, protocolVersion) => handleAttach(wrapSwEvent(ev), target, protocolVersion));
+    sw.ipc.handle('ext:cdp-detach', (ev, target) => handleDetach(wrapSwEvent(ev), target));
+    sw.ipc.handle('ext:cdp-send-command', (ev, target, method, commandParams) => handleSendCommand(wrapSwEvent(ev), target, method, commandParams));
+  }
+
+  const ensurePreloadRegistered = () => {
+    try {
+      if (typeof app?.isReady === 'function' && !app.isReady()) {
+        if (!ensurePreloadRegistered._waiting) {
+          ensurePreloadRegistered._waiting = true;
+          app.whenReady().then(() => {
+            ensurePreloadRegistered._waiting = false;
+            ensurePreloadRegistered();
+          }).catch(() => {
+            ensurePreloadRegistered._waiting = false;
+          });
+        }
+        return;
+      }
+      const ses = ctx?.session || session.fromPartition(ctx.PARTITION);
+      if (typeof ses.registerPreloadScript === 'function' && !ses._panvoExtBridgePreloadAdded) {
+        ses.registerPreloadScript({
+          type: 'frame',
+          filePath: path.join(__dirname, '..', 'ext-bridge-preload.js'),
+        });
+        ses._panvoExtBridgePreloadAdded = true;
+      }
+      // Electron 35+ MV3 Service Worker 独立 IPC 通道同步挂载统一 CDP 桥接
+      if (ses?.serviceWorkers && !ses._panvoExtBridgeSwWired) {
+        ses._panvoExtBridgeSwWired = true;
+        try {
+          const running = typeof ses.serviceWorkers.getAllRunning === 'function' ? ses.serviceWorkers.getAllRunning() : null;
+          if (running && typeof running === 'object') {
+            for (const versionId of Object.keys(running)) {
+              const sw = typeof ses.serviceWorkers.getFromVersionID === 'function'
+                ? ses.serviceWorkers.getFromVersionID(Number(versionId))
+                : null;
+              if (sw) wireServiceWorkerIpc(sw);
+            }
+          }
+          if (typeof ses.serviceWorkers.on === 'function') {
+            ses.serviceWorkers.on('running-status-changed', (details) => {
+              if (!details || details.runningStatus !== 'running') return;
+              try {
+                const sw = typeof ses.serviceWorkers.getFromVersionID === 'function'
+                  ? ses.serviceWorkers.getFromVersionID(details.versionId)
+                  : null;
+                if (sw) wireServiceWorkerIpc(sw);
+              } catch {}
+            });
+          }
+        } catch {}
+      }
+    } catch (err) {
+      console.warn('[ext-mcp-bridge] registerPreloadScript failed:', err?.message || err);
+    }
+  };
+  ensurePreloadRegistered();
+
+  ipcMain.handle('ext:cdp-get-targets', handleGetTargets);
+  ipcMain.handle('ext:cdp-attach', handleAttach);
+  ipcMain.handle('ext:cdp-detach', handleDetach);
+  ipcMain.handle('ext:cdp-send-command', handleSendCommand);
+
+  return { ensurePreloadRegistered, wireServiceWorkerIpc };
 }
 
-module.exports = { registerExtMcpBridge, mapCdpToMcpTool };
+module.exports = {
+  registerExtMcpBridge,
+  mapCdpToMcpTool,
+  assertExtSender,
+  getInstalledExtensions,
+};
