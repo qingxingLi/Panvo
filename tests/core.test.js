@@ -2590,3 +2590,143 @@ test('muse-alert-overlay: top-most native WebContentsView pins top-right without
   assert.ok(drawerSrc.includes('ctx.hideMuseAlertOverlay'), 'muse-drawer.js must hide native overlay on clear');
   assert.ok(aiDrawerSrc.includes('if(ev.nativeOverlay)'), 'renderer ai-drawer.js must skip duplicate DOM alert');
 });
+
+test('muse-hud: takeover button uses console-message channel (bypasses beforeunload/CSP), filters MCP logs, and syncs wheel guard', () => {
+  const hudSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-hud.js'), 'utf8');
+  const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'windows.js'), 'utf8');
+  const mcpSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'mcp.js'), 'utf8');
+
+  assert.ok(hudSrc.includes("console.debug('__PANVO_HUD_ACT__:' + act + ':' + st.nonce)"), 'HUD button must emit __PANVO_HUD_ACT__ via console.debug');
+  assert.ok(hudSrc.includes('if (t && t.aiManaged) syncAiPipWheelGuard(t);'), 'showMuseHud must re-sync wheel guard so stale PiP shield never blocks HUD click');
+  assert.ok(winSrc.includes("if (!text.startsWith('__PANVO_HUD_ACT__:')) return;"), 'windows.js must handle __PANVO_HUD_ACT__ on console-message');
+  assert.ok(mcpSrc.includes("if (String(rawMessage || '').startsWith('__PANVO_HUD_ACT__:')) return;"), 'mcp.js must filter __PANVO_HUD_ACT__ from browser_get_logs');
+});
+
+test('anti-bot & login compatibility (phase 1 + phase 2): Client Hints HTTPS scope, userAgentData, anti-bot rules, AI popup OAuth, and CDP guards', () => {
+  const Module = require('module');
+  const origLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') {
+      return { app: {}, session: {}, dialog: {}, BrowserWindow: function () {}, WebContentsView: function () {}, webFrameMain: {}, Menu: {}, MenuItem: {}, shell: {}, clipboard: {}, screen: {}, nativeImage: {}, nativeTheme: {}, ShareMenu: {}, Notification: {} };
+    }
+    return origLoad.apply(this, arguments);
+  };
+  try {
+    const { buildChromeClientHints, applyClientHintsHeaders } = require('../src/main/sessions');
+    const { classifyWindowOpen, shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay } = require('../src/main/windows');
+    const { isAntiBotChallengeUrl, isHighRiskLoginUrl, ANTI_BOT_CDP_BLOCKED_ERR } = require('../src/main/anti-bot');
+
+    const HTTPS = 'https' + '://';
+    const HTTP = 'http' + '://';
+    const mkUrl = (scheme, parts, suffix = '') => scheme + parts.join('.') + suffix;
+
+    const macUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.7103.48 Safari/537.36';
+    const hints = buildChromeClientHints(macUa, { platform: 'darwin' });
+    assert.equal(hints.major, '136');
+    assert.equal(hints.secChUa, '"Chromium";v="136", "Google Chrome";v="136", "Not.A/Brand";v="99"');
+    assert.equal(hints.secChUaMobile, '?0');
+    assert.equal(hints.secChUaPlatform, '"macOS"');
+
+    const mobileUa = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36';
+    const mobileHints = buildChromeClientHints(mobileUa);
+    assert.equal(mobileHints.secChUaMobile, '?1');
+    assert.equal(mobileHints.secChUaPlatform, '"Android"');
+
+    const patched = applyClientHintsHeaders({
+      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Panvo/1.0.9 Chrome/136.0.7103.48 Electron/35.0.0 Safari/537.36',
+      'sec-ch-ua': '"Not:A-Brand";v="24", "Chromium";v="136"',
+      'Sec-CH-UA-Full-Version-List': '"Chromium";v="136.0.7103.48"',
+    }, { platform: 'darwin', url: mkUrl(HTTPS, ['example', 'com'], '/app') });
+    assert.ok(!patched['User-Agent'].includes('Electron/'), 'User-Agent must strip Electron token');
+    assert.ok(!patched['User-Agent'].includes('Panvo/'), 'User-Agent must strip Panvo token');
+    assert.equal(patched['sec-ch-ua'], undefined, 'duplicate lowercase sec-ch-ua must be deduplicated');
+    assert.equal(patched['Sec-CH-UA'], '"Chromium";v="136", "Google Chrome";v="136", "Not.A/Brand";v="99"');
+    assert.ok(patched['Sec-CH-UA-Full-Version-List'].includes('"Google Chrome";v="136.0.7103.48"'));
+
+    // Plain HTTP must still strip Electron/Panvo tokens from UA, but must NOT inject Sec-CH-UA headers
+    const httpPatched = applyClientHintsHeaders({
+      'User-Agent': 'Mozilla/5.0 Chrome/136.0.7103.48 Electron/35.0.0 Panvo/1.0.10 Safari/537.36',
+    }, { platform: 'darwin', url: mkUrl(HTTP, ['example', 'com'], '/plain') });
+    assert.ok(!httpPatched['User-Agent'].includes('Electron/'), 'HTTP User-Agent must still strip Electron');
+    assert.ok(!httpPatched['User-Agent'].includes('Panvo/'), 'HTTP User-Agent must still strip Panvo');
+    assert.equal(httpPatched['Sec-CH-UA'], undefined, 'HTTP must not receive Sec-CH-UA');
+    assert.equal(httpPatched['Sec-CH-UA-Platform'], undefined, 'HTTP must not receive Sec-CH-UA-Platform');
+
+    // Anti-bot challenge URL detection
+    assert.equal(isAntiBotChallengeUrl(mkUrl(HTTPS, ['challenges', 'cloudflare', 'com'], '/cdn-cgi/challenge-platform')), true);
+    assert.equal(isAntiBotChallengeUrl(mkUrl(HTTPS, ['geo', 'captcha-delivery', 'com'], '/captcha/')), true);
+    assert.equal(isAntiBotChallengeUrl(mkUrl(HTTPS, ['api', 'datadome', 'co'], '/js/')), true);
+    assert.equal(isAntiBotChallengeUrl(mkUrl(HTTPS, ['edge', 'awswaf', 'com'], '/challenge')), true);
+    assert.equal(isAntiBotChallengeUrl(mkUrl(HTTPS, ['static', 'geetest', 'com'], '/v4/gt4.js')), true);
+    assert.equal(isAntiBotChallengeUrl(mkUrl(HTTPS, ['t', 'captcha', 'qq', 'com'], '/TCaptcha.js')), true);
+    assert.equal(isAntiBotChallengeUrl(mkUrl(HTTPS, ['example', 'com'], '/cdn-cgi/challenge-platform/h/g')), true);
+    assert.equal(isAntiBotChallengeUrl(mkUrl(HTTPS, ['example', 'com'], '/docs')), false);
+
+    // High-risk login URL detection
+    assert.equal(isHighRiskLoginUrl(mkUrl(HTTPS, ['accounts', 'google', 'com'], '/v3/signin')), true);
+    assert.equal(isHighRiskLoginUrl(mkUrl(HTTPS, ['appleid', 'apple', 'com'], '/auth/authorize')), true);
+    assert.equal(isHighRiskLoginUrl(mkUrl(HTTPS, ['login', 'microsoftonline', 'com'], '/common/oauth2')), true);
+    assert.equal(isHighRiskLoginUrl(mkUrl(HTTPS, ['auth', 'openai', 'com'], '/authorize')), true);
+    assert.equal(isHighRiskLoginUrl(mkUrl(HTTPS, ['github', 'com'], '/login')), true);
+    assert.equal(isHighRiskLoginUrl(mkUrl(HTTPS, ['github', 'com'], '/sessions/two-factor')), true);
+    assert.equal(isHighRiskLoginUrl(mkUrl(HTTPS, ['github', 'com'], '/qingxingLi/Panvo')), false);
+    assert.equal(isHighRiskLoginUrl(mkUrl(HTTPS, ['www', 'reddit', 'com'], '/login')), true);
+    assert.equal(isHighRiskLoginUrl(mkUrl(HTTPS, ['www', 'reddit', 'com'], '/r/programming')), false);
+    assert.equal(isHighRiskLoginUrl(mkUrl(HTTPS, ['x', 'com'], '/i/flow/login')), true);
+    assert.equal(isHighRiskLoginUrl(mkUrl(HTTPS, ['claude', 'ai'], '/login')), true);
+
+    // Unified shouldDetachDebuggerForUrl
+    assert.equal(shouldDetachDebuggerForUrl(''), false);
+    assert.equal(shouldDetachDebuggerForUrl('about:blank'), false);
+    assert.equal(shouldDetachDebuggerForUrl(mkUrl(HTTPS, ['auth', 'openai', 'com'], '/u/login')), true);
+    assert.equal(shouldDetachDebuggerForUrl(mkUrl(HTTPS, ['challenges', 'cloudflare', 'com'], '/turnstile')), true);
+    assert.ok(ANTI_BOT_CDP_BLOCKED_ERR.startsWith('ANTI_BOT_CDP_BLOCKED:'));
+
+    // Auth / SSO / Turnstile URL coverage
+    assert.equal(isAuthUrl(mkUrl(HTTPS, ['tenant', 'auth0', 'com'], '/authorize')), true);
+    assert.equal(isAuthUrl(mkUrl(HTTPS, ['corp', 'okta', 'com'], '/login/login.htm')), true);
+    assert.equal(isAuthUrl(mkUrl(HTTPS, ['app', 'clerk', 'accounts', 'dev'], '/sign-in')), true);
+    assert.equal(isAuthUrl(mkUrl(HTTPS, ['open', 'feishu', 'cn'], '/open-apis/authen/v1/index')), true);
+    assert.equal(isAuthUrl(mkUrl(HTTPS, ['discord', 'com'], '/oauth2/authorize')), true);
+    assert.equal(isCrossSiteAuthOrPay(mkUrl(HTTPS, ['tenant', 'auth0', 'com'], '/authorize')), true);
+
+    // AI-managed window.open: OAuth/SSO and blank-feature popups must open as popup, normal links stay ai-inplace
+    const aiOAuth = classifyWindowOpen(mkUrl(HTTPS, ['accounts', 'google', 'com'], '/o/oauth2/v2/auth'), 'new-window', 'width=500,height=640', {
+      aiManaged: true,
+      isAuthUrl,
+      isCrossSiteAuthOrPay,
+    });
+    assert.equal(aiOAuth.mode, 'popup');
+    const aiBlankPopup = classifyWindowOpen('about:blank', 'new-window', 'width=520,height=680', {
+      aiManaged: true,
+      isAuthUrl,
+      isCrossSiteAuthOrPay,
+    });
+    assert.equal(aiBlankPopup.mode, 'popup');
+    assert.equal(aiBlankPopup.initialBlank, true);
+    const aiNormal = classifyWindowOpen(mkUrl(HTTPS, ['example', 'com'], '/article'), 'foreground-tab', '', {
+      aiManaged: true,
+      isAuthUrl,
+      isCrossSiteAuthOrPay,
+    });
+    assert.equal(aiNormal.mode, 'ai-inplace');
+  } finally {
+    Module._load = origLoad;
+  }
+
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'web-preload.js'), 'utf8');
+  const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'windows.js'), 'utf8');
+  const localCmdSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'local-cmd.js'), 'utf8');
+  const mcpSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'mcp.js'), 'utf8');
+  const extBridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ext-mcp-bridge.js'), 'utf8');
+
+  assert.ok(preloadSrc.includes('isAntiBotChallengeFrame()'), 'web-preload.js must detect anti-bot challenge frames');
+  assert.ok(preloadSrc.includes('navigator.userAgentData'), 'web-preload.js must align navigator.userAgentData brands/version');
+  assert.ok(preloadSrc.includes("if (!SKIP_CHALLENGE_PATCH && process.platform === 'darwin')"), 'web-preload.js must skip Passkey monkey-patch on challenge frames');
+  assert.ok(winSrc.includes("preload: path.join(SRC_DIR, 'web-preload.js')"), 'windows.js popup must load web-preload.js');
+  assert.ok(winSrc.includes('childWin.webContents.setUserAgent(ctx.DESKTOP_UA, ctx.getAcceptLanguages())'), 'windows.js popup must pass Accept-Language with setUserAgent');
+  assert.ok(winSrc.includes('if (t.aiManaged && shouldDetachDebuggerForUrl(navUrl))'), 'windows.js must detach CDP debugger on challenge/auth navigation');
+  assert.ok(localCmdSrc.includes('ANTI_BOT_CDP_BLOCKED_ERR'), 'local-cmd.js must guard CDP attach with ANTI_BOT_CDP_BLOCKED_ERR');
+  assert.ok(mcpSrc.includes('ANTI_BOT_CDP_BLOCKED_ERR'), 'mcp.js must guard ensureDebugger with ANTI_BOT_CDP_BLOCKED_ERR');
+  assert.ok(extBridgeSrc.includes('ANTI_BOT_CDP_BLOCKED_ERR'), 'ext-mcp-bridge.js must guard ext:cdp-attach/send-command with ANTI_BOT_CDP_BLOCKED_ERR');
+});

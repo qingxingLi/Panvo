@@ -2,10 +2,25 @@
 
 本文件记录 **Panvo** 的所有重要变更。
 
+## [1.0.10] - 2026-12-22
+
+### 新增
+- **反自动化与登录兼容性（一期 + 二期）**：新增统一规则模块 `src/main/anti-bot.js`，覆盖 Cloudflare Turnstile、DataDome、AWS WAF、PerimeterX、GeeTest、腾讯验证码、hCaptcha、reCAPTCHA、Arkose/FunCaptcha 及高风险登录页（Google、Apple、Microsoft、OpenAI、GitHub、Reddit、X、Claude）与主流 OAuth/SSO 域名；实现仅 HTTPS 注入标准 Chrome `Sec-CH-UA*` 请求头（`sessions.js`）、跨平台 `navigator.userAgentData` 对齐（`web-preload.js`），并在 `local-cmd`、MCP、扩展桥接全链路增加 `ANTI_BOT_CDP_BLOCKED` 保护。
+- **Muse 跨容器隔离权限策略**：访问其他 AI 容器时默认只读，执行跨容器写/控制操作强制弹窗确认，严禁访问个人与无痕窗口。
+
+### 改进
+- **AI 托管窗口 OAuth 弹窗兼容**：允许 AI 托管窗口内的 OAuth/SSO 与带特性参数的 `about:blank` 登录弹窗以真实弹窗打开（保留 `window.opener` 与 `postMessage`），弹窗同步加载 `web-preload.js`、透传 `Accept-Language`，并在跳转验证/高风险登录页时自动断开 CDP。
+- **Gateway 快照瘦身与防超时**：精简 `/page/snapshot` 与 `/page/read` 输出（过滤页脚/ICP/SEO 噪声、默认聚焦视口交互节点），消除 Gateway 意外弹出前景窗口，并为 `/page/snapshot`、`/page/read`、`/page/screenshot` 增加超时快速降级返回。
+- **双语 Release Notes 优先读取 CHANGELOG**：优化 `scripts/gen-release-notes.js`，优先提取 `CHANGELOG.zh-CN.md` 与 `CHANGELOG.md` 对应版本章节，避免英文提交标题混入中文发布说明。
+
+### 修复
+- **AI 窗口 HUD「接管」按钮失效**：修复 `__PANVO_HUD_ACT__` 控制台消息桥接并同步 PiP 滚轮遮罩状态（`muse-hud.js`、`windows.js`、`mcp.js`），确保接管按钮点击稳定生效。
+
 ## [1.0.9] - 2026-12-22
 
 ### 新增
 - **顶层主题切换光晕与波前同步擦除过渡**：新增顶层 `WebContentsView` 主题切换光晕叠加层（约 1.2s，不冻结、不模糊前景网页），并与网页自上而下的 GPU 擦除暗色适配过渡按波前同步。
+- **Muse 置顶磨砂未读提醒横幅**：将 Muse 未读提醒升级为 macOS 风格置顶磨砂横幅，支持平滑排队展示。
 - **地址栏自动补全、顶部进度条与链接预览**：新增 `.addr` 地址栏历史/书签自动补全、顶部平滑加载进度条、前后台标签打开区分以及悬停链接预览。
 - **Windows 双模式 E2E 冒烟测试套件**：新增 Windows 核显实机与 CI Playwright Electron E2E 冒烟测试套件（`scripts/win-e2e-smoke.js`、`scripts/run-win-test.bat`、`.github/workflows/win-e2e.yml`）。
 - **Windows 托盘提示与菜单**：新增 Windows 最小化托盘提示与托盘菜单。
@@ -17,9 +32,11 @@
 - **更新说明本地化与 README 精简**：**设置 → 关于 → 当前版本更新说明** 支持按界面语言优先读取 `CHANGELOG.zh-CN.md`（英文回退 `CHANGELOG.md`），并将两份文件同步打入 macOS 与 Windows 安装包；移除 `README.md` 与 `README.zh-CN.md` 中的硬编码版本号，下载说明改用通配符。
 
 ### 修复
+- **AI 小窗焦点与输入法保护**：修复 AI 浏览器操作期间影响迷你窗焦点与输入法状态的问题。
 - **Muse 最小化未读提醒与统一弹窗样式**：基于 `MutationObserver`（消费 `mutSeq` 并在 `stopMuseOrbPoll` 时断开）打通 Muse 最小化未读提醒，并将应用内未读弹窗统一为 Panvo 标准 `.panvo-alert` 样式。
 - **GLSL `#define` 转义与窗口切换器图标**：修复 `themeSweepView` 内联脚本中的 GLSL `#define` 换行转义，消除主题切换时对前景网页的冻结，并统一窗口切换器图标来源。
 - **冷启动 IPC 死锁与 AI 小窗隔离**：修复 MV3 Service Worker `crx-i18n-bundle` 同步 IPC 死锁导致的 30 秒冷启动延迟，加固 Muse 通道页挂载与双端补丁打包，并统一 AI 小窗操作拦截与站点配置隔离。
+- **CI 与跨平台单测**：CI 运行单测前通过 `npm ci` 安装依赖，并在 `win32` 下兼容 POSIX `0600` 文件权限断言。
 
 ## [1.0.8] - 2026-12-21
 

@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { captureAxSnapshot, resolveRefPoint } = require('./mcp-ax');
 const { WRITE_TOOLS, ALL_SCOPES } = require('./mcp-tools');
 const { showMuseHud, showMuseTakeoverHud, syncAiPipWheelGuard, withMuseHudHidden, withAiCdpInputBypass } = require('./muse-hud');
+const { shouldDetachDebuggerForUrl, ANTI_BOT_CDP_BLOCKED_ERR } = require('./anti-bot');
 
 const CMD_HOST = 'cmd.panvo.local';
 const LOOPBACK_HOST = '127.0.0.1';
@@ -92,7 +93,7 @@ function isAllowedLocalCmdInitiator(ctx, details) {
   }
   if (details.resourceType === 'mainFrame' && wcId) {
     const tw = ctx?.winsByWcId?.get?.(wcId);
-    if (tw && isMuseOrAiTab(ctx, tw) && isAllowedGatewayNavOrigin(ctx, initiator)) {
+    if (tw && isMuseOwnTab(ctx, tw) && isAllowedGatewayNavOrigin(ctx, initiator)) {
       return true;
     }
   }
@@ -305,12 +306,24 @@ function getProfileName(ctx, profileId) {
   return hit?.name || profileId;
 }
 
-function isMuseOrAiTab(ctx, tw) {
+function isMuseOwnTab(ctx, tw) {
   if (!tw || tw._closed || tw.incognito) return false;
   const wc = tw.view?.webContents;
   if (!wc || wc.isDestroyed()) return false;
   const museProfId = ctx.getMuseProfileId?.() || 'muse';
-  return !!(tw.aiManaged || tw.aiOwnerClientId === 'muse' || (tw.profileId && tw.profileId === museProfId));
+  if (tw.aiOwnerClientId && tw.aiOwnerClientId !== 'muse') return false;
+  return !!(tw.aiOwnerClientId === 'muse' || (tw.profileId && tw.profileId === museProfId));
+}
+
+function isMuseOrAiTab(ctx, tw) {
+  if (!tw || tw._closed || tw.incognito) return false;
+  const wc = tw.view?.webContents;
+  if (!wc || wc.isDestroyed()) return false;
+  return !!(isMuseOwnTab(ctx, tw) || tw.aiManaged);
+}
+
+function getTabOwnerLabel(t) {
+  return String(t?.aiOwnerClientName || t?.aiOwnerClientId || '其他 AI');
 }
 
 function getTargetIdParam(params) {
@@ -328,6 +341,7 @@ function listOpenTabs(ctx) {
   for (const [id, t] of ctx.wins.entries()) {
     if (!isMuseOrAiTab(ctx, t)) continue;
     const wc = t.view.webContents;
+    const own = isMuseOwnTab(ctx, t);
     tabs.push({
       id,
       title: String(t.title || wc.getTitle() || '').slice(0, 120),
@@ -336,6 +350,9 @@ function listOpenTabs(ctx) {
       profileId: t.profileId || '',
       container: getProfileName(ctx, t.profileId),
       aiManaged: !!t.aiManaged,
+      owner: own ? 'Muse' : getTabOwnerLabel(t),
+      crossContainer: !own,
+      access: own ? 'read_write' : 'read_only',
       location: t.aiLocation || (t.aiPip ? 'pip' : 'desktop'),
       privacyLocked: isTabPrivacyLocked(ctx, id, t),
     });
@@ -351,6 +368,9 @@ function compactOpenTabs(ctx) {
     url: t.url,
     focused: t.focused,
     container: t.container,
+    owner: t.owner,
+    crossContainer: t.crossContainer,
+    access: t.access,
     location: t.location,
     privacyLocked: t.privacyLocked,
   }));
@@ -358,27 +378,26 @@ function compactOpenTabs(ctx) {
 
 function resolveTargetTab(ctx, idParam) {
   const hasExplicitId = idParam !== null && idParam !== undefined && String(idParam).trim() !== '';
-  const museProfId = ctx.getMuseProfileId?.() || 'muse';
   let id = hasExplicitId ? Number(idParam) : null;
   let t = hasExplicitId && Number.isFinite(id) ? ctx.wins.get(id) : null;
   if (hasExplicitId && t && !t._closed && !t.incognito && !isMuseOrAiTab(ctx, t)) {
-    return { error: 'FORBIDDEN_PERSONAL_WINDOW', id, message: '仅允许访问 Muse / AI 隔离容器内的窗口，禁止跨容器访问个人窗口' };
+    return { error: 'FORBIDDEN_PERSONAL_WINDOW', id, message: '仅允许访问 AI 隔离容器内的窗口，禁止跨容器访问个人窗口' };
   }
   if (!hasExplicitId) {
-    if (_lastMuseWinId != null && isMuseOrAiTab(ctx, ctx.wins.get(_lastMuseWinId))) {
+    if (_lastMuseWinId != null && isMuseOwnTab(ctx, ctx.wins.get(_lastMuseWinId))) {
       id = _lastMuseWinId;
       t = ctx.wins.get(id);
     }
     if (!t) {
       const focused = Number.isFinite(Number(ctx.focusedId)) ? ctx.wins.get(Number(ctx.focusedId)) : null;
-      if (isMuseOrAiTab(ctx, focused)) {
+      if (isMuseOwnTab(ctx, focused)) {
         id = Number(ctx.focusedId);
         t = focused;
       }
     }
     if (!t) {
       const entries = [...ctx.wins.entries()].reverse();
-      const museHit = entries.find(([, tw]) => isMuseOrAiTab(ctx, tw) && (tw.aiOwnerClientId === 'muse' || (tw.profileId && tw.profileId === museProfId)));
+      const museHit = entries.find(([, tw]) => isMuseOwnTab(ctx, tw));
       const aiHit = museHit || entries.find(([, tw]) => isMuseOrAiTab(ctx, tw));
       if (aiHit) {
         id = aiHit[0];
@@ -390,10 +409,13 @@ function resolveTargetTab(ctx, idParam) {
   if (isTabPrivacyLocked(ctx, id, t)) return { error: 'PRIVACY_LOCKED', id, message: '该窗口处于隐私锁/人工接管状态，已拒绝 AI 读取与操作' };
   const wc = t.view?.webContents;
   if (!wc || wc.isDestroyed()) return { error: 'WEBCONTENTS_DESTROYED', id };
-  return { id, t, wc };
+  const own = isMuseOwnTab(ctx, t);
+  return { id, t, wc, crossContainer: !own, owner: own ? 'Muse' : getTabOwnerLabel(t) };
 }
 
-async function checkBridgePerm(ctx, method, winId, summary) {
+async function checkBridgePerm(ctx, method, winId, summary, opts = {}) {
+  const forceAsk = !!opts.forceAsk;
+  const crossContainerOwner = String(opts.crossContainerOwner || '');
   if (typeof ctx.checkMuseCdpPermission === 'function') {
     return await ctx.checkMuseCdpPermission({
       method,
@@ -401,9 +423,50 @@ async function checkBridgePerm(ctx, method, winId, summary) {
       summary,
       clientId: 'ext_bridge',
       clientName: 'Muse (本地网关)',
+      forceAsk,
+      crossContainerOwner,
     });
   }
+  if (forceAsk) {
+    return {
+      allowed: false,
+      reason: `FORBIDDEN_CROSS_CONTAINER: 跨容器操作「${crossContainerOwner || '其他 AI'}」窗口需要用户弹窗确认`,
+    };
+  }
   return { allowed: true };
+}
+
+async function checkTargetWritePerm(ctx, target, method, summary, auditTool, routePath) {
+  const cross = !!target?.crossContainer;
+  const owner = target?.owner || '其他 AI';
+  const effectiveSummary = cross
+    ? `Muse 请求跨容器操作「${owner}」的窗口 #${target.id}：${summary}`
+    : summary;
+  const perm = await checkBridgePerm(
+    ctx,
+    method,
+    target.id,
+    effectiveSummary,
+    cross ? { forceAsk: true, crossContainerOwner: owner } : {},
+  );
+  if (!perm.allowed) {
+    return {
+      denied: true,
+      response: {
+        ...makeJsonPage(false, {
+          ok: false,
+          error: cross ? 'CROSS_CONTAINER_DENIED' : 'PERMISSION_DENIED',
+          id: target.id,
+          ...(cross ? { owner, crossContainer: true } : {}),
+          reason: perm.reason,
+        }),
+        winId: target.id,
+        auditTool,
+        summary: `[local-cmd] ${routePath} ${cross ? '跨容器操作被拒绝' : '被拒绝'}`,
+      },
+    };
+  }
+  return { denied: false };
 }
 
 function resolveMuseContainerId(ctx, containerParam) {
@@ -424,55 +487,226 @@ function validateHttpUrl(raw) {
   }
 }
 
-async function capturePageSnapshot(wc, id, maxChars = 12000) {
-  const limit = Math.max(2000, Math.min(40000, Number(maxChars) || 12000));
+function withCmdTimeout(promise, ms, fallbackValue = null) {
+  let timer = null;
+  return Promise.race([
+    Promise.resolve(promise).catch(() => fallbackValue),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(fallbackValue), ms);
+      if (timer.unref) timer.unref();
+    }),
+  ]).finally(() => { if (timer) clearTimeout(timer); });
+}
+
+const SNAPSHOT_TIMEOUT_SENTINEL = Symbol('snapshot_timeout');
+
+const PAGE_NOISE_LINE_PATTERNS = [
+  /(?:京|沪|粤|浙|苏|川|鲁|鄂|闽|湘|冀|豫|皖|津|渝|黑|吉|辽|晋|陕|甘|青|琼|贵|云|桂|宁|蒙|新|藏)ICP备\s*\d+/i,
+  /(?:公网安备|网公安备)\s*\d+/i,
+  /(?:网络文化经营许可证|信息网络传播视听节目许可证|广播电视节目制作经营许可证|增值电信业务经营许可证|互联网宗教信息服务许可证|电子营业执照|人服证字)/,
+  /(?:违法和不良信息举报|网络谣言曝光台|网上有害信息举报|算法推荐专项举报|体育饭圈专项举报|feedback@douyin\.com|400-140-2108)/i,
+  /^(?:广告投放|用户服务协议|隐私政策|账号找回|联系我们|加入我们|友情链接|站点地图|下载抖音|抖音电商|暂时没有更多了|关于我们|版权声明|侵权投诉)(?:\s*[|｜·]\s*(?:广告投放|用户服务协议|隐私政策|账号找回|联系我们|加入我们|友情链接|站点地图|下载抖音|抖音电商|网上有害信息举报|关于我们|版权声明|侵权投诉))*$/,
+  /^(?:©|Copyright)\s*\d{4}/i,
+];
+
+function isPageNoiseLine(line) {
+  if (!line) return true;
+  for (const re of PAGE_NOISE_LINE_PATTERNS) {
+    if (re.test(line)) return true;
+  }
+  // 过滤门户/短视频站点底部的 SEO 热门词条与长串话题堆砌
+  if (/^热门[:：]/.test(line) && (line.length > 80 || (line.match(/#/g) || []).length >= 2)) {
+    return true;
+  }
+  return false;
+}
+
+function cleanExtractedText(rawText, { maxChars = 1200 } = {}) {
+  const lines = String(rawText || '').replace(/\r\n?/g, '\n').split('\n');
+  const kept = [];
+  let prev = '';
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/[ \t]+/g, ' ').trim();
+    if (!line) {
+      if (kept.length && kept[kept.length - 1] !== '') kept.push('');
+      continue;
+    }
+    if (isPageNoiseLine(line)) continue;
+    if (line === prev) continue;
+    kept.push(line);
+    prev = line;
+  }
+  while (kept.length && kept[kept.length - 1] === '') kept.pop();
+  const cleaned = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const limit = Math.max(0, Number(maxChars) || 0);
+  return {
+    text: limit > 0 ? cleaned.slice(0, limit) : '',
+    totalLength: cleaned.length,
+  };
+}
+
+function buildDomSummaryExpr({ extractText = true, raw = false } = {}) {
+  return `(() => {
+    const title = document.title || '';
+    const url = location.href || '';
+    const metaDesc = document.querySelector('meta[name="description"]')?.content || '';
+    const headings = [...document.querySelectorAll('h1,h2,h3')].slice(0, 12)
+      .map(el => (el.innerText || '').trim()).filter(Boolean);
+    let rawText = '';
+    if (${extractText ? 'true' : 'false'}) {
+      if (${raw ? 'true' : 'false'}) {
+        rawText = (document.body?.innerText || '').trim();
+      } else {
+        const HUD_SEL = '#__panvo_muse_hud,[data-panvo-hud]';
+        const modalEls = [...document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"], [role="dialog"]')]
+          .filter(m => {
+            if (m.closest && m.closest(HUD_SEL)) return false;
+            const r = m.getBoundingClientRect();
+            const cs = window.getComputedStyle(m);
+            return r.width >= 120 && r.height >= 80 && cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+          });
+        const mainEl = document.querySelector('main, article, [role="main"]');
+        const mainTextLen = mainEl ? ((mainEl.innerText || '').trim().length) : 0;
+        const root = modalEls.length ? modalEls[modalEls.length - 1] : (mainTextLen >= 40 ? mainEl : document.body);
+        const excludeSel = modalEls.length
+          ? 'script,style,noscript,template,svg,#__panvo_muse_hud,[data-panvo-hud],[aria-hidden="true"]'
+          : 'footer,nav,aside,[role="contentinfo"],[role="navigation"],[role="banner"],script,style,noscript,template,svg,#__panvo_muse_hud,[data-panvo-hud],[aria-hidden="true"]';
+        if (root && typeof document.createTreeWalker === 'function') {
+          const parts = [];
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          let node;
+          let lastBlock = null;
+          while ((node = walker.nextNode())) {
+            const txt = (node.nodeValue || '').replace(/\\s+/g, ' ').trim();
+            if (!txt) continue;
+            const el = node.parentElement;
+            if (!el) continue;
+            if (el !== root && el.closest && el.closest(excludeSel)) continue;
+            const cs = window.getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+            const block = el.closest ? (el.closest('p,div,li,h1,h2,h3,h4,h5,h6,section,article,tr,dt,dd,blockquote') || el) : el;
+            if (parts.length && block !== lastBlock) parts.push('\\n');
+            else if (parts.length) parts.push(' ');
+            parts.push(txt);
+            lastBlock = block;
+          }
+          rawText = parts.join('').trim();
+        }
+        if (!rawText && root) rawText = (root.innerText || '').trim();
+      }
+    }
+    return {
+      title: title.slice(0, 200),
+      url: url.slice(0, 500),
+      description: metaDesc.slice(0, 240),
+      headings,
+      rawText,
+    };
+  })()`;
+}
+
+function parseBoolParam(val, defaultVal) {
+  if (val === null || val === undefined || val === '') return defaultVal;
+  const s = String(val).trim().toLowerCase();
+  if (s === '0' || s === 'false' || s === 'no') return false;
+  if (s === '1' || s === 'true' || s === 'yes') return true;
+  return defaultVal;
+}
+
+async function capturePageSnapshot(wc, id, optsOrMaxChars = {}, extraOpts = {}) {
+  const baseOpts = (optsOrMaxChars && typeof optsOrMaxChars === 'object')
+    ? optsOrMaxChars
+    : { maxChars: optsOrMaxChars };
+  const opts = { ...baseOpts, ...(extraOpts && typeof extraOpts === 'object' ? extraOpts : {}) };
+  const limit = Math.max(1000, Math.min(40000, Number(opts.maxChars) || 4500));
+  const maxNodes = Math.max(20, Math.min(400, Number(opts.maxNodes) || 140));
+  const query = opts.query ? String(opts.query).trim() : '';
+  const selector = opts.selector ? String(opts.selector).trim() : '';
+  const interactiveOnly = opts.interactiveOnly !== undefined ? Boolean(opts.interactiveOnly) : true;
+  const viewportOnly = opts.viewportOnly !== undefined ? Boolean(opts.viewportOnly) : true;
+  const axTimeoutMs = Math.max(200, Number(opts.axTimeoutMs) || 4500);
+  const domTimeoutMs = Math.max(200, Number(opts.domTimeoutMs) || 3000);
+  // query 定位场景默认不附带页面正文；常规快照默认返回精简降噪摘要（最多 1200 字），显式 includeText=1 返回完整限额，includeText=0 跳过
+  const textMode = opts.includeText === true
+    ? 'full'
+    : (opts.includeText === false ? 'none' : (query ? 'none' : 'summary'));
+  const textLimit = textMode === 'full' ? limit : (textMode === 'summary' ? Math.min(limit, 1200) : 0);
+
+  const cdpBlocked = shouldDetachDebuggerForUrl(typeof wc.getURL === 'function' ? wc.getURL() : '');
   let axText = '';
   let refCount = 0;
   let refMap = null;
-  try {
-    if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
-    const cdpSend = (m, p) => wc.debugger.sendCommand(m, p || {});
-    const axSnap = await withMuseHudHidden(wc, () => captureAxSnapshot(wc, cdpSend, { maxNodes: 350, interactiveOnly: false }));
-    const snapTreeText = axSnap && (axSnap.treeText || axSnap.text);
-    if (snapTreeText) {
-      axText = snapTreeText;
-      refCount = axSnap.refMap ? axSnap.refMap.size : 0;
-      refMap = axSnap.refMap || null;
-      if (refMap) _cmdRefMaps.set(id, refMap);
-    }
-  } catch {}
+  let scopedToModal = false;
+  let axTimedOut = false;
+  if (!cdpBlocked) {
+    try {
+      if (wc.debugger && !wc.debugger.isAttached()) wc.debugger.attach('1.3');
+      const cdpSend = wc.debugger ? ((m, p) => wc.debugger.sendCommand(m, p || {})) : null;
+      const axSnap = await withCmdTimeout(
+        withMuseHudHidden(wc, () => captureAxSnapshot(wc, cdpSend, {
+          maxNodes,
+          interactiveOnly,
+          viewportOnly,
+          query,
+          selector,
+          includeText: false,
+          focusModal: true,
+          hudAlreadyHidden: true,
+          axTimeoutMs: Math.min(2500, axTimeoutMs),
+        })),
+        axTimeoutMs,
+        SNAPSHOT_TIMEOUT_SENTINEL,
+      );
+      if (axSnap === SNAPSHOT_TIMEOUT_SENTINEL) {
+        axTimedOut = true;
+      } else {
+        const snapTreeText = axSnap && (axSnap.treeText || axSnap.text);
+        if (snapTreeText) {
+          axText = snapTreeText;
+          refCount = axSnap.refMap ? axSnap.refMap.size : 0;
+          refMap = axSnap.refMap || null;
+          scopedToModal = !!axSnap.scopedToModal;
+          if (refMap) _cmdRefMaps.set(id, refMap);
+        }
+      }
+    } catch {}
+  }
 
   let domSummary = null;
+  let domTimedOut = false;
   try {
-    domSummary = await wc.executeJavaScript(`(() => {
-      const title = document.title || '';
-      const url = location.href || '';
-      const metaDesc = document.querySelector('meta[name="description"]')?.content || '';
-      const headings = [...document.querySelectorAll('h1,h2,h3')].slice(0, 20)
-        .map(el => (el.innerText || '').trim()).filter(Boolean);
-      const rawText = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
-      return {
-        title: title.slice(0, 200),
-        url: url.slice(0, 500),
-        description: metaDesc.slice(0, 300),
-        headings,
-        text: rawText.slice(0, ${limit}),
-        textLength: rawText.length,
-      };
-    })()`, false).catch(() => null);
+    const domRes = await withCmdTimeout(
+      wc.executeJavaScript(
+        buildDomSummaryExpr({ extractText: textLimit > 0, raw: false }),
+        false
+      ),
+      domTimeoutMs,
+      SNAPSHOT_TIMEOUT_SENTINEL,
+    );
+    if (domRes === SNAPSHOT_TIMEOUT_SENTINEL) domTimedOut = true;
+    else domSummary = domRes;
   } catch {}
 
+  const cleaned = textLimit > 0
+    ? cleanExtractedText(domSummary?.rawText || '', { maxChars: textLimit })
+    : { text: '', totalLength: 0 };
+
+  const timedOut = axTimedOut || domTimedOut;
   return {
     ok: true,
     id,
-    title: domSummary?.title || wc.getTitle() || '',
-    url: domSummary?.url || wc.getURL() || '',
+    title: domSummary?.title || (typeof wc.getTitle === 'function' ? wc.getTitle() : '') || '',
+    url: domSummary?.url || (typeof wc.getURL === 'function' ? wc.getURL() : '') || '',
     description: domSummary?.description || '',
     headings: domSummary?.headings || [],
     refCount,
+    ...(scopedToModal ? { scopedToModal: true } : {}),
     axTree: axText.slice(0, limit),
-    text: domSummary?.text || '',
-    textLength: domSummary?.textLength || 0,
+    text: cleaned.text,
+    textLength: cleaned.totalLength,
+    ...(cdpBlocked
+      ? { cdpBlocked: true, warning: '当前页面为反自动化验证或高风险登录页，已自动跳过 CDP 附加，仅返回 DOM 摘要（如需操作请调用 /page/takeover）' }
+      : (timedOut ? { partial: true, warning: '页面主线程繁忙，已快速返回部分快照（可改用 /page/screenshot 查看画面）' } : {})),
   };
 }
 
@@ -486,7 +720,7 @@ async function resolveClickTarget(wc, id, { ref, selector, text, x, y }) {
     const cleanRef = String(ref).replace(/^@/, '').trim();
     const map = _cmdRefMaps.get(id);
     const entry = map?.get(cleanRef) || map?.get('@' + cleanRef);
-    if (entry) {
+    if (entry && !shouldDetachDebuggerForUrl(typeof wc.getURL === 'function' ? wc.getURL() : '')) {
       try {
         if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
         const pt = await resolveRefPoint(wc, (m, p) => wc.debugger.sendCommand(m, p || {}), entry);
@@ -728,9 +962,9 @@ function buildDocsPage(ctx) {
     routes: [
       { path: '/ping', tier: 'core', params: {}, desc: '连通性检测' },
       { path: '/batch', tier: 'core', params: { steps: 'JSON array e.g. ["/ping","/tab/list"] (max 12)', stopOnError: '0|1 (default 0)' }, desc: '单次导航顺序批量执行多条网关指令（steps 须为 JSON 数组）' },
-      { path: '/page/snapshot', tier: 'read', params: { id: 'optional winId', maxChars: 'optional' }, desc: '获取窗口无障碍树 (@eN 引用) 与正文摘要' },
+      { path: '/page/snapshot', tier: 'read', params: { id: 'optional winId', query: 'optional filter', selector: 'optional CSS', interactiveOnly: '1(default)|0', viewportOnly: '1(default)|0', includeText: 'summary(default)|0|1', maxNodes: '20..400 (default 140)', maxChars: '1000..40000 (default 4500)' }, desc: '获取窗口无障碍树 (@eN 引用，默认交互+视口内) 与降噪正文摘要' },
       { path: '/page/screenshot', tier: 'read', params: { id: 'optional winId', format: 'jpeg|png', raw: '0|1' }, desc: '窗口截图兜底（内嵌图片 + 元数据）' },
-      { path: '/page/read', tier: 'read', params: { id: 'optional winId', maxChars: 'optional' }, desc: '快速读取页面可见正文与标题' },
+      { path: '/page/read', tier: 'read', params: { id: 'optional winId', maxChars: '1000..40000 (default 12000)', raw: '0(default, cleaned)|1' }, desc: '读取页面主内容区降噪正文与标题' },
       { path: '/tab/list', tier: 'window', params: {}, desc: '列出打开的窗口及所属隔离容器' },
       { path: '/tab/open', tier: 'window', params: { url: 'required http/https', container: 'muse(default)|default' }, desc: '在 Muse 隔离容器中新建窗口' },
       { path: '/tab/close', tier: 'window', params: { id: 'required winId' }, desc: '关闭指定窗口' },
@@ -821,6 +1055,8 @@ function buildSettingsPage(ctx) {
 }
 
 function ensureDebugger(wc) {
+  const curUrl = typeof wc?.getURL === 'function' ? wc.getURL() : '';
+  if (shouldDetachDebuggerForUrl(curUrl)) throw new Error(ANTI_BOT_CDP_BLOCKED_ERR);
   if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
 }
 
@@ -1019,7 +1255,17 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
       return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_snapshot', summary: `[local-cmd] /page/snapshot 被拒绝` };
     }
     showMuseHud(ctx, target.t, 'snapshot');
-    const snap = await capturePageSnapshot(target.wc, target.id, params.get('maxChars'));
+    const includeTextRaw = params.get('includeText');
+    const snapOpts = {
+      maxChars: params.get('maxChars'),
+      maxNodes: params.get('maxNodes'),
+      query: params.get('query') || '',
+      selector: params.get('selector') || '',
+      interactiveOnly: parseBoolParam(params.get('interactiveOnly'), true),
+      viewportOnly: parseBoolParam(params.get('viewportOnly'), true),
+      ...(includeTextRaw !== null && includeTextRaw !== '' ? { includeText: parseBoolParam(includeTextRaw, false) } : {}),
+    };
+    const snap = await capturePageSnapshot(target.wc, target.id, snapOpts);
     return {
       ...makeJsonPage(true, snap, `Snapshot #${target.id}`),
       winId: target.id,
@@ -1038,17 +1284,30 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
       return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_snapshot', summary: `[local-cmd] /page/read 被拒绝` };
     }
     showMuseHud(ctx, target.t, 'read');
-    const limit = Math.max(1000, Math.min(40000, Number(params.get('maxChars')) || 16000));
-    const data = await target.wc.executeJavaScript(`(() => {
-      const txt = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
-      return {
-        ok: true,
-        title: (document.title || '').slice(0, 200),
-        url: (location.href || '').slice(0, 500),
-        text: txt.slice(0, ${limit}),
-        totalLength: txt.length,
-      };
-    })()`, false).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+    const limit = Math.max(1000, Math.min(40000, Number(params.get('maxChars')) || 12000));
+    const rawMode = parseBoolParam(params.get('raw'), false);
+    const dom = await withCmdTimeout(
+      target.wc.executeJavaScript(buildDomSummaryExpr({ extractText: true, raw: rawMode }), false)
+        .catch((e) => ({ __err: String(e?.message || e) })),
+      4000,
+      { __timeout: true },
+    );
+    const data = dom?.__timeout
+      ? { ok: false, error: 'READ_TIMEOUT', message: '页面主线程繁忙，读取正文超时（可改用 /page/screenshot 查看画面）' }
+      : (dom?.__err
+        ? { ok: false, error: dom.__err }
+        : (() => {
+            const out = rawMode
+              ? { text: String(dom?.rawText || '').slice(0, limit), totalLength: String(dom?.rawText || '').length }
+              : cleanExtractedText(dom?.rawText || '', { maxChars: limit });
+            return {
+              ok: true,
+              title: dom?.title || (typeof target.wc.getTitle === 'function' ? target.wc.getTitle() : '') || '',
+              url: dom?.url || (typeof target.wc.getURL === 'function' ? target.wc.getURL() : '') || '',
+              text: out.text,
+              totalLength: out.totalLength,
+            };
+          })());
     return {
       ...makeJsonPage(!!data?.ok, { id: target.id, ...data }),
       winId: target.id,
@@ -1075,15 +1334,18 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     let height = 0;
     await withMuseHudHidden(target.wc, async () => {
       try {
-        const img = await target.wc.capturePage();
-        const sz = img.getSize();
-        width = sz.width;
-        height = sz.height;
-        buf = fmt === 'png' ? img.toPNG() : img.toJPEG(quality);
-      } catch {
+        const img = await withCmdTimeout(target.wc.capturePage(), 4500, null);
+        if (img && typeof img.getSize === 'function') {
+          const sz = img.getSize();
+          width = sz.width;
+          height = sz.height;
+          buf = fmt === 'png' ? img.toPNG() : img.toJPEG(quality);
+        }
+      } catch {}
+      if ((!buf || !buf.length) && !shouldDetachDebuggerForUrl(typeof target.wc.getURL === 'function' ? target.wc.getURL() : '')) {
         try {
-          if (!target.wc.debugger.isAttached()) target.wc.debugger.attach('1.3');
-          const cdp = await target.wc.debugger.sendCommand('Page.captureScreenshot', { format: fmt, quality });
+          if (target.wc.debugger && !target.wc.debugger.isAttached()) target.wc.debugger.attach('1.3');
+          const cdp = await withCmdTimeout(target.wc.debugger.sendCommand('Page.captureScreenshot', { format: fmt, quality }), 4500, null);
           if (cdp?.data) buf = Buffer.from(cdp.data, 'base64');
         } catch {}
       }
@@ -1203,6 +1465,10 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     if (!isMuseOrAiTab(ctx, t)) {
       return { ...makeJsonPage(false, { ok: false, error: 'FORBIDDEN_PERSONAL_WINDOW', id }), summary: `[local-cmd] /tab/close 禁止关闭个人窗口 #${id}` };
     }
+    if (!isMuseOwnTab(ctx, t)) {
+      const gate = await checkTargetWritePerm(ctx, { id, t, crossContainer: true, owner: getTabOwnerLabel(t) }, 'Page.close', `关闭窗口 #${id}`, 'browser_close', '/tab/close');
+      if (gate.denied) return gate.response;
+    }
     _cmdRefMaps.delete(id);
     if (_lastMuseWinId === id) _lastMuseWinId = null;
     try { ctx.closeWin?.(id); } catch {}
@@ -1225,6 +1491,10 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     }
     if (!isMuseOrAiTab(ctx, t)) {
       return { ...makeJsonPage(false, { ok: false, error: 'FORBIDDEN_PERSONAL_WINDOW', id }), summary: `[local-cmd] /tab/switch 禁止切换到个人窗口 #${id}` };
+    }
+    if (!isMuseOwnTab(ctx, t)) {
+      const gate = await checkTargetWritePerm(ctx, { id, t, crossContainer: true, owner: getTabOwnerLabel(t) }, 'Page.bringToFront', `切换到窗口 #${id}`, 'browser_switch', '/tab/switch');
+      if (gate.denied) return gate.response;
     }
     ctx.focusedId = id;
     const wc = t.view?.webContents;
@@ -1258,6 +1528,10 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     if (!loc) {
       return { ...makeJsonPage(false, { ok: false, error: 'INVALID_LOCATION', message: 'location 必须是 drawer 或 desktop' }), winId: target.id, summary: '[local-cmd] /tab/location 参数无效' };
     }
+    if (target.crossContainer) {
+      const gate = await checkTargetWritePerm(ctx, target, 'Page.setWindowLocation', `调整窗口 #${target.id} 位置为 ${loc}`, 'browser_set_window_location', '/tab/location');
+      if (gate.denied) return gate.response;
+    }
     if (typeof ctx.mcpManager?.windowSurface?.setLocation !== 'function') {
       return { ...makeJsonPage(false, { ok: false, error: 'WINDOW_SURFACE_NOT_READY' }), winId: target.id, summary: '[local-cmd] /tab/location 窗口管理未就绪' };
     }
@@ -1276,8 +1550,8 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /tab/navigate ${target.error}` };
     const targetUrl = validateHttpUrl(params.get('url'));
     if (!targetUrl) return { ...makeJsonPage(false, { ok: false, error: 'INVALID_TARGET_URL' }), summary: '[local-cmd] /tab/navigate 无效 URL' };
-    const perm = await checkBridgePerm(ctx, 'Page.navigate', target.id, `Muse 将窗口 #${target.id} 跳转到 ${targetUrl.slice(0, 80)}`);
-    if (!perm.allowed) return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_navigate', summary: '[local-cmd] /tab/navigate 被拒绝' };
+    const gate = await checkTargetWritePerm(ctx, target, 'Page.navigate', `Muse 将窗口 #${target.id} 跳转到 ${targetUrl.slice(0, 80)}`, 'browser_navigate', '/tab/navigate');
+    if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, 'navigate', targetUrl.slice(0, 60));
     try { await target.wc.loadURL(targetUrl); } catch {}
     return {
@@ -1291,8 +1565,8 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
   if (pathname === '/tab/reload' || pathname === '/tab/back' || pathname === '/tab/forward') {
     const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] ${pathname} ${target.error}` };
-    const perm = await checkBridgePerm(ctx, 'Page.reload', target.id, `Muse 执行 ${pathname} (#${target.id})`);
-    if (!perm.allowed) return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_navigate', summary: `[local-cmd] ${pathname} 被拒绝` };
+    const gate = await checkTargetWritePerm(ctx, target, 'Page.reload', `Muse 执行 ${pathname} (#${target.id})`, 'browser_navigate', pathname);
+    if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, pathname.slice(5));
     if (pathname === '/tab/reload') target.wc.reload();
     else if (pathname === '/tab/back' && target.wc.navigationHistory?.canGoBack?.()) target.wc.navigationHistory.goBack();
@@ -1418,10 +1692,8 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
       ? Math.max(0, Math.min(1500, Math.round(Number(verifyMsRaw))))
       : 300;
     const desc = ref ? `引用 @${ref.replace(/^@/, '')}` : (selector ? `选择器 ${selector}` : (text ? `文本「${text}」` : `坐标 (${x},${y})`));
-    const perm = await checkBridgePerm(ctx, 'Input.dispatchMouseEvent', target.id, `Muse 请求点击窗口 #${target.id} 中的 ${desc}`);
-    if (!perm.allowed) {
-      return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_click', summary: `[local-cmd] /page/click 被拒绝` };
-    }
+    const gate = await checkTargetWritePerm(ctx, target, 'Input.dispatchMouseEvent', `Muse 请求点击窗口 #${target.id} 中的 ${desc}`, 'browser_click', '/page/click');
+    if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, 'click', desc);
     const pt = await resolveClickTarget(target.wc, target.id, { ref, selector, text, x, y });
     if (!pt) {
@@ -1470,10 +1742,8 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     const selector = params.get('selector') || '';
     const clear = params.get('clear') === '1' || params.get('clear') === 'true';
     const submit = params.get('submit') === '1' || params.get('submit') === 'true';
-    const perm = await checkBridgePerm(ctx, 'Input.insertText', target.id, `Muse 请求在窗口 #${target.id} 输入文本（${textVal.length} 字）${submit ? '并提交' : ''}`);
-    if (!perm.allowed) {
-      return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_type', summary: `[local-cmd] /page/type 被拒绝` };
-    }
+    const gate = await checkTargetWritePerm(ctx, target, 'Input.insertText', `Muse 请求在窗口 #${target.id} 输入文本（${textVal.length} 字）${submit ? '并提交' : ''}`, 'browser_type', '/page/type');
+    if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, 'type');
     if (ref || selector) {
       const pt = await resolveClickTarget(target.wc, target.id, { ref, selector });
@@ -1502,10 +1772,8 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/key ${target.error}` };
     const key = String(params.get('key') || '').trim();
     if (!key) return { ...makeJsonPage(false, { ok: false, error: 'MISSING_KEY' }), summary: '[local-cmd] /page/key 缺少 key' };
-    const perm = await checkBridgePerm(ctx, 'Input.dispatchKeyEvent', target.id, `Muse 请求在窗口 #${target.id} 按下按键 ${key}`);
-    if (!perm.allowed) {
-      return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_key', summary: `[local-cmd] /page/key 被拒绝` };
-    }
+    const gate = await checkTargetWritePerm(ctx, target, 'Input.dispatchKeyEvent', `Muse 请求在窗口 #${target.id} 按下按键 ${key}`, 'browser_key', '/page/key');
+    if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, 'key', key);
     await cdpPressKey(target.wc, key);
     return { ...makeJsonPage(true, { ok: true, id: target.id, key }), winId: target.id, auditTool: 'browser_key', summary: `[local-cmd] /page/key #${target.id} (${key})` };
@@ -1519,6 +1787,10 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     let dir = String(params.get('dir') || '').toLowerCase();
     if (!dir) dir = (Number.isFinite(parsedAmt) && parsedAmt < 0) ? 'up' : 'down';
     const amount = Math.max(50, Math.min(5000, Number.isFinite(parsedAmt) && parsedAmt !== 0 ? Math.abs(parsedAmt) : 600));
+    if (target.crossContainer) {
+      const gate = await checkTargetWritePerm(ctx, target, 'Input.dispatchMouseEvent', `滚动窗口 #${target.id} (${dir})`, 'browser_scroll', '/page/scroll');
+      if (gate.denied) return gate.response;
+    }
     showMuseHud(ctx, target.t, 'scroll', dir);
     await target.wc.executeJavaScript(`(() => {
       const d = ${JSON.stringify(dir)};
@@ -1536,10 +1808,8 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/eval ${target.error}` };
     const code = String(params.get('code') || '').trim();
     if (!code) return { ...makeJsonPage(false, { ok: false, error: 'MISSING_CODE' }), summary: '[local-cmd] /page/eval 缺少 code' };
-    const perm = await checkBridgePerm(ctx, 'Runtime.evaluate', target.id, `Muse 请求在窗口 #${target.id} 执行页面脚本（${code.length} 字）`);
-    if (!perm.allowed) {
-      return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', reason: perm.reason }), winId: target.id, auditTool: 'browser_eval', summary: `[local-cmd] /page/eval 被拒绝` };
-    }
+    const gate = await checkTargetWritePerm(ctx, target, 'Runtime.evaluate', `Muse 请求在窗口 #${target.id} 执行页面脚本（${code.length} 字）`, 'browser_eval', '/page/eval');
+    if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, 'eval');
     try {
       const val = await target.wc.executeJavaScript(code, false);
@@ -1553,6 +1823,10 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/takeover ${target.error}` };
     const reason = String(params.get('reason') || '需要你人工操作（如登录、扫码或验证）').slice(0, 200);
+    if (target.crossContainer) {
+      const gate = await checkTargetWritePerm(ctx, target, 'Page.requestTakeover', `请求接管窗口 #${target.id}`, 'browser_request_takeover', '/page/takeover');
+      if (gate.denied) return gate.response;
+    }
     target.t.humanTakeover = true;
     syncAiPipWheelGuard(target.t);
     showMuseTakeoverHud(ctx, target.t, reason);
@@ -1791,6 +2065,8 @@ module.exports = {
   startLocalCmdServer,
   stopLocalCmdServer,
   handleLocalCmd,
+  capturePageSnapshot,
+  cleanExtractedText,
   sanitizeDomain,
   parseWhitelist,
   sanitizeFontFamily,

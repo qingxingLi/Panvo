@@ -26,3 +26,8 @@
   2. 启动恢复上次工作区（自动还原退出前打开的窗口位置与尺寸）；
   3. 单站点独立多开会话（多账号隔离容器，支持工作号/个人号同时在线）。
 - 计划中（视频解码与 DRM 插件支持）：官方开源 Electron 预编译包默认仅内置 VP8/VP9/AV1/Opus 开源解码器，不含专有 H.264/AAC（AVC）与 Widevine CDM（DRM 版权视频，如部分 B 站 AVC 流/Netflix/腾讯视频）。后续规划切换至含专有编解码器与 Widevine 的 Electron 构建（如 Castlabs Electron for Content Security / 自定义开启 `proprietary_codecs=true` 的 Chromium 构建）以实现全站 100% 原生视频播放。
+- 1.0.10（已完成）：反自动化与登录兼容性一/二期（`anti-bot.js`、HTTPS 作用域 `Sec-CH-UA*`、`navigator.userAgentData` 对齐、AI 窗口 OAuth 弹窗兼容、全链路 CDP 保护）、Muse 跨容器权限策略、HUD「接管」按钮修复、Gateway 快照瘦身与防超时、`scripts/gen-release-notes.js` 优先读取双语 CHANGELOG。
+- 1.0.11 / 下一阶段计划（扩展生态合规与 Chrome 商店直装）：
+  1. 从仓库与安装包中剥离内置魔改扩展（`extensions/muse-panvo-mod`），改为 Panvo 商店插件分类由用户自行安装官方原版；
+  2. 将小窗抽屉壳与通用 Electron MV3 兼容层沉淀到 Panvo 宿主层，服务所有侧边栏/高权限 Chrome 扩展；
+  3. 接入 Google Chrome Web Store 官方 CRX 直装链路（支持在 Panvo 内浏览商店页一键安装原版扩展，保留本地目录/ZIP 离线安装兜底）。

@@ -2252,6 +2252,11 @@ function initMuseDrawer(ctx) {
       ev.preventDefault();
     });
     cwc.setWindowOpenHandler(({ url: cu }) => {
+      if (isLocalCmdUrl(cu) || isLocalCmdLoopbackUrl(cu)) {
+        const target = getLocalCmdRedirectUrl(cu) || cu;
+        if (!cwc.isDestroyed()) cwc.loadURL(target).catch(() => {});
+        return { action: 'deny' };
+      }
       if (cu && /^https?:/i.test(cu) && ctx.win && !ctx.win.isDestroyed()) {
         ctx.win.webContents.send('open-window', { url: cu });
       }
@@ -3709,6 +3714,17 @@ function initMuseDrawer(ctx) {
       }
     });
     pwc.setWindowOpenHandler(({ url: cu }) => {
+      if (isLocalCmdUrl(cu) || isLocalCmdLoopbackUrl(cu)) {
+        startLocalCmdServer(ctx).then(() => {
+          const cv = ensureCmdChannelView();
+          const targetWc = cv?.webContents;
+          if (cv && targetWc && !targetWc.isDestroyed()) {
+            try { cv.setVisible(false); } catch {}
+            targetWc.loadURL(getLocalCmdRedirectUrl(cu) || cu).catch(() => {});
+          }
+        }).catch(() => {});
+        return { action: 'deny' };
+      }
       if (cu && !cu.startsWith('javascript:') && cu !== 'about:blank' && ctx.win && !ctx.win.isDestroyed()) {
         ctx.win.webContents.send('open-window', isMuse ? { url: cu, profileId: '', forceNew: true } : { url: cu });
         if (isMuse) {

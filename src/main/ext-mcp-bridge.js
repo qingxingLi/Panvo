@@ -7,6 +7,7 @@ const path = require('path');
 const os = require('os');
 const { CMD_HOST, getLocalCmdBootTag, isLocalCmdLoopbackUrl } = require('./local-cmd');
 const { withAiCdpInputBypass } = require('./muse-hud');
+const { shouldDetachDebuggerForUrl, ANTI_BOT_CDP_BLOCKED_ERR } = require('./anti-bot');
 
 const BRIDGE_CLIENT_ID = 'ext_bridge';
 const BRIDGE_CLIENT_NAME = 'Muse (扩展桥接)';
@@ -23,6 +24,38 @@ const HARMLESS_SNAPSHOT_CDP = new Set([
   'Runtime.releaseObjectGroup',
   'DOM.enable',
   'Accessibility.enable',
+]);
+
+const READ_ONLY_BRIDGE_CDP = new Set([
+  ...HARMLESS_SNAPSHOT_CDP,
+  'DOM.disable',
+  'DOM.getDocument',
+  'DOM.querySelector',
+  'DOM.querySelectorAll',
+  'DOM.describeNode',
+  'DOM.getBoxModel',
+  'DOM.getOuterHTML',
+  'DOM.getAttributes',
+  'DOM.resolveNode',
+  'DOM.getContentQuads',
+  'DOM.getFrameOwner',
+  'DOM.requestChildNodes',
+  'DOM.getFlattenedDocument',
+  'Accessibility.disable',
+  'Accessibility.getFullAXTree',
+  'Accessibility.getPartialAXTree',
+  'Accessibility.getRootAXNode',
+  'Accessibility.getChildAXNodes',
+  'Page.disable',
+  'Page.getFrameTree',
+  'Page.getLayoutMetrics',
+  'Page.getNavigationHistory',
+  'Page.captureScreenshot',
+  'Page.captureSnapshot',
+  'CSS.enable',
+  'CSS.disable',
+  'CSS.getComputedStyleForNode',
+  'CSS.getMatchedStylesForNode',
 ]);
 
 function mapCdpToMcpTool(method) {
@@ -56,10 +89,20 @@ function summarizeCdp(method, params) {
   return `[扩展桥接] ${m}`;
 }
 
-function isAllowedAiTarget(ctx, t) {
+function isMuseOwnTarget(ctx, t) {
   if (!t || t._closed || t.incognito) return false;
   const museProfId = ctx.getMuseProfileId?.() || 'muse';
-  return !!(t.aiManaged || t.aiOwnerClientId === 'muse' || (t.profileId && t.profileId === museProfId));
+  if (t.aiOwnerClientId && t.aiOwnerClientId !== 'muse') return false;
+  return !!(t.aiOwnerClientId === 'muse' || (t.profileId && t.profileId === museProfId));
+}
+
+function isAllowedAiTarget(ctx, t) {
+  if (!t || t._closed || t.incognito) return false;
+  return !!(isMuseOwnTarget(ctx, t) || t.aiManaged);
+}
+
+function getTargetOwnerLabel(t) {
+  return String(t?.aiOwnerClientName || t?.aiOwnerClientId || '其他 AI');
 }
 
 function validateCdpUploadFiles(files) {
@@ -104,14 +147,15 @@ function resolveTargetWindow(ctx, target = {}) {
     for (const [winId, t] of ctx.wins.entries()) {
       const wc = t?.view?.webContents;
       if (wc && !wc.isDestroyed() && wc.id === tabId) {
-        if (!isAllowedAiTarget(ctx, t)) throw new Error('FORBIDDEN: 禁止扩展桥接访问个人或无痕窗口');
+        if (!isAllowedAiTarget(ctx, t)) throw new Error('FORBIDDEN: 仅允许访问 AI 隔离容器窗口，禁止访问个人窗口');
         if (t.humanTakeover) throw new Error('PRIVACY_LOCKED: 该窗口正在人工隐私接管中');
-        return { winId, t, wc };
+        const own = isMuseOwnTarget(ctx, t);
+        return { winId, t, wc, crossContainer: !own, owner: own ? 'Muse' : getTargetOwnerLabel(t) };
       }
     }
     const cwc = ctx.cmdChannelView?.webContents;
     if (cwc && !cwc.isDestroyed() && cwc.id === tabId) {
-      return { winId: null, t: null, wc: cwc, isCmdChannel: true };
+      return { winId: null, t: null, wc: cwc, isCmdChannel: true, crossContainer: false, owner: 'Muse' };
     }
   }
   if (ctx.focusedId && ctx.wins.has(ctx.focusedId)) {
@@ -119,7 +163,8 @@ function resolveTargetWindow(ctx, target = {}) {
     const wc = t?.view?.webContents;
     if (wc && !wc.isDestroyed() && isAllowedAiTarget(ctx, t)) {
       if (t.humanTakeover) throw new Error('PRIVACY_LOCKED: 该窗口正在人工隐私接管中');
-      return { winId: ctx.focusedId, t, wc };
+      const own = isMuseOwnTarget(ctx, t);
+      return { winId: ctx.focusedId, t, wc, crossContainer: !own, owner: own ? 'Muse' : getTargetOwnerLabel(t) };
     }
   }
   return null;
@@ -198,6 +243,7 @@ function registerExtMcpBridge(ctx) {
     for (const [winId, t] of ctx.wins.entries()) {
       const wc = t?.view?.webContents;
       if (!wc || wc.isDestroyed() || !isAllowedAiTarget(ctx, t)) continue;
+      const own = isMuseOwnTarget(ctx, t);
       out.push({
         id: String(wc.id),
         tabId: wc.id,
@@ -206,6 +252,9 @@ function registerExtMcpBridge(ctx) {
         title: t.title || wc.getTitle() || '',
         url: t.url || wc.getURL() || '',
         attached: wc.debugger.isAttached(),
+        owner: own ? 'Muse' : getTargetOwnerLabel(t),
+        crossContainer: !own,
+        access: own ? 'read_write' : 'read_only',
       });
     }
     const cwc = ctx.cmdChannelView?.webContents;
@@ -231,7 +280,19 @@ function registerExtMcpBridge(ctx) {
     trackSubscriber(event.sender);
     const resolved = resolveTargetWindow(ctx, target);
     if (!resolved) throw new Error('Target tab not found');
-    const { winId, wc } = resolved;
+    const { winId, wc, isCmdChannel } = resolved;
+    const curUrl = typeof wc?.getURL === 'function' ? wc.getURL() : '';
+    if (!isCmdChannel && shouldDetachDebuggerForUrl(curUrl)) {
+      recordAudit({
+        winId,
+        tool: 'browser_snapshot',
+        summary: `[扩展桥接] debugger.attach blocked (${curUrl.slice(0, 120)})`,
+        status: 'denied',
+        error: ANTI_BOT_CDP_BLOCKED_ERR,
+        durationMs: 0,
+      });
+      throw new Error(ANTI_BOT_CDP_BLOCKED_ERR);
+    }
     wireDebuggerEvents(winId, wc);
     const t0 = Date.now();
     try {
@@ -286,6 +347,11 @@ function registerExtMcpBridge(ctx) {
     const resolved = resolveTargetWindow(ctx, target);
     if (!resolved) throw new Error('Target tab not found');
     const { winId, wc, isCmdChannel } = resolved;
+    const curUrl = typeof wc?.getURL === 'function' ? wc.getURL() : '';
+    if (!isCmdChannel && shouldDetachDebuggerForUrl(curUrl)) {
+      try { if (wc.debugger?.isAttached?.()) wc.debugger.detach(); } catch {}
+      throw new Error(ANTI_BOT_CDP_BLOCKED_ERR);
+    }
     wireDebuggerEvents(winId, wc);
 
     const methodStr = String(method || '').trim();
@@ -296,32 +362,45 @@ function registerExtMcpBridge(ctx) {
     const summary = summarizeCdp(methodStr, commandParams);
     const t0 = Date.now();
     const isHarmless = HARMLESS_SNAPSHOT_CDP.has(methodStr);
+    const isCrossContainer = !!(resolved.crossContainer && !isCmdChannel);
+    const isReadOnlyMethod = READ_ONLY_BRIDGE_CDP.has(methodStr);
+    const needCrossContainerApproval = isCrossContainer && !isReadOnlyMethod;
+    const effectiveSummary = needCrossContainerApproval
+      ? `[跨容器:${resolved.owner}] ${summary}`
+      : summary;
 
-    // Muse 独立权限直通（O(1) 判定，不再与 MCP toolPermissions 耦合；无害生命周期命令直接放行）
-    if (!isHarmless) {
+    // Muse 独立权限直通（O(1) 判定；跨容器写/控制操作强制弹窗确认）
+    if (!isHarmless || needCrossContainerApproval) {
       let check = null;
       if (typeof ctx.checkMuseCdpPermission === 'function') {
         check = await ctx.checkMuseCdpPermission({
           method: methodStr,
           winId,
-          summary,
+          summary: effectiveSummary,
           clientId: BRIDGE_CLIENT_ID,
           clientName: BRIDGE_CLIENT_NAME,
+          forceAsk: needCrossContainerApproval,
+          crossContainerOwner: needCrossContainerApproval ? resolved.owner : '',
         });
+      } else if (needCrossContainerApproval) {
+        check = {
+          allowed: false,
+          reason: `FORBIDDEN_CROSS_CONTAINER: 跨容器操作「${resolved.owner}」窗口需要用户弹窗确认`,
+        };
       } else if (ctx.mcpManager?.checkBridgePermission) {
         check = await ctx.mcpManager.checkBridgePermission({
           clientId: BRIDGE_CLIENT_ID,
           clientName: BRIDGE_CLIENT_NAME,
           winId,
           toolName,
-          summary,
+          summary: effectiveSummary,
         });
       }
       if (check && !check.allowed) {
         recordAudit({
           winId,
           tool: toolName,
-          summary,
+          summary: effectiveSummary,
           status: 'error',
           error: check.reason || 'TOOL_PERMISSION_DENIED',
           durationMs: Date.now() - t0,

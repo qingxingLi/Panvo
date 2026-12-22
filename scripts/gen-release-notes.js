@@ -119,11 +119,29 @@ function formatLine(item, shortHash, repo, lang) {
   return `- ${prefix}${scope}${body}${ref}`;
 }
 
-function renderLangBlock({ tag, buckets, repo, lang }) {
+function extractChangelogSection(fileName, tag) {
+  const ver = String(tag || '').trim().replace(/^v/i, '');
+  if (!ver) return '';
+  try {
+    const raw = fs.readFileSync(path.join(ROOT, fileName), 'utf8').replace(/\r\n/g, '\n');
+    const escaped = ver.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`^## \\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=^## \\[|(?![\\s\\S]))`, 'm');
+    const m = raw.match(re);
+    return m ? m[1].trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+function renderLangBlock({ tag, buckets, repo, lang, changelogBody = '' }) {
   const isZh = lang === 'zh';
   const lines = [];
   lines.push(isZh ? `## Panvo ${tag} 更新说明` : `## Panvo ${tag} Release Notes`);
   lines.push('');
+  if (changelogBody) {
+    lines.push(changelogBody);
+    lines.push('');
+  }
 
   const sections = isZh
     ? [
@@ -139,22 +157,24 @@ function renderLangBlock({ tag, buckets, repo, lang }) {
         ['### 🔧 Improvements', buckets.other],
       ];
 
-  let hasMain = false;
-  for (const [title, items] of sections) {
-    if (!items.length) continue;
-    hasMain = true;
-    lines.push(title);
-    for (const entry of items) lines.push(formatLine(entry.info, entry.shortHash, repo, lang));
-    lines.push('');
-  }
+  if (!changelogBody) {
+    let hasMain = false;
+    for (const [title, items] of sections) {
+      if (!items.length) continue;
+      hasMain = true;
+      lines.push(title);
+      for (const entry of items) lines.push(formatLine(entry.info, entry.shortHash, repo, lang));
+      lines.push('');
+    }
 
-  if (!hasMain && buckets.chore.length) {
-    lines.push(isZh ? '### 🛠️ 工程与维护' : '### 🛠️ Maintenance');
-    for (const entry of buckets.chore) lines.push(formatLine(entry.info, entry.shortHash, repo, lang));
-    lines.push('');
-  } else if (!hasMain) {
-    lines.push(isZh ? '- 常规版本发布与打包更新。' : '- Routine release and packaging updates.');
-    lines.push('');
+    if (!hasMain && buckets.chore.length) {
+      lines.push(isZh ? '### 🛠️ 工程与维护' : '### 🛠️ Maintenance');
+      for (const entry of buckets.chore) lines.push(formatLine(entry.info, entry.shortHash, repo, lang));
+      lines.push('');
+    } else if (!hasMain) {
+      lines.push(isZh ? '- 常规版本发布与打包更新。' : '- Routine release and packaging updates.');
+      lines.push('');
+    }
   }
 
   if (isZh) {
@@ -200,9 +220,11 @@ function generateNotes({ tag, prevTag, repo }) {
     buckets[info.bucket].push({ info, shortHash });
   }
 
+  const zhChangelog = extractChangelogSection('CHANGELOG.zh-CN.md', tag);
+  const enChangelog = extractChangelogSection('CHANGELOG.md', tag);
   const lines = [
-    ...renderLangBlock({ tag, buckets, repo, lang: 'zh' }),
-    ...renderLangBlock({ tag, buckets, repo, lang: 'en' }),
+    ...renderLangBlock({ tag, buckets, repo, lang: 'zh', changelogBody: zhChangelog }),
+    ...renderLangBlock({ tag, buckets, repo, lang: 'en', changelogBody: enChangelog }),
   ];
 
   if (prevTag && tag && prevTag !== tag) {
@@ -229,4 +251,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { splitBilingual, classifyCommit, generateNotes };
+module.exports = { splitBilingual, classifyCommit, extractChangelogSection, generateNotes };

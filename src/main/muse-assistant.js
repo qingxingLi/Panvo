@@ -565,16 +565,18 @@ function initMuseAssistant(ctx) {
     summary = '',
     clientId = 'ext_bridge',
     clientName = 'Muse (扩展桥接)',
+    forceAsk = false,
+    crossContainerOwner = '',
   } = {}) {
     const cfg = getMuseConfig();
     const permKey = mapCdpToMusePerm(method);
-    const mode = cfg.permissions[permKey] || DEFAULT_MUSE_PERMS[permKey] || 'ask';
+    const mode = forceAsk ? 'ask' : (cfg.permissions[permKey] || DEFAULT_MUSE_PERMS[permKey] || 'ask');
     const meta = PERM_META[permKey] || { label: permKey, toolName: 'browser_eval' };
 
-    if (mode === 'allow') {
+    if (!forceAsk && mode === 'allow') {
       return { allowed: true, permKey, mode };
     }
-    if (mode === 'deny') {
+    if (!forceAsk && mode === 'deny') {
       return {
         allowed: false,
         permKey,
@@ -583,17 +585,32 @@ function initMuseAssistant(ctx) {
       };
     }
 
+    const label = forceAsk
+      ? `Muse · 跨容器操作 (${crossContainerOwner || '其他 AI'})`
+      : `Muse · ${meta.label}`;
+    const promptSummary = summary || (forceAsk
+      ? `Muse 请求跨容器操作「${crossContainerOwner || '其他 AI'}」的窗口 #${winId} (${method})`
+      : `Muse 请求执行 ${method}`);
+
     if (typeof ctx.mcpManager?.requestBridgeApproval === 'function') {
       const res = await ctx.mcpManager.requestBridgeApproval({
         clientId,
         clientName,
         winId,
         toolName: meta.toolName,
-        label: `Muse · ${meta.label}`,
-        summary: summary || `Muse 请求执行 ${method}`,
-        onAllowAlways: () => updateMuseConfig({ permissions: { [permKey]: 'allow' } }),
+        label,
+        summary: promptSummary,
+        ...(forceAsk ? {} : { onAllowAlways: () => updateMuseConfig({ permissions: { [permKey]: 'allow' } }) }),
       });
       return { ...res, permKey, mode };
+    }
+    if (forceAsk) {
+      return {
+        allowed: false,
+        permKey,
+        mode: 'ask',
+        reason: `FORBIDDEN_CROSS_CONTAINER: 跨容器操作「${crossContainerOwner || '其他 AI'}」窗口需要用户弹窗确认`,
+      };
     }
     if (typeof ctx.mcpManager?.checkBridgePermission === 'function') {
       const res = await ctx.mcpManager.checkBridgePermission({
@@ -601,7 +618,7 @@ function initMuseAssistant(ctx) {
         clientName,
         winId,
         toolName: meta.toolName,
-        summary: summary || `Muse 请求执行 ${method}`,
+        summary: promptSummary,
       });
       return { ...res, permKey, mode };
     }

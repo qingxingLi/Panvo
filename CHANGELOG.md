@@ -5,10 +5,25 @@ All notable changes to **Panvo** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.10] - 2026-12-22
+
+### Added
+- **Anti-Bot & Login Compatibility (Phase 1 & Phase 2)**: Added a unified rule module (`src/main/anti-bot.js`) covering Cloudflare Turnstile, DataDome, AWS WAF, PerimeterX, GeeTest, Tencent Captcha, hCaptcha, reCAPTCHA, Arkose/FunCaptcha, high-risk login pages (Google, Apple, Microsoft, OpenAI, GitHub, Reddit, X, Claude), and major OAuth/SSO hosts; added HTTPS-scoped Chrome `Sec-CH-UA*` Client Hints (`sessions.js`), cross-platform `navigator.userAgentData` alignment (`web-preload.js`), and full CDP attach guards (`ANTI_BOT_CDP_BLOCKED`) across `local-cmd`, MCP, and extension bridge.
+- **Muse Cross-Container Permission Policy**: Enforced read-only access when Muse inspects other AI containers, mandatory user confirmation popups for cross-container write/control actions, and strict blocking on personal/incognito windows.
+
+### Changed
+- **OAuth Popups in AI-Managed Windows**: Allowed OAuth/SSO and feature-configured `about:blank` popups inside AI-managed windows to open as real popups (preserving `window.opener` and `postMessage`), loaded `web-preload.js` with `Accept-Language` in popups, and auto-detached CDP on challenge/high-risk login navigation.
+- **Gateway Snapshot/Read Slimming & Timeout Fast-Fallback**: Slimmed `/page/snapshot` and `/page/read` by filtering footer/ICP/SEO noise and defaulting to interactive viewport nodes, eliminated unexpected Gateway foreground popups, and added timeout fast-fallback on `/page/snapshot`, `/page/read`, and `/page/screenshot`.
+- **CHANGELOG-First GitHub Release Notes**: Updated `scripts/gen-release-notes.js` to prefer matching version sections from `CHANGELOG.zh-CN.md` and `CHANGELOG.md` before falling back to commit logs.
+
+### Fixed
+- **HUD "Takeover" Button**: Fixed the AI window HUD takeover action via the `__PANVO_HUD_ACT__` console-message bridge (`muse-hud.js`, `windows.js`, `mcp.js`) and re-synced PiP wheel guards so overlays never block clicks.
+
 ## [1.0.9] - 2026-12-22
 
 ### Added
 - **Theme Sweep Overlay & Synchronized Dark-Adapt Wipe**: Added a top-level `WebContentsView` theme-switch glow sweep (~1.2s, without freezing or blurring foreground web pages) synchronized with a top-down GPU wipe transition for webpage dark adaptation.
+- **macOS-Style Frosted Muse Unread Banner**: Upgraded Muse unread alerts to a top-most frosted banner with smooth notification queuing.
 - **Address Bar Autocomplete, Progress Bar & Tab Preview**: Added history/bookmark autocomplete in `.addr`, a smooth top loading progress bar, foreground/background tab open distinction, and hover link preview.
 - **Windows Dual-Mode E2E Smoke Suite**: Added Windows iGPU real-device and CI Playwright Electron E2E smoke tests (`scripts/win-e2e-smoke.js`, `scripts/run-win-test.bat`, `.github/workflows/win-e2e.yml`).
 - **Windows Tray Tips & Menu**: Added Windows minimize-to-tray notifications and tray menu actions.
@@ -20,9 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Locale-Aware Release Notes & Simplified READMEs**: **Settings → About → Current Version Release Notes** now prefers `CHANGELOG.zh-CN.md` for Chinese locales (falling back to `CHANGELOG.md` for English) and bundles both files into macOS and Windows installers; removed hardcoded version numbers from `README.md` and `README.zh-CN.md` in favor of wildcard download guidance.
 
 ### Fixed
+- **Mini-Window Focus & IME Preservation**: Preserved mini-window focus and IME composition state during AI browser operations.
 - **Muse Unread Alerts & Unified `.panvo-alert` UI**: Restored minimized Muse unread tracking via `MutationObserver` (`mutSeq` consumption and clean disconnect on `stopMuseOrbPoll`), and unified in-app unread alert cards with the standard `.panvo-alert` style.
 - **GLSL `#define` Escaping & Window Switcher Icons**: Fixed GLSL `#define` newline escaping in the `themeSweepView` inline script, eliminated foreground webpage freeze during theme switching, and unified window switcher icon sources.
 - **Cold-Start IPC Deadlock & AI Window Guards**: Fixed the 30-second cold-start delay caused by unhandled MV3 Service Worker `crx-i18n-bundle` sync IPC, hardened Muse Gateway attach and dual-platform patch bundling, and unified AI small-window action interception with isolated site preferences.
+- **CI & Cross-Platform Tests**: Installed dependencies via `npm ci` before running unit tests in CI, and guarded POSIX `0600` file mode assertions on `win32`.
 
 ## [1.0.8] - 2026-12-21
 

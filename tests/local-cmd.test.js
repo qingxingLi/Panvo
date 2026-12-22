@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { CMD_HOST, getLocalCmdBootTag, handleLocalCmd } = require('../src/main/local-cmd');
+const { CMD_HOST, getLocalCmdBootTag, handleLocalCmd, capturePageSnapshot } = require('../src/main/local-cmd');
 const { buildAxTreeFromCdp, diffSnapshots } = require('../src/main/mcp-ax');
 
 const BASE = 'https' + '://' + CMD_HOST;
@@ -265,4 +265,143 @@ test('/batch executes multiple gateway steps sequentially, updates _lastLocalCmd
   assert.equal(nestedPayload.executed, 1);
   assert.equal(nestedPayload.failed, 1);
   assert.equal(nestedPayload.results[0].data.error, 'NESTED_BATCH_NOT_ALLOWED');
+});
+
+test('gateway cross-container policy: read-only on other AI containers, forced user confirmation on write, personal windows blocked', async () => {
+  const ctx = makeMockCtx();
+  const permCalls = [];
+  let allowCrossWrite = false;
+  ctx.checkMuseCdpPermission = async (opts) => {
+    permCalls.push(opts);
+    if (opts.forceAsk) {
+      return allowCrossWrite
+        ? { allowed: true }
+        : { allowed: false, reason: 'USER_DENIED_CROSS_CONTAINER' };
+    }
+    return { allowed: true };
+  };
+
+  // Add a Gemini AI window (different aiOwnerClientId & profileId) and a personal window
+  ctx.wins.set(202, {
+    id: 202,
+    title: 'Gemini Reddit',
+    url: 'https://www.reddit.com/submit',
+    profileId: 'ai_gemini',
+    aiManaged: true,
+    aiOwnerClientId: 'gemini',
+    aiOwnerClientName: 'Gemini',
+    aiPip: false,
+    aiLocation: 'desktop',
+    humanTakeover: false,
+    privacyLocked: false,
+    incognito: false,
+    _closed: false,
+    view: {
+      webContents: {
+        isDestroyed: () => false,
+        getTitle: () => 'Gemini Reddit',
+        getURL: () => 'https://www.reddit.com/submit',
+        debugger: { isAttached: () => true, attach: () => {}, sendCommand: async () => ({}) },
+        executeJavaScript: async () => ({ title: 'Gemini Reddit', url: 'https://www.reddit.com/submit', text: 'hello', textLength: 5 }),
+      },
+    },
+  });
+  ctx.wins.set(303, {
+    id: 303,
+    title: 'Personal Bank',
+    url: 'https://bank.example.com',
+    profileId: '',
+    aiManaged: false,
+    incognito: false,
+    _closed: false,
+    view: {
+      webContents: {
+        isDestroyed: () => false,
+        getTitle: () => 'Personal Bank',
+        getURL: () => 'https://bank.example.com',
+        executeJavaScript: async () => ({ ok: true }),
+      },
+    },
+  });
+
+  // 1. /tab/list includes Muse (read_write) and Gemini (read_only, crossContainer:true), excludes Personal (#303)
+  const listRes = await handleLocalCmd(ctx, `${BASE}/tab/list`);
+  assert.equal(listRes.ok, true);
+  assert.deepEqual(listRes.data.tabs.map(t => t.id), [2, 202]);
+  assert.equal(listRes.data.tabs[0].access, 'read_write');
+  assert.equal(listRes.data.tabs[0].crossContainer, false);
+  assert.equal(listRes.data.tabs[1].access, 'read_only');
+  assert.equal(listRes.data.tabs[1].crossContainer, true);
+  assert.equal(listRes.data.tabs[1].owner, 'Gemini');
+
+  // 2. Read-only access to Gemini's window succeeds without forceAsk
+  const snapGemini = await handleLocalCmd(ctx, `${BASE}/page/snapshot?id=202`);
+  assert.equal(snapGemini.ok, true);
+  assert.equal(permCalls[permCalls.length - 1].forceAsk, false);
+
+  // 3. Write/control access to Gemini's window forces confirmation and fails with CROSS_CONTAINER_DENIED when rejected
+  const scrollDenied = await handleLocalCmd(ctx, `${BASE}/page/scroll?id=202&dir=down`);
+  assert.equal(scrollDenied.ok, false);
+  assert.equal(scrollDenied.data.error, 'CROSS_CONTAINER_DENIED');
+  assert.equal(scrollDenied.data.owner, 'Gemini');
+  assert.equal(permCalls[permCalls.length - 1].forceAsk, true);
+  assert.equal(permCalls[permCalls.length - 1].crossContainerOwner, 'Gemini');
+
+  const closeDenied = await handleLocalCmd(ctx, `${BASE}/tab/close?id=202`);
+  assert.equal(closeDenied.ok, false);
+  assert.equal(closeDenied.data.error, 'CROSS_CONTAINER_DENIED');
+  assert.equal(permCalls[permCalls.length - 1].forceAsk, true);
+
+  // 4. Once user approves the forced popup, write succeeds
+  allowCrossWrite = true;
+  const scrollAllowed = await handleLocalCmd(ctx, `${BASE}/page/scroll?id=202&dir=down`);
+  assert.equal(scrollAllowed.ok, true);
+  assert.equal(permCalls[permCalls.length - 1].forceAsk, true);
+
+  // 5. Personal window remains strictly blocked for both read and write
+  const snapPersonal = await handleLocalCmd(ctx, `${BASE}/page/snapshot?id=303`);
+  assert.equal(snapPersonal.ok, false);
+  assert.equal(snapPersonal.data.error, 'FORBIDDEN_PERSONAL_WINDOW');
+
+  const closePersonal = await handleLocalCmd(ctx, `${BASE}/tab/close?id=303`);
+  assert.equal(closePersonal.ok, false);
+  assert.equal(closePersonal.data.error, 'FORBIDDEN_PERSONAL_WINDOW');
+
+  // 6. ext-mcp-bridge enforces read-only vs forceAsk cross-container approval
+  const fs = require('fs');
+  const path = require('path');
+  const bridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ext-mcp-bridge.js'), 'utf8');
+  assert.ok(bridgeSrc.includes('READ_ONLY_BRIDGE_CDP'));
+  assert.ok(bridgeSrc.includes('forceAsk: needCrossContainerApproval'));
+});
+
+test('capturePageSnapshot returns partial result promptly when page JS/CDP stalls (no ERR_CONNECTION_TIMED_OUT hang)', async () => {
+  const never = () => new Promise(() => {});
+  const stalledWc = {
+    isDestroyed: () => false,
+    getTitle: () => '抖音测试页',
+    getURL: () => 'https://www.douyin.com/user/self',
+    debugger: {
+      isAttached: () => true,
+      attach: () => {},
+      sendCommand: never,
+    },
+    executeJavaScript: never,
+    executeJavaScriptInIsolatedWorld: never,
+  };
+  const t0 = Date.now();
+  const snap = await capturePageSnapshot(stalledWc, 48, 12000, { axTimeoutMs: 220, domTimeoutMs: 220 });
+  const elapsed = Date.now() - t0;
+  assert.equal(snap.ok, true);
+  assert.equal(snap.id, 48);
+  assert.equal(snap.partial, true);
+  assert.equal(snap.title, '抖音测试页');
+  assert.equal(snap.url, 'https://www.douyin.com/user/self');
+  assert.ok(elapsed < 1200, `Expected prompt fallback (<1200ms), got ${elapsed}ms`);
+
+  const fs = require('fs');
+  const path = require('path');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  assert.ok(mainSrc.includes('if (isGatewayTabUrl(u))'), 'createTab must route Gateway URLs to hidden cmdChannelView');
+  assert.ok(mainSrc.includes('if (isGatewayTabUrl(tabUrl)) return false;'), 'revealExtTab must never pop Gateway tabs to foreground');
 });
