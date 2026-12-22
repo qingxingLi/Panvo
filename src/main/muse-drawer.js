@@ -242,8 +242,20 @@ function initMuseDrawer(ctx) {
     for (const ch of txt) { px += ch.charCodeAt(0) > 255 ? 15 : 8.5; }
     return Math.max(118, Math.min(224, Math.round(74 + px)));
   }
-  function stopMuseOrbPoll() {
+  function stopMuseOrbPoll({ teardownObserver = true } = {}) {
     if (extOrbPollTimer) { clearInterval(extOrbPollTimer); extOrbPollTimer = null; }
+    if (!teardownObserver) return;
+    try {
+      const pwc = extPopupView?.webContents;
+      if (pwc && !pwc.isDestroyed()) {
+        const frames = pwc.mainFrame?.framesInSubtree || [];
+        for (const f of frames) {
+          if (f && !f.isDestroyed() && MUSE_HOST_RE.test(String(f.url || ''))) {
+            f.executeJavaScript('try{window.__panvoMuseChatObs?.obs?.disconnect?.();delete window.__panvoMuseChatObs;}catch{}', false).catch(() => {});
+          }
+        }
+      }
+    } catch {}
   }
   function pushMuseOrbUnread(count = museUnreadTracker.getUnreadCount()) {
     const n = Math.max(0, Math.min(999, Number(count) || 0));
@@ -432,9 +444,10 @@ function initMuseDrawer(ctx) {
           }
           composerRoot = cur;
         }
-        // Install lightweight in-iframe MutationObserver once to track live chat DOM updates
-        if (!window.__panvoMuseChatObs && document.body && typeof MutationObserver !== 'undefined') {
-          const obsState = { mutSeq: 0, lastMutAt: 0 };
+        // Install lightweight in-iframe MutationObserver while minimized so idle ticks skip full-DOM scans
+        let obsState = window.__panvoMuseChatObs?.state || null;
+        if (!obsState && document.body && typeof MutationObserver !== 'undefined') {
+          obsState = { mutSeq: 0, lastMutAt: 0, lastScannedMutSeq: -1, lastMessages: null };
           const obs = new MutationObserver((muts) => {
             for (let i = 0; i < muts.length; i++) {
               const t = muts[i].target;
@@ -536,7 +549,16 @@ function initMuseDrawer(ctx) {
           }
           return leaf.slice(-12).map(item => item.text);
         };
-        const messages = collectAssistantMessages();
+        let messages;
+        if (obsState && Array.isArray(obsState.lastMessages) && obsState.lastScannedMutSeq === obsState.mutSeq) {
+          messages = obsState.lastMessages;
+        } else {
+          messages = collectAssistantMessages();
+          if (obsState) {
+            obsState.lastScannedMutSeq = obsState.mutSeq;
+            obsState.lastMessages = messages;
+          }
+        }
         let actText = '';
         let busy = false;
         // 1. Only inspect status text strictly inside the compact floating mascot widget container (never scrolled chat bubbles underneath)
@@ -652,7 +674,7 @@ function initMuseDrawer(ctx) {
     }
   }
   function startMuseOrbPoll(view) {
-    stopMuseOrbPoll();
+    stopMuseOrbPoll({ teardownObserver: false });
     pollMuseActivityOnce(view);
     extOrbPollTimer = setInterval(() => {
       if (!extPopupMinimized || !extPopupView || extPopupView.webContents.isDestroyed()) {
@@ -3961,6 +3983,7 @@ function initMuseDrawer(ctx) {
     if (extPopupMinimized) positionExtAvatar();
   }
   function resetMuseViewsOnMainClosed() {
+    stopMuseOrbPoll({ teardownObserver: false });
     extPopupMinimized = false;
     extPopupPrewarmed = false;
     for (const v of [extShellView, extPopupView, extAvatarView, extMorphView, ctx.cmdChannelView]) {
