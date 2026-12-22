@@ -160,6 +160,19 @@ function getLocalCmdRedirectUrl(rawUrl) {
   }
 }
 
+function validateLocalCmdOrigin(ctx, rawOrigin) {
+  const origin = String(rawOrigin || '').trim().toLowerCase();
+  if (!origin) return { allowed: true, originExt: null };
+  if (!origin.startsWith('chrome-extension://')) {
+    return { allowed: false, status: 403, message: 'Forbidden origin', originExt: null };
+  }
+  const originExt = findInstalledGatewayExtension(ctx, origin);
+  if (!originExt) {
+    return { allowed: false, status: 403, message: 'Forbidden extension origin', originExt: null };
+  }
+  return { allowed: true, originExt };
+}
+
 function startLocalCmdServer(ctx) {
   if (_server && _port) return Promise.resolve({ port: _port });
   if (_startPromise) return _startPromise;
@@ -172,21 +185,13 @@ function startLocalCmdServer(ctx) {
         res.end('Forbidden host');
         return;
       }
-      const origin = String(req.headers.origin || '').trim().toLowerCase();
-      let originExt = null;
-      if (origin) {
-        if (!origin.startsWith('chrome-extension://')) {
-          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end('Forbidden origin');
-          return;
-        }
-        originExt = findInstalledGatewayExtension(ctx, origin);
-        if (!originExt && getInstalledGatewayExtensions(ctx).size > 0) {
-          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end('Forbidden extension origin');
-          return;
-        }
+      const originCheck = validateLocalCmdOrigin(ctx, req.headers.origin);
+      if (!originCheck.allowed) {
+        res.writeHead(originCheck.status || 403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(originCheck.message || 'Forbidden origin');
+        return;
       }
+      const originExt = originCheck.originExt;
       const fetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
       if (fetchSite === 'cross-site') {
         res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -2113,7 +2118,9 @@ module.exports = {
   getLocalCmdBootAt,
   getLocalCmdPort,
   isLocalCmdUrl,
+  isAllowedGatewayNavOrigin,
   isAllowedLocalCmdInitiator,
+  validateLocalCmdOrigin,
   isLocalCmdLoopbackUrl,
   getLocalCmdRedirectUrl,
   startLocalCmdServer,

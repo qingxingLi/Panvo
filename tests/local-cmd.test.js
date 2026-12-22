@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { CMD_HOST, getLocalCmdBootTag, handleLocalCmd, capturePageSnapshot, isAllowedLocalCmdInitiator } = require('../src/main/local-cmd');
+const { CMD_HOST, getLocalCmdBootTag, handleLocalCmd, capturePageSnapshot, isAllowedLocalCmdInitiator, isAllowedGatewayNavOrigin, validateLocalCmdOrigin } = require('../src/main/local-cmd');
 const { buildAxTreeFromCdp, diffSnapshots } = require('../src/main/mcp-ax');
 
 const BASE = 'https' + '://' + CMD_HOST;
@@ -458,4 +458,80 @@ test('gateway initiator auth accepts any installed MV3 extension (not only Muse)
   const clickRes = await handleLocalCmd(loginCtx, `${BASE}/page/click?index=2&text=Next&verifyMs=0`);
   assert.equal(clickRes.ok, false);
   assert.match(String(clickRes.data?.message || clickRes.data?.error || ''), /ANTI_BOT_CDP_BLOCKED/);
+});
+
+test('gateway loopback Origin & Initiator verification fails closed (403) when 0 extensions are installed while keeping cmdChannelView, extPopupView, and installed MV3 extensions allowed', () => {
+  const anyExtId = 'abcdefghijklmnopabcdefghijklmnop';
+  const cmdWc = { id: 9001, isDestroyed: () => false };
+  const popupWc = { id: 9002, isDestroyed: () => false };
+  const aiTab = { id: 10, profileId: 'muse', aiManaged: true, aiOwnerClientId: 'muse', incognito: false, _closed: false };
+  const ctxZeroExt = {
+    findMuseExtension: () => null,
+    getAllExtensions: () => [],
+    getMuseProfileId: () => 'muse',
+    cmdChannelView: { webContents: cmdWc },
+    extPopupView: { webContents: popupWc },
+    winsByWcId: new Map([[101, aiTab]]),
+  };
+
+  // 0 extensions installed: ANY chrome-extension:// or external web Origin MUST fail closed with 403
+  const extOriginRes = validateLocalCmdOrigin(ctxZeroExt, `chrome-extension://${anyExtId}`);
+  assert.equal(extOriginRes.allowed, false);
+  assert.equal(extOriginRes.status, 403);
+
+  const webOriginRes = validateLocalCmdOrigin(ctxZeroExt, 'https://evil.example.com');
+  assert.equal(webOriginRes.allowed, false);
+  assert.equal(webOriginRes.status, 403);
+
+  const nullOriginRes = validateLocalCmdOrigin(ctxZeroExt, 'null');
+  assert.equal(nullOriginRes.allowed, false);
+  assert.equal(nullOriginRes.status, 403);
+
+  // Empty Origin (e.g. direct cmdChannelView mainFrame GET navigation) remains allowed
+  assert.equal(validateLocalCmdOrigin(ctxZeroExt, '').allowed, true);
+
+  // Initiator & nav-origin checks also fail closed when 0 extensions are installed
+  assert.equal(isAllowedGatewayNavOrigin(ctxZeroExt, `chrome-extension://${anyExtId}`), false);
+  assert.equal(isAllowedGatewayNavOrigin(ctxZeroExt, 'https://evil.example.com'), false);
+  assert.equal(isAllowedLocalCmdInitiator(ctxZeroExt, {
+    initiator: `chrome-extension://${anyExtId}`,
+    resourceType: 'xhr',
+    webContentsId: 0,
+  }), false);
+  assert.equal(isAllowedLocalCmdInitiator(ctxZeroExt, {
+    initiator: `chrome-extension://${anyExtId}`,
+    resourceType: 'mainFrame',
+    webContentsId: 101,
+  }), false);
+  assert.equal(isAllowedLocalCmdInitiator(ctxZeroExt, {
+    initiator: 'https://evil.example.com',
+    resourceType: 'mainFrame',
+    webContentsId: 101,
+  }), false);
+
+  // Legitimate cmdChannelView (mainFrame) & extPopupView remain allowed even with 0 extensions
+  assert.equal(isAllowedLocalCmdInitiator(ctxZeroExt, {
+    initiator: '',
+    resourceType: 'mainFrame',
+    webContentsId: 9001,
+  }), true);
+  assert.equal(isAllowedLocalCmdInitiator(ctxZeroExt, {
+    initiator: '',
+    resourceType: 'xhr',
+    webContentsId: 9001,
+  }), false);
+  assert.equal(isAllowedLocalCmdInitiator(ctxZeroExt, {
+    initiator: '',
+    resourceType: 'xhr',
+    webContentsId: 9002,
+  }), true);
+
+  // Installed MV3 extension passes loopback Origin check
+  const ctxWithExt = {
+    ...ctxZeroExt,
+    getAllExtensions: () => [{ id: anyExtId, name: 'Installed MV3 Agent' }],
+  };
+  const allowedExtOrigin = validateLocalCmdOrigin(ctxWithExt, `chrome-extension://${anyExtId}`);
+  assert.equal(allowedExtOrigin.allowed, true);
+  assert.equal(allowedExtOrigin.originExt.id, anyExtId);
 });
