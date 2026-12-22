@@ -531,6 +531,7 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
   if (_museSetupUnsub) { try { _museSetupUnsub(); } catch {} _museSetupUnsub = null; }
   if (typeof api.onMuseSetupEvent === 'function') {
     _museSetupUnsub = api.onMuseSetupEvent((ev) => {
+      if (ev?.type === 'muse-unread-alert' || ev?.type === 'muse-unread-clear') return;
       if (!main.isConnected) return;
       if (ev?.status) {
         renderStatus(ev.status);

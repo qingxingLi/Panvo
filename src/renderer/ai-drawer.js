@@ -361,6 +361,42 @@
     renderDrawer();
   }
 
+  let museUnreadAlertTimer=null;
+  let museAlertSubscribed=false;
+
+  function dismissMuseUnreadAlert(){
+    if(museUnreadAlertTimer){clearTimeout(museUnreadAlertTimer);museUnreadAlertTimer=null;}
+    const host=document.getElementById('panvo-alerts');
+    const existing=host?.querySelector?.('[data-muse-unread-alert="1"]');
+    if(existing){existing.remove();if(typeof layoutViews==='function')layoutViews();}
+  }
+
+  function showMuseUnreadAlert(ev){
+    const host=document.getElementById('panvo-alerts');
+    if(!host||!ev)return;
+    dismissMuseUnreadAlert();
+    const escFn=typeof esc==='function'?esc:(s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
+    const title=String(ev.title||'Muse');
+    const body=String(ev.body||'收到新消息');
+    const av=typeof ev.avatarSrc==='string'&&ev.avatarSrc.startsWith('data:image/')
+      ? `<img src="${escFn(ev.avatarSrc)}" alt="Muse" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex:none">`
+      : `<span class="aid-dot" style="width:10px;height:10px;border-radius:50%;background:#6366f1;flex:none;margin-top:4px"></span>`;
+    const card=document.createElement('div');
+    card.className='panvo-alert is-ai';
+    card.dataset.museUnreadAlert='1';
+    card.innerHTML=`<div class="panvo-alert-top" style="cursor:pointer">${av}<div class="panvo-alert-meta"><div class="panvo-alert-title">${escFn(title)}</div><div class="panvo-alert-body">${escFn(body)}</div></div></div><div class="panvo-alert-acts"><button type="button" data-muse-alert-close="1">关闭</button><button type="button" class="primary" data-muse-alert-open="1">展开 Muse</button></div>`;
+    const openMuse=()=>{
+      dismissMuseUnreadAlert();
+      api.toggleExtDrawer?.({forceOpen:true});
+    };
+    card.querySelector('[data-muse-alert-close]')?.addEventListener('click',e=>{e.stopPropagation();dismissMuseUnreadAlert();});
+    card.querySelector('[data-muse-alert-open]')?.addEventListener('click',e=>{e.stopPropagation();openMuse();});
+    card.querySelector('.panvo-alert-top')?.addEventListener('click',openMuse);
+    host.appendChild(card);
+    if(typeof layoutViews==='function')layoutViews();
+    museUnreadAlertTimer=setTimeout(dismissMuseUnreadAlert,12000);
+  }
+
   function init(){
     const btn=getBtnEl();
     if(btn){
@@ -374,6 +410,14 @@
       if(bEl&&bEl.contains(ev.target))return;
       toggleDrawer(false);
     },true);
+    if(!museAlertSubscribed&&typeof api!=='undefined'&&typeof api.onMuseSetupEvent==='function'){
+      museAlertSubscribed=true;
+      api.onMuseSetupEvent(ev=>{
+        if(!ev||typeof ev!=='object')return;
+        if(ev.type==='muse-unread-alert')showMuseUnreadAlert(ev);
+        else if(ev.type==='muse-unread-clear')dismissMuseUnreadAlert();
+      });
+    }
     renderDrawer();
   }
 
@@ -389,6 +433,8 @@
     onTakeoverRequested,
     onTakeoverResolved,
     onWindowClosed,
+    showMuseUnreadAlert,
+    dismissMuseUnreadAlert,
     syncFromWindows:renderDrawer,
   };
 })();

@@ -735,3 +735,102 @@ test('Regression 11: AI animations module loads before ai-drawer, drawer uses fu
   assert.ok(winJs.includes('animateSmoothShrink'), 'setAiPipMode must trigger smooth GPU shrink animation on handback');
   assert.ok(!winJs.includes("'is-fullscreen'"), 'windows.js must not reference stale is-fullscreen class');
 });
+
+// Regression 12: Muse in-app unread notification card in ai-drawer.js + settings-muse.js filter
+test('Regression 12: ai-drawer renders clickable Muse unread alert card in #panvo-alerts, expands Muse on click, clears on muse-unread-clear, and settings-muse ignores unread events', () => {
+  const drawerSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-drawer.js'), 'utf8');
+  const settingsMuseSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-muse.js'), 'utf8');
+  assert.ok(
+    settingsMuseSrc.includes("'muse-unread-alert'") && settingsMuseSrc.includes("'muse-unread-clear'"),
+    'settings-muse.js must ignore muse-unread-alert and muse-unread-clear events'
+  );
+
+  // Minimal DOM mock for #panvo-alerts and card buttons
+  let museEventCb = null;
+  const toggleCalls = [];
+  let layoutCalls = 0;
+  const alertsChildren = [];
+
+  function makeElem(tag) {
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag || 'DIV').toUpperCase(),
+      className: '',
+      dataset: {},
+      innerHTML: '',
+      _removed: false,
+      addEventListener: (ev, fn) => { listeners.set(ev, fn); },
+      trigger: (ev, e = { stopPropagation() {} }) => { listeners.get(ev)?.(e); },
+      remove: () => {
+        el._removed = true;
+        const idx = alertsChildren.indexOf(el);
+        if (idx >= 0) alertsChildren.splice(idx, 1);
+      },
+      querySelector: (sel) => {
+        if (!el._sub) el._sub = new Map();
+        if (!el._sub.has(sel)) el._sub.set(sel, makeElem('BUTTON'));
+        return el._sub.get(sel);
+      },
+      querySelectorAll: () => [],
+      classList: { toggle: () => {}, contains: () => false },
+    };
+    return el;
+  }
+
+  const alertsHost = {
+    appendChild: (node) => { alertsChildren.push(node); return node; },
+    querySelector: (sel) => sel === '[data-muse-unread-alert="1"]'
+      ? (alertsChildren.find(c => c.dataset?.museUnreadAlert === '1') || null)
+      : null,
+  };
+
+  const sandbox = {
+    window: {},
+    document: {
+      getElementById: (id) => (id === 'panvo-alerts' ? alertsHost : null),
+      createElement: (tag) => makeElem(tag),
+      addEventListener: () => {},
+    },
+    api: {
+      onMuseSetupEvent: (cb) => { museEventCb = cb; return () => {}; },
+      toggleExtDrawer: (opts) => { toggleCalls.push(opts); },
+    },
+    layoutViews: () => { layoutCalls++; },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    innerWidth: 1440,
+    innerHeight: 900,
+    Date,
+    Set,
+    Map,
+    Array,
+    Object,
+    Number,
+    String,
+    Boolean,
+    Math,
+  };
+  vm.runInNewContext(drawerSrc, sandbox);
+  sandbox.window.panvoAiDrawer.init();
+  assert.equal(typeof museEventCb, 'function', 'ai-drawer init must subscribe to api.onMuseSetupEvent');
+
+  // 1. Emit muse-unread-alert -> renders card in #panvo-alerts
+  museEventCb({ type: 'muse-unread-alert', title: 'Muse（2 条未读）', body: '已整理好报告', unreadCount: 2 });
+  assert.equal(alertsChildren.length, 1);
+  const card = alertsChildren[0];
+  assert.equal(card.dataset.museUnreadAlert, '1');
+  assert.ok(card.innerHTML.includes('Muse（2 条未读）') && card.innerHTML.includes('已整理好报告'));
+  assert.ok(layoutCalls >= 1);
+
+  // 2. Clicking "展开 Muse" button dismisses card and calls api.toggleExtDrawer({ forceOpen: true })
+  card.querySelector('[data-muse-alert-open]').trigger('click');
+  assert.equal(alertsChildren.length, 0);
+  assert.equal(toggleCalls.length, 1);
+  assert.equal(toggleCalls[0]?.forceOpen, true);
+
+  // 3. Emit alert again, then muse-unread-clear -> dismisses card automatically
+  museEventCb({ type: 'muse-unread-alert', title: 'Muse', body: '新消息' });
+  assert.equal(alertsChildren.length, 1);
+  museEventCb({ type: 'muse-unread-clear' });
+  assert.equal(alertsChildren.length, 0);
+});
