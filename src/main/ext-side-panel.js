@@ -781,7 +781,7 @@ function initExtSidePanel(ctx, state) {
       shown = true;
       try { state.extAvatarView?.setVisible(false); } catch {}
       if (useHostShell && state.extShellView && !state.extShellView.webContents.isDestroyed()) {
-        if (!isMuse) setMuseShellState('ready');
+        setMuseShellState('ready');
         state.extShellView.setVisible(true);
         try { ctx.win.contentView.addChildView(state.extShellView); } catch {}
       }
@@ -1892,13 +1892,13 @@ function initExtSidePanel(ctx, state) {
             logger.info(`[muse-timing] content-ready +${Date.now() - museBootAt}ms welcome=${!!sz.hasWelcome} notice=${!!sz.hasNotice} chat=${!!sz.hasReadyChat} textLen=${sz.rootTextLen || 0} prewarm=${!!prewarm}`);
           }
         }
-        if (!isMuse || sz?.hasContent) reveal();
+        if (!isMuse || sz?.hasContent || sz?.hasFullFrame) reveal();
       }).catch(() => { if (!isMuse) reveal(); });
     };
-    const fallbackTimer = isMuse ? null : setTimeout(() => {
+    const fallbackTimer = setTimeout(() => {
       state.extPopupContentReady = true;
       reveal();
-    }, 180);
+    }, isMuse ? 1800 : 180);
     let museRevealPoll = null;
     const stopMuseRevealPoll = () => { if (museRevealPoll) { clearInterval(museRevealPoll); museRevealPoll = null; } };
     if (isMuse) {
@@ -1917,7 +1917,7 @@ function initExtSidePanel(ctx, state) {
     }
     let museBlankRetries = 0;
     pwc.on('did-finish-load', () => {
-      if (fallbackTimer) clearTimeout(fallbackTimer);
+      if (!isMuse && fallbackTimer) clearTimeout(fallbackTimer);
       if (isMuse) {
         logger.info(`[muse-timing] did-finish-load +${Date.now() - museBootAt}ms prewarm=${!!prewarm}`);
         applyMuseZoom();
@@ -1979,7 +1979,7 @@ function initExtSidePanel(ctx, state) {
         })()`).then(diag => {
           logger.info(`[muse-timing] slow-check +${Date.now() - museBootAt}ms ${JSON.stringify(diag)}`);
         }).catch(() => {});
-        if (state.extShellView?.webContents && !state.extShellView.webContents.isDestroyed()) {
+        if (!shown && state.extShellView?.webContents && !state.extShellView.webContents.isDestroyed()) {
           const slowMsg = getSidePanelShellStrings(ctx.store?.settings?.language).slowTimeoutHint;
           state.extShellView.webContents.executeJavaScript(`window.__setMuseLoadingSlow?.(true, ${JSON.stringify(slowMsg)})`).catch(() => {});
         }
