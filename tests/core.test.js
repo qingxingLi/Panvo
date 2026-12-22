@@ -1854,6 +1854,215 @@ test('ai-window: isolates sitePrefs from user per-site mobile/reader/muted/exten
   assert.ok(rendererPopSrc.includes('else if(!W.aiManaged&&W.siteKey){store.sitePrefs='), 'renderer must not leak AI window prefs into store.sitePrefs');
 });
 
+test('muse unread tracker: persistent activeTasks=1 and stuck busy=true do not deadlock unread badge or notifications', () => {
+  const { createMuseUnreadTracker } = require('../src/main/muse-drawer');
+  const tracker = createMuseUnreadTracker();
+
+  // 1. Prewarm baseline still seeds even when Gateway keeps activeTasks=1 while busy=false
+  tracker.beginMinimize({ prewarm: true });
+  let r = tracker.observe({ messages: ['历史1', '历史2'], busy: false, activeTasks: 1, now: 1000 });
+  assert.equal(r.unreadCount, 0);
+  assert.equal(r.notify, null);
+  r = tracker.observe({ messages: ['历史1', '历史2'], busy: false, activeTasks: 1, now: 1800 });
+  assert.equal(r.unreadCount, 0);
+  assert.equal(r.notify, null);
+
+  // 2. Real-device regression: new reply arrives while activeTasks=1 stays stuck and busy=false -> commits +1
+  r = tracker.observe({ messages: ['历史1', '历史2', '新回复1'], busy: false, activeTasks: 1, now: 2600 });
+  assert.equal(r.unreadCount, 0);
+  r = tracker.observe({ messages: ['历史1', '历史2', '新回复1'], busy: false, activeTasks: 1, now: 3400 });
+  assert.equal(r.unreadCount, 1);
+  assert.equal(r.delta, 1);
+  assert.equal(r.notify?.reason, 'message');
+
+  // 3. Batch of multiple replies while activeTasks=1 -> accumulates unread count
+  tracker.observe({ messages: ['历史1', '历史2', '新回复1', '新回复2', '新回复3'], busy: false, activeTasks: 1, now: 4200 });
+  r = tracker.observe({ messages: ['历史1', '历史2', '新回复1', '新回复2', '新回复3'], busy: false, activeTasks: 1, now: 5000 });
+  assert.equal(r.unreadCount, 3);
+  assert.equal(r.delta, 2);
+
+  // 4. Streaming text changing every tick with busy=true still debounces cleanly
+  r = tracker.observe({ messages: ['历史1', '历史2', '新回复1', '新回复2', '新回复3', '流式A'], busy: true, activeTasks: 1, now: 5800 });
+  assert.equal(r.unreadCount, 3);
+  r = tracker.observe({ messages: ['历史1', '历史2', '新回复1', '新回复2', '新回复3', '流式AB'], busy: true, activeTasks: 1, now: 6600 });
+  assert.equal(r.unreadCount, 3);
+
+  // 5. Stuck busy=true with byte-identical text commits after 4 identical ticks instead of hanging forever
+  const stuckSeq = ['历史1', '历史2', '新回复1', '新回复2', '新回复3', '流式ABC完整回复'];
+  for (let i = 0; i < 3; i++) {
+    r = tracker.observe({ messages: stuckSeq, busy: true, activeTasks: 1, now: 7400 + i * 800 });
+    assert.equal(r.unreadCount, 3);
+    assert.equal(r.notify, null);
+  }
+  r = tracker.observe({ messages: stuckSeq, busy: true, activeTasks: 1, now: 9800 });
+  assert.equal(r.unreadCount, 4);
+  assert.equal(r.delta, 1);
+  assert.equal(r.notify?.reason, 'message');
+});
+
+test('muse-drawer: in-app unread alert fallback works without OS Notification support, clears on expand, rescans cache periodically, and redacts chat text in logs', async () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-drawer.js'), 'utf8');
+  assert.ok(src.includes('obsState.lastMessages.length > 0'), 'obsState cache must not freeze on empty message list');
+  assert.ok(src.includes('(nowMs - (obsState.lastScanAt || 0)) < 2400'), 'obsState cache must rescan periodically');
+  assert.ok(src.includes('lastLen: lastMsg.length, lastHash'), 'muse-unread poll-sample log must record redacted length/hash');
+  assert.ok(!src.includes('last: (assistantMessages[assistantMessages.length - 1]'), 'muse-unread log must never emit raw chat plaintext');
+  assert.ok(src.includes("ctx.sendMain('muse-setup-event', {"), 'sendMuseSystemNotification must emit in-app alert event');
+  assert.ok(src.includes("type: 'muse-unread-alert'"), 'in-app alert event type must be muse-unread-alert');
+  assert.ok(src.includes("type: 'muse-unread-clear'"), 'clearMuseUnread must emit muse-unread-clear');
+
+  // Runtime test: when OS Notification.isSupported() is false, in-app muse-unread-alert still fires and clearMuseUnread emits muse-unread-clear
+  const Module = require('node:module');
+  const { EventEmitter } = require('node:events');
+  const origLoad = Module._load;
+  const sentMain = [];
+  let pollStep = 0;
+  const pollPayloads = [
+    { name: 'Muse', activity: '', busy: false, messages: ['历史消息1'] },
+    { name: 'Muse', activity: '', busy: false, messages: ['历史消息1', '全新未读回复'] },
+    { name: 'Muse', activity: '', busy: false, messages: ['历史消息1', '全新未读回复'] },
+  ];
+  const createdViews = [];
+  const museFrameUrl = HTTPS + ['muse', 'ai'].join('.') + '/chat';
+  const extId = 'jnakhhjmpmoohbjgfccbccfoifnmbdjd';
+  const extScheme = ['chrome-extension', '//'].join(':');
+
+  class MockWc extends EventEmitter {
+    constructor() {
+      super();
+      this.id = 900 + createdViews.length;
+      this._destroyed = false;
+      this._url = '';
+      this.session = {};
+      this.debugger = { isAttached: () => false, detach: () => {} };
+      this.mainFrame = { framesInSubtree: [], frames: [] };
+    }
+    isDestroyed() { return this._destroyed; }
+    isLoading() { return false; }
+    getURL() { return this._url; }
+    getTitle() { return 'Muse'; }
+    setBackgroundThrottling() {}
+    setWindowOpenHandler() {}
+    setZoomFactor() {}
+    getZoomFactor() { return 1; }
+    focus() {}
+    insertCSS() { return Promise.resolve('css'); }
+    close() { this.destroy(); }
+    destroy() { if (!this._destroyed) { this._destroyed = true; this.emit('destroyed'); } }
+    loadURL(u) {
+      this._url = String(u || '');
+      if (this._url.startsWith(extScheme)) {
+        const subFrame = {
+          url: museFrameUrl,
+          isDestroyed: () => this._destroyed,
+          executeJavaScript: async (code) => {
+            if (String(code).includes('collectAssistantMessages')) {
+              const idx = Math.min(pollStep, pollPayloads.length - 1);
+              pollStep++;
+              return pollPayloads[idx];
+            }
+            return null;
+          },
+        };
+        this.mainFrame.framesInSubtree = [subFrame];
+        this.mainFrame.frames = [subFrame];
+      }
+      return Promise.resolve();
+    }
+    async executeJavaScript(code) {
+      if (String(code).includes('muse.status')) return 1; // persistent activeTasks=1
+      return null;
+    }
+  }
+  class MockView {
+    constructor() {
+      this.webContents = new MockWc();
+      this._bounds = { x: 0, y: 0, width: 328, height: 480 };
+      createdViews.push(this);
+    }
+    setVisible() {}
+    setBounds(b) { this._bounds = b; }
+    getBounds() { return this._bounds; }
+    setBorderRadius() {}
+    setBackgroundColor() {}
+  }
+
+  const customElectron = {
+    app: { getVersion: () => '1.0.0', getPath: () => '/tmp' },
+    WebContentsView: MockView,
+    webFrameMain: { fromId: () => null },
+    session: {
+      fromPartition: () => ({
+        extensions: {
+          getAllExtensions: () => [{
+            id: extId,
+            name: 'Muse',
+            manifest: { name: 'Muse', side_panel: { default_path: 'panel/index.html' } },
+          }],
+        },
+      }),
+    },
+    Menu: {},
+    MenuItem: class {},
+    shell: {},
+    clipboard: { writeText: () => {} },
+    screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }) },
+    nativeImage: { createFromDataURL: () => ({ isEmpty: () => true }) },
+    nativeTheme: { shouldUseDarkColors: false },
+    Notification: { isSupported: () => false },
+  };
+  Module._load = function (req, parent, isMain) {
+    if (req === 'electron') return customElectron;
+    return origLoad.apply(this, arguments);
+  };
+
+  let ctx = null;
+  try {
+    const drawerPath = require.resolve('../src/main/muse-drawer');
+    delete require.cache[drawerPath];
+    const { initMuseDrawer } = require('../src/main/muse-drawer');
+    ctx = {
+      PARTITION: 'persist:main',
+      win: {
+        id: 1,
+        isDestroyed: () => false,
+        isFocused: () => true,
+        getContentBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
+        contentView: { addChildView: () => {}, removeChildView: () => {} },
+        webContents: { isDestroyed: () => false, send: () => {}, focus: () => {} },
+      },
+      wins: new Map(),
+      store: { settings: { language: 'zh-CN', notifications: { enabled: true, dnd: false, cooldownSec: 3 }, museAssistant: { enabled: true, configured: true } } },
+      getMuseConfig: () => ctx.store.settings.museAssistant,
+      installSessionHandlers: () => {},
+      installLanCertTrust: () => {},
+      installNetAdBlock: () => {},
+      sendMain: (ch, payload) => sentMain.push([ch, payload]),
+    };
+    initMuseDrawer(ctx);
+    ctx.openExtPopupView({ winId: null, extId, url: extScheme + extId + '/panel/index.html', pinned: true, useCmdChannel: false });
+    ctx.toggleExtDrawer(); // minimizes Muse and starts 800ms orb polling
+
+    const deadline = Date.now() + 3000;
+    while (!sentMain.some(([ch, p]) => ch === 'muse-setup-event' && p?.type === 'muse-unread-alert') && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 60));
+    }
+    const alertEvt = sentMain.find(([ch, p]) => ch === 'muse-setup-event' && p?.type === 'muse-unread-alert');
+    assert.ok(alertEvt, 'must emit in-app muse-unread-alert even when OS Notification.isSupported() is false and activeTasks=1');
+    assert.equal(alertEvt[1].unreadCount, 1);
+    assert.equal(alertEvt[1].body, '全新未读回复');
+
+    // Expanding Muse must emit muse-unread-clear
+    ctx.toggleExtDrawer({ forceOpen: true });
+    assert.ok(sentMain.some(([ch, p]) => ch === 'muse-setup-event' && p?.type === 'muse-unread-clear'), 'expanding Muse must emit muse-unread-clear');
+  } finally {
+    try { ctx?.closeExtPopupView?.(); } catch {}
+    for (const v of createdViews) {
+      try { v.webContents.destroy(); } catch {}
+    }
+    Module._load = origLoad;
+  }
+});
+
 
 
 

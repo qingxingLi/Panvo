@@ -78,12 +78,14 @@ function createMuseUnreadTracker() {
       const liveTasks = Math.max(0, Number(activeTasks) || 0);
       const taskJustFinished = lastActiveTasks > 0 && liveTasks === 0;
       lastActiveTasks = liveTasks;
-      const effBusy = Boolean(busy) || liveTasks > 0;
+      // Only use UI streaming state (busy) to debounce replies; persistent Gateway activeTasks
+      // must never deadlock unread detection or prewarm baseline seeding.
+      const isStreaming = Boolean(busy);
 
       if (!seeded) {
         if (isPrewarm) {
-          // Cold-start prewarm: wait until idle & rendered, then silently seed baseline (never notify on history)
-          if (effBusy) return { unreadCount, delta: 0, notify: null };
+          // Cold-start prewarm: wait until not streaming & rendered, then silently seed baseline (never notify on history)
+          if (isStreaming) return { unreadCount, delta: 0, notify: null };
           const sig = cur.join('\u0001');
           if (sig !== pendingSig) {
             pendingSig = sig;
@@ -99,7 +101,7 @@ function createMuseUnreadTracker() {
           }
           return { unreadCount, delta: 0, notify: null };
         }
-        if (effBusy) {
+        if (isStreaming) {
           // User minimized right while Muse was already replying: capture pre-reply baseline so the finished reply counts as +1
           if (busyStartSeq === null) {
             busyStartSeq = cur.slice();
@@ -152,14 +154,6 @@ function createMuseUnreadTracker() {
         return { unreadCount, delta: 0, notify: null };
       }
 
-      if (effBusy) {
-        // Still streaming / running browser task: wait until settled before counting or notifying
-        pendingSig = appended.join('\u0001');
-        pendingMsgs = appended;
-        pendingStableTicks = 0;
-        return { unreadCount, delta: 0, notify: null };
-      }
-
       const sig = appended.join('\u0001');
       if (sig === pendingSig) {
         pendingStableTicks++;
@@ -169,7 +163,10 @@ function createMuseUnreadTracker() {
         pendingStableTicks = 1;
       }
 
-      if (pendingStableTicks < 2) {
+      // Commit after 2 identical ticks (~1.6s) when idle, or 4 identical ticks (~3.2s)
+      // even if busy stays stuck while the reply text itself has stopped changing.
+      const requiredStableTicks = isStreaming ? 4 : 2;
+      if (pendingStableTicks < requiredStableTicks) {
         return { unreadCount, delta: 0, notify: null };
       }
 
@@ -274,6 +271,7 @@ function initMuseDrawer(ctx) {
     museUnreadLoggedSeed = false;
     pushMuseOrbUnread(0);
     closeMuseNotifications();
+    try { ctx.sendMain?.('muse-setup-event', { type: 'muse-unread-clear' }); } catch {}
   }
   function beginMuseMinimizeTracking({ prewarm = false } = {}) {
     museUnreadTracker.beginMinimize({ prewarm });
@@ -285,11 +283,10 @@ function initMuseDrawer(ctx) {
       { enabled: true, dnd: false, sound: true, preview: 'always', cooldownSec: 6 },
       ctx.store?.settings?.notifications || {}
     );
-    if (notifyCfg.enabled === false || notifyCfg.dnd === true) return false;
+    if (notifyCfg.enabled === false || notifyCfg.dnd === true) return { ok: false, osSent: false, inAppSent: false };
     const now = Date.now();
     const cooldownMs = Math.min(30000, Math.max(3000, (Number(notifyCfg.cooldownSec) || 6) * 1000));
-    if (now - lastMuseOsNotifyAt < cooldownMs) return false;
-    if (!Notification || typeof Notification.isSupported !== 'function' || !Notification.isSupported()) return false;
+    if (now - lastMuseOsNotifyAt < cooldownMs) return { ok: false, osSent: false, inAppSent: false };
     const lang = ctx.store?.settings?.language || 'zh-CN';
     const isEn = lang === 'en-US';
     const isTw = lang === 'zh-TW';
@@ -308,44 +305,66 @@ function initMuseDrawer(ctx) {
         ? `Received ${Math.max(1, delta)} new message${delta > 1 ? 's' : ''}`
         : (isTw ? `收到 ${Math.max(1, delta)} 則新訊息` : `收到 ${Math.max(1, delta)} 条新消息`));
     const body = (!hidePreview && cleanPreview) ? cleanPreview : fallbackBody;
+    let avatarSrc = '';
     let icon = undefined;
     try {
       const avSrc = resolveMuseOrbAvatar();
       if (avSrc && avSrc.startsWith('data:image/')) {
+        avatarSrc = avSrc;
         const img = nativeImage.createFromDataURL(avSrc);
         if (img && !img.isEmpty()) icon = img;
       }
     } catch {}
+    lastMuseOsNotifyAt = now;
+    // Always emit an in-app notification card so unsigned/local builds with blocked macOS Notification permissions still show visible alerts
+    let inAppSent = false;
     try {
-      const n = new Notification({
-        title,
-        body,
-        silent: notifyCfg.sound === false,
-        ...(icon ? { icon } : {}),
-      });
-      lastMuseOsNotifyAt = now;
-      activeMuseNotifications.add(n);
-      n.on('click', () => {
-        activeMuseNotifications.delete(n);
-        try {
-          if (ctx.win && !ctx.win.isDestroyed()) {
-            if (ctx.win.isMinimized()) ctx.win.restore();
-            ctx.win.show();
-            ctx.win.focus();
-          }
-          toggleExtDrawer({ forceOpen: true });
-        } catch {}
-      });
-      n.on('close', () => { activeMuseNotifications.delete(n); });
-      n.show();
-      if (process.platform === 'darwin' && !mainFocused) {
-        try { app.dock?.bounce?.('informational'); } catch {}
+      if (typeof ctx.sendMain === 'function') {
+        ctx.sendMain('muse-setup-event', {
+          type: 'muse-unread-alert',
+          title,
+          body,
+          unreadCount,
+          delta,
+          reason,
+          avatarSrc,
+          ts: now,
+        });
+        inAppSent = true;
       }
-      return true;
-    } catch (err) {
-      logger.debug('muse', 'OS notification failed', { error: String(err?.message || err) });
-      return false;
+    } catch {}
+    let osSent = false;
+    if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+      try {
+        const n = new Notification({
+          title,
+          body,
+          silent: notifyCfg.sound === false,
+          ...(icon ? { icon } : {}),
+        });
+        activeMuseNotifications.add(n);
+        n.on('click', () => {
+          activeMuseNotifications.delete(n);
+          try {
+            if (ctx.win && !ctx.win.isDestroyed()) {
+              if (ctx.win.isMinimized()) ctx.win.restore();
+              ctx.win.show();
+              ctx.win.focus();
+            }
+            toggleExtDrawer({ forceOpen: true });
+          } catch {}
+        });
+        n.on('close', () => { activeMuseNotifications.delete(n); });
+        n.show();
+        osSent = true;
+        if (process.platform === 'darwin' && !mainFocused) {
+          try { app.dock?.bounce?.('informational'); } catch {}
+        }
+      } catch (err) {
+        logger.debug('muse', 'OS notification failed', { error: String(err?.message || err) });
+      }
     }
+    return { ok: osSent || inAppSent, osSent, inAppSent };
   }
   function pushMuseOrbStatus() {
     const labelJson = JSON.stringify(getMuseOrbLabel());
@@ -447,7 +466,7 @@ function initMuseDrawer(ctx) {
         // Install lightweight in-iframe MutationObserver while minimized so idle ticks skip full-DOM scans
         let obsState = window.__panvoMuseChatObs?.state || null;
         if (!obsState && document.body && typeof MutationObserver !== 'undefined') {
-          obsState = { mutSeq: 0, lastMutAt: 0, lastScannedMutSeq: -1, lastMessages: null };
+          obsState = { mutSeq: 0, lastMutAt: 0, lastScannedMutSeq: -1, lastScanAt: 0, lastMessages: null };
           const obs = new MutationObserver((muts) => {
             for (let i = 0; i < muts.length; i++) {
               const t = muts[i].target;
@@ -550,12 +569,21 @@ function initMuseDrawer(ctx) {
           return leaf.slice(-12).map(item => item.text);
         };
         let messages;
-        if (obsState && Array.isArray(obsState.lastMessages) && obsState.lastScannedMutSeq === obsState.mutSeq) {
+        const nowMs = Date.now();
+        const canReuseCache = Boolean(
+          obsState
+          && Array.isArray(obsState.lastMessages)
+          && obsState.lastMessages.length > 0
+          && obsState.lastScannedMutSeq === obsState.mutSeq
+          && (nowMs - (obsState.lastScanAt || 0)) < 2400
+        );
+        if (canReuseCache) {
           messages = obsState.lastMessages;
         } else {
           messages = collectAssistantMessages();
           if (obsState) {
             obsState.lastScannedMutSeq = obsState.mutSeq;
+            obsState.lastScanAt = nowMs;
             obsState.lastMessages = messages;
           }
         }
@@ -654,14 +682,23 @@ function initMuseDrawer(ctx) {
         });
         if (!museUnreadLoggedSeed && assistantMessages.length > 0) {
           museUnreadLoggedSeed = true;
-          logger.info('muse-unread', 'poll-sample', { msgCount: assistantMessages.length, busy: isBusy, activeTasks, last: (assistantMessages[assistantMessages.length - 1] || '').slice(0, 48) });
+          const lastMsg = String(assistantMessages[assistantMessages.length - 1] || '');
+          const lastHash = crypto.createHash('sha256').update(lastMsg).digest('hex').slice(0, 8);
+          logger.info('muse-unread', 'poll-sample', { msgCount: assistantMessages.length, busy: isBusy, activeTasks, lastLen: lastMsg.length, lastHash });
         }
         if (obs.unreadCount !== prevUnread) {
           pushMuseOrbUnread(obs.unreadCount);
         }
         if (obs.notify) {
-          const sent = sendMuseSystemNotification(obs.notify);
-          logger.info('muse-unread', 'notify', { unreadCount: obs.unreadCount, delta: obs.delta, reason: obs.notify.reason, sent });
+          const notifyRes = sendMuseSystemNotification(obs.notify);
+          logger.info('muse-unread', 'notify', {
+            unreadCount: obs.unreadCount,
+            delta: obs.delta,
+            reason: obs.notify.reason,
+            sent: Boolean(notifyRes?.ok),
+            osSent: Boolean(notifyRes?.osSent),
+            inAppSent: Boolean(notifyRes?.inAppSent),
+          });
         }
       }
       const now = Date.now();
