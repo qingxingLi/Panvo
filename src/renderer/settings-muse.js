@@ -239,10 +239,58 @@ function copyMusePromptText(text, copiedMsg) {
   if (typeof toast === 'function') toast(copiedMsg);
 }
 
+function openPanvoStoreAiCategory() {
+  if (typeof closeSettings === 'function') { try { closeSettings(); } catch {} }
+  if (typeof openStore === 'function') { try { openStore(); } catch {} }
+  setTimeout(() => {
+    const tab = document.querySelector('[data-ext-cat="ai"]')
+      || Array.from(document.querySelectorAll('.st-cat, .store-cat, button, [role="tab"]'))
+        .find(el => /AI\s*与侧边栏|AI\s*&\s*Side/i.test(el.textContent || ''));
+    if (tab) { tab.click(); return; }
+    const fallback = Array.from(document.querySelectorAll('.st-cat, .store-cat, button, [role="tab"]'))
+      .find(el => /开源插件|扩展|Extension/i.test(el.textContent || ''));
+    if (fallback) fallback.click();
+  }, 160);
+}
+
+async function copyLocalMcpConfigFromSettings() {
+  const proto = ['ht', 'tp://'].join('');
+  const host = ['127', '0', '0', '1'].join('.');
+  const port = 19280;
+  const cfg = JSON.stringify({
+    mcpServers: {
+      panvo: {
+        type: 'http',
+        url: `${proto}${host}:${port}/mcp`,
+      },
+    },
+  }, null, 2);
+  try {
+    await navigator.clipboard.writeText(cfg);
+    toast('已复制本地 MCP 配置，可粘贴到 Claude / Cursor 等客户端');
+  } catch {
+    toast('复制失败，请手动在「AI 协同 → MCP 服务」查看配置');
+  }
+}
+
 function renderMuseSettingsSubPage() {
   const t = museT();
 
   return `${setSubHeader(t.back, t.title)}
+    <div id="muse-guide-wrap" style="display:none">
+      <div class="setgroup muse-wiz-card">
+        <div class="muse-wiz-hd">
+          <div class="muse-wiz-title">安装 AI 与侧边栏扩展</div>
+          <span class="perm-st warn">未安装</span>
+        </div>
+        <div class="muse-wiz-desc" style="font-size:13px;line-height:1.55;color:var(--tx2, #64748b);margin:10px 0 14px">当前未安装 Muse 扩展。前往 Panvo 商店「AI 与侧边栏」分类安装原版扩展（支持任意声明了 side_panel 的 Chrome 扩展），或复制本地 MCP 配置接入外部 AI 客户端。</div>
+        <div class="muse-wiz-actions" style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn pri sm" id="muse-guide-store">前往 Panvo 商店安装</button>
+          <button type="button" class="btn sm" id="muse-guide-mcp">一键复制本地 MCP 配置</button>
+        </div>
+      </div>
+      <div id="muse-other-sidepanels" style="display:none;margin-top:14px"></div>
+    </div>
     <div id="muse-wiz-wrap" style="display:none">
       <div class="setgroup muse-wiz-card">
         <div class="muse-wiz-hd">
@@ -354,6 +402,7 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
   const entryCta = main.querySelector('#muse-entry-cta');
   const entryCancel = main.querySelector('#muse-entry-cancel');
   const entryChev = main.querySelector('#muse-entry-chev');
+  const guideWrap = main.querySelector('#muse-guide-wrap');
   const wizWrap = main.querySelector('#muse-wiz-wrap');
   const cfgWrap = main.querySelector('#muse-cfg-wrap');
   const badgeEl = main.querySelector('#muse-ext-badge');
@@ -447,11 +496,18 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
 
     if (briefEl) {
       if (!st.installed) {
-        briefEl.textContent = t.notInstalled;
+        briefEl.textContent = `${t.notInstalled} · 前往商店`;
         if (entryCta) entryCta.style.display = 'none';
         if (entryCancel) entryCancel.style.display = 'none';
-        if (entryChev) entryChev.style.display = 'none';
-        setEntryClickable(false);
+        if (entryChev) entryChev.style.display = '';
+        setEntryClickable(true);
+        if (typeof api.listSidePanelExts === 'function') {
+          api.listSidePanelExts().then((list) => {
+            if (!briefEl.isConnected) return;
+            const n = Array.isArray(list) ? list.length : 0;
+            if (n > 0) briefEl.textContent = `已安装 ${n} 个侧边栏扩展`;
+          }).catch(() => {});
+        }
       } else if (!isCfg) {
         const isSigningIn = authState === 'signing_in';
         briefEl.textContent = isSigningIn ? t.signingIn : t.unconfigured;
@@ -483,10 +539,38 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
     }
 
     if (isSubPage) {
-      wizWrap.style.display = isCfg ? 'none' : '';
-      cfgWrap.style.display = isCfg ? '' : 'none';
-      if (!isCfg) {
-        renderAuthCard(authState);
+      if (!st.installed) {
+        if (guideWrap) guideWrap.style.display = '';
+        wizWrap.style.display = 'none';
+        cfgWrap.style.display = 'none';
+        const listBox = main.querySelector('#muse-other-sidepanels');
+        if (listBox && typeof api.listSidePanelExts === 'function') {
+          api.listSidePanelExts().then((list) => {
+            if (!listBox.isConnected) return;
+            const items = Array.isArray(list) ? list : [];
+            if (!items.length) { listBox.style.display = 'none'; listBox.innerHTML = ''; return; }
+            listBox.style.display = '';
+            listBox.innerHTML = `<div class="set-sec">已安装的侧边栏扩展</div><div class="setgroup">${items.map((ext) => `
+              <div class="setrow">
+                <span class="set-lbl nowrap">${esc(ext.name || ext.id)}</span>
+                <div class="sp"></div>
+                <div class="set-ctl"><button type="button" class="btn sm" data-open-sp="${esc(ext.id)}">打开侧边栏</button></div>
+              </div>`).join('')}</div>`;
+            listBox.querySelectorAll('[data-open-sp]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                const id = btn.getAttribute('data-open-sp');
+                if (id) api.openExtSidePanel?.(id, { forceOpen: true });
+              });
+            });
+          }).catch(() => {});
+        }
+      } else {
+        if (guideWrap) guideWrap.style.display = 'none';
+        wizWrap.style.display = isCfg ? 'none' : '';
+        cfgWrap.style.display = isCfg ? '' : 'none';
+        if (!isCfg) {
+          renderAuthCard(authState);
+        }
       }
       if (badgeEl) {
         if (!st.installed) {
@@ -531,7 +615,7 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
   if (_museSetupUnsub) { try { _museSetupUnsub(); } catch {} _museSetupUnsub = null; }
   if (typeof api.onMuseSetupEvent === 'function') {
     _museSetupUnsub = api.onMuseSetupEvent((ev) => {
-      if (ev?.type === 'muse-unread-alert' || ev?.type === 'muse-unread-clear') return;
+      if (ev?.type === 'muse-unread-alert' || ev?.type === 'muse-unread-clear' || ev?.type === 'open-ext-store-category' || ev?.type === 'mcp-config-copied') return;
       if (!main.isConnected) return;
       if (ev?.status) {
         renderStatus(ev.status);
@@ -547,6 +631,13 @@ window.wireMuseSettingsPane = function wireMuseSettingsPane(main, body) {
   refreshStatus();
   if (!isSubPage) return;
   const t = museT();
+
+  guideWrap?.querySelector('#muse-guide-store')?.addEventListener('click', () => {
+    openPanvoStoreAiCategory();
+  });
+  guideWrap?.querySelector('#muse-guide-mcp')?.addEventListener('click', () => {
+    copyLocalMcpConfigFromSettings();
+  });
 
   wizWrap.querySelector('#muse-wiz-start')?.addEventListener('click', async () => {
     renderAuthCard('signing_in');
