@@ -351,7 +351,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'browser_batch',
     description:
-      'Execute a sequence of up to 25 interactive steps (`click`, `type`, `paste`, `key`, `scroll`, `wait`) in a single tool call with zero extra LLM round-trips, optionally capturing a compact snapshot at the end. ' +
+      'Execute a sequence of up to 25 interactive steps (`click`, `type`, `paste`, `key`, `scroll`, `wait`, `navigate`) in a single tool call with zero extra LLM round-trips (auto-reuses verified per-site action cache for `query` steps), optionally capturing a compact snapshot at the end. ' +
       'WHEN TO USE: Filling multi-field forms (title + description + tags), clicking a button then waiting and typing, or any deterministic multi-step UI flow on heavy SPAs (e.g. Douyin Creator, SaaS consoles). ' +
       'SAFETY: Enforces window ownership lock, tool permissions, and dangerous-action confirmation on every `click` step (pauses cleanly if a dangerous button is reached). ' +
       'Example: `{"winId": "douyin", "steps": [{"action": "type", "ref": "e12", "text": "标题", "clear": true}, {"action": "paste", "ref": "e15", "text": "正文内容"}, {"action": "click", "ref": "e20"}], "snapshotAfter": true, "snapshotOptions": {"viewportOnly": true, "interactiveOnly": true}}`.',
@@ -361,7 +361,7 @@ const TOOL_DEFINITIONS = [
         winId: { type: 'string', description: 'Target window ID or alias.' },
         steps: {
           type: 'array',
-          description: 'Ordered list of steps (1–25). Each step requires `action` ("click" | "type" | "paste" | "key" | "scroll" | "wait") plus that action\'s parameters.',
+          description: 'Ordered list of steps (1–25). Each step requires `action` ("click" | "type" | "paste" | "key" | "scroll" | "wait" | "navigate") plus that action\'s parameters.',
           items: {
             type: 'object',
             properties: {
@@ -671,7 +671,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'browser_get_audit_logs',
     description:
-      'Retrieve recent AI operation audit logs and aggregated performance metrics (`totalCalls`, `avgDurationMs`, `p95DurationMs`, `slowCalls`, `snapshotCacheHitRate`, `healedRefs`, `topSlowTools`) showing which AI client called which tool on which window, with per-phase timing breakdown.',
+      'Retrieve recent AI operation audit logs and aggregated performance metrics (`totalCalls`, `avgDurationMs`, `p95DurationMs`, `slowCalls`, `snapshotCacheHitRate`, `actionCacheHitRate`, `healedRefs`, `topSlowTools`) showing which AI client called which tool on which window, with per-phase timing breakdown.',
     inputSchema: {
       type: 'object',
       properties: {
