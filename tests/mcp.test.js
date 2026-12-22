@@ -2830,6 +2830,272 @@ test('MCP L1 action cache: key normalization, persistence, drift eviction, brows
   assert.equal(auditRes.metrics.actionCacheEntries, 1);
 });
 
+test('MCP L1 action cache security: partition isolation, strict drift check, isolated audit stats, 0600 file mode & clearAiContainerData purge', async () => {
+  const { createActionCache, buildActionCacheKey } = require('../src/main/mcp-action-cache');
+
+  // 1. Key includes normalized scope; flushSync enforces 0o600; v1 legacy unscoped file is ignored
+  const tmpFile = path.join(os.tmpdir(), `panvo-action-cache-sec-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+  const legacyFile = path.join(os.tmpdir(), `panvo-action-cache-v1-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+  try {
+    const keyA = buildActionCacheKey('https://example.com/user/12345', 'click', '关注', { scope: 'persist:ai_client_a' });
+    const keyB = buildActionCacheKey('https://example.com/user/12345', 'click', '关注', { scope: 'persist:ai_client_b' });
+    assert.ok(keyA && keyB && keyA !== keyB, 'cache keys for different partitions must differ');
+    assert.ok(keyA.startsWith('persist:ai_client_a|example.com|/user|click|关注'));
+
+    const c = createActionCache({ filePath: tmpFile });
+    c.recordSuccess('https://example.com/user/12345', 'click', '关注', {
+      scope: 'persist:ai_client_a',
+      selector: 'button[data-e2e="follow-a"]',
+      name: '关注',
+    });
+    assert.equal(c.flushSync(), true);
+    assert.equal(fs.statSync(tmpFile).mode & 0o777, 0o600, 'action cache file must be written with mode 0600');
+
+    // Legacy v1 unscoped file must not be loaded across partitions
+    fs.writeFileSync(legacyFile, JSON.stringify({
+      version: 1,
+      updatedAt: Date.now(),
+      entries: { 'example.com|/user|click|关注': { selector: 'button.legacy', lastOkAt: Date.now() } },
+    }), 'utf8');
+    const cLegacy = createActionCache({ filePath: legacyFile });
+    assert.equal(cLegacy.size(), 0, 'legacy unscoped v1 entries must not load');
+
+    // 2. End-to-end MCP test: cross-client isolation, strict verifyActionCacheEntry, non-master audit stats, clearAiContainerData
+    const store = {
+      settings: {
+        mcp: { enabled: true, port: 19529, token: 'panvo_cache_sec_token_1234567890', allowEval: false },
+      },
+    };
+    const wins = new Map();
+    const mcpCacheFile = path.join(os.tmpdir(), `panvo-mcp-cache-sec-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+
+    // Helper to create a mock WebContents that actually evaluates verifyActionCacheEntry's IIFE against a fake DOM
+    let domButtonText = '关注';
+    let lastVerifyExpr = '';
+    const makeMockWc = (btnSelector) => {
+      const wc = {
+        isDestroyed: () => false,
+        getURL: () => 'https://example.com/user/12345',
+        getTitle: () => 'Creator Page',
+        on: () => {},
+        once: () => {},
+        removeListener: () => {},
+        debugger: {
+          isAttached: () => true,
+          attach: () => {},
+          detach: () => {},
+          on: () => {},
+          sendCommand: async (method, params) => {
+            if (method === 'Runtime.evaluate') {
+              const expr = String(params?.expression || '');
+              if (expr.includes('const driftOk =')) {
+                lastVerifyExpr = expr;
+                const fakeEl = {
+                  tagName: 'BUTTON',
+                  textContent: domButtonText,
+                  getAttribute: (attr) => (attr === 'role' ? 'button' : ''),
+                  getBoundingClientRect: () => ({ left: 300, top: 405, width: 40, height: 30 }),
+                };
+                const fakeDoc = {
+                  querySelectorAll: (sel) => (sel === btnSelector ? [fakeEl] : []),
+                };
+                const fakeWin = {
+                  innerWidth: 1280,
+                  innerHeight: 800,
+                  getComputedStyle: () => ({ display: 'inline-block', visibility: 'visible', opacity: '1' }),
+                };
+                const fn = new Function('document', 'window', `return ${expr};`);
+                return { result: { value: fn(fakeDoc, fakeWin) } };
+              }
+              if (expr.includes("const attrs = ['data-e2e'")) {
+                return { result: { value: { selector: btnSelector, tag: 'button', role: 'button' } } };
+              }
+              if (expr.includes("target !== '_blank'")) {
+                return { result: { value: null } };
+              }
+              if (expr.includes('queryTokens')) {
+                return {
+                  result: {
+                    value: {
+                      source: 'dom-fast',
+                      elements: [{ ref: 'e1', role: 'button', name: domButtonText, tag: 'button', selector: btnSelector, rect: { x: 300, y: 405, width: 40, height: 30 } }],
+                    },
+                  },
+                };
+              }
+              return { result: { value: { x: 320, y: 420, resolvedVia: 'selector' } } };
+            }
+            return {};
+          },
+        },
+        executeJavaScript: async (expr) => {
+          const s = String(expr || '');
+          if (s.includes('__panvoEpochProbe')) return { __panvoEpochProbe: true, epoch: 1, scrollY: 0, modalSig: '0' };
+          if (s.includes('hasModal')) return { hasModal: false, toasts: [], epoch: 1 };
+          if (s.includes('queryTokens')) {
+            return {
+              title: 'Creator Page',
+              url: wc.getURL(),
+              elements: [{ domRefId: 'q_0', role: 'button', name: domButtonText, tag: 'button', selector: btnSelector, rect: { x: 300, y: 405, width: 40, height: 30 } }],
+              text: '',
+              scopedToModal: false,
+              modalLabel: '',
+            };
+          }
+          if (s.includes('__panvoDomRefs') && s.includes('getBoundingClientRect')) {
+            return { x: 320, y: 420, rect: { x: 300, y: 405, w: 40, h: 30 } };
+          }
+          return null;
+        },
+      };
+      return wc;
+    };
+
+    wins.set(801, {
+      id: 801,
+      aiManaged: true,
+      aiOwnerClientId: 'cli_a',
+      aiOwnerClientName: 'ClientA',
+      aiPartition: 'persist:ai_client_a',
+      aiAlias: 'win-a',
+      aiPip: false,
+      aiLocation: 'desktop',
+      aiRendering: true,
+      view: { webContents: makeMockWc('button[data-e2e="follow-a"]') },
+    });
+    wins.set(802, {
+      id: 802,
+      aiManaged: true,
+      aiOwnerClientId: 'cli_b',
+      aiOwnerClientName: 'ClientB',
+      aiPartition: 'persist:ai_client_b',
+      aiAlias: 'win-b',
+      aiPip: false,
+      aiLocation: 'desktop',
+      aiRendering: true,
+      view: { webContents: makeMockWc('button[data-e2e="follow-b"]') },
+    });
+
+    const mcp = createMcpManager({
+      wins,
+      getStore: () => store,
+      saveStore: () => {},
+      getMainWin: () => null,
+      createWin: () => 801,
+      closeWin: () => {},
+      sendState: () => {},
+      actionCachePath: mcpCacheFile,
+    });
+
+    const clientA = {
+      clientId: 'cli_a',
+      name: 'ClientA',
+      color: '#3b82f6',
+      partition: 'persist:ai_client_a',
+      scopes: ['read', 'interact', 'navigate', 'window'],
+      isMaster: false,
+    };
+    const clientB = {
+      clientId: 'cli_b',
+      name: 'ClientB',
+      color: '#10b981',
+      partition: 'persist:ai_client_b',
+      scopes: ['read', 'interact', 'navigate', 'window'],
+      isMaster: false,
+    };
+    const masterCtx = {
+      clientId: 'master',
+      name: 'Master',
+      color: '#8b5cf6',
+      partition: 'persist:cayo_ai_agent',
+      scopes: ['read', 'interact', 'navigate', 'window', 'eval', 'network', 'record', 'admin'],
+      isMaster: true,
+    };
+
+    try {
+      // Client A learns selector on win 801, then hits its own cache
+      const a1 = JSON.parse((await mcp.handleJsonRpc({
+        jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: { name: 'browser_batch', arguments: { winId: 801, steps: [{ action: 'click', query: '关注' }] } },
+      }, clientA)).result.content[0].text);
+      assert.equal(a1.results[0].resolvedVia, 'query-fast');
+
+      const a2 = JSON.parse((await mcp.handleJsonRpc({
+        jsonrpc: '2.0', id: 2, method: 'tools/call',
+        params: { name: 'browser_batch', arguments: { winId: 801, steps: [{ action: 'click', query: '关注' }] } },
+      }, clientA)).result.content[0].text);
+      assert.equal(a2.results[0].resolvedVia, 'action-cache');
+      assert.ok(!lastVerifyExpr.includes('wantName'), 'verifyActionCacheEntry must not loosen drift check via wantName');
+
+      // Non-master Client B must NOT see Client A's cache stats before doing anything
+      const auditB0 = JSON.parse((await mcp.handleJsonRpc({
+        jsonrpc: '2.0', id: 3, method: 'tools/call',
+        params: { name: 'browser_get_audit_logs', arguments: { limit: 10 } },
+      }, clientB)).result.content[0].text);
+      assert.equal(auditB0.metrics.actionCacheHits, 0);
+      assert.equal(auditB0.metrics.actionCacheLookups, 0);
+      assert.equal(auditB0.metrics.actionCacheEntries, 0);
+
+      // Client B runs same URL + query on win 802: must NOT reuse Client A's entry
+      const b1 = JSON.parse((await mcp.handleJsonRpc({
+        jsonrpc: '2.0', id: 4, method: 'tools/call',
+        params: { name: 'browser_batch', arguments: { winId: 802, steps: [{ action: 'click', query: '关注' }] } },
+      }, clientB)).result.content[0].text);
+      assert.equal(b1.results[0].resolvedVia, 'query-fast', 'Client B must not hit Client A cache');
+      assert.equal(mcp.actionCache.size(), 2);
+
+      // Strict drift check: DOM text drifts from '关注' to '已关注/取消' -> query '关注' still matches substring,
+      // but if DOM text changes to '私信' (does NOT include '关注'), verifyActionCacheEntry MUST reject even if entry.name was '关注'
+      domButtonText = '私信';
+      const aDrift = JSON.parse((await mcp.handleJsonRpc({
+        jsonrpc: '2.0', id: 5, method: 'tools/call',
+        params: { name: 'browser_batch', arguments: { winId: 801, steps: [{ action: 'click', query: '关注' }] } },
+      }, clientA)).result.content[0].text);
+      assert.equal(aDrift.results[0].resolvedVia, 'query-fast', 'mismatched DOM text must fail strict driftOk and fall back');
+      domButtonText = '关注';
+
+      // Audit stats isolation: Client A sees only its own (1 hit, 2 lookups, 1 entry); Client B sees 0 hits, 1 entry; Master sees aggregate
+      const auditA = JSON.parse((await mcp.handleJsonRpc({
+        jsonrpc: '2.0', id: 6, method: 'tools/call',
+        params: { name: 'browser_get_audit_logs', arguments: { limit: 10 } },
+      }, clientA)).result.content[0].text);
+      assert.equal(auditA.metrics.actionCacheHits, 1);
+      assert.equal(auditA.metrics.actionCacheLookups, 2);
+      assert.equal(auditA.metrics.actionCacheEntries, 1);
+
+      const auditB = JSON.parse((await mcp.handleJsonRpc({
+        jsonrpc: '2.0', id: 7, method: 'tools/call',
+        params: { name: 'browser_get_audit_logs', arguments: { limit: 10 } },
+      }, clientB)).result.content[0].text);
+      assert.equal(auditB.metrics.actionCacheHits, 0);
+      assert.equal(auditB.metrics.actionCacheLookups, 0);
+      assert.equal(auditB.metrics.actionCacheEntries, 1);
+
+      const auditMaster = JSON.parse((await mcp.handleJsonRpc({
+        jsonrpc: '2.0', id: 8, method: 'tools/call',
+        params: { name: 'browser_get_audit_logs', arguments: { limit: 10 } },
+      }, masterCtx)).result.content[0].text);
+      assert.equal(auditMaster.metrics.actionCacheHits, 1);
+      assert.equal(auditMaster.metrics.actionCacheLookups, 2);
+      assert.equal(auditMaster.metrics.actionCacheEntries, 2);
+
+      // clearAiContainerData purges only the target partition's cache entries and flushes to disk with 0600
+      const clearRes = await mcp.clearAiContainerData('persist:ai_client_a');
+      assert.equal(clearRes.ok, true);
+      assert.equal(clearRes.clearedActionCache, 1);
+      assert.equal(mcp.actionCache.get('https://example.com/user/12345', 'click', '关注', { scope: 'persist:ai_client_a' }), null);
+      assert.ok(mcp.actionCache.get('https://example.com/user/12345', 'click', '关注', { scope: 'persist:ai_client_b' }), 'other partition cache must remain intact');
+      assert.equal(fs.statSync(mcpCacheFile).mode & 0o777, 0o600);
+    } finally {
+      try { fs.unlinkSync(mcpCacheFile); } catch {}
+    }
+  } finally {
+    try { fs.unlinkSync(tmpFile); } catch {}
+    try { fs.unlinkSync(legacyFile); } catch {}
+  }
+});
+
+
 
 
 
