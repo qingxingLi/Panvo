@@ -120,7 +120,7 @@ function buildWidgetEl(w){
         <button class="ws-orb" data-sact="new" title="新建页面">${svg('plus',18)}</button>
         <button class="ws-orb" data-sact="history" title="历史记录">${svg('history',17)}</button>
         <button class="ws-orb" data-sact="downloads" data-wonly="1" title="下载管理">${svg('download',17)}</button>
-        <button class="ws-orb" data-sact="store" data-wonly="1" title="网页商店">${svg('store',17)}</button>
+        <button class="ws-orb" data-sact="store" data-wonly="1" title="Panvo 商店">${svg('store',17)}</button>
       </div>`;
     hydrateIcons(card);
     const bar=card.querySelector('.ws-bar'),engBtn=card.querySelector('.ws-eng'),inp=card.querySelector('input');
@@ -925,7 +925,7 @@ function attachGridItemDrag(el,item){
 
 const SYS_LEFT=[
  {id:'launchpad',title:'启动台',icon:'layout-grid',fn:()=>showOverlay($('#launchpad')?.classList.contains('open')?null:'launchpad')},
- {id:'store',title:'网页商店',icon:'store',fn:el=>openSystem('store',el)},
+ {id:'store',title:'Panvo 商店',icon:'store',fn:el=>openSystem('store',el)},
  {id:'history',title:'历史',icon:'history',fn:el=>openSystem('history',el)},
  {id:'settings',title:'设置',icon:'settings',fn:el=>openSystem('settings',el)},
 ];

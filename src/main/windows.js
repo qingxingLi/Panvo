@@ -1777,7 +1777,7 @@ function initWindows(ctx) {
       file:'文件', newWin:'新建窗口', reopen:'重新打开关闭的标签', closeWin:'关闭窗口 / 标签', closeAllWin:'关闭所有窗口',
       edit:'编辑', undo:'撤销', redo:'重做', cut:'剪切', copy:'复制', paste:'粘贴', selectAll:'全选', find:'页内查找',
       view:'视图', reload:'重新加载', hardReload:'强制刷新（忽略缓存）', focus:'专注模式', cmd:'聚焦搜索 / 命令面板',
-      actual:'实际大小', zoomIn:'放大', zoomOut:'缩小', launchpad:'启动台', store:'网页商店',
+      actual:'实际大小', zoomIn:'放大', zoomOut:'缩小', launchpad:'启动台', store:'Panvo 商店',
       window:'窗口', nextWin:'切换下一个窗口', min:'最小化', fill:'填充', left:'左半屏平铺', right:'右半屏平铺',
       history:'历史记录', downloads:'下载', front:'前置全部窗口',
     };

@@ -621,7 +621,7 @@ function renderLaunchpad(q,noAnim=false){
   g.innerHTML='';
   if(lpIconObs){lpIconObs.disconnect();lpIconObs=null}
   const frag=document.createDocumentFragment();
-  const sys=[['网页商店','store',()=>{showOverlay(null);openSystem('store')}],
+  const sys=[['Panvo 商店','store',()=>{showOverlay(null);openSystem('store')}],
              ['小组件库','layout-panel-left',()=>{showOverlay(null);openSystem('widgets')}],
              ['设置','settings',()=>{showOverlay(null);openSystem('settings')}],
              ['历史记录','history',()=>{showOverlay(null);openSystem('history')}],
@@ -876,7 +876,7 @@ api.onStoreHealthProgress?.(({done,total,url,result})=>{
 });
 async function renderStoreApp(body,forceReload=false){
   if(!storeData||forceReload){
-    if(!storeData)body.innerHTML='<div class="wsapp-empty">正在加载网页商店目录…</div>';
+    if(!storeData)body.innerHTML='<div class="wsapp-empty">正在加载 Panvo 商店目录…</div>';
     const d=await api.storeData().catch(()=>({sites:[],health:{}}));
     storeData=d.sites||[];
     rebuildKnownSubdomainSets(storeData);
@@ -1067,8 +1067,9 @@ async function renderStoreApp(body,forceReload=false){
       scrollEl.innerHTML=`
         <div class="wsapp-hero" style="background:linear-gradient(135deg,#0f766e 0%,#0284c7 55%,#4f46e5 100%)">
           <div class="h-tag">BROWSER EXTENSIONS · CHROME WEB STORE &amp; GITHUB</div>
+          <style>#wse-cws-in::placeholder{color:rgba(255,255,255,.78)}</style>
           <h4>中文浏览器插件商店</h4>
-          <p>原版直装 · 支持侧边小窗</p>
+          <p>原版直装 · 支持扩展小窗</p>
           <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;position:relative;z-index:1;flex-wrap:wrap">
             <input id="wse-cws-in" placeholder="粘贴 Chrome 商店链接或 32 位 ID 一键安装" style="flex:1;min-width:240px;height:34px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.16);color:#fff;font-size:12.5px;outline:0;backdrop-filter:blur(8px)">
             <button class="btn ghost sm" id="wse-cws-btn" style="background:#fff;color:#0f172a;border:0;height:34px;padding:0 16px;border-radius:10px;font-size:12.5px;font-weight:700;flex:none">一键安装</button>
@@ -1092,20 +1093,20 @@ async function renderStoreApp(body,forceReload=false){
           const safeCol=/^#[0-9a-f]{3,8}$/i.test(String(x.color||''))?x.color:'#6366f1';
           const isCws=x.source==='chrome-web-store';
           const srcBadge=isCws
-            ?'<span class="wsapp-cust-tag">Chrome 商店原版</span>'
-            :'<span class="wsapp-hdot ok">GitHub 开源</span>';
+            ?'<span class="wsapp-cust-tag">Chrome 原版</span>'
+            :'<span class="wsapp-hdot ok">GitHub</span>';
           const spBadge=x.supportsSidePanel
-            ?'<span class="vpn-tag">支持小窗</span>'
+            ?'<span class="vpn-tag">小窗</span>'
             :'';
           const canOpenSp=!!(x.installed&&x.supportsSidePanel&&x.loadedId);
           return `<div class="wsapp-card" data-ext-home="${esc(x.home||'')}">
-            <div class="tile" style="background:${safeCol};box-shadow:0 4px 12px ${safeCol}44">${svg(x.icon||'puzzle',22)}</div>
+            <div class="tile" style="background:${safeCol};color:#fff;box-shadow:0 4px 12px ${safeCol}44">${svg(x.icon||'puzzle',22)}</div>
             <div class="meta">
               <div class="name"><span>${esc(x.name)}</span>${srcBadge}${spBadge}${x.stars?`<span class="wsapp-hdot ok">★ ${x.stars>=1000?(x.stars/1000).toFixed(1)+'k':x.stars}</span>`:''}${x.version?`<span class="wsapp-hdot ok">v${esc(x.version)}</span>`:''}</div>
               <div class="desc" title="${esc(x.desc)}">${esc(x.desc)}</div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex:none">
-              ${canOpenSp?`<button class="act" data-ext-sp="${esc(x.loadedId)}" title="打开扩展侧边小窗">打开小窗</button>`:''}
+              ${canOpenSp?`<button class="act" data-ext-sp="${esc(x.loadedId)}" title="打开扩展小窗">打开小窗</button>`:''}
               <button class="act ${x.installed?'added':''}" data-ext-act="${esc(x.id)}" data-ext-src="${esc(x.source||'github')}" data-ext-cws="${esc(x.cwsId||'')}" data-ext-loaded="${esc(x.loadedId||'')}" data-ext-path="${esc(x.loadedPath||'')}">${x.installed?'已安装':'安装'}</button>
             </div>
           </div>`;
@@ -1322,6 +1323,10 @@ async function renderStoreApp(body,forceReload=false){
   };
   body.querySelectorAll('.wsapp-cat').forEach(btn=>btn.onclick=()=>{
     storeView='browse';storeCat=btn.dataset.cat;
+    if(storeCat==='浏览器插件'&&storeFilter!=='all'){
+      storeFilter='all';
+      body.querySelectorAll('#wsa-tabs button').forEach(b=>b.classList.toggle('on',b.dataset.f==='all'));
+    }
     body.querySelectorAll('.wsapp-cat').forEach(b=>b.classList.toggle('on',b===btn));
     body.querySelector('#wsa-mgr-btn').classList.remove('on');
     scrollEl.scrollTop=0;
