@@ -7,8 +7,8 @@ function applyTheme(dark){
   if(gtt){gtt.classList.toggle('is-dark',!!dark);gtt.setAttribute('aria-checked',String(!!dark));}
 }
 const PANVO_THEME_TURN={
-  gather:620,hold:1,strike:1,snap:440,release:220,run:2700,ramp:140,peek:0.08,
-  tight:28,curve:0.12,alpha:1.1,brightness:1.15,dim:1.15,swell:0.15,tones:0,soft:1.2,dusk:0.09
+  gather:120,hold:1,strike:1,snap:180,release:120,run:520,ramp:80,peek:0.08,
+  tight:28,curve:0.12,alpha:1.05,brightness:1.15,dim:1.15,swell:0.15,tones:0,soft:1.2,dusk:0.06
 };
 const PANVO_THEME_PALETTE={
   dark:{a:[0.6845,0.4668,0.5485],b:[0.3523,0.3275,0.4449],c:[0.5,0.5,0.5],d:[0.8777,0.2144,0.525]},
@@ -158,43 +158,34 @@ function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
   gl.uniform3f(at.uPalD,pal.d[0],pal.d[1],pal.d[2]);
   gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
   if(!canvas.isConnected)document.body.appendChild(canvas);
-  themeSweepLockUntil=Date.now()+S.gather+S.run+400;
+  themeSweepLockUntil=Date.now()+S.gather+S.run+160;
   panvoSweepPlaying=true;
-  const sweepWins=[...windows.values()].filter(w=>w.kind==='web'&&w.id&&!w.minimized&&!w.closing&&!w.frozen);
-  const oldShots=new Map();
-  const sweepPrepP=sweepWins.length?Promise.all(sweepWins.map(async w=>{
-    const snap=await Promise.race([api.capture(w.id,true),new Promise(r=>setTimeout(()=>r(''),140))]).catch(()=>'');
-    if(!panvoSweepPlaying||!w.el.isConnected||w.closing)return;
-    if(snap){
-      oldShots.set(w.id,snap);
-      w._sweepFrozen=true;
-      const img=setWinThumb(w,snap,false);
-      if(img?.decode)await img.decode().catch(()=>{});
-    }
-  })).then(()=>{if(panvoSweepPlaying)layoutViews();onFrozen?.();}):Promise.resolve().then(()=>onFrozen?.());
-  const isDataUrlDark=url=>new Promise(res=>{
-    if(!url){res(false);return;}
-    const im=new Image();
-    im.onload=()=>{try{const c=document.createElement('canvas');c.width=16;c.height=16;const x=c.getContext('2d');if(!x){res(false);return;}x.drawImage(im,0,0,16,16);const d=x.getImageData(0,0,16,16).data;let sum=0;for(let i=0;i<d.length;i+=4)sum+=(0.299*d[i]+0.587*d[i+1]+0.114*d[i+2])/255;res(sum/(d.length/4)<0.44);}catch{res(false);}};
-    im.onerror=()=>res(false);
-    im.src=url;
-  });
+  let themeApplied=false;
+  const applyThemeOnce=()=>{
+    if(themeApplied)return;
+    themeApplied=true;
+    applyTheme(nextDark);
+  };
   const unfreezeSweepWins=()=>{
     let changed=false;
-    for(const w of sweepWins){
-      const img=w.el?.querySelector('img.thumb');
-      if(img)img.style.filter='';
-      if(w._sweepFrozen){w._sweepFrozen=false;changed=true;}
-      if(!w.frozen)clearWinThumb(w);
+    for(const w of windows.values()){
+      if(w._sweepFrozen){
+        w._sweepFrozen=false;
+        changed=true;
+        const img=w.el?.querySelector('img.thumb');
+        if(img)img.style.filter='';
+        if(!w.frozen)clearWinThumb(w);
+      }
     }
     if(changed)layoutViews();
   };
+  // Do not freeze/hide foreground WebContentsViews with static thumbnails during theme sweep;
+  // notify caller immediately so theme persistence & native dark-adapt run without delay.
+  onFrozen?.();
   let phase='waiting',rafId=0,transition=null,clips=[];
   const began=performance.now();
   let runAt=0,rampFrom=1,breakFrom=1,state={gather:0,progress:0,strength:0};
   const INPUT=['pointerdown','wheel','keydown'];
-  const leave=()=>{transition?.skipTransition();};
-  const onInput=()=>leave();
   const settle=()=>{
     transition=null;
     for(const c of clips)c.cancel();
@@ -202,47 +193,36 @@ function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
     for(const t of INPUT)removeEventListener(t,onInput,true);
     root.removeAttribute('data-sweep');
   };
+  const leave=()=>{
+    transition?.skipTransition();
+    unfreezeSweepWins();
+  };
+  const finish=()=>{
+    cancelAnimationFrame(rafId);
+    applyThemeOnce();
+    transition?.skipTransition();
+    settle();
+    unfreezeSweepWins();
+    canvas.remove();
+    panvoSweepPlaying=false;
+    panvoSweepAbort=null;
+  };
+  const onInput=()=>finish();
+  for(const t of INPUT)addEventListener(t,onInput,{capture:true,passive:true});
   const startRun=()=>{
     runAt=performance.now();rampFrom=state.strength;breakFrom=state.gather;phase='run';
   };
-  const turn=async()=>{
+  const turn=()=>{
     phase='turn';
-    await sweepPrepP;
     if(!panvoSweepPlaying)return;
-    const newShots=new Map(),thumbFilters=new Map();
-    if(sweepWins.length){
-      await Promise.all(sweepWins.map(async w=>{
-        if(!w._sweepFrozen||w.closing)return;
-        const old=oldShots.get(w.id);
-        const snap=await Promise.race([api.capture(w.id,true),new Promise(r=>setTimeout(()=>r(''),80))]).catch(()=>'');
-        if(snap&&snap!==old){newShots.set(w.id,snap);return;}
-        const oldDark=await isDataUrlDark(old);
-        if(nextDark&&!oldDark)thumbFilters.set(w.id,'invert(.91) hue-rotate(180deg) brightness(.96)');
-        else if(!nextDark&&oldDark)thumbFilters.set(w.id,'invert(.92) hue-rotate(180deg) brightness(1.04)');
-      }));
-    }
-    if(!panvoSweepPlaying)return;
-    const applyAll=async()=>{
-      applyTheme(nextDark);
-      for(const w of sweepWins){
-        if(!w._sweepFrozen||w.closing)continue;
-        const ns=newShots.get(w.id);
-        if(ns){
-          const img=setWinThumb(w,ns,false);
-          if(img){img.style.filter='';if(img.decode)await img.decode().catch(()=>{});}
-        }else if(thumbFilters.has(w.id)){
-          const img=w.el?.querySelector('img.thumb');
-          if(img)img.style.filter=thumbFilters.get(w.id);
-        }
-      }
-    };
-    if(typeof document.startViewTransition!=='function'){await applyAll();startRun();return;}
+    if(typeof document.startViewTransition!=='function'){applyThemeOnce();startRun();return;}
     root.setAttribute('data-sweep','');
     try{
-      const vt=document.startViewTransition(applyAll);
+      const vt=document.startViewTransition(()=>applyThemeOnce());
       transition=vt;
       vt.finished.catch(()=>{}).then(settle);
       vt.ready.then(()=>{
+        if(!panvoSweepPlaying){settle();return;}
         let ok=false;
         if(veil){
           try{
@@ -258,19 +238,9 @@ function applyThemeWithSweep(dark,origin,force=false,onFrozen=null){
             anim.pause();clips.push(anim);
           }catch{}
         }
-        for(const t of INPUT)addEventListener(t,onInput,{capture:true,passive:true});
         startRun();
-      },()=>{settle();startRun();});
-    }catch{root.removeAttribute('data-sweep');applyTheme(nextDark);startRun();}
-  };
-  const finish=()=>{
-    cancelAnimationFrame(rafId);
-    transition?.skipTransition();
-    settle();
-    unfreezeSweepWins();
-    canvas.remove();
-    panvoSweepPlaying=false;
-    panvoSweepAbort=null;
+      },()=>{settle();applyThemeOnce();startRun();});
+    }catch{root.removeAttribute('data-sweep');applyThemeOnce();startRun();}
   };
   panvoSweepAbort=finish;
   const step=time=>{
