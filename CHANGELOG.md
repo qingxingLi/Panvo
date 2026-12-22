@@ -5,6 +5,25 @@ All notable changes to **Panvo** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.9] - 2026-12-22
+
+### Added
+- **Theme Sweep Overlay & Synchronized Dark-Adapt Wipe**: Added a top-level `WebContentsView` theme-switch glow sweep (~1.2s, without freezing or blurring foreground web pages) synchronized with a top-down GPU wipe transition for webpage dark adaptation.
+- **Address Bar Autocomplete, Progress Bar & Tab Preview**: Added history/bookmark autocomplete in `.addr`, a smooth top loading progress bar, foreground/background tab open distinction, and hover link preview.
+- **Windows Dual-Mode E2E Smoke Suite**: Added Windows iGPU real-device and CI Playwright Electron E2E smoke tests (`scripts/win-e2e-smoke.js`, `scripts/run-win-test.bat`, `.github/workflows/win-e2e.yml`).
+- **Windows Tray Tips & Menu**: Added Windows minimize-to-tray notifications and tray menu actions.
+
+### Changed
+- **Default-On Web Dark Adaptation**: Enabled automatic webpage dark adaptation (`darkAdapt`) by default with improved native dark-site detection to avoid double inversion.
+- **MCP Action Cache & Performance**: Hardened L1 per-site action cache (`mcp-action-cache.js`) with partition isolation, strict-match drift verification, audit stats isolation, `0o600` persistence, and container cleanup; narrowed `webRequest` interception for extensions without `webRequest` permissions, expanded preconnect/tracking rules, and cached zoom measurements.
+- **Window & Renderer Modularization**: Split `src/main/windows.js` into `muse-drawer.js`, `win-fit.js`, and `win-tray.js`, and extracted `src/renderer/window-pop.js` from `renderer/windows.js`.
+- **Locale-Aware Release Notes & Simplified READMEs**: **Settings → About → Current Version Release Notes** now prefers `CHANGELOG.zh-CN.md` for Chinese locales (falling back to `CHANGELOG.md` for English) and bundles both files into macOS and Windows installers; removed hardcoded version numbers from `README.md` and `README.zh-CN.md` in favor of wildcard download guidance.
+
+### Fixed
+- **Muse Unread Alerts & Unified `.panvo-alert` UI**: Restored minimized Muse unread tracking via `MutationObserver` (`mutSeq` consumption and clean disconnect on `stopMuseOrbPoll`), and unified in-app unread alert cards with the standard `.panvo-alert` style.
+- **GLSL `#define` Escaping & Window Switcher Icons**: Fixed GLSL `#define` newline escaping in the `themeSweepView` inline script, eliminated foreground webpage freeze during theme switching, and unified window switcher icon sources.
+- **Cold-Start IPC Deadlock & AI Window Guards**: Fixed the 30-second cold-start delay caused by unhandled MV3 Service Worker `crx-i18n-bundle` sync IPC, hardened Muse Gateway attach and dual-platform patch bundling, and unified AI small-window action interception with isolated site preferences.
+
 ## [1.0.8] - 2026-12-21
 
 ### Added
