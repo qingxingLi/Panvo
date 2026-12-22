@@ -393,3 +393,189 @@ test('pollMuseActivityOnce excludes composer reply-quote banners from minimized 
   assert.equal(accept('Thinking'), true, 'English thinking status stays accepted');
 });
 
+test('theme-wallpaper: applyThemeWithSweep does not freeze foreground web views and finishes promptly on input', () => {
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/theme-wallpaper.js'), 'utf8');
+  const turnStart = src.indexOf('const PANVO_THEME_TURN=');
+  const turnEnd = src.indexOf('\nconst PANVO_THEME_PALETTE=', turnStart);
+  assert.ok(turnStart >= 0 && turnEnd > turnStart, 'PANVO_THEME_TURN found');
+  const turnCtx = vm.createContext({});
+  vm.runInContext(src.slice(turnStart, turnEnd) + '\nthis.__turn = PANVO_THEME_TURN;', turnCtx);
+  const turn = turnCtx.__turn;
+  assert.ok(turn.gather + turn.run <= 1000, `theme sweep total duration (${turn.gather + turn.run}ms) should stay <= 1000ms`);
+
+  const fnStart = src.indexOf('function applyThemeWithSweep(');
+  const fnEnd = src.indexOf('\nfunction initAppTopbar(', fnStart);
+  assert.ok(fnStart > 0 && fnEnd > fnStart, 'applyThemeWithSweep found');
+  const fnBody = src.slice(fnStart, fnEnd);
+  assert.ok(!fnBody.includes('api.capture('), 'applyThemeWithSweep must not capture static thumbnails of foreground web views');
+  assert.ok(!fnBody.includes('_sweepFrozen=true'), 'applyThemeWithSweep must not freeze foreground WebContentsViews');
+  assert.ok(fnBody.includes('const onInput=()=>finish();'), 'user input during sweep immediately finishes and cleans up');
+
+  let appliedDark = null;
+  let onFrozenCalled = 0;
+  let canvasRemoved = false;
+  const listeners = new Map();
+  const webWin = { id: 42, kind: 'web', minimized: false, closing: false, frozen: false, _sweepFrozen: false, el: { isConnected: true, querySelector: () => null } };
+  const fakeCanvas = {
+    isConnected: true,
+    style: {},
+    width: 0,
+    height: 0,
+    remove() { canvasRemoved = true; },
+  };
+  const noop = () => {};
+  const fakeGl = {
+    COLOR_BUFFER_BIT: 16384,
+    TRIANGLE_STRIP: 5,
+    viewport: noop,
+    uniform1f: noop,
+    uniform2f: noop,
+    uniform3f: noop,
+    clearColor: noop,
+    clear: noop,
+    drawArrays: noop,
+  };
+  const ctx = vm.createContext({
+    PANVO_THEME_TURN: turn,
+    PANVO_THEME_PALETTE: { dark: { a: [0, 0, 0], b: [0, 0, 0], c: [0, 0, 0], d: [0, 0, 0] }, light: { a: [0, 0, 0], b: [0, 0, 0], c: [0, 0, 0], d: [0, 0, 0] } },
+    themeSweepLockUntil: 0,
+    panvoSweepPlaying: false,
+    panvoSweepAbort: null,
+    innerWidth: 1280,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    Date,
+    Math,
+    performance: { now: () => 100 },
+    matchMedia: () => ({ matches: false }),
+    $: () => null,
+    document: {
+      hidden: false,
+      body: { classList: { contains: () => false }, appendChild: noop },
+      documentElement: { setAttribute: noop, removeAttribute: noop },
+    },
+    windows: new Map([['w1', webWin]]),
+    panvoSweepBandOf: () => ({ canvas: fakeCanvas, gl: fakeGl, at: {}, hue: 0.1, born: 0 }),
+    panvoSweepVeil: () => null,
+    applyTheme: d => { appliedDark = d; },
+    layoutViews: noop,
+    clearWinThumb: noop,
+    requestAnimationFrame: () => 7,
+    cancelAnimationFrame: noop,
+    addEventListener: (t, fn) => listeners.set(t, fn),
+    removeEventListener: (t) => listeners.delete(t),
+  });
+  vm.runInContext(fnBody, ctx);
+  ctx.applyThemeWithSweep(true, null, true, () => { onFrozenCalled++; });
+  assert.equal(onFrozenCalled, 1, 'onFrozen callback invoked immediately');
+  assert.equal(webWin._sweepFrozen, false, 'foreground web window is never sweep-frozen');
+  assert.ok(listeners.has('pointerdown'), 'pointerdown listener registered immediately');
+  listeners.get('pointerdown')();
+  assert.equal(appliedDark, true, 'input interruption still guarantees theme is applied');
+  assert.equal(canvasRemoved, true, 'input interruption immediately cleans up sweep canvas');
+});
+
+test('app: pushSwitcherView / resolveSwitcherWebIcon prioritizes Desktop/Dock resolved icon and surface bg over raw pill favicon', () => {
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const start = src.indexOf('let winSwOpen=false');
+  const end = src.indexOf('\nfunction stepWinSwitcher(', start);
+  assert.ok(start > 0 && end > start, 'pushSwitcherView block found in app.js');
+
+  const siteKeyOf = u => {
+    try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; }
+  };
+  const douyinHome = HTTPS + 'www.douyin.local/';
+  const douyinPage = HTTPS + 'www.douyin.local/user/12345';
+  const rawFavicon = HTTPS + 'www.douyin.local/favicon.ico';
+  const customWhiteIcon = 'data:image/png;base64,DOUYIN_WHITE_CUSTOM';
+  const dockDomIcon = 'data:image/png;base64,DOCK_TILE_ICON';
+  const pillFavIcon = 'data:image/png;base64,PILL_RAW_FAV';
+
+  let lastPayload = null;
+  const iconResolved = new Map([
+    [douyinHome, { src: customWhiteIcon, mode: 'cover', surface: 'full', bg: '#ffffff' }],
+    [HTTPS + 'dark.example.local/', { src: 'data:image/png;base64,DARK_ICON', mode: 'contain', surface: 'dark' }],
+    [HTTPS + 'tinted.example.local/', { src: 'data:image/png;base64,TINTED_ICON', mode: 'contain', surface: 'tinted', hue: 210 }],
+  ]);
+
+  const dockTileEl = {
+    classList: { contains: c => c === 'surf-full' },
+    style: { background: '#ffffff', getPropertyValue: () => '' },
+    querySelector: () => ({ getAttribute: () => dockDomIcon, src: dockDomIcon, complete: true, naturalWidth: 64, classList: { contains: c => c === 'cover' } }),
+  };
+
+  const ctx = vm.createContext({
+    document: {
+      body: { classList: { contains: () => false } },
+      querySelectorAll: sel => {
+        if (sel === '#dock .dockitem[data-url]') {
+          return [{ dataset: { url: HTTPS + 'dockonly.example.local/' }, querySelector: () => dockTileEl }];
+        }
+        return [];
+      },
+    },
+    location: { href: HTTPS + 'app.local/index.html' },
+    URL,
+    SYSTEM: {},
+    SYS_TILE: {},
+    iconResolved,
+    siteKeyOf,
+    winAppKeyOf: w => siteKeyOf(w?.dockUrl || w?.url || ''),
+    findBookmarkForUrl: (u) => (siteKeyOf(u) === 'douyin.local' ? { id: 'bm_dy', url: douyinHome } : null),
+    winState: [
+      { id: 1, url: douyinPage, favicon: rawFavicon },
+      { id: 2, url: HTTPS + 'dark.example.local/a', favicon: '' },
+      { id: 3, url: HTTPS + 'tinted.example.local/a', favicon: '' },
+      { id: 4, url: HTTPS + 'dockonly.example.local/page', favicon: rawFavicon },
+      { id: 5, url: HTTPS + 'pillonly.example.local/page', favicon: rawFavicon },
+      { id: 6, url: HTTPS + 'stateonly.example.local/page', favicon: rawFavicon },
+    ],
+    windows: new Map([
+      ['w1', {
+        id: 1, title: '抖音', url: douyinPage, dockUrl: douyinHome,
+        el: { querySelector: sel => sel.includes('img') ? { src: rawFavicon, complete: true, naturalWidth: 32, classList: { contains: () => false } } : null },
+      }],
+      ['w2', { id: 2, title: 'DarkSite', url: HTTPS + 'dark.example.local/a', dockUrl: HTTPS + 'dark.example.local/', el: null }],
+      ['w3', { id: 3, title: 'TintedSite', url: HTTPS + 'tinted.example.local/a', dockUrl: HTTPS + 'tinted.example.local/', el: null }],
+      ['w4', { id: 4, title: 'DockOnly', url: HTTPS + 'dockonly.example.local/page', dockUrl: HTTPS + 'dockonly.example.local/', el: null }],
+      ['w5', {
+        id: 5, title: 'PillOnly', url: HTTPS + 'pillonly.example.local/page',
+        el: {
+          querySelector: sel => sel === '.sitepill .pill-ic'
+            ? null
+            : { src: pillFavIcon, complete: true, naturalWidth: 32, classList: { contains: () => false } },
+        },
+      }],
+      ['w6', { id: 6, title: 'StateOnly', url: HTTPS + 'stateonly.example.local/page', el: null }],
+    ]),
+    api: { showSwitcher: p => { lastPayload = p; } },
+  });
+  vm.runInContext(src.slice(start, end) + '\nwinSwKeys = ["w1","w2","w3","w4","w5","w6"]; winSwIdx = 0; pushSwitcherView();', ctx);
+
+  assert.ok(lastPayload && Array.isArray(lastPayload.items), 'pushSwitcherView sent items');
+  const [dy, darkIt, tintIt, dockIt, pillIt, stateIt] = lastPayload.items;
+
+  assert.equal(dy.icon, customWhiteIcon);
+  assert.equal(dy.cover, true);
+  assert.equal(dy.bg, '#ffffff');
+
+  assert.equal(darkIt.cover, false);
+  assert.equal(darkIt.bg, 'linear-gradient(180deg,#343438 0%,#1a1a1d 100%)');
+  assert.equal(tintIt.cover, false);
+  assert.equal(tintIt.bg, 'linear-gradient(180deg,hsl(210 44% 99%) 0%,hsl(210 32% 93.5%) 100%)');
+
+  assert.equal(dockIt.icon, dockDomIcon);
+  assert.equal(dockIt.cover, true);
+  assert.equal(dockIt.bg, '#ffffff');
+
+  assert.equal(pillIt.icon, pillFavIcon);
+  assert.equal(pillIt.cover, false);
+  assert.equal(pillIt.bg, '#fff');
+
+  assert.equal(stateIt.icon, rawFavicon);
+  assert.equal(stateIt.cover, false);
+  assert.equal(stateIt.bg, '#fff');
+});
+
