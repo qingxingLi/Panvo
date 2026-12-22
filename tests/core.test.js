@@ -2464,3 +2464,129 @@ test('focus-guard: main.js wires hasFocusedExtPopup and mcp.js guards releaseAiV
   assert.match(windowsSrc, /addChildView\(view,\s*0\)/);
   assert.match(drawerSrc, /addChildView\(view,\s*0\)/);
 });
+
+test('muse-alert-overlay: top-most native WebContentsView pins top-right without blurring or shifting windows', async () => {
+  const Module = require('module');
+  const EventEmitter = require('events');
+  const origLoad = Module._load;
+  const makeView = (name) => {
+    const wc = new EventEmitter();
+    wc.isDestroyed = () => false;
+    wc.isFocused = () => false;
+    wc.loadURL = () => Promise.resolve();
+    wc.setBackgroundThrottling = () => {};
+    wc.executeJavaScript = () => Promise.resolve();
+    const v = {
+      name,
+      webContents: wc,
+      _visible: false,
+      _bounds: null,
+      setBounds: (b) => { v._bounds = b; },
+      setVisible: (vis) => { v._visible = vis; },
+      setBackgroundColor: () => {},
+      setBorderRadius: () => {},
+    };
+    return v;
+  };
+  Module._load = function patched(request, parent, isMain) {
+    if (request === 'electron') {
+      return {
+        app: { getPath: () => '/tmp', isPackaged: false, on: () => {} },
+        BrowserWindow: class {},
+        WebContentsView: class { constructor() { return makeView('wcv'); } },
+        session: { fromPartition: () => ({}) },
+        nativeTheme: { shouldUseDarkColors: false, on: () => {} },
+        Menu: { buildFromTemplate: () => ({ popup: () => {} }) },
+        dialog: {}, shell: { openExternal: () => {} }, clipboard: { writeText: () => {} },
+        ipcMain: { handle: () => {}, on: () => {} }, webContents: { fromId: () => null },
+        screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }) },
+      };
+    }
+    return origLoad.apply(this, arguments);
+  };
+  try {
+    delete require.cache[require.resolve('../src/main/windows')];
+    const { initWindows } = require('../src/main/windows');
+    const webView = makeView('web');
+    const dockTipView = makeView('dockTip');
+    const toastView = makeView('toast');
+    const themeSweepView = makeView('themeSweep');
+    const children = [webView, dockTipView, toastView, themeSweepView];
+    let drawerOpened = 0;
+    const ctx = {
+      win: {
+        isDestroyed: () => false,
+        getContentSize: () => [1280, 800],
+        contentView: {
+          children,
+          addChildView(v, idx) {
+            const cur = children.indexOf(v);
+            if (cur >= 0) children.splice(cur, 1);
+            if (typeof idx === 'number') children.splice(idx, 0, v);
+            else children.push(v);
+          },
+        },
+      },
+      dockTipView,
+      toastView,
+      themeSweepView,
+      store: { settings: {} },
+      sendMain: () => {},
+      sendState: () => {},
+    };
+    initWindows(ctx);
+    ctx.toggleExtDrawer = (opts) => { if (opts?.forceOpen) drawerOpened += 1; };
+
+    const res = ctx.showMuseAlertOverlay({ title: 'Muse', body: '报告好了', unreadCount: 2 });
+    assert.equal(res.ok, true);
+    assert.equal(ctx.museAlertVisible, true);
+    assert.equal(ctx.museAlertView._visible, true);
+    assert.deepEqual(ctx.museAlertView._bounds, { x: 1280 - 376 + 8, y: 30, width: 376, height: 112 });
+    assert.ok(children.indexOf(ctx.museAlertView) > children.indexOf(toastView), 'museAlertView must sit above toastView');
+    assert.ok(children.indexOf(themeSweepView) > children.indexOf(ctx.museAlertView), 'themeSweepView remains topmost');
+
+    // Open action hides overlay and opens Muse drawer
+    ctx.museAlertView.webContents.emit('will-navigate', { preventDefault: () => {} }, 'panvo-muse-alert://open');
+    assert.equal(ctx.museAlertVisible, false);
+    assert.equal(ctx.museAlertView._visible, false);
+    assert.equal(drawerOpened, 1);
+
+    // Consecutive bursts enqueue cleanly instead of dropping subsequent messages
+    const r1 = ctx.showMuseAlertOverlay({ title: 'Muse', body: '第 1 条', unreadCount: 1 });
+    const r2 = ctx.showMuseAlertOverlay({ title: 'Muse', body: '第 2 条', unreadCount: 2 });
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    assert.equal(r2.queued, true);
+    assert.equal(ctx.museAlertQueue.length, 1);
+    assert.equal(ctx.museAlertQueue[0].body, '第 2 条');
+
+    // Close action initiates smooth fade-out and clears queue
+    ctx.museAlertView.webContents.emit('will-navigate', { preventDefault: () => {} }, 'panvo-muse-alert://close');
+    assert.equal(ctx.museAlertVisible, false);
+    assert.equal(ctx.museAlertQueue.length, 0);
+    ctx.hideMuseAlertOverlay({ immediate: true });
+    assert.equal(ctx.museAlertView._visible, false);
+
+    // Consecutive tracker messages commit earlier finished replies immediately without swallowing them
+    const { createMuseUnreadTracker } = require('../src/main/muse-drawer');
+    const tr = createMuseUnreadTracker();
+    tr.beginMinimize({ prewarm: false });
+    tr.observe({ messages: ['旧消息'], busy: false, now: 1000 });
+    let o = tr.observe({ messages: ['旧消息', '第一条'], busy: false, now: 1800 });
+    assert.equal(o.notify, null);
+    o = tr.observe({ messages: ['旧消息', '第一条', '第二条'], busy: false, now: 2400 });
+    assert.ok(o.notify, 'earlier finished message must commit immediately when a newer message arrives');
+    assert.deepEqual(o.notify.messages, ['第一条']);
+    o = tr.observe({ messages: ['旧消息', '第一条', '第二条'], busy: false, now: 3200 });
+    assert.ok(o.notify, 'latest message commits after stabilizing');
+    assert.deepEqual(o.notify.messages, ['第二条']);
+  } finally {
+    Module._load = origLoad;
+  }
+
+  const drawerSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-drawer.js'), 'utf8');
+  const aiDrawerSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ai-drawer.js'), 'utf8');
+  assert.ok(drawerSrc.includes('ctx.showMuseAlertOverlay'), 'muse-drawer.js must trigger native overlay');
+  assert.ok(drawerSrc.includes('ctx.hideMuseAlertOverlay'), 'muse-drawer.js must hide native overlay on clear');
+  assert.ok(aiDrawerSrc.includes('if(ev.nativeOverlay)'), 'renderer ai-drawer.js must skip duplicate DOM alert');
+});
