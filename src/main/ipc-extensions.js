@@ -4,6 +4,14 @@ const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
 const { registerExtMcpBridge } = require('./ext-mcp-bridge');
+const {
+  EXT_STORE_CATEGORIES,
+  CURATED_CWS_CATALOG,
+  extractCwsExtensionId,
+  buildCwsCrxDownloadUrl,
+  stripCrxHeader,
+  getSidePanelPathFromManifest,
+} = require('./cws-crx');
 
 function registerExtensionsIpc(ctx) {
   registerExtMcpBridge(ctx);
@@ -316,10 +324,26 @@ function registerExtensionsIpc(ctx) {
       return { ok: false, error: err?.message || '上游拉取失败', count: cached.items.length };
     }
   }
+  function inferCategoryForGithubExt(item) {
+    if (item.category) return item.category;
+    const t = String(item.tag || '');
+    if (/广告|隐私/.test(t)) return 'privacy';
+    if (/深色|脚本|主题/.test(t)) return 'appearance';
+    if (/翻译|离线|阅读/.test(t)) return 'translate';
+    if (/开发|调试/.test(t)) return 'devtools';
+    return 'productivity';
+  }
   function getMergedExtCatalog() {
     const cached = readExtCache();
-    return [...OPEN_EXTENSIONS_CATALOG, ...(cached.items || [])];
+    const ghItems = [...OPEN_EXTENSIONS_CATALOG, ...(cached.items || [])].map((x) => ({
+      ...x,
+      source: x.source || 'github',
+      category: inferCategoryForGithubExt(x),
+      supportsSidePanel: Boolean(x.supportsSidePanel),
+    }));
+    return [...CURATED_CWS_CATALOG, ...ghItems];
   }
+  ipcMain.handle('ext:categories', () => EXT_STORE_CATEGORIES);
   ipcMain.handle('ext:catalog', () => {
     const ses = session.fromPartition(ctx.PARTITION);
     const extApi = ses.extensions || ses;
@@ -336,10 +360,13 @@ function registerExtensionsIpc(ctx) {
     };
     return merged.map(item => {
       const dirPrefix = normPath(path.join(extRoot, item.id));
+      const cwsDirPrefix = item.cwsId ? normPath(path.join(extRoot, 'cws-' + item.cwsId)) : '';
       const hit = loaded.find(x => {
+        if (item.cwsId && x.id && x.id.toLowerCase() === item.cwsId.toLowerCase()) return true;
         if (x.path) {
           const xp = normPath(x.path);
           if (xp === dirPrefix || xp.startsWith(dirPrefix + path.sep)) return true;
+          if (cwsDirPrefix && (xp === cwsDirPrefix || xp.startsWith(cwsDirPrefix + path.sep))) return true;
         }
         return !!(x.name && x.name.toLowerCase().includes(item.name.split('（')[0].toLowerCase()));
       });
@@ -347,6 +374,114 @@ function registerExtensionsIpc(ctx) {
     });
   });
   ipcMain.handle('ext:sync-upstream', () => syncUpstreamExtCatalog(true));
+  ipcMain.handle('ext:install-cws', async (e, idOrUrl) => {
+    ctx.assertMainSender(e);
+    const extId = extractCwsExtensionId(idOrUrl);
+    if (!extId) {
+      return { ok: false, error: '请输入有效的 Chrome 应用商店链接或 32 位扩展 ID' };
+    }
+    try {
+      const ses = session.fromPartition(ctx.PARTITION);
+      const crxUrl = buildCwsCrxDownloadUrl(extId, process.versions.chrome || '136.0.0.0');
+      const dlRes = await net.fetch(crxUrl, {
+        session: ses,
+        headers: {
+          'User-Agent': ctx.DESKTOP_UA || 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
+        },
+      });
+      if (!dlRes.ok) {
+        throw new Error(`Chrome 商店下载失败 HTTP ${dlRes.status}（请检查网络或代理设置）`);
+      }
+      const rawBuf = Buffer.from(await dlRes.arrayBuffer());
+      const zipBuf = stripCrxHeader(rawBuf);
+      const extRoot = path.join(app.getPath('userData'), 'extensions');
+      fs.mkdirSync(extRoot, { recursive: true });
+      const zipPath = path.join(extRoot, `cws-${extId}.zip`);
+      const destDir = path.join(extRoot, `cws-${extId}`);
+      fs.writeFileSync(zipPath, zipBuf);
+      try {
+        await unzipArchive(zipPath, destDir);
+      } finally {
+        try { fs.unlinkSync(zipPath); } catch {}
+      }
+      const manifestDir = findManifestDir(destDir);
+      if (!manifestDir) throw new Error('扩展包中未找到 manifest.json');
+      let manifest = {};
+      try { manifest = JSON.parse(fs.readFileSync(path.join(manifestDir, 'manifest.json'), 'utf8')); } catch {}
+      const extApi = ses.extensions || ses;
+      const ext = await extApi.loadExtension(manifestDir, { allowFileAccess: true });
+      if (!ctx.store.chromeExtensions.includes(manifestDir)) {
+        ctx.store.chromeExtensions.push(manifestDir);
+        ctx.saveStore();
+      }
+      ctx.refreshNetAdBlockSessions();
+      const sidePanelPath = getSidePanelPathFromManifest(manifest);
+      return {
+        ok: true,
+        id: ext.id,
+        cwsId: extId,
+        name: resolveExtDisplayName(ext),
+        version: ext.version || manifest.version || '',
+        path: manifestDir,
+        sidePanelPath,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err?.message || 'Chrome 商店扩展安装失败（请检查网络或代理设置）',
+      };
+    }
+  });
+  ipcMain.handle('ext:list-side-panel', () => {
+    const ses = session.fromPartition(ctx.PARTITION);
+    const extApi = ses.extensions || ses;
+    const loaded = extApi && extApi.getAllExtensions ? extApi.getAllExtensions() : [];
+    const out = [];
+    for (const x of loaded) {
+      let manifest = x.manifest || null;
+      if (!manifest && x.path) {
+        try { manifest = JSON.parse(fs.readFileSync(path.join(x.path, 'manifest.json'), 'utf8')); } catch {}
+      }
+      const sp = getSidePanelPathFromManifest(manifest);
+      if (!sp) continue;
+      out.push({
+        id: x.id,
+        name: resolveExtDisplayName(x),
+        version: x.version || manifest?.version || '',
+        sidePanelPath: sp,
+        sidePanelUrl: `chrome-extension://${x.id}/${sp}`,
+        path: x.path || '',
+      });
+    }
+    return out;
+  });
+  ipcMain.handle('ext:open-side-panel', async (_e, extId, opts = {}) => {
+    const ses = session.fromPartition(ctx.PARTITION);
+    const extApi = ses.extensions || ses;
+    const loaded = extApi && extApi.getAllExtensions ? extApi.getAllExtensions() : [];
+    const targetId = String(extId || '').trim();
+    const hit = loaded.find((x) => x.id === targetId) || null;
+    if (!hit) return { ok: false, error: '未找到对应的已安装扩展' };
+    let manifest = hit.manifest || null;
+    if (!manifest && hit.path) {
+      try { manifest = JSON.parse(fs.readFileSync(path.join(hit.path, 'manifest.json'), 'utf8')); } catch {}
+    }
+    const relPath = String(opts?.path || getSidePanelPathFromManifest(manifest) || 'panel/index.html').replace(/^\/+/, '');
+    const panelUrl = `chrome-extension://${hit.id}/${relPath}`;
+    if (typeof ctx.openExtSidePanel === 'function') {
+      await ctx.openExtSidePanel(hit.id, { ...opts, url: panelUrl, path: relPath, name: resolveExtDisplayName(hit) });
+      return { ok: true, id: hit.id, url: panelUrl };
+    }
+    if (typeof ctx.toggleExtDrawer === 'function') {
+      await ctx.toggleExtDrawer({ extId: hit.id, url: panelUrl, forceOpen: true });
+      return { ok: true, id: hit.id, url: panelUrl };
+    }
+    if (typeof ctx.openMuseDrawer === 'function') {
+      await ctx.openMuseDrawer();
+      return { ok: true, id: hit.id, url: panelUrl };
+    }
+    return { ok: false, error: '宿主侧边栏尚未就绪' };
+  });
   ipcMain.handle('ext:install-github', async (e, catId) => {
     ctx.assertMainSender(e);
     const item = getMergedExtCatalog().find(x => x.id === catId);
@@ -396,26 +531,7 @@ function registerExtensionsIpc(ctx) {
     }
   });
   function extractZipBufferFromPackage(filePath) {
-    const buf = fs.readFileSync(filePath);
-    if (buf.length >= 16 && buf.slice(0, 4).toString('ascii') === 'Cr24') {
-      const ver = buf.readUInt32LE(4);
-      let offset = -1;
-      if (ver === 2) {
-        const pubLen = buf.readUInt32LE(8);
-        const sigLen = buf.readUInt32LE(12);
-        offset = 16 + pubLen + sigLen;
-      } else if (ver === 3) {
-        const headerLen = buf.readUInt32LE(8);
-        offset = 12 + headerLen;
-      }
-      if (offset > 0 && offset < buf.length && buf[offset] === 0x50 && buf[offset + 1] === 0x4b) {
-        return buf.subarray(offset);
-      }
-      const pk = buf.indexOf(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
-      if (pk >= 0) return buf.subarray(pk);
-      throw new Error('无效的 CRX 扩展包格式');
-    }
-    return buf;
+    return stripCrxHeader(fs.readFileSync(filePath));
   }
   ipcMain.handle('ext:install-zip', async (e) => {
     ctx.assertMainSender(e);
