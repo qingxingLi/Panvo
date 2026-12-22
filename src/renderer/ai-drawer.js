@@ -400,6 +400,30 @@
     museUnreadAlertTimer=setTimeout(dismissMuseUnreadAlert,12000);
   }
 
+  function openStoreAiCategory(){
+    try{
+      if(typeof storeView!=='undefined')storeView='browse';
+      if(typeof storeQuery!=='undefined')storeQuery='';
+      if(typeof openSystem==='function')openSystem('store');
+      let tries=0;
+      const pick=()=>{
+        tries++;
+        const win=typeof windows!=='undefined'?windows.get('sys:store'):null;
+        const root=win?.el||document;
+        const cats=root.querySelector('#wsa-cats');
+        if(cats){
+          const btns=[...cats.querySelectorAll('.wsapp-cat')];
+          const aiBtn=btns.find(b=>b.dataset.extCat==='ai'||b.dataset.cat==='ai'||/AI\s*与侧边栏|AI\s*&?\s*Sidebar/i.test((b.dataset.cat||'')+' '+(b.textContent||'')));
+          if(aiBtn){aiBtn.click();return;}
+          const extBtn=btns.find(b=>b.dataset.cat==='开源插件');
+          if(extBtn&&tries>=4){extBtn.click();return;}
+        }
+        if(tries<10)setTimeout(pick,70);
+      };
+      setTimeout(pick,40);
+    }catch{}
+  }
+
   function init(){
     const btn=getBtnEl();
     if(btn){
@@ -421,6 +445,10 @@
           if(ev.nativeOverlay){dismissMuseUnreadAlert();return;}
           showMuseUnreadAlert(ev);
         }else if(ev.type==='muse-unread-clear')dismissMuseUnreadAlert();
+        else if(ev.type==='open-ext-store-category')openStoreAiCategory();
+        else if(ev.type==='mcp-config-copied'){
+          if(typeof toast==='function')toast('已复制本地 MCP 配置，可直接粘贴到外部 AI 客户端');
+        }
       });
     }
     renderDrawer();
