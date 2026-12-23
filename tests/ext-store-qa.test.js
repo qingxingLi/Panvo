@@ -1292,4 +1292,305 @@ test('Round 4 Item 4: CWS top-bar install button runtime state transitions (read
   assert.ok(toasts.some((m) => m.includes('安装失败')));
 });
 
+// ==================== Round 5 QA: Second-Round Extension Refactoring (edfed26) ====================
+
+test('Round 5 Red Line 1: Trash move/restore/true-purge deletes managed files & storage while protecting external dirs', async () => {
+  const os = require('node:os');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-ext-r5-'));
+  const userDataDir = path.join(tmpRoot, 'userData');
+  const managedId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const externalId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const managedDir = path.join(userDataDir, 'extensions', `cws-${managedId}`);
+  const externalDir = path.join(tmpRoot, 'external-unpacked-ext');
+
+  try {
+    // Prepare managed extension dir & external unpacked dir
+    fs.mkdirSync(managedDir, { recursive: true });
+    fs.writeFileSync(path.join(managedDir, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Managed Ext', version: '1.2.3' }));
+    fs.writeFileSync(path.join(managedDir, 'bg.js'), '// demo');
+
+    fs.mkdirSync(externalDir, { recursive: true });
+    fs.writeFileSync(path.join(externalDir, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'External Ext', version: '0.9.0' }));
+
+    // Prepare physical storage artifacts in both root userData and Partitions/cayo
+    const storageTargets = [
+      path.join(userDataDir, 'Local Extension Settings', managedId),
+      path.join(userDataDir, 'Sync Extension Settings', managedId),
+      path.join(userDataDir, 'IndexedDB', `chrome-extension_${managedId}_0.indexeddb.leveldb`),
+      path.join(userDataDir, 'IndexedDB', `chrome-extension_${managedId}_0.indexeddb.blob`),
+      path.join(userDataDir, 'Partitions', 'cayo', 'Local Extension Settings', managedId),
+      path.join(userDataDir, 'Partitions', 'cayo', 'IndexedDB', `chrome-extension_${managedId}_0.indexeddb.leveldb`),
+    ];
+    for (const dir of storageTargets) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'CURRENT'), 'mock-data');
+    }
+
+    const handlers = new Map();
+    const emittedEvents = [];
+    const clearedOrigins = [];
+    const loadedExts = new Map([
+      [managedId, { id: managedId, name: 'Managed Ext', version: '1.2.3', path: managedDir, manifest: { name: 'Managed Ext', version: '1.2.3' } }],
+      [externalId, { id: externalId, name: 'External Ext', version: '0.9.0', path: externalDir, manifest: { name: 'External Ext', version: '0.9.0' } }],
+    ]);
+
+    const fakeSession = {
+      extensions: {
+        getAllExtensions: () => [...loadedExts.values()],
+        removeExtension: (id) => { loadedExts.delete(id); },
+        loadExtension: async (p) => {
+          const mf = JSON.parse(fs.readFileSync(path.join(p, 'manifest.json'), 'utf8'));
+          const id = p.includes(managedId) ? managedId : externalId;
+          const ext = { id, name: mf.name, version: mf.version, path: p, manifest: mf };
+          loadedExts.set(id, ext);
+          return ext;
+        },
+      },
+      clearStorageData: async (opts) => { clearedOrigins.push(opts); },
+      getUserAgent: () => 'Chrome/136.0.0.0',
+      setUserAgent: () => {},
+    };
+
+    const origLoad = Module._load;
+    Module._load = function patched(req) {
+      if (req === 'electron') {
+        return {
+          app: { getPath: (k) => (k === 'userData' ? userDataDir : tmpRoot), isReady: () => true },
+          ipcMain: { handle: (ch, fn) => handlers.set(ch, fn), on: () => {} },
+          session: { fromPartition: () => fakeSession, defaultSession: fakeSession },
+          dialog: {},
+          net: {},
+        };
+      }
+      return origLoad.apply(this, arguments);
+    };
+
+    try {
+      delete require.cache[require.resolve('../src/main/ext-storage-clean')];
+      delete require.cache[require.resolve('../src/main/ipc-extensions')];
+      const { registerExtensionsIpc } = require('../src/main/ipc-extensions');
+
+      const store = {
+        chromeExtensions: [managedDir, externalDir],
+        pinnedExtensions: [managedId, externalId],
+        sidePanelEnabledExts: [managedId],
+        sitePrefs: { 'demo.test': { pinnedExtensions: [managedId] } },
+        trash: [],
+      };
+      const ctx = {
+        PARTITION: 'persist:cayo',
+        store,
+        assertMainSender: () => {},
+        saveStore: () => {},
+        refreshNetAdBlockSessions: () => {},
+        win: {
+          isDestroyed: () => false,
+          webContents: {
+            isDestroyed: () => false,
+            send: (ch, payload) => emittedEvents.push({ ch, payload }),
+          },
+        },
+      };
+      registerExtensionsIpc(ctx);
+
+      // 1) ext:remove moves managed dir to extensions-trash, writes store.trash, cleans config & broadcasts ext:changed
+      const rmRes = await handlers.get('ext:remove')({}, managedId, managedDir);
+      assert.equal(rmRes.ok, true);
+      assert.equal(loadedExts.has(managedId), false);
+      assert.equal(fs.existsSync(managedDir), false, 'managed dir must be moved out of extensions/');
+      assert.equal(store.trash.length, 1);
+      assert.equal(store.trash[0].type, 'extension');
+      assert.equal(store.trash[0].managed, true);
+      assert.ok(store.trash[0].trashPath.startsWith(path.join(userDataDir, 'extensions-trash')));
+      assert.equal(fs.existsSync(store.trash[0].trashPath), true, 'managed dir must exist in extensions-trash/');
+      assert.ok(!store.pinnedExtensions.includes(managedId));
+      assert.ok(!store.sitePrefs['demo.test'].pinnedExtensions.includes(managedId));
+      assert.ok(emittedEvents.some((e) => e.ch === 'ext:changed' && e.payload.reason === 'remove'));
+
+      // 2) ext:restore-trash moves dir back to origPath, reloads ext, preserves files & broadcasts ext:changed
+      const restoreRes = await handlers.get('ext:restore-trash')({}, store.trash[0].trashId);
+      assert.equal(restoreRes.ok, true);
+      assert.equal(fs.existsSync(managedDir), true, 'managed dir must be restored to original path');
+      assert.equal(fs.existsSync(path.join(managedDir, 'bg.js')), true, 'restored extension files must be intact');
+      assert.equal(loadedExts.has(managedId), true);
+      assert.equal(store.trash.length, 0);
+      assert.ok(store.chromeExtensions.includes(managedDir));
+      assert.ok(emittedEvents.some((e) => e.ch === 'ext:changed' && e.payload.reason === 'restore-trash'));
+
+      // 3) Move to trash again then ext:purge-trash -> true fs.rmSync + clearStorageData + physical storage removal
+      const rmAgain = await handlers.get('ext:remove')({}, managedId, managedDir);
+      assert.equal(rmAgain.ok, true);
+      const trashPathBeforePurge = store.trash[0].trashPath;
+      assert.equal(fs.existsSync(trashPathBeforePurge), true);
+
+      const purgeRes = await handlers.get('ext:purge-trash')({}, store.trash[0].trashId);
+      assert.equal(purgeRes.ok, true);
+      assert.equal(fs.existsSync(trashPathBeforePurge), false, 'purge must physically delete trashed managed dir');
+      assert.equal(fs.existsSync(managedDir), false);
+      assert.equal(store.trash.length, 0);
+      assert.ok(
+        clearedOrigins.some((o) => o && o.origin === `${SCHEME_EXT}${managedId}`),
+        'purge must call ses.clearStorageData for chrome-extension://<id>',
+      );
+      for (const dir of storageTargets) {
+        assert.equal(fs.existsSync(dir), false, `physical storage dir must be deleted: ${dir}`);
+      }
+      assert.ok(emittedEvents.some((e) => e.ch === 'ext:changed' && e.payload.reason === 'purge-trash'));
+
+      // 4) External unpacked extension: remove + purge must NOT delete the external directory
+      const rmExt = await handlers.get('ext:remove')({}, externalId, externalDir);
+      assert.equal(rmExt.ok, true);
+      assert.equal(store.trash[0].managed, false);
+      assert.equal(fs.existsSync(externalDir), true, 'external unpacked dir must NOT be moved');
+
+      const purgeExt = await handlers.get('ext:purge-trash')({}, store.trash[0].trashId);
+      assert.equal(purgeExt.ok, true);
+      assert.equal(fs.existsSync(externalDir), true, 'external unpacked dir must NOT be deleted on purge');
+      assert.equal(store.trash.length, 0);
+    } finally {
+      Module._load = origLoad;
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('Round 5 Red Line 2: Panvo Store removes GitHub source/uninstall buttons and prefers official icons', () => {
+  const ipcSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-extensions.js'), 'utf8');
+  const lpSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'launchpad.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+
+  // Legacy GitHub store APIs must be completely removed
+  for (const [name, src] of [['ipc-extensions.js', ipcSrc], ['launchpad.js', lpSrc], ['preload.js', preloadSrc]]) {
+    assert.ok(!/installGithubExt|syncExtUpstream|ext:install-github|ext:sync-upstream/.test(src), `${name} must not reference legacy GitHub store APIs`);
+  }
+
+  // ipc-extensions.js uses curated CWS catalog + official icon warming
+  assert.match(ipcSrc, /source:\s*'chrome-web-store'/);
+  assert.match(ipcSrc, /warmCwsCatalogIcons/);
+  assert.match(ipcSrc, /localIcon\s*\|\|\s*readCachedCwsIconDataUrl\(item\.cwsId,\s*userDataDir\)/);
+
+  // launchpad.js filters out github items, has no in-store uninstall, shows 已安装 + 去管理, prefers iconDataUrl/local icon
+  assert.match(lpSrc, /x\.source!==['"]github['"]/);
+  assert.ok(!lpSrc.includes('data-ext-rm='), 'launchpad store must not render in-store uninstall buttons');
+  assert.match(lpSrc, /<span class="act added"[^>]*>已安装<\/span><button class="act" data-ext-manage="1">去管理<\/button>/);
+  assert.match(lpSrc, /setTab='extensions';\s*setSubPage='';\s*openSystem\('settings'\)/);
+  assert.match(lpSrc, /x\.iconDataUrl\|\|x\.iconUrl\|\|installedIconMap\.get/);
+});
+
+test('Round 5 Red Line 3: Main broadcasts ext:changed on all mutations and renderer syncs all UI surfaces', () => {
+  const ipcSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-extensions.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+  const popSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'window-pop.js'), 'utf8');
+  const saSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-actions.js'), 'utf8');
+
+  for (const reason of ['set-side-panel', 'load-dir', 'remove', 'restore-trash', 'purge-trash', 'icon-cache', 'install-cws', 'install-zip']) {
+    assert.ok(ipcSrc.includes(`emitExtChanged('${reason}'`), `ipc-extensions.js must emit ext:changed for ${reason}`);
+  }
+
+  assert.match(preloadSrc, /restoreTrashedExt:\s*\(?\w+\)?\s*=>\s*ipcRenderer\.invoke\('ext:restore-trash'/);
+  assert.match(preloadSrc, /purgeTrashedExt:\s*\(?\w+\)?\s*=>\s*ipcRenderer\.invoke\('ext:purge-trash'/);
+  assert.match(preloadSrc, /setExtSidePanelEnabled:\s*\(\w+,\s*\w+\)\s*=>\s*ipcRenderer\.invoke\('ext:set-side-panel'/);
+  assert.match(preloadSrc, /onExtChanged:\s*\w+\s*=>\s*\{/);
+
+  // Renderer listener & full UI sync chain
+  assert.match(popSrc, /api\.onExtChanged\?\.\(\(\)=>\{[\s\S]{0,80}syncAllExtUiState\(\)/);
+  assert.match(popSrc, /async function syncAllExtUiState\(\)/);
+  assert.match(popSrc, /refreshAllPinnedExtBars\(\)/);
+  assert.match(popSrc, /window\._refreshExtSettings\?\.\(\)/);
+  assert.match(popSrc, /fillSystem\('trash',true\)/);
+  assert.match(popSrc, /cachedExtBySite\.clear\(\)/);
+  assert.match(popSrc, /syncCwsInstallBtn\(W,W\.url\)/);
+
+  // Settings extensions pane registers live refresh hook
+  assert.match(saSrc, /window\._refreshExtSettings=\(\)=>\{if\(main\.isConnected&&setTab==='extensions'\)loadExtList\(\);\}/);
+});
+
+test('Round 5 Red Line 4: Extension locale adaptation & Settings/Trash tri-lingual i18n wiring', async () => {
+  // main.js early startup --lang switch & PANVO_UI_LANG env from data.json settings.language
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  assert.match(mainSrc, /normalizePanvoLocale/);
+  assert.match(mainSrc, /process\.env\.PANVO_UI_LANG\s*=\s*startupLang/);
+  assert.match(mainSrc, /app\.commandLine\.appendSwitch\('lang',\s*startupLang\)/);
+
+  // mv3-compat-preload.js aligns chrome.i18n.getUILanguage() & getAcceptLanguages() with PANVO_UI_LANG
+  const makeLocaleEnv = (lang) => {
+    const ipcRenderer = { on: () => {}, invoke: async () => ({}) };
+    const chromeObj = {
+      runtime: { id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', getManifest: () => ({ name: 'Demo', version: '1.0' }), onConnect: { addListener: () => {} }, onMessage: { addListener: () => {} } },
+      tabs: {},
+      storage: {},
+      i18n: { getUILanguage: () => 'en-US', getAcceptLanguages: (cb) => cb(['en-US']) },
+    };
+    const sandbox = {
+      console, Promise, Map, Set, Object, Array, Number, String, Boolean, RegExp, Error, Math, Date, queueMicrotask,
+      setInterval: () => ({}), clearInterval: () => {},
+      process: { type: 'renderer', platform: 'darwin', arch: 'arm64', env: { PANVO_UI_LANG: lang } },
+      navigator: { language: lang },
+      location: { href: `${SCHEME_EXT}aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/panel.html` },
+      document: { readyState: 'complete', documentElement: {}, querySelectorAll: () => [], addEventListener: () => {} },
+      window: { addEventListener: () => {} },
+      MutationObserver: class { observe() {} disconnect() {} },
+      chrome: chromeObj,
+      require: (id) => (id === 'electron' ? { ipcRenderer } : null),
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(MV3_COMPAT_SRC, sandbox, { filename: 'mv3-compat-preload.js' });
+    return chromeObj.i18n;
+  };
+
+  for (const [lang, expectedFirst] of [['zh-CN', 'zh-CN'], ['zh-TW', 'zh-TW'], ['en-US', 'en-US']]) {
+    const i18nApi = makeLocaleEnv(lang);
+    assert.equal(i18nApi.getUILanguage(), expectedFirst);
+    const langs = await i18nApi.getAcceptLanguages();
+    assert.equal(langs[0], expectedFirst);
+  }
+
+  // translateDOM called in dynamic renderers
+  const saSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-actions.js'), 'utf8');
+  const lpSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'launchpad.js'), 'utf8');
+  const winSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'windows.js'), 'utf8');
+  assert.match(saSrc, /translateDOM\(body\)/);
+  assert.match(saSrc, /translateDOM\(box\)/);
+  assert.match(lpSrc, /translateDOM\(body\)/);
+  assert.match(winSrc, /translateDOM\(btn\)/);
+
+  // Core new strings translate cleanly in en-US and zh-TW
+  const i18nSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'i18n.js'), 'utf8');
+  const i18nCtx = {
+    window: {},
+    document: { querySelectorAll: () => [], createTreeWalker: () => ({ nextNode: () => null }) },
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { observe() {} },
+    console,
+  };
+  vm.runInNewContext(i18nSrc, i18nCtx);
+  const { translateStr } = i18nCtx;
+
+  const coreStrings = [
+    '去管理',
+    '扩展小窗',
+    '已开启扩展小窗',
+    '已关闭扩展小窗',
+    '移入回收站',
+    '彻底删除',
+    '彻底删除插件',
+    '已彻底删除插件',
+    '已恢复插件：DemoExt',
+    '「DemoExt」已移入回收站，可随时恢复；如需彻底清除文件与数据，请在回收站删除',
+    '彻底删除「DemoExt」？此操作将永久删除磁盘文件与用户数据，无法恢复。',
+    '永久删除全部项目？已移入回收站的插件将被彻底清除文件与数据。',
+    '打开插件选项页',
+    'Chrome 原版',
+    '小窗',
+  ];
+  for (const s of coreStrings) {
+    const en = translateStr(s, 'en-US');
+    const tw = translateStr(s, 'zh-TW');
+    assert.ok(!/[\u4e00-\u9fff]/.test(en), `en-US missing translation for: ${s} (got: ${en})`);
+    assert.ok(typeof tw === 'string' && tw.length > 0, `zh-TW invalid translation for: ${s}`);
+  }
+});
+
+
 
