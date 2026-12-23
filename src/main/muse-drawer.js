@@ -124,6 +124,7 @@ function initMuseDrawer(ctx) {
     focusExtPopupIfAlive: sidePanel.focusExtPopupIfAlive,
     ensureMuseGatewayAttachedIfOpen: cmdChannel.ensureMuseGatewayAttachedIfOpen,
     repositionMuseViews: sidePanel.repositionMuseViews,
+    followExtPopupBounds: sidePanel.followExtPopupBounds,
     resetMuseViewsOnMainClosed: sidePanel.resetMuseViewsOnMainClosed,
     closeUnpinnedExtPopup: sidePanel.closeUnpinnedExtPopup,
     syncMuseTheme: sidePanel.syncMuseTheme,

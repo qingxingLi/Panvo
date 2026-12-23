@@ -291,7 +291,7 @@ function initWindows(ctx) {
     try { if (typeof wc.setZoomMode === 'function') wc.setZoomMode('isolated'); } catch {}
     const initZoom = isAi ? 1 : (pref.zoom || 1);
     const t = {
-      view, wcId: wc.id, url: '', title: isAi ? 'AI 协同窗口' : '新窗口', favicon: '', loading: false, canBack: false, canFwd: false,
+      view, wcId: wc.id, url: String(url || ''), title: isAi ? 'AI 协同窗口' : '新窗口', favicon: '', loading: false, canBack: false, canFwd: false,
       zoom: initZoom, effectiveZoom: initZoom, autoFit: isAi ? true : (pref.autoFit !== false),
       aiNormalZoom: 1, aiAutoFit: true, pipContentW: 0,
       muted: isAi ? false : !!pref.muted, audible: false,
@@ -1045,6 +1045,9 @@ function initWindows(ctx) {
     if (ctx.linkPreviewOwnerId === id) hideLinkPreview(true, id);
     if (ctx.findTargetId === id) closeFindView();
     if (ctx.popOpenState) closePopView();
+    if (ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
+      ctx.closeUnpinnedExtPopup?.();
+    }
     try { ctx.mcpManager?.onWindowClosed?.(id); } catch {}
     try { if (ctx.win && !ctx.win.isDestroyed() && t.view) ctx.win.contentView.removeChildView(t.view); } catch {}
     try {

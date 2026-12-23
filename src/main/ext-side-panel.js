@@ -426,25 +426,32 @@ function initExtSidePanel(ctx, state) {
       };
     } catch { return null; }
   }
+  function isSidePanelExtEnabled(extId, isMuse) {
+    const enabledMap = ctx.store?.extSidePanelEnabled && typeof ctx.store.extSidePanelEnabled === 'object'
+      ? ctx.store.extSidePanelEnabled
+      : {};
+    if (isMuse) {
+      if (ctx.getMuseConfig?.().enabled === false) return false;
+      if (Object.prototype.hasOwnProperty.call(enabledMap, extId)) return Boolean(enabledMap[extId]);
+      return true;
+    }
+    return enabledMap[extId] === true;
+  }
   function listSidePanelExtensions() {
     try {
       const all = listSidePanelExtensionsFromSession(session.fromPartition(ctx.PARTITION), state.MUSE_CWS_ID);
-      const enabledMap = ctx.store?.extSidePanelEnabled && typeof ctx.store.extSidePanelEnabled === 'object'
-        ? ctx.store.extSidePanelEnabled
-        : {};
-      return all.filter((item) => {
-        if (item.isMuse) {
-          if (ctx.getMuseConfig?.().enabled === false) return false;
-          return enabledMap[item.id] !== false;
-        }
-        return enabledMap[item.id] === true;
-      });
+      return all.filter((item) => isSidePanelExtEnabled(item.id, item.isMuse));
     } catch { return []; }
   }
   function onExtSidePanelToggleChanged(extId, enabled) {
     const id = String(extId || '').trim();
     if (!id) return;
-    if (!enabled && state.extPopupView && ctx.extPopupMeta?.isSidePanel && ctx.extPopupMeta?.extId === id) {
+    if (enabled) {
+      state.lastSidePanelExtId = id;
+    } else if (state.lastSidePanelExtId === id) {
+      state.lastSidePanelExtId = '';
+    }
+    if (!enabled && state.extPopupView && (ctx.extPopupMeta?.isSidePanel || ctx.extPopupMeta?.isMuse) && ctx.extPopupMeta?.extId === id) {
       closeExtPopupView();
       return;
     }
@@ -689,15 +696,14 @@ function initExtSidePanel(ctx, state) {
     const museDisabled = !opts.url && !opts.allowWhenDisabled && ctx.getMuseConfig?.().enabled === false;
     let ext = opts.url ? { id: opts.extId || 'drawer', url: opts.url, name: opts.name || '侧边栏', isMuse: isMuseExtIdOrUrl(opts.extId, opts.url) } : null;
     if (!ext) {
-      const museExt = museDisabled ? null : findMuseExtension();
-      if (museExt) {
-        ext = museExt;
-      } else {
-        const allSp = listSidePanelExtensions().filter(x => !museDisabled || !x.isMuse);
-        const fallback = (state.lastSidePanelExtId && allSp.find(x => x.id === state.lastSidePanelExtId)) || allSp[0] || null;
-        if (fallback) {
-          return openExtSidePanel(fallback.id, opts);
+      const allSp = listSidePanelExtensions().filter(x => !museDisabled || !x.isMuse);
+      const picked = (state.lastSidePanelExtId && allSp.find(x => x.id === state.lastSidePanelExtId)) || allSp[0] || null;
+      if (picked) {
+        if (!picked.isMuse) {
+          return openExtSidePanel(picked.id, opts);
         }
+        ext = picked;
+      } else {
         if (museDisabled && findMuseExtension()) {
           return { ok: false, disabled: true, error: 'Muse 已在设置中关闭' };
         }
@@ -792,7 +798,11 @@ function initExtSidePanel(ctx, state) {
     state.extPopupPinned = false;
     state.extPopupMinimized = false;
     state.extPopupPrewarmed = false;
+    const hadMeta = Boolean(ctx.extPopupMeta);
     ctx.extPopupMeta = null;
+    if (hadMeta) {
+      try { ctx.sendMain?.('ext-popup-state', { open: false, winId: null, pinned: false }); } catch {}
+    }
     if (state.extPopupView) {
       try { if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(state.extPopupView); } catch {}
       try { state.extPopupView.webContents.destroy(); } catch {}
@@ -908,6 +918,9 @@ function initExtSidePanel(ctx, state) {
       isSidePanel: Boolean(isSidePanel),
       name: resolvedName,
     };
+    if (!state.extPopupPinned && !useHostShell) {
+      try { ctx.sendMain?.('ext-popup-state', { open: true, winId: resolvedWinId, pinned: false }); } catch {}
+    }
     state.activeSidePanelMeta = useHostShell ? { extId, name: resolvedName, isMuse, url: targetUrl } : null;
     view.setBorderRadius(14);
     try { view.setBackgroundColor(isMuse ? '#00000000' : (nativeTheme.shouldUseDarkColors ? '#1e2028' : '#ffffff')); } catch {}
@@ -917,7 +930,11 @@ function initExtSidePanel(ctx, state) {
     const ax = anchor && typeof anchor.x === 'number' ? anchor.x + (anchor.width || 28) : (cb.width - 12);
     const ay = anchor && typeof anchor.y === 'number' ? anchor.y + (anchor.height || 28) + 6 : 44;
     let curX = -1, curY = -1, curW = 0, curH = 0, shown = false;
+    let liveFollowBounds = null;
     const getTargetWinBounds = () => {
+      if (liveFollowBounds && Number(liveFollowBounds.width) >= 160 && Number(liveFollowBounds.height) >= 120) {
+        return liveFollowBounds;
+      }
       const live = resolveNormalPopupTargetTab(ctx.extPopupMeta?.winId ?? resolvedWinId) || t;
       const tb = live?.bounds;
       if (tb && Number(tb.width) >= 160 && Number(tb.height) >= 120) return tb;
@@ -979,6 +996,17 @@ function initExtSidePanel(ctx, state) {
     };
     if (!useHostShell) {
       view._repositionNormalPopup = () => place(curW || initW, curH || initH, true);
+      view._followNormalPopupBounds = (rect) => {
+        if (rect && Number(rect.width) >= 160 && Number(rect.height) >= 120) {
+          liveFollowBounds = {
+            x: Math.round(Number(rect.x) || 0),
+            y: Math.round(Number(rect.y) || 0),
+            width: Math.round(Number(rect.width) || 0),
+            height: Math.round(Number(rect.height) || 0),
+          };
+          place(curW || initW, curH || initH, false);
+        }
+      };
     }
     const reveal = () => {
       if (state.extPopupPrewarmed || shown || state.extPopupView !== view || !ctx.win || ctx.win.isDestroyed()) return;
@@ -2048,6 +2076,9 @@ function initExtSidePanel(ctx, state) {
       }
       if (cu && !cu.startsWith('javascript:') && cu !== 'about:blank' && ctx.win && !ctx.win.isDestroyed()) {
         ctx.win.webContents.send('open-window', isMuse ? { url: cu, profileId: '', forceNew: true } : { url: cu });
+        if (!state.extPopupPinned) {
+          setTimeout(() => { if (state.extPopupView === view && !state.extPopupPinned) closeExtPopupView(); }, 0);
+        }
         if (isMuse) {
           Promise.resolve(state.hooks.isMuseDrawerSignedIn?.()).catch(() => false).then(signedIn => {
             if (!signedIn && state.extPopupView === view) state.hooks.startMuseShellLoginPoll?.();
@@ -2055,6 +2086,9 @@ function initExtSidePanel(ctx, state) {
         }
       }
       return { action: 'deny' };
+    });
+    pwc.on('close', () => {
+      if (state.extPopupView === view) closeExtPopupView();
     });
     pwc.on('before-input-event', (ev, input) => {
       if (ctx.isMuseDrawerShortcut?.(input)) {
@@ -2162,7 +2196,10 @@ function initExtSidePanel(ctx, state) {
       state.extPopupContentReady = true;
       reveal();
     }, isMuse ? 1800 : 300);
-    pwc.once('destroyed', () => clearTimeout(fallbackTimer));
+    pwc.once('destroyed', () => {
+      clearTimeout(fallbackTimer);
+      if (state.extPopupView === view) closeExtPopupView();
+    });
     let normalResizePoll = null;
     const stopNormalResizePoll = () => { if (normalResizePoll) { clearInterval(normalResizePoll); normalResizePoll = null; } };
     const installNormalPopupResizeObserver = () => {
@@ -2395,6 +2432,13 @@ function initExtSidePanel(ctx, state) {
     }
     if (state.extPopupMinimized) state.hooks.positionExtAvatar?.();
   }
+  function followExtPopupBounds(winId, rect) {
+    if (state.extPopupPinned || !state.extPopupView || state.extPopupMinimized) return;
+    if (!ctx.extPopupMeta || String(ctx.extPopupMeta.winId) !== String(winId)) return;
+    if (typeof state.extPopupView._followNormalPopupBounds === 'function') {
+      state.extPopupView._followNormalPopupBounds(rect);
+    }
+  }
   function resetMuseViewsOnMainClosed() {
     state.hooks.stopMuseOrbPoll?.({ teardownObserver: false });
     state.extShellGuideMode = false;
@@ -2453,6 +2497,7 @@ function initExtSidePanel(ctx, state) {
     hasFocusedExtPopup,
     focusExtPopupIfAlive,
     repositionMuseViews,
+    followExtPopupBounds,
     resetMuseViewsOnMainClosed,
     closeUnpinnedExtPopup,
     syncMuseTheme,

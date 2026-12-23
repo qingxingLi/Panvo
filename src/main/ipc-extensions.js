@@ -23,6 +23,9 @@ const {
   readCachedCwsIconDataUrl,
   warmCwsCatalogIcons,
 } = require('./ext-storage-clean');
+const { isMuseExtensionObj } = require('./muse-side-panel-ui');
+
+const MUSE_CWS_ID = 'jnakhhjmpmoohbjgfccbccfoifnmbdjd';
 
 const EXT_SCHEME = 'chrome-extension' + '://';
 
@@ -122,6 +125,10 @@ function registerExtensionsIpc(ctx) {
     const rawOpts = m.options_ui?.page || m.options_page || '';
     const toUrl = p => p ? `${EXT_SCHEME}${x.id}/${String(p).replace(/^\/+/, '')}` : '';
     const sidePanelMap = ctx.store?.extSidePanelEnabled || {};
+    const isMuse = isMuseExtensionObj(x, MUSE_CWS_ID);
+    const spEnabled = Object.prototype.hasOwnProperty.call(sidePanelMap, x.id)
+      ? Boolean(sidePanelMap[x.id])
+      : (isMuse ? ctx.getMuseConfig?.().enabled !== false : false);
     return {
       id: x.id,
       name: resolveExtDisplayName(x),
@@ -131,7 +138,7 @@ function registerExtensionsIpc(ctx) {
       pinned: pinnedSet ? pinnedSet.has(x.id) : false,
       globalPinned: globalSet ? globalSet.has(x.id) : false,
       hasSidePanel: Boolean(sidePanelPath),
-      sidePanelEnabled: Boolean(sidePanelMap[x.id]),
+      sidePanelEnabled: spEnabled,
       popupUrl: toUrl(rawPopup),
       optionsUrl: toUrl(rawOpts),
     };
@@ -248,6 +255,9 @@ function registerExtensionsIpc(ctx) {
     return { ok, nativePopup: ok };
   });
   ipcMain.on('ext:close-popup', () => (ctx.dismissExtPopupView ? ctx.dismissExtPopupView() : ctx.closeExtPopupView()));
+  ipcMain.on('ext:popup-follow-bounds', (_e, winId, rect) => {
+    try { ctx.followExtPopupBounds?.(winId, rect); } catch {}
+  });
   ipcMain.handle('ext:toggle-drawer', (e, opts = {}) => ctx.toggleExtDrawer(opts || {}));
   ipcMain.handle('ext:send-context-to-muse', (e, opts = {}) => ctx.sendContextToMuse(opts || {}));
 
@@ -571,6 +581,11 @@ function registerExtensionsIpc(ctx) {
       const manifest = readExtManifest(x);
       const sp = getSidePanelPathFromManifest(manifest);
       if (!sp) continue;
+      const sidePanelMap = ctx.store?.extSidePanelEnabled || {};
+      const isMuse = isMuseExtensionObj(x, MUSE_CWS_ID);
+      const spEnabled = Object.prototype.hasOwnProperty.call(sidePanelMap, x.id)
+        ? Boolean(sidePanelMap[x.id])
+        : (isMuse ? ctx.getMuseConfig?.().enabled !== false : false);
       out.push({
         id: x.id,
         name: resolveExtDisplayName(x),
@@ -578,7 +593,7 @@ function registerExtensionsIpc(ctx) {
         sidePanelPath: sp,
         sidePanelUrl: `${EXT_SCHEME}${x.id}/${sp}`,
         path: x.path || '',
-        sidePanelEnabled: Boolean(ctx.store?.extSidePanelEnabled?.[x.id]),
+        sidePanelEnabled: spEnabled,
       });
     }
     return out;

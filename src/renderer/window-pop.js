@@ -665,8 +665,18 @@ function syncWinLoadProgress(list){
   }
 }
 api?.onWins?.(syncWinLoadProgress);
+api?.onExtPopupState?.(st=>{
+  window._activeExtPopupWinId=(st&&st.open&&!st.pinned)?st.winId:null;
+});
 document.addEventListener('pointerdown',e=>{
-  if(!e.target.closest('.wt-ext-pin,.wt-ext,#muse-onboard-bubble,#muse-wiz-wrap'))api.closeExtPopup?.();
+  const winEl=e.target.closest('.win[data-key]');
+  const winObj=winEl?windows.get(winEl.dataset.key):null;
+  const isPopupOwner=Boolean(winObj&&window._activeExtPopupWinId!=null&&String(winObj.id)===String(window._activeExtPopupWinId));
+  const keepPopupForMoveResize=isPopupOwner&&(
+    Boolean(e.target.closest('.rsz'))
+    ||(Boolean(e.target.closest('.titlebar'))&&!e.target.closest('.light.r,.light.y,.tbtn,input,.sitepill,.pill-expand,.dyn-btn,.win-tools,.tab-scroll-wrap'))
+  );
+  if(!keepPopupForMoveResize&&!e.target.closest('.wt-ext-pin,.wt-ext,#muse-onboard-bubble,#muse-wiz-wrap'))api.closeExtPopup?.();
   windows.forEach(W=>{
     if(W.kind==='web'&&W.el.querySelector('.sitepill.open')&&!e.target.closest('.sitepill,#sh-drop'))expandAddr(W,false);
     if(W.kind==='web'&&W.popMode&&!e.target.closest('.wpop,.wt-zoom,.wt-ext,.wt-prefs'))closeWinPop(W);

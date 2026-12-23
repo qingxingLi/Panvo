@@ -280,7 +280,7 @@ function registerWindowsIpc(ctx) {
       t.view.setBounds(nb);
       t.bounds = nb;
       if (ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
-        ctx.repositionMuseViews?.();
+        ctx.followExtPopupBounds?.(id, nb);
       }
     }
     let reloaded = false;
@@ -313,7 +313,7 @@ function registerWindowsIpc(ctx) {
     }
     if (!b || ctx.viewsHidden) {
       if (ctx.linkPreviewOwnerId === id) ctx.hideLinkPreview?.(true, id);
-      if (ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
+      if (ctx.viewsHidden && ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
         ctx.closeUnpinnedExtPopup?.();
       }
       if (t.visible) {
@@ -342,7 +342,7 @@ function registerWindowsIpc(ctx) {
       t.view.setBounds(nb);
       t.bounds = nb;
       if (ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
-        ctx.repositionMuseViews?.();
+        ctx.followExtPopupBounds?.(id, nb);
       }
     }
     if (t.aiManaged) {

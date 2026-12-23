@@ -92,6 +92,12 @@ contextBridge.exposeInMainWorld('api', {
   listExtensions: siteKey => ipcRenderer.invoke('ext:list', siteKey),
   openExtPopup: opts => ipcRenderer.invoke('ext:open-popup', opts),
   closeExtPopup: () => ipcRenderer.send('ext:close-popup'),
+  syncExtPopupBounds: (winId, rect) => ipcRenderer.send('ext:popup-follow-bounds', winId, rect),
+  onExtPopupState: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('ext-popup-state', h);
+    return () => ipcRenderer.removeListener('ext-popup-state', h);
+  },
   toggleExtDrawer: opts => ipcRenderer.invoke('ext:toggle-drawer', opts),
   sendContextToMuse: opts => ipcRenderer.invoke('ext:send-context-to-muse', opts),
   togglePinExtension: (id, siteKey) => ipcRenderer.invoke('ext:toggle-pin', id, siteKey),

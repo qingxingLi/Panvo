@@ -141,18 +141,27 @@ if (process.platform !== 'win32') app.commandLine.appendSwitch('enable-zero-copy
 app.commandLine.appendSwitch('autoplay-policy', 'document-user-activation-required');
 const { normalizePanvoLocale } = require('./main/cws-crx');
 let startupLang = 'zh-CN';
+const detectOsLocale = () => {
+  try {
+    const pref = typeof app.getPreferredSystemLanguages === 'function' ? app.getPreferredSystemLanguages() : [];
+    if (Array.isArray(pref) && pref[0]) return String(pref[0]).trim();
+  } catch {}
+  try {
+    const loc = typeof app.getLocale === 'function' ? app.getLocale() : '';
+    if (loc) return String(loc).trim();
+  } catch {}
+  return String(process.env.LC_ALL || process.env.LANG || '').trim();
+};
 try {
   const rawCfg = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'data.json'), 'utf8'));
   const explicitLang = String(rawCfg?.settings?.language || '').trim();
   if (explicitLang && explicitLang.toLowerCase() !== 'system') {
     startupLang = normalizePanvoLocale(explicitLang, '');
   } else {
-    const envLoc = String(process.env.LC_ALL || process.env.LANG || '').trim();
-    startupLang = normalizePanvoLocale('system', envLoc);
+    startupLang = normalizePanvoLocale('system', detectOsLocale());
   }
 } catch {
-  const envLoc = String(process.env.LC_ALL || process.env.LANG || '').trim();
-  startupLang = normalizePanvoLocale('system', envLoc);
+  startupLang = normalizePanvoLocale('system', detectOsLocale());
 }
 process.env.PANVO_UI_LANG = startupLang;
 app.commandLine.appendSwitch('lang', startupLang);
@@ -284,6 +293,7 @@ app.whenReady().then(async () => {
     const dark = nativeTheme.shouldUseDarkColors;
     ctx.syncDockIcon(dark);
     ctx.syncViewsBackground(dark);
+    ctx.syncMuseTheme?.(dark);
     if (ctx._lastSyncedThemeDark !== dark) {
       ctx._lastSyncedThemeDark = dark;
       ctx.syncAllTabsTheme(dark);
@@ -364,6 +374,7 @@ app.whenReady().then(async () => {
           const newId = ctx.createWin(u, undefined, undefined, undefined, profId, { extBackground: isBg });
           const nt = wins.get(newId);
           if (!isBg && nt?.view?.webContents) {
+            ctx.closeUnpinnedExtPopup?.();
             revealExtTab(nt.view.webContents, true);
           }
           return [nt.view.webContents, ctx.win];
@@ -485,7 +496,11 @@ app.whenReady().then(async () => {
         await new Promise(r => setTimeout(r, 180));
       }
       const museCfg = ctx.getMuseConfig?.();
-      if (museCfg?.enabled !== false && museCfg?.prewarmOnStartup !== false) {
+      const museExtObj = ctx.findMuseExtension?.();
+      const museSpDisabled = museExtObj && ctx.store?.extSidePanelEnabled && Object.prototype.hasOwnProperty.call(ctx.store.extSidePanelEnabled, museExtObj.id)
+        ? ctx.store.extSidePanelEnabled[museExtObj.id] === false
+        : false;
+      if (museCfg?.enabled !== false && !museSpDisabled && museCfg?.prewarmOnStartup !== false) {
         try { ctx.prewarmMuseDrawer?.(); } catch {}
       }
     }

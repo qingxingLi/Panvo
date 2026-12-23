@@ -17,6 +17,8 @@ function initExtCmdChannel(ctx, state) {
   function isMuseGatewayLocked() {
     return Boolean(
       state.extPopupView && !state.extPopupView.webContents.isDestroyed()
+      && !state.extPopupMinimized
+      && !state.extPopupPrewarmed
       && ctx.extPopupMeta?.useCmdChannel
       && ctx.cmdChannelView?.webContents && !ctx.cmdChannelView.webContents.isDestroyed()
     );
