@@ -875,41 +875,69 @@ function initExtSidePanel(ctx, state) {
       name: resolvedName,
     };
     state.activeSidePanelMeta = useHostShell ? { extId, name: resolvedName, isMuse, url: targetUrl } : null;
-    view.setBorderRadius(useHostShell ? 0 : 14);
+    view.setBorderRadius(14);
     try { view.setBackgroundColor(isMuse ? '#00000000' : (nativeTheme.shouldUseDarkColors ? '#1e2028' : '#ffffff')); } catch {}
     const cb = ctx.win.getContentBounds();
-    const initW = useHostShell ? (state.extDrawerCompact ? 328 : 390) : 420, initH = useHostShell ? (state.extDrawerCompact ? 480 : 580) : 600;
+    const initW = useHostShell ? (state.extDrawerCompact ? 328 : 390) : 280;
+    const initH = useHostShell ? (state.extDrawerCompact ? 480 : 580) : 200;
     const ax = anchor && typeof anchor.x === 'number' ? anchor.x + (anchor.width || 28) : (cb.width - 12);
     const ay = anchor && typeof anchor.y === 'number' ? anchor.y + (anchor.height || 28) + 6 : 44;
     let curW = 0, curH = 0, shown = false;
+    const getTargetWinBounds = () => {
+      const live = resolveNormalPopupTargetTab(ctx.extPopupMeta?.winId ?? winId) || t;
+      const tb = live?.bounds;
+      if (tb && Number(tb.width) >= 160 && Number(tb.height) >= 120) return tb;
+      return null;
+    };
     const place = (w, h, force = false) => {
       if (state.extPopupView !== view || !ctx.win || ctx.win.isDestroyed()) return;
       if (state.extPopupPinned) { positionExtDrawer(); return; }
       const b = ctx.win.getContentBounds();
-      const pw = Math.max(useHostShell ? 300 : 340, Math.min(useHostShell ? (state.extDrawerCompact ? 332 : 430) : 560, Math.round(w || initW), b.width - 20));
-      const maxH = useHostShell ? Math.min(state.extDrawerCompact ? 490 : 640, Math.round(b.height * (state.extDrawerCompact ? 0.58 : 0.80)), b.height - ay - 16) : Math.min(720, b.height - ay - 16);
-      const ph = Math.max(useHostShell ? 380 : 220, Math.min(maxH, Math.round(h || initH)));
-      if (!force && curW && Math.abs(pw - curW) <= 8 && Math.abs(ph - curH) <= 8) return;
-      curW = pw; curH = ph;
-      // Anchor side-panel popup neatly toward the right side instead of overlapping page center
-      const px = useHostShell
-        ? Math.max(8, b.width - pw - 8)
-        : Math.max(12, Math.min(b.width - pw - 12, Math.round(ax - pw)));
-      const py = Math.max(40, Math.min(b.height - ph - 12, Math.round(ay)));
+      let pw, ph, px, py;
       if (useHostShell) {
+        pw = Math.max(300, Math.min(state.extDrawerCompact ? 332 : 430, Math.round(w || initW), b.width - 20));
+        const maxH = Math.min(state.extDrawerCompact ? 490 : 640, Math.round(b.height * (state.extDrawerCompact ? 0.58 : 0.80)), b.height - ay - 16);
+        ph = Math.max(380, Math.min(maxH, Math.round(h || initH)));
+        if (!force && curW && Math.abs(pw - curW) <= 8 && Math.abs(ph - curH) <= 8) return;
+        curW = pw; curH = ph;
+        px = Math.max(8, b.width - pw - 8);
+        py = Math.max(40, Math.min(b.height - ph - 12, Math.round(ay)));
         layoutMuseViews(px, py, pw, ph);
-      } else {
-        if (state.extPopupFrameView && !state.extPopupFrameView.webContents.isDestroyed()) {
-          state.extPopupFrameView.setBounds({
-            x: px - 1 - POPUP_FRAME_PAD_X,
-            y: py - 1 - POPUP_FRAME_PAD_TOP,
-            width: pw + 2 + POPUP_FRAME_PAD_X * 2,
-            height: ph + 2 + POPUP_FRAME_PAD_TOP + POPUP_FRAME_PAD_BOTTOM,
-          });
-        }
-        view.setBounds({ x: px, y: py, width: pw, height: ph });
+        return;
       }
+      const tb = getTargetWinBounds();
+      const maxW = tb
+        ? Math.min(480, Math.max(260, Math.round(tb.width - 16)), Math.max(220, b.width - 16))
+        : Math.min(480, Math.max(220, b.width - 20));
+      const maxH = tb
+        ? Math.min(620, Math.max(200, Math.round(tb.height - 16)), Math.max(160, b.height - 48))
+        : Math.min(620, Math.max(160, b.height - ay - 16));
+      const minW = Math.min(200, maxW);
+      const minH = Math.min(100, maxH);
+      pw = Math.max(minW, Math.min(maxW, Math.round(w || initW)));
+      ph = Math.max(minH, Math.min(maxH, Math.round(h || initH)));
+      if (!force && curW && Math.abs(pw - curW) <= 4 && Math.abs(ph - curH) <= 4) return;
+      curW = pw; curH = ph;
+      if (tb) {
+        px = Math.max(8, Math.min(b.width - pw - 8, Math.round(tb.x + tb.width - pw - 8)));
+        py = Math.max(36, Math.min(b.height - ph - 8, Math.round(tb.y + 6)));
+      } else {
+        px = Math.max(12, Math.min(b.width - pw - 12, Math.round(ax - pw)));
+        py = Math.max(40, Math.min(b.height - ph - 12, Math.round(ay)));
+      }
+      if (state.extPopupFrameView && !state.extPopupFrameView.webContents.isDestroyed()) {
+        state.extPopupFrameView.setBounds({
+          x: px - 1 - POPUP_FRAME_PAD_X,
+          y: py - 1 - POPUP_FRAME_PAD_TOP,
+          width: pw + 2 + POPUP_FRAME_PAD_X * 2,
+          height: ph + 2 + POPUP_FRAME_PAD_TOP + POPUP_FRAME_PAD_BOTTOM,
+        });
+      }
+      view.setBounds({ x: px, y: py, width: pw, height: ph });
     };
+    if (!useHostShell) {
+      view._repositionNormalPopup = () => place(curW || initW, curH || initH, true);
+    }
     const reveal = () => {
       if (state.extPopupPrewarmed || shown || state.extPopupView !== view || !ctx.win || ctx.win.isDestroyed()) return;
       if (!curW) place(initW, initH, true);
@@ -2005,6 +2033,57 @@ function initExtSidePanel(ctx, state) {
     };
     const fitSize = (force = false) => {
       if (state.extPopupView !== view || pwc.isDestroyed()) return;
+      if (!useHostShell) {
+        pwc.executeJavaScript(`(() => {
+          const de = document.documentElement, bd = document.body;
+          if (!bd) return { w: 0, h: 0, hasContent: false };
+          const parsePx = (v) => { const n = parseFloat(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+          const isVis = (el) => {
+            if (!el || el.nodeType !== 1) return false;
+            if (/^(SCRIPT|STYLE|LINK|META|TEMPLATE|NOSCRIPT)$/i.test(el.tagName)) return false;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 1 && r.height > 1;
+          };
+          const bdCs = getComputedStyle(bd);
+          const padR = parsePx(bdCs.paddingRight) + parsePx(bdCs.marginRight);
+          const padB = parsePx(bdCs.paddingBottom) + parsePx(bdCs.marginBottom);
+          const kids = [...bd.children].filter(isVis);
+          let targets = kids;
+          if (kids.length === 1 && kids[0].children.length > 0) {
+            const r0 = kids[0].getBoundingClientRect();
+            if (r0.width >= window.innerWidth - 2) {
+              const sub = [...kids[0].children].filter(isVis);
+              if (sub.length) targets = sub;
+            }
+          }
+          let maxR = 0, maxB = 0;
+          for (const el of targets) {
+            const r = el.getBoundingClientRect();
+            const cs = getComputedStyle(el);
+            const right = r.right + parsePx(cs.marginRight);
+            const bottom = r.bottom + parsePx(cs.marginBottom);
+            if (right > maxR) maxR = right;
+            if (bottom > maxB) maxB = bottom;
+          }
+          const explicitW = Math.max(parsePx(bd.style.width), parsePx(de.style.width), parsePx(bdCs.minWidth));
+          const scrollW = bd.scrollWidth > window.innerWidth + 2 ? bd.scrollWidth : 0;
+          const scrollH = bd.scrollHeight > window.innerHeight + 2 ? bd.scrollHeight : 0;
+          const w = Math.ceil(Math.max(maxR + padR, explicitW, scrollW));
+          const h = Math.ceil(Math.max(maxB + padB, scrollH));
+          const hasContent = Boolean((bd.innerText || '').trim().length > 0 || targets.length > 0);
+          window.__panvoPopupSizeDirty = false;
+          return { w, h, hasContent };
+        })()`).then(sz => {
+          if (sz && sz.w >= 120 && sz.h >= 60) {
+            place(sz.w + 2, sz.h + 2, force);
+          }
+          if (sz?.hasContent) state.extPopupContentReady = true;
+          reveal();
+        }).catch(() => { reveal(); });
+        return;
+      }
       pwc.executeJavaScript(`(() => {
         const de = document.documentElement, bd = document.body;
         const isVis = (el) => el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' && el.getBoundingClientRect().height > 20;
@@ -2039,7 +2118,37 @@ function initExtSidePanel(ctx, state) {
     const fallbackTimer = setTimeout(() => {
       state.extPopupContentReady = true;
       reveal();
-    }, isMuse ? 1800 : 180);
+    }, isMuse ? 1800 : 300);
+    pwc.once('destroyed', () => clearTimeout(fallbackTimer));
+    let normalResizePoll = null;
+    const stopNormalResizePoll = () => { if (normalResizePoll) { clearInterval(normalResizePoll); normalResizePoll = null; } };
+    const installNormalPopupResizeObserver = () => {
+      if (useHostShell || state.extPopupView !== view || pwc.isDestroyed()) return;
+      pwc.executeJavaScript(`(() => {
+        if (window.__panvoPopupRoInstalled) return;
+        window.__panvoPopupRoInstalled = true;
+        window.__panvoPopupSizeDirty = true;
+        const mark = () => { window.__panvoPopupSizeDirty = true; };
+        if (typeof ResizeObserver !== 'undefined' && document.body) {
+          const ro = new ResizeObserver(mark);
+          ro.observe(document.body);
+          for (const el of document.body.children) { try { ro.observe(el); } catch {} }
+        }
+        if (typeof MutationObserver !== 'undefined' && document.body) {
+          const mo = new MutationObserver(mark);
+          mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+        }
+      })()`).catch(() => {});
+      if (!normalResizePoll) {
+        pwc.once('destroyed', stopNormalResizePoll);
+        normalResizePoll = setInterval(() => {
+          if (state.extPopupView !== view || pwc.isDestroyed()) { stopNormalResizePoll(); return; }
+          pwc.executeJavaScript('Boolean(window.__panvoPopupSizeDirty)').then((dirty) => {
+            if (dirty && state.extPopupView === view && !pwc.isDestroyed()) fitSize(false);
+          }).catch(() => {});
+        }, 220);
+      }
+    };
     let museRevealPoll = null;
     const stopMuseRevealPoll = () => { if (museRevealPoll) { clearInterval(museRevealPoll); museRevealPoll = null; } };
     if (isMuse) {
@@ -2058,7 +2167,7 @@ function initExtSidePanel(ctx, state) {
     }
     let museBlankRetries = 0;
     pwc.on('did-finish-load', () => {
-      if (!isMuse && fallbackTimer) clearTimeout(fallbackTimer);
+      if (!useHostShell) installNormalPopupResizeObserver();
       if (isMuse) {
         logger.info(`[muse-timing] did-finish-load +${Date.now() - museBootAt}ms prewarm=${!!prewarm}`);
         applyMuseZoom();
@@ -2238,6 +2347,9 @@ function initExtSidePanel(ctx, state) {
   }
   function repositionMuseViews() {
     if ((state.extPopupPinned && state.extPopupView && !state.extPopupMinimized) || (state.extShellGuideMode && state.extShellView)) positionExtDrawer();
+    if (!state.extPopupPinned && state.extPopupView && !state.extPopupMinimized && typeof state.extPopupView._repositionNormalPopup === 'function') {
+      state.extPopupView._repositionNormalPopup();
+    }
     if (state.extPopupMinimized) state.hooks.positionExtAvatar?.();
   }
   function resetMuseViewsOnMainClosed() {

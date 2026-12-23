@@ -159,26 +159,35 @@ async function purgeExtensionStorage(extId, userDataDir, sessions = []) {
   return cleared;
 }
 
+const MIN_ICON_BYTES = 200;
+
 function detectImageMime(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 12) return '';
   if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
   if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
       buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) return 'image/webp';
-  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return 'image/gif';
   return '';
+}
+
+function isValidIconBuffer(buf) {
+  return Buffer.isBuffer(buf) && buf.length >= MIN_ICON_BYTES && Boolean(detectImageMime(buf));
 }
 
 function readCachedCwsIconDataUrl(cwsId, userDataDir) {
   if (!CWS_ID_RE.test(String(cwsId || '')) || !userDataDir) return '';
+  const filePath = path.join(getExtIconCacheDir(userDataDir), `${cwsId}.png`);
   try {
-    const filePath = path.join(getExtIconCacheDir(userDataDir), `${cwsId}.png`);
     if (!fs.existsSync(filePath)) return '';
     const buf = fs.readFileSync(filePath);
+    if (!isValidIconBuffer(buf)) {
+      try { fs.unlinkSync(filePath); } catch {}
+      return '';
+    }
     const mime = detectImageMime(buf);
-    if (!mime) return '';
     return `data:${mime};base64,${buf.toString('base64')}`;
   } catch {
+    try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
     return '';
   }
 }
@@ -278,8 +287,8 @@ async function fetchAndCacheCwsIcon(cwsId, detailUrl, userDataDir, opts = {}) {
       const iconUrl = extractCwsIconUrlFromHtml(htmlBuf.toString('utf8'));
       if (!iconUrl) return '';
       const imgBuf = await httpsGetBuffer(iconUrl, opts.timeoutMs || 7000);
+      if (!isValidIconBuffer(imgBuf)) return '';
       const mime = detectImageMime(imgBuf);
-      if (!mime || imgBuf.length < 100) return '';
       const cacheDir = getExtIconCacheDir(userDataDir);
       fs.mkdirSync(cacheDir, { recursive: true });
       const targetFile = path.join(cacheDir, `${id}.png`);
