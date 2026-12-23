@@ -830,3 +830,466 @@ test('Option A: CWS detail page top-bar install button parsing, wiring, CSS, and
   assert.equal(isCwsExtInstalledInList(sampleId, [{ id: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', path: '/Users/x/extensions/other' }]), false);
 });
 
+// ==================== Round 4 QA: Normal Popup Frame, ActiveTab, Ext Menu & CWS Toolbar (8c74492) ====================
+
+function createExtSidePanelHarness({ dark = false, wins = new Map(), focusedId = null, sessionObj = {} } = {}) {
+  const createdViews = [];
+  const addedViews = [];
+  const removedViews = [];
+  let nextWcId = 900;
+
+  class MockWebContentsView {
+    constructor(opts) {
+      this.opts = opts;
+      this._bounds = null;
+      this._visible = false;
+      this._bg = null;
+      this._radius = 0;
+      const listeners = new Map();
+      const onceListeners = new Map();
+      const execScripts = [];
+      let destroyed = false;
+      let loadedUrl = '';
+      const wc = {
+        id: ++nextWcId,
+        session: sessionObj,
+        isDestroyed: () => destroyed,
+        destroy: () => {
+          if (destroyed) return;
+          destroyed = true;
+          wc.emit('destroyed');
+        },
+        loadURL: (u) => { loadedUrl = String(u || ''); return Promise.resolve(); },
+        getURL: () => loadedUrl,
+        isLoading: () => false,
+        executeJavaScript: (js) => { execScripts.push(String(js)); return Promise.resolve(null); },
+        insertCSS: () => Promise.resolve(),
+        setWindowOpenHandler: () => {},
+        focus: () => {},
+        isFocused: () => false,
+        setZoomFactor: () => {},
+        setBackgroundThrottling: () => {},
+        on: (ev, fn) => {
+          if (!listeners.has(ev)) listeners.set(ev, []);
+          listeners.get(ev).push(fn);
+        },
+        once: (ev, fn) => {
+          if (!onceListeners.has(ev)) onceListeners.set(ev, []);
+          onceListeners.get(ev).push(fn);
+        },
+        removeListener: (ev, fn) => {
+          if (listeners.has(ev)) listeners.set(ev, listeners.get(ev).filter((f) => f !== fn));
+          if (onceListeners.has(ev)) onceListeners.set(ev, onceListeners.get(ev).filter((f) => f !== fn));
+        },
+        emit: (ev, ...args) => {
+          for (const fn of [...(listeners.get(ev) || [])]) fn(...args);
+          const onces = onceListeners.get(ev) || [];
+          onceListeners.delete(ev);
+          for (const fn of onces) fn(...args);
+        },
+        _execScripts: execScripts,
+      };
+      this.webContents = wc;
+      createdViews.push(this);
+    }
+    setBounds(b) { this._bounds = b; }
+    getBounds() { return this._bounds || { x: 0, y: 0, width: 0, height: 0 }; }
+    setVisible(v) { this._visible = Boolean(v); }
+    setBackgroundColor(c) { this._bg = c; }
+    setBorderRadius(r) { this._radius = r; }
+  }
+
+  const tabToWindow = new Map();
+  const windowToActiveTab = new Map();
+  const tabDetailsCache = new Map();
+  const tabsSet = new Set();
+  const addTabCalls = [];
+  const selectTabCalls = [];
+  const activatedIds = [];
+
+  const chromeExts = {
+    ctx: {
+      session: sessionObj,
+      store: {
+        tabs: tabsSet,
+        tabToWindow,
+        windowToActiveTab,
+        tabDetailsCache,
+        lastFocusedWindowId: null,
+        windowDetailsCache: new Map(),
+        addWindow: () => {},
+        getTabById: (id) => [...tabsSet].find((wc) => wc.id === id) || null,
+        addTab: (wc, win) => { tabsSet.add(wc); tabToWindow.set(wc, win); },
+        setActiveTab: (wc) => { windowToActiveTab.set(ctx.win, wc); },
+      },
+    },
+    api: {
+      tabs: {
+        createTabDetails: (wc) => ({ id: wc.id, url: wc.getURL(), active: false, windowId: 1 }),
+        onActivated: (id) => activatedIds.push(id),
+      },
+    },
+    addTab: (wc, win) => {
+      addTabCalls.push(wc.id);
+      tabsSet.add(wc);
+      tabToWindow.set(wc, win);
+    },
+    selectTab: (wc) => {
+      selectTabCalls.push(wc.id);
+    },
+  };
+
+  const ctx = {
+    PARTITION: 'persist:test',
+    wins,
+    focusedId,
+    store: { settings: { language: 'zh-CN' } },
+    getMuseConfig: () => ({}),
+    chromeExts,
+    win: {
+      id: 1,
+      isDestroyed: () => false,
+      getContentBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
+      contentView: {
+        addChildView: (v) => addedViews.push(v),
+        removeChildView: (v) => removedViews.push(v),
+      },
+      webContents: { send: () => {}, focus: () => {} },
+    },
+  };
+
+  const state = {
+    MUSE_CWS_ID: 'jnakhhjmpmoohbjgfccbccfoifnmbdjd',
+    MUSE_SHELL_HEADER_H: 34,
+    MUSE_SHELL_PAD_X: 14,
+    MUSE_SHELL_PAD_TOP: 8,
+    MUSE_SHELL_PAD_BOTTOM: 22,
+    MUSE_HOST_RE: /^https?:\/\/([^/]+\.)?(muse\.ai|museai\.com)(\/|$)/i,
+    extPopupView: null,
+    extPopupFrameView: null,
+    extShellView: null,
+    extAvatarView: null,
+    extMorphView: null,
+    extMorphReady: false,
+    extPopupPinned: false,
+    extPopupMinimized: false,
+    extPopupPrewarmed: false,
+    extPopupContentReady: false,
+    extDrawerCompact: true,
+    extDrawerSize: { width: 328, height: 480 },
+    extShellGuideMode: false,
+    activeSidePanelMeta: null,
+    hooks: {},
+  };
+
+  const origLoad = Module._load;
+  Module._load = function patched(req) {
+    if (req === 'electron') {
+      return {
+        app: { getPath: () => '/tmp', isReady: () => true },
+        WebContentsView: MockWebContentsView,
+        webFrameMain: { fromId: () => null },
+        session: { fromPartition: () => ({ extensions: { getAllExtensions: () => [] } }) },
+        Menu: {},
+        MenuItem: {},
+        shell: {},
+        clipboard: { writeText: () => {} },
+        screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }) },
+        nativeImage: {},
+        nativeTheme: { shouldUseDarkColors: dark },
+      };
+    }
+    return origLoad.apply(this, arguments);
+  };
+  let api;
+  try {
+    delete require.cache[require.resolve('../src/main/ext-side-panel')];
+    const { initExtSidePanel } = require('../src/main/ext-side-panel');
+    api = initExtSidePanel(ctx, state);
+  } finally {
+    Module._load = origLoad;
+  }
+
+  return {
+    api,
+    ctx,
+    state,
+    createdViews,
+    addedViews,
+    removedViews,
+    addTabCalls,
+    selectTabCalls,
+    activatedIds,
+    chromeExts,
+  };
+}
+
+test('Round 4 Item 1: buildExtPopupFrameHTML & extPopupFrameView full lifecycle without affecting useHostShell=true', async () => {
+  const { buildExtPopupFrameHTML } = require('../src/main/muse-side-panel-ui');
+  const closeNav = ['panvo-ext', '://close'].join('');
+
+  const lightHtml = decodeURIComponent(buildExtPopupFrameHTML({ dark: false }).replace(/^data:text\/html;charset=utf-8,/, ''));
+  assert.match(lightHtml, /<body class="">/);
+  assert.match(lightHtml, /padding:10px 16px 24px 16px/);
+  assert.match(lightHtml, /border-radius:15px/);
+  assert.match(lightHtml, /box-shadow:0 14px 32px/);
+  assert.ok(lightHtml.includes(`if (!e.target.closest('.frame')) location.href = '${closeNav}'`));
+
+  const darkHtml = decodeURIComponent(buildExtPopupFrameHTML({ dark: true }).replace(/^data:text\/html;charset=utf-8,/, ''));
+  assert.match(darkHtml, /<body class="dark">/);
+  assert.match(darkHtml, /body\.dark \.frame\{background:rgba\(30,32,40,\.98\)/);
+
+  // Normal popup (useHostShell = false)
+  const h = createExtSidePanelHarness({ dark: false });
+  const extId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const ok = h.api.openExtPopupView({
+    winId: null,
+    extId,
+    url: `${SCHEME_EXT}${extId}/popup.html`,
+    anchor: { x: 900, y: 40, width: 28, height: 28 },
+    pinned: false,
+    isSidePanel: false,
+  });
+  assert.equal(ok, true);
+  assert.ok(h.state.extPopupFrameView, 'normal popup must create extPopupFrameView');
+  assert.equal(h.state.extShellView, null, 'normal popup must NOT create extShellView');
+  assert.ok(h.state.extPopupView, 'normal popup must create extPopupView');
+
+  // Bounds padding check: frame wraps popup with +1px border + padX(16)/padTop(10)/padBottom(24)
+  const pb = h.state.extPopupView.getBounds();
+  const fb = h.state.extPopupFrameView.getBounds();
+  assert.equal(fb.x, pb.x - 1 - 16);
+  assert.equal(fb.y, pb.y - 1 - 10);
+  assert.equal(fb.width, pb.width + 2 + 32);
+  assert.equal(fb.height, pb.height + 2 + 34);
+
+  // Overlay list includes both frame and popup
+  const overlays = h.api.getMuseOverlayViews();
+  assert.ok(overlays.includes(h.state.extPopupFrameView));
+  assert.ok(overlays.includes(h.state.extPopupView));
+
+  // Trigger reveal via did-finish-load and verify z-order (frame added before popup)
+  h.addedViews.length = 0;
+  h.state.extPopupView.webContents.emit('did-finish-load');
+  await new Promise((r) => setTimeout(r, 70));
+  assert.equal(h.state.extPopupFrameView._visible, true);
+  assert.equal(h.state.extPopupView._visible, true);
+  const frameIdx = h.addedViews.lastIndexOf(h.state.extPopupFrameView);
+  const popupIdx = h.addedViews.lastIndexOf(h.state.extPopupView);
+  assert.ok(frameIdx >= 0 && popupIdx > frameIdx, 'extPopupFrameView must be stacked behind extPopupView');
+
+  // syncMuseTheme toggles dark class on frame & updates popup bg for non-Muse
+  h.api.syncMuseTheme(true);
+  assert.ok(h.state.extPopupFrameView.webContents._execScripts.some((s) => s.includes("classList.toggle('dark', true)")));
+  assert.equal(h.state.extPopupView._bg, '#1e2028');
+  h.api.syncMuseTheme(false);
+  assert.ok(h.state.extPopupFrameView.webContents._execScripts.some((s) => s.includes("classList.toggle('dark', false)")));
+  assert.equal(h.state.extPopupView._bg, '#ffffff');
+
+  // Clicking outside frame sends panvo-ext close nav -> closes both frame and popup
+  let prevented = false;
+  h.state.extPopupFrameView.webContents.emit('will-navigate', { preventDefault: () => { prevented = true; } }, closeNav);
+  assert.equal(prevented, true);
+  assert.equal(h.state.extPopupFrameView, null);
+  assert.equal(h.state.extPopupView, null);
+
+  // Reopen & verify resetMuseViewsOnMainClosed destroys & clears extPopupFrameView
+  h.api.openExtPopupView({
+    winId: null,
+    extId,
+    url: `${SCHEME_EXT}${extId}/popup.html`,
+    pinned: false,
+    isSidePanel: false,
+  });
+  const frameRef = h.state.extPopupFrameView;
+  assert.ok(frameRef);
+  h.api.resetMuseViewsOnMainClosed();
+  assert.equal(frameRef.webContents.isDestroyed(), true);
+  assert.equal(h.state.extPopupFrameView, null);
+  assert.equal(h.state.extPopupView, null);
+
+  // Side-panel / Muse mini-window (useHostShell = true) must NOT create extPopupFrameView
+  const spExtId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const spOk = h.api.openExtPopupView({
+    winId: null,
+    extId: spExtId,
+    url: `${SCHEME_EXT}${spExtId}/sidepanel.html`,
+    pinned: true,
+    isSidePanel: true,
+    name: 'SidePanel Ext',
+  });
+  assert.equal(spOk, true);
+  assert.ok(h.state.extShellView, 'useHostShell=true must create extShellView');
+  assert.equal(h.state.extPopupFrameView, null, 'useHostShell=true must NOT create extPopupFrameView');
+  h.api.closeExtPopupView();
+});
+
+test('Round 4 Item 2: resolveNormalPopupTargetTab prefers active HTTP/HTTPS web tab & syncChromeExtsActiveTab syncs chromeExts', () => {
+  const sessionObj = { name: 'main-ses' };
+  const schemeFile = ['file', ':///'].join('');
+  const makeTabEntry = (id, wcId, url, extra = {}) => ({
+    id,
+    url,
+    z: extra.z ?? 1,
+    sleeping: Boolean(extra.sleeping),
+    aiManaged: Boolean(extra.aiManaged),
+    minimized: Boolean(extra.minimized),
+    incognito: Boolean(extra.incognito),
+    view: {
+      webContents: {
+        id: wcId,
+        session: extra.session || sessionObj,
+        isDestroyed: () => Boolean(extra.destroyed),
+        getURL: () => url,
+      },
+    },
+  });
+
+  const wins = new Map([
+    [1, makeTabEntry(1, 301, `${SCHEME_HTTPS}sleeping.panvo.test/`, { sleeping: true, z: 99 })],
+    [2, makeTabEntry(2, 302, `${SCHEME_HTTPS}ai.panvo.test/`, { aiManaged: true, z: 98 })],
+    [3, makeTabEntry(3, 303, `${schemeFile}Applications/Panvo.app/index.html`, { z: 97 })],
+    [4, makeTabEntry(4, 304, `${SCHEME_HTTPS}incog.panvo.test/`, { incognito: true, z: 96 })],
+    [5, makeTabEntry(5, 305, `${SCHEME_HTTPS}lower.panvo.test/`, { z: 10 })],
+    [6, makeTabEntry(6, 306, `${SCHEME_HTTPS}topweb.panvo.test/`, { z: 50 })],
+  ]);
+
+  const h = createExtSidePanelHarness({ wins, focusedId: 3, sessionObj });
+  h.chromeExts.ctx.store.tabDetailsCache.set(305, { id: 305, active: true, windowId: 1 });
+
+  const extId = 'cccccccccccccccccccccccccccccccc';
+  // Request popup from sleeping tab #1 while focusedId is built-in file tab #3 -> must skip #1..#4 and pick #6
+  const ok = h.api.openExtPopupView({
+    winId: 1,
+    extId,
+    url: `${SCHEME_EXT}${extId}/popup.html`,
+    pinned: false,
+    isSidePanel: false,
+  });
+  assert.equal(ok, true);
+  assert.equal(h.ctx.extPopupMeta.winId, 6);
+  assert.match(h.state.extPopupView.webContents.getURL(), /tabId=306/);
+  assert.ok(h.addTabCalls.includes(306));
+  assert.ok(h.selectTabCalls.includes(306));
+  assert.equal(h.chromeExts.ctx.store.windowToActiveTab.get(h.ctx.win)?.id, 306);
+  assert.equal(h.chromeExts.ctx.store.tabDetailsCache.get(306)?.active, true);
+  assert.equal(h.chromeExts.ctx.store.tabDetailsCache.get(305)?.active, false);
+
+  // dom-ready re-syncs chromeExts active tab
+  const selectCountBefore = h.selectTabCalls.length;
+  h.state.extPopupView.webContents.emit('dom-ready');
+  assert.equal(h.selectTabCalls.length, selectCountBefore + 1);
+  h.api.closeExtPopupView();
+
+  // When only an incognito tab exists, syncChromeExtsActiveTab must NOT sync it when allowIncognito=false
+  const incogWins = new Map([
+    [10, makeTabEntry(10, 410, `${SCHEME_HTTPS}secret.panvo.test/`, { incognito: true, z: 20 })],
+  ]);
+  const h2 = createExtSidePanelHarness({ wins: incogWins, focusedId: 10, sessionObj });
+  h2.api.openExtPopupView({
+    winId: 10,
+    extId,
+    url: `${SCHEME_EXT}${extId}/popup.html`,
+    pinned: false,
+    isSidePanel: false,
+  });
+  assert.equal(h2.selectTabCalls.length, 0, 'incognito tab must not be synced to chromeExts when allowIncognito=false');
+  h2.api.closeExtPopupView();
+});
+
+test('Round 4 Item 3: extensions dropdown hides side-panel button by default and eliminates popup overlap', () => {
+  const popSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'window-pop.js'), 'utf8');
+  const winSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'windows.js'), 'utf8');
+
+  // 1) Side-panel button strictly gated on x.sidePanelEnabled === true
+  assert.match(popSrc, /const showSidePanel=Boolean\(spInfo&&x\.sidePanelEnabled===true\)/);
+  assert.match(popSrc, /const spBtn=showSidePanel\?`<a href="perch-pop:\/\/opensidepanel\?id=\$\{wid\}&k=\$\{encodeURIComponent\(x\.id\)\}"/);
+
+  // 2) openWinPop and .wt-ext click call api.closeExtPopup?.() first to avoid overlap
+  assert.match(popSrc, /async function openWinPop\(W,mode\)\{\s*api\.closeExtPopup\?\.\(\);/);
+  assert.match(winSrc, /el\.querySelector\('\.wt-ext'\)\.onclick=e=>\{e\.stopPropagation\(\);api\.closeExtPopup\?\.\(\);openWinPop\(W,'ext'\)\};/);
+
+  // 3) openext action and pinned ext button close winPop and wait 20ms before opening ext popup
+  assert.match(popSrc, /else if\(act==='openext'\)\{[\s\S]{0,220}closeWinPop\(W\);\s*await new Promise\(r=>setTimeout\(r,20\)\);\s*if\(!W\.el\?\.isConnected\)return;/);
+  assert.match(popSrc, /if\(W\.popMode\)\{closeWinPop\(W\);await new Promise\(r=>setTimeout\(r,20\)\);\}\s*if\(!W\.el\?\.isConnected\)return;/);
+});
+
+test('Round 4 Item 4: CWS top-bar install button runtime state transitions (ready -> installing -> installed / error fallback)', async () => {
+  const winSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'windows.js'), 'utf8');
+  const blockMatch = winSrc.match(/const cachedExtBySite=new Map\(\);[\s\S]*?^async function handleCwsToolbarInstall[\s\S]*?^}/m);
+  assert.ok(blockMatch, 'CWS toolbar helpers block must exist in src/renderer/windows.js');
+
+  const cwsHost = ['chromewebstore', '.google.com'].join('');
+  const toasts = [];
+  const popped = [];
+  let refreshed = 0;
+  let installResult = { ok: true, name: 'Demo Ext', version: '1.0.0' };
+  const installedList = [];
+
+  const sandbox = {
+    Map,
+    Array,
+    String,
+    URL,
+    Boolean,
+    hostKeyOf: () => cwsHost,
+    toast: (m) => toasts.push(m),
+    openWinPop: (W, mode) => popped.push({ W, mode }),
+    refreshAllPinnedExtBars: () => { refreshed++; },
+    api: {
+      listExtensions: async () => installedList,
+      installCwsExt: async () => installResult,
+    },
+  };
+  vm.runInNewContext(blockMatch[0], sandbox, { filename: 'windows-cws-toolbar.js' });
+
+  const makeClassList = () => {
+    const s = new Set();
+    return {
+      add: (...a) => a.forEach((x) => s.add(x)),
+      remove: (...a) => a.forEach((x) => s.delete(x)),
+      contains: (x) => s.has(x),
+      toggle: (x, f) => (f === undefined ? (s.has(x) ? (s.delete(x), false) : (s.add(x), true)) : (f ? (s.add(x), true) : (s.delete(x), false))),
+    };
+  };
+  const btn = { dataset: {}, classList: makeClassList(), disabled: false, title: '', innerHTML: '' };
+  const W = {
+    url: `${SCHEME_HTTPS}${cwsHost}/detail/demo/abcdefghijklmnopabcdefghijklmnop`,
+    siteKey: cwsHost,
+    el: { isConnected: true, querySelector: (sel) => (sel === '.wt-cws-install' ? btn : null) },
+  };
+
+  // Initial sync on CWS detail URL -> ready
+  sandbox.syncCwsInstallBtn(W, W.url);
+  assert.equal(btn.dataset.cwsId, 'abcdefghijklmnopabcdefghijklmnop');
+  assert.equal(btn.classList.contains('show'), true);
+  assert.equal(btn.classList.contains('installed'), false);
+  assert.match(btn.innerHTML, /安装到 Panvo/);
+
+  // Click install -> success -> installed + refresh pinned bars
+  await sandbox.handleCwsToolbarInstall(W);
+  assert.equal(btn.classList.contains('installed'), true);
+  assert.equal(btn.classList.contains('installing'), false);
+  assert.equal(refreshed, 1);
+  assert.ok(toasts.some((m) => m.includes('已安装插件')));
+
+  // Click again when already installed -> opens ext menu instead of reinstalling
+  await sandbox.handleCwsToolbarInstall(W);
+  assert.equal(popped.length, 1);
+  assert.equal(popped[0].mode, 'ext');
+
+  // Leaving CWS URL hides button and clears dataset.cwsId
+  sandbox.syncCwsInstallBtn(W, `${SCHEME_HTTPS}demo.panvo.test/`);
+  assert.equal(btn.dataset.cwsId, undefined);
+  assert.equal(btn.classList.contains('show'), false);
+
+  // Failed install reverts state back to ready
+  installResult = { ok: false, error: 'network error' };
+  sandbox.syncCwsInstallBtn(W, W.url);
+  await sandbox.handleCwsToolbarInstall(W);
+  assert.equal(btn.classList.contains('installed'), false);
+  assert.equal(btn.classList.contains('installing'), false);
+  assert.ok(toasts.some((m) => m.includes('安装失败')));
+});
+
+
