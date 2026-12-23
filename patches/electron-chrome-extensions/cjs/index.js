@@ -728,7 +728,14 @@ var _WindowsAPI = class _WindowsAPI {
     this.onCreated(windowId);
     d3(`Observing window[${windowId}]`);
   }
-  createWindowDetails(win) {
+  createWindowDetails(win, extension) {
+    const allowCmd = isMuseExtensionCaller(extension);
+    const tabs = Array.from(this.ctx.store.tabs).filter((tab) => {
+      if (!tab || tab.isDestroyed()) return false;
+      if (!allowCmd && isInternalPanvoCmdUrl(tab.getURL?.())) return false;
+      const ownerWindow = this.ctx.store.tabToWindow.get(tab);
+      return ownerWindow?.isDestroyed() ? false : ownerWindow?.id === win.id;
+    }).map((tab) => this.ctx.store.tabDetailsCache.get(tab.id) || this.ctx.api?.tabs?.createTabDetails?.(tab)).filter(Boolean);
     const details = {
       id: win.id,
       focused: win.isFocused(),
@@ -736,10 +743,7 @@ var _WindowsAPI = class _WindowsAPI {
       left: win.getPosition()[0],
       width: win.getSize()[0],
       height: win.getSize()[1],
-      tabs: Array.from(this.ctx.store.tabs).filter((tab) => {
-        const ownerWindow = this.ctx.store.tabToWindow.get(tab);
-        return ownerWindow?.isDestroyed() ? false : ownerWindow?.id === win.id;
-      }).map((tab) => this.ctx.store.tabDetailsCache.get(tab.id)).filter(Boolean),
+      tabs,
       incognito: !this.ctx.session.isPersistent(),
       type: "normal",
       // TODO
@@ -751,12 +755,9 @@ var _WindowsAPI = class _WindowsAPI {
     this.ctx.store.windowDetailsCache.set(win.id, details);
     return details;
   }
-  getWindowDetails(win) {
-    if (this.ctx.store.windowDetailsCache.has(win.id)) {
-      return this.ctx.store.windowDetailsCache.get(win.id);
-    }
-    const details = this.createWindowDetails(win);
-    return details;
+  getWindowDetails(win, extension) {
+    if (!win || win.isDestroyed()) return null;
+    return this.createWindowDetails(win, extension);
   }
   getWindowFromId(id) {
     if (id === _WindowsAPI.WINDOW_ID_CURRENT) {
@@ -768,14 +769,14 @@ var _WindowsAPI = class _WindowsAPI {
   get(event, windowId) {
     const win = this.getWindowFromId(windowId);
     if (!win) return { id: _WindowsAPI.WINDOW_ID_NONE };
-    return this.getWindowDetails(win);
+    return this.getWindowDetails(win, event?.extension);
   }
   getLastFocused(event) {
     const win = this.ctx.store.getLastFocusedWindow();
-    return win ? this.getWindowDetails(win) : null;
+    return win ? this.getWindowDetails(win, event?.extension) : null;
   }
   getAll(event) {
-    return Array.from(this.ctx.store.windows).map(this.getWindowDetails.bind(this));
+    return Array.from(this.ctx.store.windows).map((w) => this.getWindowDetails(w, event?.extension)).filter(Boolean);
   }
   async create(event, details) {
     if (details.url) {
@@ -2008,11 +2009,10 @@ var RuntimeAPI = class extends import_node_events3.EventEmitter {
     };
     this.openOptionsPage = async ({ extension }) => {
       const manifest = getExtensionManifest(extension);
-      if (manifest.options_ui) {
-        const url = `chrome-extension://${extension.id}/${manifest.options_ui.page}`;
-        await this.ctx.store.createTab({ url, active: true });
-      } else if (manifest.options_page) {
-        const url = `chrome-extension://${extension.id}/${manifest.options_page}`;
+      const rawPage = manifest?.options_ui?.page || manifest?.options_page || "";
+      if (rawPage) {
+        const cleanPage = String(rawPage).replace(/^(?:\.\/|\/)+/, "");
+        const url = `chrome-extension://${extension.id}/${cleanPage}`;
         await this.ctx.store.createTab({ url, active: true });
       }
     };
@@ -2422,10 +2422,17 @@ var RoutingDelegate = class _RoutingDelegate {
       if (serviceWorker?.scope?.startsWith("chrome-extension://") && !this.workers.has(serviceWorker)) {
         d8(`listening to service worker [versionId:${versionId}, scope:${serviceWorker.scope}]`);
         this.workers.add(serviceWorker);
-        serviceWorker.ipc.handle("crx-msg", this.onRouterMessage);
+        serviceWorker.ipc.handle("crx-msg", (event, extensionId, handlerName, ...args) => {
+          const ev = event && !event.session ? { ...event, type: "service-worker", session: observer.session, serviceWorker } : event;
+          return observer.onExtensionMessage(ev, extensionId, handlerName, ...args);
+        });
         serviceWorker.ipc.handle("crx-msg-remote", this.onRemoteMessage);
-        serviceWorker.ipc.on("crx-add-listener", this.onAddListener);
-        serviceWorker.ipc.on("crx-remove-listener", this.onRemoveListener);
+        serviceWorker.ipc.on("crx-add-listener", (event, extensionId, eventName) => {
+          return observer.addListener({ type: "service-worker", extensionId }, extensionId, eventName);
+        });
+        serviceWorker.ipc.on("crx-remove-listener", (event, extensionId, eventName) => {
+          return observer.removeListener({ type: "service-worker", extensionId }, extensionId, eventName);
+        });
         serviceWorker.ipc.on("crx-i18n-bundle", (event, extId) => {
           event.returnValue = loadCrxI18nBundle(event, observer.session, extId);
         });
@@ -2622,10 +2629,13 @@ var ExtensionRouter = class {
       if (type === "service-worker") {
         const scope = `chrome-extension://${extensionId}/`;
         this.session.serviceWorkers.startWorkerForScope(scope).then((serviceWorker) => {
-          serviceWorker.send(ipcName, ...args);
+          if (serviceWorker?.ipc && typeof serviceWorker.ipc.send === "function") {
+            serviceWorker.ipc.send(ipcName, ...args);
+          } else if (typeof serviceWorker?.send === "function") {
+            serviceWorker.send(ipcName, ...args);
+          }
         }).catch((error) => {
           d8("failed to send %s to %s", eventName, extensionId);
-          console.error(error);
         });
       } else {
         if (listener.host.isDestroyed()) {

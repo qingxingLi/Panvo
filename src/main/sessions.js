@@ -478,15 +478,26 @@ function initSessions(ctx) {
 
 
   const typoCssKeyMap = new WeakMap();
+  function resolveEffectiveUiLang() {
+    const rawLang = ctx.store?.settings?.language || 'zh-CN';
+    let osLoc = '';
+    try {
+      const pref = typeof app.getPreferredSystemLanguages === 'function' ? app.getPreferredSystemLanguages() : [];
+      if (Array.isArray(pref) && pref[0]) osLoc = String(pref[0]).trim();
+    } catch {}
+    if (!osLoc) {
+      try { osLoc = String(app.getLocale?.() || '').trim(); } catch {}
+    }
+    return normalizePanvoLocale(rawLang, osLoc);
+  }
   function getAcceptLanguages() {
-    const lang = ctx.store?.settings?.language || 'zh-CN';
+    const lang = resolveEffectiveUiLang();
     if (lang === 'zh-TW') return 'zh-TW,zh-HK;q=0.9,zh;q=0.8,en;q=0.7';
     if (lang === 'en-US') return 'en-US,en;q=0.9';
     return 'zh-CN,zh;q=0.9,en;q=0.8';
   }
   function applyWebLanguage() {
-    const rawLang = ctx.store?.settings?.language || 'zh-CN';
-    const normLang = normalizePanvoLocale(rawLang, '');
+    const normLang = resolveEffectiveUiLang();
     const prevEnvLang = process.env.PANVO_UI_LANG || '';
     process.env.PANVO_UI_LANG = normLang;
     const al = getAcceptLanguages();
@@ -529,6 +540,7 @@ function initSessions(ctx) {
           }
         } catch {}
       }
+      try { ctx.sendMain?.('ext:changed', { reason: 'language', extId: '' }); } catch {}
     }
   }
   async function applyWebTypographyToWC(wc) {

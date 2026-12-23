@@ -328,7 +328,13 @@ function resolveExtDisplayName(ext, fallbackLabel = 'Extension') {
   if (raw && !/^__MSG_/.test(raw)) return raw;
   if (ext?.path && /^__MSG_(.+)__$/.test(raw)) {
     const key = raw.slice(6, -2);
-    const locs = [ext?.manifest?.default_locale, 'zh_CN', 'en'].filter(Boolean);
+    const uiLang = String(process.env.PANVO_UI_LANG || 'zh-CN').toLowerCase();
+    const preferred = uiLang.startsWith('en')
+      ? ['en_US', 'en', ext?.manifest?.default_locale, 'zh_CN']
+      : (uiLang.includes('tw') || uiLang.includes('hk') || uiLang.includes('hant'))
+        ? ['zh_TW', 'zh_HK', 'zh_CN', ext?.manifest?.default_locale, 'en']
+        : ['zh_CN', 'zh', ext?.manifest?.default_locale, 'en'];
+    const locs = [...new Set(preferred.filter(Boolean))];
     for (const loc of locs) {
       try {
         const p = path.join(ext.path, '_locales', loc, 'messages.json');

@@ -1601,8 +1601,11 @@ test('Blocker 1 Fix: MV3 permissions matcher, Main World contextIsolated bridge,
   assert.match(cjsPatch, /var isInternalPanvoCmdUrl = \(/);
   assert.match(cjsPatch, /highlighted:\s*isActive/);
   assert.match(cjsPatch, /resolvePanvoI18nConfig/);
+  assert.match(cjsPatch, /serviceWorker\?\.ipc && typeof serviceWorker\.ipc\.send === "function"/);
   assert.match(preloadPatch, /defineProperty\(target, prop, descriptor\)/);
   assert.match(preloadPatch, /crx-i18n-updated/);
+  assert.match(preloadPatch, /hasExtensionListener/);
+  assert.match(preloadPatch, /Object\.defineProperty\(navigator, "language"/);
   assert.match(ipcExtSrc, /ctx\.wins\.entries\(\)/);
   assert.match(ipcExtSrc, /getWorkerFromVersionID/);
 
@@ -1679,19 +1682,21 @@ test('Blocker 1 Fix: MV3 permissions matcher, Main World contextIsolated bridge,
   assert.equal(mainWorldGlobal.chrome.i18n.getUILanguage(), 'en-US');
 });
 
-test('Blocker 2 Fix: normal popup closes on capture-phase pointerdown/window actions and clamps inside window bounds', () => {
+test('Blocker 2 Fix: normal popup follows drag/resize/animate bounds, stays inside window, and closes on window.close()/closeWin', () => {
   const popSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'window-pop.js'), 'utf8');
   const winSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'windows.js'), 'utf8');
   const ipcWinSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-windows.js'), 'utf8');
   const sidePanelSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ext-side-panel.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
 
   assert.match(popSrc, /document\.addEventListener\('pointerdown',[\s\S]+?\},true\);/);
-  assert.match(winSrc, /function dragWindow[\s\S]{0,400}api\.closeExtPopup\?\.\(\)/);
-  assert.match(winSrc, /function resizeWindow[\s\S]{0,400}api\.closeExtPopup\?\.\(\)/);
-  assert.match(ipcWinSrc, /ctx\.closeUnpinnedExtPopup\?\.\(\)/);
-  assert.match(ipcWinSrc, /ctx\.repositionMuseViews\?\.\(\)/);
+  assert.match(popSrc, /keepPopupForMoveResize/);
+  assert.match(winSrc, /api\.syncExtPopupBounds\?\.\(W\.id/);
+  assert.match(ipcWinSrc, /ctx\.followExtPopupBounds\?\.\(id, nb\)/);
   assert.match(sidePanelSrc, /curX === px && curY === py/);
   assert.match(sidePanelSrc, /winRightMax >= winLeft/);
+  assert.match(sidePanelSrc, /pwc\.on\('close', \(\) => \{/);
+  assert.match(preloadSrc, /syncExtPopupBounds:/);
 });
 
 test('Blocker 3 Fix: CWS icon fetch supports session fetchImpl and store cards reveal loaded icons & white fallback SVG', async () => {
@@ -1804,7 +1809,13 @@ test('Blocker 4 Fix: listSidePanelExtensions filters non-Muse extensions by extS
       ['jnakhhjmpmoohbjgfccbccfoifnmbdjd', 'nngceckbapebfimnlniiiahkandclblb']
     );
 
-    // Disable Muse -> only Bitwarden remains
+    // Disable Muse via extSidePanelEnabled (like Settings toggle) -> only Bitwarden remains
+    ctx.store.extSidePanelEnabled['jnakhhjmpmoohbjgfccbccfoifnmbdjd'] = false;
+    list = sp.listSidePanelExtensions();
+    assert.deepEqual(list.map(x => x.id), ['nngceckbapebfimnlniiiahkandclblb']);
+
+    // Re-enable Muse in map, disable via museConfig -> only Bitwarden remains
+    ctx.store.extSidePanelEnabled['jnakhhjmpmoohbjgfccbccfoifnmbdjd'] = true;
     ctx.getMuseConfig = () => ({ enabled: false });
     list = sp.listSidePanelExtensions();
     assert.deepEqual(list.map(x => x.id), ['nngceckbapebfimnlniiiahkandclblb']);

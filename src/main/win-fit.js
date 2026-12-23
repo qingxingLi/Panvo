@@ -356,11 +356,12 @@ function initWinFit(ctx) {
         const root = document.documentElement;
         if (!root) return;
         ${sweepHelper}
-        const changed = root.hasAttribute('data-panvo-dark-adapt') || root.hasAttribute('data-panvo-video-dark');
+        const changed = root.hasAttribute('data-panvo-dark-adapt') || root.hasAttribute('data-panvo-video-dark') || root.style.colorScheme === 'dark';
         if (!changed) return;
         runSweep(() => {
           root.removeAttribute('data-panvo-video-dark');
           root.removeAttribute('data-panvo-dark-adapt');
+          if (root.style.colorScheme === 'dark') root.style.colorScheme = '';
         });
       })()`).catch(() => {});
     }

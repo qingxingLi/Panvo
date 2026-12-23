@@ -483,9 +483,24 @@ async function animateRect(W,to,done){
     ],{duration:240,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'both'});
     let doneCalled=false;
     let fallbackT=null;
+    let followRaf=0;
+    const syncAnimPopup=()=>{
+      if(doneCalled||!W.animating)return;
+      if(W.kind==='web'&&W.id&&window._activeExtPopupWinId!=null&&String(window._activeExtPopupWinId)===String(W.id)){
+        const r=W.el.getBoundingClientRect();
+        if(r.width>=160&&r.height>=120){
+          api.syncExtPopupBounds?.(W.id,calcBodyBounds(W,{l:r.left,t:r.top,w:r.width,h:r.height},false));
+        }
+        followRaf=requestAnimationFrame(syncAnimPopup);
+      }
+    };
+    if(W.kind==='web'&&W.id&&window._activeExtPopupWinId!=null&&String(window._activeExtPopupWinId)===String(W.id)){
+      followRaf=requestAnimationFrame(syncAnimPopup);
+    }
     const finishRect=()=>{
       if(doneCalled)return;doneCalled=true;
       clearTimeout(fallbackT);
+      if(followRaf){cancelAnimationFrame(followRaf);followRaf=0;}
       try{wa.cancel()}catch{}
       W.el.classList.remove('animating');
       W.el.style.transform='';W.el.style.transformOrigin='';
@@ -495,12 +510,15 @@ async function animateRect(W,to,done){
       W._rvt=setTimeout(()=>{if(!W.resizing&&!W.animating)W.el.classList.remove('resizing')},120);
     };
     wa.onfinish=finishRect;
-    wa.oncancel=()=>{clearTimeout(fallbackT);W.el.classList.remove('animating');W.el.style.transform='';W.el.style.transformOrigin='';};
+    wa.oncancel=()=>{clearTimeout(fallbackT);if(followRaf){cancelAnimationFrame(followRaf);followRaf=0;}W.el.classList.remove('animating');W.el.style.transform='';W.el.style.transformOrigin='';};
     fallbackT=setTimeout(finishRect,300);
-    W.anim={cancel:()=>{doneCalled=true;clearTimeout(fallbackT);try{wa.cancel()}catch{}W.el.classList.remove('animating');W.el.style.transform='';W.el.style.transformOrigin='';}};
+    W.anim={cancel:()=>{doneCalled=true;clearTimeout(fallbackT);if(followRaf){cancelAnimationFrame(followRaf);followRaf=0;}try{wa.cancel()}catch{}W.el.classList.remove('animating');W.el.style.transform='';W.el.style.transformOrigin='';}};
   }else{
     W.anim=springValues(from,to,MOTION.windowSpring,v=>{
       Object.assign(W.el.style,{left:Math.round(v.l)+'px',top:Math.round(v.t)+'px',width:Math.round(v.w)+'px',height:Math.round(v.h)+'px'});
+      if(W.kind==='web'&&W.id&&window._activeExtPopupWinId!=null&&String(window._activeExtPopupWinId)===String(W.id)){
+        api.syncExtPopupBounds?.(W.id,calcBodyBounds(W,v,false));
+      }
     },()=>{
       W.el.classList.remove('animating');
       W.animating=false;W.anim=null;
@@ -511,7 +529,6 @@ async function animateRect(W,to,done){
 }
 function toggleMax(key){
   const W=windows.get(key);if(!W||W.closing)return;
-  api.closeExtPopup?.();
   if(W.fullscreen){toggleFullScreen(key);return}
   if(W.maxed){const prev=W.prev;W.maxed=false;W.el.classList.remove('maxed');
     const to={l:parseFloat(prev.left),t:parseFloat(prev.top),w:parseFloat(prev.width),h:parseFloat(prev.height)};
@@ -526,7 +543,6 @@ function toggleMax(key){
 }
 async function toggleFullScreen(key){
   const W=windows.get(key);if(!W||W.closing)return;
-  api.closeExtPopup?.();
   closeGreenPop();
   clearTimeout(W._ftDwell);W._ftDwell=null;
   clearTimeout(W._fst);
@@ -577,7 +593,6 @@ async function toggleFullScreen(key){
 }
 function tileWin(key,mode){
   const W=windows.get(key);if(!W||W.closing)return;
-  api.closeExtPopup?.();
   closeGreenPop();
   if(W.fullscreen){W.fullscreen=false;W.el.classList.remove('win-fs','focus-reveal')}
   if(!W.maxed)W.prev={left:W.el.style.left,top:W.el.style.top,width:W.el.style.width,height:W.el.style.height};
@@ -745,7 +760,6 @@ function dragWindow(key){
     if(e.target.closest('.light,.tbtn,input,.sitepill,.pill-expand,.dyn-btn,.win-tools,.tab-scroll-wrap'))return;
     if(W.el.querySelector('.sitepill.open'))return;
     e.preventDefault();e.stopPropagation();
-    api.closeExtPopup?.();
     if(W.popMode)closeWinPop(W);
     const pid=e.pointerId;
     try{bar.setPointerCapture(pid)}catch{}
@@ -766,10 +780,14 @@ function dragWindow(key){
       rafId=0;
       if(!W.dragging)return;
       W.el.style.transform=`translate3d(${curX-ox}px,${curY-oy}px,0)`;
-      if(W.kind==='web'&&W.id&&!W._dragThumbReady){
+      if(W.kind==='web'&&W.id){
         const by=curY+bOffY;
         const safeH=W.fullscreen?bH:Math.max(0,Math.min(bH,dockTop-4-by));
-        api.winBounds(W.id,{x:curX+bOffX,y:by,width:bW,height:safeH});
+        const liveRect={x:curX+bOffX,y:by,width:bW,height:safeH};
+        if(!W._dragThumbReady)api.winBounds(W.id,liveRect);
+        if(window._activeExtPopupWinId!=null&&String(window._activeExtPopupWinId)===String(W.id)){
+          api.syncExtPopupBounds?.(W.id,liveRect);
+        }
       }
     };
     const move=ev=>{
@@ -852,6 +870,9 @@ function dragWindow(key){
         api.mcpSetLocation?.(W.id,'desktop',W._customDesktopBounds).catch(()=>{});
       }
       W.dragging=false;W._dragThumbReady=false;W.el.classList.remove('dragging');
+      if(W.kind==='web'&&W.id&&window._activeExtPopupWinId!=null&&String(window._activeExtPopupWinId)===String(W.id)){
+        api.syncExtPopupBounds?.(W.id,calcBodyBounds(W,{l:curX,t:curY,w:W.el.offsetWidth,h:W.el.offsetHeight},W.fullscreen));
+      }
       layoutViews();
     };
     addEventListener('pointermove',move);addEventListener('pointerup',up);addEventListener('pointercancel',up);
@@ -969,7 +990,6 @@ function resizeWindow(key){
   W.el.querySelectorAll('.rsz').forEach(h=>{
     h.addEventListener('pointerdown',e=>{
       e.preventDefault();if(W.fullscreen)return;
-      api.closeExtPopup?.();
       if(W.maxed){W.maxed=false;W.el.classList.remove('maxed')}
       if(W.popMode)closeWinPop(W);
       const cls=h.className.split(/\s+/);
@@ -999,6 +1019,9 @@ function resizeWindow(key){
           const maxH=oy+oh-32;
           curH=Math.round(Math.min(maxH,Math.max(340,oh-(ev.clientY-sy))));curT=oy+oh-curH;
           W.el.style.height=curH+'px';W.el.style.top=curT+'px';
+        }
+        if(W.kind==='web'&&W.id&&window._activeExtPopupWinId!=null&&String(window._activeExtPopupWinId)===String(W.id)){
+          api.syncExtPopupBounds?.(W.id,calcBodyBounds(W,{l:curL,t:curT,w:curW,h:curH},false));
         }
         if(W.kind==='web'&&W.id&&(hasE||hasW)){
           const b=calcBodyBounds(W,{l:curL,t:curT,w:curW,h:curH},false);

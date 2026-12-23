@@ -14,20 +14,33 @@
   var import_electron = __require("electron");
   var formatIpcName = (name) => `crx-${name}`;
   var listenerMap = /* @__PURE__ */ new Map();
+  var callbackWrapperMap = /* @__PURE__ */ new Map();
   var addExtensionListener = (extensionId, name, callback) => {
+    if (typeof callback !== "function") return;
+    let byName = callbackWrapperMap.get(name);
+    if (!byName) {
+      byName = /* @__PURE__ */ new Map();
+      callbackWrapperMap.set(name, byName);
+    }
+    if (byName.has(callback)) return;
     const listenerCount = listenerMap.get(name) || 0;
     if (listenerCount === 0) {
       import_electron.ipcRenderer.send("crx-add-listener", extensionId, name);
     }
     listenerMap.set(name, listenerCount + 1);
-    import_electron.ipcRenderer.addListener(formatIpcName(name), function(event, ...args) {
-      if (true) {
-        console.log(name, "(result)", ...args);
-      }
+    const wrapped = function(event, ...args) {
       callback(...args);
-    });
+    };
+    byName.set(callback, wrapped);
+    import_electron.ipcRenderer.addListener(formatIpcName(name), wrapped);
   };
   var removeExtensionListener = (extensionId, name, callback) => {
+    const byName = callbackWrapperMap.get(name);
+    const wrapped = byName ? byName.get(callback) : void 0;
+    if (byName && wrapped) {
+      byName.delete(callback);
+      if (byName.size === 0) callbackWrapperMap.delete(name);
+    }
     if (listenerMap.has(name)) {
       const listenerCount = listenerMap.get(name) || 0;
       if (listenerCount <= 1) {
@@ -37,18 +50,22 @@
         listenerMap.set(name, listenerCount - 1);
       }
     }
-    import_electron.ipcRenderer.removeListener(formatIpcName(name), callback);
+    import_electron.ipcRenderer.removeListener(formatIpcName(name), wrapped || callback);
+  };
+  var hasExtensionListener = (name, callback) => {
+    const byName = callbackWrapperMap.get(name);
+    return Boolean(byName && byName.has(callback));
+  };
+  var hasExtensionListeners = (name) => {
+    const byName = callbackWrapperMap.get(name);
+    return Boolean(byName && byName.size > 0);
   };
 
   // src/renderer/index.ts
   var injectExtensionAPIs = () => {
     const invokeExtension = async function(extensionId, fnName, options = {}, ...args) {
       const callback = typeof args[args.length - 1] === "function" ? args.pop() : void 0;
-      if (true) {
-        console.log(fnName, args);
-      }
       if (options.noop) {
-        console.warn(`${fnName} is not yet implemented.`);
         if (callback) callback(options.defaultResponse);
         return Promise.resolve(options.defaultResponse);
       }
@@ -59,11 +76,8 @@
       try {
         result = await import_electron2.ipcRenderer.invoke("crx-msg", extensionId, fnName, ...args);
       } catch (e) {
-        console.error(e);
+        console.error(`[crx] ${fnName} failed:`, e);
         result = void 0;
-      }
-      if (true) {
-        console.log(fnName, "(result)", result);
       }
       if (callback) {
         callback(result);
@@ -112,6 +126,8 @@
       invokeExtension,
       addExtensionListener,
       removeExtensionListener,
+      hasExtensionListener,
+      hasExtensionListeners,
       connectNative,
       disconnectNative,
       getI18nBundle,
@@ -180,19 +196,26 @@
           electron.removeExtensionListener(extensionId, this.name, callback);
         }
         getRules(ruleIdentifiers, callback) {
-          throw new Error("Method not implemented.");
+          if (typeof callback === "function") callback([]);
+          return Promise.resolve([]);
         }
         hasListener(callback) {
-          throw new Error("Method not implemented.");
+          return typeof electron.hasExtensionListener === "function"
+            ? Boolean(electron.hasExtensionListener(this.name, callback))
+            : false;
         }
         removeRules(ruleIdentifiers, callback) {
-          throw new Error("Method not implemented.");
+          if (typeof callback === "function") callback();
+          return Promise.resolve();
         }
         addRules(rules, callback) {
-          throw new Error("Method not implemented.");
+          if (typeof callback === "function") callback(rules || []);
+          return Promise.resolve(rules || []);
         }
         hasListeners() {
-          throw new Error("Method not implemented.");
+          return typeof electron.hasExtensionListeners === "function"
+            ? Boolean(electron.hasExtensionListeners(this.name))
+            : false;
         }
       }
       class ChromeSetting {
@@ -445,7 +468,7 @@
               text = text.replace(/\$(\d+)/g, (_, idx) => String(arr[Number(idx) - 1] ?? ""));
               return text.replace(/\$\$/g, "$");
             };
-            return {
+            const i18nApi = {
               getUILanguage: () => ensureBundle().uiLanguage || "zh-CN",
               getAcceptLanguages: (callback) => {
                 const results = ensureBundle().acceptLanguages || ["zh-CN", "zh", "en-US"];
@@ -469,6 +492,22 @@
                 return base?.getMessage ? base.getMessage(messageName, substitutions) : "";
               }
             };
+            // Keep navigator.language / navigator.languages dynamically aligned with Panvo UI language
+            if (typeof navigator !== "undefined") {
+              try {
+                Object.defineProperty(navigator, "language", {
+                  get: () => ensureBundle().uiLanguage || "zh-CN",
+                  configurable: true
+                });
+              } catch {}
+              try {
+                Object.defineProperty(navigator, "languages", {
+                  get: () => Object.freeze([...(ensureBundle().acceptLanguages || ["zh-CN", "zh", "en-US"])]),
+                  configurable: true
+                });
+              } catch {}
+            }
+            return i18nApi;
           }
         },
         notifications: {

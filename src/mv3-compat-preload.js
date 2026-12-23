@@ -555,7 +555,12 @@
       const enabledRulesets = new Set();
       safeDefine(chromeObj, 'declarativeNetRequest', {
         MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES: 5000,
+        MAX_NUMBER_OF_DYNAMIC_RULES: 30000,
+        MAX_NUMBER_OF_SESSION_RULES: 5000,
         MAX_NUMBER_OF_REGEX_RULES: 1000,
+        MAX_NUMBER_OF_STATIC_RULESETS: 100,
+        MAX_NUMBER_OF_ENABLED_STATIC_RULESETS: 50,
+        GUARANTEED_MINIMUM_STATIC_RULES: 30000,
         updateDynamicRules(opts, cb) {
           for (const id of opts?.removeRuleIds || []) dynRules.delete(id);
           for (const r of opts?.addRules || []) if (r && r.id != null) dynRules.set(r.id, r);
@@ -579,6 +584,15 @@
         },
         getEnabledRulesets(cb) {
           return invokeWithCb(Promise.resolve([...enabledRulesets]), cb);
+        },
+        getAvailableStaticRuleCount(cb) {
+          return invokeWithCb(Promise.resolve(30000), cb);
+        },
+        setExtensionActionOptions(_opts, cb) {
+          return invokeWithCb(Promise.resolve(), cb);
+        },
+        testMatchOutcome(_req, cb) {
+          return invokeWithCb(Promise.resolve({ matchedRules: [] }), cb);
         },
         isRegexSupported(regexOptions, cb) {
           let isSupported = true;
@@ -674,10 +688,11 @@
     // When electron-chrome-extensions already injected its dynamic crx-i18n-bundle
     // (which tracks PANVO_UI_LANG + crx-i18n-updated live), keep it intact.
     if (!(globalThis.__cayoCrxMainWorldInjected && chromeObj.i18n && typeof chromeObj.i18n.getUILanguage === 'function')) {
+      const origNavLang = typeof navigator !== 'undefined' ? String(navigator.language || '').trim() : '';
       const resolveUiLang = () => {
         const dynamicEnv = typeof bridge.readEnvLang === 'function' ? String(bridge.readEnvLang() || '').trim() : '';
         const envLang = dynamicEnv || liveUiLang;
-        const navLang = typeof navigator !== 'undefined' ? String(navigator.language || '').trim() : '';
+        const navLang = origNavLang;
         const raw = (envLang || navLang || 'zh-CN').toLowerCase();
         if (raw === 'zh-tw' || raw === 'zh_tw' || raw === 'zh-hant' || raw === 'zh-hk' || raw === 'zh-mo') return 'zh-TW';
         if (raw === 'en' || raw.startsWith('en-') || raw.startsWith('en_')) return 'en-US';
@@ -713,6 +728,14 @@
             writable: true,
             enumerable: true,
           });
+        } catch {}
+      }
+      if (typeof navigator !== 'undefined') {
+        try {
+          Object.defineProperty(navigator, 'language', { get: () => resolveUiLang(), configurable: true });
+        } catch {}
+        try {
+          Object.defineProperty(navigator, 'languages', { get: () => Object.freeze(buildAcceptLangs()), configurable: true });
         } catch {}
       }
     }
