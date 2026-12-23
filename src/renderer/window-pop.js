@@ -288,6 +288,7 @@ function closeWinPop(W){
   if(!W||W===activePopWin){activePopWin=null;api.closePop()}
 }
 async function openWinPop(W,mode){
+  api.closeExtPopup?.();
   if(W.popMode===mode){closeWinPop(W);return}
   if(activePopWin&&activePopWin!==W)closeWinPop(activePopWin);
   if(W.el.querySelector('.sitepill.open'))expandAddr(W,false);
@@ -330,7 +331,7 @@ async function renderWinPop(W){
       api.listExtensions(sk).catch(()=>[]),
       api.listSidePanelExts?.().catch(()=>[]),
     ]);
-    const sidePanelIds=new Set((sidePanelExts||[]).map(s=>s.id));
+    const sidePanelMap=new Map((sidePanelExts||[]).map(s=>[s.id,s]));
     const builtins=[
       ['adBlock','shield','广告与弹窗净化','隐藏常见横幅与悬浮广告','linear-gradient(135deg,#ef4444,#dc2626)'],
       ['allowCopy','clipboard-check','解除复制限制','恢复选中文本与右键复制','linear-gradient(135deg,#3b82f6,#2563eb)'],
@@ -345,17 +346,15 @@ async function renderWinPop(W){
         <a class="sw ${ext[k]?'on':''}" href="perch-pop://ext?id=${wid}&k=${k}&v=${ext[k]?'0':'1'}"><i></i></a></div>`).join('')}
       <div class="div"></div>
       ${chromeExts.map(x=>{
-        const targetUrl=x.popupUrl||x.optionsUrl||'';
-        const hasSidePanel=sidePanelIds.has(x.id);
+        const spInfo=sidePanelMap.get(x.id);
+        const targetUrl=x.popupUrl||x.optionsUrl||spInfo?.sidePanelUrl||'';
+        const showSidePanel=Boolean(spInfo&&x.sidePanelEnabled===true);
         const safeExtIcon=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';
         const extIc=safeExtIcon?`<img src="${safeExtIcon}" style="width:18px;height:18px;border-radius:5px;object-fit:contain;flex:none">`:ic('puzzle');
-        const spBtn=hasSidePanel?`<a href="perch-pop://opensidepanel?id=${wid}&k=${encodeURIComponent(x.id)}" title="打开扩展小窗" style="height:22px;padding:0 7px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;flex:none;text-decoration:none;font-size:11px;font-weight:600;color:#007aff;background:rgba(0,122,255,.12);white-space:nowrap">打开小窗</a>`:'';
+        const spBtn=showSidePanel?`<a href="perch-pop://opensidepanel?id=${wid}&k=${encodeURIComponent(x.id)}" title="打开扩展小窗" style="height:22px;padding:0 7px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;flex:none;text-decoration:none;font-size:11px;font-weight:600;color:#007aff;background:rgba(0,122,255,.12);white-space:nowrap">打开小窗</a>`:'';
         const pinBtn=targetUrl?`<a href="perch-pop://pinext?id=${wid}&k=${encodeURIComponent(x.id)}" title="${x.pinned?'从当前网站工具栏取消固定':'固定到当前网站工具栏'}" style="width:24px;height:24px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;flex:none;color:${x.pinned?'#007aff':'inherit'};opacity:${x.pinned?'1':'.45'};background:${x.pinned?'rgba(0,122,255,.12)':'transparent'}">${svg('pin',13)}</a>`:'';
         if(targetUrl){
           return `<div class="row" style="padding-right:4px" title="v${esc(x.version)} · 点击打开浮窗"><a class="rl" style="text-decoration:none;color:inherit;cursor:pointer;min-width:0;overflow:hidden" href="perch-pop://openext?id=${wid}&k=${encodeURIComponent(x.id)}&v=${encodeURIComponent(targetUrl)}">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></a><span style="display:inline-flex;align-items:center;gap:4px;flex:none">${spBtn}${pinBtn}</span></div>`;
-        }
-        if(hasSidePanel){
-          return `<div class="row" style="padding-right:4px" title="v${esc(x.version)} · 点击打开小窗"><a class="rl" style="text-decoration:none;color:inherit;cursor:pointer;min-width:0;overflow:hidden" href="perch-pop://opensidepanel?id=${wid}&k=${encodeURIComponent(x.id)}">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></a>${spBtn}</div>`;
         }
         return `<a class="row act" href="perch-pop://mgrext?id=${wid}" title="v${esc(x.version)} · 已启用（后台生效）"><span class="rl" style="min-width:0;overflow:hidden">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></span><span style="opacity:.55;font-size:11.5px;flex:none">管理 ›</span></a>`;
       }).join('')}
@@ -482,6 +481,8 @@ api.onPopAction(async({act,id,k,v})=>{
     const btnRect=W.el.querySelector('.wt-ext')?.getBoundingClientRect();
     const anchor=btnRect?{x:btnRect.left,y:btnRect.top,width:btnRect.width,height:btnRect.height}:null;
     closeWinPop(W);
+    await new Promise(r=>setTimeout(r,20));
+    if(!W.el?.isConnected)return;
     const extId=k||'',extUrl=v||'';
     const res=await api.openExtPopup({winId:W.id,extId,url:extUrl,anchor}).catch(()=>null);
     if(!res?.nativePopup&&(res?.fallbackUrl||extUrl)){
@@ -562,8 +563,9 @@ async function renderPinnedExtBarForWin(W,list){
     box.querySelectorAll('.wt-ext-pin').forEach(btn=>{
       btn.onclick=async e=>{
         e.stopPropagation();
-        if(W.popMode)closeWinPop(W);
         const r=btn.getBoundingClientRect();
+        if(W.popMode){closeWinPop(W);await new Promise(r=>setTimeout(r,20));}
+        if(!W.el?.isConnected)return;
         await api.openExtPopup({winId:W.id,extId:btn.dataset.extId,url:btn.dataset.extUrl,anchor:{x:r.left,y:r.top,width:r.width,height:r.height}}).catch(()=>{});
       };
     });
