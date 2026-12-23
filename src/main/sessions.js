@@ -1,5 +1,5 @@
 'use strict';
-const { app, session, dialog } = require('electron');
+const { app, session, dialog, webContents } = require('electron');
 const path = require('path');
 const { execFile } = require('child_process');
 const { buildProxyPacScriptWith } = require('./bookmarks-io');
@@ -105,6 +105,71 @@ function applyClientHintsHeaders(requestHeaders, opts = {}) {
   return headers;
 }
 
+function stripFrameAncestorsDirective(cspValue) {
+  const parts = String(cspValue || '').split(';');
+  const kept = [];
+  let changed = false;
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    if (/^frame-ancestors(?:\s|$)/i.test(trimmed)) {
+      changed = true;
+      continue;
+    }
+    kept.push(trimmed);
+  }
+  return { value: kept.join('; '), changed };
+}
+
+function relaxExtSubFrameHeaders(details, isExtWebContents) {
+  if (!details || (details.resourceType !== 'subFrame' && details.resourceType !== 'sub_frame')) return null;
+  if (!details.responseHeaders || typeof details.responseHeaders !== 'object') return null;
+  const startsWithExt = (s) => String(s || '').toLowerCase().startsWith('chrome-extension://');
+  let topFrameUrl = '';
+  try { topFrameUrl = details.frame?.top?.url || ''; } catch {}
+  const isExtHost = startsWithExt(details.initiator)
+    || startsWithExt(details.referrer)
+    || startsWithExt(topFrameUrl)
+    || (typeof isExtWebContents === 'function' && Boolean(isExtWebContents(details.webContentsId)));
+  if (!isExtHost) return null;
+
+  const headers = { ...details.responseHeaders };
+  let modified = false;
+  for (const key of Object.keys(headers)) {
+    const lower = key.toLowerCase();
+    if (lower === 'x-frame-options') {
+      delete headers[key];
+      modified = true;
+      continue;
+    }
+    if (lower === 'content-security-policy') {
+      const raw = headers[key];
+      if (Array.isArray(raw)) {
+        const nextArr = [];
+        let arrChanged = false;
+        for (const item of raw) {
+          const res = stripFrameAncestorsDirective(item);
+          if (res.changed) arrChanged = true;
+          if (res.value) nextArr.push(res.value);
+        }
+        if (arrChanged) {
+          modified = true;
+          if (nextArr.length) headers[key] = nextArr;
+          else delete headers[key];
+        }
+      } else if (typeof raw === 'string') {
+        const res = stripFrameAncestorsDirective(raw);
+        if (res.changed) {
+          modified = true;
+          if (res.value) headers[key] = res.value;
+          else delete headers[key];
+        }
+      }
+    }
+  }
+  return modified ? headers : null;
+}
+
 function initSessions(ctx) {
   startLocalCmdServer(ctx).catch(() => {});
   const installedSessionHandlers = new WeakSet();
@@ -130,6 +195,26 @@ function initSessions(ctx) {
         } catch {
           cb({});
         }
+      });
+    } catch {}
+    const isExtWebContents = (wcId) => {
+      if (typeof wcId !== 'number' || wcId <= 0) return false;
+      try {
+        const wc = webContents?.fromId?.(wcId);
+        if (!wc || wc.isDestroyed?.()) return false;
+        return String(wc.getURL?.() || '').toLowerCase().startsWith('chrome-extension://');
+      } catch {
+        return false;
+      }
+    };
+    try {
+      ses.webRequest.onHeadersReceived({ urls: ['http://*/*', 'https://*/*'] }, (details, cb) => {
+        try { ctx.chromeExts?.api?.webRequest?.emitEvent?.('onHeadersReceived', details); } catch {}
+        try {
+          const responseHeaders = relaxExtSubFrameHeaders(details, isExtWebContents);
+          if (responseHeaders) return cb({ responseHeaders });
+        } catch {}
+        cb({});
       });
     } catch {}
     const resolvePermRule = (permission, details) => {
@@ -578,4 +663,4 @@ function initSessions(ctx) {
   Object.assign(ctx, { installSessionHandlers, preconnectForUrl, installNetAdBlock, refreshNetAdBlockSessions, applyProxyToSession, applyProxyRules, getAcceptLanguages, applyWebLanguage, applyWebTypographyToWC, broadcastWebTypography });
 }
 
-module.exports = { initSessions, parseWindowsProxyOutput, buildChromeClientHints, applyClientHintsHeaders };
+module.exports = { initSessions, parseWindowsProxyOutput, buildChromeClientHints, applyClientHintsHeaders, relaxExtSubFrameHeaders };

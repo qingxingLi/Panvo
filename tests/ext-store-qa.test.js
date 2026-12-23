@@ -2733,6 +2733,66 @@ test('Muse load-stall fix: cross-context storage.session broadcasts to chrome.st
   }
 });
 
+test('Muse iframe CSP fix: relaxExtSubFrameHeaders strips frame-ancestors & X-Frame-Options only for chrome-extension subFrames', () => {
+  const { relaxExtSubFrameHeaders } = require('../src/main/sessions');
+  const extOrigin = `${SCHEME_EXT}ikgpdnlajhlfcbkcapdjmgjecjdcegnb`;
+  const panelHost = 'panel.panvo.test';
+
+  // 1. Extension-hosted subFrame (e.g. side panel embedding an external web app)
+  const relaxed = relaxExtSubFrameHeaders({
+    url: `${SCHEME_HTTPS}${panelHost}/?surface=chrome_side_panel`,
+    resourceType: 'subFrame',
+    initiator: extOrigin,
+    responseHeaders: {
+      'Content-Security-Policy': [`default-src 'self'; frame-ancestors 'self'; script-src 'self' ${SCHEME_HTTPS}${panelHost}`],
+      'X-Frame-Options': ['SAMEORIGIN'],
+      'Content-Type': ['text/html; charset=utf-8'],
+    },
+  });
+  assert.ok(relaxed, 'must return modified headers for extension subFrame');
+  assert.equal(relaxed['X-Frame-Options'], undefined, 'X-Frame-Options must be removed');
+  assert.deepEqual(relaxed['Content-Security-Policy'], [`default-src 'self'; script-src 'self' ${SCHEME_HTTPS}${panelHost}`]);
+  assert.deepEqual(relaxed['Content-Type'], ['text/html; charset=utf-8']);
+
+  // 2. Single-directive CSP (only frame-ancestors 'self') deletes header cleanly; supports webContentsId lookup
+  const relaxedWc = relaxExtSubFrameHeaders({
+    url: `${SCHEME_HTTPS}${panelHost}/?surface=chrome_side_panel`,
+    resourceType: 'subFrame',
+    initiator: `${SCHEME_HTTPS}${panelHost}`,
+    webContentsId: 42,
+    responseHeaders: {
+      'content-security-policy': ["frame-ancestors 'self'"],
+    },
+  }, (wcId) => wcId === 42);
+  assert.ok(relaxedWc);
+  assert.equal(relaxedWc['content-security-policy'], undefined);
+
+  // 3. Normal web page subFrame must NOT be modified (preserve clickjacking protection)
+  const untouchedWeb = relaxExtSubFrameHeaders({
+    url: `${SCHEME_HTTPS}${panelHost}/?surface=chrome_side_panel`,
+    resourceType: 'subFrame',
+    initiator: `${SCHEME_HTTPS}evil.panvo.test`,
+    webContentsId: 99,
+    responseHeaders: {
+      'Content-Security-Policy': ["frame-ancestors 'self'"],
+      'X-Frame-Options': ['DENY'],
+    },
+  }, () => false);
+  assert.equal(untouchedWeb, null, 'normal web page subFrame must remain untouched');
+
+  // 4. mainFrame navigation must NOT be modified
+  const untouchedMain = relaxExtSubFrameHeaders({
+    url: `${SCHEME_HTTPS}${panelHost}/`,
+    resourceType: 'mainFrame',
+    initiator: extOrigin,
+    responseHeaders: {
+      'Content-Security-Policy': ["frame-ancestors 'self'"],
+      'X-Frame-Options': ['DENY'],
+    },
+  }, () => true);
+  assert.equal(untouchedMain, null, 'mainFrame must remain untouched');
+});
+
 
 
 
