@@ -114,9 +114,20 @@ var getIconImage = (extension) => {
 };
 var escapePattern = (pattern) => pattern.replace(/[\\^$+?.()|[\]{}]/g, "\\$&");
 var matchesPattern = (pattern, url) => {
+  if (typeof pattern !== "string" || typeof url !== "string") return false;
   if (pattern === "<all_urls>") return true;
-  const regexp = new RegExp(`^${pattern.split("*").map(escapePattern).join(".*")}$`);
-  return url.match(regexp);
+  if (pattern === "*://*/*" && /^https?:\/\//i.test(url)) return true;
+  // Chrome match pattern "*://*.example.com/*" matches both example.com and sub.example.com
+  const normalized = pattern.replace("://*.", "://(?:[^/]+\\.)?");
+  const parts = normalized.split("*").map((seg, idx) => (idx === 0 && seg.includes("(?:[^/]+\\.)?")
+    ? seg.replace("(?:[^/]+\\.)?", "__SUBDOM__")
+    : seg));
+  const expr = parts.map(escapePattern).join(".*").replace("__SUBDOM__", "(?:[^/]+\\.)?");
+  try {
+    return new RegExp(`^${expr}$`, "i").test(url);
+  } catch {
+    return false;
+  }
 };
 var matchesTitlePattern = (pattern, title) => {
   const regexp = new RegExp(`^${pattern.split("*").map(escapePattern).join(".*")}$`);
@@ -1593,7 +1604,7 @@ var getContextTypesFromParams = (params) => {
     case "image":
       contexts.add(params.mediaType);
   }
-  if (params.pageURL) contexts.add("page");
+  if (params.pageURL || params.frameURL) contexts.add("page");
   if (params.linkURL) contexts.add("link");
   if (params.frameURL) contexts.add("frame");
   if (params.selectionText) contexts.add("selection");
@@ -2536,16 +2547,17 @@ var RoutingDelegate = class _RoutingDelegate {
   addObserver(observer) {
     this.sessionMap.set(observer.session, observer);
     this.defaultObserver = observer;
-    const maybeListenForWorkerEvents = ({
-      runningStatus,
-      versionId
-    }) => {
-      if (runningStatus !== "starting" && runningStatus !== "running") return;
-      const serviceWorker = observer.session.serviceWorkers.getWorkerFromVersionID(
-        versionId
-      );
+    const attachServiceWorker = (versionId) => {
+      const vid = Number(versionId);
+      if (!Number.isFinite(vid)) return;
+      let serviceWorker = null;
+      try {
+        serviceWorker = observer.session.serviceWorkers.getWorkerFromVersionID?.(vid)
+          || observer.session.serviceWorkers.getFromVersionID?.(vid)
+          || null;
+      } catch {}
       if (serviceWorker?.scope?.startsWith("chrome-extension://") && !this.workers.has(serviceWorker)) {
-        d8(`listening to service worker [versionId:${versionId}, scope:${serviceWorker.scope}]`);
+        d8(`listening to service worker [versionId:${vid}, scope:${serviceWorker.scope}]`);
         this.workers.add(serviceWorker);
         serviceWorker.ipc.handle("crx-msg", (event, extensionId, handlerName, ...args) => {
           const ev = event && !event.session ? { ...event, type: "service-worker", session: observer.session, serviceWorker } : event;
@@ -2563,12 +2575,22 @@ var RoutingDelegate = class _RoutingDelegate {
         });
       }
     };
+    const maybeListenForWorkerEvents = ({
+      runningStatus,
+      versionId
+    }) => {
+      if (runningStatus && runningStatus !== "starting" && runningStatus !== "running") return;
+      attachServiceWorker(versionId);
+    };
     observer.session.serviceWorkers.on("running-status-changed", maybeListenForWorkerEvents);
+    observer.session.serviceWorkers.on("registration-completed", (details) => {
+      if (details && details.versionId != null) attachServiceWorker(details.versionId);
+    });
     try {
       const running = observer.session.serviceWorkers.getAllRunning?.();
       if (running && typeof running === "object") {
         for (const vid of Object.keys(running)) {
-          maybeListenForWorkerEvents({ runningStatus: "running", versionId: Number(vid) });
+          attachServiceWorker(vid);
         }
       }
     } catch {}
@@ -3139,6 +3161,9 @@ var ElectronChromeExtensions = class _ElectronChromeExtensions extends import_no
             }
           }
           for (const jsRel of Array.isArray(s.js) ? s.js : []) {
+            // Respect world: only MAIN-world scripts may be executed via webContents.executeJavaScript;
+            // ISOLATED scripts require Chromium's native extension world (chrome.runtime / chrome.storage).
+            if (String(s.world || "ISOLATED").toUpperCase() !== "MAIN") continue;
             const full = import_node_path.default.join(ext.path, String(jsRel).replace(/^\/+/, ""));
             if ((0, import_node_fs3.existsSync)(full)) {
               try { await tab.executeJavaScript((0, import_node_fs3.readFileSync)(full, "utf8"), true); } catch {}
@@ -3157,6 +3182,10 @@ var ElectronChromeExtensions = class _ElectronChromeExtensions extends import_no
     });
     const handleScripting = this.ctx.router.apiHandler();
     handleScripting("scripting.executeScript", async (event, injection = {}) => {
+      const world = String(injection?.world || "ISOLATED").toUpperCase();
+      if (world !== "MAIN") {
+        throw new Error("Fallback scripting.executeScript does not execute ISOLATED extension scripts in MAIN world");
+      }
       const tabId = injection?.target?.tabId;
       const tab = tabId ? this.ctx.store.getTabById(tabId) : this.ctx.store.getActiveTabOfCurrentWindow();
       if (!tab || tab.isDestroyed()) return [];

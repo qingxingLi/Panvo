@@ -349,7 +349,7 @@ async function renderWinPop(W){
         const spInfo=sidePanelMap.get(x.id);
         const clickUrl=x.popupUrl||(x.hasAction?'':(x.optionsUrl||spInfo?.sidePanelUrl||''));
         const canActivate=Boolean(x.popupUrl||x.hasAction||x.optionsUrl||spInfo?.sidePanelUrl);
-        const showSidePanel=Boolean(spInfo&&x.sidePanelEnabled===true);
+        const showSidePanel=Boolean(spInfo&&x.hasSidePanel===true&&x.sidePanelEnabled===true&&spInfo.sidePanelEnabled===true);
         const actState=(window._extActionState?.byWin?.[wid]?.[x.id])||(window._extActionState?.global?.[x.id])||null;
         const iconSrc=actState?.icon||x.icon||'';
         const safeExtIcon=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(iconSrc))?esc(iconSrc):'';

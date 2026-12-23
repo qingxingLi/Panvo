@@ -73,11 +73,22 @@
         args = options.serialize(...args);
       }
       let result;
-      try {
-        result = await import_electron2.ipcRenderer.invoke("crx-msg", extensionId, fnName, ...args);
-      } catch (e) {
-        console.error(`[crx] ${fnName} failed:`, e);
-        result = void 0;
+      const isSwCtx = typeof process !== "undefined" && process.type === "service-worker";
+      const maxAttempts = isSwCtx ? 5 : 1;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          result = await import_electron2.ipcRenderer.invoke("crx-msg", extensionId, fnName, ...args);
+          break;
+        } catch (e) {
+          const msg = String(e?.message || e || "");
+          if (isSwCtx && attempt + 1 < maxAttempts && msg.includes("No handler registered")) {
+            await new Promise((r) => setTimeout(r, 40 * (1 << attempt)));
+            continue;
+          }
+          console.error(`[crx] ${fnName} failed:`, e);
+          result = void 0;
+          break;
+        }
       }
       if (callback) {
         callback(result);
@@ -594,23 +605,29 @@
           }
         },
         scripting: {
+          shouldInject: () => !origChrome.scripting
+            || typeof origChrome.scripting.executeScript !== "function"
+            || typeof origChrome.scripting.registerContentScripts !== "function",
           factory: (base) => {
+            const hasNative = (fn) => Boolean(base && typeof base[fn] === "function");
             const execRaw = invokeExtension2("scripting.executeScript");
             return {
-              executeScript: (injection, callback) => {
-                const payload = { ...(injection || {}) };
-                if (typeof payload.func === "function") {
-                  payload._funcSource = payload.func.toString();
-                  delete payload.func;
-                }
-                return callback ? execRaw(payload, callback) : execRaw(payload);
-              },
-              insertCSS: invokeExtension2("scripting.insertCSS"),
-              removeCSS: invokeExtension2("scripting.removeCSS", { noop: true }),
-              registerContentScripts: invokeExtension2("scripting.registerContentScripts"),
-              updateContentScripts: invokeExtension2("scripting.updateContentScripts"),
-              getRegisteredContentScripts: invokeExtension2("scripting.getRegisteredContentScripts"),
-              unregisterContentScripts: invokeExtension2("scripting.unregisterContentScripts")
+              executeScript: hasNative("executeScript")
+                ? base.executeScript.bind(base)
+                : (injection, callback) => {
+                    const payload = { ...(injection || {}) };
+                    if (typeof payload.func === "function") {
+                      payload._funcSource = payload.func.toString();
+                      delete payload.func;
+                    }
+                    return callback ? execRaw(payload, callback) : execRaw(payload);
+                  },
+              insertCSS: hasNative("insertCSS") ? base.insertCSS.bind(base) : invokeExtension2("scripting.insertCSS"),
+              removeCSS: hasNative("removeCSS") ? base.removeCSS.bind(base) : invokeExtension2("scripting.removeCSS", { noop: true }),
+              registerContentScripts: hasNative("registerContentScripts") ? base.registerContentScripts.bind(base) : invokeExtension2("scripting.registerContentScripts"),
+              updateContentScripts: hasNative("updateContentScripts") ? base.updateContentScripts.bind(base) : invokeExtension2("scripting.updateContentScripts"),
+              getRegisteredContentScripts: hasNative("getRegisteredContentScripts") ? base.getRegisteredContentScripts.bind(base) : invokeExtension2("scripting.getRegisteredContentScripts"),
+              unregisterContentScripts: hasNative("unregisterContentScripts") ? base.unregisterContentScripts.bind(base) : invokeExtension2("scripting.unregisterContentScripts")
             };
           }
         },

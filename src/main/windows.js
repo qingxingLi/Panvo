@@ -898,7 +898,11 @@ function initWindows(ctx) {
       } catch {}
     });
     wc.on('context-menu', (e, p) => contextMenu(id, wc, p));
-    wc.on('devtools-opened', () => syncDevToolsExtensions(wc));
+    wc.on('devtools-opened', () => {
+      const dtWc = wc.devToolsWebContents;
+      if (!dtWc || dtWc.isDestroyed() || customDevToolsWc.has(dtWc)) return;
+      setTimeout(() => syncDevToolsExtensions(wc), 450);
+    });
     wc.on('before-input-event', (e, input) => handleShortcut(e, input, id));
     wc.on('close', () => {
       if (t._closed || !ctx.wins.has(id)) return;
@@ -1069,6 +1073,8 @@ function initWindows(ctx) {
   }
 
   const devToolsWinByWc = new WeakMap();
+  const syncedDevToolsWc = new WeakSet();
+  const customDevToolsWc = new WeakSet();
   function buildDevToolsExtensionInfos(targetSes) {
     const out = [];
     const seen = new Set();
@@ -1098,16 +1104,19 @@ function initWindows(ctx) {
   function syncDevToolsExtensions(wc) {
     if (!wc || wc.isDestroyed()) return;
     const dtWc = wc.devToolsWebContents;
-    if (!dtWc || dtWc.isDestroyed()) return;
+    if (!dtWc || dtWc.isDestroyed() || syncedDevToolsWc.has(dtWc)) return;
     const extInfos = buildDevToolsExtensionInfos(wc.session);
     if (!extInfos.length) return;
+    syncedDevToolsWc.add(dtWc);
     const payloadJson = JSON.stringify(extInfos);
     const injectScript = `(() => {
+      if (window.__panvoDtExtSyncRunning) return;
+      window.__panvoDtExtSyncRunning = true;
       const infos = ${payloadJson};
       let tries = 0;
       const run = () => {
         if (!window.DevToolsAPI || typeof window.DevToolsAPI.addExtensions !== 'function') {
-          if (++tries < 25) setTimeout(run, 120);
+          if (++tries < 20) setTimeout(run, 150);
           return;
         }
         window.__panvoAddedDtExtPages = window.__panvoAddedDtExtPages || new Set();
@@ -1117,7 +1126,10 @@ function initWindows(ctx) {
           if (window.__panvoAddedDtExtPages.has(info.startPage)) return false;
           const prefix = info.startPage.split('/').slice(0, 3).join('/') + '/';
           for (const src of existingSrcs) {
-            if (src === info.startPage || src.startsWith(prefix)) return false;
+            if (src === info.startPage || src.startsWith(prefix)) {
+              window.__panvoAddedDtExtPages.add(info.startPage);
+              return false;
+            }
           }
           window.__panvoAddedDtExtPages.add(info.startPage);
           return true;
@@ -1126,7 +1138,7 @@ function initWindows(ctx) {
           try { window.DevToolsAPI.addExtensions(missing); } catch {}
         }
       };
-      run();
+      setTimeout(run, 150);
     })()`;
     try { dtWc.executeJavaScript(injectScript).catch(() => {}); } catch {}
   }
@@ -1145,7 +1157,6 @@ function initWindows(ctx) {
       if (existingWin && !existingWin.isDestroyed()) {
         try { existingWin.show(); existingWin.focus(); } catch {}
       }
-      syncDevToolsExtensions(wc);
       if (opts.inspectPoint) {
         try { wc.inspectElement(opts.inspectPoint.x, opts.inspectPoint.y); } catch {}
       }
@@ -1170,8 +1181,9 @@ function initWindows(ctx) {
     try { dtWin.setMenuBarVisibility(false); } catch {}
     devToolsWinByWc.set(wc, dtWin);
     const dtWc = dtWin.webContents;
-    dtWc.on('did-finish-load', () => {
-      syncDevToolsExtensions(wc);
+    customDevToolsWc.add(dtWc);
+    dtWc.once('did-finish-load', () => {
+      setTimeout(() => syncDevToolsExtensions(wc), 450);
     });
     dtWin.on('closed', () => {
       if (devToolsWinByWc.get(wc) === dtWin) devToolsWinByWc.delete(wc);

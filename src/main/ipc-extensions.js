@@ -137,9 +137,11 @@ function registerExtensionsIpc(ctx) {
     const toUrl = p => p ? `${EXT_SCHEME}${x.id}/${String(p).replace(/^\/+/, '')}` : '';
     const sidePanelMap = ctx.store?.extSidePanelEnabled || {};
     const isMuse = isMuseExtensionObj(x, MUSE_CWS_ID);
-    const spEnabled = Object.prototype.hasOwnProperty.call(sidePanelMap, x.id)
-      ? Boolean(sidePanelMap[x.id])
-      : (isMuse ? ctx.getMuseConfig?.().enabled !== false : false);
+    const spEnabled = Boolean(sidePanelPath) && (
+      Object.prototype.hasOwnProperty.call(sidePanelMap, x.id)
+        ? Boolean(sidePanelMap[x.id])
+        : (isMuse ? ctx.getMuseConfig?.().enabled !== false : false)
+    );
     return {
       id: x.id,
       name: resolveExtDisplayName(x),
@@ -847,6 +849,10 @@ function registerExtensionsIpc(ctx) {
       }
       if (op === 'removeCSS') {
         return { ok: true };
+      }
+      const world = String(payload.world || 'ISOLATED').toUpperCase();
+      if (world !== 'MAIN') {
+        return { ok: false, error: 'Fallback scripting.executeScript cannot execute ISOLATED extension scripts in MAIN world' };
       }
       const scripts = [];
       if (typeof payload.funcSource === 'string' && payload.funcSource.trim()) {

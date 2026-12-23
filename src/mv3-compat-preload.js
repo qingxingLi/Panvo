@@ -501,6 +501,7 @@
         const payload = {
           op,
           extId: chromeObj.runtime?.id || '',
+          world: inj.world || 'ISOLATED',
           target: inj.target && typeof inj.target === 'object'
             ? { tabId: inj.target.tabId, allFrames: Boolean(inj.target.allFrames) }
             : {},

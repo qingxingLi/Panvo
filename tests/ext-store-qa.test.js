@@ -1204,7 +1204,7 @@ test('Round 4 Item 3: extensions dropdown hides side-panel button by default and
   const winSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'windows.js'), 'utf8');
 
   // 1) Side-panel button strictly gated on x.sidePanelEnabled === true
-  assert.match(popSrc, /const showSidePanel=Boolean\(spInfo&&x\.sidePanelEnabled===true\)/);
+  assert.match(popSrc, /const showSidePanel=Boolean\(spInfo&&x\.hasSidePanel===true&&x\.sidePanelEnabled===true&&spInfo\.sidePanelEnabled===true\)/);
   assert.match(popSrc, /const spBtn=showSidePanel\?`<a href="perch-pop:\/\/opensidepanel\?id=\$\{wid\}&k=\$\{encodeURIComponent\(x\.id\)\}"/);
 
   // 2) openWinPop and .wt-ext click call api.closeExtPopup?.() first to avoid overlap
@@ -2136,6 +2136,103 @@ test('Full Ext Usability 2-4: DevTools same-session host, contextMenus hardening
   assert.match(winRendSrc, /applyExtActionStateForWin\(W\)/);
   assert.match(cssSrc, /\.wt-ext-pin \.ext-badge/);
   assert.match(mv3Src, /Object\.defineProperty\(chromeObj,\s*'downloads'/);
+});
+
+test('Scripting ISOLATED world preservation + DevTools dedup + SW contextMenus cold-start + side-panel default guard', async () => {
+  const patchPre = fs.readFileSync(path.join(ROOT, 'patches', 'electron-chrome-extensions', 'chrome-extension-api.preload.js'), 'utf8');
+  const patchCjs = fs.readFileSync(path.join(ROOT, 'patches', 'electron-chrome-extensions', 'cjs', 'index.js'), 'utf8');
+  const winsSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'windows.js'), 'utf8');
+  const ipcExtSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-extensions.js'), 'utf8');
+  const winPopSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'window-pop.js'), 'utf8');
+
+  // 1. P0: Native chrome.scripting (ISOLATED world) must be preserved when Chromium provides it,
+  //    and fallback scripting handlers must never execute ISOLATED scripts in webpage MAIN world.
+  assert.match(patchPre, /shouldInject:\s*\(\)\s*=>\s*!origChrome\.scripting/);
+  assert.match(patchPre, /hasNative\("executeScript"\)/);
+  assert.match(patchPre, /hasNative\("registerContentScripts"\)/);
+  assert.match(patchCjs, /String\(s\.world \|\| "ISOLATED"\)\.toUpperCase\(\) !== "MAIN"/);
+  assert.match(patchCjs, /does not execute ISOLATED extension scripts in MAIN world/);
+  assert.match(ipcExtSrc, /cannot execute ISOLATED extension scripts in MAIN world/);
+
+  // Runtime verification: when native chrome.scripting exists, chrome-extension-api.preload.js preserves it verbatim
+  let nativeExecCalled = false;
+  let nativeRegCalled = false;
+  const nativeExecFn = async () => { nativeExecCalled = true; return [{ frameId: 0, result: 'isolated-ok' }]; };
+  const nativeRegFn = async () => { nativeRegCalled = true; };
+  const mainWorld = {
+    location: { href: `${SCHEME_EXT}singlefileextaaaaaaaaaaaaaaaaaaa/popup.html`, protocol: 'chrome-extension:', hostname: 'singlefileextaaaaaaaaaaaaaaaaaaa' },
+    chrome: {
+      runtime: { id: 'singlefileextaaaaaaaaaaaaaaaaaaa', getManifest: () => ({ manifest_version: 3, permissions: ['scripting'] }) },
+      scripting: {
+        executeScript: nativeExecFn,
+        insertCSS: async () => {},
+        removeCSS: async () => {},
+        registerContentScripts: nativeRegFn,
+        updateContentScripts: async () => {},
+        getRegisteredContentScripts: async () => [],
+        unregisterContentScripts: async () => {},
+      },
+      storage: { local: { get: () => {}, set: () => {} } },
+    },
+    navigator: { language: 'en-US', languages: ['en-US'] },
+    console, setTimeout, clearTimeout, Promise, Object, Proxy, Reflect, Array, Map, Set, URL, Error, JSON, RegExp, Math, Date, Number, String, Boolean, queueMicrotask,
+  };
+  mainWorld.globalThis = mainWorld;
+  mainWorld.window = mainWorld;
+  const fakeElectron = {
+    ipcRenderer: {
+      invoke: async () => { throw new Error('must not call fallback crx-msg when native scripting exists'); },
+      send: () => {},
+      sendSync: () => ({ uiLanguage: 'zh-CN', uiLocale: 'zh_CN', acceptLanguages: ['zh-CN'], messages: {} }),
+      on: () => {}, once: () => {}, addListener: () => {}, removeListener: () => {},
+    },
+    contextBridge: {
+      exposeInMainWorld: (k, v) => { mainWorld[k] = v; },
+      executeInMainWorld: ({ func }) => { vm.runInNewContext(`(${func.toString()})();`, mainWorld); },
+    },
+    webFrame: { executeJavaScript: (c) => vm.runInNewContext(c, mainWorld) },
+  };
+  const origLoad = Module._load;
+  const origLoc = global.location;
+  const origIso = process.contextIsolated;
+  const prevRan = global.__cayoCrxPreloadRan;
+  try {
+    Module._load = function (req, parent, isMain) {
+      if (req === 'electron') return fakeElectron;
+      return origLoad.apply(this, arguments);
+    };
+    global.location = mainWorld.location;
+    process.contextIsolated = true;
+    delete global.__cayoCrxPreloadRan;
+    delete require.cache[require.resolve('../patches/electron-chrome-extensions/chrome-extension-api.preload.js')];
+    require('../patches/electron-chrome-extensions/chrome-extension-api.preload.js');
+    const res = await mainWorld.chrome.scripting.executeScript({ target: { tabId: 1 }, files: ['content.js'] });
+    await mainWorld.chrome.scripting.registerContentScripts([{ id: 's1', js: ['bridge.js'], matches: ['<all_urls>'] }]);
+    assert.equal(nativeExecCalled, true, 'native chrome.scripting.executeScript must be called');
+    assert.equal(nativeRegCalled, true, 'native chrome.scripting.registerContentScripts must be called');
+    assert.equal(res[0].result, 'isolated-ok');
+  } finally {
+    Module._load = origLoad;
+    global.location = origLoc;
+    process.contextIsolated = origIso;
+    if (prevRan !== undefined) global.__cayoCrxPreloadRan = prevRan;
+    else delete global.__cayoCrxPreloadRan;
+    delete require.cache[require.resolve('../patches/electron-chrome-extensions/chrome-extension-api.preload.js')];
+  }
+
+  // 2. P1: DevTools dedup WeakSets + once('did-finish-load')
+  assert.match(winsSrc, /const syncedDevToolsWc = new WeakSet\(\)/);
+  assert.match(winsSrc, /const customDevToolsWc = new WeakSet\(\)/);
+  assert.match(winsSrc, /dtWc\.once\('did-finish-load'/);
+
+  // 3. P1: SW crx-msg cold-start retry + registration-completed listener + subdomain match pattern
+  assert.match(patchPre, /msg\.includes\("No handler registered"\)/);
+  assert.match(patchCjs, /serviceWorkers\.on\("registration-completed"/);
+  assert.match(patchCjs, /pattern\.replace\(":\/\/\*\."/);
+
+  // 4. P2: Side-panel button strictly requires hasSidePanel & sidePanelEnabled===true (default false for non-Muse)
+  assert.match(ipcExtSrc, /const spEnabled = Boolean\(sidePanelPath\) && \(/);
+  assert.match(winPopSrc, /const showSidePanel=Boolean\(spInfo&&x\.hasSidePanel===true&&x\.sidePanelEnabled===true&&spInfo\.sidePanelEnabled===true\)/);
 });
 
 
