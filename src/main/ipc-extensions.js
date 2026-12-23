@@ -6,11 +6,14 @@ const { execFile } = require('child_process');
 const { registerExtMcpBridge } = require('./ext-mcp-bridge');
 const {
   CWS_ID_RE,
+  KNOWN_CWS_PUBLIC_KEYS,
   EXT_STORE_CATEGORIES,
   CURATED_CWS_CATALOG,
   extractCwsExtensionId,
   buildCwsCrxDownloadUrl,
   stripCrxHeader,
+  extractCrxPublicKey,
+  injectManifestKeyIfMissing,
   getSidePanelPathFromManifest,
   getLocalePriorityList,
 } = require('./cws-crx');
@@ -565,6 +568,7 @@ function registerExtensionsIpc(ctx) {
         throw new Error(`Chrome 商店下载失败 HTTP ${dlRes.status}（请检查网络或代理设置）`);
       }
       const rawBuf = Buffer.from(await dlRes.arrayBuffer());
+      const pubKey = extractCrxPublicKey(rawBuf, extId) || KNOWN_CWS_PUBLIC_KEYS[extId] || '';
       const zipBuf = stripCrxHeader(rawBuf);
       const extRoot = path.join(app.getPath('userData'), 'extensions');
       fs.mkdirSync(extRoot, { recursive: true });
@@ -578,6 +582,7 @@ function registerExtensionsIpc(ctx) {
       }
       const manifestDir = findManifestDir(destDir);
       if (!manifestDir) throw new Error('扩展包中未找到 manifest.json');
+      if (pubKey) injectManifestKeyIfMissing(manifestDir, pubKey);
       let manifest = {};
       try { manifest = JSON.parse(fs.readFileSync(path.join(manifestDir, 'manifest.json'), 'utf8')); } catch {}
       const extApi = ses.extensions || ses;
@@ -1415,8 +1420,9 @@ function registerExtensionsIpc(ctx) {
   };
   ensureCompatSwIpcWired();
 
-  function extractZipBufferFromPackage(filePath) {
-    return stripCrxHeader(fs.readFileSync(filePath));
+  function extractPackageData(filePath) {
+    const rawBuf = fs.readFileSync(filePath);
+    return { zipBuf: stripCrxHeader(rawBuf), pubKey: extractCrxPublicKey(rawBuf) };
   }
 
   ipcMain.handle('ext:install-zip', async (e) => {
@@ -1434,7 +1440,7 @@ function registerExtensionsIpc(ctx) {
       fs.mkdirSync(extRoot, { recursive: true });
       const destDir = path.join(extRoot, stem);
       const tmpZip = path.join(extRoot, stem + '.zip');
-      const zipBuf = extractZipBufferFromPackage(srcPath);
+      const { zipBuf, pubKey } = extractPackageData(srcPath);
       fs.writeFileSync(tmpZip, zipBuf);
       try {
         await unzipArchive(tmpZip, destDir);
@@ -1443,6 +1449,7 @@ function registerExtensionsIpc(ctx) {
       }
       const manifestDir = findManifestDir(destDir);
       if (!manifestDir) throw new Error('扩展包中未找到 manifest.json');
+      if (pubKey) injectManifestKeyIfMissing(manifestDir, pubKey);
       const ses = session.fromPartition(ctx.PARTITION);
       const extApi = ses.extensions || ses;
       const ext = await extApi.loadExtension(manifestDir, { allowFileAccess: true });

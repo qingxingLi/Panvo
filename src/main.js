@@ -139,7 +139,7 @@ app.commandLine.appendSwitch('enable-gpu-rasterization');
 if (process.platform !== 'win32') app.commandLine.appendSwitch('enable-zero-copy');
 // Require user activation before media with audio can auto-play
 app.commandLine.appendSwitch('autoplay-policy', 'document-user-activation-required');
-const { normalizePanvoLocale } = require('./main/cws-crx');
+const { normalizePanvoLocale, KNOWN_CWS_PUBLIC_KEYS, injectManifestKeyIfMissing } = require('./main/cws-crx');
 let startupLang = 'zh-CN';
 const detectOsLocale = () => {
   try {
@@ -547,6 +547,11 @@ app.whenReady().then(async () => {
       for (const rawDir of ctx.store.chromeExtensions || []) {
         const dir = ctx.findManifestDir(rawDir) || rawDir;
         if (!dir || !fs.existsSync(dir)) continue;
+        const cwsMatch = path.basename(dir).match(/^cws-([a-p]{32})$/i);
+        if (cwsMatch) {
+          const knownKey = KNOWN_CWS_PUBLIC_KEYS[cwsMatch[1].toLowerCase()];
+          if (knownKey) injectManifestKeyIfMissing(dir, knownKey);
+        }
         try {
           await extApi.loadExtension(dir, { allowFileAccess: true });
           loadedAnyExt = true;
