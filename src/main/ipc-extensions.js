@@ -15,6 +15,7 @@ const {
   getLocalePriorityList,
 } = require('./cws-crx');
 const {
+  isStrictlyInsideDir,
   moveManagedExtToTrash,
   restoreManagedExtFromTrash,
   purgeManagedExtFiles,
@@ -60,17 +61,30 @@ function registerExtensionsIpc(ctx) {
 
   function resolveExtIconDataUrl(x) {
     if (!x?.path) return '';
-    const m = x.manifest || {};
-    const pick = (obj) => {
+    const m = readExtManifest(x);
+    const pickLargestExisting = (obj) => {
       if (!obj) return '';
-      if (typeof obj === 'string') return obj;
-      const keys = Object.keys(obj).map(Number).filter(n => !isNaN(n)).sort((a, b) => Math.abs(a - 32) - Math.abs(b - 32));
-      return keys.length ? obj[String(keys[0])] : Object.values(obj)[0] || '';
+      const candidates = [];
+      if (typeof obj === 'string') {
+        candidates.push(obj);
+      } else if (typeof obj === 'object') {
+        const numKeys = Object.keys(obj).map(Number).filter(n => Number.isFinite(n)).sort((a, b) => b - a);
+        for (const k of numKeys) candidates.push(obj[String(k)]);
+        for (const v of Object.values(obj)) {
+          if (typeof v === 'string' && !candidates.includes(v)) candidates.push(v);
+        }
+      }
+      for (const rel of candidates) {
+        if (!rel || typeof rel !== 'string') continue;
+        const full = path.join(x.path, rel.replace(/^\/+/, ''));
+        if (fs.existsSync(full)) return full;
+      }
+      return '';
     };
-    const rel = pick(m.action?.default_icon) || pick(m.browser_action?.default_icon) || pick(m.icons);
-    if (!rel) return '';
-    const full = path.join(x.path, String(rel).replace(/^\/+/, ''));
-    if (!fs.existsSync(full)) return '';
+    const full = pickLargestExisting(m.icons)
+      || pickLargestExisting(m.action?.default_icon)
+      || pickLargestExisting(m.browser_action?.default_icon);
+    if (!full) return '';
     try {
       const ext = path.extname(full).toLowerCase();
       const mime = ext === '.svg' ? 'image/svg+xml' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
@@ -641,6 +655,185 @@ function registerExtensionsIpc(ctx) {
   }
   ipcMain.handle('ext:session-storage', handleSessionStorage);
 
+  const isHttpWebUrl = (u) => /^https?:\/\//i.test(String(u || ''));
+  function getUsableHttpWebEntries() {
+    if (!ctx.wins || typeof ctx.wins.values !== 'function') return [];
+    const list = [];
+    for (const entry of ctx.wins.values()) {
+      if (!entry || entry.sleeping || entry.aiManaged) continue;
+      const wc = entry.view?.webContents;
+      if (!wc || wc.isDestroyed()) continue;
+      if (ctx.win && !ctx.win.isDestroyed() && wc === ctx.win.webContents) continue;
+      if (ctx.extPopupView && !ctx.extPopupView.webContents?.isDestroyed?.() && wc === ctx.extPopupView.webContents) continue;
+      const url = String(wc.getURL?.() || entry.url || '');
+      if (!isHttpWebUrl(url)) continue;
+      list.push(entry);
+    }
+    return list;
+  }
+  function resolveActiveHttpWebEntry(entries) {
+    const list = entries || getUsableHttpWebEntries();
+    if (!list.length) return null;
+    const lookupById = (id) => {
+      if (id == null || id === '') return null;
+      return list.find(e => e.id === id || String(e.id) === String(id)) || null;
+    };
+    const byPopup = lookupById(ctx.extPopupMeta?.winId);
+    if (byPopup) return byPopup;
+    const byFocus = lookupById(ctx.focusedId);
+    if (byFocus) return byFocus;
+    const visible = list.filter(e => !e.minimized && !e.incognito);
+    const pool = (visible.length ? visible : list).slice();
+    pool.sort((a, b) => (Number(b.z) || 0) - (Number(a.z) || 0));
+    return pool[0] || null;
+  }
+  function toChromeTabDetails(entry, index, isActive) {
+    const wc = entry.view.webContents;
+    const url = String(wc.getURL?.() || entry.url || '');
+    return {
+      id: wc.id,
+      windowId: ctx.win && !ctx.win.isDestroyed() ? ctx.win.id : 1,
+      index,
+      active: Boolean(isActive),
+      highlighted: Boolean(isActive),
+      selected: Boolean(isActive),
+      pinned: false,
+      incognito: Boolean(entry.incognito),
+      url,
+      pendingUrl: url,
+      title: String(wc.getTitle?.() || entry.title || ''),
+      favIconUrl: String(entry.favicon || ''),
+      status: entry.loading ? 'loading' : 'complete',
+      audible: Boolean(entry.audible),
+      mutedInfo: { muted: Boolean(entry.muted) },
+      width: Number(entry.bounds?.width) || 1280,
+      height: Number(entry.bounds?.height) || 800,
+    };
+  }
+  function matchTabUrlPattern(url, patterns) {
+    const list = Array.isArray(patterns) ? patterns : [patterns];
+    return list.some((pat) => {
+      const p = String(pat || '').trim();
+      if (!p || p === '<all_urls>' || p === '*://*/*') return true;
+      try {
+        const escaped = p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+        return new RegExp('^' + escaped + '$', 'i').test(url);
+      } catch {
+        return url.includes(p);
+      }
+    });
+  }
+  function handleTabsQuery(_e, queryInfo = {}) {
+    const q = queryInfo && typeof queryInfo === 'object' ? queryInfo : {};
+    const entries = getUsableHttpWebEntries();
+    if (!entries.length) return [];
+    const activeEntry = resolveActiveHttpWebEntry(entries);
+    let tabs = entries.map((entry, idx) => toChromeTabDetails(entry, idx, entry === activeEntry));
+    if (q.active === true) tabs = tabs.filter(t => t.active);
+    else if (q.active === false) tabs = tabs.filter(t => !t.active);
+    if (q.audible === true) tabs = tabs.filter(t => t.audible);
+    else if (q.audible === false) tabs = tabs.filter(t => !t.audible);
+    if (q.url) tabs = tabs.filter(t => matchTabUrlPattern(t.url, q.url));
+    if (q.status) tabs = tabs.filter(t => t.status === q.status);
+    tabs.sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0));
+    return tabs;
+  }
+  function handleTabsGet(_e, tabId) {
+    const entries = getUsableHttpWebEntries();
+    if (!entries.length) return null;
+    const numId = Number(tabId);
+    const hit = entries.find(e => e.view?.webContents?.id === numId || e.id === tabId || String(e.id) === String(tabId));
+    if (!hit) return null;
+    const activeEntry = resolveActiveHttpWebEntry(entries);
+    return toChromeTabDetails(hit, entries.indexOf(hit), hit === activeEntry);
+  }
+  async function handleScriptingExec(_e, payload = {}) {
+    const op = String(payload.op || 'executeScript');
+    const target = payload.target && typeof payload.target === 'object' ? payload.target : {};
+    const entries = getUsableHttpWebEntries();
+    let entry = null;
+    if (target.tabId != null) {
+      const numId = Number(target.tabId);
+      entry = entries.find(e => e.view?.webContents?.id === numId || e.id === target.tabId) || null;
+    } else {
+      entry = resolveActiveHttpWebEntry(entries);
+    }
+    const wc = entry?.view?.webContents;
+    if (!wc || wc.isDestroyed()) {
+      return { ok: false, error: 'Cannot access target tab: no active HTTP(S) web page' };
+    }
+    const targetUrl = String(wc.getURL?.() || entry.url || '');
+    if (!isHttpWebUrl(targetUrl)) {
+      return { ok: false, error: 'Cannot access a non-http(s) URL' };
+    }
+    const readExtFiles = (files) => {
+      if (!Array.isArray(files) || !files.length) return [];
+      const ses = session.fromPartition(ctx.PARTITION);
+      const extApi = ses.extensions || ses;
+      const all = extApi && extApi.getAllExtensions ? extApi.getAllExtensions() : [];
+      const extObj = all.find(x => x.id === payload.extId) || null;
+      if (!extObj || !extObj.path) throw new Error('Extension not found for file injection');
+      const contents = [];
+      for (const rel of files) {
+        const cleanRel = String(rel || '').replace(/^\/+/, '');
+        const full = path.resolve(extObj.path, cleanRel);
+        if (!isStrictlyInsideDir(full, extObj.path) || !fs.existsSync(full)) {
+          throw new Error(`Extension asset not found: ${cleanRel}`);
+        }
+        contents.push(fs.readFileSync(full, 'utf8'));
+      }
+      return contents;
+    };
+    try {
+      if (op === 'insertCSS') {
+        const parts = [];
+        if (typeof payload.css === 'string' && payload.css) parts.push(payload.css);
+        if (Array.isArray(payload.files) && payload.files.length) parts.push(...readExtFiles(payload.files));
+        for (const css of parts) { await wc.insertCSS(css); }
+        return { ok: true };
+      }
+      if (op === 'removeCSS') {
+        return { ok: true };
+      }
+      const scripts = [];
+      if (typeof payload.funcSource === 'string' && payload.funcSource.trim()) {
+        const argsJson = JSON.stringify(Array.isArray(payload.args) ? payload.args : []);
+        scripts.push(`((...__panvoArgs) => (${payload.funcSource})(...__panvoArgs))(...${argsJson})`);
+      } else if (Array.isArray(payload.files) && payload.files.length) {
+        scripts.push(...readExtFiles(payload.files));
+      } else if (typeof payload.code === 'string' && payload.code) {
+        scripts.push(payload.code);
+      }
+      if (!scripts.length) return { ok: true, results: [] };
+      const frames = [];
+      if (target.allFrames && wc.mainFrame?.framesInSubtree) {
+        for (const f of wc.mainFrame.framesInSubtree) {
+          try {
+            if (f && !f.isDestroyed() && isHttpWebUrl(f.url)) frames.push(f);
+          } catch {}
+        }
+      }
+      const results = [];
+      if (frames.length) {
+        for (let i = 0; i < frames.length; i++) {
+          let lastRes;
+          for (const src of scripts) lastRes = await frames[i].executeJavaScript(src, true);
+          results.push({ frameId: i, result: lastRes });
+        }
+      } else {
+        let lastRes;
+        for (const src of scripts) lastRes = await wc.executeJavaScript(src, true);
+        results.push({ frameId: 0, result: lastRes });
+      }
+      return { ok: true, results };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Scripting execution failed' };
+    }
+  }
+  ipcMain.handle('ext:tabs-query', handleTabsQuery);
+  ipcMain.handle('ext:tabs-get', handleTabsGet);
+  ipcMain.handle('ext:scripting-exec', handleScriptingExec);
+
   // Electron 35+ MV3 Service Worker runs on its own sw.ipc channel; mirror compat IPC handlers there.
   const hookedCompatSw = new WeakSet();
   function wireCompatServiceWorkerIpc(sw) {
@@ -648,6 +841,9 @@ function registerExtensionsIpc(ctx) {
     hookedCompatSw.add(sw);
     try { sw.ipc.handle('ext:open-side-panel', handleOpenSidePanel); } catch {}
     try { sw.ipc.handle('ext:session-storage', handleSessionStorage); } catch {}
+    try { sw.ipc.handle('ext:tabs-query', handleTabsQuery); } catch {}
+    try { sw.ipc.handle('ext:tabs-get', handleTabsGet); } catch {}
+    try { sw.ipc.handle('ext:scripting-exec', handleScriptingExec); } catch {}
   }
   const ensureCompatSwIpcWired = () => {
     try {
