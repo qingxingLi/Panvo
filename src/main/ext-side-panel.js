@@ -7,6 +7,7 @@ const { getSidePanelPathFromManifest } = require('./cws-crx');
 const {
   getSidePanelShellStrings,
   buildSidePanelShellHTML,
+  buildExtPopupFrameHTML,
   resolveExtDisplayName,
   isMuseExtensionObj: isMuseExtObj,
   listSidePanelExtensionsFromSession,
@@ -23,6 +24,131 @@ const logger = require('./logger');
 function initExtSidePanel(ctx, state) {
   const { app, WebContentsView, webFrameMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme } = require('electron');
   const { CMD_HOST, getLocalCmdBootTag, getLocalCmdBootAt, getLocalCmdPort, isLocalCmdUrl, isLocalCmdLoopbackUrl, getLocalCmdRedirectUrl, startLocalCmdServer } = require('./local-cmd');
+  const POPUP_FRAME_PAD_X = 16;
+  const POPUP_FRAME_PAD_TOP = 10;
+  const POPUP_FRAME_PAD_BOTTOM = 24;
+  function ensureExtPopupFrameView() {
+    if (state.extPopupFrameView?.webContents && !state.extPopupFrameView.webContents.isDestroyed()) {
+      return state.extPopupFrameView;
+    }
+    if (!ctx.win || ctx.win.isDestroyed()) return null;
+    const view = new WebContentsView({
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    state.extPopupFrameView = view;
+    try { view.setBackgroundColor('#00000000'); } catch {}
+    view.setBorderRadius(0);
+    view.setVisible(false);
+    ctx.win.contentView.addChildView(view);
+    const fwc = view.webContents;
+    fwc.on('will-navigate', (ev, navUrl) => {
+      if (String(navUrl || '').startsWith('panvo-ext://close')) {
+        ev.preventDefault();
+        closeExtPopupView();
+      }
+    });
+    fwc.on('before-input-event', (ev, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape' && !state.extPopupPinned) {
+        ev.preventDefault();
+        closeExtPopupView();
+      }
+    });
+    fwc.once('destroyed', () => {
+      if (state.extPopupFrameView === view) state.extPopupFrameView = null;
+    });
+    fwc.loadURL(buildExtPopupFrameHTML({
+      dark: nativeTheme.shouldUseDarkColors,
+      padTop: POPUP_FRAME_PAD_TOP,
+      padX: POPUP_FRAME_PAD_X,
+      padBottom: POPUP_FRAME_PAD_BOTTOM,
+      radius: 15,
+    })).catch(() => {});
+    return view;
+  }
+  function resolveNormalPopupTargetTab(winId) {
+    const isUsable = (entry) => Boolean(
+      entry && !entry.sleeping && !entry.aiManaged
+      && entry.view?.webContents && !entry.view.webContents.isDestroyed()
+    );
+    const getUrl = (entry) => {
+      try { return String(entry?.view?.webContents?.getURL?.() || entry?.url || ''); }
+      catch { return String(entry?.url || ''); }
+    };
+    const isHttp = (u) => /^https?:\/\//i.test(String(u || ''));
+    const lookupById = (id) => {
+      if (id == null || id === '' || !ctx.wins) return null;
+      return ctx.wins.get(id) || (typeof id === 'string' && /^\d+$/.test(id) ? ctx.wins.get(Number(id)) : null) || null;
+    };
+    const primary = [lookupById(winId), lookupById(ctx.focusedId)].filter(Boolean);
+    for (const cand of primary) {
+      if (isUsable(cand) && isHttp(getUrl(cand))) return cand;
+    }
+    if (ctx.wins) {
+      const visibleHttp = [];
+      const allHttp = [];
+      for (const entry of ctx.wins.values()) {
+        if (!isUsable(entry) || !isHttp(getUrl(entry))) continue;
+        allHttp.push(entry);
+        if (!entry.minimized && !entry.incognito) visibleHttp.push(entry);
+      }
+      const pool = visibleHttp.length ? visibleHttp : allHttp;
+      if (pool.length) {
+        pool.sort((a, b) => (Number(b.z) || 0) - (Number(a.z) || 0));
+        return pool[0];
+      }
+    }
+    for (const cand of primary) {
+      if (isUsable(cand)) return cand;
+    }
+    return null;
+  }
+  function syncChromeExtsActiveTab(targetWc, targetTabEntry, allowIncognito = false) {
+    if (!ctx.chromeExts || !ctx.win || ctx.win.isDestroyed() || !targetWc || targetWc.isDestroyed()) return false;
+    if (!allowIncognito && targetTabEntry?.incognito) return false;
+    try {
+      const store = ctx.chromeExts.ctx?.store;
+      if (store) {
+        store.addWindow(ctx.win);
+        store.lastFocusedWindowId = ctx.win.id;
+        store.windowDetailsCache?.delete?.(ctx.win.id);
+      }
+      const sameSession = !ctx.chromeExts.ctx?.session || targetWc.session === ctx.chromeExts.ctx.session;
+      if (sameSession) {
+        if (!store?.getTabById?.(targetWc.id)) {
+          ctx.chromeExts.addTab(targetWc, ctx.win);
+        } else if (store?.tabToWindow?.get?.(targetWc) !== ctx.win) {
+          store.tabToWindow.set(targetWc, ctx.win);
+        }
+        ctx.chromeExts.selectTab(targetWc);
+      } else if (store) {
+        if (!store.tabs?.has?.(targetWc)) {
+          store.addTab(targetWc, ctx.win);
+        } else {
+          store.tabToWindow?.set?.(targetWc, ctx.win);
+          store.addWindow(ctx.win);
+        }
+        store.setActiveTab?.(targetWc);
+        ctx.chromeExts.api?.tabs?.onActivated?.(targetWc.id);
+      }
+      if (store) {
+        store.tabToWindow?.set?.(targetWc, ctx.win);
+        store.windowToActiveTab?.set?.(ctx.win, targetWc);
+        store.lastFocusedWindowId = ctx.win.id;
+      }
+      const details = ctx.chromeExts.api?.tabs?.createTabDetails?.(targetWc);
+      if (details && store?.tabDetailsCache) {
+        store.tabDetailsCache.forEach((info, id) => {
+          if (info) info.active = (id === targetWc.id);
+        });
+        details.active = true;
+        details.windowId = ctx.win.id;
+        store.tabDetailsCache.set(targetWc.id, details);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
   function applyMuseZoom() {
     if (state.extPopupView?.webContents && !state.extPopupView.webContents.isDestroyed()) {
       try { state.extPopupView.webContents.setZoomFactor(state.extDrawerCompact ? 0.86 : 1.0); } catch {}
@@ -641,6 +767,11 @@ function initExtSidePanel(ctx, state) {
       state.extPopupView = null;
       ctx.extPopupView = null;
     }
+    if (state.extPopupFrameView) {
+      try { if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(state.extPopupFrameView); } catch {}
+      try { state.extPopupFrameView.webContents.destroy(); } catch {}
+      state.extPopupFrameView = null;
+    }
     if (state.extShellView) {
       try { if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(state.extShellView); } catch {}
       try { state.extShellView.webContents.destroy(); } catch {}
@@ -698,20 +829,11 @@ function initExtSidePanel(ctx, state) {
     if (useHostShell) state.extDrawerCompact = ctx.getMuseConfig?.().defaultSize !== 'standard';
     const bindCmdChannel = isMuse && (useCmdChannel || !winId);
     const cmdView = bindCmdChannel ? state.hooks.ensureCmdChannelView?.() : null;
-    const t = bindCmdChannel ? null : (winId ? ctx.wins.get(winId) : (ctx.focusedId ? ctx.wins.get(ctx.focusedId) : null));
+    const t = bindCmdChannel ? null : resolveNormalPopupTargetTab(winId);
     const wc = bindCmdChannel ? cmdView?.webContents : t?.view?.webContents;
     const tabId = wc && !wc.isDestroyed() ? wc.id : -1;
-    if (ctx.chromeExts && wc && !wc.isDestroyed() && (bindCmdChannel || !t?.incognito)) {
-      try {
-        if (ctx.chromeExts.ctx?.store) {
-          ctx.chromeExts.ctx.store.addWindow(ctx.win);
-          ctx.chromeExts.ctx.store.lastFocusedWindowId = ctx.win.id;
-          ctx.chromeExts.ctx.store.windowDetailsCache?.delete?.(ctx.win.id);
-        }
-        if (!ctx.chromeExts.ctx?.store?.getTabById?.(wc.id)) ctx.chromeExts.addTab(wc, ctx.win);
-        ctx.chromeExts.selectTab(wc);
-        ctx.chromeExts.api?.tabs?.createTabDetails?.(wc);
-      } catch {}
+    if (wc && !wc.isDestroyed()) {
+      syncChromeExtsActiveTab(wc, t, bindCmdChannel);
     }
     let targetUrl = String(url);
     if (tabId >= 0 || isMuse) {
@@ -733,6 +855,8 @@ function initExtSidePanel(ctx, state) {
     if (useHostShell) {
       ensureExtShellView();
       syncExtShellHeader(resolvedName, extId);
+    } else {
+      ensureExtPopupFrameView();
     }
     state.extPopupView = view;
     ctx.extPopupView = view;
@@ -742,7 +866,7 @@ function initExtSidePanel(ctx, state) {
     state.extPopupContentReady = false;
     ctx.extPopupMeta = {
       extId,
-      winId,
+      winId: t?.id ?? winId,
       anchor,
       pinned: state.extPopupPinned,
       useCmdChannel: bindCmdChannel,
@@ -772,18 +896,35 @@ function initExtSidePanel(ctx, state) {
         ? Math.max(8, b.width - pw - 8)
         : Math.max(12, Math.min(b.width - pw - 12, Math.round(ax - pw)));
       const py = Math.max(40, Math.min(b.height - ph - 12, Math.round(ay)));
-      if (useHostShell) layoutMuseViews(px, py, pw, ph);
-      else view.setBounds({ x: px, y: py, width: pw, height: ph });
+      if (useHostShell) {
+        layoutMuseViews(px, py, pw, ph);
+      } else {
+        if (state.extPopupFrameView && !state.extPopupFrameView.webContents.isDestroyed()) {
+          state.extPopupFrameView.setBounds({
+            x: px - 1 - POPUP_FRAME_PAD_X,
+            y: py - 1 - POPUP_FRAME_PAD_TOP,
+            width: pw + 2 + POPUP_FRAME_PAD_X * 2,
+            height: ph + 2 + POPUP_FRAME_PAD_TOP + POPUP_FRAME_PAD_BOTTOM,
+          });
+        }
+        view.setBounds({ x: px, y: py, width: pw, height: ph });
+      }
     };
     const reveal = () => {
       if (state.extPopupPrewarmed || shown || state.extPopupView !== view || !ctx.win || ctx.win.isDestroyed()) return;
       if (!curW) place(initW, initH, true);
       shown = true;
+      if (!bindCmdChannel && wc && !wc.isDestroyed()) {
+        syncChromeExtsActiveTab(wc, t, false);
+      }
       try { state.extAvatarView?.setVisible(false); } catch {}
       if (useHostShell && state.extShellView && !state.extShellView.webContents.isDestroyed()) {
         setMuseShellState('ready');
         state.extShellView.setVisible(true);
         try { ctx.win.contentView.addChildView(state.extShellView); } catch {}
+      } else if (!useHostShell && state.extPopupFrameView && !state.extPopupFrameView.webContents.isDestroyed()) {
+        state.extPopupFrameView.setVisible(true);
+        try { ctx.win.contentView.addChildView(state.extPopupFrameView); } catch {}
       }
       view.setVisible(true);
       try { ctx.win.contentView.addChildView(view); } catch {}
@@ -2001,6 +2142,12 @@ function initExtSidePanel(ctx, state) {
           state.extShellView.setVisible(true);
           try { ctx.win.contentView.addChildView(state.extShellView); } catch {}
         }
+      } else if (!bindCmdChannel && wc && !wc.isDestroyed()) {
+        pwc.once('dom-ready', () => {
+          if (state.extPopupView === view && !wc.isDestroyed()) {
+            syncChromeExtsActiveTab(wc, t, false);
+          }
+        });
       }
       pwc.loadURL(targetUrl).catch(() => reveal());
     }
@@ -2079,7 +2226,7 @@ function initExtSidePanel(ctx, state) {
   }
 
   function getMuseOverlayViews() {
-    return [state.extShellView, state.extPopupView, state.extAvatarView].filter(Boolean);
+    return [state.extShellView, state.extPopupFrameView, state.extPopupView, state.extAvatarView].filter(Boolean);
   }
   function hasFocusedExtPopup() {
     return !!(state.extPopupView && !state.extPopupView.webContents.isDestroyed() && state.extPopupView.webContents.isFocused());
@@ -2099,10 +2246,11 @@ function initExtSidePanel(ctx, state) {
     state.activeSidePanelMeta = null;
     state.extPopupMinimized = false;
     state.extPopupPrewarmed = false;
-    for (const v of [state.extShellView, state.extPopupView, state.extAvatarView, state.extMorphView, ctx.cmdChannelView]) {
+    for (const v of [state.extShellView, state.extPopupFrameView, state.extPopupView, state.extAvatarView, state.extMorphView, ctx.cmdChannelView]) {
       if (v && !v.webContents.isDestroyed()) { try { v.webContents.destroy(); } catch {} }
     }
     state.extShellView = null;
+    state.extPopupFrameView = null;
     state.extPopupView = null;
     state.extAvatarView = null;
     state.extMorphView = null;
@@ -2116,6 +2264,12 @@ function initExtSidePanel(ctx, state) {
   function syncMuseTheme(dark) {
     if (state.extShellView?.webContents && !state.extShellView.webContents.isDestroyed()) {
       state.extShellView.webContents.executeJavaScript(`document.body.classList.toggle('dark', ${dark ? 'true' : 'false'})`).catch(() => {});
+    }
+    if (state.extPopupFrameView?.webContents && !state.extPopupFrameView.webContents.isDestroyed()) {
+      state.extPopupFrameView.webContents.executeJavaScript(`document.body.classList.toggle('dark', ${dark ? 'true' : 'false'})`).catch(() => {});
+    }
+    if (state.extPopupView && !state.extPopupView.webContents.isDestroyed() && !ctx.extPopupMeta?.isMuse) {
+      try { state.extPopupView.setBackgroundColor(dark ? '#1e2028' : '#ffffff'); } catch {}
     }
     if (state.extAvatarView?.webContents && !state.extAvatarView.webContents.isDestroyed()) {
       state.extAvatarView.webContents.executeJavaScript(`document.body.classList.toggle('dark', ${dark ? 'true' : 'false'})`).catch(() => {});

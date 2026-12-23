@@ -418,11 +418,29 @@ const SIDE_PANEL_DE_INERT_JS = `(() => {
   } catch {}
 })();`;
 
+function buildExtPopupFrameHTML({ dark, padTop = 10, padX = 16, padBottom = 24, radius = 15 } = {}) {
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><style>
+      *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none}
+      html,body{width:100%;height:100%;overflow:hidden;background:transparent}
+      body{padding:${padTop}px ${padX}px ${padBottom}px ${padX}px}
+      .frame{width:100%;height:100%;border-radius:${radius}px;
+        background:rgba(255,255,255,.98);border:1px solid rgba(15,23,42,.18);
+        box-shadow:0 14px 32px -4px rgba(15,23,42,.22),0 4px 12px -1px rgba(15,23,42,.12),0 0 0 .5px rgba(15,23,42,.08)}
+      body.dark .frame{background:rgba(30,32,40,.98);border-color:rgba(255,255,255,.18);
+        box-shadow:0 16px 36px -4px rgba(0,0,0,.58),0 4px 14px rgba(0,0,0,.38),0 0 0 .5px rgba(255,255,255,.08)}
+    </style></head><body class="${dark ? 'dark' : ''}"><div class="frame" id="frame"></div><script>
+      document.addEventListener('pointerdown', e => {
+        if (!e.target.closest('.frame')) location.href = 'panvo-ext://close';
+      });
+    </script></body></html>`);
+}
+
 module.exports = {
   DEFAULT_MCP_PORT,
   getSidePanelShellStrings,
   formatMuseAccelBadge,
   buildSidePanelShellHTML,
+  buildExtPopupFrameHTML,
   resolveExtDisplayName,
   isMuseExtensionObj,
   listSidePanelExtensionsFromSession,
