@@ -5,23 +5,46 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 const { registerExtMcpBridge } = require('./ext-mcp-bridge');
 const {
+  CWS_ID_RE,
   EXT_STORE_CATEGORIES,
   CURATED_CWS_CATALOG,
   extractCwsExtensionId,
   buildCwsCrxDownloadUrl,
   stripCrxHeader,
   getSidePanelPathFromManifest,
+  getLocalePriorityList,
 } = require('./cws-crx');
+const {
+  moveManagedExtToTrash,
+  restoreManagedExtFromTrash,
+  purgeManagedExtFiles,
+  purgeExtensionStorage,
+  readCachedCwsIconDataUrl,
+  warmCwsCatalogIcons,
+} = require('./ext-storage-clean');
+
+const EXT_SCHEME = 'chrome-extension' + '://';
 
 function registerExtensionsIpc(ctx) {
   registerExtMcpBridge(ctx);
+
+  function emitExtChanged(reason, id = '') {
+    try {
+      if (ctx.win && !ctx.win.isDestroyed() && ctx.win.webContents && !ctx.win.webContents.isDestroyed()) {
+        ctx.win.webContents.send('ext:changed', { reason: String(reason || ''), id: String(id || '') });
+      }
+    } catch {}
+  }
+
   function resolveExtDisplayName(x) {
     const raw = String(x?.name || x?.manifest?.name || '').trim();
     const m = raw.match(/^__MSG_(.+)__$/);
     if (!m || !x?.path) return raw || path.basename(x?.path || '扩展');
     const key = m[1];
     const defLoc = x?.manifest?.default_locale || 'en';
-    const locales = ['zh_CN', 'zh-CN', 'zh', defLoc, 'en', 'en_US'];
+    const panvoLang = ctx.store?.settings?.language || 'system';
+    const osLoc = typeof app?.getLocale === 'function' ? app.getLocale() : '';
+    const locales = getLocalePriorityList(panvoLang, defLoc, osLoc);
     for (const loc of locales) {
       if (!loc) continue;
       const f = path.join(x.path, '_locales', loc, 'messages.json');
@@ -34,6 +57,7 @@ function registerExtensionsIpc(ctx) {
     }
     return raw;
   }
+
   function resolveExtIconDataUrl(x) {
     if (!x?.path) return '';
     const m = x.manifest || {};
@@ -53,12 +77,73 @@ function registerExtensionsIpc(ctx) {
       return `data:${mime};base64,${fs.readFileSync(full).toString('base64')}`;
     } catch { return ''; }
   }
+
   function getEffectivePinnedExts(siteKey) {
     const sitePins = siteKey && ctx.store?.sitePrefs?.[siteKey]?.pinnedExtensions;
     if (Array.isArray(sitePins)) return sitePins;
     if (ctx.store?.settings?.extPinGlobalDefault !== false) return Array.isArray(ctx.store?.pinnedExtensions) ? ctx.store.pinnedExtensions : [];
     return [];
   }
+
+  function readExtManifest(x) {
+    if (x?.manifest && typeof x.manifest === 'object') return x.manifest;
+    if (x?.path) {
+      try { return JSON.parse(fs.readFileSync(path.join(x.path, 'manifest.json'), 'utf8')); } catch {}
+    }
+    return {};
+  }
+
+  function inferCwsId(extId, extPath) {
+    if (extId && CWS_ID_RE.test(String(extId).toLowerCase())) return String(extId).toLowerCase();
+    const base = path.basename(String(extPath || ''));
+    const m = base.match(/^cws-([a-p]{32})$/i);
+    if (m) return m[1].toLowerCase();
+    return '';
+  }
+
+  function buildExtListItem(x, pinnedSet, globalSet) {
+    const m = readExtManifest(x);
+    const sidePanelPath = getSidePanelPathFromManifest(m);
+    const rawPopup = m.action?.default_popup || m.browser_action?.default_popup || m.page_action?.default_popup || sidePanelPath || '';
+    const rawOpts = m.options_ui?.page || m.options_page || '';
+    const toUrl = p => p ? `${EXT_SCHEME}${x.id}/${String(p).replace(/^\/+/, '')}` : '';
+    const sidePanelMap = ctx.store?.extSidePanelEnabled || {};
+    return {
+      id: x.id,
+      name: resolveExtDisplayName(x),
+      version: x.version || m.version || '',
+      path: x.path,
+      icon: resolveExtIconDataUrl(x),
+      pinned: pinnedSet ? pinnedSet.has(x.id) : false,
+      globalPinned: globalSet ? globalSet.has(x.id) : false,
+      hasSidePanel: Boolean(sidePanelPath),
+      sidePanelEnabled: Boolean(sidePanelMap[x.id]),
+      popupUrl: toUrl(rawPopup),
+      optionsUrl: toUrl(rawOpts),
+    };
+  }
+
+  function cleanupExtConfigRefs(id, extPath) {
+    const resolvedTarget = extPath ? path.resolve(String(extPath)) : '';
+    if (extPath) {
+      ctx.store.chromeExtensions = (ctx.store.chromeExtensions || []).filter((p) => {
+        if (p === extPath) return false;
+        try { return path.resolve(String(p)) !== resolvedTarget; } catch { return true; }
+      });
+    }
+    if (id) {
+      ctx.store.pinnedExtensions = (ctx.store.pinnedExtensions || []).filter(x => x !== id);
+      for (const pref of Object.values(ctx.store.sitePrefs || {})) {
+        if (Array.isArray(pref?.pinnedExtensions)) {
+          pref.pinnedExtensions = pref.pinnedExtensions.filter(x => x !== id);
+        }
+      }
+      if (ctx.store.extSidePanelEnabled && Object.prototype.hasOwnProperty.call(ctx.store.extSidePanelEnabled, id)) {
+        delete ctx.store.extSidePanelEnabled[id];
+      }
+    }
+  }
+
   ipcMain.handle('ext:list', async (e, siteKey) => {
     const ses = session.fromPartition(ctx.PARTITION);
     ctx.DESKTOP_UA = ses.getUserAgent().replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:panvo|(?:perch|cayo)-browser)\/[^\s]+/gi, '');
@@ -82,32 +167,32 @@ function registerExtensionsIpc(ctx) {
       for (const rawDir of ctx.store.chromeExtensions || []) {
         const dir = findManifestDir(rawDir) || rawDir;
         if (!dir || !fs.existsSync(dir) || loadedPaths.has(path.resolve(dir))) continue;
-        // Never overwrite an already-loaded bundled Muse extension with a stale external copy from data.json
         if (hasLoadedMuse && !allowExternalMuse && isMuseDir(dir)) continue;
         try { await extApi.loadExtension(dir, { allowFileAccess: true }); loadedPaths.add(path.resolve(dir)); } catch {}
       }
     }
     const pinnedSet = new Set(getEffectivePinnedExts(siteKey));
     const globalSet = new Set(ctx.store.pinnedExtensions || []);
-    const loaded = extApi && extApi.getAllExtensions ? extApi.getAllExtensions().map(x => {
-      const m = x.manifest || {};
-      const rawPopup = m.action?.default_popup || m.browser_action?.default_popup || m.page_action?.default_popup || m.side_panel?.default_path || '';
-      const rawOpts = m.options_ui?.page || m.options_page || '';
-      const toUrl = p => p ? `chrome-extension://${x.id}/${String(p).replace(/^\/+/, '')}` : '';
-      return {
-        id: x.id,
-        name: resolveExtDisplayName(x),
-        version: x.version,
-        path: x.path,
-        icon: resolveExtIconDataUrl(x),
-        pinned: pinnedSet.has(x.id),
-        globalPinned: globalSet.has(x.id),
-        popupUrl: toUrl(rawPopup),
-        optionsUrl: toUrl(rawOpts),
-      };
-    }) : [];
+    const loaded = extApi && extApi.getAllExtensions
+      ? extApi.getAllExtensions().map(x => buildExtListItem(x, pinnedSet, globalSet))
+      : [];
     return loaded;
   });
+
+  ipcMain.handle('ext:set-side-panel', (e, extId, enabled) => {
+    if (typeof ctx.assertMainSender === 'function') ctx.assertMainSender(e);
+    const id = String(extId || '').trim();
+    if (!id) return { ok: false, enabled: false };
+    ctx.store.extSidePanelEnabled = ctx.store.extSidePanelEnabled && typeof ctx.store.extSidePanelEnabled === 'object'
+      ? ctx.store.extSidePanelEnabled
+      : {};
+    const flag = Boolean(enabled);
+    ctx.store.extSidePanelEnabled[id] = flag;
+    ctx.saveStore?.();
+    emitExtChanged('set-side-panel', id);
+    return { ok: true, enabled: flag };
+  });
+
   ipcMain.handle('ext:toggle-pin', (e, extId, siteKey) => {
     if (!extId) return { ok: false, pinned: false };
     if (siteKey) {
@@ -127,6 +212,7 @@ function registerExtensionsIpc(ctx) {
     ctx.saveStore();
     return { ok: true, pinned, pinnedExtensions: ctx.store.pinnedExtensions };
   });
+
   ipcMain.handle('ext:set-site-pins', (e, siteKey, extIds) => {
     if (!siteKey) return { ok: false };
     ctx.store.sitePrefs = ctx.store.sitePrefs || {};
@@ -141,6 +227,7 @@ function registerExtensionsIpc(ctx) {
     ctx.patchSitePref(siteKey, { pinnedExtensions: list });
     return { ok: true, pinnedExtensions: list };
   });
+
   ipcMain.handle('ext:open-popup', async (e, opts = {}) => {
     const ok = ctx.openExtPopupView(opts || {});
     return { ok, nativePopup: ok };
@@ -148,6 +235,7 @@ function registerExtensionsIpc(ctx) {
   ipcMain.on('ext:close-popup', () => (ctx.dismissExtPopupView ? ctx.dismissExtPopupView() : ctx.closeExtPopupView()));
   ipcMain.handle('ext:toggle-drawer', (e, opts = {}) => ctx.toggleExtDrawer(opts || {}));
   ipcMain.handle('ext:send-context-to-muse', (e, opts = {}) => ctx.sendContextToMuse(opts || {}));
+
   ipcMain.handle('ext:load-dir', async (e) => {
     ctx.assertMainSender(e);
     const r = await dialog.showOpenDialog(ctx.win, { title: '选择解压后的 Chrome 扩展目录（含 manifest.json）', properties: ['openDirectory'] });
@@ -161,45 +249,132 @@ function registerExtensionsIpc(ctx) {
       if (!extApi || !extApi.loadExtension) return { ok: false, error: '当前内核不支持扩展加载' };
       const ext = await extApi.loadExtension(dir, { allowFileAccess: true });
       if (!ctx.store.chromeExtensions.includes(dir)) { ctx.store.chromeExtensions.push(dir); ctx.saveStore(); }
-      ctx.refreshNetAdBlockSessions();
+      ctx.refreshNetAdBlockSessions?.();
+      emitExtChanged('load-dir', ext.id);
       return { ok: true, name: resolveExtDisplayName(ext), id: ext.id };
     } catch (err) {
       return { ok: false, error: err.message || '加载失败' };
     }
   });
+
   ipcMain.handle('ext:remove', async (e, id, extPath) => {
     ctx.assertMainSender(e);
     try {
       const ses = session.fromPartition(ctx.PARTITION);
       const extApi = ses.extensions || ses;
-      if (extApi && extApi.removeExtension && id) extApi.removeExtension(id);
-      if (extPath) ctx.store.chromeExtensions = (ctx.store.chromeExtensions || []).filter(p => p !== extPath);
-      if (id) {
-        ctx.store.pinnedExtensions = (ctx.store.pinnedExtensions || []).filter(x => x !== id);
-        for (const pref of Object.values(ctx.store.sitePrefs || {})) {
-          if (Array.isArray(pref?.pinnedExtensions)) {
-            pref.pinnedExtensions = pref.pinnedExtensions.filter(x => x !== id);
-          }
-        }
-        if (ctx.extPopupMeta && ctx.extPopupMeta.extId === id) ctx.closeExtPopupView();
-      }
-      ctx.saveStore();
-      ctx.refreshNetAdBlockSessions();
-      return { ok: true, pinnedExtensions: ctx.store.pinnedExtensions };
+      const loadedList = extApi && extApi.getAllExtensions ? extApi.getAllExtensions() : [];
+      const hit = loadedList.find(x => (id && x.id === id) || (extPath && x.path && path.resolve(x.path) === path.resolve(extPath))) || null;
+      const targetId = String(id || hit?.id || '').trim();
+      const origPath = String(extPath || hit?.path || '').trim();
+      const extName = hit ? resolveExtDisplayName(hit) : (origPath ? path.basename(origPath) : targetId || '扩展');
+      const extVersion = hit?.version || readExtManifest(hit).version || '';
+      const extIcon = hit ? resolveExtIconDataUrl(hit) : '';
+      const cwsId = inferCwsId(targetId, origPath);
+
+      if (extApi && extApi.removeExtension && targetId) extApi.removeExtension(targetId);
+      if (targetId && ctx.extPopupMeta && ctx.extPopupMeta.extId === targetId) ctx.closeExtPopupView?.();
+
+      const userDataDir = app.getPath('userData');
+      const preferredTrashName = path.basename(origPath || targetId || 'ext');
+      const moveRes = moveManagedExtToTrash(origPath, userDataDir, preferredTrashName);
+
+      ctx.store.trash = Array.isArray(ctx.store.trash) ? ctx.store.trash : [];
+      const trashItem = {
+        trashId: `ext_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+        type: 'extension',
+        id: targetId,
+        cwsId,
+        name: extName,
+        version: extVersion,
+        icon: extIcon,
+        origPath,
+        trashPath: moveRes.trashPath,
+        managed: moveRes.managed,
+        deletedAt: Date.now(),
+      };
+      ctx.store.trash.unshift(trashItem);
+
+      cleanupExtConfigRefs(targetId, origPath);
+      ctx.saveStore?.();
+      ctx.refreshNetAdBlockSessions?.();
+      emitExtChanged('remove', targetId);
+      return { ok: true, trashed: true, trashItem, pinnedExtensions: ctx.store.pinnedExtensions };
     } catch (err) {
       return { ok: false, error: err.message || '移除失败' };
     }
   });
-  const OPEN_EXTENSIONS_CATALOG = [
-    { id: 'ubol', name: 'uBlock Origin Lite', repo: 'uBlockOrigin/uBOL-home', tag: '广告拦截', icon: 'shield', color: '#e11d48', desc: '轻量级 MV3 开源广告与追踪器拦截器，低内存高性能', assetRe: 'chromium.*\\.zip$', home: 'https://github.com/uBlockOrigin/uBOL-home' },
-    { id: 'darkreader', name: 'Dark Reader', repo: 'darkreader/darkreader', tag: '深色护眼', icon: 'moon', color: '#6366f1', desc: '为任意网站实时生成舒适的暗黑护眼阅读主题', assetRe: 'darkreader-chrome\\.zip$', home: 'https://github.com/darkreader/darkreader' },
-    { id: 'violentmonkey', name: 'Violentmonkey（暴力猴）', repo: 'violentmonkey/violentmonkey', tag: '用户脚本', icon: 'code-2', color: '#8b5cf6', desc: '开源用户脚本管理器，兼容 GreasyFork 海量增强脚本', assetRe: 'violentmonkey-webext-.*\\.zip$', home: 'https://github.com/violentmonkey/violentmonkey' },
-    { id: 'singlefile', name: 'SingleFile', repo: 'gildas-lormeau/SingleFile', tag: '离线保存', icon: 'file-down', color: '#0ea5e9', desc: '一键将完整网页（含图片样式）保存为单个离线 HTML 文件', assetRe: '(chrome|chromium|singlefile).*\\.zip$', home: 'https://github.com/gildas-lormeau/SingleFile' },
-    { id: 'privacybadger', name: 'Privacy Badger', repo: 'EFForg/privacybadger', tag: '隐私保护', icon: 'lock', color: '#f59e0b', desc: 'EFF 出品智能反追踪插件，自动识别并拦截隐形跟踪器', assetRe: 'chrome.*\\.zip$', home: 'https://github.com/EFForg/privacybadger' },
-    { id: 'bitwarden', name: 'Bitwarden 密码库', repo: 'bitwarden/clients', tag: '密码管理', icon: 'shield', color: '#2563eb', desc: '知名开源跨平台密码管理器，端到端加密自动填充', assetRe: 'dist-chrome-.*\\.zip$', home: 'https://github.com/bitwarden/clients' },
-    { id: 'vimium', name: 'Vimium', repo: 'philc/vimium', tag: '键盘效率', icon: 'sliders-horizontal', color: '#10b981', desc: '黑客级全键盘快捷键浏览网页，双手不离键盘', assetRe: 'vimium.*\\.zip$', home: 'https://github.com/philc/vimium' },
-    { id: 'vuedevtools', name: 'Vue.js DevTools', repo: 'vuejs/devtools', tag: '开发调试', icon: 'code-2', color: '#16a34a', desc: 'Vue 官方开源开发者工具，实时检查组件树与状态', assetRe: 'chrome.*\\.zip$', home: 'https://github.com/vuejs/devtools' },
-  ];
+
+  ipcMain.handle('ext:restore-trash', async (e, trashId) => {
+    ctx.assertMainSender(e);
+    try {
+      const list = Array.isArray(ctx.store.trash) ? ctx.store.trash : [];
+      const idx = list.findIndex(x => x && x.type === 'extension' && (x.trashId === trashId || x.id === trashId));
+      if (idx < 0) return { ok: false, error: '回收站中未找到该扩展' };
+      const item = list[idx];
+      const userDataDir = app.getPath('userData');
+
+      let loadDir = '';
+      if (item.managed && item.trashPath) {
+        const res = restoreManagedExtFromTrash(item.trashPath, item.origPath, userDataDir);
+        if (!res.ok) return { ok: false, error: res.error || '恢复扩展目录失败' };
+        loadDir = res.restoredPath;
+      } else {
+        loadDir = String(item.origPath || '').trim();
+        if (!loadDir || !fs.existsSync(loadDir)) {
+          return { ok: false, error: '原扩展目录已不存在，无法恢复' };
+        }
+      }
+
+      const manifestDir = findManifestDir(loadDir) || loadDir;
+      const ses = session.fromPartition(ctx.PARTITION);
+      const extApi = ses.extensions || ses;
+      if (!extApi || !extApi.loadExtension) return { ok: false, error: '当前内核不支持扩展加载' };
+      const ext = await extApi.loadExtension(manifestDir, { allowFileAccess: true });
+
+      ctx.store.chromeExtensions = Array.isArray(ctx.store.chromeExtensions) ? ctx.store.chromeExtensions : [];
+      if (!ctx.store.chromeExtensions.includes(manifestDir)) {
+        ctx.store.chromeExtensions.push(manifestDir);
+      }
+      ctx.store.trash.splice(idx, 1);
+      ctx.saveStore?.();
+      ctx.refreshNetAdBlockSessions?.();
+      emitExtChanged('restore-trash', ext.id);
+
+      const pinnedSet = new Set(ctx.store.pinnedExtensions || []);
+      return { ok: true, ext: buildExtListItem(ext, pinnedSet, pinnedSet) };
+    } catch (err) {
+      return { ok: false, error: err?.message || '恢复失败' };
+    }
+  });
+
+  ipcMain.handle('ext:purge-trash', async (e, trashId) => {
+    ctx.assertMainSender(e);
+    try {
+      const list = Array.isArray(ctx.store.trash) ? ctx.store.trash : [];
+      const idx = list.findIndex(x => x && x.type === 'extension' && (x.trashId === trashId || x.id === trashId));
+      if (idx < 0) return { ok: false, error: '回收站中未找到该扩展' };
+      const item = list[idx];
+      const userDataDir = app.getPath('userData');
+
+      let purgedFiles = false;
+      if (item.managed === true) {
+        purgedFiles = purgeManagedExtFiles(item.trashPath || item.origPath, userDataDir);
+      }
+
+      const ses = session.fromPartition(ctx.PARTITION);
+      const clearedStorage = await purgeExtensionStorage(item.id, userDataDir, [ses]);
+
+      ctx.store.trash.splice(idx, 1);
+      cleanupExtConfigRefs(item.id, item.origPath);
+      ctx.saveStore?.();
+      ctx.refreshNetAdBlockSessions?.();
+      emitExtChanged('purge-trash', item.id || '');
+      return { ok: true, purgedFiles, clearedStorage };
+    } catch (err) {
+      return { ok: false, error: err?.message || '彻底删除失败' };
+    }
+  });
+
   function findManifestDir(rootDir, depth = 3) {
     if (!fs.existsSync(rootDir)) return '';
     if (fs.existsSync(path.join(rootDir, 'manifest.json'))) return rootDir;
@@ -214,6 +389,7 @@ function registerExtensionsIpc(ctx) {
     } catch {}
     return '';
   }
+
   function unzipArchive(zipPath, destDir) {
     return new Promise((resolve, reject) => {
       if (process.platform === 'win32') {
@@ -261,104 +437,25 @@ function registerExtensionsIpc(ctx) {
       });
     });
   }
-  const EXT_CACHE_FILE = () => path.join(app.getPath('userData'), 'ext-catalog-cache.json');
-  function readExtCache() {
-    try {
-      const raw = JSON.parse(fs.readFileSync(EXT_CACHE_FILE(), 'utf8'));
-      if (raw && Array.isArray(raw.items)) return raw;
-    } catch {}
-    return { updatedAt: 0, items: [] };
-  }
-  function inferExtTag(topics, desc) {
-    const s = ((topics || []).join(' ') + ' ' + (desc || '')).toLowerCase();
-    if (/adblock|privacy|track|cookie|security/.test(s)) return '隐私与拦截';
-    if (/dark|theme|reader|font|style/.test(s)) return '外观与阅读';
-    if (/dev|react|vue|json|debug|github|code/.test(s)) return '开发调试';
-    if (/video|youtube|music|media|audio/.test(s)) return '影音增强';
-    if (/translate|dict|ai|gpt|llm|chat/.test(s)) return 'AI 与翻译';
-    if (/tab|bookmark|vim|keyboard|note|save|download/.test(s)) return '效率工具';
-    if (/password|vault|auth|2fa/.test(s)) return '密码安全';
-    return '开源扩展';
-  }
-  const EXT_PALETTE = ['#0ea5e9', '#6366f1', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#14b8a6', '#3b82f6'];
-  async function syncUpstreamExtCatalog(force = false) {
-    const cached = readExtCache();
-    if (!force && cached.items.length >= 20 && Date.now() - (cached.updatedAt || 0) < 24 * 3600e3) {
-      return { ok: true, cached: true, updatedAt: cached.updatedAt, count: cached.items.length };
-    }
-    try {
-      const ses = session.fromPartition(ctx.PARTITION);
-      const url = 'https://api.github.com/search/repositories?q=topic:chrome-extension+stars:>600+archived:false&sort=stars&order=desc&per_page=100';
-      const res = await net.fetch(url, {
-        session: ses,
-        headers: { 'Accept': 'application/vnd.github+json', 'User-Agent': 'Panvo/1.0' },
-      });
-      if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
-      const data = await res.json();
-      const seen = new Set(OPEN_EXTENSIONS_CATALOG.map(x => x.repo.toLowerCase()));
-      const items = [];
-      for (const r of (data.items || [])) {
-        const repo = String(r.full_name || '');
-        if (!repo || seen.has(repo.toLowerCase())) continue;
-        seen.add(repo.toLowerCase());
-        const slug = repo.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 42);
-        const tag = inferExtTag(r.topics, r.description);
-        items.push({
-          id: 'gh-' + slug,
-          name: r.name || repo.split('/')[1],
-          repo,
-          tag,
-          icon: tag === '隐私与拦截' ? 'shield' : tag === '开发调试' ? 'code-2' : tag === '外观与阅读' ? 'moon' : 'puzzle',
-          color: EXT_PALETTE[items.length % EXT_PALETTE.length],
-          desc: String(r.description || 'GitHub 开源 Chromium 浏览器扩展').slice(0, 120),
-          stars: Number(r.stargazers_count) || 0,
-          assetRe: '(chrome|chromium|mv3|webext).*\\.zip$',
-          home: r.html_url || ('https://github.com/' + repo),
-          upstream: true,
-        });
-      }
-      const payload = { updatedAt: Date.now(), items };
-      fs.writeFileSync(EXT_CACHE_FILE(), JSON.stringify(payload));
-      return { ok: true, updatedAt: payload.updatedAt, count: items.length };
-    } catch (err) {
-      return { ok: false, error: err?.message || '上游拉取失败', count: cached.items.length };
-    }
-  }
-  function inferCategoryForGithubExt(item) {
-    if (item.category) return item.category;
-    const t = String(item.tag || '');
-    if (/广告|隐私/.test(t)) return 'privacy';
-    if (/深色|脚本|主题/.test(t)) return 'appearance';
-    if (/翻译|离线|阅读/.test(t)) return 'translate';
-    if (/开发|调试/.test(t)) return 'devtools';
-    return 'productivity';
-  }
-  function getMergedExtCatalog() {
-    const cached = readExtCache();
-    const ghItems = [...OPEN_EXTENSIONS_CATALOG, ...(cached.items || [])].map((x) => ({
-      ...x,
-      source: x.source || 'github',
-      category: inferCategoryForGithubExt(x),
-      supportsSidePanel: Boolean(x.supportsSidePanel),
-    }));
-    return [...CURATED_CWS_CATALOG, ...ghItems];
-  }
+
   ipcMain.handle('ext:categories', () => EXT_STORE_CATEGORIES);
   ipcMain.handle('ext:catalog', () => {
     const ses = session.fromPartition(ctx.PARTITION);
     const extApi = ses.extensions || ses;
     const loaded = extApi && extApi.getAllExtensions ? extApi.getAllExtensions() : [];
-    const extRoot = path.join(app.getPath('userData'), 'extensions');
-    const cached = readExtCache();
-    const merged = getMergedExtCatalog();
-    if (!cached.items.length || Date.now() - (cached.updatedAt || 0) >= 24 * 3600e3) {
-      syncUpstreamExtCatalog(false).catch(() => {});
-    }
+    const userDataDir = app.getPath('userData');
+    const extRoot = path.join(userDataDir, 'extensions');
+
+    warmCwsCatalogIcons(CURATED_CWS_CATALOG, userDataDir, () => {
+      emitExtChanged('icon-cache', '');
+    });
+
     const normPath = p => {
       const resolved = path.resolve(String(p || ''));
       return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
     };
-    return merged.map(item => {
+
+    return CURATED_CWS_CATALOG.map(item => {
       const dirPrefix = normPath(path.join(extRoot, item.id));
       const cwsDirPrefix = item.cwsId ? normPath(path.join(extRoot, 'cws-' + item.cwsId)) : '';
       const hit = loaded.find(x => {
@@ -370,10 +467,24 @@ function registerExtensionsIpc(ctx) {
         }
         return !!(x.name && x.name.toLowerCase().includes(item.name.split('（')[0].toLowerCase()));
       });
-      return { ...item, installed: !!hit, loadedId: hit?.id || '', loadedPath: hit?.path || '', version: hit?.version || '' };
+      const localIcon = hit ? resolveExtIconDataUrl(hit) : '';
+      const iconDataUrl = localIcon || readCachedCwsIconDataUrl(item.cwsId, userDataDir) || '';
+      const hasSidePanel = hit
+        ? Boolean(getSidePanelPathFromManifest(readExtManifest(hit)))
+        : Boolean(item.supportsSidePanel);
+      return {
+        ...item,
+        source: 'chrome-web-store',
+        hasSidePanel,
+        iconDataUrl,
+        installed: !!hit,
+        loadedId: hit?.id || '',
+        loadedPath: hit?.path || '',
+        version: hit?.version || '',
+      };
     });
   });
-  ipcMain.handle('ext:sync-upstream', () => syncUpstreamExtCatalog(true));
+
   ipcMain.handle('ext:install-cws', async (e, idOrUrl) => {
     ctx.assertMainSender(e);
     const extId = extractCwsExtensionId(idOrUrl);
@@ -414,7 +525,8 @@ function registerExtensionsIpc(ctx) {
         ctx.store.chromeExtensions.push(manifestDir);
         ctx.saveStore();
       }
-      ctx.refreshNetAdBlockSessions();
+      ctx.refreshNetAdBlockSessions?.();
+      emitExtChanged('install-cws', ext.id);
       const sidePanelPath = getSidePanelPathFromManifest(manifest);
       return {
         ok: true,
@@ -432,16 +544,14 @@ function registerExtensionsIpc(ctx) {
       };
     }
   });
+
   ipcMain.handle('ext:list-side-panel', () => {
     const ses = session.fromPartition(ctx.PARTITION);
     const extApi = ses.extensions || ses;
     const loaded = extApi && extApi.getAllExtensions ? extApi.getAllExtensions() : [];
     const out = [];
     for (const x of loaded) {
-      let manifest = x.manifest || null;
-      if (!manifest && x.path) {
-        try { manifest = JSON.parse(fs.readFileSync(path.join(x.path, 'manifest.json'), 'utf8')); } catch {}
-      }
+      const manifest = readExtManifest(x);
       const sp = getSidePanelPathFromManifest(manifest);
       if (!sp) continue;
       out.push({
@@ -449,12 +559,14 @@ function registerExtensionsIpc(ctx) {
         name: resolveExtDisplayName(x),
         version: x.version || manifest?.version || '',
         sidePanelPath: sp,
-        sidePanelUrl: `chrome-extension://${x.id}/${sp}`,
+        sidePanelUrl: `${EXT_SCHEME}${x.id}/${sp}`,
         path: x.path || '',
+        sidePanelEnabled: Boolean(ctx.store?.extSidePanelEnabled?.[x.id]),
       });
     }
     return out;
   });
+
   async function handleOpenSidePanel(_e, extId, opts = {}) {
     const ses = session.fromPartition(ctx.PARTITION);
     const extApi = ses.extensions || ses;
@@ -462,12 +574,9 @@ function registerExtensionsIpc(ctx) {
     const targetId = String(extId || '').trim();
     const hit = loaded.find((x) => x.id === targetId) || null;
     if (!hit) return { ok: false, error: '未找到对应的已安装扩展' };
-    let manifest = hit.manifest || null;
-    if (!manifest && hit.path) {
-      try { manifest = JSON.parse(fs.readFileSync(path.join(hit.path, 'manifest.json'), 'utf8')); } catch {}
-    }
+    const manifest = readExtManifest(hit);
     const relPath = String(opts?.path || getSidePanelPathFromManifest(manifest) || 'panel/index.html').replace(/^\/+/, '');
-    const panelUrl = `chrome-extension://${hit.id}/${relPath}`;
+    const panelUrl = `${EXT_SCHEME}${hit.id}/${relPath}`;
     if (typeof ctx.openExtSidePanel === 'function') {
       await ctx.openExtSidePanel(hit.id, { ...opts, url: panelUrl, path: relPath, name: resolveExtDisplayName(hit) });
       return { ok: true, id: hit.id, url: panelUrl };
@@ -483,6 +592,7 @@ function registerExtensionsIpc(ctx) {
     return { ok: false, error: '宿主侧边栏尚未就绪' };
   }
   ipcMain.handle('ext:open-side-panel', handleOpenSidePanel);
+
   const extSessionStorage = new Map();
   function handleSessionStorage(_e, payload = {}) {
     const extId = String(payload.extId || 'default');
@@ -530,6 +640,7 @@ function registerExtensionsIpc(ctx) {
     return {};
   }
   ipcMain.handle('ext:session-storage', handleSessionStorage);
+
   // Electron 35+ MV3 Service Worker runs on its own sw.ipc channel; mirror compat IPC handlers there.
   const hookedCompatSw = new WeakSet();
   function wireCompatServiceWorkerIpc(sw) {
@@ -576,57 +687,11 @@ function registerExtensionsIpc(ctx) {
     } catch {}
   };
   ensureCompatSwIpcWired();
-  ipcMain.handle('ext:install-github', async (e, catId) => {
-    ctx.assertMainSender(e);
-    const item = getMergedExtCatalog().find(x => x.id === catId);
-    if (!item) return { ok: false, error: '未找到该插件配置' };
-    try {
-      const ses = session.fromPartition(ctx.PARTITION);
-      const apiRes = await net.fetch(`https://api.github.com/repos/${item.repo}/releases/latest`, {
-        session: ses,
-        headers: { 'Accept': 'application/vnd.github+json', 'User-Agent': 'Panvo/1.0' },
-      });
-      if (!apiRes.ok) throw new Error(`GitHub API HTTP ${apiRes.status}`);
-      const rel = await apiRes.json();
-      const assets = Array.isArray(rel.assets) ? rel.assets : [];
-      const re = new RegExp(item.assetRe, 'i');
-      let asset = assets.find(a => re.test(a.name || ''));
-      if (!asset) asset = assets.find(a => /chrome|chromium/i.test(a.name || '') && /\.(zip|crx)$/i.test(a.name || ''));
-      if (!asset) asset = assets.find(a => /\.(zip|crx)$/i.test(a.name || '') && !/firefox|safari|edge|source/i.test(a.name || ''));
-      if (!asset || !asset.browser_download_url) {
-        return { ok: false, needManual: true, url: rel.html_url || `${item.home}/releases`, error: '该版本未提供直接的 Chrome 安装包，已可前往 GitHub Releases 手动下载' };
-      }
-      const dlRes = await net.fetch(asset.browser_download_url, { session: ses, headers: { 'User-Agent': 'Panvo/1.0' } });
-      if (!dlRes.ok) throw new Error(`下载失败 HTTP ${dlRes.status}`);
-      const rawBuf = Buffer.from(await dlRes.arrayBuffer());
-      const extRoot = path.join(app.getPath('userData'), 'extensions');
-      fs.mkdirSync(extRoot, { recursive: true });
-      const rawPath = path.join(extRoot, item.id + '.pkg');
-      const zipPath = path.join(extRoot, item.id + '.zip');
-      const destDir = path.join(extRoot, item.id);
-      fs.writeFileSync(rawPath, rawBuf);
-      try {
-        const zipBuf = extractZipBufferFromPackage(rawPath);
-        fs.writeFileSync(zipPath, zipBuf);
-        await unzipArchive(zipPath, destDir);
-      } finally {
-        try { fs.unlinkSync(rawPath); } catch {}
-        try { fs.unlinkSync(zipPath); } catch {}
-      }
-      const manifestDir = findManifestDir(destDir);
-      if (!manifestDir) throw new Error('压缩包中未找到 manifest.json');
-      const extApi = ses.extensions || ses;
-      const ext = await extApi.loadExtension(manifestDir, { allowFileAccess: true });
-      if (!ctx.store.chromeExtensions.includes(manifestDir)) { ctx.store.chromeExtensions.push(manifestDir); ctx.saveStore(); }
-      ctx.refreshNetAdBlockSessions();
-      return { ok: true, id: ext.id, name: ext.name || item.name, version: ext.version || rel.tag_name || '', path: manifestDir };
-    } catch (err) {
-      return { ok: false, error: err?.message || '安装失败（请检查网络或代理设置）', url: `${item.home}/releases` };
-    }
-  });
+
   function extractZipBufferFromPackage(filePath) {
     return stripCrxHeader(fs.readFileSync(filePath));
   }
+
   ipcMain.handle('ext:install-zip', async (e) => {
     ctx.assertMainSender(e);
     const r = await dialog.showOpenDialog(ctx.win, {
@@ -655,8 +720,9 @@ function registerExtensionsIpc(ctx) {
       const extApi = ses.extensions || ses;
       const ext = await extApi.loadExtension(manifestDir, { allowFileAccess: true });
       if (!ctx.store.chromeExtensions.includes(manifestDir)) { ctx.store.chromeExtensions.push(manifestDir); ctx.saveStore(); }
-      ctx.refreshNetAdBlockSessions();
-      return { ok: true, id: ext.id, name: ext.name, version: ext.version || '' };
+      ctx.refreshNetAdBlockSessions?.();
+      emitExtChanged('install-zip', ext.id);
+      return { ok: true, id: ext.id, name: resolveExtDisplayName(ext), version: ext.version || '' };
     } catch (err) {
       return { ok: false, error: err?.message || '解压或加载失败' };
     }
