@@ -660,8 +660,35 @@ function registerExtensionsIpc(ctx) {
   ipcMain.handle('ext:open-side-panel', handleOpenSidePanel);
 
   const extSessionStorage = new Map();
+  function broadcastExtSessionStorageChanged(extId, changes, originId) {
+    if (!extId || !changes || !Object.keys(changes).length) return;
+    const prefix = `${EXT_SCHEME}${String(extId).toLowerCase()}/`;
+    const payload = { extId, changes, originId: originId || '' };
+    try {
+      for (const wc of webContents.getAllWebContents?.() || []) {
+        if (!wc || wc.isDestroyed()) continue;
+        if (String(wc.getURL?.() || '').toLowerCase().startsWith(prefix)) {
+          try { wc.send('ext:session-storage-changed', payload); } catch {}
+        }
+      }
+    } catch {}
+    try {
+      const ses = session.fromPartition(ctx.PARTITION);
+      const running = ses?.serviceWorkers?.getAllRunning?.();
+      if (running && typeof running === 'object') {
+        for (const vid of Object.keys(running)) {
+          const sw = ses.serviceWorkers.getWorkerFromVersionID?.(Number(vid));
+          const swScope = String(sw?.scope || running[vid]?.scope || '').toLowerCase();
+          if (swScope.startsWith(prefix) && typeof sw?.ipc?.send === 'function') {
+            try { sw.ipc.send('ext:session-storage-changed', payload); } catch {}
+          }
+        }
+      }
+    } catch {}
+  }
   function handleSessionStorage(_e, payload = {}) {
     const extId = String(payload.extId || 'default');
+    const originId = String(payload.originId || '');
     if (!extSessionStorage.has(extId)) extSessionStorage.set(extId, new Map());
     const store = extSessionStorage.get(extId);
     const op = payload.op;
@@ -686,6 +713,7 @@ function registerExtensionsIpc(ctx) {
         changes[k] = { oldValue: store.get(k), newValue: v };
         store.set(k, v);
       }
+      broadcastExtSessionStorageChanged(extId, changes, originId);
       return changes;
     }
     if (op === 'remove') {
@@ -697,11 +725,17 @@ function registerExtensionsIpc(ctx) {
           store.delete(k);
         }
       }
+      broadcastExtSessionStorageChanged(extId, changes, originId);
       return changes;
     }
     if (op === 'clear') {
+      const changes = {};
+      for (const [k, v] of store.entries()) {
+        changes[k] = { oldValue: v, newValue: undefined };
+      }
       store.clear();
-      return {};
+      broadcastExtSessionStorageChanged(extId, changes, originId);
+      return changes;
     }
     return {};
   }

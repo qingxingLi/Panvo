@@ -2627,6 +2627,113 @@ test('Electron 45 fixes: isolated MV3 Service Worker bridge + native globalThis.
   await runDualPreloadScenario({ isSw: false, order: 'mv3-then-crx' });
 });
 
+test('Muse load-stall fix: cross-context storage.session broadcasts to chrome.storage.onChanged & DNR ResourceType/RuleActionType enums', async () => {
+  const museId = 'jnakhhjmpmoohbjgfccbccfoifnmbdjd';
+  const otherId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const sentToPanel = [];
+  const sentToSw = [];
+  const sentToOther = [];
+  const handlers = new Map();
+  const origLoad = Module._load;
+
+  try {
+    const fakePanelWc = {
+      isDestroyed: () => false,
+      getURL: () => `${SCHEME_EXT}${museId}/panel/index.html`,
+      send: (ch, payload) => sentToPanel.push({ ch, payload }),
+    };
+    const fakeOtherWc = {
+      isDestroyed: () => false,
+      getURL: () => `${SCHEME_EXT}${otherId}/popup.html`,
+      send: (ch, payload) => sentToOther.push({ ch, payload }),
+    };
+    const fakeMuseSw = {
+      scope: `${SCHEME_EXT}${museId}/`,
+      ipc: {
+        handle: () => {},
+        send: (ch, payload) => sentToSw.push({ ch, payload }),
+      },
+    };
+    const fakeSes = {
+      getUserAgent: () => 'Mozilla/5.0 Chrome/146.0.0.0',
+      setUserAgent: () => {},
+      extensions: { getAllExtensions: () => [] },
+      serviceWorkers: {
+        getAllRunning: () => ({ 1: { scope: `${SCHEME_EXT}${museId}/` } }),
+        getWorkerFromVersionID: () => fakeMuseSw,
+        on: () => {},
+      },
+    };
+    Module._load = function (req, parent, isMain) {
+      if (req === 'electron') {
+        return {
+          app: { isReady: () => true, getPath: () => '/tmp', getLocale: () => 'zh-CN' },
+          ipcMain: { handle: (ch, fn) => handlers.set(ch, fn), on: () => {} },
+          session: { fromPartition: () => fakeSes },
+          dialog: {},
+          net: {},
+          shell: {},
+          webContents: { getAllWebContents: () => [fakePanelWc, fakeOtherWc] },
+        };
+      }
+      return origLoad.apply(this, arguments);
+    };
+    delete require.cache[require.resolve('../src/main/ipc-extensions')];
+    const { registerExtensionsIpc } = require('../src/main/ipc-extensions');
+    registerExtensionsIpc({
+      PARTITION: 'persist:panvo',
+      store: { chromeExtensions: [], pinnedExtensions: [] },
+      wins: new Map(),
+      win: { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: () => {} } },
+      assertMainSender: () => {},
+      saveStore: () => {},
+      getAcceptLanguages: () => 'zh-CN,zh',
+    });
+
+    const sessFn = handlers.get('ext:session-storage');
+    assert.equal(typeof sessFn, 'function');
+
+    // SW writes muse.status -> main broadcasts ext:session-storage-changed to Muse panel & SW, NOT other extensions
+    const chg = sessFn({}, { op: 'set', extId: museId, originId: 'sw_1', items: { 'muse.status': { connection: { state: 'connected' } } } });
+    assert.equal(chg['muse.status'].newValue.connection.state, 'connected');
+    assert.equal(sentToPanel.length, 1);
+    assert.equal(sentToPanel[0].ch, 'ext:session-storage-changed');
+    assert.equal(sentToPanel[0].payload.extId, museId);
+    assert.equal(sentToSw.length, 1);
+    assert.equal(sentToOther.length, 0, 'must not leak session storage events to unrelated extensions');
+
+    // Panel preload receives ext:session-storage-changed and dispatches to BOTH chrome.storage.onChanged and chrome.storage.session.onChanged
+    const panelEnv = runMv3CompatInSandbox({
+      isSw: false,
+      href: `${SCHEME_EXT}${museId}/panel/index.html`,
+      ipcInvoke: async (ch, arg) => (ch === 'ext:session-storage' ? sessFn({}, arg) : { ok: true }),
+    });
+    panelEnv.chrome.runtime.id = museId;
+
+    const topEvents = [];
+    const sessEvents = [];
+    panelEnv.chrome.storage.onChanged.addListener((changes, area) => topEvents.push({ changes, area }));
+    panelEnv.chrome.storage.session.onChanged.addListener((changes, area) => sessEvents.push({ changes, area }));
+
+    // Simulate incoming broadcast from SW (different originId)
+    panelEnv.emitIpc('ext:session-storage-changed', sentToPanel[0].payload);
+    assert.equal(topEvents.length, 1, 'chrome.storage.onChanged must receive session changes from SW');
+    assert.equal(topEvents[0].area, 'session');
+    assert.equal(topEvents[0].changes['muse.status'].newValue.connection.state, 'connected');
+    assert.equal(sessEvents.length, 1, 'chrome.storage.session.onChanged must also fire');
+
+    // DNR ResourceType & RuleActionType enums required by Muse background.js
+    assert.equal(panelEnv.chrome.declarativeNetRequest.ResourceType.MAIN_FRAME, 'main_frame');
+    assert.equal(panelEnv.chrome.declarativeNetRequest.ResourceType.SUB_FRAME, 'sub_frame');
+    assert.equal(panelEnv.chrome.declarativeNetRequest.RuleActionType.BLOCK, 'block');
+    assert.ok(Object.values(panelEnv.chrome.declarativeNetRequest.ResourceType).length >= 10);
+  } finally {
+    Module._load = origLoad;
+    delete require.cache[require.resolve('../src/main/ipc-extensions')];
+  }
+});
+
+
 
 
 
