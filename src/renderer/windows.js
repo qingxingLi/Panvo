@@ -2029,6 +2029,7 @@ function renderCwsBtnState(btn,state){
     btn.title='从 Chrome 应用商店直接安装此扩展到 Panvo';
     btn.innerHTML=`${CWS_INSTALL_ICON}<span>安装到 Panvo</span>`;
   }
+  if(typeof translateDOM==='function')translateDOM(btn);
 }
 function syncCwsInstallBtn(W,rawUrl){
   const btn=W?.el?.querySelector('.wt-cws-install');
@@ -2079,7 +2080,8 @@ async function handleCwsToolbarInstall(W){
   if(r?.ok){
     renderCwsBtnState(btn,'installed');
     toast(`已安装插件：${r.name}${r.version?' v'+r.version:''}`);
-    refreshAllPinnedExtBars();
+    if(typeof syncAllExtUiState==='function')syncAllExtUiState();
+    else refreshAllPinnedExtBars();
   }else{
     renderCwsBtnState(btn,'ready');
     toast('安装失败：'+(r?.error||'请检查网络或代理设置'));
