@@ -143,11 +143,16 @@ const { normalizePanvoLocale } = require('./main/cws-crx');
 let startupLang = 'zh-CN';
 try {
   const rawCfg = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'data.json'), 'utf8'));
-  const osLoc = typeof app.getLocale === 'function' ? app.getLocale() : '';
-  startupLang = normalizePanvoLocale(rawCfg?.settings?.language || 'system', osLoc);
+  const explicitLang = String(rawCfg?.settings?.language || '').trim();
+  if (explicitLang && explicitLang.toLowerCase() !== 'system') {
+    startupLang = normalizePanvoLocale(explicitLang, '');
+  } else {
+    const envLoc = String(process.env.LC_ALL || process.env.LANG || '').trim();
+    startupLang = normalizePanvoLocale('system', envLoc);
+  }
 } catch {
-  const osLoc = typeof app.getLocale === 'function' ? app.getLocale() : '';
-  startupLang = normalizePanvoLocale('system', osLoc);
+  const envLoc = String(process.env.LC_ALL || process.env.LANG || '').trim();
+  startupLang = normalizePanvoLocale('system', envLoc);
 }
 process.env.PANVO_UI_LANG = startupLang;
 app.commandLine.appendSwitch('lang', startupLang);

@@ -185,8 +185,82 @@
     });
   }
 
-  // Pitfall guard #2: chrome.tabs missing MV3 methods & events in electron-chrome-extensions
+  // Pitfall guard #2: chrome.tabs missing MV3 methods, events & HTTP(S) fallback in electron-chrome-extensions
+  if (!chromeObj.tabs) {
+    safeDefine(chromeObj, 'tabs', {});
+  }
   if (chromeObj.tabs && typeof chromeObj.tabs === 'object') {
+    const isHttpTab = (tab) => Boolean(tab && /^https?:\/\//i.test(String(tab.url || tab.pendingUrl || '')));
+    if (ipcRenderer) {
+      const origQuery = typeof chromeObj.tabs.query === 'function' ? chromeObj.tabs.query.bind(chromeObj.tabs) : null;
+      const wrappedQuery = (queryInfo, cb) => {
+        const q = queryInfo && typeof queryInfo === 'object' ? queryInfo : {};
+        const run = async () => {
+          let nativeTabs = null;
+          if (origQuery) {
+            try {
+              nativeTabs = await new Promise((resolve, reject) => {
+                let settled = false;
+                const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+                const res = origQuery(q, (list) => {
+                  const err = chromeObj.runtime?.lastError;
+                  if (err) { settled = true; reject(new Error(err.message || 'tabs.query failed')); }
+                  else done(Array.isArray(list) ? list : []);
+                });
+                if (res && typeof res.then === 'function') {
+                  res.then(v => done(Array.isArray(v) ? v : []), reject);
+                }
+              });
+            } catch {
+              nativeTabs = null;
+            }
+          }
+          if (Array.isArray(nativeTabs) && nativeTabs.length > 0 && nativeTabs.some(isHttpTab)) {
+            return nativeTabs;
+          }
+          const hostTabs = await ipcRenderer.invoke('ext:tabs-query', q).catch(() => null);
+          if (Array.isArray(hostTabs) && hostTabs.length > 0) return hostTabs;
+          return Array.isArray(nativeTabs) ? nativeTabs : [];
+        };
+        return invokeWithCb(run(), cb);
+      };
+      try {
+        Object.defineProperty(chromeObj.tabs, 'query', { value: wrappedQuery, configurable: true, writable: true, enumerable: true });
+      } catch {}
+
+      const origGet = typeof chromeObj.tabs.get === 'function' ? chromeObj.tabs.get.bind(chromeObj.tabs) : null;
+      const wrappedGet = (tabId, cb) => {
+        const run = async () => {
+          let nativeTab = null;
+          if (origGet) {
+            try {
+              nativeTab = await new Promise((resolve, reject) => {
+                let settled = false;
+                const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+                const res = origGet(tabId, (tab) => {
+                  const err = chromeObj.runtime?.lastError;
+                  if (err) { settled = true; reject(new Error(err.message || 'tabs.get failed')); }
+                  else done(tab || null);
+                });
+                if (res && typeof res.then === 'function') {
+                  res.then(v => done(v || null), reject);
+                }
+              });
+            } catch {
+              nativeTab = null;
+            }
+          }
+          if (isHttpTab(nativeTab)) return nativeTab;
+          const hostTab = await ipcRenderer.invoke('ext:tabs-get', tabId).catch(() => null);
+          if (hostTab) return hostTab;
+          return nativeTab;
+        };
+        return invokeWithCb(run(), cb);
+      };
+      try {
+        Object.defineProperty(chromeObj.tabs, 'get', { value: wrappedGet, configurable: true, writable: true, enumerable: true });
+      } catch {}
+    }
     if (!chromeObj.tabs.group) {
       safeDefine(chromeObj.tabs, 'group', (opts, cb) => {
         const gid = opts?.groupId != null ? opts.groupId : (chromeObj.tabGroups?._allocGroup?.() ?? 1);
@@ -207,6 +281,67 @@
     for (const ev of ['onReplaced', 'onActivated', 'onCreated', 'onRemoved', 'onUpdated']) {
       if (!chromeObj.tabs[ev]) safeDefine(chromeObj.tabs, ev, makeEvent());
     }
+  }
+
+  // 2b. chrome.scripting -> IPC bridge to Panvo host (HTTP/HTTPS web pages only)
+  if (!chromeObj.scripting && ipcRenderer) {
+    const regScripts = new Map();
+    const runScripting = (op, injection) => {
+      const inj = injection && typeof injection === 'object' ? injection : {};
+      const payload = {
+        op,
+        extId: chromeObj.runtime?.id || '',
+        target: inj.target && typeof inj.target === 'object'
+          ? { tabId: inj.target.tabId, allFrames: Boolean(inj.target.allFrames) }
+          : {},
+        funcSource: typeof inj.func === 'function' ? inj.func.toString() : '',
+        args: Array.isArray(inj.args) ? inj.args : [],
+        files: Array.isArray(inj.files) ? inj.files : undefined,
+        css: typeof inj.css === 'string' ? inj.css : undefined,
+        code: typeof inj.code === 'string' ? inj.code : undefined,
+      };
+      return ipcRenderer.invoke('ext:scripting-exec', payload).then((res) => {
+        if (!res || !res.ok) throw new Error(res?.error || `scripting.${op} failed`);
+        return op === 'executeScript' ? (Array.isArray(res.results) ? res.results : []) : undefined;
+      });
+    };
+    safeDefine(chromeObj, 'scripting', {
+      executeScript(injection, cb) {
+        return invokeWithCb(runScripting('executeScript', injection), cb);
+      },
+      insertCSS(injection, cb) {
+        return invokeWithCb(runScripting('insertCSS', injection), cb);
+      },
+      removeCSS(injection, cb) {
+        return invokeWithCb(runScripting('removeCSS', injection), cb);
+      },
+      registerContentScripts(scripts, cb) {
+        for (const s of Array.isArray(scripts) ? scripts : []) {
+          if (s && s.id) regScripts.set(s.id, { ...s });
+        }
+        return invokeWithCb(Promise.resolve(), cb);
+      },
+      unregisterContentScripts(filter, cb) {
+        const ids = Array.isArray(filter?.ids) ? filter.ids : null;
+        if (ids) { for (const id of ids) regScripts.delete(id); }
+        else regScripts.clear();
+        return invokeWithCb(Promise.resolve(), cb);
+      },
+      getRegisteredContentScripts(filter, cb) {
+        let cbFn = cb;
+        let flt = filter;
+        if (typeof flt === 'function') { cbFn = flt; flt = null; }
+        const ids = Array.isArray(flt?.ids) ? new Set(flt.ids) : null;
+        const out = [...regScripts.values()].filter(s => !ids || ids.has(s.id));
+        return invokeWithCb(Promise.resolve(out), cbFn);
+      },
+      updateContentScripts(scripts, cb) {
+        for (const s of Array.isArray(scripts) ? scripts : []) {
+          if (s && s.id) regScripts.set(s.id, { ...(regScripts.get(s.id) || {}), ...s });
+        }
+        return invokeWithCb(Promise.resolve(), cb);
+      },
+    });
   }
 
   // 3. chrome.debugger -> direct IPC bridge to Panvo ext-mcp-bridge.js
