@@ -734,11 +734,70 @@
     }
 
     // Pitfall guard #3: Shared chrome.storage.session across Service Worker <-> Panel frames
-    // Backed by main-process per-extension in-memory Map (auto-cleared on Panvo restart).
+    // Backed by main-process per-extension in-memory Map (auto-cleared on Panvo restart),
+    // broadcasting changes to both chrome.storage.session.onChanged and chrome.storage.onChanged.
     if (chromeObj.storage && !chromeObj.storage.session) {
-      const extId = () => chromeObj.runtime?.id || 'default';
+      const extId = () => chromeObj.runtime?.id || (typeof location !== 'undefined' && location.protocol === 'chrome-extension:' ? location.hostname : '') || 'default';
+      const originId = `${isSwCtx ? 'sw' : 'fr'}_${Math.random().toString(36).slice(2, 10)}`;
       const localMem = new Map();
       const onChanged = makeEvent();
+      const topOnChangedListeners = new Set();
+      if (chromeObj.storage.onChanged && typeof chromeObj.storage.onChanged.addListener === 'function') {
+        const origTop = chromeObj.storage.onChanged;
+        const origAdd = origTop.addListener.bind(origTop);
+        const origRemove = typeof origTop.removeListener === 'function' ? origTop.removeListener.bind(origTop) : null;
+        const origHas = typeof origTop.hasListener === 'function' ? origTop.hasListener.bind(origTop) : null;
+        const origHasAny = typeof origTop.hasListeners === 'function' ? origTop.hasListeners.bind(origTop) : null;
+        const wrappedTopOnChanged = {
+          addListener(fn) {
+            if (typeof fn !== 'function') return;
+            topOnChangedListeners.add(fn);
+            try { origAdd(fn); } catch {}
+          },
+          removeListener(fn) {
+            topOnChangedListeners.delete(fn);
+            if (origRemove) { try { origRemove(fn); } catch {} }
+          },
+          hasListener(fn) {
+            return topOnChangedListeners.has(fn) || Boolean(origHas && origHas(fn));
+          },
+          hasListeners() {
+            return topOnChangedListeners.size > 0 || Boolean(origHasAny && origHasAny());
+          },
+        };
+        try {
+          Object.defineProperty(chromeObj.storage, 'onChanged', {
+            value: wrappedTopOnChanged,
+            configurable: true,
+            writable: true,
+            enumerable: true,
+          });
+        } catch {
+          try { chromeObj.storage.onChanged = wrappedTopOnChanged; } catch {}
+        }
+      } else if (!chromeObj.storage.onChanged) {
+        safeDefine(chromeObj.storage, 'onChanged', {
+          addListener(fn) { if (typeof fn === 'function') topOnChangedListeners.add(fn); },
+          removeListener(fn) { topOnChangedListeners.delete(fn); },
+          hasListener(fn) { return topOnChangedListeners.has(fn); },
+          hasListeners() { return topOnChangedListeners.size > 0; },
+        });
+      }
+      const emitSessionChanges = (changes) => {
+        if (!changes || !Object.keys(changes).length) return;
+        onChanged._emit(changes, 'session');
+        for (const fn of [...topOnChangedListeners]) {
+          try { fn(changes, 'session'); } catch {}
+        }
+      };
+      try {
+        bridge.onSessionStorageChanged?.((evt) => {
+          if (!evt || typeof evt !== 'object') return;
+          if (evt.originId && evt.originId === originId) return;
+          if (evt.extId && String(evt.extId).toLowerCase() !== String(extId()).toLowerCase()) return;
+          emitSessionChanges(evt.changes);
+        });
+      } catch {}
       safeDefine(chromeObj.storage, 'session', {
         get(keys, cb) {
           if (hasInvoke) {
@@ -762,8 +821,8 @@
         set(items, cb) {
           if (hasInvoke) {
             return invokeWithCb(
-              invoke('ext:session-storage', { op: 'set', extId: extId(), items: items || {} }).then((changes) => {
-                if (changes && Object.keys(changes).length) onChanged._emit(changes, 'session');
+              invoke('ext:session-storage', { op: 'set', extId: extId(), originId, items: items || {} }).then((changes) => {
+                emitSessionChanges(changes);
               }),
               cb
             );
@@ -774,15 +833,15 @@
               changes[k] = { oldValue: localMem.get(k), newValue: v };
               localMem.set(k, v);
             }
-            if (Object.keys(changes).length) onChanged._emit(changes, 'session');
+            emitSessionChanges(changes);
           }
           return invokeWithCb(Promise.resolve(), cb);
         },
         remove(keys, cb) {
           if (hasInvoke) {
             return invokeWithCb(
-              invoke('ext:session-storage', { op: 'remove', extId: extId(), keys }).then((changes) => {
-                if (changes && Object.keys(changes).length) onChanged._emit(changes, 'session');
+              invoke('ext:session-storage', { op: 'remove', extId: extId(), originId, keys }).then((changes) => {
+                emitSessionChanges(changes);
               }),
               cb
             );
@@ -795,17 +854,22 @@
               localMem.delete(k);
             }
           }
-          if (Object.keys(changes).length) onChanged._emit(changes, 'session');
+          emitSessionChanges(changes);
           return invokeWithCb(Promise.resolve(), cb);
         },
         clear(cb) {
           if (hasInvoke) {
             return invokeWithCb(
-              invoke('ext:session-storage', { op: 'clear', extId: extId() }).then(() => undefined),
+              invoke('ext:session-storage', { op: 'clear', extId: extId(), originId }).then((changes) => {
+                emitSessionChanges(changes);
+              }),
               cb
             );
           }
+          const changes = {};
+          for (const [k, v] of localMem.entries()) changes[k] = { oldValue: v, newValue: undefined };
           localMem.clear();
+          emitSessionChanges(changes);
           return invokeWithCb(Promise.resolve(), cb);
         },
         setAccessLevel(_opts, cb) {
@@ -848,6 +912,31 @@
       const sesRules = new Map();
       const enabledRulesets = new Set();
       safeDefine(chromeObj, 'declarativeNetRequest', {
+        ResourceType: {
+          MAIN_FRAME: 'main_frame',
+          SUB_FRAME: 'sub_frame',
+          STYLESHEET: 'stylesheet',
+          SCRIPT: 'script',
+          IMAGE: 'image',
+          FONT: 'font',
+          OBJECT: 'object',
+          XMLHTTPREQUEST: 'xmlhttprequest',
+          PING: 'ping',
+          CSP_REPORT: 'csp_report',
+          MEDIA: 'media',
+          WEBSOCKET: 'websocket',
+          WEBTRANSPORT: 'webtransport',
+          WEBBUNDLE: 'webbundle',
+          OTHER: 'other',
+        },
+        RuleActionType: {
+          BLOCK: 'block',
+          REDIRECT: 'redirect',
+          ALLOW: 'allow',
+          UPGRADE_SCHEME: 'upgradeScheme',
+          MODIFY_HEADERS: 'modifyHeaders',
+          ALLOW_ALL_REQUESTS: 'allowAllRequests',
+        },
         MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES: 5000,
         MAX_NUMBER_OF_DYNAMIC_RULES: 30000,
         MAX_NUMBER_OF_SESSION_RULES: 5000,
@@ -1333,6 +1422,9 @@
       onDownloadsEvent: ipcRenderer
         ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('ext:downloads-event', (_e, payload) => { try { fn(payload); } catch {} }); }
         : null,
+      onSessionStorageChanged: ipcRenderer
+        ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('ext:session-storage-changed', (_e, payload) => { try { fn(payload); } catch {} }); }
+        : null,
       onI18nUpdated: ipcRenderer
         ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('crx-i18n-updated', (_e, payload) => { try { fn(payload); } catch {} }); }
         : null,
@@ -1373,6 +1465,9 @@
       : null,
     onDownloadsEvent: ipcRenderer
       ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('ext:downloads-event', (_e, payload) => { try { fn(payload); } catch {} }); }
+      : null,
+    onSessionStorageChanged: ipcRenderer
+      ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('ext:session-storage-changed', (_e, payload) => { try { fn(payload); } catch {} }); }
       : null,
     onI18nUpdated: ipcRenderer
       ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('crx-i18n-updated', (_e, payload) => { try { fn(payload); } catch {} }); }
