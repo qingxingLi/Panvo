@@ -930,6 +930,7 @@ function initExtSidePanel(ctx, state) {
     const ax = anchor && typeof anchor.x === 'number' ? anchor.x + (anchor.width || 28) : (cb.width - 12);
     const ay = anchor && typeof anchor.y === 'number' ? anchor.y + (anchor.height || 28) + 6 : 44;
     let curX = -1, curY = -1, curW = 0, curH = 0, shown = false;
+    let naturalW = initW, naturalH = initH, currentZoom = 1, lastSetBoundsAt = 0;
     let liveFollowBounds = null;
     const getTargetWinBounds = () => {
       if (liveFollowBounds && Number(liveFollowBounds.width) >= 160 && Number(liveFollowBounds.height) >= 120) {
@@ -940,7 +941,7 @@ function initExtSidePanel(ctx, state) {
       if (tb && Number(tb.width) >= 160 && Number(tb.height) >= 120) return tb;
       return null;
     };
-    const place = (w, h, force = false) => {
+    const place = (w, h, force = false, fromFollow = false) => {
       if (state.extPopupView !== view || !ctx.win || ctx.win.isDestroyed()) return;
       if (state.extPopupPinned) { positionExtDrawer(); return; }
       const b = ctx.win.getContentBounds();
@@ -956,17 +957,24 @@ function initExtSidePanel(ctx, state) {
         layoutMuseViews(px, py, pw, ph);
         return;
       }
+      if (!fromFollow && w && h) {
+        naturalW = Math.max(200, Math.min(480, Math.round(w)));
+        naturalH = Math.max(100, Math.min(620, Math.round(h)));
+      }
       const tb = getTargetWinBounds();
-      const maxW = tb
-        ? Math.min(480, Math.max(200, Math.round(tb.width - 16)), Math.max(200, b.width - 16))
+      const availW = tb
+        ? Math.min(480, Math.max(160, Math.round(tb.width - 16)), Math.max(160, b.width - 16))
         : Math.min(480, Math.max(220, b.width - 20));
-      const maxH = tb
-        ? Math.min(620, Math.max(160, Math.round(tb.height - 16)), Math.max(160, b.height - 48))
+      const availH = tb
+        ? Math.min(620, Math.max(120, Math.round(tb.height - 16)), Math.max(120, b.height - 48))
         : Math.min(620, Math.max(160, b.height - ay - 16));
-      const minW = Math.min(200, maxW);
-      const minH = Math.min(100, maxH);
-      pw = Math.max(minW, Math.min(maxW, Math.round(w || initW)));
-      ph = Math.max(minH, Math.min(maxH, Math.round(h || initH)));
+      const reqW = Math.max(200, Math.min(480, Math.round(naturalW || initW)));
+      const reqH = Math.max(100, Math.min(620, Math.round(naturalH || initH)));
+      const fitScale = tb
+        ? Math.max(0.62, Math.min(1, availW / reqW, availH / reqH))
+        : 1;
+      pw = Math.max(Math.min(160, availW), Math.min(availW, Math.round(reqW * fitScale)));
+      ph = Math.max(Math.min(100, availH), Math.min(availH, Math.round(reqH * fitScale)));
       if (tb) {
         const winLeft = Math.max(8, Math.round(tb.x + 8));
         const winRightMax = Math.min(b.width - pw - 8, Math.round(tb.x + tb.width - pw - 8));
@@ -982,8 +990,17 @@ function initExtSidePanel(ctx, state) {
         px = Math.max(12, Math.min(b.width - pw - 12, Math.round(ax - pw)));
         py = Math.max(40, Math.min(b.height - ph - 12, Math.round(ay)));
       }
-      if (!force && curW && curX === px && curY === py && Math.abs(pw - curW) <= 4 && Math.abs(ph - curH) <= 4) return;
+      const zoomChanged = Math.abs(fitScale - currentZoom) >= 0.015;
+      const sizeUnchanged = fromFollow
+        ? (curW === pw && curH === ph)
+        : (Math.abs(pw - curW) <= 4 && Math.abs(ph - curH) <= 4);
+      if (!force && !zoomChanged && curW && curX === px && curY === py && sizeUnchanged) return;
       curX = px; curY = py; curW = pw; curH = ph;
+      lastSetBoundsAt = Date.now();
+      if (zoomChanged && !view.webContents.isDestroyed()) {
+        currentZoom = fitScale;
+        try { view.webContents.setZoomFactor(fitScale); } catch {}
+      }
       if (state.extPopupFrameView && !state.extPopupFrameView.webContents.isDestroyed()) {
         state.extPopupFrameView.setBounds({
           x: px - 1 - POPUP_FRAME_PAD_X,
@@ -995,7 +1012,7 @@ function initExtSidePanel(ctx, state) {
       view.setBounds({ x: px, y: py, width: pw, height: ph });
     };
     if (!useHostShell) {
-      view._repositionNormalPopup = () => place(curW || initW, curH || initH, true);
+      view._repositionNormalPopup = () => place(naturalW || initW, naturalH || initH, true, true);
       view._followNormalPopupBounds = (rect) => {
         if (rect && Number(rect.width) >= 160 && Number(rect.height) >= 120) {
           liveFollowBounds = {
@@ -1004,7 +1021,7 @@ function initExtSidePanel(ctx, state) {
             width: Math.round(Number(rect.width) || 0),
             height: Math.round(Number(rect.height) || 0),
           };
-          place(curW || initW, curH || initH, false);
+          place(naturalW || initW, naturalH || initH, false, true);
         }
       };
     }
@@ -2077,7 +2094,9 @@ function initExtSidePanel(ctx, state) {
       if (cu && !cu.startsWith('javascript:') && cu !== 'about:blank' && ctx.win && !ctx.win.isDestroyed()) {
         ctx.win.webContents.send('open-window', isMuse ? { url: cu, profileId: '', forceNew: true } : { url: cu });
         if (!state.extPopupPinned) {
-          setTimeout(() => { if (state.extPopupView === view && !state.extPopupPinned) closeExtPopupView(); }, 0);
+          try { view.setVisible(false); } catch {}
+          try { state.extPopupFrameView?.setVisible(false); } catch {}
+          setTimeout(() => { if (state.extPopupView === view && !state.extPopupPinned) closeExtPopupView(); }, 80);
         }
         if (isMuse) {
           Promise.resolve(state.hooks.isMuseDrawerSignedIn?.()).catch(() => false).then(signedIn => {
@@ -2088,7 +2107,13 @@ function initExtSidePanel(ctx, state) {
       return { action: 'deny' };
     });
     pwc.on('close', () => {
-      if (state.extPopupView === view) closeExtPopupView();
+      if (state.extPopupView !== view) return;
+      try { view.setVisible(false); } catch {}
+      try { state.extPopupFrameView?.setVisible(false); } catch {}
+      // Defer webContents.destroy() briefly so concurrent chrome.runtime.openOptionsPage / tabs.create IPC settles first
+      setTimeout(() => {
+        if (state.extPopupView === view) closeExtPopupView();
+      }, 180);
     });
     pwc.on('before-input-event', (ev, input) => {
       if (ctx.isMuseDrawerShortcut?.(input)) {
@@ -2123,38 +2148,68 @@ function initExtSidePanel(ctx, state) {
             const r = el.getBoundingClientRect();
             return r.width > 1 && r.height > 1;
           };
+          const vw = window.innerWidth || 0;
+          const vh = window.innerHeight || 0;
           const bdCs = getComputedStyle(bd);
+          const deCs = getComputedStyle(de);
           const padR = parsePx(bdCs.paddingRight) + parsePx(bdCs.marginRight);
           const padB = parsePx(bdCs.paddingBottom) + parsePx(bdCs.marginBottom);
           const kids = [...bd.children].filter(isVis);
           let targets = kids;
           if (kids.length === 1 && kids[0].children.length > 0) {
             const r0 = kids[0].getBoundingClientRect();
-            if (r0.width >= window.innerWidth - 2) {
+            if (r0.width >= vw - 2) {
               const sub = [...kids[0].children].filter(isVis);
               if (sub.length) targets = sub;
             }
           }
-          let maxR = 0, maxB = 0;
+          let nonFullMaxR = 0, nonFullMaxB = 0;
           for (const el of targets) {
             const r = el.getBoundingClientRect();
             const cs = getComputedStyle(el);
-            const right = r.right + parsePx(cs.marginRight);
-            const bottom = r.bottom + parsePx(cs.marginBottom);
-            if (right > maxR) maxR = right;
-            if (bottom > maxB) maxB = bottom;
+            const fillsW = r.left <= 2 && Math.abs(r.width - vw) <= 3;
+            const fillsH = r.top <= 2 && Math.abs(r.height - vh) <= 3;
+            if (!fillsW) {
+              const right = r.right + parsePx(cs.marginRight);
+              if (right > nonFullMaxR) nonFullMaxR = right;
+            }
+            if (!fillsH) {
+              const bottom = r.bottom + parsePx(cs.marginBottom);
+              if (bottom > nonFullMaxB) nonFullMaxB = bottom;
+            }
           }
-          const explicitW = Math.max(parsePx(bd.style.width), parsePx(de.style.width), parsePx(bdCs.minWidth));
-          const scrollW = bd.scrollWidth > window.innerWidth + 2 ? bd.scrollWidth : 0;
-          const scrollH = bd.scrollHeight > window.innerHeight + 2 ? bd.scrollHeight : 0;
-          const w = Math.ceil(Math.max(maxR + padR, explicitW, scrollW));
-          const h = Math.ceil(Math.max(maxB + padB, scrollH));
+          const explicitW = Math.max(
+            /px$/i.test(bd.style.width || '') ? parsePx(bd.style.width) : 0,
+            /px$/i.test(de.style.width || '') ? parsePx(de.style.width) : 0,
+            parsePx(bdCs.minWidth),
+            parsePx(deCs.minWidth)
+          );
+          const overflowW = Math.max(bd.scrollWidth || 0, de.scrollWidth || 0);
+          const overflowH = Math.max(bd.scrollHeight || 0, de.scrollHeight || 0);
+          let w;
+          if (overflowW > vw + 2) {
+            w = overflowW;
+          } else if (explicitW >= 180) {
+            w = explicitW;
+          } else if (nonFullMaxR >= 180 && nonFullMaxR + padR < vw - 2) {
+            w = nonFullMaxR + padR;
+          } else {
+            w = vw;
+          }
+          let h;
+          if (overflowH > vh + 2) {
+            h = overflowH;
+          } else if (nonFullMaxB >= 80 && nonFullMaxB + padB < vh - 2) {
+            h = nonFullMaxB + padB;
+          } else {
+            h = vh;
+          }
           const hasContent = Boolean((bd.innerText || '').trim().length > 0 || targets.length > 0);
           window.__panvoPopupSizeDirty = false;
-          return { w, h, hasContent };
+          return { w: Math.ceil(w), h: Math.ceil(h), hasContent };
         })()`).then(sz => {
           if (sz && sz.w >= 120 && sz.h >= 60) {
-            place(sz.w + 2, sz.h + 2, force);
+            place(sz.w, sz.h, force, false);
           }
           if (sz?.hasContent) state.extPopupContentReady = true;
           reveal();
@@ -2209,24 +2264,23 @@ function initExtSidePanel(ctx, state) {
         window.__panvoPopupRoInstalled = true;
         window.__panvoPopupSizeDirty = true;
         const mark = () => { window.__panvoPopupSizeDirty = true; };
-        if (typeof ResizeObserver !== 'undefined' && document.body) {
-          const ro = new ResizeObserver(mark);
-          ro.observe(document.body);
-          for (const el of document.body.children) { try { ro.observe(el); } catch {} }
-        }
+        // Observe DOM structure changes only (NOT ResizeObserver on body, which loops on viewport setBounds)
         if (typeof MutationObserver !== 'undefined' && document.body) {
           const mo = new MutationObserver(mark);
-          mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+          mo.observe(document.body, { childList: true, subtree: true, characterData: true });
         }
       })()`).catch(() => {});
       if (!normalResizePoll) {
         pwc.once('destroyed', stopNormalResizePoll);
         normalResizePoll = setInterval(() => {
           if (state.extPopupView !== view || pwc.isDestroyed()) { stopNormalResizePoll(); return; }
+          if (Date.now() - lastSetBoundsAt < 350) return;
           pwc.executeJavaScript('Boolean(window.__panvoPopupSizeDirty)').then((dirty) => {
-            if (dirty && state.extPopupView === view && !pwc.isDestroyed()) fitSize(false);
+            if (dirty && state.extPopupView === view && !pwc.isDestroyed() && (Date.now() - lastSetBoundsAt >= 350)) {
+              fitSize(false);
+            }
           }).catch(() => {});
-        }, 220);
+        }, 260);
       }
     };
     let museRevealPoll = null;

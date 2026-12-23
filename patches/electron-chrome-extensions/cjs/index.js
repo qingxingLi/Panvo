@@ -2284,10 +2284,13 @@ import_debug8.default.formatters.r = (value) => {
   return value ? JSON.stringify(value, shortenValues, "  ") : value;
 };
 var getSessionFromEvent = (event) => {
-  if (event.type === "service-worker") {
-    return event.session;
-  } else {
-    return event.sender.session;
+  try {
+    if (event?.type === "service-worker") {
+      return event.session;
+    }
+    return event?.sender && !event.sender.isDestroyed?.() ? event.sender.session : void 0;
+  } catch {
+    return void 0;
   }
 };
 var d8 = (0, import_debug8.default)("electron-chrome-extensions:router");
@@ -2365,20 +2368,23 @@ var gRoutingDelegate;
 var RoutingDelegate = class _RoutingDelegate {
   constructor() {
     this.sessionMap = /* @__PURE__ */ new WeakMap();
+    this.defaultObserver = null;
     this.workers = /* @__PURE__ */ new WeakSet();
     this.onRouterMessage = async (event, extensionId, handlerName, ...args) => {
       d8(`received '${handlerName}'`, args);
-      const observer = this.sessionMap.get(getSessionFromEvent(event));
+      const ses = getSessionFromEvent(event);
+      const observer = (ses && this.sessionMap.get(ses)) || this.defaultObserver;
       return observer?.onExtensionMessage(event, extensionId, handlerName, ...args);
     };
     this.onRemoteMessage = async (event, sessionPartition, handlerName, ...args) => {
       d8(`received remote '${handlerName}' for '${sessionPartition}'`, args);
       const ses = sessionPartition === DEFAULT_SESSION ? getSessionFromEvent(event) : resolvePartition(sessionPartition);
-      const observer = this.sessionMap.get(ses);
+      const observer = (ses && this.sessionMap.get(ses)) || this.defaultObserver;
       return observer?.onExtensionMessage(event, void 0, handlerName, ...args);
     };
     this.onAddListener = (event, extensionId, eventName) => {
-      const observer = this.sessionMap.get(getSessionFromEvent(event));
+      const ses = getSessionFromEvent(event);
+      const observer = (ses && this.sessionMap.get(ses)) || this.defaultObserver;
       const listener = event.type === "frame" ? {
         type: event.type,
         extensionId,
@@ -2390,7 +2396,8 @@ var RoutingDelegate = class _RoutingDelegate {
       return observer?.addListener(listener, extensionId, eventName);
     };
     this.onRemoveListener = (event, extensionId, eventName) => {
-      const observer = this.sessionMap.get(getSessionFromEvent(event));
+      const ses = getSessionFromEvent(event);
+      const observer = (ses && this.sessionMap.get(ses)) || this.defaultObserver;
       const listener = event.type === "frame" ? {
         type: event.type,
         extensionId,
@@ -2411,6 +2418,7 @@ var RoutingDelegate = class _RoutingDelegate {
   }
   addObserver(observer) {
     this.sessionMap.set(observer.session, observer);
+    this.defaultObserver = observer;
     const maybeListenForWorkerEvents = ({
       runningStatus,
       versionId
@@ -2572,7 +2580,7 @@ var ExtensionRouter = class {
   }
   async onExtensionMessage(event, extensionId, handlerName, ...args) {
     const { session: session2 } = this;
-    const eventSession = getSessionFromEvent(event);
+    const eventSession = getSessionFromEvent(event) || session2;
     const eventSessionExtensions = eventSession.extensions || eventSession;
     const handler = this.getHandler(handlerName);
     if (eventSession !== session2 && !handler.allowRemote) {

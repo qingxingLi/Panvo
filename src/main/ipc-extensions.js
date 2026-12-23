@@ -41,13 +41,23 @@ function registerExtensionsIpc(ctx) {
   }
 
   function resolveExtDisplayName(x) {
-    const raw = String(x?.name || x?.manifest?.name || '').trim();
+    let raw = String(x?.manifest?.name || x?.name || '').trim();
+    if (x?.path && !/^__MSG_.+__$/.test(raw)) {
+      try {
+        const diskManifest = JSON.parse(fs.readFileSync(path.join(x.path, 'manifest.json'), 'utf8'));
+        if (typeof diskManifest?.name === 'string' && /^__MSG_.+__$/.test(diskManifest.name.trim())) {
+          raw = diskManifest.name.trim();
+        }
+      } catch {}
+    }
     const m = raw.match(/^__MSG_(.+)__$/);
-    if (!m || !x?.path) return raw || path.basename(x?.path || '扩展');
+    if (!m || !x?.path) return String(x?.name || raw || path.basename(x?.path || '扩展')).trim();
     const key = m[1];
     const defLoc = x?.manifest?.default_locale || 'en';
-    const panvoLang = ctx.store?.settings?.language || 'system';
-    const osLoc = typeof app?.getLocale === 'function' ? app.getLocale() : '';
+    const panvoLang = ctx.store?.settings?.language || process.env.PANVO_UI_LANG || 'system';
+    const osLoc = typeof app?.getPreferredSystemLanguages === 'function'
+      ? (app.getPreferredSystemLanguages()[0] || (typeof app?.getLocale === 'function' ? app.getLocale() : ''))
+      : (typeof app?.getLocale === 'function' ? app.getLocale() : '');
     const locales = getLocalePriorityList(panvoLang, defLoc, osLoc);
     for (const loc of locales) {
       if (!loc) continue;
@@ -59,7 +69,7 @@ function registerExtensionsIpc(ctx) {
         if (hit?.message) return String(hit.message).trim();
       } catch {}
     }
-    return raw;
+    return String(x?.name || raw).trim();
   }
 
   function resolveExtIconDataUrl(x) {
@@ -959,7 +969,84 @@ function registerExtensionsIpc(ctx) {
     }
   });
 
-  Object.assign(ctx, { findManifestDir });
+  let extLangReloadRunning = false;
+  let extLangReloadPending = null;
+  async function reloadExtensionsForLanguage(normLang) {
+    if (extLangReloadRunning) {
+      extLangReloadPending = normLang;
+      return { ok: true, queued: true };
+    }
+    extLangReloadRunning = true;
+    try {
+      const ses = session.fromPartition(ctx.PARTITION);
+      const extApi = ses.extensions || ses;
+      if (!extApi || typeof extApi.getAllExtensions !== 'function' || typeof extApi.removeExtension !== 'function' || typeof extApi.loadExtension !== 'function') {
+        return { ok: false, error: 'extension reload API unavailable' };
+      }
+      const loaded = extApi.getAllExtensions() || [];
+      const targets = loaded
+        .filter(x => x && x.id && x.path && fs.existsSync(x.path))
+        .map(x => ({ id: x.id, path: x.path }));
+      if (!targets.length) {
+        emitExtChanged('language-reload', '');
+        return { ok: true, reloaded: 0 };
+      }
+
+      const prevPopup = ctx.extPopupMeta ? { ...ctx.extPopupMeta } : null;
+      const openExtTabs = [];
+      for (const t of ctx.wins.values()) {
+        const wc = t?.view?.webContents;
+        if (!wc || wc.isDestroyed()) continue;
+        const u = String(wc.getURL?.() || t.url || '');
+        if (u.startsWith(EXT_SCHEME)) openExtTabs.push({ wc, url: u });
+      }
+      if (ctx.extPopupView) {
+        try { ctx.closeExtPopupView?.(); } catch {}
+      }
+
+      for (const item of targets) {
+        try { extApi.removeExtension(item.id); } catch {}
+      }
+      await new Promise(r => setTimeout(r, 80));
+
+      let reloaded = 0;
+      for (const item of targets) {
+        try {
+          await extApi.loadExtension(item.path, { allowFileAccess: true });
+          reloaded++;
+        } catch (err) {
+          console.warn('[ext] language reload failed:', item.path, err?.message || err);
+        }
+      }
+
+      try { ctx.refreshNetAdBlockSessions?.(); } catch {}
+      ensureCompatSwIpcWired();
+
+      for (const tab of openExtTabs) {
+        if (tab.wc && !tab.wc.isDestroyed()) {
+          try { tab.wc.loadURL(tab.url).catch(() => {}); } catch {}
+        }
+      }
+
+      if (prevPopup && prevPopup.pinned && prevPopup.extId && prevPopup.isSidePanel) {
+        setTimeout(() => {
+          try { ctx.openExtSidePanel?.(prevPopup.extId, { forceOpen: true }); } catch {}
+        }, 160);
+      }
+
+      emitExtChanged('language-reload', '');
+      return { ok: true, reloaded };
+    } finally {
+      extLangReloadRunning = false;
+      if (extLangReloadPending) {
+        const next = extLangReloadPending;
+        extLangReloadPending = null;
+        reloadExtensionsForLanguage(next).catch(() => {});
+      }
+    }
+  }
+
+  Object.assign(ctx, { findManifestDir, reloadExtensionsForLanguage });
 }
 
 module.exports = { registerExtensionsIpc };

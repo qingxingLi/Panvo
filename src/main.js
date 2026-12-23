@@ -361,7 +361,16 @@ app.whenReady().then(async () => {
           const isExtPage = String(u).startsWith('chrome-extension://');
           const museExt = ctx.findMuseExtension?.();
           const museId = String(museExt?.id || '').toLowerCase();
-          const openerUrl = String(details?.openerTab?.getURL?.() || details?.sender?.getURL?.() || '').toLowerCase();
+          let openerUrl = '';
+          try {
+            const openerWc = details?.openerTab;
+            const senderWc = details?.sender;
+            openerUrl = String(
+              (openerWc && !openerWc.isDestroyed?.() ? openerWc.getURL?.() : '')
+              || (senderWc && !senderWc.isDestroyed?.() ? senderWc.getURL?.() : '')
+              || ''
+            ).toLowerCase();
+          } catch {}
           const fromMuse = !!museId && (
             openerUrl.startsWith(`chrome-extension://${museId}/`)
             || (ctx.extPopupView && !ctx.extPopupView.webContents.isDestroyed() && String(ctx.extPopupView.webContents.getURL() || '').toLowerCase().startsWith(`chrome-extension://${museId}/`))
@@ -374,7 +383,7 @@ app.whenReady().then(async () => {
           const newId = ctx.createWin(u, undefined, undefined, undefined, profId, { extBackground: isBg });
           const nt = wins.get(newId);
           if (!isBg && nt?.view?.webContents) {
-            ctx.closeUnpinnedExtPopup?.();
+            setTimeout(() => { ctx.closeUnpinnedExtPopup?.(); }, 40);
             revealExtTab(nt.view.webContents, true);
           }
           return [nt.view.webContents, ctx.win];
