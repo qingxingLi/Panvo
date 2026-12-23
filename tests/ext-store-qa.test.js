@@ -1592,5 +1592,258 @@ test('Round 5 Red Line 4: Extension locale adaptation & Settings/Trash tri-lingu
   }
 });
 
+test('Blocker 1 Fix: MV3 permissions matcher, Main World contextIsolated bridge, SW IPC & cmdChannel filtering', async () => {
+  const cjsPatch = fs.readFileSync(path.join(ROOT, 'patches', 'electron-chrome-extensions', 'cjs', 'index.js'), 'utf8');
+  const preloadPatch = fs.readFileSync(path.join(ROOT, 'patches', 'electron-chrome-extensions', 'chrome-extension-api.preload.js'), 'utf8');
+  const ipcExtSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-extensions.js'), 'utf8');
+
+  assert.match(cjsPatch, /var originMatchesPattern = \(/);
+  assert.match(cjsPatch, /var isInternalPanvoCmdUrl = \(/);
+  assert.match(cjsPatch, /highlighted:\s*isActive/);
+  assert.match(cjsPatch, /resolvePanvoI18nConfig/);
+  assert.match(preloadPatch, /defineProperty\(target, prop, descriptor\)/);
+  assert.match(preloadPatch, /crx-i18n-updated/);
+  assert.match(ipcExtSrc, /ctx\.wins\.entries\(\)/);
+  assert.match(ipcExtSrc, /getWorkerFromVersionID/);
+
+  // Simulate Electron contextIsolated=true frame for mv3-compat-preload.js
+  const mv3Src = fs.readFileSync(path.join(ROOT, 'src', 'mv3-compat-preload.js'), 'utf8');
+  const invoked = [];
+  const mainWorldGlobal = {
+    location: { href: 'chrome-extension://nfbccefndfijiikpflklldkdnfkcblge/popup.html' },
+    navigator: { language: 'zh-CN' },
+    document: { readyState: 'complete', querySelectorAll: () => [], addEventListener() {}, documentElement: null },
+    chrome: {
+      runtime: { id: 'nfbccefndfijiikpflklldkdnfkcblge', getManifest: () => ({ host_permissions: ['<all_urls>'] }) },
+      tabs: {},
+      storage: {},
+    },
+    window: { addEventListener() {} },
+    Promise,
+    Set,
+    Map,
+    Object,
+    Array,
+    Error,
+    RegExp,
+    Math,
+    String,
+    Boolean,
+    Number,
+    queueMicrotask,
+    setInterval: () => 1,
+    clearInterval: () => {},
+  };
+  mainWorldGlobal.globalThis = mainWorldGlobal;
+
+  const preloadCtx = {
+    location: mainWorldGlobal.location,
+    process: { type: 'renderer', contextIsolated: true, platform: 'darwin', arch: 'arm64', env: { PANVO_UI_LANG: 'en-US' } },
+    require: (id) => {
+      if (id === 'electron') {
+        return {
+          ipcRenderer: {
+            invoke: async (ch, ...args) => {
+              invoked.push([ch, ...args]);
+              if (ch === 'ext:tabs-query') return [{ id: 13, active: true, url: 'https://www.google.com/' }];
+              return { ok: true };
+            },
+            on() {},
+          },
+          contextBridge: {
+            exposeInMainWorld: (key, val) => { mainWorldGlobal[key] = val; },
+            executeInMainWorld: ({ func }) => {
+              vm.runInNewContext(`(${func.toString()})();`, mainWorldGlobal);
+            },
+          },
+        };
+      }
+      return require(id);
+    },
+    Set,
+    String,
+    Boolean,
+    Promise,
+    Error,
+  };
+  preloadCtx.globalThis = preloadCtx;
+
+  vm.runInNewContext(mv3Src, preloadCtx);
+  assert.equal(mainWorldGlobal.__panvoMv3CompatInstalled, true, 'mv3-compat must install in Main World under contextIsolation');
+  assert.equal(mainWorldGlobal.__panvoMv3Bridge, undefined, 'temporary __panvoMv3Bridge must be deleted from Main World');
+  assert.equal(typeof mainWorldGlobal.chrome.scripting?.executeScript, 'function');
+  assert.equal(typeof mainWorldGlobal.chrome.storage?.session?.get, 'function');
+  const tabs = await mainWorldGlobal.chrome.tabs.query({ active: true, currentWindow: true });
+  assert.equal(tabs.length, 1);
+  assert.equal(tabs[0].url, 'https://www.google.com/');
+  assert.equal(mainWorldGlobal.chrome.i18n.getUILanguage(), 'en-US');
+});
+
+test('Blocker 2 Fix: normal popup closes on capture-phase pointerdown/window actions and clamps inside window bounds', () => {
+  const popSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'window-pop.js'), 'utf8');
+  const winSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'windows.js'), 'utf8');
+  const ipcWinSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-windows.js'), 'utf8');
+  const sidePanelSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ext-side-panel.js'), 'utf8');
+
+  assert.match(popSrc, /document\.addEventListener\('pointerdown',[\s\S]+?\},true\);/);
+  assert.match(winSrc, /function dragWindow[\s\S]{0,400}api\.closeExtPopup\?\.\(\)/);
+  assert.match(winSrc, /function resizeWindow[\s\S]{0,400}api\.closeExtPopup\?\.\(\)/);
+  assert.match(ipcWinSrc, /ctx\.closeUnpinnedExtPopup\?\.\(\)/);
+  assert.match(ipcWinSrc, /ctx\.repositionMuseViews\?\.\(\)/);
+  assert.match(sidePanelSrc, /curX === px && curY === py/);
+  assert.match(sidePanelSrc, /winRightMax >= winLeft/);
+});
+
+test('Blocker 3 Fix: CWS icon fetch supports session fetchImpl and store cards reveal loaded icons & white fallback SVG', async () => {
+  const os = require('node:os');
+  const { fetchAndCacheCwsIcon } = require('../src/main/ext-storage-clean');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-cws-icon-test-'));
+  try {
+    const sampleId = 'bpoadfkcbjbfhfodiogcnhhhpibjhbnh';
+    const pngBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      ...Array(220).fill(0x00),
+    ]);
+    const fetchedUrls = [];
+    const mockFetch = async (url) => {
+      fetchedUrls.push(url);
+      if (url.includes('chromewebstore.google.com')) {
+        const html = '<html><head><meta property="og:image" content="https://lh3.googleusercontent.com/mock-icon=s128"></head></html>';
+        return {
+          ok: true,
+          status: 200,
+          url,
+          arrayBuffer: async () => Buffer.from(html, 'utf8'),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        url,
+        arrayBuffer: async () => pngBytes,
+      };
+    };
+    const dataUrl = await fetchAndCacheCwsIcon(sampleId, '', tmpDir, { fetchImpl: mockFetch });
+    assert.ok(dataUrl.startsWith('data:image/png;base64,'), 'fetchAndCacheCwsIcon should return PNG data URL via fetchImpl');
+    assert.equal(fetchedUrls.length, 2, 'should fetch detail page and og:image via fetchImpl');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const lpSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'launchpad.js'), 'utf8');
+  const saSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-actions.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src', 'styles', 'windows-dock.css'), 'utf8');
+  const ipcExtSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-extensions.js'), 'utf8');
+
+  assert.match(lpSrc, /img\.classList\.add\('ready'\)/);
+  assert.match(saSrc, /img\.classList\.add\('ready'\)/);
+  assert.match(cssSrc, /\.tile \.ext-ic-fb svg\{color:#fff\}/);
+  assert.match(cssSrc, /\.tile img\.ext-ic-img\.ready\{opacity:1;transform:none\}/);
+  assert.match(ipcExtSrc, /fetchImpl:\s*\(url, init\)\s*=>\s*net\.fetch/);
+});
+
+test('Blocker 4 Fix: listSidePanelExtensions filters non-Muse extensions by extSidePanelEnabled', () => {
+  const os = require('node:os');
+  const Module = require('node:module');
+  const origLoad = Module._load;
+  const fakeExts = [
+    {
+      id: 'jnakhhjmpmoohbjgfccbccfoifnmbdjd',
+      name: 'Muse AI',
+      manifest: { side_panel: { default_path: 'panel/index.html' } },
+    },
+    {
+      id: 'nngceckbapebfimnlniiiahkandclblb',
+      name: 'Bitwarden Password Manager',
+      manifest: { side_panel: { default_path: 'popup/index.html' } },
+    },
+  ];
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') {
+      return {
+        app: { getPath: () => os.tmpdir() },
+        session: {
+          fromPartition: () => ({
+            extensions: { getAllExtensions: () => fakeExts },
+          }),
+        },
+        WebContentsView: class {},
+        webFrameMain: {},
+        Menu: {},
+        MenuItem: {},
+        shell: {},
+        clipboard: {},
+        screen: {},
+        nativeImage: {},
+        nativeTheme: { shouldUseDarkColors: false },
+      };
+    }
+    return origLoad.apply(this, arguments);
+  };
+  try {
+    delete require.cache[require.resolve('../src/main/ext-side-panel')];
+    const { initExtSidePanel } = require('../src/main/ext-side-panel');
+    const ctx = {
+      PARTITION: 'persist:test',
+      wins: new Map(),
+      store: { settings: { language: 'zh-CN' }, extSidePanelEnabled: {} },
+      getMuseConfig: () => ({ enabled: true }),
+    };
+    const state = { MUSE_CWS_ID: 'jnakhhjmpmoohbjgfccbccfoifnmbdjd', hooks: {} };
+    const sp = initExtSidePanel(ctx, state);
+
+    // Default: Bitwarden toggle is OFF -> excluded; Muse enabled -> included
+    let list = sp.listSidePanelExtensions();
+    assert.deepEqual(list.map(x => x.id), ['jnakhhjmpmoohbjgfccbccfoifnmbdjd']);
+
+    // Turn ON Bitwarden side panel -> included
+    ctx.store.extSidePanelEnabled['nngceckbapebfimnlniiiahkandclblb'] = true;
+    list = sp.listSidePanelExtensions();
+    assert.deepEqual(
+      list.map(x => x.id),
+      ['jnakhhjmpmoohbjgfccbccfoifnmbdjd', 'nngceckbapebfimnlniiiahkandclblb']
+    );
+
+    // Disable Muse -> only Bitwarden remains
+    ctx.getMuseConfig = () => ({ enabled: false });
+    list = sp.listSidePanelExtensions();
+    assert.deepEqual(list.map(x => x.id), ['nngceckbapebfimnlniiiahkandclblb']);
+  } finally {
+    Module._load = origLoad;
+    delete require.cache[require.resolve('../src/main/ext-side-panel')];
+  }
+});
+
+test('Blocker 5 Fix: dynamic PANVO_UI_LANG broadcast + app:relaunch IPC & tri-lingual restart hint', () => {
+  const sessSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'sessions.js'), 'utf8');
+  const sysSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-system.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+  const svSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-view.js'), 'utf8');
+  const saSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-actions.js'), 'utf8');
+  const i18nSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'i18n.js'), 'utf8');
+
+  assert.match(sessSrc, /process\.env\.PANVO_UI_LANG = normLang/);
+  assert.match(sessSrc, /crx-i18n-updated/);
+  assert.match(sysSrc, /ipcMain\.handle\('app:relaunch'/);
+  assert.match(preloadSrc, /relaunchApp:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('app:relaunch'\)/);
+  assert.match(svSrc, /id="set-lang-restart-row"/);
+  assert.match(saSrc, /api\.relaunchApp\?\.\(\)/);
+
+  const i18nCtx = {
+    window: {},
+    document: { querySelectorAll: () => [], createTreeWalker: () => ({ nextNode: () => null }) },
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { observe() {} },
+    console,
+  };
+  vm.runInNewContext(i18nSrc, i18nCtx);
+  const { translateStr } = i18nCtx;
+  for (const s of ['语言已切换，新打开的扩展弹窗已生效；部分扩展与页面需重启以完全应用', '立即重启']) {
+    assert.ok(!/[\u4e00-\u9fff]/.test(translateStr(s, 'en-US')), `en-US missing translation for ${s}`);
+    assert.ok(translateStr(s, 'zh-TW').length > 0);
+  }
+});
+
+
 
 

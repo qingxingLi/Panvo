@@ -342,6 +342,10 @@ function settingsPane(){
             </select>
           </div>
         </div>
+        <div class="setrow" id="set-lang-restart-row" style="display:none;background:rgba(0,122,255,.06)">
+          <span class="set-lbl" style="font-size:12px;color:var(--muted)">语言已切换，新打开的扩展弹窗已生效；部分扩展与页面需重启以完全应用</span><div class="sp"></div>
+          <div class="set-ctl"><button class="btn sm" id="set-lang-relaunch" style="white-space:nowrap">立即重启</button></div>
+        </div>
         <div class="setrow">
           <span class="set-lbl">网页默认字体</span><div class="sp"></div>
           <div class="set-ctl">

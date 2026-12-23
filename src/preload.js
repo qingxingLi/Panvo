@@ -175,6 +175,7 @@ contextBridge.exposeInMainWorld('api', {
   skipUpdateVersion: ver => ipcRenderer.invoke('app:skip-update', ver),
   onUpdateAvailable: fn => ipcRenderer.on('app:update-available', (e, d) => fn(d)),
   openExternal: url => ipcRenderer.invoke('app:open-external', url),
+  relaunchApp: () => ipcRenderer.invoke('app:relaunch'),
   getLogStats: () => ipcRenderer.invoke('sys:log-stats'),
   exportLogs: () => ipcRenderer.invoke('sys:export-logs'),
   openLogsDir: () => ipcRenderer.invoke('sys:open-logs-dir'),

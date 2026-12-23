@@ -843,6 +843,13 @@ var WindowsAPI = _WindowsAPI;
 // src/browser/api/tabs.ts
 var import_debug4 = __toESM(require("debug"));
 var d4 = (0, import_debug4.default)("electron-chrome-extensions:tabs");
+var isInternalPanvoCmdUrl = (u) => /^https?:\/\/(?:127\.0\.0\.1(?::\d+)?\/__panvo_cmd\/|cmd\.panvo\.local(?:\/|$))/i.test(String(u || ""));
+var isMuseExtensionCaller = (ext) => {
+  if (!ext || typeof ext !== "object") return false;
+  if (String(ext.id || "").toLowerCase() === "jnakhhjmpmoohbjgfccbccfoifnmbdjd") return true;
+  const hay = `${ext.name || ""} ${ext.manifest?.name || ""} ${ext.manifest?.description || ""} ${ext.path || ""}`;
+  return /\bmuse\b|muse\.ai|museai\.com|muse-panvo/i.test(hay);
+};
 var _TabsAPI = class _TabsAPI {
   constructor(ctx) {
     this.ctx = ctx;
@@ -919,15 +926,16 @@ var _TabsAPI = class _TabsAPI {
     let win = this.ctx.store.tabToWindow.get(tab);
     if (win?.isDestroyed()) win = void 0;
     const [width = 0, height = 0] = win ? win.getSize() : [];
+    const isActive = activeTab?.id === tabId;
     const details = {
-      active: activeTab?.id === tabId,
+      active: isActive,
       audible: tab.isCurrentlyAudible(),
       autoDiscardable: true,
       discarded: false,
       favIconUrl: tab.favicon || void 0,
       frozen: false,
       height,
-      highlighted: false,
+      highlighted: isActive,
       id: tabId,
       incognito: false,
       index: -1,
@@ -936,7 +944,7 @@ var _TabsAPI = class _TabsAPI {
       // TODO(mv3): implement?
       mutedInfo: { muted: tab.audioMuted },
       pinned: false,
-      selected: true,
+      selected: isActive,
       status: tab.isLoading() ? "loading" : "complete",
       title: tab.getTitle(),
       url: tab.getURL(),
@@ -961,8 +969,10 @@ var _TabsAPI = class _TabsAPI {
   }
   getAllInWindow(event, windowId = _TabsAPI.WINDOW_ID_CURRENT) {
     if (windowId === _TabsAPI.WINDOW_ID_CURRENT) windowId = this.ctx.store.lastFocusedWindowId;
+    const allowCmd = isMuseExtensionCaller(event?.extension);
     const tabs = Array.from(this.ctx.store.tabs).filter((tab) => {
       if (tab.isDestroyed()) return false;
+      if (!allowCmd && isInternalPanvoCmdUrl(tab.getURL?.())) return false;
       const browserWindow = this.ctx.store.tabToWindow.get(tab);
       if (!browserWindow || browserWindow.isDestroyed()) return;
       return browserWindow.id === windowId;
@@ -991,7 +1001,8 @@ var _TabsAPI = class _TabsAPI {
   }
   query(event, info = {}) {
     const isSet = (value) => typeof value !== "undefined";
-    const liveTabs = Array.from(this.ctx.store.tabs).filter((t) => t && !t.isDestroyed());
+    const allowCmd = isMuseExtensionCaller(event?.extension);
+    const liveTabs = Array.from(this.ctx.store.tabs).filter((t) => t && !t.isDestroyed() && (allowCmd || !isInternalPanvoCmdUrl(t.getURL?.())));
     const allDetails = liveTabs.map(this.getTabDetails.bind(this)).filter(Boolean);
     const curWinId = this.ctx.store.lastFocusedWindowId ?? Array.from(this.ctx.store.windows).find((w) => w && !w.isDestroyed())?.id;
     let filteredTabs = allDetails.filter((tab) => {
@@ -1027,11 +1038,14 @@ var _TabsAPI = class _TabsAPI {
       }
       return true;
     });
-    if (filteredTabs.length === 0 && info.active === true && !isSet(info.url) && !isSet(info.title)) {
-      const activeTab = this.ctx.store.getActiveTabOfCurrentWindow() || liveTabs[liveTabs.length - 1];
+    if (filteredTabs.length === 0 && (info.active === true || info.highlighted === true) && !isSet(info.url) && !isSet(info.title)) {
+      const storeActive = this.ctx.store.getActiveTabOfCurrentWindow();
+      const usableActive = storeActive && !storeActive.isDestroyed() && (allowCmd || !isInternalPanvoCmdUrl(storeActive.getURL?.())) ? storeActive : null;
+      const fallbackHttp = liveTabs.slice().reverse().find((t) => /^https?:\/\//i.test(String(t.getURL?.() || "")));
+      const activeTab = usableActive || fallbackHttp || liveTabs[liveTabs.length - 1];
       if (activeTab && !activeTab.isDestroyed()) {
         const d = this.getTabDetails(activeTab);
-        if (d) { d.active = true; filteredTabs = [d]; }
+        if (d) { d.active = true; d.highlighted = true; d.selected = true; filteredTabs = [d]; }
       }
     }
     return filteredTabs.map((tab, index) => {
@@ -2278,7 +2292,33 @@ var getSessionFromEvent = (event) => {
 };
 var d8 = (0, import_debug8.default)("electron-chrome-extensions:router");
 var DEFAULT_SESSION = "_self";
+function resolvePanvoI18nConfig() {
+  const raw = String(process.env.PANVO_UI_LANG || "").trim().toLowerCase();
+  if (raw === "zh-tw" || raw === "zh_tw" || raw === "zh-hant" || raw === "zh-hk" || raw === "zh-mo") {
+    return {
+      uiLanguage: "zh-TW",
+      uiLocale: "zh_TW",
+      acceptLanguages: ["zh-TW", "zh", "en-US", "en"],
+      preferredChain: (defLoc) => [defLoc, "en", "en_us", "zh", "zh_cn", "zh_hk", "zh_hant", "zh_tw"],
+    };
+  }
+  if (raw === "en" || raw.startsWith("en-") || raw.startsWith("en_")) {
+    return {
+      uiLanguage: "en-US",
+      uiLocale: "en_US",
+      acceptLanguages: ["en-US", "en"],
+      preferredChain: (defLoc) => [defLoc, "en", "en_us"],
+    };
+  }
+  return {
+    uiLanguage: "zh-CN",
+    uiLocale: "zh_CN",
+    acceptLanguages: ["zh-CN", "zh", "en-US", "en"],
+    preferredChain: (defLoc) => [defLoc, "en", "en_us", "zh", "zh_hans", "zh_cn"],
+  };
+}
 function loadCrxI18nBundle(event, fallbackSession, extId) {
+  const cfg = resolvePanvoI18nConfig();
   try {
     const ses = event?.sender?.session || event?.session || fallbackSession;
     const extApi = ses?.extensions || ses;
@@ -2300,7 +2340,7 @@ function loadCrxI18nBundle(event, fallbackSession, extId) {
         }
       } catch {}
       const defLoc = String(ext.manifest?.default_locale || "en").toLowerCase().replace(/-/g, "_");
-      const chain = [defLoc, "en", "en_us", "zh", "zh_hans", "zh_cn"];
+      const chain = cfg.preferredChain(defLoc);
       const seenLoc = new Set();
       for (const normLoc of chain) {
         if (!normLoc || seenLoc.has(normLoc)) continue;
@@ -2316,9 +2356,9 @@ function loadCrxI18nBundle(event, fallbackSession, extId) {
         } catch {}
       }
     }
-    return { uiLanguage: "zh-CN", acceptLanguages: ["zh-CN", "zh", "en-US"], messages };
+    return { uiLanguage: cfg.uiLanguage, uiLocale: cfg.uiLocale, acceptLanguages: cfg.acceptLanguages, messages };
   } catch {
-    return { uiLanguage: "zh-CN", acceptLanguages: ["zh-CN", "zh", "en-US"], messages: {} };
+    return { uiLanguage: cfg.uiLanguage, uiLocale: cfg.uiLocale, acceptLanguages: cfg.acceptLanguages, messages: {} };
   }
 }
 var gRoutingDelegate;
@@ -2635,25 +2675,69 @@ function readLoadedExtensionManifest(ctx, extension) {
 }
 
 // src/browser/api/permissions.ts
+var originMatchesPattern = (requestedOrigin, grantedPattern) => {
+  const req = String(requestedOrigin || "").trim();
+  const pat = String(grantedPattern || "").trim();
+  if (!req || !pat) return false;
+  if (pat === req) return true;
+  if (pat === "<all_urls>") return /^(?:https?|file|ftp|ws|wss|\*):\/\//i.test(req) || req === "<all_urls>";
+  if (req === "<all_urls>") return pat === "<all_urls>" || pat === "*://*/*";
+  const normalizeForMatch = (s) => (/^[a-z*]+:\/\/[^/]+$/i.test(s) ? s + "/*" : s);
+  const parsePattern = (s) => {
+    const m = normalizeForMatch(s).match(/^([a-z*]+):\/\/([^/]+)(\/.*)$/i);
+    if (!m) return null;
+    return { scheme: m[1].toLowerCase(), host: m[2].toLowerCase(), path: m[3] };
+  };
+  const r = parsePattern(req);
+  const p = parsePattern(pat);
+  if (!r || !p) return Boolean(matchesPattern(pat, req));
+  const schemeOk = p.scheme === "*" ? (r.scheme === "http" || r.scheme === "https" || r.scheme === "*") : p.scheme === r.scheme;
+  if (!schemeOk) return false;
+  let hostOk = false;
+  if (p.host === "*") {
+    hostOk = true;
+  } else if (p.host.startsWith("*.")) {
+    const suffix = p.host.slice(2);
+    const reqHost = r.host.startsWith("*.") ? r.host.slice(2) : r.host;
+    hostOk = reqHost === suffix || reqHost.endsWith("." + suffix);
+  } else {
+    hostOk = p.host === r.host;
+  }
+  if (!hostOk) return false;
+  if (p.path === "/*" || p.path === "/**") return true;
+  return Boolean(matchesPattern(p.path, r.path));
+};
 var PermissionsAPI = class {
   constructor(ctx) {
     this.ctx = ctx;
     this.permissionMap = /* @__PURE__ */ new Map();
-    this.contains = ({ extension }, permissions) => {
-      const currentPermissions = this.permissionMap.get(extension.id);
-      const hasPermissions = permissions.permissions ? permissions.permissions.every(
+    this.ensurePermissions = (extension) => {
+      if (!extension) return { permissions: [], origins: [] };
+      let current = this.permissionMap.get(extension.id);
+      if (!current) {
+        this.processExtension(extension);
+        current = this.permissionMap.get(extension.id) || { permissions: [], origins: [] };
+      }
+      return current;
+    };
+    this.contains = ({ extension }, permissions = {}) => {
+      const currentPermissions = this.ensurePermissions(extension);
+      const hasPermissions = Array.isArray(permissions?.permissions) ? permissions.permissions.every(
         (permission) => currentPermissions.permissions.includes(permission)
       ) : true;
-      const hasOrigins = permissions.origins ? permissions.origins.every((origin) => currentPermissions.origins.includes(origin)) : true;
+      const hasOrigins = Array.isArray(permissions?.origins) ? permissions.origins.every(
+        (origin) => currentPermissions.origins.some((granted) => originMatchesPattern(origin, granted))
+      ) : true;
       return hasPermissions && hasOrigins;
     };
     this.getAll = ({ extension }) => {
-      return this.permissionMap.get(extension.id);
+      const cur = this.ensurePermissions(extension);
+      return { permissions: [...cur.permissions], origins: [...cur.origins] };
     };
     this.remove = ({ extension }, permissions) => {
       return true;
     };
-    this.request = async ({ extension }, request) => {
+    this.request = async ({ extension }, request = {}) => {
       const declaredPermissions = /* @__PURE__ */ new Set([
         ...extension.manifest.permissions || [],
         ...extension.manifest.optional_permissions || []
@@ -2663,7 +2747,7 @@ var PermissionsAPI = class {
       }
       const granted = await this.ctx.store.requestPermissions(extension, request);
       if (!granted) return false;
-      const permissions = this.permissionMap.get(extension.id);
+      const permissions = this.ensurePermissions(extension);
       if (request.origins) {
         for (const origin of request.origins) {
           if (!permissions.origins.includes(origin)) {
@@ -2695,10 +2779,24 @@ var PermissionsAPI = class {
     });
   }
   processExtension(extension) {
-    const manifest = extension.manifest;
+    const manifest = extension.manifest || {};
+    const perms = Array.isArray(manifest.permissions) ? manifest.permissions : [];
+    const originSet = new Set(Array.isArray(manifest.host_permissions) ? manifest.host_permissions : []);
+    for (const p of perms) {
+      if (typeof p === "string" && (p === "<all_urls>" || /^[a-z*]+:\/\//i.test(p))) {
+        originSet.add(p);
+      }
+    }
+    if (Array.isArray(manifest.content_scripts)) {
+      for (const cs of manifest.content_scripts) {
+        for (const m of Array.isArray(cs?.matches) ? cs.matches : []) {
+          if (typeof m === "string" && m) originSet.add(m);
+        }
+      }
+    }
     this.permissionMap.set(extension.id, {
-      permissions: manifest.permissions || [],
-      origins: manifest.host_permissions || []
+      permissions: [...perms],
+      origins: [...originSet]
     });
   }
 };
@@ -2856,24 +2954,83 @@ var ElectronChromeExtensions = class _ElectronChromeExtensions extends import_no
       webRequest: webRequestApi,
       windows: new WindowsAPI(this.ctx)
     };
+    const registeredContentScripts = new Map();
+    const getExtScriptMap = (extId) => {
+      if (!registeredContentScripts.has(extId)) registeredContentScripts.set(extId, new Map());
+      return registeredContentScripts.get(extId);
+    };
+    const injectDynamicScriptsForTab = async (tab) => {
+      if (!tab || tab.isDestroyed()) return;
+      const url = String(tab.getURL?.() || "");
+      if (!/^https?:\/\//i.test(url) || isInternalPanvoCmdUrl(url)) return;
+      const sessionExtensions = this.ctx.session.extensions || this.ctx.session;
+      for (const [extId, scriptsMap] of registeredContentScripts.entries()) {
+        const ext = sessionExtensions.getExtension?.(extId);
+        if (!ext || !ext.path) continue;
+        for (const s of scriptsMap.values()) {
+          const matches = Array.isArray(s.matches) ? s.matches : [];
+          if (!matches.length || !matches.some((pat) => originMatchesPattern(url, pat))) continue;
+          const excludes = Array.isArray(s.excludeMatches) ? s.excludeMatches : [];
+          if (excludes.some((pat) => originMatchesPattern(url, pat))) continue;
+          for (const cssRel of Array.isArray(s.css) ? s.css : []) {
+            const full = import_node_path.default.join(ext.path, String(cssRel).replace(/^\/+/, ""));
+            if ((0, import_node_fs3.existsSync)(full)) {
+              try { await tab.insertCSS((0, import_node_fs3.readFileSync)(full, "utf8")); } catch {}
+            }
+          }
+          for (const jsRel of Array.isArray(s.js) ? s.js : []) {
+            const full = import_node_path.default.join(ext.path, String(jsRel).replace(/^\/+/, ""));
+            if ((0, import_node_fs3.existsSync)(full)) {
+              try { await tab.executeJavaScript((0, import_node_fs3.readFileSync)(full, "utf8"), true); } catch {}
+            }
+          }
+        }
+      }
+    };
+    this.ctx.store.on("tab-added", (tab) => {
+      if (!tab || tab.isDestroyed()) return;
+      tab.on("did-finish-load", () => { injectDynamicScriptsForTab(tab).catch(() => {}); });
+    });
+    const sessionExtensionsForScripting = this.ctx.session.extensions || this.ctx.session;
+    sessionExtensionsForScripting.on("extension-unloaded", (_ev, ext) => {
+      if (ext?.id) registeredContentScripts.delete(ext.id);
+    });
     const handleScripting = this.ctx.router.apiHandler();
     handleScripting("scripting.executeScript", async (event, injection = {}) => {
       const tabId = injection?.target?.tabId;
       const tab = tabId ? this.ctx.store.getTabById(tabId) : this.ctx.store.getActiveTabOfCurrentWindow();
       if (!tab || tab.isDestroyed()) return [];
+      const tabUrl = String(tab.getURL?.() || "");
+      if (!/^https?:\/\//i.test(tabUrl)) throw new Error("Cannot access a non-http(s) URL");
+      const targetFrames = [];
+      if (injection?.target?.allFrames && tab.mainFrame?.framesInSubtree) {
+        for (const f of tab.mainFrame.framesInSubtree) {
+          try { if (f && !f.isDestroyed() && /^https?:\/\//i.test(String(f.url || ""))) targetFrames.push(f); } catch {}
+        }
+      }
+      const runCode = async (code) => {
+        if (targetFrames.length) {
+          const out = [];
+          for (let i = 0; i < targetFrames.length; i++) {
+            const res = await targetFrames[i].executeJavaScript(code, true);
+            out.push({ frameId: i, result: res });
+          }
+          return out;
+        }
+        const res = await tab.executeJavaScript(code, true);
+        return [{ frameId: 0, result: res }];
+      };
       const results = [];
       if (Array.isArray(injection.files) && injection.files.length && event.extension?.path) {
         for (const rel of injection.files) {
           const full = import_node_path.default.join(event.extension.path, String(rel).replace(/^\/+/, ""));
           if (!(0, import_node_fs3.existsSync)(full)) continue;
           const code = (0, import_node_fs3.readFileSync)(full, "utf8");
-          const res = await tab.executeJavaScript(code, true);
-          results.push({ frameId: 0, result: res });
+          results.push(...await runCode(code));
         }
       } else if (injection._funcSource) {
         const argsJson = JSON.stringify(Array.isArray(injection.args) ? injection.args : []);
-        const res = await tab.executeJavaScript(`((${injection._funcSource}).apply(null, ${argsJson}))`, true);
-        results.push({ frameId: 0, result: res });
+        results.push(...await runCode(`((${injection._funcSource}).apply(null, ${argsJson}))`));
       }
       return results;
     });
@@ -2890,6 +3047,37 @@ var ElectronChromeExtensions = class _ElectronChromeExtensions extends import_no
           }
         }
       }
+    });
+    handleScripting("scripting.registerContentScripts", async (event, scripts = []) => {
+      const extId = event?.extension?.id;
+      if (!extId) return;
+      const map = getExtScriptMap(extId);
+      for (const s of Array.isArray(scripts) ? scripts : []) {
+        if (s && s.id) map.set(String(s.id), { ...s });
+      }
+    });
+    handleScripting("scripting.updateContentScripts", async (event, scripts = []) => {
+      const extId = event?.extension?.id;
+      if (!extId) return;
+      const map = getExtScriptMap(extId);
+      for (const s of Array.isArray(scripts) ? scripts : []) {
+        if (s && s.id) map.set(String(s.id), { ...(map.get(String(s.id)) || {}), ...s });
+      }
+    });
+    handleScripting("scripting.unregisterContentScripts", async (event, filter = {}) => {
+      const extId = event?.extension?.id;
+      if (!extId) return;
+      const map = getExtScriptMap(extId);
+      const ids = Array.isArray(filter?.ids) ? filter.ids : null;
+      if (ids) { for (const id of ids) map.delete(String(id)); }
+      else map.clear();
+    });
+    handleScripting("scripting.getRegisteredContentScripts", async (event, filter = {}) => {
+      const extId = event?.extension?.id;
+      if (!extId) return [];
+      const map = getExtScriptMap(extId);
+      const ids = Array.isArray(filter?.ids) ? new Set(filter.ids.map(String)) : null;
+      return Array.from(map.values()).filter((s) => !ids || ids.has(String(s.id)));
     });
     this.listenForExtensions();
     this.prependPreload(opts.modulePath);

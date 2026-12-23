@@ -143,6 +143,9 @@ body.icons-clean .tile.surf-tinted{background:linear-gradient(180deg,#ffffff 0%,
 .tile.hasimg::before{display:none}
 .tile.hasimg .letter{opacity:0;transition:opacity .18s ease;pointer-events:none}
 .tile svg{color:var(--ink)}
+.tile .ext-ic-fb{color:#fff}
+.tile .ext-ic-fb svg{color:#fff}
+.tile img.ext-ic-img.ready{opacity:1;transform:none}
 
 .tile.sys{position:relative;box-shadow:0 8px 18px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.1)}
 .tile.sys::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:2;

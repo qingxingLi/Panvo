@@ -4,6 +4,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { buildProxyPacScriptWith } = require('./bookmarks-io');
 const { rootDomainOf } = require('../shared/site-key');
+const { normalizePanvoLocale } = require('./cws-crx');
 const { CMD_HOST, isLocalCmdUrl, isAllowedLocalCmdInitiator, getLocalCmdRedirectUrl, startLocalCmdServer } = require('./local-cmd');
 
 const SRC_DIR = path.join(__dirname, '..');
@@ -484,10 +485,15 @@ function initSessions(ctx) {
     return 'zh-CN,zh;q=0.9,en;q=0.8';
   }
   function applyWebLanguage() {
+    const rawLang = ctx.store?.settings?.language || 'zh-CN';
+    const normLang = normalizePanvoLocale(rawLang, '');
+    const prevEnvLang = process.env.PANVO_UI_LANG || '';
+    process.env.PANVO_UI_LANG = normLang;
     const al = getAcceptLanguages();
     try { session.defaultSession.setUserAgent(session.defaultSession.getUserAgent(), al); } catch {}
+    let ps = null;
     try {
-      const ps = session.fromPartition(ctx.PARTITION);
+      ps = session.fromPartition(ctx.PARTITION);
       ps.setUserAgent(ps.getUserAgent(), al);
     } catch {}
     for (const t of ctx.wins.values()) {
@@ -495,6 +501,33 @@ function initSessions(ctx) {
       if (wc && !wc.isDestroyed()) {
         try { wc.setUserAgent(wc.getUserAgent(), al); } catch {}
         try { wc.session.setUserAgent(wc.session.getUserAgent(), al); } catch {}
+        if (prevEnvLang && prevEnvLang !== normLang && String(wc.getURL() || '').startsWith('chrome-extension://')) {
+          try { wc.send('crx-i18n-updated', { uiLanguage: normLang }); } catch {}
+        }
+      }
+    }
+    if (prevEnvLang && prevEnvLang !== normLang) {
+      const pwc = ctx.extPopupView?.webContents;
+      if (pwc && !pwc.isDestroyed()) {
+        try { pwc.send('crx-i18n-updated', { uiLanguage: normLang }); } catch {}
+        if (!ctx.extPopupMeta?.isMuse) {
+          try { pwc.reload(); } catch {}
+        }
+      }
+      if (ps?.serviceWorkers && typeof ps.serviceWorkers.getAllRunning === 'function') {
+        try {
+          const running = ps.serviceWorkers.getAllRunning() || {};
+          for (const vidKey of Object.keys(running)) {
+            const vid = Number(vidKey);
+            if (!Number.isFinite(vid)) continue;
+            const sw = typeof ps.serviceWorkers.getWorkerFromVersionID === 'function'
+              ? ps.serviceWorkers.getWorkerFromVersionID(vid)
+              : null;
+            if (sw && sw.ipc && typeof sw.ipc.send === 'function') {
+              try { sw.ipc.send('crx-i18n-updated', { uiLanguage: normLang }); } catch {}
+            }
+          }
+        } catch {}
       }
     }
   }

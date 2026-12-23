@@ -566,23 +566,36 @@ function registerExtMcpBridge(ctx) {
       // Electron 35+ MV3 Service Worker 独立 IPC 通道同步挂载统一 CDP 桥接
       if (ses?.serviceWorkers && !ses._panvoExtBridgeSwWired) {
         ses._panvoExtBridgeSwWired = true;
+        const resolveBridgeSw = (versionId) => {
+          const vid = Number(versionId);
+          if (!Number.isFinite(vid)) return null;
+          try {
+            if (typeof ses.serviceWorkers.getWorkerFromVersionID === 'function') {
+              const w = ses.serviceWorkers.getWorkerFromVersionID(vid);
+              if (w && typeof w.ipc?.handle === 'function') return w;
+            }
+          } catch {}
+          try {
+            if (typeof ses.serviceWorkers.getFromVersionID === 'function') {
+              const w = ses.serviceWorkers.getFromVersionID(vid);
+              if (w && typeof w.ipc?.handle === 'function') return w;
+            }
+          } catch {}
+          return null;
+        };
         try {
           const running = typeof ses.serviceWorkers.getAllRunning === 'function' ? ses.serviceWorkers.getAllRunning() : null;
           if (running && typeof running === 'object') {
             for (const versionId of Object.keys(running)) {
-              const sw = typeof ses.serviceWorkers.getFromVersionID === 'function'
-                ? ses.serviceWorkers.getFromVersionID(Number(versionId))
-                : null;
+              const sw = resolveBridgeSw(versionId);
               if (sw) wireServiceWorkerIpc(sw);
             }
           }
           if (typeof ses.serviceWorkers.on === 'function') {
             ses.serviceWorkers.on('running-status-changed', (details) => {
-              if (!details || details.runningStatus !== 'running') return;
+              if (!details || (details.runningStatus !== 'starting' && details.runningStatus !== 'running')) return;
               try {
-                const sw = typeof ses.serviceWorkers.getFromVersionID === 'function'
-                  ? ses.serviceWorkers.getFromVersionID(details.versionId)
-                  : null;
+                const sw = resolveBridgeSw(details.versionId);
                 if (sw) wireServiceWorkerIpc(sw);
               } catch {}
             });

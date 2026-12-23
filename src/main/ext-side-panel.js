@@ -65,7 +65,7 @@ function initExtSidePanel(ctx, state) {
     })).catch(() => {});
     return view;
   }
-  function resolveNormalPopupTargetTab(winId) {
+  function resolveNormalPopupTarget(winId) {
     const isUsable = (entry) => Boolean(
       entry && !entry.sleeping && !entry.aiManaged
       && entry.view?.webContents && !entry.view.webContents.isDestroyed()
@@ -77,30 +77,39 @@ function initExtSidePanel(ctx, state) {
     const isHttp = (u) => /^https?:\/\//i.test(String(u || ''));
     const lookupById = (id) => {
       if (id == null || id === '' || !ctx.wins) return null;
-      return ctx.wins.get(id) || (typeof id === 'string' && /^\d+$/.test(id) ? ctx.wins.get(Number(id)) : null) || null;
+      if (ctx.wins.has(id)) return { winId: id, entry: ctx.wins.get(id) };
+      if (typeof id === 'string' && /^\d+$/.test(id)) {
+        const num = Number(id);
+        if (ctx.wins.has(num)) return { winId: num, entry: ctx.wins.get(num) };
+      }
+      return null;
     };
     const primary = [lookupById(winId), lookupById(ctx.focusedId)].filter(Boolean);
     for (const cand of primary) {
-      if (isUsable(cand) && isHttp(getUrl(cand))) return cand;
+      if (isUsable(cand.entry) && isHttp(getUrl(cand.entry))) return cand;
     }
     if (ctx.wins) {
       const visibleHttp = [];
       const allHttp = [];
-      for (const entry of ctx.wins.values()) {
+      for (const [id, entry] of ctx.wins.entries()) {
         if (!isUsable(entry) || !isHttp(getUrl(entry))) continue;
-        allHttp.push(entry);
-        if (!entry.minimized && !entry.incognito) visibleHttp.push(entry);
+        const item = { winId: id, entry };
+        allHttp.push(item);
+        if (!entry.minimized && !entry.incognito) visibleHttp.push(item);
       }
       const pool = visibleHttp.length ? visibleHttp : allHttp;
       if (pool.length) {
-        pool.sort((a, b) => (Number(b.z) || 0) - (Number(a.z) || 0));
+        pool.sort((a, b) => (Number(b.entry.lastActiveAt || b.entry.z) || 0) - (Number(a.entry.lastActiveAt || a.entry.z) || 0));
         return pool[0];
       }
     }
     for (const cand of primary) {
-      if (isUsable(cand)) return cand;
+      if (isUsable(cand.entry)) return cand;
     }
     return null;
+  }
+  function resolveNormalPopupTargetTab(winId) {
+    return resolveNormalPopupTarget(winId)?.entry || null;
   }
   function syncChromeExtsActiveTab(targetWc, targetTabEntry, allowIncognito = false) {
     if (!ctx.chromeExts || !ctx.win || ctx.win.isDestroyed() || !targetWc || targetWc.isDestroyed()) return false;
@@ -116,7 +125,7 @@ function initExtSidePanel(ctx, state) {
       if (sameSession) {
         if (!store?.getTabById?.(targetWc.id)) {
           ctx.chromeExts.addTab(targetWc, ctx.win);
-        } else if (store?.tabToWindow?.get?.(targetWc) !== ctx.win) {
+        } else if (store?.tabToWindow && store.tabToWindow.get?.(targetWc) !== ctx.win) {
           store.tabToWindow.set(targetWc, ctx.win);
         }
         ctx.chromeExts.selectTab(targetWc);
@@ -419,8 +428,31 @@ function initExtSidePanel(ctx, state) {
   }
   function listSidePanelExtensions() {
     try {
-      return listSidePanelExtensionsFromSession(session.fromPartition(ctx.PARTITION), state.MUSE_CWS_ID);
+      const all = listSidePanelExtensionsFromSession(session.fromPartition(ctx.PARTITION), state.MUSE_CWS_ID);
+      const enabledMap = ctx.store?.extSidePanelEnabled && typeof ctx.store.extSidePanelEnabled === 'object'
+        ? ctx.store.extSidePanelEnabled
+        : {};
+      return all.filter((item) => {
+        if (item.isMuse) {
+          if (ctx.getMuseConfig?.().enabled === false) return false;
+          return enabledMap[item.id] !== false;
+        }
+        return enabledMap[item.id] === true;
+      });
     } catch { return []; }
+  }
+  function onExtSidePanelToggleChanged(extId, enabled) {
+    const id = String(extId || '').trim();
+    if (!id) return;
+    if (!enabled && state.extPopupView && ctx.extPopupMeta?.isSidePanel && ctx.extPopupMeta?.extId === id) {
+      closeExtPopupView();
+      return;
+    }
+    if (state.extShellView?.webContents && !state.extShellView.webContents.isDestroyed()) {
+      const activeId = ctx.extPopupMeta?.extId || state.extShellPendingHeader?.activeId || '';
+      const activeTitle = ctx.extPopupMeta?.name || state.extShellPendingHeader?.title || '';
+      syncExtShellHeader(activeTitle, activeId);
+    }
   }
   function buildLocalMcpConfigJson() {
     return buildLocalMcpConfigJsonForCtx(ctx);
@@ -829,7 +861,9 @@ function initExtSidePanel(ctx, state) {
     if (useHostShell) state.extDrawerCompact = ctx.getMuseConfig?.().defaultSize !== 'standard';
     const bindCmdChannel = isMuse && (useCmdChannel || !winId);
     const cmdView = bindCmdChannel ? state.hooks.ensureCmdChannelView?.() : null;
-    const t = bindCmdChannel ? null : resolveNormalPopupTargetTab(winId);
+    const targetHit = bindCmdChannel ? null : resolveNormalPopupTarget(winId);
+    const t = targetHit?.entry || null;
+    const resolvedWinId = targetHit?.winId ?? winId ?? null;
     const wc = bindCmdChannel ? cmdView?.webContents : t?.view?.webContents;
     const tabId = wc && !wc.isDestroyed() ? wc.id : -1;
     if (wc && !wc.isDestroyed()) {
@@ -866,7 +900,7 @@ function initExtSidePanel(ctx, state) {
     state.extPopupContentReady = false;
     ctx.extPopupMeta = {
       extId,
-      winId: t?.id ?? winId,
+      winId: resolvedWinId,
       anchor,
       pinned: state.extPopupPinned,
       useCmdChannel: bindCmdChannel,
@@ -882,9 +916,9 @@ function initExtSidePanel(ctx, state) {
     const initH = useHostShell ? (state.extDrawerCompact ? 480 : 580) : 200;
     const ax = anchor && typeof anchor.x === 'number' ? anchor.x + (anchor.width || 28) : (cb.width - 12);
     const ay = anchor && typeof anchor.y === 'number' ? anchor.y + (anchor.height || 28) + 6 : 44;
-    let curW = 0, curH = 0, shown = false;
+    let curX = -1, curY = -1, curW = 0, curH = 0, shown = false;
     const getTargetWinBounds = () => {
-      const live = resolveNormalPopupTargetTab(ctx.extPopupMeta?.winId ?? winId) || t;
+      const live = resolveNormalPopupTargetTab(ctx.extPopupMeta?.winId ?? resolvedWinId) || t;
       const tb = live?.bounds;
       if (tb && Number(tb.width) >= 160 && Number(tb.height) >= 120) return tb;
       return null;
@@ -907,24 +941,32 @@ function initExtSidePanel(ctx, state) {
       }
       const tb = getTargetWinBounds();
       const maxW = tb
-        ? Math.min(480, Math.max(260, Math.round(tb.width - 16)), Math.max(220, b.width - 16))
+        ? Math.min(480, Math.max(200, Math.round(tb.width - 16)), Math.max(200, b.width - 16))
         : Math.min(480, Math.max(220, b.width - 20));
       const maxH = tb
-        ? Math.min(620, Math.max(200, Math.round(tb.height - 16)), Math.max(160, b.height - 48))
+        ? Math.min(620, Math.max(160, Math.round(tb.height - 16)), Math.max(160, b.height - 48))
         : Math.min(620, Math.max(160, b.height - ay - 16));
       const minW = Math.min(200, maxW);
       const minH = Math.min(100, maxH);
       pw = Math.max(minW, Math.min(maxW, Math.round(w || initW)));
       ph = Math.max(minH, Math.min(maxH, Math.round(h || initH)));
-      if (!force && curW && Math.abs(pw - curW) <= 4 && Math.abs(ph - curH) <= 4) return;
-      curW = pw; curH = ph;
       if (tb) {
-        px = Math.max(8, Math.min(b.width - pw - 8, Math.round(tb.x + tb.width - pw - 8)));
-        py = Math.max(36, Math.min(b.height - ph - 8, Math.round(tb.y + 6)));
+        const winLeft = Math.max(8, Math.round(tb.x + 8));
+        const winRightMax = Math.min(b.width - pw - 8, Math.round(tb.x + tb.width - pw - 8));
+        px = winRightMax >= winLeft
+          ? winRightMax
+          : Math.max(8, Math.min(b.width - pw - 8, winLeft));
+        const winTop = Math.max(36, Math.round(tb.y + 6));
+        const winBottomMax = Math.min(b.height - ph - 8, Math.round(tb.y + tb.height - ph - 8));
+        py = winBottomMax >= winTop
+          ? winTop
+          : Math.max(36, Math.min(b.height - ph - 8, winBottomMax));
       } else {
         px = Math.max(12, Math.min(b.width - pw - 12, Math.round(ax - pw)));
         py = Math.max(40, Math.min(b.height - ph - 12, Math.round(ay)));
       }
+      if (!force && curW && curX === px && curY === py && Math.abs(pw - curW) <= 4 && Math.abs(ph - curH) <= 4) return;
+      curX = px; curY = py; curW = pw; curH = ph;
       if (state.extPopupFrameView && !state.extPopupFrameView.webContents.isDestroyed()) {
         state.extPopupFrameView.setBounds({
           x: px - 1 - POPUP_FRAME_PAD_X,
@@ -956,6 +998,7 @@ function initExtSidePanel(ctx, state) {
       }
       view.setVisible(true);
       try { ctx.win.contentView.addChildView(view); } catch {}
+      try { view.webContents.focus(); } catch {}
     };
     const pwc = view.webContents;
     if (isMuse) { try { pwc.setBackgroundThrottling(false); } catch {} }
@@ -2394,6 +2437,7 @@ function initExtSidePanel(ctx, state) {
     openExtPopupView,
     openExtSidePanel,
     listSidePanelExtensions,
+    onExtSidePanelToggleChanged,
     findMuseExtension,
     toggleExtDrawer,
     openMuseDrawer,

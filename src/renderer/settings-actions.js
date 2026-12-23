@@ -66,7 +66,7 @@ function fillSystem(id,skipSync=false){
       }).join('')||'<p style="color:var(--muted)">回收站是空的</p>'}</div></div>`;
       hydrateIcons(body);body.querySelectorAll('.row .tile').forEach(t=>{t.style.width='38px';t.style.height='38px';t.style.fontSize='16px';t.style.flex='none'});
       body.querySelectorAll('img.ext-ic-img').forEach(img=>{
-        const show=()=>{if(img.naturalWidth>0){img.style.display='block';const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
+        const show=()=>{if(img.naturalWidth>0){img.style.display='block';img.style.opacity='1';img.style.transform='none';img.classList.add('ready');const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
         const fail=()=>{img.remove();};
         img.addEventListener('load',show,{once:true});
         img.addEventListener('error',fail,{once:true});
@@ -344,11 +344,15 @@ function wireSettingsPane(body){
     save();
   };
   const langSel=main.querySelector('#set-lang');
+  const langRestartRow=main.querySelector('#set-lang-restart-row');
+  const langRelaunchBtn=main.querySelector('#set-lang-relaunch');
+  if(langRelaunchBtn)langRelaunchBtn.onclick=()=>{api.relaunchApp?.();};
   if(langSel)langSel.onchange=async()=>{
     store.settings.language=langSel.value;
+    if(langRestartRow)langRestartRow.style.display='';
     applyUILanguage(body);
     await save();
-    toast(langSel.value==='en-US'?'Language updated (reload web pages for Accept-Language)':(langSel.value==='zh-TW'?'語言偏好已更新（網頁重整後生效）':'语言偏好已更新（刷新网页即可应用）'));
+    toast(langSel.value==='en-US'?'Language updated (new extension popups updated; restart to fully apply)':(langSel.value==='zh-TW'?'語言偏好已更新（新開啟的擴充彈窗已生效；重啟以完整套用）':'语言偏好已更新（新打开的扩展弹窗已生效；重启以完全应用）'));
   };
   const ffSel=main.querySelector('#set-font-family');
   if(ffSel)ffSel.onchange=()=>{store.settings.fontFamily=ffSel.value;save();toast('网页默认字体已更新')};
@@ -493,7 +497,7 @@ function wireSettingsPane(body){
       const globalIds=new Set(store.pinnedExtensions||[]);
       const box=main.querySelector('#set-ext-list');
       const bindExtIcons=root=>root?.querySelectorAll('img.ext-ic-img').forEach(img=>{
-        const show=()=>{if(img.naturalWidth>0){img.style.display='block';const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
+        const show=()=>{if(img.naturalWidth>0){img.style.display='block';img.style.opacity='1';img.style.transform='none';img.classList.add('ready');const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
         const fail=()=>{img.remove();};
         img.addEventListener('load',show,{once:true});
         img.addEventListener('error',fail,{once:true});
@@ -580,7 +584,7 @@ function wireSettingsPane(body){
           </div>`;
         }).join(''):'<div class="setrow" style="color:var(--muted)">暂无可固定的扩展</div>';
         gBox.querySelectorAll('img.ext-ic-img').forEach(img=>{
-          const show=()=>{if(img.naturalWidth>0){img.style.display='block';const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
+          const show=()=>{if(img.naturalWidth>0){img.style.display='block';img.style.opacity='1';img.style.transform='none';img.classList.add('ready');const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
           const fail=()=>{img.remove();};
           img.addEventListener('load',show,{once:true});
           img.addEventListener('error',fail,{once:true});

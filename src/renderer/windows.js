@@ -206,6 +206,7 @@ function dockTargetRect(key){
 async function minimizeWindow(key){
   const W=windows.get(key);if(!W||W.closing)return;
   if(W.minimized&&!W.animating)return;
+  api.closeExtPopup?.();
   const gen=(W._animGen=(W._animGen||0)+1);
   W.anim?.cancel();W.anim=null;
   W.animating=true;W._animDir='min';
@@ -357,6 +358,7 @@ function persistWinSize(W,w,h){
 async function closeWindow(key){
   const W=windows.get(key);if(!W||W.closing||W._closingPrep)return;
   W._closingPrep=true;
+  api.closeExtPopup?.();
   if(W.aiManaged&&W.aiPip)reflowAiPipWindows();
   W._freezeGen=(W._freezeGen||0)+1;W.freezing=null;
   persistWinSize(W,W.fullscreen?innerWidth:W.el.offsetWidth,W.fullscreen?(innerHeight-34-DOCK_SAFE):W.el.offsetHeight);
@@ -509,6 +511,7 @@ async function animateRect(W,to,done){
 }
 function toggleMax(key){
   const W=windows.get(key);if(!W||W.closing)return;
+  api.closeExtPopup?.();
   if(W.fullscreen){toggleFullScreen(key);return}
   if(W.maxed){const prev=W.prev;W.maxed=false;W.el.classList.remove('maxed');
     const to={l:parseFloat(prev.left),t:parseFloat(prev.top),w:parseFloat(prev.width),h:parseFloat(prev.height)};
@@ -523,6 +526,7 @@ function toggleMax(key){
 }
 async function toggleFullScreen(key){
   const W=windows.get(key);if(!W||W.closing)return;
+  api.closeExtPopup?.();
   closeGreenPop();
   clearTimeout(W._ftDwell);W._ftDwell=null;
   clearTimeout(W._fst);
@@ -573,6 +577,7 @@ async function toggleFullScreen(key){
 }
 function tileWin(key,mode){
   const W=windows.get(key);if(!W||W.closing)return;
+  api.closeExtPopup?.();
   closeGreenPop();
   if(W.fullscreen){W.fullscreen=false;W.el.classList.remove('win-fs','focus-reveal')}
   if(!W.maxed)W.prev={left:W.el.style.left,top:W.el.style.top,width:W.el.style.width,height:W.el.style.height};
@@ -740,6 +745,7 @@ function dragWindow(key){
     if(e.target.closest('.light,.tbtn,input,.sitepill,.pill-expand,.dyn-btn,.win-tools,.tab-scroll-wrap'))return;
     if(W.el.querySelector('.sitepill.open'))return;
     e.preventDefault();e.stopPropagation();
+    api.closeExtPopup?.();
     if(W.popMode)closeWinPop(W);
     const pid=e.pointerId;
     try{bar.setPointerCapture(pid)}catch{}
@@ -963,6 +969,7 @@ function resizeWindow(key){
   W.el.querySelectorAll('.rsz').forEach(h=>{
     h.addEventListener('pointerdown',e=>{
       e.preventDefault();if(W.fullscreen)return;
+      api.closeExtPopup?.();
       if(W.maxed){W.maxed=false;W.el.classList.remove('maxed')}
       if(W.popMode)closeWinPop(W);
       const cls=h.className.split(/\s+/);

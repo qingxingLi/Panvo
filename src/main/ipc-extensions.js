@@ -203,6 +203,7 @@ function registerExtensionsIpc(ctx) {
     const flag = Boolean(enabled);
     ctx.store.extSidePanelEnabled[id] = flag;
     ctx.saveStore?.();
+    try { ctx.onExtSidePanelToggleChanged?.(id, flag); } catch {}
     emitExtChanged('set-side-panel', id);
     return { ok: true, enabled: flag };
   });
@@ -462,6 +463,8 @@ function registerExtensionsIpc(ctx) {
 
     warmCwsCatalogIcons(CURATED_CWS_CATALOG, userDataDir, () => {
       emitExtChanged('icon-cache', '');
+    }, {
+      fetchImpl: (url, init) => net.fetch(url, { ...(init || {}), session: ses }),
     });
 
     const normPath = p => {
@@ -657,9 +660,9 @@ function registerExtensionsIpc(ctx) {
 
   const isHttpWebUrl = (u) => /^https?:\/\//i.test(String(u || ''));
   function getUsableHttpWebEntries() {
-    if (!ctx.wins || typeof ctx.wins.values !== 'function') return [];
+    if (!ctx.wins || typeof ctx.wins.entries !== 'function') return [];
     const list = [];
-    for (const entry of ctx.wins.values()) {
+    for (const [winId, entry] of ctx.wins.entries()) {
       if (!entry || entry.sleeping || entry.aiManaged) continue;
       const wc = entry.view?.webContents;
       if (!wc || wc.isDestroyed()) continue;
@@ -667,7 +670,7 @@ function registerExtensionsIpc(ctx) {
       if (ctx.extPopupView && !ctx.extPopupView.webContents?.isDestroyed?.() && wc === ctx.extPopupView.webContents) continue;
       const url = String(wc.getURL?.() || entry.url || '');
       if (!isHttpWebUrl(url)) continue;
-      list.push(entry);
+      list.push({ winId, entry });
     }
     return list;
   }
@@ -676,18 +679,19 @@ function registerExtensionsIpc(ctx) {
     if (!list.length) return null;
     const lookupById = (id) => {
       if (id == null || id === '') return null;
-      return list.find(e => e.id === id || String(e.id) === String(id)) || null;
+      return list.find(item => item.winId === id || String(item.winId) === String(id) || item.entry.id === id || String(item.entry.id) === String(id)) || null;
     };
     const byPopup = lookupById(ctx.extPopupMeta?.winId);
     if (byPopup) return byPopup;
     const byFocus = lookupById(ctx.focusedId);
     if (byFocus) return byFocus;
-    const visible = list.filter(e => !e.minimized && !e.incognito);
+    const visible = list.filter(item => item.entry.visible !== false && !item.entry.minimized && !item.entry.incognito);
     const pool = (visible.length ? visible : list).slice();
-    pool.sort((a, b) => (Number(b.z) || 0) - (Number(a.z) || 0));
+    pool.sort((a, b) => (Number(b.entry.lastActiveAt) || Number(b.entry.z) || 0) - (Number(a.entry.lastActiveAt) || Number(a.entry.z) || 0));
     return pool[0] || null;
   }
-  function toChromeTabDetails(entry, index, isActive) {
+  function toChromeTabDetails(item, index, isActive) {
+    const entry = item?.entry || item;
     const wc = entry.view.webContents;
     const url = String(wc.getURL?.() || entry.url || '');
     return {
@@ -727,10 +731,12 @@ function registerExtensionsIpc(ctx) {
     const q = queryInfo && typeof queryInfo === 'object' ? queryInfo : {};
     const entries = getUsableHttpWebEntries();
     if (!entries.length) return [];
-    const activeEntry = resolveActiveHttpWebEntry(entries);
-    let tabs = entries.map((entry, idx) => toChromeTabDetails(entry, idx, entry === activeEntry));
+    const activeItem = resolveActiveHttpWebEntry(entries);
+    let tabs = entries.map((item, idx) => toChromeTabDetails(item, idx, item === activeItem));
     if (q.active === true) tabs = tabs.filter(t => t.active);
     else if (q.active === false) tabs = tabs.filter(t => !t.active);
+    if (q.highlighted === true) tabs = tabs.filter(t => t.highlighted);
+    else if (q.highlighted === false) tabs = tabs.filter(t => !t.highlighted);
     if (q.audible === true) tabs = tabs.filter(t => t.audible);
     else if (q.audible === false) tabs = tabs.filter(t => !t.audible);
     if (q.url) tabs = tabs.filter(t => matchTabUrlPattern(t.url, q.url));
@@ -742,22 +748,23 @@ function registerExtensionsIpc(ctx) {
     const entries = getUsableHttpWebEntries();
     if (!entries.length) return null;
     const numId = Number(tabId);
-    const hit = entries.find(e => e.view?.webContents?.id === numId || e.id === tabId || String(e.id) === String(tabId));
+    const hit = entries.find(item => item.entry.view?.webContents?.id === numId || item.winId === tabId || String(item.winId) === String(tabId) || item.entry.id === tabId || String(item.entry.id) === String(tabId));
     if (!hit) return null;
-    const activeEntry = resolveActiveHttpWebEntry(entries);
-    return toChromeTabDetails(hit, entries.indexOf(hit), hit === activeEntry);
+    const activeItem = resolveActiveHttpWebEntry(entries);
+    return toChromeTabDetails(hit, entries.indexOf(hit), hit === activeItem);
   }
   async function handleScriptingExec(_e, payload = {}) {
     const op = String(payload.op || 'executeScript');
     const target = payload.target && typeof payload.target === 'object' ? payload.target : {};
     const entries = getUsableHttpWebEntries();
-    let entry = null;
+    let hit = null;
     if (target.tabId != null) {
       const numId = Number(target.tabId);
-      entry = entries.find(e => e.view?.webContents?.id === numId || e.id === target.tabId) || null;
+      hit = entries.find(item => item.entry.view?.webContents?.id === numId || item.winId === target.tabId || item.entry.id === target.tabId) || null;
     } else {
-      entry = resolveActiveHttpWebEntry(entries);
+      hit = resolveActiveHttpWebEntry(entries);
     }
+    const entry = hit?.entry || null;
     const wc = entry?.view?.webContents;
     if (!wc || wc.isDestroyed()) {
       return { ok: false, error: 'Cannot access target tab: no active HTTP(S) web page' };
@@ -860,13 +867,26 @@ function registerExtensionsIpc(ctx) {
       const ses = session.fromPartition(ctx.PARTITION);
       if (!ses?.serviceWorkers || ses._panvoExtCompatSwWired) return;
       ses._panvoExtCompatSwWired = true;
-      const wireByVersionId = (versionId) => {
+      const resolveSwByVersionId = (versionId) => {
+        const vid = Number(versionId);
+        if (!Number.isFinite(vid)) return null;
         try {
-          const sw = typeof ses.serviceWorkers.getFromVersionID === 'function'
-            ? ses.serviceWorkers.getFromVersionID(Number(versionId))
-            : null;
-          if (sw) wireCompatServiceWorkerIpc(sw);
+          if (typeof ses.serviceWorkers.getWorkerFromVersionID === 'function') {
+            const w = ses.serviceWorkers.getWorkerFromVersionID(vid);
+            if (w && typeof w.ipc?.handle === 'function') return w;
+          }
         } catch {}
+        try {
+          if (typeof ses.serviceWorkers.getFromVersionID === 'function') {
+            const w = ses.serviceWorkers.getFromVersionID(vid);
+            if (w && typeof w.ipc?.handle === 'function') return w;
+          }
+        } catch {}
+        return null;
+      };
+      const wireByVersionId = (versionId) => {
+        const sw = resolveSwByVersionId(versionId);
+        if (sw) wireCompatServiceWorkerIpc(sw);
       };
       const running = typeof ses.serviceWorkers.getAllRunning === 'function' ? ses.serviceWorkers.getAllRunning() : null;
       if (running && typeof running === 'object') {
