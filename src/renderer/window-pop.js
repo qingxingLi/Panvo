@@ -554,6 +554,32 @@ async function refreshAllPinnedExtBars(){
     if(typeof syncCwsInstallBtn==='function')syncCwsInstallBtn(W,W.url);
   }));
 }
+async function syncAllExtUiState(){
+  const st=await api.getStore?.().catch(()=>null);
+  if(st){
+    if(Array.isArray(st.trash))store.trash=st.trash;
+    if(Array.isArray(st.pinnedExtensions))store.pinnedExtensions=st.pinnedExtensions;
+  }
+  await refreshAllPinnedExtBars();
+  if(activePopWin&&activePopWin.popMode==='ext'){
+    renderWinPop(activePopWin);
+  }
+  if(windows.has('sys:store')){
+    const sb=windows.get('sys:store')?.el?.querySelector('.winbody');
+    if(sb&&typeof renderStoreApp==='function')renderStoreApp(sb,false);
+  }
+  if(windows.has('sys:settings')&&setTab==='extensions'){
+    window._refreshExtSettings?.();
+  }
+  if(windows.has('sys:trash')){
+    fillSystem('trash',true);
+  }
+}
+window.syncAllExtUiState=syncAllExtUiState;
+if(!window._extChangedWired){
+  window._extChangedWired=true;
+  api.onExtChanged?.(()=>{syncAllExtUiState();});
+}
 async function renderPinnedExtBarForWin(W,list){
   const box=W?.el?.querySelector('.wt-ext-pins');if(!box)return;
   const sk=W.siteKey||hostKeyOf(W.url)||'';
