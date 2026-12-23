@@ -395,10 +395,22 @@ function isTabPrivacyLocked(ctx, id, t) {
   return !!(t.humanTakeover || t.privacyLocked || ctx?.mcpManager?.hasPendingTakeover?.(id));
 }
 
+function isGatewayTabEntry(tw) {
+  if (!tw) return false;
+  if (tw.hiddenGateway) return true;
+  if (isLocalCmdUrl(tw.url) || isLocalCmdLoopbackUrl(tw.url)) return true;
+  try {
+    const wc = tw.view?.webContents;
+    const liveUrl = wc && !wc.isDestroyed() ? (wc.getURL?.() || '') : '';
+    if (liveUrl && (isLocalCmdUrl(liveUrl) || isLocalCmdLoopbackUrl(liveUrl))) return true;
+  } catch {}
+  return false;
+}
+
 function listOpenTabs(ctx) {
   const tabs = [];
   for (const [id, t] of ctx.wins.entries()) {
-    if (!isMuseOrAiTab(ctx, t)) continue;
+    if (!isMuseOrAiTab(ctx, t) || isGatewayTabEntry(t)) continue;
     const wc = t.view.webContents;
     const own = isMuseOwnTab(ctx, t);
     tabs.push({
@@ -439,32 +451,35 @@ function resolveTargetTab(ctx, idParam) {
   const hasExplicitId = idParam !== null && idParam !== undefined && String(idParam).trim() !== '';
   let id = hasExplicitId ? Number(idParam) : null;
   let t = hasExplicitId && Number.isFinite(id) ? ctx.wins.get(id) : null;
+  if (hasExplicitId && t && isGatewayTabEntry(t)) {
+    return { error: 'TAB_NOT_FOUND', id };
+  }
   if (hasExplicitId && t && !t._closed && !t.incognito && !isMuseOrAiTab(ctx, t)) {
     return { error: 'FORBIDDEN_PERSONAL_WINDOW', id, message: '仅允许访问 AI 隔离容器内的窗口，禁止跨容器访问个人窗口' };
   }
   if (!hasExplicitId) {
-    if (_lastMuseWinId != null && isMuseOwnTab(ctx, ctx.wins.get(_lastMuseWinId))) {
+    if (_lastMuseWinId != null && isMuseOwnTab(ctx, ctx.wins.get(_lastMuseWinId)) && !isGatewayTabEntry(ctx.wins.get(_lastMuseWinId))) {
       id = _lastMuseWinId;
       t = ctx.wins.get(id);
     }
     if (!t) {
       const focused = Number.isFinite(Number(ctx.focusedId)) ? ctx.wins.get(Number(ctx.focusedId)) : null;
-      if (isMuseOwnTab(ctx, focused)) {
+      if (isMuseOwnTab(ctx, focused) && !isGatewayTabEntry(focused)) {
         id = Number(ctx.focusedId);
         t = focused;
       }
     }
     if (!t) {
       const entries = [...ctx.wins.entries()].reverse();
-      const museHit = entries.find(([, tw]) => isMuseOwnTab(ctx, tw));
-      const aiHit = museHit || entries.find(([, tw]) => isMuseOrAiTab(ctx, tw));
+      const museHit = entries.find(([, tw]) => isMuseOwnTab(ctx, tw) && !isGatewayTabEntry(tw));
+      const aiHit = museHit || entries.find(([, tw]) => isMuseOrAiTab(ctx, tw) && !isGatewayTabEntry(tw));
       if (aiHit) {
         id = aiHit[0];
         t = aiHit[1];
       }
     }
   }
-  if (!t || t._closed || t.incognito || !isMuseOrAiTab(ctx, t)) return { error: 'TAB_NOT_FOUND', id };
+  if (!t || t._closed || t.incognito || !isMuseOrAiTab(ctx, t) || isGatewayTabEntry(t)) return { error: 'TAB_NOT_FOUND', id };
   if (isTabPrivacyLocked(ctx, id, t)) return { error: 'PRIVACY_LOCKED', id, message: '该窗口处于隐私锁/人工接管状态，已拒绝 AI 读取与操作' };
   const wc = t.view?.webContents;
   if (!wc || wc.isDestroyed()) return { error: 'WEBCONTENTS_DESTROYED', id };

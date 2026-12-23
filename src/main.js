@@ -187,7 +187,7 @@ function sendState() {
     sendStateTimer = null;
     if (!ctx.win || ctx.win.isDestroyed()) return;
     ctx.win.webContents.send('wins', {
-      wins: [...wins.entries()].map(([id, t]) => ({
+      wins: [...wins.entries()].filter(([, t]) => !t?.hiddenGateway).map(([id, t]) => ({
         id, url: t.url, title: t.title, favicon: t.favicon, loading: t.loading,
         canBack: t.canBack, canFwd: t.canFwd, zoom: t.zoom, effectiveZoom: t.effectiveZoom || t.zoom,
         muted: t.muted, audible: !!t.audible, sleeping: !!t.sleeping, siteKey: t.siteKey, autoMode: t.autoMode || 'desktop', profileId: t.profileId || '', aiManaged: !!t.aiManaged,
@@ -318,7 +318,7 @@ app.whenReady().then(async () => {
     for (const [wid, tw] of wins.entries()) {
       const wc = tw?.view?.webContents;
       if (wc && !wc.isDestroyed() && wc === tab) {
-        if (tw._addingToExt) return false;
+        if (tw._addingToExt || tw.hiddenGateway) return false;
         if (isGatewayTabUrl(tw.url) || isGatewayTabUrl(wc.getURL?.())) return false;
         tw.extBackground = false;
         ctx.focusedId = wid;
@@ -340,6 +340,7 @@ app.whenReady().then(async () => {
     }
     return false;
   };
+  ctx.revealExtTab = revealExtTab;
   const openExtensionTab = async (details = {}) => {
     const u = details?.url || 'about:blank';
     if (isGatewayTabUrl(u)) {
@@ -376,9 +377,14 @@ app.whenReady().then(async () => {
     try { targetHost = new URL(u).hostname.toLowerCase(); } catch {}
     const isMuseAuthOrHome = !!targetHost && isMuseLoginUrl.test(targetHost);
     const profId = (isExtPage || !fromMuse || isMuseAuthOrHome) ? undefined : (ctx.getMuseProfileId?.() || undefined);
-    const newId = ctx.createWin(u, undefined, undefined, undefined, profId, { extBackground: isBg });
+    const deferMuseBlankReveal = fromMuse && (!u || u === 'about:blank');
+    const newId = ctx.createWin(u, undefined, undefined, undefined, profId, {
+      extBackground: isBg || deferMuseBlankReveal,
+      musePendingBlank: deferMuseBlankReveal,
+      museWantReveal: deferMuseBlankReveal && !isBg,
+    });
     const nt = wins.get(newId);
-    if (!isBg && nt?.view?.webContents) {
+    if (!isBg && !deferMuseBlankReveal && nt?.view?.webContents) {
       setTimeout(() => { ctx.closeUnpinnedExtPopup?.(); }, 40);
       revealExtTab(nt.view.webContents, true);
     }
@@ -485,12 +491,15 @@ app.whenReady().then(async () => {
           const res = await origTabsUpdate(event, arg1, arg2);
           const tabId = typeof arg1 === 'number' ? arg1 : undefined;
           const props = (typeof arg1 === 'object' ? arg1 : arg2) || {};
-          const isGwUrl = Boolean(props && props.url && isGatewayTabUrl(props.url));
-          if (props && props.active === true && !isGwUrl) {
-            const tab = tabId != null
-              ? ctx.chromeExts.ctx?.store?.getTabById?.(tabId)
-              : ctx.chromeExts.ctx?.store?.getActiveTabOfCurrentWindow?.();
-            if (tab) revealExtTab(tab, true);
+          const tab = tabId != null
+            ? ctx.chromeExts.ctx?.store?.getTabById?.(tabId)
+            : ctx.chromeExts.ctx?.store?.getActiveTabOfCurrentWindow?.();
+          const tabLiveUrl = (() => { try { return tab?.getURL?.() || ''; } catch { return ''; } })();
+          const isGwUrl = Boolean((props && props.url && isGatewayTabUrl(props.url)) || isGatewayTabUrl(tabLiveUrl));
+          if (isGwUrl && tab) {
+            ctx.markTabHiddenGateway?.(tab);
+          } else if (props && props.active === true && tab) {
+            revealExtTab(tab, true);
           }
           return res;
         });

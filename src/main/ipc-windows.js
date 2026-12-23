@@ -3,12 +3,17 @@ const { WebContentsView, ipcMain, session, Menu, shell, clipboard, nativeImage, 
 const path = require('path');
 const fs = require('fs');
 const { sanitizePopHtml } = require('./utils');
+const { isLocalCmdUrl, isLocalCmdLoopbackUrl } = require('./local-cmd');
 
 function registerWindowsIpc(ctx) {
   ipcMain.handle('win:create', (e, url, siteKeyHint, opts) => {
     const createOpts = {};
     if (opts?.initialBounds) createOpts.initialBounds = opts.initialBounds;
     if (opts?.extBackground) createOpts.extBackground = true;
+    if (isLocalCmdUrl(url) || isLocalCmdLoopbackUrl(url)) {
+      createOpts.extBackground = true;
+      createOpts.hiddenGateway = true;
+    }
     return ctx.createWin(url, siteKeyHint, undefined, !!opts?.incognito, opts?.profileId || '', Object.keys(createOpts).length ? createOpts : undefined);
   });
   ipcMain.on('net:preconnect', (e, url) => {
@@ -106,7 +111,11 @@ function registerWindowsIpc(ctx) {
       }
     } catch {}
   });
-  ipcMain.on('win:close', (e, id) => ctx.closeWin(id));
+  ipcMain.on('win:close', (e, id) => {
+    const t = ctx.wins.get(id);
+    if (t?.hiddenGateway && t?._detachingGatewayCard) return;
+    ctx.closeWin(id);
+  });
   ipcMain.handle('win:hide-now', (e, ids, detach = false) => {
     const list = Array.isArray(ids) ? ids : [ids];
     for (const id of list) {
@@ -130,7 +139,7 @@ function registerWindowsIpc(ctx) {
   });
   ipcMain.on('win:focus', (e, id) => {
     const t = ctx.wins.get(id);
-    if (t && (t._closed || t._closing)) return;
+    if (t && (t._closed || t._closing || t.hiddenGateway || isLocalCmdUrl(t.url) || isLocalCmdLoopbackUrl(t.url))) return;
     if (t && t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) return;
     if (ctx.linkPreviewOwnerId && ctx.linkPreviewOwnerId !== id) ctx.hideLinkPreview?.(true);
     ctx.focusedId = id;
@@ -232,7 +241,7 @@ function registerWindowsIpc(ctx) {
     if (ctx.htmlFsId && !ctx.wins.has(ctx.htmlFsId)) ctx.htmlFsId = null;
     if (ctx.htmlFsId || !b) return;
     const t = ctx.wins.get(id);
-    if (!t || t._closed || t._closing || !t.view || !t.view.webContents || t.view.webContents.isDestroyed()) return;
+    if (!t || t._closed || t._closing || t.hiddenGateway || !t.view || !t.view.webContents || t.view.webContents.isDestroyed()) return;
     const nb = { x: Math.round(b.x), y: Math.round(b.y), width: Math.max(0, Math.round(b.width)), height: Math.max(0, Math.round(b.height)) };
     if (nb.width < 120 || nb.height < 80) return;
     const ob = t.bounds;
@@ -303,6 +312,13 @@ function registerWindowsIpc(ctx) {
     if (ctx.htmlFsId) return; // 视频全屏播放期间由主进程独占全屏 bounds，不被渲染层覆盖
     const t = ctx.wins.get(id);
     if (!t || t._closed || t._closing || !t.view || !t.view.webContents || t.view.webContents.isDestroyed()) return;
+    if (t.hiddenGateway || isLocalCmdUrl(t.url) || isLocalCmdLoopbackUrl(t.url)) {
+      if (t.visible) {
+        try { t.view.setVisible(false); } catch {}
+        t.visible = false;
+      }
+      return;
+    }
     if (t.aiManaged && t.aiLocation === 'drawer') {
       if (ctx.linkPreviewOwnerId === id) ctx.hideLinkPreview?.(true, id);
       if (t.visible) {
@@ -817,13 +833,13 @@ function registerWindowsIpc(ctx) {
     lastWinOrderIds = list.slice();
     if (isSingleRaise) {
       const t = ctx.wins.get(topId);
-      if (t && t.view && !t._closed && !t._closing) ctx.win.contentView.addChildView(t.view);
+      if (t && t.view && !t._closed && !t._closing && !t.hiddenGateway) ctx.win.contentView.addChildView(t.view);
       raiseOverlays();
       return;
     }
     for (const id of list) {
       const t = ctx.wins.get(id);
-      if (t && t.view && !t._closed && !t._closing) ctx.win.contentView.addChildView(t.view);
+      if (t && t.view && !t._closed && !t._closing && !t.hiddenGateway) ctx.win.contentView.addChildView(t.view);
     }
     raiseOverlays();
   });
