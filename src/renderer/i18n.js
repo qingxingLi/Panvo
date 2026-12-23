@@ -185,6 +185,13 @@ const UI_DICT_EN={
   '获取':'Get','自定义':'Custom','需代理':'Proxy','从商店移除此自定义网站':'Remove Custom Site from Store',
   '精选开源浏览器插件市场':'Curated Open-Source Extensions','中文浏览器插件商店':'Browser Extension Store',
   '原版直装 · 支持扩展小窗':'Official CRX · Extension Panel',
+  '原版直装 · 扩展商店':'Official CRX · Extension Store',
+  '去管理':'Manage','扩展小窗':'Side Panel','打开插件选项页':'Open Extension Options',
+  '选项':'Options','固定':'Pin','已固定':'Pinned','固定到工具栏':'Pin to Toolbar','取消固定':'Unpin',
+  '彻底删除':'Delete Permanently','彻底删除插件':'Delete Extension Permanently',
+  '已开启扩展小窗':'Extension Side Panel enabled','已关闭扩展小窗':'Extension Side Panel disabled',
+  '已彻底删除插件':'Extension permanently deleted','未命名扩展':'Untitled Extension',
+  '永久删除全部项目？已移入回收站的插件将被彻底清除文件与数据。':'Permanently delete all items? Trashed extensions will have all files and data removed.',
   '粘贴 Chrome 商店链接或 32 位 ID 一键安装':'Paste Chrome Web Store URL or 32-char ID',
   '一键安装':'Install','安装到 Panvo':'Install to Panvo','从 Chrome 应用商店直接安装此扩展到 Panvo':'Install this extension directly from Chrome Web Store to Panvo','已安装此扩展；点击管理':'Extension installed; click to manage','浏览 Chrome 应用商店':'Browse Chrome Web Store','Chrome 应用商店':'Chrome Web Store',
   '安装本地 ZIP/CRX':'Install Local ZIP/CRX','加载本地目录':'Load Local Folder','管理已装插件':'Manage Extensions',
@@ -461,6 +468,13 @@ const UI_DICT_TW={
   '获取':'取得','自定义':'自訂','需代理':'需代理','从商店移除此自定义网站':'從商店移除此自訂網站',
   '精选开源浏览器插件市场':'精選開源瀏覽器擴充市場','中文浏览器插件商店':'中文瀏覽器擴充商店',
   '原版直装 · 支持扩展小窗':'原版直裝 · 支援擴充小窗',
+  '原版直装 · 扩展商店':'原版直裝 · 擴充商店',
+  '去管理':'去管理','扩展小窗':'擴充小窗','打开插件选项页':'開啟擴充選項頁',
+  '选项':'選項','固定':'釘選','已固定':'已釘選','固定到工具栏':'釘選到工具列','取消固定':'取消釘選',
+  '彻底删除':'徹底刪除','彻底删除插件':'徹底刪除擴充',
+  '已开启扩展小窗':'已開啟擴充小窗','已关闭扩展小窗':'已關閉擴充小窗',
+  '已彻底删除插件':'已徹底刪除擴充','未命名扩展':'未命名擴充',
+  '永久删除全部项目？已移入回收站的插件将被彻底清除文件与数据。':'永久刪除全部項目？已移入垃圾桶的擴充將被徹底清除檔案與資料。',
   '粘贴 Chrome 商店链接或 32 位 ID 一键安装':'貼上 Chrome 商店連結或 32 位 ID 一鍵安裝',
   '一键安装':'一鍵安裝','安装到 Panvo':'安裝到 Panvo','从 Chrome 应用商店直接安装此扩展到 Panvo':'從 Chrome 應用程式商店直接安裝此擴充功能到 Panvo','已安装此扩展；点击管理':'已安裝此擴充功能；點擊管理','浏览 Chrome 应用商店':'瀏覽 Chrome 應用程式商店','Chrome 应用商店':'Chrome 應用程式商店',
   '安装本地 ZIP/CRX':'安裝本機 ZIP/CRX','加载本地目录':'載入本機目錄','管理已装插件':'管理已裝擴充',
@@ -658,6 +672,13 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^安装失败：(.*)$/)))return lead+'Install failed: '+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^加载失败：(.*)$/)))return lead+'Load failed: '+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^卸载失败：(.*)$/)))return lead+'Uninstall failed: '+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^「(.+)」已移入回收站，可随时恢复；如需彻底清除文件与数据，请在回收站删除$/)))return lead+'"'+m[1]+'" moved to Trash and can be restored anytime; delete it in Trash to remove all files and data'+tail;
+    if((m=trimmed.match(/^彻底删除「(.+)」？此操作将永久删除磁盘文件与用户数据，无法恢复。$/)))return lead+'Permanently delete "'+m[1]+'"? All disk files and user data will be removed and cannot be recovered.'+tail;
+    if((m=trimmed.match(/^已恢复插件：(.+)$/)))return lead+'Restored extension: '+m[1]+tail;
+    if((m=trimmed.match(/^恢复失败：(.*)$/)))return lead+'Restore failed: '+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^删除失败：(.*)$/)))return lead+'Delete failed: '+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^移除失败：(.*)$/)))return lead+'Remove failed: '+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^操作失败：(.*)$/)))return lead+'Action failed: '+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^上游同步失败：(.*)$/)))return lead+'Upstream sync failed: '+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^打开小窗失败：(.*)$/)))return lead+'Failed to open side panel: '+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^已同步 GitHub 上游，共收录\s*(\d+)\s*款高星开源插件$/)))return lead+'Synced from GitHub: '+m[1]+' open-source extensions'+tail;
@@ -754,6 +775,13 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^安装失败：(.*)$/)))return lead+'安裝失敗：'+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^加载失败：(.*)$/)))return lead+'載入失敗：'+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^卸载失败：(.*)$/)))return lead+'解除安裝失敗：'+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^「(.+)」已移入回收站，可随时恢复；如需彻底清除文件与数据，请在回收站删除$/)))return lead+'「'+m[1]+'」已移至垃圾桶，可隨時還原；如需徹底清除檔案與資料，請在垃圾桶刪除'+tail;
+    if((m=trimmed.match(/^彻底删除「(.+)」？此操作将永久删除磁盘文件与用户数据，无法恢复。$/)))return lead+'徹底刪除「'+m[1]+'」？此操作將永久刪除磁碟檔案與使用者資料，無法復原。'+tail;
+    if((m=trimmed.match(/^已恢复插件：(.+)$/)))return lead+'已還原擴充：'+m[1]+tail;
+    if((m=trimmed.match(/^恢复失败：(.*)$/)))return lead+'還原失敗：'+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^删除失败：(.*)$/)))return lead+'刪除失敗：'+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^移除失败：(.*)$/)))return lead+'移除失敗：'+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^操作失败：(.*)$/)))return lead+'操作失敗：'+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^上游同步失败：(.*)$/)))return lead+'上游同步失敗：'+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^打开小窗失败：(.*)$/)))return lead+'開啟小窗失敗：'+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^已同步 GitHub 上游，共收录\s*(\d+)\s*款高星开源插件$/)))return lead+'已同步 GitHub 上游，共收錄 '+m[1]+' 款高星開源擴充'+tail;

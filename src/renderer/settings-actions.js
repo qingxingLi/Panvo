@@ -25,7 +25,7 @@ function openSystem(id,fromEl){
   });
   if(isLight)fillSystem(id);
 }
-function fillSystem(id){
+function fillSystem(id,skipSync=false){
   const W=windows.get('sys:'+id);if(!W)return;
   const body=W.el.querySelector('.winbody');
   if(id==='settings'){body.innerHTML=settingsHTML();wireSettings(body)}
@@ -35,27 +35,99 @@ function fillSystem(id){
   if(id==='downloads'){
     renderDownloadsApp(body);
   }
-  if(id==='trash'){body.innerHTML=`<div style="height:100%;display:flex;flex-direction:column;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:18px 18px 14px;flex:none">
-    <b>${store.trash.length} 个项目</b><button class="btn danger" id="trash-empty">清空回收站</button></div>
-    <div class="list" style="flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:0 10px 18px 18px">${store.trash.map((b,i)=>`<div class="row" style="gap:12px">${tileHTML(b.title,b.url)}
-      <div style="min-width:0;flex:1;display:flex;align-items:baseline;gap:10px;overflow:hidden">
-        <b style="flex-shrink:0;max-width:42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.title)}</b>
-        <span class="u" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.url)}</span>
-      </div>
-      <span style="margin-left:auto;display:flex;gap:8px;flex-shrink:0"><button class="btn ghost" style="white-space:nowrap;flex-shrink:0" data-restore="${i}">恢复</button>
-      <button class="btn danger" style="white-space:nowrap;flex-shrink:0" data-del="${i}">删除</button></span></div>`).join('')||'<p style="color:var(--muted)">回收站是空的</p>'}</div></div>`;
-    hydrateIcons(body);body.querySelectorAll('.row .tile').forEach(t=>{t.style.width='38px';t.style.height='38px';t.style.fontSize='16px';t.style.flex='none'});
-    body.querySelectorAll('[data-restore]').forEach(btn=>btn.onclick=()=>{
-      const b=store.trash.splice(+btn.dataset.restore,1)[0];
-      b.onDesktop=!!b.onDesktop;
-      store.bookmarks.push(b);
-      save();renderDesktop();renderDock();renderLaunchpad($('#lp-search')?.value.trim()||'',true);fillSystem('trash');
-      toast(b.title+(b.onDesktop?' 已恢复到桌面与启动台':' 已恢复到启动台'))});
-    body.querySelectorAll('[data-del]').forEach(btn=>btn.onclick=()=>{
-      const b=store.trash[+btn.dataset.del];
-      confirmDlg('永久删除',`永久删除「${b.title}」？`,()=>{store.trash.splice(+btn.dataset.del,1);save();renderDesktop();renderDock();fillSystem('trash')})});
-    body.querySelector('#trash-empty').onclick=()=>confirmDlg('清空回收站','永久删除全部项目？',()=>{
-      store.trash=[];save();renderDesktop();renderDock();fillSystem('trash')});}
+  if(id==='trash'){
+    const renderTrashBody=()=>{
+      const list=Array.isArray(store.trash)?store.trash:[];
+      body.innerHTML=`<div style="height:100%;display:flex;flex-direction:column;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:18px 18px 14px;flex:none">
+      <b>${list.length} 个项目</b><button class="btn danger" id="trash-empty">清空回收站</button></div>
+      <div class="list" style="flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:0 10px 18px 18px">${list.map((b,i)=>{
+        if(b?.type==='extension'){
+          const name=b.name||b.title||'未命名扩展';
+          const ic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(b.icon||''))?esc(b.icon):'';
+          const iconTile=ic
+            ?`<div class="tile" style="width:38px;height:38px;flex:none;background:var(--card);overflow:hidden;border-radius:10px"><img src="${ic}" alt="" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><span style="display:none;width:100%;height:100%;align-items:center;justify-content:center;background:#6366f1;color:#fff">${svg('puzzle',18)}</span></div>`
+            :`<div class="tile" style="width:38px;height:38px;flex:none;background:#6366f1;color:#fff;border-radius:10px">${svg('puzzle',18)}</div>`;
+          const sub=`浏览器插件${b.version?' · v'+b.version:''}`;
+          return `<div class="row" style="gap:12px">${iconTile}
+            <div style="min-width:0;flex:1;display:flex;align-items:baseline;gap:10px;overflow:hidden">
+              <b style="flex-shrink:0;max-width:46%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(name)}</b>
+              <span class="u" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(sub)}</span>
+            </div>
+            <span style="margin-left:auto;display:flex;gap:8px;flex-shrink:0"><button class="btn ghost" style="white-space:nowrap;flex-shrink:0" data-restore="${i}">恢复</button>
+            <button class="btn danger" style="white-space:nowrap;flex-shrink:0" data-del="${i}">彻底删除</button></span></div>`;
+        }
+        return `<div class="row" style="gap:12px">${tileHTML(b.title,b.url)}
+        <div style="min-width:0;flex:1;display:flex;align-items:baseline;gap:10px;overflow:hidden">
+          <b style="flex-shrink:0;max-width:42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.title)}</b>
+          <span class="u" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.url)}</span>
+        </div>
+        <span style="margin-left:auto;display:flex;gap:8px;flex-shrink:0"><button class="btn ghost" style="white-space:nowrap;flex-shrink:0" data-restore="${i}">恢复</button>
+        <button class="btn danger" style="white-space:nowrap;flex-shrink:0" data-del="${i}">删除</button></span></div>`;
+      }).join('')||'<p style="color:var(--muted)">回收站是空的</p>'}</div></div>`;
+      hydrateIcons(body);body.querySelectorAll('.row .tile').forEach(t=>{t.style.width='38px';t.style.height='38px';t.style.fontSize='16px';t.style.flex='none'});
+      body.querySelectorAll('[data-restore]').forEach(btn=>btn.onclick=async()=>{
+        const idx=+btn.dataset.restore;
+        const b=store.trash[idx];if(!b)return;
+        if(b.type==='extension'){
+          const name=b.name||b.title||'未命名扩展';
+          btn.disabled=true;
+          const r=await api.restoreTrashedExt?.(b.id).catch(()=>null);
+          if(r?.ok){
+            if(Array.isArray(r.trash))store.trash=r.trash;
+            else store.trash=store.trash.filter(x=>x.id!==b.id);
+            toast('已恢复插件：'+(r.name||name));
+            if(typeof syncAllExtUiState==='function')syncAllExtUiState();
+            else refreshAllPinnedExtBars();
+            fillSystem('trash',true);
+          }else{
+            btn.disabled=false;
+            toast('恢复失败：'+(r?.error||''));
+          }
+          return;
+        }
+        store.trash.splice(idx,1);
+        b.onDesktop=!!b.onDesktop;
+        store.bookmarks.push(b);
+        save();renderDesktop();renderDock();renderLaunchpad($('#lp-search')?.value.trim()||'',true);fillSystem('trash',true);
+        toast(b.title+(b.onDesktop?' 已恢复到桌面与启动台':' 已恢复到启动台'));
+      });
+      body.querySelectorAll('[data-del]').forEach(btn=>btn.onclick=()=>{
+        const idx=+btn.dataset.del;
+        const b=store.trash[idx];if(!b)return;
+        if(b.type==='extension'){
+          const name=b.name||b.title||'未命名扩展';
+          confirmDlg('彻底删除插件',`彻底删除「${name}」？此操作将永久删除磁盘文件与用户数据，无法恢复。`,async()=>{
+            const r=await api.purgeTrashedExt?.(b.id).catch(()=>null);
+            if(r?.ok){
+              if(Array.isArray(r.trash))store.trash=r.trash;
+              else store.trash=store.trash.filter(x=>x.id!==b.id);
+              toast('已彻底删除插件');
+              if(typeof syncAllExtUiState==='function')syncAllExtUiState();
+              fillSystem('trash',true);
+            }else toast('删除失败：'+(r?.error||''));
+          });
+          return;
+        }
+        confirmDlg('永久删除',`永久删除「${b.title}」？`,()=>{store.trash.splice(idx,1);save();renderDesktop();renderDock();fillSystem('trash',true)});
+      });
+      body.querySelector('#trash-empty').onclick=()=>{
+        const cur=Array.isArray(store.trash)?store.trash:[];
+        if(!cur.length)return;
+        const extItems=cur.filter(x=>x?.type==='extension');
+        confirmDlg('清空回收站',extItems.length?'永久删除全部项目？已移入回收站的插件将被彻底清除文件与数据。':'永久删除全部项目？',async()=>{
+          for(const it of extItems){await api.purgeTrashedExt?.(it.id).catch(()=>null);}
+          store.trash=[];await save();renderDesktop();renderDock();
+          if(typeof syncAllExtUiState==='function')syncAllExtUiState();
+          fillSystem('trash',true);
+        });
+      };
+      if(typeof translateDOM==='function')translateDOM(body);
+    };
+    renderTrashBody();
+    if(!skipSync){
+      api.getStore?.().then(s=>{if(Array.isArray(s?.trash)){store.trash=s.trash;if(windows.has('sys:trash'))renderTrashBody();}}).catch(()=>{});
+    }
+  }
 }
 function wireSettingsPane(body){
   const main=body.querySelector('#setmain');if(!main)return;
@@ -406,59 +478,67 @@ function wireSettingsPane(body){
       toast(`已${on?'开启':'关闭'}「${sw.dataset.gextName||k}」`);
     });
     const extInst=main.querySelector('#set-ext-inst');
+    const syncExtUi=()=>typeof syncAllExtUiState==='function'?syncAllExtUiState():refreshAllPinnedExtBars();
     const loadExtList=async()=>{
-      const [list,spList]=await Promise.all([
-        api.listExtensions().catch(()=>[]),
-        api.listSidePanelExts?.().catch(()=>[]),
-      ]);
-      const spIds=new Set((spList||[]).map(s=>s.id));
+      const list=await api.listExtensions().catch(()=>[]);
+      const globalIds=new Set(store.pinnedExtensions||[]);
       const box=main.querySelector('#set-ext-list');
       if(box&&box.isConnected){
         box.innerHTML=list.length?list.map(x=>{
           const uiUrl=x.optionsUrl||x.popupUrl||'';
-          const hasSp=spIds.has(x.id);
+          const sic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';
+          const icHtml=sic
+            ?`<span class="perm-ic" style="background:var(--card);overflow:hidden;padding:0;box-shadow:0 0 0 1px var(--line)"><img src="${sic}" alt="" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'"><span style="display:none;width:100%;height:100%;align-items:center;justify-content:center;background:linear-gradient(180deg,#6366f1,#4f46e5);color:#fff">${svg('puzzle',15)}</span></span>`
+            :`<span class="perm-ic" style="background:linear-gradient(180deg,#6366f1,#4f46e5)">${svg('puzzle',15)}</span>`;
+          const spOn=x.sidePanelEnabled===true;
+          const pinned=globalIds.has(x.id);
           return `<div class="setrow">
-            <span class="perm-ic" style="background:linear-gradient(180deg,#6366f1,#4f46e5)">${svg('puzzle',15)}</span>
-            <span class="set-lbl">${esc(x.name)}</span>
+            ${icHtml}
+            <span class="set-lbl" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name)}</span>
+            <span class="perm-st ok" style="flex:none">v${esc(x.version||'1.0')}</span>
             <div class="sp"></div>
-            <div class="set-ctl">
-              ${hasSp?'<span class="perm-st sys">支持小窗</span>':''}
-              <span class="perm-st ok">v${esc(x.version||'1.0')}</span>
-              ${(uiUrl||hasSp)?`<select class="set-sel" data-ext-act="${esc(x.id)}" data-ext-url="${esc(uiUrl)}" data-ext-name="${esc(x.name)}" data-ext-path="${esc(x.path||'')}" data-gs-action="1">
-                <option value="">操作…</option>
-                ${hasSp?'<option value="sidepanel">打开扩展小窗</option>':''}
-                ${uiUrl?'<option value="open">打开插件界面</option>':''}
-                <option value="remove">移除扩展</option>
-              </select>`:`<button class="btn danger sm" data-rm-ext="${esc(x.id)}" data-rm-path="${esc(x.path||'')}">移除</button>`}
+            <div class="set-ctl" style="gap:8px;flex-wrap:wrap">
+              <span style="font-size:12px;color:var(--muted)">扩展小窗</span>
+              <div class="gswitch ${spOn?'on':''}" data-ext-sp-sw="${esc(x.id)}" role="switch" aria-checked="${spOn}" title="扩展小窗"><i></i></div>
+              ${uiUrl?`<button class="btn sm" data-ext-opt="${esc(uiUrl)}" data-ext-name="${esc(x.name)}" title="打开插件选项页">选项</button>`:''}
+              <button class="btn sm" data-ext-pin="${esc(x.id)}" title="${pinned?'取消固定':'固定到工具栏'}">${pinned?'已固定':'固定'}</button>
+              <button class="btn danger sm" data-rm-ext="${esc(x.id)}" data-rm-path="${esc(x.path||'')}" data-rm-name="${esc(x.name)}">移入回收站</button>
             </div>
           </div>`;
         }).join(''):'<div class="setrow" style="color:var(--muted)">尚未加载本地 Chrome 扩展</div>';
-        upgradeGlassSelects(box);
-        box.querySelectorAll('[data-ext-act]').forEach(sel=>sel.onchange=async()=>{
-          if(sel.value==='sidepanel'){
-            const r=await api.openExtSidePanel?.(sel.dataset.extAct).catch(()=>null);
-            if(r&&!r.ok)toast('打开小窗失败：'+(r.error||''));
-          }else if(sel.value==='open'){
-            openWeb(sel.dataset.extUrl,sel.dataset.extName||'插件管理',true,sel,null,true,{newWindow:true});
-          }else if(sel.value==='remove'){
-            const rmId=sel.dataset.extAct;
-            const r=await api.removeExtension(rmId,sel.dataset.extPath).catch(()=>null);
-            if(r?.ok){
-              store.pinnedExtensions=r.pinnedExtensions||(store.pinnedExtensions||[]).filter(x=>x!==rmId);
-              Object.values(store.sitePrefs||{}).forEach(p=>{if(Array.isArray(p?.pinnedExtensions))p.pinnedExtensions=p.pinnedExtensions.filter(x=>x!==rmId)});
-              toast('已移除扩展');loadExtList();refreshAllPinnedExtBars();
-            }else toast('移除失败：'+(r?.error||''));
+        box.querySelectorAll('[data-ext-sp-sw]').forEach(sw=>sw.onclick=async()=>{
+          const id=sw.dataset.extSpSw;
+          const next=!sw.classList.contains('on');
+          const r=await api.setExtSidePanelEnabled?.(id,next).catch(()=>null);
+          if(r&&r.ok===false){toast('操作失败：'+(r.error||''));return}
+          sw.classList.toggle('on',next);sw.setAttribute('aria-checked',String(next));
+          toast(next?'已开启扩展小窗':'已关闭扩展小窗');
+          syncExtUi();
+        });
+        box.querySelectorAll('[data-ext-opt]').forEach(btn=>btn.onclick=()=>{
+          openWeb(btn.dataset.extOpt,btn.dataset.extName||'插件管理',true,btn,null,true,{newWindow:true});
+        });
+        box.querySelectorAll('[data-ext-pin]').forEach(btn=>btn.onclick=async()=>{
+          const id=btn.dataset.extPin;
+          const r=await api.togglePinExtension?.(id,'').catch(()=>null);
+          if(r?.ok){
+            store.pinnedExtensions=r.pinnedExtensions||[];
+            syncExtUi();
+            loadExtList();
           }
         });
         box.querySelectorAll('[data-rm-ext]').forEach(btn=>btn.onclick=async()=>{
-          const rmId=btn.dataset.rmExt;
-          const r=await api.removeExtension(rmId,btn.dataset.rmPath).catch(()=>null);
+          const rmId=btn.dataset.rmExt,rmPath=btn.dataset.rmPath,rmName=btn.dataset.rmName||'扩展';
+          const r=await api.removeExtension(rmId,rmPath).catch(()=>null);
           if(r?.ok){
             store.pinnedExtensions=r.pinnedExtensions||(store.pinnedExtensions||[]).filter(x=>x!==rmId);
             Object.values(store.sitePrefs||{}).forEach(p=>{if(Array.isArray(p?.pinnedExtensions))p.pinnedExtensions=p.pinnedExtensions.filter(x=>x!==rmId)});
-            toast('已移除扩展');loadExtList();refreshAllPinnedExtBars();
+            toast(`「${rmName}」已移入回收站，可随时恢复；如需彻底清除文件与数据，请在回收站删除`);
+            syncExtUi();
+            loadExtList();
           }else toast('移除失败：'+(r?.error||''));
         });
+        if(typeof translateDOM==='function')translateDOM(box);
       }
       renderExtPinConfig(list);
     };
@@ -466,6 +546,11 @@ function wireSettingsPane(body){
       const gBox=main.querySelector('#set-ext-global-pins');
       const sBox=main.querySelector('#set-ext-site-pins');
       const pick=main.querySelector('#set-ext-site-pick');
+      const pinCntEl=main.querySelector('#set-ext-pin-cnt');
+      if(pinCntEl){
+        pinCntEl.textContent=`${(store.pinnedExtensions||[]).length} 个`;
+        if(typeof translateDOM==='function')translateDOM(pinCntEl);
+      }
       const pinnable=(list||[]).filter(x=>x.popupUrl||x.optionsUrl);
       if(gBox){
         const globalIds=new Set(store.pinnedExtensions||[]);
@@ -473,7 +558,7 @@ function wireSettingsPane(body){
           const on=globalIds.has(x.id);
           const sic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';
           return `<div class="setrow">
-            ${sic?`<img src="${sic}" style="width:20px;height:20px;border-radius:5px;flex:none">`:`<span class="perm-ic" style="background:#6366f1">${svg('puzzle',13)}</span>`}
+            ${sic?`<img src="${sic}" style="width:20px;height:20px;border-radius:5px;flex:none" onerror="this.style.display='none'">`:`<span class="perm-ic" style="background:#6366f1">${svg('puzzle',13)}</span>`}
             <span class="set-lbl">${esc(x.name)}</span><div class="sp"></div>
             <div class="set-ctl"><div class="gswitch ${on?'on':''}" data-gpin="${esc(x.id)}" role="switch" aria-checked="${on}"><i></i></div></div>
           </div>`;
@@ -484,9 +569,12 @@ function wireSettingsPane(body){
             store.pinnedExtensions=r.pinnedExtensions||[];
             const on=store.pinnedExtensions.includes(sw.dataset.gpin);
             sw.classList.toggle('on',on);sw.setAttribute('aria-checked',String(on));
-            refreshAllPinnedExtBars();
+            if(pinCntEl){pinCntEl.textContent=`${store.pinnedExtensions.length} 个`;if(typeof translateDOM==='function')translateDOM(pinCntEl);}
+            syncExtUi();
+            loadExtList();
           }
         });
+        if(typeof translateDOM==='function')translateDOM(gBox);
       }
       const customSites=Object.entries(store.sitePrefs||{}).filter(([,p])=>Array.isArray(p?.pinnedExtensions));
       if(pick){
@@ -524,7 +612,7 @@ function wireSettingsPane(body){
             store.sitePrefs=store.sitePrefs||{};store.sitePrefs[sk]={...(store.sitePrefs[sk]||{}),pinnedExtensions:r.pinnedExtensions};
             const on=(r.pinnedExtensions||[]).includes(id);
             sw.classList.toggle('on',on);sw.setAttribute('aria-checked',String(on));
-            refreshAllPinnedExtBars();
+            syncExtUi();
           }
         });
         sBox.querySelectorAll('[data-spin-reset]').forEach(btn=>btn.onclick=async()=>{
@@ -532,10 +620,11 @@ function wireSettingsPane(body){
           const r=await api.setSitePinnedExtensions(sk,null).catch(()=>null);
           if(r?.ok){
             if(store.sitePrefs?.[sk])delete store.sitePrefs[sk].pinnedExtensions;
-            renderExtPinConfig(list);refreshAllPinnedExtBars();
+            renderExtPinConfig(list);syncExtUi();
             toast(`已恢复「${sk}」为全局默认`);
           }
         });
+        if(typeof translateDOM==='function')translateDOM(sBox);
       }
     };
     const gPinSw=main.querySelector('#set-ext-pin-global');
@@ -543,7 +632,7 @@ function wireSettingsPane(body){
       const on=store.settings.extPinGlobalDefault===false;
       store.settings.extPinGlobalDefault=on;
       gPinSw.classList.toggle('on',on);gPinSw.setAttribute('aria-checked',String(on));
-      await save();refreshAllPinnedExtBars();
+      await save();syncExtUi();
     };
     main.querySelector('#set-ext-site-add')?.addEventListener('click',async()=>{
       const sk=main.querySelector('#set-ext-site-pick')?.value;if(!sk)return;
@@ -552,20 +641,21 @@ function wireSettingsPane(body){
       if(r?.ok){
         store.sitePrefs=store.sitePrefs||{};store.sitePrefs[sk]={...(store.sitePrefs[sk]||{}),pinnedExtensions:r.pinnedExtensions};
         const list=await api.listExtensions(sk).catch(()=>[]);
-        renderExtPinConfig(list);refreshAllPinnedExtBars();
+        renderExtPinConfig(list);syncExtUi();
       }
     });
     if(extInst)extInst.onchange=async()=>{
       if(extInst.value==='zip'){
         const r=await api.installZipExt().catch(()=>null);
-        if(r?.ok){toast('已安装扩展：'+r.name);loadExtList()}
+        if(r?.ok){toast('已安装扩展：'+r.name);syncExtUi();loadExtList()}
         else if(r?.error)toast('安装失败：'+r.error);
       }else if(extInst.value==='dir'){
         const r=await api.loadExtensionDir().catch(()=>null);
-        if(r?.ok){toast('已加载扩展：'+r.name);loadExtList()}
+        if(r?.ok){toast('已加载扩展：'+r.name);syncExtUi();loadExtList()}
         else if(r?.error)toast('加载失败：'+r.error);
       }
     };
+    window._refreshExtSettings=()=>{if(main.isConnected&&setTab==='extensions')loadExtList();};
     loadExtList();
   }
 
