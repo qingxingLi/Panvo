@@ -656,7 +656,7 @@ function settingsPane(){
         </div>
         <div class="setrow link" data-sub="ext-pins">
           <span class="set-lbl">工具栏固定插件</span><div class="sp"></div>
-          <div class="set-ctl"><span class="set-val">${(store.pinnedExtensions||[]).length} 个</span><span class="chev">${svg('chevron-right',15)}</span></div>
+          <div class="set-ctl"><span class="set-val" id="set-ext-pin-cnt">${(store.pinnedExtensions||[]).length} 个</span><span class="chev">${svg('chevron-right',15)}</span></div>
         </div>
       </div>
       <div class="set-sec">已安装扩展</div>
