@@ -1101,9 +1101,7 @@ async function renderStoreApp(body,forceReload=false){
           const safeCol=/^#[0-9a-f]{3,8}$/i.test(String(x.color||''))?x.color:'#6366f1';
           const rawIcon=x.iconDataUrl||x.iconUrl||installedIconMap.get(x.loadedId||'')||installedIconMap.get(String(x.cwsId||'').toLowerCase())||'';
           const safeIcon=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(rawIcon||''))?rawIcon:'';
-          const iconHtml=safeIcon
-            ?`<div class="tile" style="background:var(--card);box-shadow:0 4px 12px rgba(0,0,0,.08);overflow:hidden"><img src="${esc(safeIcon)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><span style="display:none;width:100%;height:100%;align-items:center;justify-content:center;background:${safeCol};color:#fff">${svg(x.icon||'puzzle',22)}</span></div>`
-            :`<div class="tile" style="background:${safeCol};color:#fff;box-shadow:0 4px 12px ${safeCol}44">${svg(x.icon||'puzzle',22)}</div>`;
+          const iconHtml=`<div class="tile" style="background:${safeCol};color:#fff;box-shadow:0 4px 12px ${safeCol}44;position:relative;overflow:hidden"><span class="ext-ic-fb" style="display:flex;width:100%;height:100%;align-items:center;justify-content:center">${svg(x.icon||'puzzle',22)}</span>${safeIcon?`<img class="ext-ic-img" src="${esc(safeIcon)}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</div>`;
           const spBadge=x.supportsSidePanel?'<span class="vpn-tag">小窗</span>':'';
           const actHtml=x.installed
             ?`<span class="act added" style="pointer-events:none;cursor:default">已安装</span><button class="act" data-ext-manage="1">去管理</button>`
@@ -1117,6 +1115,19 @@ async function renderStoreApp(body,forceReload=false){
             <div style="display:flex;align-items:center;gap:6px;flex:none">${actHtml}</div>
           </div>`;
         }).join('')}</div>`:'<div class="wsapp-empty">没有找到匹配的浏览器插件</div>'}`;
+      scrollEl.querySelectorAll('img.ext-ic-img').forEach(img=>{
+        const show=()=>{
+          if(img.naturalWidth>0){
+            img.style.display='block';
+            const fb=img.parentElement?.querySelector('.ext-ic-fb');
+            if(fb)fb.style.display='none';
+          }else{img.remove();}
+        };
+        const fail=()=>{img.remove();};
+        img.addEventListener('load',show,{once:true});
+        img.addEventListener('error',fail,{once:true});
+        if(img.complete){if(img.naturalWidth>0)show();else fail();}
+      });
       const syncExtAfterAction=()=>typeof syncAllExtUiState==='function'?syncAllExtUiState():refreshAllPinnedExtBars();
       const cwsIn=scrollEl.querySelector('#wse-cws-in');
       const cwsBtn=scrollEl.querySelector('#wse-cws-btn');
