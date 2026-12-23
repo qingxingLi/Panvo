@@ -2478,6 +2478,156 @@ test('Final 3 wrap-up fixes: SingleFile downloads & blob fallback, SW onInstalle
   }
 });
 
+test('Electron 45 fixes: isolated MV3 Service Worker bridge + native globalThis.browser aliasing in both preload orders', async () => {
+  const mv3Path = require.resolve('../src/mv3-compat-preload.js');
+  const crxPath = require.resolve('../patches/electron-chrome-extensions/chrome-extension-api.preload.js');
+
+  async function runDualPreloadScenario({ isSw, order }) {
+    const invoked = [];
+    const crxMsgs = [];
+    const createdTimers = [];
+    const extId = 'nfbccefndfijiikpflklldkdnfkcblge';
+
+    // Simulate Chromium 146+ / Electron 45+ having a distinct native `browser` object (browser !== chrome)
+    const nativeBrowserStub = {
+      runtime: { id: extId, openOptionsPage: () => { throw new Error('native browser.runtime.openOptionsPage should be bypassed'); } },
+      tabs: {}, // missing tabs.create, matching W.tabs.create is not a function
+    };
+    const nativeChromeStub = {
+      runtime: {
+        id: extId,
+        getManifest: () => ({ manifest_version: 3, version: '1.36.5', options_page: 'options-modern.html', permissions: ['contextMenus', 'downloads', 'sidePanel'] }),
+        onConnect: { addListener: () => {} },
+        onMessage: { addListener: () => {} },
+      },
+      tabs: { query: (_q, cb) => cb && cb([]) },
+      storage: { local: { get: () => {}, set: () => {} } },
+    };
+
+    const mainWorld = {
+      chrome: nativeChromeStub,
+      browser: nativeBrowserStub,
+      navigator: { language: 'en-US', languages: ['en-US'] },
+      console,
+      setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); if (t.unref) t.unref(); createdTimers.push(t); return t; },
+      clearTimeout,
+      setInterval: (fn, ms) => { const t = setInterval(fn, ms); if (t.unref) t.unref(); createdTimers.push(t); return t; },
+      clearInterval,
+      Promise, Object, Proxy, Reflect, Array, Map, Set, URL, Error, JSON, RegExp, Math, Date, Number, String, Boolean, queueMicrotask,
+      btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+      Uint8Array,
+    };
+    if (!isSw) {
+      mainWorld.location = { href: `${SCHEME_EXT}${extId}/popup.html`, protocol: 'chrome-extension:', hostname: extId };
+      mainWorld.document = { readyState: 'complete', documentElement: {}, querySelectorAll: () => [], addEventListener: () => {} };
+      mainWorld.addEventListener = () => {};
+      mainWorld.open = () => null;
+      mainWorld.MutationObserver = class { observe() {} };
+      mainWorld.window = mainWorld;
+    }
+    mainWorld.globalThis = mainWorld;
+
+    const fakeElectron = {
+      ipcRenderer: {
+        invoke: async (ch, ...args) => {
+          invoked.push({ ch, args });
+          if (ch === 'crx-msg') {
+            crxMsgs.push(args);
+            return null;
+          }
+          if (ch === 'ext:downloads-download') return { ok: true, id: 88 };
+          if (ch === 'ext:open-options') return { ok: true, tab: { id: 21 } };
+          if (ch === 'ext:tabs-create') return { ok: true, tab: { id: 22 } };
+          if (ch === 'ext:sw-lifecycle') return { shouldFire: true, reason: 'install' };
+          return { ok: true };
+        },
+        send: () => {},
+        sendSync: () => ({ uiLanguage: 'zh-CN', uiLocale: 'zh_CN', acceptLanguages: ['zh-CN'], messages: {} }),
+        on: () => {}, once: () => {}, addListener: () => {}, removeListener: () => {},
+      },
+      contextBridge: {
+        exposeInMainWorld: (k, v) => { mainWorld[k] = v; },
+        executeInMainWorld: ({ func }) => { vm.runInNewContext(`(${func.toString()})();`, mainWorld); },
+      },
+    };
+
+    const origLoad = Module._load;
+    const origLoc = global.location;
+    const origIso = process.contextIsolated;
+    const origType = process.type;
+    const prevCrxRan = global.__cayoCrxPreloadRan;
+    const prevMv3Bridged = global.__panvoMv3PreloadBridged;
+    try {
+      Module._load = function (req, parent, isMain) {
+        if (req === 'electron') return fakeElectron;
+        return origLoad.apply(this, arguments);
+      };
+      if (isSw) delete global.location;
+      else global.location = mainWorld.location;
+      process.contextIsolated = true;
+      process.type = isSw ? 'service-worker' : 'renderer';
+      delete global.__cayoCrxPreloadRan;
+      delete global.__panvoMv3PreloadBridged;
+      delete require.cache[mv3Path];
+      delete require.cache[crxPath];
+
+      if (order === 'mv3-then-crx') {
+        require(mv3Path);
+        require(crxPath);
+      } else {
+        require(crxPath);
+        require(mv3Path);
+      }
+
+      // 1. Main World must be patched (not isolated preload realm) and browser === chrome
+      assert.equal(mainWorld.__panvoMv3CompatInstalled, true, `${order} (${isSw ? 'SW' : 'Frame'}) must install in Main World`);
+      assert.equal(mainWorld.__panvoRealDownloadsInstalled, true, `${order} (${isSw ? 'SW' : 'Frame'}) must set __panvoRealDownloadsInstalled`);
+      assert.equal(mainWorld.browser, mainWorld.chrome, `${order} (${isSw ? 'SW' : 'Frame'}) must alias globalThis.browser to globalThis.chrome`);
+      assert.notEqual(mainWorld.browser, nativeBrowserStub, 'distinct native browser stub must be replaced');
+
+      // 2. browser.* calls must hit Panvo shims (fixes Immersive Translate popup W.tabs.create & SingleFile downloads & Muse sidePanel)
+      await mainWorld.browser.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+      const dlId = await mainWorld.browser.downloads.download({ url: 'https://example.com/a.html', filename: 'a.html' });
+      assert.equal(dlId, 88);
+      await mainWorld.browser.runtime.openOptionsPage();
+      await mainWorld.browser.tabs.create({ url: 'https://app.immersivetranslate.com/pdf' });
+      mainWorld.browser.contextMenus.create({ id: 'it-translate', title: '翻译网页' });
+
+      assert.ok(invoked.some(x => x.ch === 'ext:downloads-download'), 'browser.downloads.download must route to ext:downloads-download');
+      assert.ok(invoked.some(x => x.ch === 'ext:open-options'), 'browser.runtime.openOptionsPage must route to ext:open-options');
+      assert.ok(invoked.some(x => x.ch === 'ext:tabs-create'), 'browser.tabs.create must route to ext:tabs-create');
+      assert.ok(crxMsgs.some(a => a[1] === 'contextMenus.create'), 'browser.contextMenus.create must route through crx-msg');
+
+      // 3. In SW mode, registering browser.runtime.onInstalled must fire via ext:sw-lifecycle
+      if (isSw) {
+        let installedDetails = null;
+        mainWorld.browser.runtime.onInstalled.addListener((d) => { installedDetails = d; });
+        await new Promise((r) => setTimeout(r, 230));
+        assert.equal(installedDetails?.reason, 'install', `${order} SW onInstalled must fire via ext:sw-lifecycle`);
+      }
+    } finally {
+      for (const t of createdTimers) { clearTimeout(t); clearInterval(t); }
+      Module._load = origLoad;
+      if (origLoc === undefined) delete global.location;
+      else global.location = origLoc;
+      process.contextIsolated = origIso;
+      process.type = origType;
+      if (prevCrxRan !== undefined) global.__cayoCrxPreloadRan = prevCrxRan;
+      else delete global.__cayoCrxPreloadRan;
+      if (prevMv3Bridged !== undefined) global.__panvoMv3PreloadBridged = prevMv3Bridged;
+      else delete global.__panvoMv3PreloadBridged;
+      delete require.cache[mv3Path];
+      delete require.cache[crxPath];
+    }
+  }
+
+  await runDualPreloadScenario({ isSw: true, order: 'crx-then-mv3' });
+  await runDualPreloadScenario({ isSw: true, order: 'mv3-then-crx' });
+  await runDualPreloadScenario({ isSw: false, order: 'crx-then-mv3' });
+  await runDualPreloadScenario({ isSw: false, order: 'mv3-then-crx' });
+});
+
+
 
 
 
