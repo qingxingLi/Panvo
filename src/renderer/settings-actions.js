@@ -352,7 +352,7 @@ function wireSettingsPane(body){
     if(langRestartRow)langRestartRow.style.display='';
     applyUILanguage(body);
     await save();
-    toast(langSel.value==='en-US'?'Language updated (new extension popups updated; restart to fully apply)':(langSel.value==='zh-TW'?'語言偏好已更新（新開啟的擴充彈窗已生效；重啟以完整套用）':'语言偏好已更新（新打开的扩展弹窗已生效；重启以完全应用）'));
+    toast(langSel.value==='en-US'?'Language updated; extensions hot-reloaded':(langSel.value==='zh-TW'?'語言偏好已更新，擴充已熱重載生效':'语言偏好已更新，扩展已热重载生效'));
   };
   const ffSel=main.querySelector('#set-font-family');
   if(ffSel)ffSel.onchange=()=>{store.settings.fontFamily=ffSel.value;save();toast('网页默认字体已更新')};

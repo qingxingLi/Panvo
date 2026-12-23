@@ -541,6 +541,9 @@ function initSessions(ctx) {
         } catch {}
       }
       try { ctx.sendMain?.('ext:changed', { reason: 'language', extId: '' }); } catch {}
+      if (typeof ctx.reloadExtensionsForLanguage === 'function') {
+        ctx.reloadExtensionsForLanguage(normLang).catch(() => {});
+      }
     }
   }
   async function applyWebTypographyToWC(wc) {

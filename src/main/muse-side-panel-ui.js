@@ -324,7 +324,13 @@ function buildSidePanelShellHTML({ dark, lang, shortcut, padTop = 8, padX = 14, 
 }
 
 function resolveExtDisplayName(ext, fallbackLabel = 'Extension') {
-  const raw = String(ext?.name || ext?.manifest?.name || '').trim();
+  let raw = String(ext?.manifest?.name || ext?.name || '').trim();
+  if (ext?.path && !/^__MSG_.+__$/.test(raw)) {
+    try {
+      const dm = JSON.parse(fs.readFileSync(path.join(ext.path, 'manifest.json'), 'utf8'));
+      if (typeof dm?.name === 'string' && /^__MSG_.+__$/.test(dm.name.trim())) raw = dm.name.trim();
+    } catch {}
+  }
   if (raw && !/^__MSG_/.test(raw)) return raw;
   if (ext?.path && /^__MSG_(.+)__$/.test(raw)) {
     const key = raw.slice(6, -2);
@@ -345,7 +351,7 @@ function resolveExtDisplayName(ext, fallbackLabel = 'Extension') {
       } catch {}
     }
   }
-  return raw || ext?.id || fallbackLabel;
+  return String(ext?.name || raw || ext?.id || fallbackLabel).trim();
 }
 
 function isMuseExtensionObj(x, museCwsId) {

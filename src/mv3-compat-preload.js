@@ -689,9 +689,41 @@
     // (which tracks PANVO_UI_LANG + crx-i18n-updated live), keep it intact.
     if (!(globalThis.__cayoCrxMainWorldInjected && chromeObj.i18n && typeof chromeObj.i18n.getUILanguage === 'function')) {
       const origNavLang = typeof navigator !== 'undefined' ? String(navigator.language || '').trim() : '';
+      let cachedI18nBundle = null;
+      if (typeof bridge.onI18nUpdated === 'function') {
+        try { bridge.onI18nUpdated(() => { cachedI18nBundle = null; }); } catch {}
+      }
+      const ensureLocalesBundle = () => {
+        if (cachedI18nBundle) return cachedI18nBundle;
+        const extId = chromeObj.runtime?.id || (typeof location !== 'undefined' && location.protocol === 'chrome-extension:' ? location.hostname : '');
+        if (extId && typeof bridge.getI18nBundle === 'function') {
+          try {
+            const b = bridge.getI18nBundle(extId);
+            if (b && typeof b === 'object') {
+              cachedI18nBundle = b;
+              return cachedI18nBundle;
+            }
+          } catch {}
+        }
+        return null;
+      };
+      const formatI18nEntry = (entry, subs) => {
+        if (!entry || typeof entry.message !== 'string') return '';
+        let text = entry.message;
+        const arr = Array.isArray(subs) ? subs : (typeof subs !== 'undefined' ? [subs] : []);
+        if (entry.placeholders && typeof entry.placeholders === 'object') {
+          for (const [pKey, pDef] of Object.entries(entry.placeholders)) {
+            let val = String(pDef?.content ?? '');
+            val = val.replace(/\$(\d+)/g, (_, idx) => String(arr[Number(idx) - 1] ?? ''));
+            text = text.replace(new RegExp('\\$' + pKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\$', 'gi'), val);
+          }
+        }
+        text = text.replace(/\$(\d+)/g, (_, idx) => String(arr[Number(idx) - 1] ?? ''));
+        return text.replace(/\$\$/g, '$');
+      };
       const resolveUiLang = () => {
         const dynamicEnv = typeof bridge.readEnvLang === 'function' ? String(bridge.readEnvLang() || '').trim() : '';
-        const envLang = dynamicEnv || liveUiLang;
+        const envLang = dynamicEnv || liveUiLang || ensureLocalesBundle()?.uiLanguage || '';
         const navLang = origNavLang;
         const raw = (envLang || navLang || 'zh-CN').toLowerCase();
         if (raw === 'zh-tw' || raw === 'zh_tw' || raw === 'zh-hant' || raw === 'zh-hk' || raw === 'zh-mo') return 'zh-TW';
@@ -706,11 +738,25 @@
         if (primary === 'en-US') return ['en-US', 'en'];
         return [...new Set([primary, base, 'en-US', 'en'].filter(Boolean))];
       };
+      const origGetMessage = typeof chromeObj.i18n?.getMessage === 'function'
+        ? chromeObj.i18n.getMessage.bind(chromeObj.i18n)
+        : null;
+      const getMessageImpl = (messageName, substitutions) => {
+        const key = String(messageName || '');
+        const low = key.toLowerCase();
+        const primary = resolveUiLang();
+        if (low === '@@ui_locale') return primary.replace('-', '_');
+        if (low === '@@extension_id') return chromeObj.runtime?.id || '';
+        const b = ensureLocalesBundle();
+        const entry = b?.messages?.[low];
+        if (entry) return formatI18nEntry(entry, substitutions);
+        return origGetMessage ? origGetMessage(messageName, substitutions) : '';
+      };
       if (!chromeObj.i18n) {
         safeDefine(chromeObj, 'i18n', {
           getUILanguage() { return resolveUiLang(); },
           getAcceptLanguages(cb) { return invokeWithCb(Promise.resolve(buildAcceptLangs()), cb); },
-          getMessage() { return ''; },
+          getMessage: getMessageImpl,
         });
       } else if (typeof chromeObj.i18n === 'object') {
         try {
@@ -724,6 +770,14 @@
         try {
           Object.defineProperty(chromeObj.i18n, 'getAcceptLanguages', {
             value: (cb) => invokeWithCb(Promise.resolve(buildAcceptLangs()), cb),
+            configurable: true,
+            writable: true,
+            enumerable: true,
+          });
+        } catch {}
+        try {
+          Object.defineProperty(chromeObj.i18n, 'getMessage', {
+            value: getMessageImpl,
             configurable: true,
             writable: true,
             enumerable: true,
@@ -881,6 +935,9 @@
       onI18nUpdated: ipcRenderer
         ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('crx-i18n-updated', (_e, payload) => { try { fn(payload); } catch {} }); }
         : null,
+      getI18nBundle: ipcRenderer && typeof ipcRenderer.sendSync === 'function'
+        ? (extId) => { try { return ipcRenderer.sendSync('crx-i18n-bundle', extId); } catch { return null; } }
+        : null,
     };
     try {
       contextBridge.exposeInMainWorld('__panvoMv3Bridge', bridgeObj);
@@ -913,6 +970,9 @@
       : null,
     onI18nUpdated: ipcRenderer
       ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('crx-i18n-updated', (_e, payload) => { try { fn(payload); } catch {} }); }
+      : null,
+    getI18nBundle: ipcRenderer && typeof ipcRenderer.sendSync === 'function'
+      ? (extId) => { try { return ipcRenderer.sendSync('crx-i18n-bundle', extId); } catch { return null; } }
       : null,
   });
 })();

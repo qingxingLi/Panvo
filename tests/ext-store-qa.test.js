@@ -1827,6 +1827,8 @@ test('Blocker 4 Fix: listSidePanelExtensions filters non-Muse extensions by extS
 
 test('Blocker 5 Fix: dynamic PANVO_UI_LANG broadcast + app:relaunch IPC & tri-lingual restart hint', () => {
   const sessSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'sessions.js'), 'utf8');
+  const ipcExtSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-extensions.js'), 'utf8');
+  const mv3Src = fs.readFileSync(path.join(ROOT, 'src', 'mv3-compat-preload.js'), 'utf8');
   const sysSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-system.js'), 'utf8');
   const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
   const svSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-view.js'), 'utf8');
@@ -1835,6 +1837,12 @@ test('Blocker 5 Fix: dynamic PANVO_UI_LANG broadcast + app:relaunch IPC & tri-li
 
   assert.match(sessSrc, /process\.env\.PANVO_UI_LANG = normLang/);
   assert.match(sessSrc, /crx-i18n-updated/);
+  assert.match(sessSrc, /ctx\.reloadExtensionsForLanguage\(normLang\)/);
+  assert.match(ipcExtSrc, /async function reloadExtensionsForLanguage/);
+  assert.match(ipcExtSrc, /extApi\.removeExtension\(item\.id\)/);
+  assert.match(ipcExtSrc, /await extApi\.loadExtension\(item\.path/);
+  assert.match(mv3Src, /crx-i18n-bundle/);
+  assert.match(mv3Src, /Object\.defineProperty\(chromeObj\.i18n, 'getMessage'/);
   assert.match(sysSrc, /ipcMain\.handle\('app:relaunch'/);
   assert.match(preloadSrc, /relaunchApp:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('app:relaunch'\)/);
   assert.match(svSrc, /id="set-lang-restart-row"/);
