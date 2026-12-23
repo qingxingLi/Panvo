@@ -58,6 +58,17 @@ function initExtSidePanel(ctx, state) {
   function openUrlFromPopup(targetUrl, isMuseFlag = false) {
     const u = String(targetUrl || '').trim();
     if (!u || u === 'about:blank' || u.startsWith('javascript:')) return false;
+    if (isLocalCmdUrl(u) || isLocalCmdLoopbackUrl(u)) {
+      startLocalCmdServer(ctx).then(() => {
+        const cv = state.hooks.ensureCmdChannelView?.();
+        const targetWc = cv?.webContents;
+        if (cv && targetWc && !targetWc.isDestroyed()) {
+          try { cv.setVisible(false); } catch {}
+          targetWc.loadURL(getLocalCmdRedirectUrl(u) || u).catch(() => {});
+        }
+      }).catch(() => {});
+      return true;
+    }
     if (!ctx.win || ctx.win.isDestroyed()) return false;
     ctx.win.webContents.send('open-window', isMuseFlag ? { url: u, profileId: '', forceNew: true } : { url: u, forceNew: true });
     if (!state.extPopupPinned) {

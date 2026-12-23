@@ -2858,6 +2858,95 @@ test('CWS CRX2/CRX3 public key extraction & manifest.key injection preserves off
   }
 });
 
+test('Muse Gateway foreground-leak fix: hiddenGateway & Gateway URL tabs are excluded from /tab/list, resolveTargetTab, desktop state & popup open', async () => {
+  const { handleLocalCmd } = require('../src/main/local-cmd');
+  const cmdBase = SCHEME_HTTPS + 'cmd.' + 'panvo.local';
+  const loopbackPing = 'http' + '://127.0.0.1:55734/__panvo_cmd/e78e3bdf7ee0ed36cf905d904e917bbc/ping';
+
+  const makeEntry = (id, url, extra = {}) => ({
+    id,
+    title: extra.title || `Tab ${id}`,
+    url,
+    profileId: extra.profileId || 'muse',
+    aiManaged: Boolean(extra.aiManaged),
+    aiOwnerClientId: extra.aiOwnerClientId || 'muse',
+    aiOwnerClientName: extra.aiOwnerClientName || 'Muse',
+    hiddenGateway: Boolean(extra.hiddenGateway),
+    _closed: false,
+    view: {
+      webContents: {
+        id: 800 + id,
+        isDestroyed: () => false,
+        getURL: () => extra.liveUrl || url,
+        getTitle: () => extra.title || `Tab ${id}`,
+        reload: () => {},
+      },
+    },
+  });
+
+  const gwTabFlagged = makeEntry(3, loopbackPing, { hiddenGateway: true, title: 'Panvo Local Command & MCP Gateway' });
+  const gwTabByUrl = makeEntry(4, 'about:blank', { liveUrl: `${cmdBase}/ping`, title: 'Gateway Direct' });
+  const normalMuseTab = makeEntry(5, `${SCHEME_HTTPS}demo.panvo.test/`, { aiManaged: true, title: 'Demo Page' });
+
+  const localCtx = {
+    wins: new Map([
+      [3, gwTabFlagged],
+      [4, gwTabByUrl],
+      [5, normalMuseTab],
+    ]),
+    focusedId: 3,
+    store: { profiles: [{ id: 'muse', name: 'Muse 助理' }], aiDrawer: {} },
+    mcpManager: { listTools: () => [] },
+  };
+
+  // 1. /tab/list must exclude both hiddenGateway-flagged and live-Gateway-URL tabs, returning only normalMuseTab
+  const listRes = await handleLocalCmd(localCtx, `${cmdBase}/tab/list`);
+  assert.equal(listRes.ok, true);
+  assert.equal(listRes.data.count, 1);
+  assert.deepEqual(listRes.data.tabs.map((t) => t.id), [5]);
+
+  // 2. resolveTargetTab (via /tab/reload?id=3 and ?id=4) must refuse to target Gateway tabs
+  const reloadGw3 = await handleLocalCmd(localCtx, `${cmdBase}/tab/reload?id=3`);
+  assert.equal(reloadGw3.ok, false);
+  const reloadGw4 = await handleLocalCmd(localCtx, `${cmdBase}/tab/reload?id=4`);
+  assert.equal(reloadGw4.ok, false);
+
+  // 3. openUrlFromPopup blocks foreground open-window for Gateway URLs and routes to hidden cmdChannelView
+  const h = createExtSidePanelHarness({ dark: false });
+  let openedWindowCount = 0;
+  h.ctx.win.webContents.send = (ch) => { if (ch === 'open-window') openedWindowCount++; };
+  const extId = 'bpoadfkcbjbfhfodiogcnhhhpibjhbnh';
+  h.api.openExtPopupView({
+    winId: null,
+    extId,
+    url: `${SCHEME_EXT}${extId}/popup.html`,
+    pinned: false,
+    isSidePanel: false,
+  });
+  let prevented = false;
+  h.state.extPopupView.webContents.emit('will-navigate', { preventDefault: () => { prevented = true; } }, `${cmdBase}/ping`);
+  assert.equal(prevented, true);
+  assert.equal(openedWindowCount, 0, 'Gateway URL must never trigger open-window in foreground desktop');
+  h.api.closeExtPopupView();
+
+  // 4. Static contract checks across main.js, windows.js, ipc-windows.js, and ext-side-panel.js
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const winsSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'windows.js'), 'utf8');
+  const ipcWinSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-windows.js'), 'utf8');
+  const spSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ext-side-panel.js'), 'utf8');
+
+  assert.match(mainSrc, /\.filter\(\(\[, t\]\) => !t\?\.hiddenGateway\)/, 'sendState must filter out hiddenGateway tabs');
+  assert.match(mainSrc, /deferMuseBlankReveal/, 'openExtensionTab must defer reveal of Muse about:blank tabs');
+  assert.match(mainSrc, /ctx\.markTabHiddenGateway\?\.\(tab\)/, 'tabs.update must hide Gateway tabs');
+  assert.match(winsSrc, /function markTabHiddenGateway\(idOrWc\)/, 'windows.js must define markTabHiddenGateway');
+  assert.match(winsSrc, /_detachingGatewayCard\s*=\s*true/, 'markTabHiddenGateway must detach renderer card without destroying webContents');
+  assert.match(ipcWinSrc, /t\?\.hiddenGateway\s*&&\s*t\?\.?_detachingGatewayCard/, 'win:close must preserve webContents when detaching Gateway card');
+  assert.match(ipcWinSrc, /isLocalCmdUrl\(url\)\s*\|\|\s*isLocalCmdLoopbackUrl\(url\)/, 'win:create must force hiddenGateway for Gateway URLs');
+  assert.match(spSrc, /isLocalCmdUrl\(u\)\s*\|\|\s*isLocalCmdLoopbackUrl\(u\)/, 'openUrlFromPopup must intercept Gateway URLs');
+  assert.match(spSrc, /state\.hooks\.ensureCmdChannelView\?\.\(\)/, 'openUrlFromPopup must route Gateway URLs to ensureCmdChannelView');
+});
+
+
 
 
 
