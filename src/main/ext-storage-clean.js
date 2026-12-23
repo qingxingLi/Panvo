@@ -273,6 +273,45 @@ function extractCwsIconUrlFromHtml(html) {
   return '';
 }
 
+async function fetchBufferWithOpts(rawUrl, opts = {}) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch (err) {
+    throw err;
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Only HTTPS allowed');
+  }
+  const timeoutMs = Number(opts.timeoutMs) || 7000;
+  const MAX_BYTES = 2 * 1024 * 1024;
+  if (typeof opts.fetchImpl === 'function') {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs) : null;
+    try {
+      const res = await opts.fetchImpl(parsed.toString(), {
+        redirect: 'follow',
+        signal: ctrl ? ctrl.signal : undefined,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+          Accept: '*/*',
+        },
+      });
+      if (!res || !res.ok) throw new Error(`HTTP ${res?.status || 0}`);
+      if (res.url) {
+        const finalUrl = new URL(res.url);
+        if (finalUrl.protocol !== 'https:') throw new Error('Only HTTPS redirect allowed');
+      }
+      const ab = await res.arrayBuffer();
+      if (ab.byteLength > MAX_BYTES) throw new Error('Response too large');
+      return Buffer.from(ab);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  return httpsGetBuffer(parsed.toString(), timeoutMs);
+}
+
 async function fetchAndCacheCwsIcon(cwsId, detailUrl, userDataDir, opts = {}) {
   const id = String(cwsId || '').trim();
   if (!CWS_ID_RE.test(id) || !userDataDir) return '';
@@ -283,10 +322,10 @@ async function fetchAndCacheCwsIcon(cwsId, detailUrl, userDataDir, opts = {}) {
   const task = (async () => {
     try {
       const pageUrl = detailUrl || `${HTTPS_PREFIX}${CWS_HOST}/detail/${id}`;
-      const htmlBuf = await httpsGetBuffer(pageUrl, opts.timeoutMs || 7000);
+      const htmlBuf = await fetchBufferWithOpts(pageUrl, opts);
       const iconUrl = extractCwsIconUrlFromHtml(htmlBuf.toString('utf8'));
       if (!iconUrl) return '';
-      const imgBuf = await httpsGetBuffer(iconUrl, opts.timeoutMs || 7000);
+      const imgBuf = await fetchBufferWithOpts(iconUrl, opts);
       if (!isValidIconBuffer(imgBuf)) return '';
       const mime = detectImageMime(imgBuf);
       const cacheDir = getExtIconCacheDir(userDataDir);
@@ -307,7 +346,7 @@ async function fetchAndCacheCwsIcon(cwsId, detailUrl, userDataDir, opts = {}) {
   return task;
 }
 
-function warmCwsCatalogIcons(catalogItems, userDataDir, onUpdated) {
+function warmCwsCatalogIcons(catalogItems, userDataDir, onUpdated, opts = {}) {
   if (!Array.isArray(catalogItems) || !userDataDir) return;
   const missing = catalogItems.filter((item) => {
     const id = item && item.cwsId;
@@ -322,7 +361,7 @@ function warmCwsCatalogIcons(catalogItems, userDataDir, onUpdated) {
   async function worker() {
     while (idx < missing.length) {
       const item = missing[idx++];
-      const res = await fetchAndCacheCwsIcon(item.cwsId, item.home, userDataDir);
+      const res = await fetchAndCacheCwsIcon(item.cwsId, item.home, userDataDir, opts);
       if (res) updatedCount++;
     }
   }

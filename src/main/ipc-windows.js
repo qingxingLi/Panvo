@@ -279,6 +279,9 @@ function registerWindowsIpc(ctx) {
     if (!ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
       t.view.setBounds(nb);
       t.bounds = nb;
+      if (ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
+        ctx.repositionMuseViews?.();
+      }
     }
     let reloaded = false;
     if (pref.browseMode === 'auto' && opts.allowReload !== false) {
@@ -310,6 +313,9 @@ function registerWindowsIpc(ctx) {
     }
     if (!b || ctx.viewsHidden) {
       if (ctx.linkPreviewOwnerId === id) ctx.hideLinkPreview?.(true, id);
+      if (ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
+        ctx.closeUnpinnedExtPopup?.();
+      }
       if (t.visible) {
         t.view.setVisible(false);
         t.visible = false;
@@ -335,6 +341,9 @@ function registerWindowsIpc(ctx) {
     if (wasHidden || !ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
       t.view.setBounds(nb);
       t.bounds = nb;
+      if (ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
+        ctx.repositionMuseViews?.();
+      }
     }
     if (t.aiManaged) {
       const wc = t.view.webContents;
@@ -401,6 +410,7 @@ function registerWindowsIpc(ctx) {
     ctx.viewsHidden = !!hidden;
     if (ctx.viewsHidden) {
       ctx.hideLinkPreview?.(true);
+      ctx.closeUnpinnedExtPopup?.();
       for (const t of ctx.wins.values()) { if (t.visible) { t.view.setVisible(false); t.visible = false; } }
     } else ctx.sendMain('relayout');
   });

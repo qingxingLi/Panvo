@@ -671,4 +671,4 @@ document.addEventListener('pointerdown',e=>{
     if(W.kind==='web'&&W.el.querySelector('.sitepill.open')&&!e.target.closest('.sitepill,#sh-drop'))expandAddr(W,false);
     if(W.kind==='web'&&W.popMode&&!e.target.closest('.wpop,.wt-zoom,.wt-ext,.wt-prefs'))closeWinPop(W);
   });
-});
+},true);

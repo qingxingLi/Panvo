@@ -96,6 +96,13 @@ function registerSystemIpc(ctx) {
     await shell.openExternal(u);
     return { ok: true };
   });
+  ipcMain.handle('app:relaunch', (e) => {
+    ctx.assertMainSender(e);
+    try { ctx.saveStore?.(); } catch {}
+    app.relaunch();
+    app.exit(0);
+    return { ok: true };
+  });
   ipcMain.handle('sys:log-stats', e => {
     ctx.assertMainSender(e);
     return logger.getLogStats();

@@ -98,6 +98,7 @@ function initMuseDrawer(ctx) {
     openExtPopupView: sidePanel.openExtPopupView,
     openExtSidePanel: sidePanel.openExtSidePanel,
     listSidePanelExtensions: sidePanel.listSidePanelExtensions,
+    onExtSidePanelToggleChanged: sidePanel.onExtSidePanelToggleChanged,
     findMuseExtension: sidePanel.findMuseExtension,
     ensureCmdChannelView: cmdChannel.ensureCmdChannelView,
     teardownCmdChannelView: cmdChannel.teardownCmdChannelView,

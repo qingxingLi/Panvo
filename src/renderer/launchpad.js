@@ -1101,7 +1101,7 @@ async function renderStoreApp(body,forceReload=false){
           const safeCol=/^#[0-9a-f]{3,8}$/i.test(String(x.color||''))?x.color:'#6366f1';
           const rawIcon=x.iconDataUrl||x.iconUrl||installedIconMap.get(x.loadedId||'')||installedIconMap.get(String(x.cwsId||'').toLowerCase())||'';
           const safeIcon=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(rawIcon||''))?rawIcon:'';
-          const iconHtml=`<div class="tile" style="background:${safeCol};color:#fff;box-shadow:0 4px 12px ${safeCol}44;position:relative;overflow:hidden"><span class="ext-ic-fb" style="display:flex;width:100%;height:100%;align-items:center;justify-content:center">${svg(x.icon||'puzzle',22)}</span>${safeIcon?`<img class="ext-ic-img" src="${esc(safeIcon)}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</div>`;
+          const iconHtml=`<div class="tile" style="background:${safeCol};color:#fff;box-shadow:0 4px 12px ${safeCol}44;position:relative;overflow:hidden"><span class="ext-ic-fb" style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;position:relative;z-index:1;color:#fff">${svg(x.icon||'puzzle',22)}</span>${safeIcon?`<img class="ext-ic-img" src="${esc(safeIcon)}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</div>`;
           const spBadge=x.supportsSidePanel?'<span class="vpn-tag">小窗</span>':'';
           const actHtml=x.installed
             ?`<span class="act added" style="pointer-events:none;cursor:default">已安装</span><button class="act" data-ext-manage="1">去管理</button>`
@@ -1119,7 +1119,12 @@ async function renderStoreApp(body,forceReload=false){
         const show=()=>{
           if(img.naturalWidth>0){
             img.style.display='block';
-            const fb=img.parentElement?.querySelector('.ext-ic-fb');
+            img.style.opacity='1';
+            img.style.transform='none';
+            img.classList.add('ready');
+            const tile=img.parentElement;
+            if(tile)tile.style.background='var(--card)';
+            const fb=tile?.querySelector('.ext-ic-fb');
             if(fb)fb.style.display='none';
           }else{img.remove();}
         };

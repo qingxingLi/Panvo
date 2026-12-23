@@ -98,7 +98,15 @@
           return import_electron2.ipcRenderer.sendSync("crx-i18n-bundle", extensionId);
         }
       } catch {}
-      return { uiLanguage: "zh-CN", acceptLanguages: ["zh-CN", "zh", "en-US"], messages: {} };
+      return { uiLanguage: "zh-CN", uiLocale: "zh_CN", acceptLanguages: ["zh-CN", "zh", "en-US"], messages: {} };
+    };
+    const onI18nUpdated = (callback) => {
+      if (typeof callback !== "function") return;
+      try {
+        import_electron2.ipcRenderer.on("crx-i18n-updated", () => {
+          try { callback(); } catch {}
+        });
+      } catch {}
     };
     const electronContext = {
       invokeExtension,
@@ -106,7 +114,8 @@
       removeExtensionListener,
       connectNative,
       disconnectNative,
-      getI18nBundle
+      getI18nBundle,
+      onI18nUpdated
     };
     function mainWorldScript() {
       if (globalThis.__cayoCrxMainWorldInjected) return;
@@ -121,6 +130,18 @@
             if (Object.prototype.hasOwnProperty.call(overrides, prop)) return overrides[prop];
             const v = Reflect.get(target, prop, target);
             return typeof v === "function" ? v.bind(target) : v;
+          },
+          set(target, prop, value) {
+            overrides[prop] = value;
+            try { Reflect.set(target, prop, value); } catch {}
+            return true;
+          },
+          defineProperty(target, prop, descriptor) {
+            try { Object.defineProperty(overrides, prop, descriptor); } catch {
+              if (descriptor && "value" in descriptor) overrides[prop] = descriptor.value;
+            }
+            try { Reflect.defineProperty(target, prop, descriptor); } catch {}
+            return true;
           },
           has(target, prop) {
             return Object.prototype.hasOwnProperty.call(overrides, prop) || (prop in target);
@@ -398,6 +419,9 @@
         i18n: {
           factory: (base) => {
             let bundle = null;
+            if (typeof electron.onI18nUpdated === "function") {
+              electron.onI18nUpdated(() => { bundle = null; });
+            }
             const ensureBundle = () => {
               if (bundle) return bundle;
               const fetched = typeof electron.getI18nBundle === "function" ? electron.getI18nBundle(extensionId) : null;
@@ -405,7 +429,7 @@
                 bundle = fetched;
                 return bundle;
               }
-              return { uiLanguage: "zh-CN", acceptLanguages: ["zh-CN", "zh", "en-US"], messages: {} };
+              return { uiLanguage: "zh-CN", uiLocale: "zh_CN", acceptLanguages: ["zh-CN", "zh", "en-US"], messages: {} };
             };
             const formatMsg = (entry, subs) => {
               if (!entry || typeof entry.message !== "string") return "";
@@ -422,7 +446,6 @@
               return text.replace(/\$\$/g, "$");
             };
             return {
-              ...base,
               getUILanguage: () => ensureBundle().uiLanguage || "zh-CN",
               getAcceptLanguages: (callback) => {
                 const results = ensureBundle().acceptLanguages || ["zh-CN", "zh", "en-US"];
@@ -434,7 +457,7 @@
               getMessage: (messageName, substitutions) => {
                 const key = String(messageName || "");
                 const low = key.toLowerCase();
-                if (low === "@@ui_locale") return "zh_CN";
+                if (low === "@@ui_locale") return ensureBundle().uiLocale || "zh_CN";
                 if (low === "@@extension_id") return extensionId || "";
                 if (low === "@@bidi_dir") return "ltr";
                 if (low === "@@bidi_reversed_dir") return "rtl";
@@ -498,7 +521,6 @@
         runtime: {
           factory: (base) => {
             return {
-              ...base,
               connectNative: (application) => {
                 const port = new NativePort();
                 const receive = port._receive.bind(port);
@@ -518,7 +540,6 @@
           factory: (base) => {
             const execRaw = invokeExtension2("scripting.executeScript");
             return {
-              ...base,
               executeScript: (injection, callback) => {
                 const payload = { ...(injection || {}) };
                 if (typeof payload.func === "function") {
@@ -529,9 +550,10 @@
               },
               insertCSS: invokeExtension2("scripting.insertCSS"),
               removeCSS: invokeExtension2("scripting.removeCSS", { noop: true }),
-              registerContentScripts: invokeExtension2("scripting.registerContentScripts", { noop: true }),
-              getRegisteredContentScripts: invokeExtension2("scripting.getRegisteredContentScripts", { noop: true, defaultResponse: [] }),
-              unregisterContentScripts: invokeExtension2("scripting.unregisterContentScripts", { noop: true })
+              registerContentScripts: invokeExtension2("scripting.registerContentScripts"),
+              updateContentScripts: invokeExtension2("scripting.updateContentScripts"),
+              getRegisteredContentScripts: invokeExtension2("scripting.getRegisteredContentScripts"),
+              unregisterContentScripts: invokeExtension2("scripting.unregisterContentScripts")
             };
           }
         },
@@ -539,7 +561,6 @@
           factory: (base) => {
             const local = base && base.local;
             return {
-              ...base,
               // TODO: provide a backend for browsers to opt-in to
               managed: local,
               sync: local
@@ -549,7 +570,6 @@
         tabs: {
           factory: (base) => {
             const api = {
-              ...base,
               create: invokeExtension2("tabs.create"),
               executeScript: async function(arg1, arg2, arg3) {
                 if (typeof arg1 === "object") {
@@ -696,6 +716,18 @@
             if (Object.prototype.hasOwnProperty.call(apiOverrides, prop)) return apiOverrides[prop];
             const v = Reflect.get(target, prop, target);
             return typeof v === "function" ? v.bind(target) : v;
+          },
+          set(target, prop, value) {
+            apiOverrides[prop] = value;
+            try { Reflect.set(target, prop, value); } catch {}
+            return true;
+          },
+          defineProperty(target, prop, descriptor) {
+            try { Object.defineProperty(apiOverrides, prop, descriptor); } catch {
+              if (descriptor && "value" in descriptor) apiOverrides[prop] = descriptor.value;
+            }
+            try { Reflect.defineProperty(target, prop, descriptor); } catch {}
+            return true;
           },
           has(target, prop) {
             return Object.prototype.hasOwnProperty.call(apiOverrides, prop) || (prop in target);
