@@ -43,6 +43,7 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
        <button class="tbtn zbtn wt-zoom" title="页面缩放与自适应"><span class="zval">100%</span></button>
        <button class="tbtn wt-focus" title="退出专注模式 (${api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F'})">${svg('eye-off',15)}</button>
        <button class="tbtn wt-pin" title="取消置顶窗口">${svg('pin',15)}</button>
+       <button class="tbtn wt-cws-install" title="从 Chrome 应用商店直接安装此扩展到 Panvo"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>安装到 Panvo</span></button>
        <div class="wt-ext-pins"></div>
        <button class="tbtn wt-ext" title="拓展程序">${svg('blocks',15)}</button>
        <div class="tsep"></div>
@@ -1876,6 +1877,7 @@ function wireWebWindow(key,W){
   el.querySelector('.wt-focus').onclick=e=>{e.stopPropagation();toggleFocusMode(W)};
   el.querySelector('.wt-pin').onclick=e=>{e.stopPropagation();togglePinWindow(key)};
   el.querySelector('.wt-zoom').onclick=e=>{e.stopPropagation();openWinPop(W,'zoom')};
+  el.querySelector('.wt-cws-install').onclick=e=>{e.stopPropagation();handleCwsToolbarInstall(W)};
   el.querySelector('.wt-ext').onclick=e=>{e.stopPropagation();openWinPop(W,'ext')};
   el.querySelector('.wt-prefs').onclick=e=>{e.stopPropagation();openWinPop(W,'prefs')};
   renderPinnedExtBarForWin(W);
@@ -1973,8 +1975,113 @@ function syncWebWindows(){
     const zPct=Math.round((st.effectiveZoom||st.zoom||1)*100);
     if(zv)zv.textContent=zPct+'%';
     if(zbtn)zbtn.classList.toggle('zoom-changed',zPct!==100);
+    syncCwsInstallBtn(W,st.url);
     el.querySelector('.progress i').style.width=st.loading?'74%':'0';
   });
   renderDock();
 }
 const cachedExtBySite=new Map();
+const CWS_INSTALL_ICON='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
+const CWS_INSTALLED_ICON='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+function extractCwsExtIdFromUrl(rawUrl){
+  const raw=String(rawUrl||'').trim();
+  if(!raw)return '';
+  try{
+    const u=new URL(raw);
+    const h=u.hostname.toLowerCase();
+    const p=u.pathname;
+    const isCwsDetail=(h==='chromewebstore.google.com'&&p.startsWith('/detail/'))||(h==='chrome.google.com'&&p.startsWith('/webstore/detail/'));
+    if(!isCwsDetail)return '';
+    const segs=p.split('/').filter(Boolean);
+    for(let i=segs.length-1;i>=0;i--){
+      const s=segs[i].toLowerCase();
+      if(/^[a-p]{32}$/.test(s))return s;
+    }
+  }catch{}
+  return '';
+}
+function isCwsExtInstalledInList(cwsId,list){
+  if(!cwsId||!Array.isArray(list))return false;
+  const id=cwsId.toLowerCase();
+  const suffix='cws-'+id;
+  return list.some(x=>{
+    if(x?.id&&String(x.id).toLowerCase()===id)return true;
+    if(x?.path){
+      const p=String(x.path).toLowerCase().replace(/\\/g,'/');
+      if(p.endsWith('/'+suffix)||p.includes('/'+suffix+'/'))return true;
+    }
+    return false;
+  });
+}
+function renderCwsBtnState(btn,state){
+  if(!btn)return;
+  btn.classList.add('show');
+  btn.classList.toggle('installing',state==='installing');
+  btn.classList.toggle('installed',state==='installed');
+  btn.disabled=state==='installing';
+  if(state==='installing'){
+    btn.title='从 Chrome 应用商店直接安装此扩展到 Panvo';
+    btn.innerHTML=`${CWS_INSTALL_ICON}<span>安装中…</span>`;
+  }else if(state==='installed'){
+    btn.title='已安装此扩展；点击管理';
+    btn.innerHTML=`${CWS_INSTALLED_ICON}<span>已安装</span>`;
+  }else{
+    btn.title='从 Chrome 应用商店直接安装此扩展到 Panvo';
+    btn.innerHTML=`${CWS_INSTALL_ICON}<span>安装到 Panvo</span>`;
+  }
+}
+function syncCwsInstallBtn(W,rawUrl){
+  const btn=W?.el?.querySelector('.wt-cws-install');
+  if(!btn)return;
+  const cwsId=extractCwsExtIdFromUrl(rawUrl);
+  if(!cwsId){
+    if(btn.dataset.cwsId){
+      delete btn.dataset.cwsId;
+      btn.classList.remove('show','installing','installed');
+      btn.disabled=false;
+    }
+    return;
+  }
+  if(btn.classList.contains('installing')&&btn.dataset.cwsId===cwsId)return;
+  const prevId=btn.dataset.cwsId||'';
+  btn.dataset.cwsId=cwsId;
+  const sk=W.siteKey||hostKeyOf(rawUrl)||'';
+  const cached=cachedExtBySite.get(sk)||cachedExtBySite.get('')||null;
+  if(cached){
+    renderCwsBtnState(btn,isCwsExtInstalledInList(cwsId,cached)?'installed':'ready');
+    return;
+  }
+  if(prevId!==cwsId)renderCwsBtnState(btn,'ready');
+  if(!W._cwsCheckPending){
+    W._cwsCheckPending=true;
+    api.listExtensions(sk).then(arr=>{
+      W._cwsCheckPending=false;
+      const list=Array.isArray(arr)?arr:[];
+      cachedExtBySite.set(sk,list);
+      if(!W.el?.isConnected||btn.dataset.cwsId!==cwsId||btn.classList.contains('installing'))return;
+      renderCwsBtnState(btn,isCwsExtInstalledInList(cwsId,list)?'installed':'ready');
+    }).catch(()=>{W._cwsCheckPending=false;});
+  }
+}
+async function handleCwsToolbarInstall(W){
+  const btn=W?.el?.querySelector('.wt-cws-install');
+  if(!btn)return;
+  const cwsId=btn.dataset.cwsId||extractCwsExtIdFromUrl(W?.url);
+  if(!cwsId)return;
+  if(btn.classList.contains('installed')){
+    openWinPop(W,'ext');
+    return;
+  }
+  if(btn.classList.contains('installing'))return;
+  renderCwsBtnState(btn,'installing');
+  const r=await api.installCwsExt?.(cwsId).catch(()=>null);
+  if(!W.el?.isConnected||btn.dataset.cwsId!==cwsId)return;
+  if(r?.ok){
+    renderCwsBtnState(btn,'installed');
+    toast(`已安装插件：${r.name}${r.version?' v'+r.version:''}`);
+    refreshAllPinnedExtBars();
+  }else{
+    renderCwsBtnState(btn,'ready');
+    toast('安装失败：'+(r?.error||'请检查网络或代理设置'));
+  }
+}

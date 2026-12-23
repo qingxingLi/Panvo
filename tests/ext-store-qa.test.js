@@ -794,3 +794,39 @@ test('Round 2 Split Contract: initMuseDrawer mounts all 33 ctx methods and prese
     assert.equal(typeof ctx[m], 'function', `ctx.${m} must be mounted by initMuseDrawer`);
   }
 });
+
+test('Option A: CWS detail page top-bar install button parsing, wiring, CSS, and tri-lingual i18n', () => {
+  const { CURATED_CWS_CATALOG } = require('../src/main/cws-crx');
+  const winSrc = fs.readFileSync(path.join(ROOT, 'src/renderer/windows.js'), 'utf8');
+  const popSrc = fs.readFileSync(path.join(ROOT, 'src/renderer/window-pop.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src/styles/windows-dock.css'), 'utf8');
+  const i18nSrc = fs.readFileSync(path.join(ROOT, 'src/renderer/i18n.js'), 'utf8');
+
+  assert.match(winSrc, /class="tbtn wt-cws-install"/);
+  assert.match(winSrc, /syncCwsInstallBtn\(W,st\.url\)/);
+  assert.match(winSrc, /api\.installCwsExt\?\.\(cwsId\)/);
+  assert.match(popSrc, /syncCwsInstallBtn\(W,W\.url\)/);
+  assert.match(cssSrc, /\.win-tools \.wt-cws-install\.show\{/);
+  assert.match(cssSrc, /body\.dark \.win-tools \.wt-cws-install\.show/);
+  assert.match(i18nSrc, /'安装到 Panvo':'Install to Panvo'/);
+  assert.match(i18nSrc, /'安装到 Panvo':'安裝到 Panvo'/);
+
+  const fnMatch = winSrc.match(/function extractCwsExtIdFromUrl[\s\S]*?^}\nfunction isCwsExtInstalledInList[\s\S]*?^}/m);
+  assert.ok(fnMatch, 'extractCwsExtIdFromUrl and isCwsExtInstalledInList must exist in src/renderer/windows.js');
+  const { extractCwsExtIdFromUrl, isCwsExtInstalledInList } = new Function(`${fnMatch[0]}\nreturn { extractCwsExtIdFromUrl, isCwsExtInstalledInList };`)();
+
+  const sample = CURATED_CWS_CATALOG[0];
+  const sampleId = sample.cwsId;
+  const sampleUrl = new URL(sample.home);
+  assert.equal(extractCwsExtIdFromUrl(sample.home), sampleId);
+  assert.equal(extractCwsExtIdFromUrl(`${sampleUrl.origin}/detail/sample-slug/${sampleId}?hl=zh-CN`), sampleId);
+  assert.equal(extractCwsExtIdFromUrl(`${sampleUrl.origin}/`), '');
+  assert.equal(extractCwsExtIdFromUrl(`${sampleUrl.origin}/search/${sampleId}`), '');
+  assert.equal(extractCwsExtIdFromUrl(`http://localhost/detail/${sampleId}`), '');
+
+  assert.equal(isCwsExtInstalledInList(sampleId, [{ id: sampleId }]), true);
+  assert.equal(isCwsExtInstalledInList(sampleId, [{ id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', path: `/Users/x/extensions/cws-${sampleId}` }]), true);
+  assert.equal(isCwsExtInstalledInList(sampleId, [{ id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', path: `C:\\Users\\x\\extensions\\cws-${sampleId}\\dist` }]), true);
+  assert.equal(isCwsExtInstalledInList(sampleId, [{ id: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', path: '/Users/x/extensions/other' }]), false);
+});
+
