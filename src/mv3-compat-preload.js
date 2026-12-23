@@ -488,6 +488,50 @@
     });
   }
 
+  // 12. chrome.i18n language alignment with Panvo UI language
+  {
+    const resolveUiLang = () => {
+      const envLang = typeof process !== 'undefined' ? String(process.env?.PANVO_UI_LANG || '').trim() : '';
+      const navLang = typeof navigator !== 'undefined' ? String(navigator.language || '').trim() : '';
+      const raw = (envLang || navLang || 'zh-CN').toLowerCase();
+      if (raw === 'zh-tw' || raw === 'zh_tw' || raw === 'zh-hant' || raw === 'zh-hk' || raw === 'zh-mo') return 'zh-TW';
+      if (raw === 'en' || raw.startsWith('en-') || raw.startsWith('en_')) return 'en-US';
+      if (raw.startsWith('zh')) return 'zh-CN';
+      return envLang || navLang || 'zh-CN';
+    };
+    const buildAcceptLangs = () => {
+      const primary = resolveUiLang();
+      const base = primary.split('-')[0];
+      if (primary === 'zh-TW') return ['zh-TW', 'zh', 'en-US', 'en'];
+      if (primary === 'en-US') return ['en-US', 'en'];
+      return [...new Set([primary, base, 'en-US', 'en'].filter(Boolean))];
+    };
+    if (!chromeObj.i18n) {
+      safeDefine(chromeObj, 'i18n', {
+        getUILanguage() { return resolveUiLang(); },
+        getAcceptLanguages(cb) { return invokeWithCb(Promise.resolve(buildAcceptLangs()), cb); },
+        getMessage() { return ''; },
+      });
+    } else if (typeof chromeObj.i18n === 'object') {
+      try {
+        Object.defineProperty(chromeObj.i18n, 'getUILanguage', {
+          value: () => resolveUiLang(),
+          configurable: true,
+          writable: true,
+          enumerable: true,
+        });
+      } catch {}
+      try {
+        Object.defineProperty(chromeObj.i18n, 'getAcceptLanguages', {
+          value: (cb) => invokeWithCb(Promise.resolve(buildAcceptLangs()), cb),
+          configurable: true,
+          writable: true,
+          enumerable: true,
+        });
+      } catch {}
+    }
+  }
+
   // Pitfall guard #4: chrome.runtime missing MV3 methods & events
   if (chromeObj.runtime && typeof chromeObj.runtime === 'object') {
     for (const ev of ['onConnectExternal', 'onInstalled', 'onStartup']) {

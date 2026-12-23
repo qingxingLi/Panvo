@@ -236,6 +236,33 @@ function getSidePanelPathFromManifest(manifest) {
   return '';
 }
 
+function normalizePanvoLocale(lang, osLocale = '') {
+  const raw = String(lang || '').trim().toLowerCase();
+  if (raw === 'zh-tw' || raw === 'zh_tw' || raw === 'zh-hant' || raw === 'zh-hk' || raw === 'zh-mo') return 'zh-TW';
+  if (raw === 'zh-cn' || raw === 'zh_cn' || raw === 'zh-hans') return 'zh-CN';
+  if (raw === 'en' || raw.startsWith('en-') || raw.startsWith('en_')) return 'en-US';
+  if (!raw || raw === 'system') {
+    const sys = String(osLocale || '').trim().toLowerCase();
+    if (sys.startsWith('zh-tw') || sys.startsWith('zh_tw') || sys.startsWith('zh-hk') || sys.startsWith('zh-mo') || sys.includes('hant')) return 'zh-TW';
+    if (sys.startsWith('zh')) return 'zh-CN';
+    if (sys.startsWith('en')) return 'en-US';
+  }
+  return 'zh-CN';
+}
+
+function getLocalePriorityList(panvoLang, defaultLocale = 'en', osLocale = '') {
+  const norm = normalizePanvoLocale(panvoLang, osLocale);
+  let list;
+  if (norm === 'zh-TW') {
+    list = ['zh_TW', 'zh-TW', 'zh_HK', 'zh', defaultLocale, 'zh_CN', 'en', 'en_US'];
+  } else if (norm === 'en-US') {
+    list = ['en', 'en_US', 'en-US', defaultLocale, 'zh_CN', 'zh'];
+  } else {
+    list = ['zh_CN', 'zh-CN', 'zh', defaultLocale, 'en', 'en_US'];
+  }
+  return [...new Set(list.filter(Boolean))];
+}
+
 module.exports = {
   CWS_ID_RE,
   EXT_STORE_CATEGORIES,
@@ -244,4 +271,6 @@ module.exports = {
   buildCwsCrxDownloadUrl,
   stripCrxHeader,
   getSidePanelPathFromManifest,
+  normalizePanvoLocale,
+  getLocalePriorityList,
 };

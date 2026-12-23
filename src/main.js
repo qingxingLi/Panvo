@@ -139,7 +139,18 @@ app.commandLine.appendSwitch('enable-gpu-rasterization');
 if (process.platform !== 'win32') app.commandLine.appendSwitch('enable-zero-copy');
 // Require user activation before media with audio can auto-play
 app.commandLine.appendSwitch('autoplay-policy', 'document-user-activation-required');
-app.commandLine.appendSwitch('lang', 'zh-CN');
+const { normalizePanvoLocale } = require('./main/cws-crx');
+let startupLang = 'zh-CN';
+try {
+  const rawCfg = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'data.json'), 'utf8'));
+  const osLoc = typeof app.getLocale === 'function' ? app.getLocale() : '';
+  startupLang = normalizePanvoLocale(rawCfg?.settings?.language || 'system', osLoc);
+} catch {
+  const osLoc = typeof app.getLocale === 'function' ? app.getLocale() : '';
+  startupLang = normalizePanvoLocale('system', osLoc);
+}
+process.env.PANVO_UI_LANG = startupLang;
+app.commandLine.appendSwitch('lang', startupLang);
 // Configurable host fallbacks for known regional redirect loops (ERR_TOO_MANY_REDIRECTS)
 const REDIRECT_LOOP_HOST_FALLBACKS = Object.freeze({
   'www.bing.com': 'cn.bing.com',
