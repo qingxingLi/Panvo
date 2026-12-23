@@ -764,6 +764,7 @@ api.onWinFocused(payload=>{
     return;
   }
   if(reveal){
+    if($('#launchpad')?.classList.contains('open'))showOverlay(null);
     const st=winState.find(s=>s.id===wid);
     const u=payload.url||st?.url||'about:blank';
     const title=payload.title||st?.title||u||'新窗口';

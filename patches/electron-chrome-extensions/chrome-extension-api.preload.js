@@ -176,14 +176,33 @@
       const extensionId = chrome.runtime?.id || (typeof location !== "undefined" && location.protocol === "chrome-extension:" ? location.hostname : "");
       const manifest = extensionId && chrome.runtime?.getManifest?.() || {};
       const invokeExtension2 = (fnName, opts = {}) => (...args) => electron.invokeExtension(extensionId, fnName, opts, ...args);
-      function imageData2base64(imageData) {
-        const canvas = document.createElement("canvas");
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return null;
-        canvas.width = imageData.width;
-        canvas.height = imageData.height;
-        ctx.putImageData(imageData, 0, 0);
-        return canvas.toDataURL();
+      function imageData2serialized(imageData) {
+        if (!imageData || !imageData.width || !imageData.height || !imageData.data) return null;
+        if (typeof document !== "undefined" && typeof document.createElement === "function") {
+          try {
+            const canvas = document.createElement("canvas");
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              canvas.width = imageData.width;
+              canvas.height = imageData.height;
+              ctx.putImageData(imageData, 0, 0);
+              return canvas.toDataURL();
+            }
+          } catch {}
+        }
+        try {
+          const bytes = imageData.data instanceof Uint8ClampedArray || imageData.data instanceof Uint8Array
+            ? imageData.data
+            : new Uint8Array(imageData.data);
+          let bin = "";
+          const chunk = 8192;
+          for (let i = 0; i < bytes.length; i += chunk) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+          }
+          return { _rgbaBase64: btoa(bin), width: imageData.width, height: imageData.height };
+        } catch {
+          return null;
+        }
       }
       class ExtensionEvent {
         constructor(name) {
@@ -296,25 +315,21 @@
           getTitle: invokeExtension2("browserAction.getTitle"),
           setIcon: invokeExtension2("browserAction.setIcon", {
             serialize: (details) => {
-              if (details.imageData) {
-                if (manifest.manifest_version === 3) {
-                  console.warn(
-                    "action.setIcon with imageData is not yet supported by electron-chrome-extensions"
-                  );
-                  details.imageData = void 0;
-                } else if (details.imageData instanceof ImageData) {
-                  details.imageData = imageData2base64(details.imageData);
-                } else {
-                  details.imageData = Object.entries(details.imageData).reduce(
+              const next = details && typeof details === "object" ? { ...details } : {};
+              if (next.imageData) {
+                if (typeof next.imageData.width === "number" && typeof next.imageData.height === "number" && next.imageData.data) {
+                  next.imageData = imageData2serialized(next.imageData);
+                } else if (typeof next.imageData === "object") {
+                  next.imageData = Object.entries(next.imageData).reduce(
                     (obj, pair) => {
-                      obj[pair[0]] = imageData2base64(pair[1]);
+                      obj[pair[0]] = imageData2serialized(pair[1]);
                       return obj;
                     },
                     {}
                   );
                 }
               }
-              return [details];
+              return [next];
             }
           }),
           setPopup: invokeExtension2("browserAction.setPopup"),
@@ -323,6 +338,8 @@
           getBadgeText: invokeExtension2("browserAction.getBadgeText"),
           setBadgeBackgroundColor: invokeExtension2("browserAction.setBadgeBackgroundColor"),
           getBadgeBackgroundColor: invokeExtension2("browserAction.getBadgeBackgroundColor"),
+          setBadgeTextColor: invokeExtension2("browserAction.setBadgeTextColor"),
+          getBadgeTextColor: invokeExtension2("browserAction.getBadgeTextColor"),
           getUserSettings: invokeExtension2("browserAction.getUserSettings"),
           enable: invokeExtension2("browserAction.enable", { noop: true }),
           disable: invokeExtension2("browserAction.disable", { noop: true }),
@@ -365,18 +382,19 @@
             const api = {
               ...base,
               create: function(createProperties, callback) {
-                if (typeof createProperties.id === "undefined") {
-                  createProperties.id = `${++menuCounter}`;
+                const props = createProperties && typeof createProperties === "object" ? { ...createProperties } : {};
+                if (typeof props.id === "undefined") {
+                  props.id = `${++menuCounter}`;
                 }
-                if (createProperties.onclick) {
+                if (props.onclick) {
                   if (!hasInternalListener) addInternalListener();
-                  menuCallbacks[createProperties.id] = createProperties.onclick;
-                  delete createProperties.onclick;
+                  menuCallbacks[props.id] = props.onclick;
+                  delete props.onclick;
                 }
-                menuCreate(createProperties, callback);
-                return createProperties.id;
+                menuCreate(props, callback);
+                return props.id;
               },
-              update: invokeExtension2("contextMenus.update", { noop: true }),
+              update: invokeExtension2("contextMenus.update"),
               remove: invokeExtension2("contextMenus.remove"),
               removeAll: invokeExtension2("contextMenus.removeAll"),
               onClicked: new ExtensionEvent("contextMenus.onClicked")

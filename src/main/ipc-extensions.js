@@ -1,5 +1,5 @@
 'use strict';
-const { app, ipcMain, session, dialog, net } = require('electron');
+const { app, ipcMain, session, dialog, net, shell, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
@@ -131,6 +131,7 @@ function registerExtensionsIpc(ctx) {
   function buildExtListItem(x, pinnedSet, globalSet) {
     const m = readExtManifest(x);
     const sidePanelPath = getSidePanelPathFromManifest(m);
+    const hasAction = Boolean(m.action || m.browser_action || m.page_action);
     const rawPopup = m.action?.default_popup || m.browser_action?.default_popup || m.page_action?.default_popup || sidePanelPath || '';
     const rawOpts = m.options_ui?.page || m.options_page || '';
     const toUrl = p => p ? `${EXT_SCHEME}${x.id}/${String(p).replace(/^\/+/, '')}` : '';
@@ -147,6 +148,7 @@ function registerExtensionsIpc(ctx) {
       icon: resolveExtIconDataUrl(x),
       pinned: pinnedSet ? pinnedSet.has(x.id) : false,
       globalPinned: globalSet ? globalSet.has(x.id) : false,
+      hasAction,
       hasSidePanel: Boolean(sidePanelPath),
       sidePanelEnabled: spEnabled,
       popupUrl: toUrl(rawPopup),
@@ -261,8 +263,27 @@ function registerExtensionsIpc(ctx) {
   });
 
   ipcMain.handle('ext:open-popup', async (e, opts = {}) => {
-    const ok = ctx.openExtPopupView(opts || {});
-    return { ok, nativePopup: ok };
+    const nextOpts = { ...(opts || {}) };
+    if (!nextOpts.name && nextOpts.extId) {
+      try {
+        const ses = session.fromPartition(ctx.PARTITION);
+        const extApi = ses?.extensions || ses;
+        const hit = extApi?.getExtension?.(nextOpts.extId)
+          || (extApi?.getAllExtensions?.() || []).find(x => x && x.id === nextOpts.extId);
+        if (hit) nextOpts.name = resolveExtDisplayName(hit);
+      } catch {}
+    }
+    const res = ctx.openExtPopupView(nextOpts);
+    const ok = Boolean(res);
+    const dispatchedAction = Boolean(res && typeof res === 'object' && res.dispatchedAction);
+    return { ok, nativePopup: ok, dispatchedAction };
+  });
+  ipcMain.handle('ext:action-state', () => {
+    try {
+      return ctx.getExtActionStateSnapshot?.() || { byWin: {}, global: {} };
+    } catch {
+      return { byWin: {}, global: {} };
+    }
   });
   ipcMain.on('ext:close-popup', () => (ctx.dismissExtPopupView ? ctx.dismissExtPopupView() : ctx.closeExtPopupView()));
   ipcMain.on('ext:popup-follow-bounds', (_e, winId, rect) => {
@@ -862,9 +883,337 @@ function registerExtensionsIpc(ctx) {
       return { ok: false, error: err?.message || 'Scripting execution failed' };
     }
   }
+  async function handleTabsCreate(_e, payload = {}) {
+    const extId = String(payload?.extId || '').trim();
+    const rawUrl = String(payload?.url || '').trim();
+    const active = payload?.active !== false;
+    let resolvedUrl = rawUrl;
+    if (rawUrl) {
+      try {
+        const base = extId ? `${EXT_SCHEME}${extId}/` : 'https://localhost/';
+        resolvedUrl = new URL(rawUrl, base).href;
+      } catch {
+        return { ok: false, error: 'Invalid URL' };
+      }
+      if (!/^(?:https?:|chrome-extension:)\/\//i.test(resolvedUrl)) {
+        return { ok: false, error: 'Blocked URL protocol' };
+      }
+    } else {
+      resolvedUrl = 'about:blank';
+    }
+    try {
+      const isInternalCmd = /^https?:\/\/(?:127\.0\.0\.1(?::\d+)?\/__panvo_cmd\/|cmd\.panvo\.local(?:\/|$))/i.test(resolvedUrl);
+      const isMuseCaller = Boolean(extId && MUSE_CWS_ID && extId.toLowerCase() === MUSE_CWS_ID.toLowerCase());
+      if (ctx.win && !ctx.win.isDestroyed() && resolvedUrl !== 'about:blank' && active && !isInternalCmd && !isMuseCaller) {
+        // Use Panvo's native open-window flow for active extension tabs so bounds, chrome, and focus match user windows 1:1.
+        ctx.win.webContents.send('open-window', { url: resolvedUrl, forceNew: true });
+        setTimeout(() => { ctx.closeUnpinnedExtPopup?.(); }, 80);
+        return { ok: true, tab: { id: Date.now() % 1000000, url: resolvedUrl, active: true, windowId: ctx.win.id || 1 } };
+      }
+      if (typeof ctx.openExtensionUrlTab === 'function') {
+        const tab = await ctx.openExtensionUrlTab(resolvedUrl, { active });
+        return { ok: true, tab };
+      }
+      if (ctx.win && !ctx.win.isDestroyed()) {
+        ctx.win.webContents.send('open-window', { url: resolvedUrl, forceNew: true, ...(active ? {} : { noFocus: true }) });
+        if (active) setTimeout(() => { ctx.closeUnpinnedExtPopup?.(); }, 80);
+        return { ok: true, tab: { id: -1, url: resolvedUrl, active, windowId: ctx.win.id || 1 } };
+      }
+      return { ok: false, error: 'Host window unavailable' };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'tabs.create failed' };
+    }
+  }
+  async function handleOpenOptions(_e, extIdRaw = '') {
+    const extId = String(extIdRaw || '').trim();
+    if (!extId) return { ok: false, error: 'Missing extension id' };
+    try {
+      const ses = session.fromPartition(ctx.PARTITION);
+      const extApi = ses?.extensions || ses;
+      const ext = extApi?.getExtension?.(extId)
+        || (extApi?.getAllExtensions?.() || []).find(x => x && x.id === extId);
+      if (!ext) return { ok: false, error: 'Extension not found' };
+      const manifest = readExtManifest(ext);
+      const rawPage = manifest?.options_ui?.page || manifest?.options_page || '';
+      if (!rawPage) return { ok: false, error: 'No options page declared' };
+      const cleanPage = String(rawPage).replace(/^(?:\.\/|\/)+/, '');
+      const url = `${EXT_SCHEME}${ext.id}/${cleanPage}`;
+      if (ctx.win && !ctx.win.isDestroyed()) {
+        ctx.win.webContents.send('open-window', { url, forceNew: true });
+        setTimeout(() => { ctx.closeUnpinnedExtPopup?.(); }, 80);
+      } else if (typeof ctx.openExtensionUrlTab === 'function') {
+        await ctx.openExtensionUrlTab(url, { active: true });
+      }
+      return { ok: true, url };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'openOptionsPage failed' };
+    }
+  }
+  // Real chrome.downloads implementation for extensions (SingleFile, etc.)
+  let nextExtDownloadId = 1;
+  const extDownloadsMap = new Map();
+  function resolveDefaultDownloadDir() {
+    const customDir = String(ctx.store?.settings?.downloadDir || '').trim();
+    if (customDir && fs.existsSync(customDir)) return customDir;
+    try { return app.getPath('downloads'); } catch { return app.getPath('userData'); }
+  }
+  function sanitizeDownloadRelPath(rawName, fallbackUrl, mimeType) {
+    let raw = String(rawName || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!raw) {
+      try {
+        if (/^https?:\/\//i.test(String(fallbackUrl || ''))) {
+          const u = new URL(fallbackUrl);
+          raw = decodeURIComponent(path.basename(u.pathname || '') || '');
+        }
+      } catch {}
+    }
+    const segs = raw.split('/').map(s => s.replace(/[<>:"|?*\x00-\x1f]/g, '_').trim()).filter(s => s && s !== '.' && s !== '..');
+    let rel = segs.join(path.sep);
+    if (!rel) {
+      const ext = /html/i.test(String(mimeType || '')) ? '.html'
+        : /json/i.test(String(mimeType || '')) ? '.json'
+        : /pdf/i.test(String(mimeType || '')) ? '.pdf'
+        : /png/i.test(String(mimeType || '')) ? '.png'
+        : /jpe?g/i.test(String(mimeType || '')) ? '.jpg'
+        : /plain|text/i.test(String(mimeType || '')) ? '.txt'
+        : '';
+      rel = `download-${Date.now()}${ext}`;
+    }
+    return rel;
+  }
+  function allocateDownloadPath(baseDir, relPath, conflictAction = 'uniquify') {
+    const abs = path.resolve(baseDir, relPath);
+    const rootWithSep = path.resolve(baseDir) + path.sep;
+    const safeAbs = (abs === path.resolve(baseDir) || abs.startsWith(rootWithSep))
+      ? abs
+      : path.join(baseDir, path.basename(relPath) || `download-${Date.now()}`);
+    fs.mkdirSync(path.dirname(safeAbs), { recursive: true });
+    if (conflictAction === 'overwrite' || !fs.existsSync(safeAbs)) return safeAbs;
+    const dir = path.dirname(safeAbs);
+    const ext = path.extname(safeAbs);
+    const stem = path.basename(safeAbs, ext);
+    let n = 1;
+    let candidate = path.join(dir, `${stem} (${n})${ext}`);
+    while (fs.existsSync(candidate) && n < 9999) {
+      candidate = path.join(dir, `${stem} (${++n})${ext}`);
+    }
+    return candidate;
+  }
+  function decodeDataUrl(dataUrl) {
+    const str = String(dataUrl || '');
+    const commaIdx = str.indexOf(',');
+    if (!str.startsWith('data:') || commaIdx < 0) throw new Error('Invalid data URL');
+    const meta = str.slice(5, commaIdx);
+    const body = str.slice(commaIdx + 1);
+    const isBase64 = /;base64$/i.test(meta) || meta.toLowerCase().includes(';base64;');
+    const mime = meta.split(';')[0] || 'application/octet-stream';
+    const buf = isBase64 ? Buffer.from(body, 'base64') : Buffer.from(decodeURIComponent(body), 'utf8');
+    return { buf, mime };
+  }
+  function broadcastExtDownloadEvent(eventName, payload) {
+    try {
+      for (const wc of webContents.getAllWebContents?.() || []) {
+        if (!wc || wc.isDestroyed()) continue;
+        if (String(wc.getURL?.() || '').startsWith(EXT_SCHEME)) {
+          try { wc.send('ext:downloads-event', { eventName, payload }); } catch {}
+        }
+      }
+    } catch {}
+    try {
+      const ses = session.fromPartition(ctx.PARTITION);
+      const running = ses?.serviceWorkers?.getAllRunning?.();
+      if (running && typeof running === 'object') {
+        for (const vid of Object.keys(running)) {
+          const sw = ses.serviceWorkers.getWorkerFromVersionID?.(Number(vid));
+          if (sw?.scope?.startsWith(EXT_SCHEME) && typeof sw.ipc?.send === 'function') {
+            try { sw.ipc.send('ext:downloads-event', { eventName, payload }); } catch {}
+          }
+        }
+      }
+    } catch {}
+  }
+  async function handleDownloadsDownload(_e, payload = {}) {
+    const url = String(payload?.url || '').trim();
+    const blobBase64 = typeof payload?.blobBase64 === 'string' ? payload.blobBase64 : '';
+    const mimeHint = String(payload?.mimeType || '').trim();
+    const conflictAction = String(payload?.conflictAction || 'uniquify');
+    if (!url && !blobBase64) return { ok: false, error: 'Missing download url' };
+    if (!blobBase64 && !/^(?:https?:|data:)/i.test(url)) {
+      return { ok: false, error: 'Unsupported download URL scheme' };
+    }
+    const baseDir = resolveDefaultDownloadDir();
+    const relPath = sanitizeDownloadRelPath(payload?.filename, url, mimeHint);
+    let targetPath = allocateDownloadPath(baseDir, relPath, conflictAction);
+    const askSaveAs = payload?.saveAs === true || (payload?.saveAs !== false && ctx.store?.settings?.downloadAsk === true);
+    if (askSaveAs && typeof dialog?.showSaveDialog === 'function') {
+      try {
+        const picked = await dialog.showSaveDialog(ctx.win && !ctx.win.isDestroyed() ? ctx.win : undefined, {
+          defaultPath: targetPath,
+        });
+        if (picked.canceled || !picked.filePath) {
+          return { ok: false, error: 'USER_CANCELED' };
+        }
+        targetPath = picked.filePath;
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Save dialog failed' };
+      }
+    }
+    const id = nextExtDownloadId++;
+    const nowIso = new Date().toISOString();
+    const rec = {
+      id,
+      url: url || 'blob:extension',
+      finalUrl: url || 'blob:extension',
+      filename: targetPath,
+      mime: mimeHint || 'application/octet-stream',
+      state: 'in_progress',
+      paused: false,
+      canResume: false,
+      bytesReceived: 0,
+      totalBytes: -1,
+      fileSize: -1,
+      exists: false,
+      startTime: nowIso,
+      endTime: '',
+      danger: 'safe',
+      byExtensionId: String(payload?.extId || ''),
+    };
+    extDownloadsMap.set(id, rec);
+    setTimeout(() => broadcastExtDownloadEvent('onCreated', { ...rec }), 0);
+
+    try {
+      let buf;
+      let resolvedMime = rec.mime;
+      if (blobBase64) {
+        buf = Buffer.from(blobBase64, 'base64');
+      } else if (url.startsWith('data:')) {
+        const dec = decodeDataUrl(url);
+        buf = dec.buf;
+        if (dec.mime) resolvedMime = dec.mime;
+      } else {
+        const ses = session.fromPartition(ctx.PARTITION);
+        const resp = await net.fetch(url, { session: ses });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const ct = resp.headers?.get?.('content-type');
+        if (ct) resolvedMime = ct.split(';')[0].trim();
+        buf = Buffer.from(await resp.arrayBuffer());
+      }
+      fs.writeFileSync(targetPath, buf);
+      rec.mime = resolvedMime;
+      rec.bytesReceived = buf.length;
+      rec.totalBytes = buf.length;
+      rec.fileSize = buf.length;
+      rec.state = 'complete';
+      rec.exists = true;
+      rec.endTime = new Date().toISOString();
+      if (ctx.store) {
+        ctx.store.downloads = Array.isArray(ctx.store.downloads) ? ctx.store.downloads : [];
+        ctx.store.downloads.unshift({
+          id: `ext-${id}-${Date.now()}`,
+          name: path.basename(targetPath),
+          url: /^https?:\/\//i.test(url) ? url : `ext://${path.basename(targetPath)}`,
+          state: 'completed',
+          paused: false,
+          canResume: false,
+          received: buf.length,
+          total: buf.length,
+          speed: 0,
+          path: targetPath,
+          time: Date.now(),
+        });
+        ctx.saveStore?.();
+        if (ctx.win && !ctx.win.isDestroyed()) {
+          try { ctx.win.webContents.send('downloads', ctx.store.downloads); } catch {}
+        }
+      }
+      setTimeout(() => {
+        broadcastExtDownloadEvent('onChanged', {
+          id,
+          filename: { current: targetPath },
+          state: { previous: 'in_progress', current: 'complete' },
+          endTime: { current: rec.endTime },
+          exists: { previous: false, current: true },
+        });
+      }, 15);
+      return { ok: true, id, filename: targetPath };
+    } catch (err) {
+      rec.state = 'interrupted';
+      rec.error = String(err?.message || 'NETWORK_FAILED');
+      rec.endTime = new Date().toISOString();
+      setTimeout(() => {
+        broadcastExtDownloadEvent('onChanged', {
+          id,
+          state: { previous: 'in_progress', current: 'interrupted' },
+          error: { current: rec.error },
+        });
+      }, 15);
+      return { ok: false, error: rec.error };
+    }
+  }
+  function handleDownloadsSearch(_e, query = {}) {
+    const q = query && typeof query === 'object' ? query : {};
+    let items = [...extDownloadsMap.values()].map(rec => ({
+      ...rec,
+      exists: rec.filename ? fs.existsSync(rec.filename) : false,
+    }));
+    if (q.id != null) items = items.filter(it => it.id === Number(q.id));
+    if (q.url) items = items.filter(it => it.url === q.url || it.finalUrl === q.url);
+    if (q.filename) items = items.filter(it => it.filename === q.filename);
+    if (q.state) items = items.filter(it => it.state === q.state);
+    if (typeof q.exists === 'boolean') items = items.filter(it => it.exists === q.exists);
+    if (typeof q.limit === 'number' && q.limit > 0) items = items.slice(0, q.limit);
+    return { ok: true, items };
+  }
+  function handleDownloadsShow(_e, downloadId) {
+    const rec = extDownloadsMap.get(Number(downloadId));
+    if (rec?.filename && fs.existsSync(rec.filename)) {
+      try { shell.showItemInFolder(rec.filename); return { ok: true }; } catch {}
+    }
+    return { ok: false };
+  }
+  function handleDownloadsShowDefaultFolder() {
+    try { shell.openPath(resolveDefaultDownloadDir()); return { ok: true }; } catch { return { ok: false }; }
+  }
+  function handleDownloadsOpen(_e, downloadId) {
+    const rec = extDownloadsMap.get(Number(downloadId));
+    if (rec?.filename && fs.existsSync(rec.filename)) {
+      try { shell.openPath(rec.filename); return { ok: true }; } catch {}
+    }
+    return { ok: false };
+  }
+  function handleDownloadsCancel(_e, downloadId) {
+    const rec = extDownloadsMap.get(Number(downloadId));
+    if (rec && rec.state === 'in_progress') {
+      rec.state = 'interrupted';
+      rec.error = 'USER_CANCELED';
+      broadcastExtDownloadEvent('onChanged', { id: rec.id, state: { previous: 'in_progress', current: 'interrupted' }, error: { current: 'USER_CANCELED' } });
+    }
+    return { ok: true };
+  }
+  function handleDownloadsErase(_e, query = {}) {
+    const matched = handleDownloadsSearch(null, query).items || [];
+    const ids = [];
+    for (const it of matched) {
+      extDownloadsMap.delete(it.id);
+      ids.push(it.id);
+      broadcastExtDownloadEvent('onErased', it.id);
+    }
+    return { ok: true, ids };
+  }
+
   ipcMain.handle('ext:tabs-query', handleTabsQuery);
   ipcMain.handle('ext:tabs-get', handleTabsGet);
+  ipcMain.handle('ext:tabs-create', handleTabsCreate);
+  ipcMain.handle('ext:open-options', handleOpenOptions);
   ipcMain.handle('ext:scripting-exec', handleScriptingExec);
+  ipcMain.handle('ext:downloads-download', handleDownloadsDownload);
+  ipcMain.handle('ext:downloads-search', handleDownloadsSearch);
+  ipcMain.handle('ext:downloads-show', handleDownloadsShow);
+  ipcMain.handle('ext:downloads-show-default-folder', handleDownloadsShowDefaultFolder);
+  ipcMain.handle('ext:downloads-open', handleDownloadsOpen);
+  ipcMain.handle('ext:downloads-cancel', handleDownloadsCancel);
+  ipcMain.handle('ext:downloads-erase', handleDownloadsErase);
 
   // Electron 35+ MV3 Service Worker runs on its own sw.ipc channel; mirror compat IPC handlers there.
   const hookedCompatSw = new WeakSet();
@@ -875,7 +1224,16 @@ function registerExtensionsIpc(ctx) {
     try { sw.ipc.handle('ext:session-storage', handleSessionStorage); } catch {}
     try { sw.ipc.handle('ext:tabs-query', handleTabsQuery); } catch {}
     try { sw.ipc.handle('ext:tabs-get', handleTabsGet); } catch {}
+    try { sw.ipc.handle('ext:tabs-create', handleTabsCreate); } catch {}
+    try { sw.ipc.handle('ext:open-options', handleOpenOptions); } catch {}
     try { sw.ipc.handle('ext:scripting-exec', handleScriptingExec); } catch {}
+    try { sw.ipc.handle('ext:downloads-download', handleDownloadsDownload); } catch {}
+    try { sw.ipc.handle('ext:downloads-search', handleDownloadsSearch); } catch {}
+    try { sw.ipc.handle('ext:downloads-show', handleDownloadsShow); } catch {}
+    try { sw.ipc.handle('ext:downloads-show-default-folder', handleDownloadsShowDefaultFolder); } catch {}
+    try { sw.ipc.handle('ext:downloads-open', handleDownloadsOpen); } catch {}
+    try { sw.ipc.handle('ext:downloads-cancel', handleDownloadsCancel); } catch {}
+    try { sw.ipc.handle('ext:downloads-erase', handleDownloadsErase); } catch {}
   }
   const ensureCompatSwIpcWired = () => {
     try {

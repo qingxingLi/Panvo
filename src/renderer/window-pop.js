@@ -347,14 +347,19 @@ async function renderWinPop(W){
       <div class="div"></div>
       ${chromeExts.map(x=>{
         const spInfo=sidePanelMap.get(x.id);
-        const targetUrl=x.popupUrl||x.optionsUrl||spInfo?.sidePanelUrl||'';
+        const clickUrl=x.popupUrl||(x.hasAction?'':(x.optionsUrl||spInfo?.sidePanelUrl||''));
+        const canActivate=Boolean(x.popupUrl||x.hasAction||x.optionsUrl||spInfo?.sidePanelUrl);
         const showSidePanel=Boolean(spInfo&&x.sidePanelEnabled===true);
-        const safeExtIcon=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';
+        const actState=(window._extActionState?.byWin?.[wid]?.[x.id])||(window._extActionState?.global?.[x.id])||null;
+        const iconSrc=actState?.icon||x.icon||'';
+        const safeExtIcon=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(iconSrc))?esc(iconSrc):'';
         const extIc=safeExtIcon?`<img src="${safeExtIcon}" style="width:18px;height:18px;border-radius:5px;object-fit:contain;flex:none">`:ic('puzzle');
+        const badgePill=actState?.text?`<span style="height:16px;min-width:16px;padding:0 5px;border-radius:999px;font-size:10px;font-weight:700;line-height:16px;text-align:center;flex:none;background:${esc(actState.color||'#d93025')};color:${esc(actState.textColor||'#ffffff')}">${esc(String(actState.text).slice(0,4))}</span>`:'';
         const spBtn=showSidePanel?`<a href="perch-pop://opensidepanel?id=${wid}&k=${encodeURIComponent(x.id)}" title="打开扩展小窗" style="height:22px;padding:0 7px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;flex:none;text-decoration:none;font-size:11px;font-weight:600;color:#007aff;background:rgba(0,122,255,.12);white-space:nowrap">打开小窗</a>`:'';
-        const pinBtn=targetUrl?`<a href="perch-pop://pinext?id=${wid}&k=${encodeURIComponent(x.id)}" title="${x.pinned?'从当前网站工具栏取消固定':'固定到当前网站工具栏'}" style="width:24px;height:24px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;flex:none;color:${x.pinned?'#007aff':'inherit'};opacity:${x.pinned?'1':'.45'};background:${x.pinned?'rgba(0,122,255,.12)':'transparent'}">${svg('pin',13)}</a>`:'';
-        if(targetUrl){
-          return `<div class="row" style="padding-right:4px" title="v${esc(x.version)} · 点击打开浮窗"><a class="rl" style="text-decoration:none;color:inherit;cursor:pointer;min-width:0;overflow:hidden" href="perch-pop://openext?id=${wid}&k=${encodeURIComponent(x.id)}&v=${encodeURIComponent(targetUrl)}">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></a><span style="display:inline-flex;align-items:center;gap:4px;flex:none">${spBtn}${pinBtn}</span></div>`;
+        const pinBtn=canActivate?`<a href="perch-pop://pinext?id=${wid}&k=${encodeURIComponent(x.id)}" title="${x.pinned?'从当前网站工具栏取消固定':'固定到当前网站工具栏'}" style="width:24px;height:24px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;flex:none;color:${x.pinned?'#007aff':'inherit'};opacity:${x.pinned?'1':'.45'};background:${x.pinned?'rgba(0,122,255,.12)':'transparent'}">${svg('pin',13)}</a>`:'';
+        if(canActivate){
+          const actionHint=x.hasAction&&!x.popupUrl?'点击立即执行':'点击打开浮窗';
+          return `<div class="row" style="padding-right:4px" title="v${esc(x.version)} · ${actionHint}"><a class="rl" style="text-decoration:none;color:inherit;cursor:pointer;min-width:0;overflow:hidden" href="perch-pop://openext?id=${wid}&k=${encodeURIComponent(x.id)}&v=${encodeURIComponent(clickUrl)}">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></a><span style="display:inline-flex;align-items:center;gap:4px;flex:none">${badgePill}${spBtn}${pinBtn}</span></div>`;
         }
         return `<a class="row act" href="perch-pop://mgrext?id=${wid}" title="v${esc(x.version)} · 已启用（后台生效）"><span class="rl" style="min-width:0;overflow:hidden">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></span><span style="opacity:.55;font-size:11.5px;flex:none">管理 ›</span></a>`;
       }).join('')}
@@ -491,7 +496,7 @@ api.onPopAction(async({act,id,k,v})=>{
     if(!W.el?.isConnected)return;
     const extId=k||'',extUrl=v||'';
     const res=await api.openExtPopup({winId:W.id,extId,url:extUrl,anchor}).catch(()=>null);
-    if(!res?.nativePopup&&(res?.fallbackUrl||extUrl)){
+    if(!res?.dispatchedAction&&!res?.nativePopup&&(res?.fallbackUrl||extUrl)){
       openWeb(res?.fallbackUrl||extUrl,'扩展面板',true,null,null,true,{newWindow:true});
     }
   } else if(act==='opensidepanel'){
@@ -586,21 +591,70 @@ if(!window._extChangedWired){
   window._extChangedWired=true;
   api.onExtChanged?.(()=>{syncAllExtUiState();});
 }
+window._extActionState=window._extActionState||{byWin:{},global:{}};
+function applyExtActionStateForWin(W){
+  const box=W?.el?.querySelector('.wt-ext-pins');if(!box)return;
+  const st=window._extActionState||{byWin:{},global:{}};
+  const winMap=W.id!=null?(st.byWin?.[W.id]||{}):{};
+  const globalMap=st.global||{};
+  box.querySelectorAll('.wt-ext-pin[data-ext-id]').forEach(btn=>{
+    const extId=btn.dataset.extId;
+    const info=winMap[extId]||globalMap[extId]||null;
+    const badgeEl=btn.querySelector('.ext-badge');
+    const txt=info?.text?String(info.text).slice(0,4):'';
+    if(badgeEl){
+      if(txt){
+        badgeEl.textContent=txt;
+        badgeEl.style.background=info.color||'#d93025';
+        badgeEl.style.color=info.textColor||'#ffffff';
+        badgeEl.classList.add('show');
+      }else{
+        badgeEl.textContent='';
+        badgeEl.classList.remove('show');
+      }
+    }
+    const imgEl=btn.querySelector('img');
+    const nextIcon=info?.icon||btn.dataset.baseIcon||'';
+    if(imgEl&&nextIcon&&imgEl.getAttribute('src')!==nextIcon){
+      imgEl.setAttribute('src',nextIcon);
+    }
+    const nextTitle=info?.title||btn.dataset.baseTitle||'';
+    if(nextTitle&&btn.title!==nextTitle)btn.title=nextTitle;
+  });
+}
+function applyExtActionStateToAllWindows(){
+  if(typeof windows==='undefined')return;
+  windows.forEach(W=>{if(W.kind==='web'&&W.el?.isConnected)applyExtActionStateForWin(W);});
+}
+if(!window._extActionStateWired){
+  window._extActionStateWired=true;
+  api.getExtActionState?.().then(st=>{
+    if(st&&typeof st==='object'){window._extActionState=st;applyExtActionStateToAllWindows();}
+  }).catch(()=>{});
+  api.onExtActionState?.(st=>{
+    if(st&&typeof st==='object'){window._extActionState=st;applyExtActionStateToAllWindows();}
+  });
+}
 async function renderPinnedExtBarForWin(W,list){
   const box=W?.el?.querySelector('.wt-ext-pins');if(!box)return;
   const sk=W.siteKey||hostKeyOf(W.url)||'';
   const render=(arr)=>{
-    const pinned=(arr||[]).filter(x=>x.pinned&&(x.popupUrl||x.optionsUrl));
-    box.innerHTML=pinned.map(x=>{const sic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';return `<button class="tbtn wt-ext-pin" data-ext-id="${esc(x.id)}" data-ext-url="${esc(x.popupUrl||x.optionsUrl)}" title="${esc(x.name)}">${sic?`<img src="${sic}">`:svg('puzzle',14)}</button>`;}).join('');
+    const pinned=(arr||[]).filter(x=>x.pinned&&(x.popupUrl||x.hasAction||x.optionsUrl));
+    box.innerHTML=pinned.map(x=>{
+      const clickUrl=x.popupUrl||(x.hasAction?'':(x.optionsUrl||''));
+      const sic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';
+      return `<button class="tbtn wt-ext-pin" data-ext-id="${esc(x.id)}" data-ext-url="${esc(clickUrl)}" data-ext-name="${esc(x.name)}" data-base-icon="${sic}" data-base-title="${esc(x.name)}" title="${esc(x.name)}">${sic?`<img src="${sic}">`:svg('puzzle',14)}<span class="ext-badge"></span></button>`;
+    }).join('');
     box.querySelectorAll('.wt-ext-pin').forEach(btn=>{
       btn.onclick=async e=>{
         e.stopPropagation();
         const r=btn.getBoundingClientRect();
         if(W.popMode){closeWinPop(W);await new Promise(r=>setTimeout(r,20));}
         if(!W.el?.isConnected)return;
-        await api.openExtPopup({winId:W.id,extId:btn.dataset.extId,url:btn.dataset.extUrl,anchor:{x:r.left,y:r.top,width:r.width,height:r.height}}).catch(()=>{});
+        await api.openExtPopup({winId:W.id,extId:btn.dataset.extId,url:btn.dataset.extUrl||'',name:btn.dataset.extName||'',anchor:{x:r.left,y:r.top,width:r.width,height:r.height}}).catch(()=>{});
       };
     });
+    applyExtActionStateForWin(W);
   };
   if(list){cachedExtBySite.set(sk,list);render(list);return;}
   if(cachedExtBySite.has(sk)){render(cachedExtBySite.get(sk));return;}

@@ -61,8 +61,9 @@ var getExtensionUrl = (extension, uri) => {
   }
 };
 var validateExtensionUrl = (url, extension) => {
+  const baseUrl = extension?.url || (extension?.id ? `chrome-extension://${extension.id}/` : "https://localhost/");
   try {
-    url = new URL(url, extension.url).href;
+    url = new URL(url, baseUrl).href;
   } catch (e) {
     throw new Error("Invalid URL");
   }
@@ -349,24 +350,23 @@ var BrowserActionAPI = class {
       });
     };
     const handle = this.ctx.router.apiHandler();
-    const getter = (propName) => ({ extension }, details = {}) => {
-      const { tabId } = details;
+    const getter = (propName, emptyFallback) => ({ extension }, details = {}) => {
+      const { tabId } = details || {};
       const action = this.getAction(extension.id);
       let result;
-      if (tabId) {
-        if (action.tabs[tabId]) {
-          result = action.tabs[tabId][propName];
-        } else {
-          result = action[propName];
-        }
+      if (tabId && action.tabs[tabId] && Object.prototype.hasOwnProperty.call(action.tabs[tabId], propName)) {
+        result = action.tabs[tabId][propName];
       } else {
         result = action[propName];
+      }
+      if (typeof result === "undefined" && typeof emptyFallback !== "undefined") {
+        return emptyFallback;
       }
       return result;
     };
     const setDetails = ({ extension }, details, propName) => {
-      const { tabId } = details;
-      let value = details[propName];
+      const { tabId } = details || {};
+      let value = details ? details[propName] : void 0;
       if (typeof value === "undefined" || value === null) {
         const defaults = getBrowserActionDefaults(extension);
         value = defaults ? defaults[propName] : value;
@@ -382,14 +382,15 @@ var BrowserActionAPI = class {
       this.onUpdate();
     };
     const setter = (propName) => (event, details) => setDetails(event, details, propName);
-    const handleProp = (prop, key) => {
-      handle(`browserAction.get${prop}`, getter(key));
+    const handleProp = (prop, key, emptyFallback) => {
+      handle(`browserAction.get${prop}`, getter(key, emptyFallback));
       handle(`browserAction.set${prop}`, setter(key));
     };
     handleProp("BadgeBackgroundColor", "color");
-    handleProp("BadgeText", "text");
-    handleProp("Title", "title");
-    handleProp("Popup", "popup");
+    handleProp("BadgeTextColor", "textColor");
+    handleProp("BadgeText", "text", "");
+    handleProp("Title", "title", "");
+    handleProp("Popup", "popup", "");
     handle("browserAction.getUserSettings", () => {
       return { isOnToolbar: true };
     });
@@ -466,26 +467,8 @@ var BrowserActionAPI = class {
           if (action) {
             iconDetails = tabId && action.tabs[tabId]?.icon || action.icon;
           }
-          let iconImage;
-          if (extension && iconDetails) {
-            if (typeof iconDetails.path === "string") {
-              const iconAbsPath = resolveExtensionPath(extension, iconDetails.path);
-              if (iconAbsPath) iconImage = import_electron3.nativeImage.createFromPath(iconAbsPath);
-            } else if (typeof iconDetails.path === "object") {
-              const imagePath = matchSize(iconDetails.path, imageSize, resizeType);
-              const iconAbsPath = imagePath && resolveExtensionPath(extension, imagePath);
-              if (iconAbsPath) iconImage = import_electron3.nativeImage.createFromPath(iconAbsPath);
-            } else if (typeof iconDetails.imageData === "string") {
-              iconImage = import_electron3.nativeImage.createFromDataURL(iconDetails.imageData);
-            } else if (typeof iconDetails.imageData === "object") {
-              const imageData = matchSize(iconDetails.imageData, imageSize, resizeType);
-              iconImage = imageData ? import_electron3.nativeImage.createFromDataURL(imageData) : void 0;
-            }
-            if (iconImage?.isEmpty()) {
-              d2("crx: icon image is empty", iconDetails);
-            }
-          }
-          if (iconImage) {
+          let iconImage = this.resolveIconImage(extension, iconDetails, imageSize, resizeType);
+          if (iconImage && !iconImage.isEmpty()) {
             return new Response(iconImage.toPNG(), {
               status: 200,
               headers: {
@@ -522,9 +505,99 @@ var BrowserActionAPI = class {
     }
     this.onUpdate();
   }
+  resolveIconImage(extension, iconDetails, imageSize = 32, resizeType = 1) {
+    if (!extension || !iconDetails) return void 0;
+    const decodeImgEntry = (entry) => {
+      if (!entry) return void 0;
+      if (typeof entry === "string") {
+        return import_electron3.nativeImage.createFromDataURL(entry);
+      }
+      if (typeof entry === "object" && typeof entry._rgbaBase64 === "string" && entry.width > 0 && entry.height > 0) {
+        try {
+          const rgba = Buffer.from(entry._rgbaBase64, "base64");
+          const expected = entry.width * entry.height * 4;
+          if (rgba.length >= expected) {
+            const bgra = Buffer.allocUnsafe(expected);
+            for (let i = 0; i < expected; i += 4) {
+              bgra[i] = rgba[i + 2];
+              bgra[i + 1] = rgba[i + 1];
+              bgra[i + 2] = rgba[i];
+              bgra[i + 3] = rgba[i + 3];
+            }
+            return import_electron3.nativeImage.createFromBitmap(bgra, { width: entry.width, height: entry.height });
+          }
+        } catch {}
+      }
+      return void 0;
+    };
+    let iconImage;
+    try {
+      if (typeof iconDetails.path === "string") {
+        const iconAbsPath = resolveExtensionPath(extension, iconDetails.path);
+        if (iconAbsPath) iconImage = import_electron3.nativeImage.createFromPath(iconAbsPath);
+      } else if (typeof iconDetails.path === "object" && iconDetails.path) {
+        const imagePath = matchSize(iconDetails.path, imageSize, resizeType);
+        const iconAbsPath = imagePath && resolveExtensionPath(extension, imagePath);
+        if (iconAbsPath) iconImage = import_electron3.nativeImage.createFromPath(iconAbsPath);
+      } else if (typeof iconDetails.imageData === "string" || (iconDetails.imageData && typeof iconDetails.imageData._rgbaBase64 === "string")) {
+        iconImage = decodeImgEntry(iconDetails.imageData);
+      } else if (typeof iconDetails.imageData === "object" && iconDetails.imageData) {
+        const imageData = matchSize(iconDetails.imageData, imageSize, resizeType);
+        iconImage = decodeImgEntry(imageData);
+      }
+    } catch {}
+    return iconImage && !iconImage.isEmpty() ? iconImage : void 0;
+  }
+  getIconDataUrl(extensionId, tabId) {
+    try {
+      const action = this.actionMap.get(extensionId);
+      if (!action) return "";
+      const iconDetails = (tabId != null && action.tabs[tabId]?.icon) || action.icon;
+      if (!iconDetails) return "";
+      const sessionExtensions = this.ctx.session.extensions || this.ctx.session;
+      const extension = sessionExtensions.getExtension(extensionId);
+      const img = this.resolveIconImage(extension, iconDetails, 32, 1);
+      if (!img || img.isEmpty()) return "";
+      return img.toDataURL();
+    } catch {
+      return "";
+    }
+  }
+  normalizeColor(c) {
+    if (!c) return "";
+    if (typeof c === "string") return c.trim();
+    if (Array.isArray(c) && c.length >= 3) {
+      const r = Math.max(0, Math.min(255, Number(c[0]) || 0));
+      const g = Math.max(0, Math.min(255, Number(c[1]) || 0));
+      const b = Math.max(0, Math.min(255, Number(c[2]) || 0));
+      const a = c.length >= 4 ? Math.max(0, Math.min(1, (Number(c[3]) || 0) / 255)) : 1;
+      return `rgba(${r},${g},${b},${Number(a.toFixed(3))})`;
+    }
+    return "";
+  }
+  getVisualState(extensionId, tabId) {
+    const action = this.actionMap.get(extensionId);
+    if (!action) return null;
+    const tabRec = tabId != null ? action.tabs[tabId] : void 0;
+    const pick = (k) => (tabRec && Object.prototype.hasOwnProperty.call(tabRec, k) ? tabRec[k] : action[k]);
+    const text = pick("text");
+    const color = this.normalizeColor(pick("color"));
+    const textColor = this.normalizeColor(pick("textColor"));
+    const title = pick("title");
+    const hasCustomIcon = Boolean((tabRec && tabRec.iconModified) || action.iconModified);
+    const icon = hasCustomIcon ? this.getIconDataUrl(extensionId, tabId) : "";
+    return {
+      text: typeof text === "string" ? text : "",
+      color,
+      textColor,
+      title: typeof title === "string" ? title : "",
+      icon
+    };
+  }
   getPopupUrl(extensionId, tabId) {
     const action = this.getAction(extensionId);
-    const tabPopupValue = action.tabs[tabId]?.popup;
+    const hasTabPopup = tabId != null && action.tabs[tabId] && Object.prototype.hasOwnProperty.call(action.tabs[tabId], "popup");
+    const tabPopupValue = hasTabPopup ? action.tabs[tabId].popup : void 0;
     const actionPopupValue = action.popup;
     let popupPath;
     if (typeof tabPopupValue !== "undefined") {
@@ -532,18 +605,19 @@ var BrowserActionAPI = class {
     } else if (typeof actionPopupValue !== "undefined") {
       popupPath = actionPopupValue;
     }
+    if (!popupPath) return "";
     let url;
     try {
-      url = popupPath && new URL(popupPath).href;
+      url = new URL(popupPath).href;
     } catch {
     }
     if (!url) {
       try {
-        url = popupPath && new URL(popupPath, `chrome-extension://${extensionId}`).href;
+        url = new URL(String(popupPath).replace(/^\/+/, ""), `chrome-extension://${extensionId}/`).href;
       } catch {
       }
     }
-    return url;
+    return url || "";
   }
   // TODO: Make private for v4 major release.
   processExtension(extension) {
@@ -679,6 +753,9 @@ var BrowserActionAPI = class {
     this.queuedUpdate = true;
     queueMicrotask(() => {
       this.queuedUpdate = false;
+      try {
+        this.ctx.emit("browser-action-updated", this.getState());
+      } catch {}
       if (this.observers.size === 0) return;
       d2(`dispatching update to ${this.observers.size} observer(s)`);
       Array.from(this.observers).forEach((observer) => {
@@ -986,9 +1063,9 @@ var _TabsAPI = class _TabsAPI {
   }
   async create(event, details = {}) {
     const url = details.url ? validateExtensionUrl(details.url, event.extension) : void 0;
-    const tab = await this.ctx.store.createTab({ ...details, url });
+    const tab = await this.ctx.store.createTab({ ...details, url, sender: event?.sender });
     const tabDetails = this.getTabDetails(tab);
-    if (details.active) {
+    if (details.active !== false) {
       queueMicrotask(() => this.onActivated(tab.id));
     }
     return tabDetails;
@@ -1553,16 +1630,26 @@ var ContextMenusAPI = class {
     this.menus = /* @__PURE__ */ new Map();
     this.buildMenuItem = (opts) => {
       const { extension, props, webContents: webContents2, params } = opts;
+      if (props.type === "separator") {
+        return { id: String(props.id ?? ""), type: "separator" };
+      }
       let icon = opts.showIcon ? getIconImage(extension) : void 0;
-      if (icon) {
-        icon = icon.resize({ width: 16, height: 16 });
+      if (icon && !icon.isEmpty()) {
+        try {
+          icon = icon.resize({ width: 16, height: 16 });
+        } catch {
+          icon = void 0;
+        }
+      } else {
+        icon = void 0;
       }
       const menuItemOptions = {
-        id: props.id,
-        type: props.type,
+        id: String(props.id ?? ""),
+        type: props.type === "checkbox" || props.type === "radio" ? props.type : "normal",
         label: params ? formatTitle(props.title || "", params) : props.title || "",
         icon,
-        enabled: props.enabled,
+        checked: Boolean(props.checked),
+        enabled: props.enabled !== false,
         click: () => {
           this.onClicked(extension.id, props.id, webContents2, params);
         }
@@ -1573,13 +1660,13 @@ var ContextMenusAPI = class {
       const itemMap = /* @__PURE__ */ new Map();
       for (const item of menuItemTemplates) {
         const menuItem = this.buildMenuItem(item);
-        itemMap.set(item.props.id, menuItem);
+        itemMap.set(String(item.props.id), menuItem);
       }
       for (const item of menuItemTemplates) {
-        const menuItem = itemMap.get(item.props.id);
-        if (item.props.parentId) {
-          const parentMenuItem = itemMap.get(`${item.props.parentId}`);
-          if (parentMenuItem) {
+        const menuItem = itemMap.get(String(item.props.id));
+        if (item.props.parentId != null && item.props.parentId !== "") {
+          const parentMenuItem = itemMap.get(String(item.props.parentId));
+          if (parentMenuItem && menuItem) {
             const submenu = parentMenuItem.submenu || [];
             submenu.push(menuItem);
             parentMenuItem.submenu = submenu;
@@ -1588,38 +1675,54 @@ var ContextMenusAPI = class {
       }
       const menuItems = [];
       const buildFromTemplate = (opts) => {
-        if (Array.isArray(opts.submenu)) {
-          const submenu = new import_electron5.Menu();
-          opts.submenu.forEach((item) => submenu.append(buildFromTemplate(item)));
-          opts.submenu = submenu;
+        if (opts.type === "separator") {
+          return new import_electron5.MenuItem({ type: "separator" });
         }
-        return new import_electron5.MenuItem({
-          ...opts,
-          // Force submenu type when submenu items are present
-          type: opts.type === "normal" && opts.submenu ? "submenu" : opts.type
-        });
+        const clone = { ...opts };
+        if (Array.isArray(clone.submenu) && clone.submenu.length > 0) {
+          const submenu = new import_electron5.Menu();
+          clone.submenu.forEach((item) => {
+            try { submenu.append(buildFromTemplate(item)); } catch {}
+          });
+          clone.submenu = submenu;
+          clone.type = "submenu";
+          delete clone.click;
+        } else {
+          delete clone.submenu;
+          clone.type = clone.type || "normal";
+        }
+        return new import_electron5.MenuItem(clone);
       };
       for (const item of menuItemTemplates) {
-        if (item.props.parentId) continue;
-        const menuItem = itemMap.get(item.props.id);
-        menuItems.push(buildFromTemplate(menuItem));
+        if (item.props.parentId != null && item.props.parentId !== "") continue;
+        const menuItem = itemMap.get(String(item.props.id));
+        if (!menuItem) continue;
+        try {
+          menuItems.push(buildFromTemplate(menuItem));
+        } catch {}
       }
       return menuItems;
     };
     this.create = ({ extension }, createProperties) => {
+      if (!createProperties || typeof createProperties !== "object") return;
       const { id, type, title } = createProperties;
-      if (this.menus.has(id)) {
-        return;
-      }
       if (!title && type !== "separator") {
         return;
       }
-      this.addContextItem(extension.id, createProperties);
+      this.addContextItem(extension.id, { ...createProperties, id: id != null ? id : `cm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}` });
+    };
+    this.update = ({ extension }, menuItemId, updateProperties) => {
+      const items = this.menus.get(extension.id);
+      const key = String(menuItemId);
+      if (items && items.has(key) && updateProperties && typeof updateProperties === "object") {
+        items.set(key, { ...items.get(key), ...updateProperties });
+      }
     };
     this.remove = ({ extension }, menuItemId) => {
       const items = this.menus.get(extension.id);
-      if (items && items.has(menuItemId)) {
-        items.delete(menuItemId);
+      const key = String(menuItemId);
+      if (items && items.has(key)) {
+        items.delete(key);
         if (items.size === 0) {
           this.menus.delete(extension.id);
         }
@@ -1630,6 +1733,7 @@ var ContextMenusAPI = class {
     };
     const handle = this.ctx.router.apiHandler();
     handle("contextMenus.create", this.create);
+    handle("contextMenus.update", this.update);
     handle("contextMenus.remove", this.remove);
     handle("contextMenus.removeAll", this.removeAll);
     const sessionExtensions = ctx.session.extensions || ctx.session;
@@ -1646,7 +1750,7 @@ var ContextMenusAPI = class {
       contextItems = /* @__PURE__ */ new Map();
       this.menus.set(extensionId, contextItems);
     }
-    contextItems.set(props.id, props);
+    contextItems.set(String(props.id), props);
   }
   buildMenuItemsForParams(webContents2, params) {
     if (webContents2.session !== this.ctx.session) return [];
@@ -1726,7 +1830,18 @@ var ContextMenusAPI = class {
   }
   onClicked(extensionId, menuItemId, webContents2, params) {
     if (webContents2.isDestroyed()) return;
-    const tab = this.ctx.store.tabDetailsCache.get(webContents2.id);
+    let tab = this.ctx.store.tabDetailsCache.get(webContents2.id);
+    if (!tab) {
+      try {
+        tab = this.ctx.api?.tabs?.createTabDetails?.(webContents2) || {
+          id: webContents2.id,
+          url: webContents2.getURL?.() || "",
+          title: webContents2.getTitle?.() || "",
+          active: true,
+          windowId: this.ctx.store.lastFocusedWindowId || 1
+        };
+      } catch {}
+    }
     if (!tab) {
       console.error(`[Extensions] Unable to find tab for id=${webContents2.id}`);
       return;
@@ -2014,7 +2129,9 @@ var RuntimeAPI = class extends import_node_events3.EventEmitter {
         const cleanPage = String(rawPage).replace(/^(?:\.\/|\/)+/, "");
         const url = `chrome-extension://${extension.id}/${cleanPage}`;
         await this.ctx.store.createTab({ url, active: true });
+        return true;
       }
+      return false;
     };
     const handle = this.ctx.router.apiHandler();
     handle("runtime.connectNative", this.connectNative, { permission: "nativeMessaging" });
@@ -2625,15 +2742,40 @@ var ExtensionRouter = class {
     const { listeners } = this;
     let eventListeners = listeners.get(eventName);
     const ipcName = `crx-${eventName}`;
-    if (!eventListeners || eventListeners.length === 0) {
+    const matchedListeners = Array.isArray(eventListeners)
+      ? (targetExtensionId ? eventListeners.filter((l) => l.extensionId === targetExtensionId) : eventListeners)
+      : [];
+    if (matchedListeners.length === 0) {
+      if (targetExtensionId && this.session?.serviceWorkers?.startWorkerForScope) {
+        const sessionExtensions = this.session.extensions || this.session;
+        const ext = sessionExtensions?.getExtension?.(targetExtensionId);
+        if (ext?.manifest?.manifest_version === 3 && ext?.manifest?.background?.service_worker) {
+          const scope = `chrome-extension://${targetExtensionId}/`;
+          this.session.serviceWorkers.startWorkerForScope(scope).then((serviceWorker) => {
+            if (!serviceWorker) return;
+            const startedAt = Date.now();
+            const tryDeliver = () => {
+              const cur = this.listeners.get(eventName) || [];
+              const ready = cur.some((l) => l.extensionId === targetExtensionId && l.type === "service-worker");
+              if (ready || Date.now() - startedAt >= 500) {
+                if (serviceWorker?.ipc && typeof serviceWorker.ipc.send === "function") {
+                  serviceWorker.ipc.send(ipcName, ...args);
+                } else if (typeof serviceWorker?.send === "function") {
+                  serviceWorker.send(ipcName, ...args);
+                }
+                return;
+              }
+              setTimeout(tryDeliver, 40);
+            };
+            setTimeout(tryDeliver, 40);
+          }).catch(() => {});
+        }
+      }
       return;
     }
     let sentCount = 0;
-    for (const listener of eventListeners) {
+    for (const listener of matchedListeners) {
       const { type, extensionId } = listener;
-      if (targetExtensionId && targetExtensionId !== extensionId) {
-        continue;
-      }
       if (type === "service-worker") {
         const scope = `chrome-extension://${extensionId}/`;
         this.session.serviceWorkers.startWorkerForScope(scope).then((serviceWorker) => {
@@ -2648,7 +2790,7 @@ var ExtensionRouter = class {
       } else {
         if (listener.host.isDestroyed()) {
           console.error(`Unable to send '${eventName}' to extension host for ${extensionId}`);
-          return;
+          continue;
         }
         listener.host.send(ipcName, ...args);
       }

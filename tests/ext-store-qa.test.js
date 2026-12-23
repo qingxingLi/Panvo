@@ -1055,13 +1055,15 @@ test('Round 4 Item 1: buildExtPopupFrameHTML & extPopupFrameView full lifecycle 
   assert.equal(h.state.extShellView, null, 'normal popup must NOT create extShellView');
   assert.ok(h.state.extPopupView, 'normal popup must create extPopupView');
 
-  // Bounds padding check: frame wraps popup with +1px border + padX(16)/padTop(10)/padBottom(24)
+  // Bounds padding check: frame wraps popup + 34px Panvo header bar with +1px border + padX(16)/padTop(10)/padBottom(24)
   const pb = h.state.extPopupView.getBounds();
   const fb = h.state.extPopupFrameView.getBounds();
+  assert.equal(pb.width, 360);
+  assert.equal(pb.height, 500);
   assert.equal(fb.x, pb.x - 1 - 16);
-  assert.equal(fb.y, pb.y - 1 - 10);
+  assert.equal(fb.y, pb.y - 34 - 1 - 10);
   assert.equal(fb.width, pb.width + 2 + 32);
-  assert.equal(fb.height, pb.height + 2 + 34);
+  assert.equal(fb.height, pb.height + 34 + 2 + 34);
 
   // Overlay list includes both frame and popup
   const overlays = h.api.getMuseOverlayViews();
@@ -1861,6 +1863,279 @@ test('Blocker 5 Fix: dynamic PANVO_UI_LANG broadcast + app:relaunch IPC & tri-li
     assert.ok(!/[\u4e00-\u9fff]/.test(translateStr(s, 'en-US')), `en-US missing translation for ${s}`);
     assert.ok(translateStr(s, 'zh-TW').length > 0);
   }
+});
+
+test('Unified Panvo popup shell + external link & options/tabs.create/windows.create handlers', async () => {
+  const { buildExtPopupFrameHTML } = require('../src/main/muse-side-panel-ui');
+  const html = decodeURIComponent(buildExtPopupFrameHTML({ dark: false, title: '沉浸式翻译', lang: 'zh-CN' }).replace(/^data:text\/html;charset=utf-8,/, ''));
+  assert.match(html, /class="pf-hd"/);
+  assert.match(html, /沉浸式翻译/);
+  assert.match(html, /panvo-ext:\/\/reload/);
+  assert.match(html, /panvo-ext:\/\/open-tab/);
+  assert.match(html, /panvo-ext:\/\/close/);
+
+  const h = createExtSidePanelHarness({ dark: false });
+  const extId = 'bpoadfkcbjbfhfodiogcnhhhpibjhbnh';
+  const ok = h.api.openExtPopupView({
+    winId: null,
+    extId,
+    url: `${SCHEME_EXT}${extId}/popup.html`,
+    name: '沉浸式翻译',
+    pinned: false,
+    isSidePanel: false,
+  });
+  assert.equal(ok, true);
+
+  // Intercept direct http(s) will-navigate inside normal popup -> open-window with forceNew: true
+  const openedPayloads = [];
+  h.ctx.win.webContents.send = (ch, payload) => {
+    if (ch === 'open-window') openedPayloads.push(payload);
+  };
+  let prevented = false;
+  h.state.extPopupView.webContents.emit('will-navigate', { preventDefault: () => { prevented = true; } }, 'https://app.immersivetranslate.com/pdf');
+  assert.equal(prevented, true);
+  assert.equal(openedPayloads.length, 1);
+  assert.deepEqual(openedPayloads[0], { url: 'https://app.immersivetranslate.com/pdf', forceNew: true });
+
+  // Intercept chrome-extension:// options page navigation (different pathname than popup.html) -> open-window
+  let preventedOpts = false;
+  h.state.extPopupView.webContents.emit('will-navigate', { preventDefault: () => { preventedOpts = true; } }, `${SCHEME_EXT}${extId}/options-modern.html`);
+  assert.equal(preventedOpts, true);
+  assert.equal(openedPayloads.length, 2);
+  assert.deepEqual(openedPayloads[1], { url: `${SCHEME_EXT}${extId}/options-modern.html`, forceNew: true });
+
+  // Verify isolated zoom mode + one-shot content-to-window matching (316x330 -> scales up to fill 360px width cleanly)
+  const extPanelSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ext-side-panel.js'), 'utf8');
+  assert.match(extPanelSrc, /zoomMode:\s*'isolated'/);
+  assert.match(extPanelSrc, /matchNormalPopupToWindowOnce/);
+
+  // Verify setWindowOpenHandler & direct first-tick IPC handlers
+  h.api.openExtPopupView({
+    winId: null,
+    extId,
+    url: `${SCHEME_EXT}${extId}/popup.html`,
+    name: '沉浸式翻译',
+    pinned: false,
+    isSidePanel: false,
+  });
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const ipcExtSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-extensions.js'), 'utf8');
+  const mv3Src = fs.readFileSync(path.join(ROOT, 'src', 'mv3-compat-preload.js'), 'utf8');
+  const patchSrc = fs.readFileSync(path.join(ROOT, 'patches', 'electron-chrome-extensions', 'cjs', 'index.js'), 'utf8');
+
+  assert.match(mainSrc, /createWindow:\s*async\s*\(details = \{\}\)/);
+  assert.match(mainSrc, /ctx\.openExtensionUrlTab\s*=\s*async/);
+  assert.match(ipcExtSrc, /ipcMain\.handle\('ext:tabs-create',\s*handleTabsCreate\)/);
+  assert.match(ipcExtSrc, /ipcMain\.handle\('ext:open-options',\s*handleOpenOptions\)/);
+  assert.match(ipcExtSrc, /sw\.ipc\.handle\('ext:tabs-create',\s*handleTabsCreate\)/);
+  assert.match(ipcExtSrc, /sw\.ipc\.handle\('ext:open-options',\s*handleOpenOptions\)/);
+  assert.match(mv3Src, /'ext:tabs-create'/);
+  assert.match(mv3Src, /'ext:open-options'/);
+  assert.match(mv3Src, /Object\.defineProperty\(chromeObj\.tabs, 'create'/);
+  assert.match(mv3Src, /Object\.defineProperty\(chromeObj\.runtime, 'openOptionsPage'/);
+  assert.match(mv3Src, /Object\.defineProperty\(chromeObj\.windows, 'create'/);
+  assert.match(mv3Src, /Object\.defineProperty\(window, 'open'/);
+  assert.match(patchSrc, /const baseUrl = extension\?\.url \|\|/);
+  h.api.closeExtPopupView();
+});
+
+test('Full Ext Usability 1: action-only onClicked dispatch, dynamic setPopup override/clear & real chrome.downloads', async () => {
+  const sessionObj = { name: 'main-ses' };
+  const tabEntry = {
+    id: 7,
+    url: `${SCHEME_HTTPS}react.dev/`,
+    z: 10,
+    sleeping: false,
+    aiManaged: false,
+    incognito: false,
+    title: 'React',
+    view: {
+      webContents: {
+        id: 707,
+        session: sessionObj,
+        isDestroyed: () => false,
+        getURL: () => `${SCHEME_HTTPS}react.dev/`,
+        getTitle: () => 'React',
+      },
+    },
+  };
+  const h = createExtSidePanelHarness({ wins: new Map([[7, tabEntry]]), focusedId: 7, sessionObj });
+  const sentEvents = [];
+  const actionMap = new Map();
+  h.chromeExts.ctx.router = {
+    sendEvent: (extId, eventName, payload) => sentEvents.push({ extId, eventName, payload }),
+  };
+  h.chromeExts.api.browserAction = {
+    actionMap,
+    getPopupUrl: (extId, tabId) => {
+      const act = actionMap.get(extId);
+      const raw = (act?.tabs?.[tabId] && Object.prototype.hasOwnProperty.call(act.tabs[tabId], 'popup'))
+        ? act.tabs[tabId].popup
+        : act?.popup;
+      return raw ? `${SCHEME_EXT}${extId}/${String(raw).replace(/^\/+/, '')}` : '';
+    },
+  };
+
+  // 1a. Action-only extension (e.g. SingleFile, url='') dispatches browserAction.onClicked with active HTTP tab
+  const sfId = 'mpiodijhokgodhhofbcjdecpffjipkle';
+  const sfRes = h.api.openExtPopupView({ winId: 7, extId: sfId, url: '', pinned: false, isSidePanel: false });
+  assert.equal(sfRes?.ok, true);
+  assert.equal(sfRes?.dispatchedAction, true);
+  assert.equal(sentEvents.length, 1);
+  assert.equal(sentEvents[0].extId, sfId);
+  assert.equal(sentEvents[0].eventName, 'browserAction.onClicked');
+  assert.equal(sentEvents[0].payload?.id, 707);
+
+  // 1b. Dynamic setPopup({ tabId, popup: 'popups/production.html' }) overrides static disabled.html
+  const reactId = 'fmkadmapgofadopljbjfkapdkoienihi';
+  actionMap.set(reactId, { popup: 'popups/disabled.html', tabs: { 707: { popup: 'popups/production.html' } } });
+  const reactOk = h.api.openExtPopupView({
+    winId: 7,
+    extId: reactId,
+    url: `${SCHEME_EXT}${reactId}/popups/disabled.html`,
+    pinned: false,
+    isSidePanel: false,
+  });
+  assert.equal(reactOk, true);
+  assert.match(h.state.extPopupView.webContents.getURL(), /popups\/production\.html/);
+  h.api.closeExtPopupView();
+
+  // 1c. Dynamic setPopup({ tabId, popup: '' }) clears popup and falls back to browserAction.onClicked
+  actionMap.set(reactId, { popup: 'popups/disabled.html', tabs: { 707: { popup: '' } } });
+  const clearedRes = h.api.openExtPopupView({
+    winId: 7,
+    extId: reactId,
+    url: `${SCHEME_EXT}${reactId}/popups/disabled.html`,
+    pinned: false,
+    isSidePanel: false,
+  });
+  assert.equal(clearedRes?.dispatchedAction, true);
+  assert.equal(sentEvents.length, 2);
+  assert.equal(sentEvents[1].extId, reactId);
+
+  // 1d. Real chrome.downloads writes data: & blobBase64 files, supports search, and emits onChanged complete
+  const os = require('os');
+  const tmpDlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-dl-test-'));
+  const origLoad = Module._load;
+  const handlers = new Map();
+  const swEvents = [];
+  const mockSw = {
+    scope: `${SCHEME_EXT}${sfId}/`,
+    ipc: {
+      handle: () => {},
+      send: (ch, payload) => swEvents.push({ ch, payload }),
+    },
+  };
+  const mockSes = {
+    extensions: { getAllExtensions: () => [], getExtension: () => null },
+    serviceWorkers: {
+      getAllRunning: () => ({ 1: {} }),
+      getWorkerFromVersionID: () => mockSw,
+      on: () => {},
+    },
+    getUserAgent: () => 'Chrome/136.0.0.0',
+    setUserAgent: () => {},
+  };
+  try {
+    Module._load = function (request, parent, isMain) {
+      if (request === 'electron') {
+        return {
+          app: { getPath: () => tmpDlDir, isReady: () => true, whenReady: () => Promise.resolve() },
+          ipcMain: { handle: (ch, fn) => handlers.set(ch, fn), on: () => {} },
+          session: { fromPartition: () => mockSes },
+          dialog: { showSaveDialog: async () => ({ canceled: true }) },
+          net: { fetch: async () => ({ ok: true, headers: { get: () => 'text/html' }, arrayBuffer: async () => Buffer.from('<h1>ok</h1>') }) },
+          shell: { showItemInFolder: () => true, openPath: () => '' },
+          webContents: { getAllWebContents: () => [] },
+        };
+      }
+      return origLoad.apply(this, arguments);
+    };
+    delete require.cache[require.resolve('../src/main/ipc-extensions')];
+    const { registerExtensionsIpc } = require('../src/main/ipc-extensions');
+    registerExtensionsIpc({
+      PARTITION: 'persist:panvo',
+      store: { settings: { downloadDir: tmpDlDir, downloadAsk: false }, downloads: [], chromeExtensions: [], pinnedExtensions: [] },
+      win: { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: () => {} } },
+      assertMainSender: () => {},
+      saveStore: () => {},
+      getAcceptLanguages: () => 'zh-CN,zh',
+    });
+
+    const dlFn = handlers.get('ext:downloads-download');
+    const searchFn = handlers.get('ext:downloads-search');
+    assert.equal(typeof dlFn, 'function');
+    assert.equal(typeof searchFn, 'function');
+
+    const htmlBuf = Buffer.from('<!doctype html><html><body>SingleFile Snapshot</body></html>', 'utf8');
+    const r1 = await dlFn({}, {
+      extId: sfId,
+      url: 'blob:chrome-extension://singlefile/1',
+      blobBase64: htmlBuf.toString('base64'),
+      mimeType: 'text/html',
+      filename: 'Archive.html',
+      saveAs: false,
+    });
+    assert.equal(r1.ok, true);
+    assert.equal(typeof r1.id, 'number');
+    assert.equal(fs.readFileSync(r1.filename, 'utf8'), htmlBuf.toString('utf8'));
+
+    const sr = searchFn({}, { id: r1.id });
+    assert.equal(sr.ok, true);
+    assert.equal(sr.items.length, 1);
+    assert.equal(sr.items[0].state, 'complete');
+    assert.equal(sr.items[0].exists, true);
+
+    await new Promise(r => setTimeout(r, 30));
+    const completeEvt = swEvents.find(e => e.ch === 'ext:downloads-event' && e.payload?.eventName === 'onChanged' && e.payload?.payload?.state?.current === 'complete');
+    assert.ok(completeEvt, 'downloads.onChanged complete event must be broadcast to MV3 Service Workers');
+  } finally {
+    Module._load = origLoad;
+    delete require.cache[require.resolve('../src/main/ipc-extensions')];
+    fs.rmSync(tmpDlDir, { recursive: true, force: true });
+  }
+});
+
+test('Full Ext Usability 2-4: DevTools same-session host, contextMenus hardening, and dynamic toolbar badges/icons', () => {
+  const winsSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'windows.js'), 'utf8');
+  const ipcWinSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-windows.js'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'main.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
+  const winPopSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'window-pop.js'), 'utf8');
+  const winRendSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'windows.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src', 'styles', 'windows-dock.css'), 'utf8');
+  const patchCjs = fs.readFileSync(path.join(ROOT, 'patches', 'electron-chrome-extensions', 'cjs', 'index.js'), 'utf8');
+  const patchPre = fs.readFileSync(path.join(ROOT, 'patches', 'electron-chrome-extensions', 'chrome-extension-api.preload.js'), 'utf8');
+  const mv3Src = fs.readFileSync(path.join(ROOT, 'src', 'mv3-compat-preload.js'), 'utf8');
+
+  // Block 2: DevTools same-session host + DevToolsAPI.addExtensions sync
+  assert.match(winsSrc, /function openDevToolsForWebContents\(/);
+  assert.match(winsSrc, /session:\s*targetSes/);
+  assert.match(winsSrc, /wc\.setDevToolsWebContents\(dtWc\)/);
+  assert.match(winsSrc, /DevToolsAPI\.addExtensions/);
+  assert.match(ipcWinSrc, /ctx\.openDevToolsForWebContents\(wc,\s*\{\s*toggle:\s*true\s*\}\)/);
+
+  // Block 3: Context menus hardening & update handler
+  assert.match(winsSrc, /ctx\.chromeExts\.getContextMenuItems\(wc,\s*p\)/);
+  assert.match(patchCjs, /handle\("contextMenus\.update",\s*this\.update\)/);
+  assert.match(patchCjs, /itemMap\.set\(String\(item\.props\.id\)/);
+  assert.match(patchPre, /update:\s*invokeExtension2\("contextMenus\.update"\)/);
+
+  // Block 4: Dynamic badges, RGBA color normalization, MV3 SW imageData, and toolbar rendering
+  assert.match(patchCjs, /handleProp\("BadgeTextColor",\s*"textColor"\)/);
+  assert.match(patchCjs, /getVisualState\(extensionId,\s*tabId\)/);
+  assert.match(patchCjs, /this\.ctx\.emit\("browser-action-updated"/);
+  assert.match(patchCjs, /nativeImage\.createFromBitmap/);
+  assert.match(patchPre, /_rgbaBase64:\s*btoa\(bin\)/);
+  assert.match(mainSrc, /ctx\.getExtActionStateSnapshot\s*=/);
+  assert.match(mainSrc, /ctx\.chromeExts\.on\('browser-action-updated'/);
+  assert.match(preloadSrc, /getExtActionState:/);
+  assert.match(preloadSrc, /onExtActionState:/);
+  assert.match(winPopSrc, /function applyExtActionStateForWin\(W\)/);
+  assert.match(winPopSrc, /x\.pinned&&\(x\.popupUrl\|\|x\.hasAction\|\|x\.optionsUrl\)/);
+  assert.match(winRendSrc, /applyExtActionStateForWin\(W\)/);
+  assert.match(cssSrc, /\.wt-ext-pin \.ext-badge/);
+  assert.match(mv3Src, /Object\.defineProperty\(chromeObj,\s*'downloads'/);
 });
 
 

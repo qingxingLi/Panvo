@@ -23,7 +23,16 @@
     'ext:session-storage',
     'ext:tabs-query',
     'ext:tabs-get',
+    'ext:tabs-create',
+    'ext:open-options',
     'ext:scripting-exec',
+    'ext:downloads-download',
+    'ext:downloads-search',
+    'ext:downloads-show',
+    'ext:downloads-show-default-folder',
+    'ext:downloads-open',
+    'ext:downloads-cancel',
+    'ext:downloads-erase',
     'ext:cdp-attach',
     'ext:cdp-detach',
     'ext:cdp-send-command',
@@ -307,6 +316,160 @@
         } catch {
           try { chromeObj.tabs.get = wrappedGet; } catch {}
         }
+
+        const resolveExtId = () => chromeObj.runtime?.id || (typeof location !== 'undefined' && location.protocol === 'chrome-extension:' ? location.hostname : '');
+        const origCreate = typeof chromeObj.tabs.create === 'function' ? chromeObj.tabs.create.bind(chromeObj.tabs) : null;
+        const wrappedCreate = (createProperties, cb) => {
+          const props = createProperties && typeof createProperties === 'object' ? { ...createProperties } : {};
+          const extId = resolveExtId();
+          // Dispatch immediately on the first tick before any synchronous window.close() can tear down the popup frame.
+          const directPromise = invoke('ext:tabs-create', {
+            extId,
+            url: props.url || '',
+            active: props.active !== false,
+          }).catch(() => null);
+          const run = async () => {
+            const hostRes = await directPromise;
+            if (hostRes && hostRes.ok && hostRes.tab) return hostRes.tab;
+            if (origCreate) {
+              try {
+                return await new Promise((resolve, reject) => {
+                  let settled = false;
+                  const tm = setTimeout(() => done(null), 500);
+                  const done = (v) => { if (!settled) { settled = true; clearTimeout(tm); resolve(v); } };
+                  const res = origCreate(props, (tab) => {
+                    const err = chromeObj.runtime?.lastError;
+                    if (err) { settled = true; clearTimeout(tm); reject(new Error(err.message || 'tabs.create failed')); }
+                    else done(tab || null);
+                  });
+                  if (res && typeof res.then === 'function') {
+                    res.then(v => done(v || null), (e) => { if (!settled) { settled = true; clearTimeout(tm); reject(e); } });
+                  }
+                });
+              } catch {}
+            }
+            return null;
+          };
+          return invokeWithCb(run(), cb);
+        };
+        try {
+          Object.defineProperty(chromeObj.tabs, 'create', { value: wrappedCreate, configurable: true, writable: true, enumerable: true });
+        } catch {
+          try { chromeObj.tabs.create = wrappedCreate; } catch {}
+        }
+
+        if (chromeObj.runtime && typeof chromeObj.runtime === 'object') {
+          const origOpenOptions = typeof chromeObj.runtime.openOptionsPage === 'function'
+            ? chromeObj.runtime.openOptionsPage.bind(chromeObj.runtime)
+            : null;
+          const wrappedOpenOptions = (cb) => {
+            const extId = resolveExtId();
+            // Dispatch immediately on the first tick so popup window.close() never aborts opening options.
+            const directPromise = invoke('ext:open-options', extId).catch(() => null);
+            const run = async () => {
+              const hostRes = await directPromise;
+              if (hostRes && hostRes.ok) return undefined;
+              if (origOpenOptions) {
+                try {
+                  await new Promise((resolve, reject) => {
+                    let settled = false;
+                    const tm = setTimeout(() => done(false), 500);
+                    const done = (v) => { if (!settled) { settled = true; clearTimeout(tm); resolve(v); } };
+                    const out = origOpenOptions((v) => {
+                      const err = chromeObj.runtime?.lastError;
+                      if (err) { settled = true; clearTimeout(tm); reject(new Error(err.message || 'openOptionsPage failed')); }
+                      else done(v);
+                    });
+                    if (out && typeof out.then === 'function') {
+                      out.then(done, (e) => { if (!settled) { settled = true; clearTimeout(tm); reject(e); } });
+                    }
+                  });
+                } catch {}
+              }
+              return undefined;
+            };
+            return invokeWithCb(run(), cb);
+          };
+          try {
+            Object.defineProperty(chromeObj.runtime, 'openOptionsPage', { value: wrappedOpenOptions, configurable: true, writable: true, enumerable: true });
+          } catch {
+            try { chromeObj.runtime.openOptionsPage = wrappedOpenOptions; } catch {}
+          }
+        }
+
+        if (chromeObj.windows && typeof chromeObj.windows === 'object') {
+          const origWinCreate = typeof chromeObj.windows.create === 'function'
+            ? chromeObj.windows.create.bind(chromeObj.windows)
+            : null;
+          const wrappedWinCreate = (createData, cb) => {
+            let data = createData;
+            let callback = cb;
+            if (typeof data === 'function') { callback = data; data = {}; }
+            const props = data && typeof data === 'object' ? { ...data } : {};
+            const extId = resolveExtId();
+            const urls = Array.isArray(props.url) ? props.url : (props.url ? [props.url] : ['about:blank']);
+            const directPromises = urls.map((u, i) => invoke('ext:tabs-create', {
+              extId,
+              url: u,
+              active: i === 0 && props.focused !== false,
+            }).catch(() => null));
+            const run = async () => {
+              const results = await Promise.all(directPromises);
+              const tabs = results.filter(r => r?.ok && r.tab).map(r => r.tab);
+              if (tabs.length > 0) {
+                return { id: tabs[0]?.windowId || 1, focused: props.focused !== false, type: props.type || 'normal', state: 'normal', tabs };
+              }
+              if (origWinCreate) {
+                try {
+                  return await new Promise((resolve, reject) => {
+                    let settled = false;
+                    const tm = setTimeout(() => done(null), 500);
+                    const done = (v) => { if (!settled) { settled = true; clearTimeout(tm); resolve(v); } };
+                    const res = origWinCreate(props, (win) => {
+                      const err = chromeObj.runtime?.lastError;
+                      if (err) { settled = true; clearTimeout(tm); reject(new Error(err.message || 'windows.create failed')); }
+                      else done(win || null);
+                    });
+                    if (res && typeof res.then === 'function') {
+                      res.then(v => done(v || null), (e) => { if (!settled) { settled = true; clearTimeout(tm); reject(e); } });
+                    }
+                  });
+                } catch {}
+              }
+              return { id: 1, focused: props.focused !== false, type: props.type || 'normal', state: 'normal', tabs: [] };
+            };
+            return invokeWithCb(run(), callback);
+          };
+          try {
+            Object.defineProperty(chromeObj.windows, 'create', { value: wrappedWinCreate, configurable: true, writable: true, enumerable: true });
+          } catch {
+            try { chromeObj.windows.create = wrappedWinCreate; } catch {}
+          }
+        }
+
+        // Extension frame window.open(url) bypasses post-await Chromium popup blocker and opens directly in Panvo.
+        if (isExtFrameCtx && typeof window !== 'undefined' && typeof window.open === 'function') {
+          const origWinOpen = window.open.bind(window);
+          const wrappedWinOpen = function (rawUrl, target, features) {
+            const s = String(rawUrl || '').trim();
+            if (s && s !== 'about:blank' && !s.startsWith('javascript:')) {
+              try {
+                const resolved = new URL(s, location.href).href;
+                if (/^(?:https?:|chrome-extension:)\/\//i.test(resolved)) {
+                  const extId = resolveExtId();
+                  invoke('ext:tabs-create', { extId, url: resolved, active: true }).catch(() => {});
+                  return { closed: false, focus() {}, blur() {}, close() { this.closed = true; } };
+                }
+              } catch {}
+            }
+            return origWinOpen(rawUrl, target, features);
+          };
+          try {
+            Object.defineProperty(window, 'open', { value: wrappedWinOpen, configurable: true, writable: true, enumerable: true });
+          } catch {
+            try { window.open = wrappedWinOpen; } catch {}
+          }
+        }
       }
       if (!chromeObj.tabs.group) {
         safeDefine(chromeObj.tabs, 'group', (opts, cb) => {
@@ -389,6 +552,106 @@
           return invokeWithCb(Promise.resolve(), cb);
         },
       });
+    }
+
+    // 3b. chrome.downloads -> real Panvo host download pipeline (supports http(s):, data:, blob:)
+    if (hasInvoke) {
+      const dlOnCreated = makeEvent();
+      const dlOnChanged = makeEvent();
+      const dlOnErased = makeEvent();
+      const dlOnDeterminingFilename = makeEvent();
+      try {
+        bridge.onDownloadsEvent?.((evt) => {
+          if (!evt || typeof evt !== 'object') return;
+          if (evt.eventName === 'onCreated') dlOnCreated._emit(evt.payload);
+          else if (evt.eventName === 'onChanged') dlOnChanged._emit(evt.payload);
+          else if (evt.eventName === 'onErased') dlOnErased._emit(evt.payload);
+        });
+      } catch {}
+      const bytesToBase64 = (uint8) => {
+        const chunk = 8192;
+        let bin = '';
+        for (let i = 0; i < uint8.length; i += chunk) {
+          bin += String.fromCharCode.apply(null, uint8.subarray(i, i + chunk));
+        }
+        return btoa(bin);
+      };
+      const realDownloadsApi = {
+        download(options, cb) {
+          const opts = options && typeof options === 'object' ? { ...options } : {};
+          const extId = chromeObj.runtime?.id || (typeof location !== 'undefined' && location.protocol === 'chrome-extension:' ? location.hostname : '');
+          const run = async () => {
+            const payload = {
+              extId,
+              url: String(opts.url || ''),
+              filename: opts.filename ? String(opts.filename) : '',
+              saveAs: opts.saveAs,
+              conflictAction: opts.conflictAction || 'uniquify',
+            };
+            if (payload.url.startsWith('blob:') && typeof fetch === 'function') {
+              const resp = await fetch(payload.url);
+              const ab = await resp.arrayBuffer();
+              payload.blobBase64 = bytesToBase64(new Uint8Array(ab));
+              payload.mimeType = resp.headers?.get?.('content-type') || '';
+            }
+            const res = await invoke('ext:downloads-download', payload);
+            if (!res || !res.ok || res.id == null) {
+              throw new Error(res?.error || 'Download failed');
+            }
+            return res.id;
+          };
+          return invokeWithCb(run(), cb);
+        },
+        search(query, cb) {
+          let q = query;
+          let callback = cb;
+          if (typeof q === 'function') { callback = q; q = {}; }
+          const p = invoke('ext:downloads-search', q || {}).then(r => (r && Array.isArray(r.items) ? r.items : []));
+          return invokeWithCb(p, callback);
+        },
+        show(downloadId) {
+          invoke('ext:downloads-show', downloadId).catch(() => {});
+        },
+        showDefaultFolder() {
+          invoke('ext:downloads-show-default-folder').catch(() => {});
+        },
+        open(downloadId) {
+          invoke('ext:downloads-open', downloadId).catch(() => {});
+        },
+        cancel(downloadId, cb) {
+          return invokeWithCb(invoke('ext:downloads-cancel', downloadId).then(() => undefined), cb);
+        },
+        erase(query, cb) {
+          let q = query;
+          let callback = cb;
+          if (typeof q === 'function') { callback = q; q = {}; }
+          const p = invoke('ext:downloads-erase', q || {}).then(r => (r && Array.isArray(r.ids) ? r.ids : []));
+          return invokeWithCb(p, callback);
+        },
+        removeFile(_downloadId, cb) { return invokeWithCb(Promise.resolve(), cb); },
+        pause(_downloadId, cb) { return invokeWithCb(Promise.resolve(), cb); },
+        resume(_downloadId, cb) { return invokeWithCb(Promise.resolve(), cb); },
+        acceptDanger(_downloadId, cb) { return invokeWithCb(Promise.resolve(), cb); },
+        setUiOptions(_opts, cb) { return invokeWithCb(Promise.resolve(), cb); },
+        getFileIcon(_downloadId, opts, cb) {
+          const callback = typeof opts === 'function' ? opts : cb;
+          return invokeWithCb(Promise.resolve(''), callback);
+        },
+        onCreated: dlOnCreated,
+        onChanged: dlOnChanged,
+        onErased: dlOnErased,
+        onDeterminingFilename: dlOnDeterminingFilename,
+      };
+      try {
+        Object.defineProperty(chromeObj, 'downloads', {
+          value: realDownloadsApi,
+          configurable: true,
+          writable: true,
+          enumerable: true,
+        });
+      } catch {
+        try { chromeObj.downloads = realDownloadsApi; } catch {}
+      }
     }
 
     // 3. chrome.debugger -> direct IPC bridge to Panvo ext-mcp-bridge.js
@@ -932,6 +1195,9 @@
       onCdpDetach: ipcRenderer
         ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('ext:cdp-detach', (_e, payload) => { try { fn(payload); } catch {} }); }
         : null,
+      onDownloadsEvent: ipcRenderer
+        ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('ext:downloads-event', (_e, payload) => { try { fn(payload); } catch {} }); }
+        : null,
       onI18nUpdated: ipcRenderer
         ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('crx-i18n-updated', (_e, payload) => { try { fn(payload); } catch {} }); }
         : null,
@@ -967,6 +1233,9 @@
       : null,
     onCdpDetach: ipcRenderer
       ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('ext:cdp-detach', (_e, payload) => { try { fn(payload); } catch {} }); }
+      : null,
+    onDownloadsEvent: ipcRenderer
+      ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('ext:downloads-event', (_e, payload) => { try { fn(payload); } catch {} }); }
       : null,
     onI18nUpdated: ipcRenderer
       ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('crx-i18n-updated', (_e, payload) => { try { fn(payload); } catch {} }); }
