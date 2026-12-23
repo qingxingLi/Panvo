@@ -1878,7 +1878,7 @@ function wireWebWindow(key,W){
   el.querySelector('.wt-pin').onclick=e=>{e.stopPropagation();togglePinWindow(key)};
   el.querySelector('.wt-zoom').onclick=e=>{e.stopPropagation();openWinPop(W,'zoom')};
   el.querySelector('.wt-cws-install').onclick=e=>{e.stopPropagation();handleCwsToolbarInstall(W)};
-  el.querySelector('.wt-ext').onclick=e=>{e.stopPropagation();openWinPop(W,'ext')};
+  el.querySelector('.wt-ext').onclick=e=>{e.stopPropagation();api.closeExtPopup?.();openWinPop(W,'ext')};
   el.querySelector('.wt-prefs').onclick=e=>{e.stopPropagation();openWinPop(W,'prefs')};
   renderPinnedExtBarForWin(W);
   const ft=el.querySelector('.focus-trigger'),tb=el.querySelector('.titlebar');
