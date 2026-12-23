@@ -340,53 +340,82 @@ app.whenReady().then(async () => {
     }
     return false;
   };
+  const openExtensionTab = async (details = {}) => {
+    const u = details?.url || 'about:blank';
+    if (isGatewayTabUrl(u)) {
+      await startLocalCmdServer(ctx).catch(() => {});
+      const cv = ctx.ensureCmdChannelView?.();
+      const cwc = cv?.webContents;
+      if (cv && cwc && !cwc.isDestroyed()) {
+        try { cv.setVisible(false); } catch {}
+        const target = getLocalCmdRedirectUrl(u) || u;
+        cwc.loadURL(target).catch(() => {});
+        return [cwc, ctx.win];
+      }
+    }
+    const isBg = details?.active === false;
+    const isExtPage = String(u).startsWith('chrome-extension://');
+    const museExt = ctx.findMuseExtension?.();
+    const museId = String(museExt?.id || '').toLowerCase();
+    let openerUrl = '';
+    try {
+      const openerWc = details?.openerTab;
+      const senderWc = details?.sender;
+      openerUrl = String(
+        (openerWc && !openerWc.isDestroyed?.() ? openerWc.getURL?.() : '')
+        || (senderWc && !senderWc.isDestroyed?.() ? senderWc.getURL?.() : '')
+        || ''
+      ).toLowerCase();
+    } catch {}
+    const fromMuse = !!museId && (
+      openerUrl.startsWith(`chrome-extension://${museId}/`)
+      || (ctx.extPopupView && !ctx.extPopupView.webContents.isDestroyed() && String(ctx.extPopupView.webContents.getURL() || '').toLowerCase().startsWith(`chrome-extension://${museId}/`))
+    );
+    const isMuseLoginUrl = /(?:^|\.)(?:muse\.ai|museai\.com|ecto1\.ai|meta\.com|facebook\.com|instagram\.com)$/i;
+    let targetHost = '';
+    try { targetHost = new URL(u).hostname.toLowerCase(); } catch {}
+    const isMuseAuthOrHome = !!targetHost && isMuseLoginUrl.test(targetHost);
+    const profId = (isExtPage || !fromMuse || isMuseAuthOrHome) ? undefined : (ctx.getMuseProfileId?.() || undefined);
+    const newId = ctx.createWin(u, undefined, undefined, undefined, profId, { extBackground: isBg });
+    const nt = wins.get(newId);
+    if (!isBg && nt?.view?.webContents) {
+      setTimeout(() => { ctx.closeUnpinnedExtPopup?.(); }, 40);
+      revealExtTab(nt.view.webContents, true);
+    }
+    return [nt.view.webContents, ctx.win];
+  };
+  ctx.openExtensionUrlTab = async (url, opts = {}) => {
+    const [wc, win] = await openExtensionTab({ url, active: opts.active !== false, sender: opts.sender });
+    if (ctx.chromeExts && wc && !wc.isDestroyed?.() && win && !win.isDestroyed?.()) {
+      try {
+        if (!ctx.chromeExts.ctx?.store?.getTabById?.(wc.id)) ctx.chromeExts.addTab(wc, win);
+      } catch {}
+    }
+    return {
+      id: wc?.id ?? -1,
+      url: String(url || ''),
+      active: opts.active !== false,
+      windowId: win?.id ?? 1,
+    };
+  };
   if (ElectronChromeExtensions) {
     try {
       ctx.chromeExts = new ElectronChromeExtensions({
         session: ses,
-        createTab: async details => {
-          const u = details?.url || 'about:blank';
-          if (isGatewayTabUrl(u)) {
-            await startLocalCmdServer(ctx).catch(() => {});
-            const cv = ctx.ensureCmdChannelView?.();
-            const cwc = cv?.webContents;
-            if (cv && cwc && !cwc.isDestroyed()) {
-              try { cv.setVisible(false); } catch {}
-              const target = getLocalCmdRedirectUrl(u) || u;
-              cwc.loadURL(target).catch(() => {});
-              return [cwc, ctx.win];
+        createTab: openExtensionTab,
+        createWindow: async (details = {}) => {
+          const rawUrls = Array.isArray(details?.url)
+            ? details.url
+            : (details?.url ? [details.url] : []);
+          const list = rawUrls.filter(Boolean);
+          if (list.length > 0) {
+            for (let i = 0; i < list.length; i++) {
+              await openExtensionTab({ url: list[i], active: i === 0 && details?.focused !== false });
             }
+          } else {
+            await openExtensionTab({ url: 'about:blank', active: details?.focused !== false });
           }
-          const isBg = details?.active === false;
-          const isExtPage = String(u).startsWith('chrome-extension://');
-          const museExt = ctx.findMuseExtension?.();
-          const museId = String(museExt?.id || '').toLowerCase();
-          let openerUrl = '';
-          try {
-            const openerWc = details?.openerTab;
-            const senderWc = details?.sender;
-            openerUrl = String(
-              (openerWc && !openerWc.isDestroyed?.() ? openerWc.getURL?.() : '')
-              || (senderWc && !senderWc.isDestroyed?.() ? senderWc.getURL?.() : '')
-              || ''
-            ).toLowerCase();
-          } catch {}
-          const fromMuse = !!museId && (
-            openerUrl.startsWith(`chrome-extension://${museId}/`)
-            || (ctx.extPopupView && !ctx.extPopupView.webContents.isDestroyed() && String(ctx.extPopupView.webContents.getURL() || '').toLowerCase().startsWith(`chrome-extension://${museId}/`))
-          );
-          const isMuseLoginUrl = /(?:^|\.)(?:muse\.ai|museai\.com|ecto1\.ai|meta\.com|facebook\.com|instagram\.com)$/i;
-          let targetHost = '';
-          try { targetHost = new URL(u).hostname.toLowerCase(); } catch {}
-          const isMuseAuthOrHome = !!targetHost && isMuseLoginUrl.test(targetHost);
-          const profId = (isExtPage || !fromMuse || isMuseAuthOrHome) ? undefined : (ctx.getMuseProfileId?.() || undefined);
-          const newId = ctx.createWin(u, undefined, undefined, undefined, profId, { extBackground: isBg });
-          const nt = wins.get(newId);
-          if (!isBg && nt?.view?.webContents) {
-            setTimeout(() => { ctx.closeUnpinnedExtPopup?.(); }, 40);
-            revealExtTab(nt.view.webContents, true);
-          }
-          return [nt.view.webContents, ctx.win];
+          return ctx.win;
         },
         selectTab: tab => {
           revealExtTab(tab, true);
@@ -406,6 +435,47 @@ app.whenReady().then(async () => {
           }
         },
       });
+      ctx.getExtActionStateSnapshot = () => {
+        const ba = ctx.chromeExts?.api?.browserAction;
+        if (!ba || !ba.actionMap) return { byWin: {}, global: {} };
+        const extIds = Array.from(ba.actionMap.keys());
+        const globalMap = {};
+        for (const extId of extIds) {
+          const vs = ba.getVisualState?.(extId, null);
+          if (vs && (vs.text || vs.color || vs.textColor || vs.icon || vs.title)) {
+            globalMap[extId] = vs;
+          }
+        }
+        const byWin = {};
+        for (const [wid, entry] of wins.entries()) {
+          const wc = entry?.view?.webContents;
+          if (!wc || wc.isDestroyed()) continue;
+          const tabId = wc.id;
+          const winMap = {};
+          for (const extId of extIds) {
+            const vs = ba.getVisualState?.(extId, tabId);
+            if (vs && (vs.text || vs.color || vs.textColor || vs.icon || vs.title)) {
+              winMap[extId] = vs;
+            }
+          }
+          if (Object.keys(winMap).length) byWin[wid] = winMap;
+        }
+        return { byWin, global: globalMap };
+      };
+      let extActionPushTimer = null;
+      ctx.pushExtActionState = () => {
+        if (extActionPushTimer) return;
+        extActionPushTimer = setTimeout(() => {
+          extActionPushTimer = null;
+          if (!ctx.win || ctx.win.isDestroyed() || !ctx.win.webContents || ctx.win.webContents.isDestroyed()) return;
+          try {
+            ctx.win.webContents.send('ext-action-state', ctx.getExtActionStateSnapshot());
+          } catch {}
+        }, 40);
+      };
+      if (typeof ctx.chromeExts.on === 'function') {
+        ctx.chromeExts.on('browser-action-updated', () => ctx.pushExtActionState());
+      }
       const router = ctx.chromeExts?.ctx?.router;
       const tabsApi = ctx.chromeExts?.api?.tabs;
       const windowsApi = ctx.chromeExts?.api?.windows;

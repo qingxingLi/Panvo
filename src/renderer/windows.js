@@ -1605,6 +1605,7 @@ function switchWinTab(W,tabId,noFocus=false){
   const actEl=W.el.querySelector(`.tab-strip .bg-tab[data-tid="${tabId}"]`);
   if(actEl)actEl.scrollIntoView({behavior:'smooth',block:'nearest',inline:'nearest'});
   syncWebWindows();
+  if(typeof applyExtActionStateForWin==='function')applyExtActionStateForWin(W);
   if(!noFocus)focusWindow(W.el.dataset.key);else layoutViews();
 }
 function closeWinTab(W,tabId){

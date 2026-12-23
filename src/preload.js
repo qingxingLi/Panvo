@@ -90,6 +90,12 @@ contextBridge.exposeInMainWorld('api', {
   devtools: id => ipcRenderer.send('win:devtools', id),
   winAction: (id, act) => ipcRenderer.invoke('win:action', id, act),
   listExtensions: siteKey => ipcRenderer.invoke('ext:list', siteKey),
+  getExtActionState: () => ipcRenderer.invoke('ext:action-state'),
+  onExtActionState: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('ext-action-state', h);
+    return () => ipcRenderer.removeListener('ext-action-state', h);
+  },
   openExtPopup: opts => ipcRenderer.invoke('ext:open-popup', opts),
   closeExtPopup: () => ipcRenderer.send('ext:close-popup'),
   syncExtPopupBounds: (winId, rect) => ipcRenderer.send('ext:popup-follow-bounds', winId, rect),

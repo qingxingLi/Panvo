@@ -898,6 +898,7 @@ function initWindows(ctx) {
       } catch {}
     });
     wc.on('context-menu', (e, p) => contextMenu(id, wc, p));
+    wc.on('devtools-opened', () => syncDevToolsExtensions(wc));
     wc.on('before-input-event', (e, input) => handleShortcut(e, input, id));
     wc.on('close', () => {
       if (t._closed || !ctx.wins.has(id)) return;
@@ -1067,6 +1068,134 @@ function initWindows(ctx) {
     ctx.sendState();
   }
 
+  const devToolsWinByWc = new WeakMap();
+  function buildDevToolsExtensionInfos(targetSes) {
+    const out = [];
+    const seen = new Set();
+    const collect = (sesObj) => {
+      if (!sesObj) return;
+      const extApi = sesObj.extensions || sesObj;
+      const list = typeof extApi?.getAllExtensions === 'function' ? extApi.getAllExtensions() : [];
+      for (const ext of list) {
+        const rawPage = ext?.manifest?.devtools_page;
+        if (!ext?.id || !rawPage || seen.has(ext.id)) continue;
+        seen.add(ext.id);
+        const cleanPage = String(rawPage).replace(/^(?:\.\/|\/)+/, '');
+        out.push({
+          startPage: `chrome-extension://${ext.id}/${cleanPage}`,
+          name: String(ext.name || ext.manifest?.name || ext.id),
+          exposeExperimentalAPIs: false,
+          hostsPolicy: { runtimeAllowedHosts: ['<all_urls>'], runtimeBlockedHosts: [] },
+        });
+      }
+    };
+    try { collect(targetSes); } catch {}
+    if (!out.length && targetSes?.isPersistent?.()) {
+      try { collect(session.fromPartition(ctx.PARTITION)); } catch {}
+    }
+    return out;
+  }
+  function syncDevToolsExtensions(wc) {
+    if (!wc || wc.isDestroyed()) return;
+    const dtWc = wc.devToolsWebContents;
+    if (!dtWc || dtWc.isDestroyed()) return;
+    const extInfos = buildDevToolsExtensionInfos(wc.session);
+    if (!extInfos.length) return;
+    const payloadJson = JSON.stringify(extInfos);
+    const injectScript = `(() => {
+      const infos = ${payloadJson};
+      let tries = 0;
+      const run = () => {
+        if (!window.DevToolsAPI || typeof window.DevToolsAPI.addExtensions !== 'function') {
+          if (++tries < 25) setTimeout(run, 120);
+          return;
+        }
+        window.__panvoAddedDtExtPages = window.__panvoAddedDtExtPages || new Set();
+        const existingSrcs = new Set(Array.from(document.querySelectorAll('iframe')).map(f => String(f.src || '')));
+        const missing = infos.filter(info => {
+          if (!info || !info.startPage) return false;
+          if (window.__panvoAddedDtExtPages.has(info.startPage)) return false;
+          const prefix = info.startPage.split('/').slice(0, 3).join('/') + '/';
+          for (const src of existingSrcs) {
+            if (src === info.startPage || src.startsWith(prefix)) return false;
+          }
+          window.__panvoAddedDtExtPages.add(info.startPage);
+          return true;
+        });
+        if (missing.length) {
+          try { window.DevToolsAPI.addExtensions(missing); } catch {}
+        }
+      };
+      run();
+    })()`;
+    try { dtWc.executeJavaScript(injectScript).catch(() => {}); } catch {}
+  }
+  function openDevToolsForWebContents(wc, opts = {}) {
+    if (!wc || wc.isDestroyed()) return false;
+    const existingWin = devToolsWinByWc.get(wc);
+    if (opts.toggle && wc.isDevToolsOpened()) {
+      try { wc.closeDevTools(); } catch {}
+      if (existingWin && !existingWin.isDestroyed()) {
+        try { existingWin.close(); } catch {}
+      }
+      devToolsWinByWc.delete(wc);
+      return true;
+    }
+    if (wc.isDevToolsOpened()) {
+      if (existingWin && !existingWin.isDestroyed()) {
+        try { existingWin.show(); existingWin.focus(); } catch {}
+      }
+      syncDevToolsExtensions(wc);
+      if (opts.inspectPoint) {
+        try { wc.inspectElement(opts.inspectPoint.x, opts.inspectPoint.y); } catch {}
+      }
+      return true;
+    }
+    const targetSes = wc.session || session.fromPartition(ctx.PARTITION);
+    const pageTitle = String(wc.getTitle?.() || wc.getURL?.() || 'Panvo').slice(0, 60);
+    const dtWin = new BrowserWindow({
+      width: 1080,
+      height: 740,
+      minWidth: 520,
+      minHeight: 360,
+      title: `DevTools - ${pageTitle}`,
+      autoHideMenuBar: true,
+      webPreferences: {
+        session: targetSes,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    try { dtWin.setMenuBarVisibility(false); } catch {}
+    devToolsWinByWc.set(wc, dtWin);
+    const dtWc = dtWin.webContents;
+    dtWc.on('did-finish-load', () => {
+      syncDevToolsExtensions(wc);
+    });
+    dtWin.on('closed', () => {
+      if (devToolsWinByWc.get(wc) === dtWin) devToolsWinByWc.delete(wc);
+      if (!wc.isDestroyed() && wc.isDevToolsOpened()) {
+        try { wc.closeDevTools(); } catch {}
+      }
+    });
+    wc.once('destroyed', () => {
+      if (devToolsWinByWc.get(wc) === dtWin) devToolsWinByWc.delete(wc);
+      if (!dtWin.isDestroyed()) {
+        try { dtWin.destroy(); } catch {}
+      }
+    });
+    wc.setDevToolsWebContents(dtWc);
+    wc.openDevTools({ mode: 'detach', activate: true });
+    if (opts.inspectPoint) {
+      setTimeout(() => {
+        if (!wc.isDestroyed()) {
+          try { wc.inspectElement(opts.inspectPoint.x, opts.inspectPoint.y); } catch {}
+        }
+      }, 90);
+    }
+    return true;
+  }
   function contextMenu(id, wc, p) {
     const items = [];
     if (p.linkURL) items.push(
@@ -1091,16 +1220,21 @@ function initWindows(ctx) {
       { label: '后退', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
       { label: '前进', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
       { label: '重新加载', click: () => reloadWinContents(id, false) },
-      { label: '检查元素', click: () => wc.inspectElement(p.x, p.y) });
+      { label: '检查元素', click: () => openDevToolsForWebContents(wc, { inspectPoint: { x: p.x, y: p.y } }) });
     const menu = Menu.buildFromTemplate(items);
-    if (ctx.chromeExts) {
+    if (ctx.chromeExts && typeof ctx.chromeExts.getContextMenuItems === 'function') {
       try {
+        try { ctx.chromeExts.api?.tabs?.createTabDetails?.(wc); } catch {}
         const extItems = ctx.chromeExts.getContextMenuItems(wc, p);
         if (Array.isArray(extItems) && extItems.length) {
           menu.append(new MenuItem({ type: 'separator' }));
-          extItems.forEach(mi => menu.append(mi));
+          for (const mi of extItems) {
+            try { menu.append(mi); } catch {}
+          }
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[ext] getContextMenuItems failed:', err?.message || err);
+      }
     }
     menu.popup({ window: ctx.win });
   }
@@ -1228,7 +1362,13 @@ function initWindows(ctx) {
     if (matchAccelerator(input, getShortcut('hard-reload'))) return act(() => reloadWinContents(id, true));
     if (matchAccelerator(input, getShortcut('back'))) return act(() => wc?.navigationHistory.goBack());
     if (matchAccelerator(input, getShortcut('forward'))) return act(() => wc?.navigationHistory.goForward());
+    if (k === 'f12' && !input.shift && !input.alt && !input.meta && !input.control) {
+      return act(() => openDevToolsForWebContents(wc, { toggle: true }));
+    }
     if (!mod) return;
+    if (k === 'i' && (process.platform === 'darwin' ? (input.alt && !input.shift) : (input.shift && !input.alt))) {
+      return act(() => openDevToolsForWebContents(wc, { toggle: true }));
+    }
     if (/^[1-9]$/.test(k) && !input.shift && !input.alt) return act(() => ctx.win.webContents.send('menu-action', 'focus-win-' + k));
     if (k === 'p' && !input.shift && !input.alt) act(() => ctx.win.webContents.send('menu-action', 'print'));
   }
@@ -2680,7 +2820,7 @@ function initWindows(ctx) {
     }
   }
 
-  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, ensureToastView, estimateToastWidth, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, hideLinkPreview, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep });
+  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, closeWin, reloadWinContents, setZoom, createWindow, openDevToolsForWebContents, syncDevToolsExtensions, buildDevToolsExtensionInfos, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, ensureToastView, estimateToastWidth, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, hideLinkPreview, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep });
 }
 
 module.exports = { initWindows, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml, classifyWindowOpen, formatLinkPreviewUrl, estimateLinkPreviewWidth, shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay, createMuseUnreadTracker, diffMuseAppendedMessages };

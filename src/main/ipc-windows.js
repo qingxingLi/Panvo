@@ -634,7 +634,12 @@ function registerWindowsIpc(ctx) {
   });
   ipcMain.on('win:devtools', (e, id) => {
     const wc = ctx.wins.get(id)?.view?.webContents;
-    if (wc && !wc.isDestroyed()) wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: 'detach' });
+    if (!wc || wc.isDestroyed()) return;
+    if (typeof ctx.openDevToolsForWebContents === 'function') {
+      ctx.openDevToolsForWebContents(wc, { toggle: true });
+    } else {
+      wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: 'detach' });
+    }
   });
 
   ipcMain.on('find', (e, id, text, opts) => { const wc = ctx.wins.get(id)?.view.webContents; if (!wc) return; if (!text) wc.stopFindInPage('clearSelection'); else wc.findInPage(text, opts || {}); });

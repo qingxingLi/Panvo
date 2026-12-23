@@ -31,6 +31,9 @@ const SHELL_I18N = {
     guideStoreBtn: '前往 Panvo 商店',
     guideMcpBtn: '复制本地 MCP 配置',
     extFallback: '扩展',
+    popupReloadTip: '刷新扩展弹窗',
+    popupOpenTabTip: '在新窗口打开扩展页',
+    popupCloseTip: '关闭弹窗',
   },
   'zh-TW': {
     titleDefault: '擴充小窗',
@@ -57,6 +60,9 @@ const SHELL_I18N = {
     guideStoreBtn: '前往 Panvo 商店',
     guideMcpBtn: '複製本機 MCP 設定',
     extFallback: '擴充',
+    popupReloadTip: '重新整理擴充彈窗',
+    popupOpenTabTip: '在新視窗開啟擴充頁',
+    popupCloseTip: '關閉彈窗',
   },
   'en-US': {
     titleDefault: 'Extension Panel',
@@ -83,6 +89,9 @@ const SHELL_I18N = {
     guideStoreBtn: 'Open Panvo Store',
     guideMcpBtn: 'Copy Local MCP Config',
     extFallback: 'Extension',
+    popupReloadTip: 'Reload extension popup',
+    popupOpenTabTip: 'Open extension page in new window',
+    popupCloseTip: 'Close popup',
   },
 };
 
@@ -430,17 +439,58 @@ const SIDE_PANEL_DE_INERT_JS = `(() => {
   } catch {}
 })();`;
 
-function buildExtPopupFrameHTML({ dark, padTop = 10, padX = 16, padBottom = 24, radius = 15 } = {}) {
-  return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><style>
-      *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none}
+function buildExtPopupFrameHTML({ dark, title = '', lang = 'zh-CN', padTop = 10, padX = 16, padBottom = 24, radius = 15, headerHeight = 34 } = {}) {
+  const t = getSidePanelShellStrings(lang);
+  const htmlLang = normalizeShellLang(lang);
+  const safeTitle = String(title || '').trim() || t.extFallback;
+  const hh = Math.max(26, Math.round(Number(headerHeight) || 34));
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html lang="${htmlLang}"><head><meta charset="utf-8"><style>
+      *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-user-select:none}
       html,body{width:100%;height:100%;overflow:hidden;background:transparent}
       body{padding:${padTop}px ${padX}px ${padBottom}px ${padX}px}
-      .frame{width:100%;height:100%;border-radius:${radius}px;
+      .frame{width:100%;height:100%;border-radius:${radius}px;display:flex;flex-direction:column;overflow:hidden;
         background:rgba(255,255,255,.98);border:1px solid rgba(15,23,42,.18);
-        box-shadow:0 14px 32px -4px rgba(15,23,42,.22),0 4px 12px -1px rgba(15,23,42,.12),0 0 0 .5px rgba(15,23,42,.08)}
+        box-shadow:0 14px 32px -4px rgba(15,23,42,.22),0 4px 12px -1px rgba(15,23,42,.12),0 0 0 .5px rgba(15,23,42,.08);color:#1d1d1f}
       body.dark .frame{background:rgba(30,32,40,.98);border-color:rgba(255,255,255,.18);
-        box-shadow:0 16px 36px -4px rgba(0,0,0,.58),0 4px 14px rgba(0,0,0,.38),0 0 0 .5px rgba(255,255,255,.08)}
-    </style></head><body class="${dark ? 'dark' : ''}"><div class="frame" id="frame"></div><script>
+        box-shadow:0 16px 36px -4px rgba(0,0,0,.58),0 4px 14px rgba(0,0,0,.38),0 0 0 .5px rgba(255,255,255,.08);color:#f5f5f7}
+      .pf-hd{height:${hh}px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 8px 0 12px;
+        background:rgba(246,247,251,.96);border-bottom:1px solid rgba(15,23,42,.08)}
+      body.dark .pf-hd{background:rgba(36,38,48,.96);border-bottom-color:rgba(255,255,255,.09)}
+      .pf-brand{min-width:0;display:flex;align-items:center;gap:7px;flex:1}
+      .pf-dot{width:7px;height:7px;border-radius:50%;flex:none;background:linear-gradient(135deg,#38bdf8,#6366f1);box-shadow:0 0 0 2px rgba(99,102,241,.16)}
+      .pf-title{font-size:12px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.92}
+      .pf-acts{display:flex;align-items:center;gap:3px;flex:none}
+      .pf-btn{width:22px;height:22px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;
+        color:inherit;opacity:.64;text-decoration:none;cursor:pointer;transition:background .12s,opacity .12s,transform .08s}
+      .pf-btn:hover{opacity:1;background:rgba(15,23,42,.07)}
+      body.dark .pf-btn:hover{background:rgba(255,255,255,.11)}
+      .pf-btn:active{transform:scale(.92)}
+      .pf-btn.close:hover{color:#e11d48;background:rgba(225,29,72,.1)}
+      body.dark .pf-btn.close:hover{color:#fb7185;background:rgba(251,113,133,.16)}
+      .pf-btn svg{width:13px;height:13px;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;fill:none}
+      .pf-body{flex:1;min-height:0}
+    </style></head><body class="${dark ? 'dark' : ''}"><div class="frame" id="frame">
+      <div class="pf-hd" id="pf-hd">
+        <div class="pf-brand"><span class="pf-dot"></span><span class="pf-title" id="pf-title">${escHtml(safeTitle)}</span></div>
+        <div class="pf-acts">
+          <a class="pf-btn" id="pf-reload" href="panvo-ext://reload" title="${escHtml(t.popupReloadTip)}"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></a>
+          <a class="pf-btn" id="pf-open-tab" href="panvo-ext://open-tab" title="${escHtml(t.popupOpenTabTip)}"><svg viewBox="0 0 24 24"><path d="M14 3h7v7"/><path d="M10 14L21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg></a>
+          <a class="pf-btn close" id="pf-close" href="panvo-ext://close" title="${escHtml(t.popupCloseTip)}"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></a>
+        </div>
+      </div>
+      <div class="pf-body"></div>
+    </div><script>
+      window.__setPopupMeta = (title) => {
+        const el = document.getElementById('pf-title');
+        if (el && title) el.textContent = String(title);
+      };
+      window.__setPopupLang = (next) => {
+        if (!next || typeof next !== 'object') return;
+        const setTip = (id, v) => { const el = document.getElementById(id); if (el && v) el.title = v; };
+        setTip('pf-reload', next.popupReloadTip);
+        setTip('pf-open-tab', next.popupOpenTabTip);
+        setTip('pf-close', next.popupCloseTip);
+      };
       document.addEventListener('pointerdown', e => {
         if (!e.target.closest('.frame')) location.href = 'panvo-ext://close';
       });

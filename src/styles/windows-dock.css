@@ -462,8 +462,10 @@ body.dark .win-tools .wt-focus.on{color:#818cf8;background:rgba(129,140,248,.2)}
 body.dark .win-tools .wt-focus.on:hover{background:rgba(129,140,248,.3)}
 .wt-ext-pins{display:flex;align-items:center;gap:2px}
 .wt-ext-pins:empty{display:none}
-.wt-ext-pin{width:26px;height:26px;padding:0;border-radius:7px}
+.wt-ext-pin{position:relative;width:26px;height:26px;padding:0;border-radius:7px}
 .wt-ext-pin img{width:16px;height:16px;border-radius:4px;object-fit:contain;display:block}
+.wt-ext-pin .ext-badge{display:none;position:absolute;right:-2px;bottom:-1px;min-width:13px;height:12px;padding:0 3px;border-radius:6px;font-size:8.5px;font-weight:700;line-height:12px;text-align:center;color:#fff;background:#d93025;box-shadow:0 1px 2px rgba(0,0,0,.32);pointer-events:none;white-space:nowrap}
+.wt-ext-pin .ext-badge.show{display:inline-block}
 .bg-tab.dragging{opacity:.42;transform:scale(.95)}
 .bg-tab.drop-l{box-shadow:-2.5px 0 0 #007aff}
 .bg-tab.drop-r{box-shadow:2.5px 0 0 #007aff}
