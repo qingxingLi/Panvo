@@ -548,7 +548,10 @@ function starWindow(id){
 async function refreshAllPinnedExtBars(){
   cachedExtBySite.clear();
   const webWins=[...windows.values()].filter(W=>W.kind==='web');
-  await Promise.all(webWins.map(W=>renderPinnedExtBarForWin(W)));
+  await Promise.all(webWins.map(async W=>{
+    await renderPinnedExtBarForWin(W);
+    if(typeof syncCwsInstallBtn==='function')syncCwsInstallBtn(W,W.url);
+  }));
 }
 async function renderPinnedExtBarForWin(W,list){
   const box=W?.el?.querySelector('.wt-ext-pins');if(!box)return;
