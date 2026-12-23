@@ -427,6 +427,12 @@ async function renderWinPop(W){
   const w=W.popMode==='prefs'?324:304;
   const x=Math.max(8,Math.min(innerWidth-w-8,r.right-w-8));
   const y=Math.max(44,Math.min(innerHeight-200,r.top+44));
+  if(typeof translateDOM==='function'&&(store?.settings?.language||'zh-CN')!=='zh-CN'){
+    const tmp=document.createElement('div');
+    tmp.innerHTML=html;
+    translateDOM(tmp);
+    html=tmp.innerHTML;
+  }
   api.openPop({html,bounds:{x,y,width:w,height:Math.min(h,innerHeight-y-12)}});
 }
 api.onPopClosed(()=>{if(activePopWin)closeWinPop(activePopWin)});
