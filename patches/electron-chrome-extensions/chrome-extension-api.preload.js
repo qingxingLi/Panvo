@@ -826,6 +826,20 @@
           writable: true
         });
       } catch {}
+      // Electron 45+ (Chromium 146+) exposes a distinct native globalThis.browser namespace;
+      // alias it to the patched globalThis.chrome so browser.* / webextension-polyfill extensions use all shims.
+      if (typeof globalThis.browser === "object" && globalThis.browser !== null && globalThis.browser !== globalThis.chrome) {
+        try {
+          Object.defineProperty(globalThis, "browser", {
+            value: globalThis.chrome,
+            enumerable: true,
+            configurable: true,
+            writable: true
+          });
+        } catch {
+          try { globalThis.browser = globalThis.chrome; } catch {}
+        }
+      }
       try { delete globalThis.electron; } catch {}
     }
     if (!process.contextIsolated) {

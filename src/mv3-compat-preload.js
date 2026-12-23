@@ -1286,10 +1286,25 @@
         else document.addEventListener('DOMContentLoaded', startObs, { once: true });
       } catch {}
     }
+
+    // Pitfall guard #7: Electron 45+ (Chromium 146+) exposes a separate native globalThis.browser
+    // namespace alongside globalThis.chrome. Alias browser -> chrome so webextension-polyfill
+    // and browser.* extensions (Immersive Translate, SingleFile, Bitwarden, etc.) hit Panvo shims.
+    if (typeof globalThis.browser === 'object' && globalThis.browser !== null && globalThis.browser !== globalThis.chrome) {
+      try {
+        Object.defineProperty(globalThis, 'browser', {
+          value: globalThis.chrome,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      } catch {
+        try { globalThis.browser = globalThis.chrome; } catch {}
+      }
+    }
   }
 
-  const useIsolatedBridge = !isSw
-    && typeof process !== 'undefined'
+  const useIsolatedBridge = typeof process !== 'undefined'
     && process.contextIsolated === true
     && contextBridge
     && typeof contextBridge.exposeInMainWorld === 'function';
@@ -1298,11 +1313,12 @@
     if (globalThis.__panvoMv3PreloadBridged) return;
     globalThis.__panvoMv3PreloadBridged = true;
     const bridgeObj = {
-      isSw: false,
-      isExtFrame: true,
+      isSw,
+      isExtFrame,
       platform: String(process.platform || 'darwin'),
       arch: String(process.arch || 'arm64'),
       uiLang: String(process.env?.PANVO_UI_LANG || '').trim(),
+      readEnvLang: () => String(process.env?.PANVO_UI_LANG || '').trim(),
       invoke: ipcRenderer
         ? (ch, ...args) => ALLOWED_INVOKE_CHANNELS.has(ch)
           ? ipcRenderer.invoke(ch, ...args)
@@ -1331,7 +1347,9 @@
       } else if (webFrame && typeof webFrame.executeJavaScript === 'function') {
         webFrame.executeJavaScript(`(${installMv3Compat}());`);
       }
-    } catch {}
+    } catch (err) {
+      try { console.error('[mv3-compat] bridge inject failed:', err); } catch {}
+    }
     return;
   }
 
