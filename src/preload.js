@@ -47,10 +47,16 @@ contextBridge.exposeInMainWorld('api', {
   deleteSitePref: siteKey => ipcRenderer.invoke('site:pref:delete', siteKey),
   clearAllSitePrefs: () => ipcRenderer.invoke('site:pref:clear-all'),
   removeExtension: (id, extPath) => ipcRenderer.invoke('ext:remove', id, extPath),
+  restoreTrashedExt: trashId => ipcRenderer.invoke('ext:restore-trash', trashId),
+  purgeTrashedExt: trashId => ipcRenderer.invoke('ext:purge-trash', trashId),
+  setExtSidePanelEnabled: (extId, enabled) => ipcRenderer.invoke('ext:set-side-panel', extId, !!enabled),
+  onExtChanged: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('ext:changed', h);
+    return () => ipcRenderer.removeListener('ext:changed', h);
+  },
   listExtCatalog: () => ipcRenderer.invoke('ext:catalog'),
   listExtCategories: () => ipcRenderer.invoke('ext:categories'),
-  syncExtUpstream: () => ipcRenderer.invoke('ext:sync-upstream'),
-  installGithubExt: id => ipcRenderer.invoke('ext:install-github', id),
   installCwsExt: idOrUrl => ipcRenderer.invoke('ext:install-cws', idOrUrl),
   installZipExt: () => ipcRenderer.invoke('ext:install-zip'),
   listSidePanelExts: () => ipcRenderer.invoke('ext:list-side-panel'),
