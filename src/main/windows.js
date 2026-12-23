@@ -275,14 +275,8 @@ function initWindows(ctx) {
     // Keep legacy persist:cayo_prof_* and AI_PARTITION (persist:cayo_ai_agent) names unchanged for backward compatibility (avoiding session/cookie loss)
     const part = isAi ? (opts?.partition || profPart || AI_PARTITION) : (isIncog ? ('incognito-' + id + '-' + Date.now()) : (profPart || ctx.PARTITION));
     const isExtUrl = String(url || '').startsWith('chrome-extension://');
-    let winPreload = path.join(SRC_DIR, 'web-preload.js');
-    if (isExtUrl) {
-      try {
-        const extPre = require.resolve('electron-chrome-extensions/preload');
-        if (fs.existsSync(extPre)) winPreload = extPre;
-      } catch {}
-    }
-    const view = new WebContentsView({ webPreferences: { partition: part, contextIsolation: true, nodeIntegration: false, sandbox: true, zoomMode: 'isolated', preload: winPreload } });
+    const winPreload = isExtUrl ? undefined : path.join(SRC_DIR, 'web-preload.js');
+    const view = new WebContentsView({ webPreferences: { partition: part, contextIsolation: true, nodeIntegration: false, sandbox: true, zoomMode: 'isolated', ...(winPreload ? { preload: winPreload } : {}) } });
     ctx.installSessionHandlers(view.webContents.session);
     ctx.installLanCertTrust(view.webContents.session);
     ctx.installNetAdBlock(view.webContents.session);

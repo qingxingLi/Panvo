@@ -25,6 +25,7 @@
     'ext:tabs-get',
     'ext:tabs-create',
     'ext:open-options',
+    'ext:sw-lifecycle',
     'ext:scripting-exec',
     'ext:downloads-download',
     'ext:downloads-search',
@@ -55,9 +56,23 @@
     const isSwCtx = Boolean(bridge.isSw);
     const isExtFrameCtx = Boolean(bridge.isExtFrame);
     const hasInvoke = typeof bridge.invoke === 'function';
-    const invoke = (ch, ...args) => hasInvoke
-      ? bridge.invoke(ch, ...args)
-      : Promise.reject(new Error('IPC unavailable'));
+    const invoke = async (ch, ...args) => {
+      if (!hasInvoke) throw new Error('IPC unavailable');
+      const maxAttempts = isSwCtx ? 5 : 1;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          return await bridge.invoke(ch, ...args);
+        } catch (err) {
+          const msg = String(err?.message || err || '');
+          if (isSwCtx && attempt + 1 < maxAttempts && msg.includes('No handler registered')) {
+            await new Promise((r) => setTimeout(r, 40 * (1 << attempt)));
+            continue;
+          }
+          throw err;
+        }
+      }
+      throw new Error('IPC unavailable');
+    };
 
     const chromeObj = globalThis.chrome;
     if (!chromeObj || typeof chromeObj !== 'object') return;
@@ -276,6 +291,7 @@
           };
           return invokeWithCb(run(), cb);
         };
+        wrappedQuery.__panvoCompat = true;
         try {
           Object.defineProperty(chromeObj.tabs, 'query', { value: wrappedQuery, configurable: true, writable: true, enumerable: true });
         } catch {
@@ -311,6 +327,7 @@
           };
           return invokeWithCb(run(), cb);
         };
+        wrappedGet.__panvoCompat = true;
         try {
           Object.defineProperty(chromeObj.tabs, 'get', { value: wrappedGet, configurable: true, writable: true, enumerable: true });
         } catch {
@@ -352,6 +369,7 @@
           };
           return invokeWithCb(run(), cb);
         };
+        wrappedCreate.__panvoCompat = true;
         try {
           Object.defineProperty(chromeObj.tabs, 'create', { value: wrappedCreate, configurable: true, writable: true, enumerable: true });
         } catch {
@@ -390,6 +408,7 @@
             };
             return invokeWithCb(run(), cb);
           };
+          wrappedOpenOptions.__panvoCompat = true;
           try {
             Object.defineProperty(chromeObj.runtime, 'openOptionsPage', { value: wrappedOpenOptions, configurable: true, writable: true, enumerable: true });
           } catch {
@@ -397,6 +416,9 @@
           }
         }
 
+        if (!chromeObj.windows) {
+          safeDefine(chromeObj, 'windows', {});
+        }
         if (chromeObj.windows && typeof chromeObj.windows === 'object') {
           const origWinCreate = typeof chromeObj.windows.create === 'function'
             ? chromeObj.windows.create.bind(chromeObj.windows)
@@ -440,6 +462,7 @@
             };
             return invokeWithCb(run(), callback);
           };
+          wrappedWinCreate.__panvoCompat = true;
           try {
             Object.defineProperty(chromeObj.windows, 'create', { value: wrappedWinCreate, configurable: true, writable: true, enumerable: true });
           } catch {
@@ -590,10 +613,16 @@
               conflictAction: opts.conflictAction || 'uniquify',
             };
             if (payload.url.startsWith('blob:') && typeof fetch === 'function') {
-              const resp = await fetch(payload.url);
-              const ab = await resp.arrayBuffer();
-              payload.blobBase64 = bytesToBase64(new Uint8Array(ab));
-              payload.mimeType = resp.headers?.get?.('content-type') || '';
+              try {
+                const resp = await fetch(payload.url);
+                if (resp && resp.ok) {
+                  const ab = await resp.arrayBuffer();
+                  payload.blobBase64 = bytesToBase64(new Uint8Array(ab));
+                  payload.mimeType = resp.headers?.get?.('content-type') || '';
+                }
+              } catch {
+                // Cross-origin blob: URLs created in a content script / webpage are resolved by Panvo main process.
+              }
             }
             const res = await invoke('ext:downloads-download', payload);
             if (!res || !res.ok || res.id == null) {
@@ -643,6 +672,7 @@
         onErased: dlOnErased,
         onDeterminingFilename: dlOnDeterminingFilename,
       };
+      globalThis.__panvoRealDownloadsInstalled = true;
       try {
         Object.defineProperty(chromeObj, 'downloads', {
           value: realDownloadsApi,
@@ -1058,10 +1088,98 @@
       }
     }
 
-    // Pitfall guard #4: chrome.runtime missing MV3 methods & events
+    // Pitfall guard #4: chrome.runtime missing MV3 methods & lifecycle events (onInstalled / onStartup)
     if (chromeObj.runtime && typeof chromeObj.runtime === 'object') {
       for (const ev of ['onConnectExternal', 'onInstalled', 'onStartup']) {
         if (!chromeObj.runtime[ev]) safeDefine(chromeObj.runtime, ev, makeEvent());
+      }
+      // Electron loadExtension() does not reliably fire chrome.runtime.onInstalled / onStartup into MV3
+      // Service Workers, causing extensions that register chrome.contextMenus inside onInstalled to miss menus.
+      if (isSwCtx && hasInvoke) {
+        const installedListeners = new Set();
+        const startupListeners = new Set();
+        let nativeInstalledFired = false;
+        let nativeStartupFired = false;
+        let lifecycleCheckScheduled = false;
+        let lifecycleFired = false;
+        const wrapLifecycleEvent = (evName, storeSet, onNativeFired) => {
+          const origEv = chromeObj.runtime[evName];
+          const origAdd = typeof origEv?.addListener === 'function' ? origEv.addListener.bind(origEv) : null;
+          const origRemove = typeof origEv?.removeListener === 'function' ? origEv.removeListener.bind(origEv) : null;
+          const origHas = typeof origEv?.hasListener === 'function' ? origEv.hasListener.bind(origEv) : null;
+          const wrapperMap = new Map();
+          const wrappedEv = {
+            addListener(fn) {
+              if (typeof fn !== 'function') return;
+              storeSet.add(fn);
+              if (origAdd) {
+                const wrappedFn = (...args) => {
+                  onNativeFired();
+                  return fn(...args);
+                };
+                wrapperMap.set(fn, wrappedFn);
+                try { origAdd(wrappedFn); } catch {}
+              }
+              scheduleLifecycleDispatch();
+            },
+            removeListener(fn) {
+              storeSet.delete(fn);
+              const wrappedFn = wrapperMap.get(fn);
+              wrapperMap.delete(fn);
+              if (origRemove) {
+                try { origRemove(wrappedFn || fn); } catch {}
+              }
+            },
+            hasListener(fn) {
+              return storeSet.has(fn) || Boolean(origHas && origHas(wrapperMap.get(fn) || fn));
+            },
+            hasListeners() {
+              return storeSet.size > 0;
+            },
+            _emit(...args) {
+              for (const fn of [...storeSet]) {
+                try { fn(...args); } catch {}
+              }
+            },
+          };
+          try {
+            Object.defineProperty(chromeObj.runtime, evName, {
+              value: wrappedEv,
+              configurable: true,
+              writable: true,
+              enumerable: true,
+            });
+          } catch {
+            try { chromeObj.runtime[evName] = wrappedEv; } catch {}
+          }
+        };
+        const scheduleLifecycleDispatch = () => {
+          if (lifecycleCheckScheduled || lifecycleFired) return;
+          lifecycleCheckScheduled = true;
+          setTimeout(async () => {
+            if (lifecycleFired) return;
+            const extId = chromeObj.runtime?.id || '';
+            if (!extId) return;
+            const manifest = (() => { try { return chromeObj.runtime?.getManifest?.() || {}; } catch { return {}; } })();
+            const res = await invoke('ext:sw-lifecycle', { extId, version: String(manifest.version || '') }).catch(() => null);
+            if (!res || !res.shouldFire || lifecycleFired) return;
+            lifecycleFired = true;
+            if (!nativeInstalledFired && installedListeners.size > 0) {
+              const details = { reason: String(res.reason || 'chrome_update') };
+              if (res.previousVersion) details.previousVersion = String(res.previousVersion);
+              for (const fn of [...installedListeners]) {
+                try { fn(details); } catch {}
+              }
+            }
+            if (!nativeStartupFired && startupListeners.size > 0) {
+              for (const fn of [...startupListeners]) {
+                try { fn(); } catch {}
+              }
+            }
+          }, 180);
+        };
+        wrapLifecycleEvent('onInstalled', installedListeners, () => { nativeInstalledFired = true; });
+        wrapLifecycleEvent('onStartup', startupListeners, () => { nativeStartupFired = true; });
       }
       if (!chromeObj.runtime.getPlatformInfo) {
         safeDefine(chromeObj.runtime, 'getPlatformInfo', (cb) => {

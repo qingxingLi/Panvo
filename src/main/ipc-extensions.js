@@ -330,6 +330,7 @@ function registerExtensionsIpc(ctx) {
       const cwsId = inferCwsId(targetId, origPath);
 
       if (extApi && extApi.removeExtension && targetId) extApi.removeExtension(targetId);
+      if (targetId) swLifecycleFired.delete(targetId);
       if (targetId && ctx.extPopupMeta && ctx.extPopupMeta.extId === targetId) ctx.closeExtPopupView?.();
 
       const userDataDir = app.getPath('userData');
@@ -1031,12 +1032,89 @@ function registerExtensionsIpc(ctx) {
       if (running && typeof running === 'object') {
         for (const vid of Object.keys(running)) {
           const sw = ses.serviceWorkers.getWorkerFromVersionID?.(Number(vid));
-          if (sw?.scope?.startsWith(EXT_SCHEME) && typeof sw.ipc?.send === 'function') {
+          const swScope = String(sw?.scope || running[vid]?.scope || '');
+          if (swScope.startsWith(EXT_SCHEME) && typeof sw?.ipc?.send === 'function') {
             try { sw.ipc.send('ext:downloads-event', { eventName, payload }); } catch {}
           }
         }
       }
     } catch {}
+  }
+  const swLifecycleFired = new Set();
+  function handleSwLifecycle(_e, payload = {}) {
+    const extId = String(payload?.extId || '').trim();
+    if (!extId) return { ok: false, shouldFire: false };
+    if (swLifecycleFired.has(extId)) return { ok: true, shouldFire: false };
+    swLifecycleFired.add(extId);
+    const curVersion = String(payload?.version || '').trim();
+    let reason = 'chrome_update';
+    let previousVersion = '';
+    if (ctx.store) {
+      ctx.store.extInstalledVersions = ctx.store.extInstalledVersions && typeof ctx.store.extInstalledVersions === 'object'
+        ? ctx.store.extInstalledVersions
+        : {};
+      const prev = ctx.store.extInstalledVersions[extId];
+      if (!prev) {
+        reason = 'install';
+      } else if (curVersion && prev !== curVersion) {
+        reason = 'update';
+        previousVersion = String(prev);
+      } else {
+        reason = 'chrome_update';
+      }
+      if (curVersion && prev !== curVersion) {
+        ctx.store.extInstalledVersions[extId] = curVersion;
+        try { ctx.saveStore?.(); } catch {}
+      }
+    }
+    return { ok: true, shouldFire: true, reason, previousVersion };
+  }
+  async function readBlobFromMatchingWebContents(blobUrl) {
+    let targetOrigin = '';
+    try {
+      const inner = String(blobUrl || '').slice(5);
+      targetOrigin = new URL(inner).origin;
+    } catch {
+      return null;
+    }
+    if (!targetOrigin || targetOrigin === 'null') return null;
+    const candidates = [];
+    if (ctx.wins && typeof ctx.wins.values === 'function') {
+      for (const entry of ctx.wins.values()) {
+        const wc = entry?.view?.webContents;
+        if (wc && !wc.isDestroyed()) candidates.push(wc);
+      }
+    }
+    try {
+      for (const wc of webContents.getAllWebContents?.() || []) {
+        if (wc && !wc.isDestroyed() && !candidates.includes(wc)) candidates.push(wc);
+      }
+    } catch {}
+    for (const wc of candidates) {
+      let wcOrigin = '';
+      try { wcOrigin = new URL(String(wc.getURL?.() || '')).origin; } catch {}
+      if (wcOrigin !== targetOrigin) continue;
+      try {
+        const res = await wc.executeJavaScript(`(async () => {
+          try {
+            const resp = await fetch(${JSON.stringify(blobUrl)});
+            if (!resp.ok) return null;
+            const ab = await resp.arrayBuffer();
+            const u8 = new Uint8Array(ab);
+            const chunk = 8192;
+            let bin = '';
+            for (let i = 0; i < u8.length; i += chunk) {
+              bin += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
+            }
+            return { base64: btoa(bin), mime: resp.headers.get('content-type') || '' };
+          } catch { return null; }
+        })()`, true);
+        if (res && typeof res.base64 === 'string' && res.base64.length > 0) {
+          return { buf: Buffer.from(res.base64, 'base64'), mime: String(res.mime || '') };
+        }
+      } catch {}
+    }
+    return null;
   }
   async function handleDownloadsDownload(_e, payload = {}) {
     const url = String(payload?.url || '').trim();
@@ -1044,7 +1122,7 @@ function registerExtensionsIpc(ctx) {
     const mimeHint = String(payload?.mimeType || '').trim();
     const conflictAction = String(payload?.conflictAction || 'uniquify');
     if (!url && !blobBase64) return { ok: false, error: 'Missing download url' };
-    if (!blobBase64 && !/^(?:https?:|data:)/i.test(url)) {
+    if (!blobBase64 && !/^(?:https?:|data:|blob:)/i.test(url)) {
       return { ok: false, error: 'Unsupported download URL scheme' };
     }
     const baseDir = resolveDefaultDownloadDir();
@@ -1086,13 +1164,17 @@ function registerExtensionsIpc(ctx) {
       byExtensionId: String(payload?.extId || ''),
     };
     extDownloadsMap.set(id, rec);
-    setTimeout(() => broadcastExtDownloadEvent('onCreated', { ...rec }), 0);
 
     try {
       let buf;
       let resolvedMime = rec.mime;
       if (blobBase64) {
         buf = Buffer.from(blobBase64, 'base64');
+      } else if (url.startsWith('blob:')) {
+        const blobRes = await readBlobFromMatchingWebContents(url);
+        if (!blobRes || !blobRes.buf) throw new Error('Unable to read blob URL from source page');
+        buf = blobRes.buf;
+        if (blobRes.mime) resolvedMime = blobRes.mime;
       } else if (url.startsWith('data:')) {
         const dec = decodeDataUrl(url);
         buf = dec.buf;
@@ -1133,6 +1215,9 @@ function registerExtensionsIpc(ctx) {
           try { ctx.win.webContents.send('downloads', ctx.store.downloads); } catch {}
         }
       }
+      // Emit onCreated & onChanged AFTER returning { ok: true, id } so extensions like SingleFile
+      // have already recorded downloadId in their pending queue before completion arrives.
+      setTimeout(() => broadcastExtDownloadEvent('onCreated', { ...rec, state: 'in_progress' }), 5);
       setTimeout(() => {
         broadcastExtDownloadEvent('onChanged', {
           id,
@@ -1141,19 +1226,20 @@ function registerExtensionsIpc(ctx) {
           endTime: { current: rec.endTime },
           exists: { previous: false, current: true },
         });
-      }, 15);
+      }, 55);
       return { ok: true, id, filename: targetPath };
     } catch (err) {
       rec.state = 'interrupted';
       rec.error = String(err?.message || 'NETWORK_FAILED');
       rec.endTime = new Date().toISOString();
+      setTimeout(() => broadcastExtDownloadEvent('onCreated', { ...rec, state: 'in_progress' }), 5);
       setTimeout(() => {
         broadcastExtDownloadEvent('onChanged', {
           id,
           state: { previous: 'in_progress', current: 'interrupted' },
           error: { current: rec.error },
         });
-      }, 15);
+      }, 55);
       return { ok: false, error: rec.error };
     }
   }
@@ -1212,6 +1298,7 @@ function registerExtensionsIpc(ctx) {
   ipcMain.handle('ext:tabs-get', handleTabsGet);
   ipcMain.handle('ext:tabs-create', handleTabsCreate);
   ipcMain.handle('ext:open-options', handleOpenOptions);
+  ipcMain.handle('ext:sw-lifecycle', handleSwLifecycle);
   ipcMain.handle('ext:scripting-exec', handleScriptingExec);
   ipcMain.handle('ext:downloads-download', handleDownloadsDownload);
   ipcMain.handle('ext:downloads-search', handleDownloadsSearch);
@@ -1232,6 +1319,7 @@ function registerExtensionsIpc(ctx) {
     try { sw.ipc.handle('ext:tabs-get', handleTabsGet); } catch {}
     try { sw.ipc.handle('ext:tabs-create', handleTabsCreate); } catch {}
     try { sw.ipc.handle('ext:open-options', handleOpenOptions); } catch {}
+    try { sw.ipc.handle('ext:sw-lifecycle', handleSwLifecycle); } catch {}
     try { sw.ipc.handle('ext:scripting-exec', handleScriptingExec); } catch {}
     try { sw.ipc.handle('ext:downloads-download', handleDownloadsDownload); } catch {}
     try { sw.ipc.handle('ext:downloads-search', handleDownloadsSearch); } catch {}
@@ -1369,6 +1457,7 @@ function registerExtensionsIpc(ctx) {
       }
 
       for (const item of targets) {
+        swLifecycleFired.delete(item.id);
         try { extApi.removeExtension(item.id); } catch {}
       }
       await new Promise(r => setTimeout(r, 80));

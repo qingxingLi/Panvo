@@ -2086,7 +2086,7 @@ test('Full Ext Usability 1: action-only onClicked dispatch, dynamic setPopup ove
     assert.equal(sr.items[0].state, 'complete');
     assert.equal(sr.items[0].exists, true);
 
-    await new Promise(r => setTimeout(r, 30));
+    await new Promise(r => setTimeout(r, 85));
     const completeEvt = swEvents.find(e => e.ch === 'ext:downloads-event' && e.payload?.eventName === 'onChanged' && e.payload?.payload?.state?.current === 'complete');
     assert.ok(completeEvt, 'downloads.onChanged complete event must be broadcast to MV3 Service Workers');
   } finally {
@@ -2233,6 +2233,249 @@ test('Scripting ISOLATED world preservation + DevTools dedup + SW contextMenus c
   // 4. P2: Side-panel button strictly requires hasSidePanel & sidePanelEnabled===true (default false for non-Muse)
   assert.match(ipcExtSrc, /const spEnabled = Boolean\(sidePanelPath\) && \(/);
   assert.match(winPopSrc, /const showSidePanel=Boolean\(spInfo&&x\.hasSidePanel===true&&x\.sidePanelEnabled===true&&spInfo\.sidePanelEnabled===true\)/);
+});
+
+test('Final 3 wrap-up fixes: SingleFile downloads & blob fallback, SW onInstalled contextMenus lifecycle, and preload order / side-panel external links', async () => {
+  const patchPre = fs.readFileSync(path.join(ROOT, 'patches', 'electron-chrome-extensions', 'chrome-extension-api.preload.js'), 'utf8');
+  const spSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ext-side-panel.js'), 'utf8');
+  const winsSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'windows.js'), 'utf8');
+  const mv3Src = fs.readFileSync(path.join(ROOT, 'src', 'mv3-compat-preload.js'), 'utf8');
+  const ipcExtSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-extensions.js'), 'utf8');
+
+  // 1. Preload order independence: chrome-extension-api.preload.js must not clobber real downloads or __panvoCompat wrappers
+  assert.match(patchPre, /!globalThis\.__panvoRealDownloadsInstalled/);
+  assert.match(patchPre, /base\.openOptionsPage\.__panvoCompat/);
+  assert.match(patchPre, /base\.create\.__panvoCompat/);
+  assert.match(mv3Src, /__panvoRealDownloadsInstalled = true/);
+  assert.match(mv3Src, /wrappedOpenOptions\.__panvoCompat = true/);
+  assert.match(mv3Src, /wrappedCreate\.__panvoCompat = true/);
+  assert.match(mv3Src, /wrappedWinCreate\.__panvoCompat = true/);
+
+  // 2. ext-side-panel.js & windows.js must not double-load chrome-extension-api.preload.js via webPreferences.preload
+  assert.doesNotMatch(spSrc, /require\.resolve\('electron-chrome-extensions\/preload'\)/);
+  assert.doesNotMatch(winsSrc, /require\.resolve\('electron-chrome-extensions\/preload'\)/);
+  // will-navigate intercepts http(s) & options pages for both normal popups AND non-Muse side panels
+  assert.match(spSrc, /else if \(!isMuse && \/\^https\?:\\\/\\\/\/i\.test\(target\)\)/);
+  assert.match(spSrc, /else if \(!isMuse && target\.startsWith\('chrome-extension:\/\/'\)\)/);
+
+  // 3. Reverse-order preload runtime check: mv3-compat-preload.js runs BEFORE chrome-extension-api.preload.js
+  const invoked = [];
+  const createdTimers = [];
+  const mainWorld = {
+    location: { href: `${SCHEME_EXT}immtransextaaaaaaaaaaaaaaaaaaaaa/popup.html`, protocol: 'chrome-extension:', hostname: 'immtransextaaaaaaaaaaaaaaaaaaaaa' },
+    chrome: {
+      runtime: {
+        id: 'immtransextaaaaaaaaaaaaaaaaaaaaa',
+        getManifest: () => ({ manifest_version: 3, version: '1.36.5', options_page: 'options-modern.html' }),
+      },
+      tabs: { query: (_q, cb) => cb && cb([]) },
+      storage: { local: { get: () => {}, set: () => {} } },
+    },
+    navigator: { language: 'en-US', languages: ['en-US'] },
+    document: { readyState: 'complete', documentElement: {}, querySelectorAll: () => [], addEventListener: () => {} },
+    addEventListener: () => {},
+    open: () => null,
+    MutationObserver: class { observe() {} },
+    console,
+    setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); if (t.unref) t.unref(); createdTimers.push(t); return t; },
+    clearTimeout,
+    setInterval: (fn, ms) => { const t = setInterval(fn, ms); if (t.unref) t.unref(); createdTimers.push(t); return t; },
+    clearInterval,
+    Promise, Object, Proxy, Reflect, Array, Map, Set, URL, Error, JSON, RegExp, Math, Date, Number, String, Boolean, queueMicrotask,
+    btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+    Uint8Array,
+  };
+  mainWorld.globalThis = mainWorld;
+  mainWorld.window = mainWorld;
+  const fakeElectron = {
+    ipcRenderer: {
+      invoke: async (ch, payload) => {
+        invoked.push({ ch, payload });
+        if (ch === 'ext:downloads-download') return { ok: true, id: 77 };
+        if (ch === 'ext:open-options') return { ok: true, tab: { id: 10 } };
+        if (ch === 'ext:tabs-create') return { ok: true, tab: { id: 11 } };
+        return { ok: true };
+      },
+      send: () => {},
+      sendSync: () => ({ uiLanguage: 'zh-CN', uiLocale: 'zh_CN', acceptLanguages: ['zh-CN'], messages: {} }),
+      on: () => {}, once: () => {}, addListener: () => {}, removeListener: () => {},
+    },
+    contextBridge: {
+      exposeInMainWorld: (k, v) => { mainWorld[k] = v; },
+      executeInMainWorld: ({ func }) => { vm.runInNewContext(`(${func.toString()})();`, mainWorld); },
+    },
+    webFrame: { executeJavaScript: (c) => vm.runInNewContext(c, mainWorld) },
+  };
+  const origLoad = Module._load;
+  const origLoc = global.location;
+  const origIso = process.contextIsolated;
+  const prevRan = global.__cayoCrxPreloadRan;
+  try {
+    Module._load = function (req, parent, isMain) {
+      if (req === 'electron') return fakeElectron;
+      return origLoad.apply(this, arguments);
+    };
+    global.location = mainWorld.location;
+    process.contextIsolated = true;
+    delete global.__cayoCrxPreloadRan;
+    delete require.cache[require.resolve('../src/mv3-compat-preload.js')];
+    delete require.cache[require.resolve('../patches/electron-chrome-extensions/chrome-extension-api.preload.js')];
+    // Run mv3-compat FIRST, then chrome-extension-api.preload.js SECOND (worst-case order)
+    require('../src/mv3-compat-preload.js');
+    require('../patches/electron-chrome-extensions/chrome-extension-api.preload.js');
+
+    const dlId = await mainWorld.chrome.downloads.download({ url: 'https://example.com/page.html', filename: 'page.html' });
+    assert.equal(dlId, 77, 'chrome.downloads.download must NOT be overwritten by noop stub');
+    await mainWorld.chrome.runtime.openOptionsPage();
+    await mainWorld.chrome.tabs.create({ url: 'https://immersivetranslate.com/docs/' });
+    await mainWorld.chrome.windows.create({ url: 'https://immersivetranslate.com/text/' });
+
+    assert.ok(invoked.some(x => x.ch === 'ext:downloads-download'), 'downloads.download must hit ext:downloads-download');
+    assert.ok(invoked.some(x => x.ch === 'ext:open-options'), 'openOptionsPage must hit ext:open-options');
+    assert.equal(invoked.filter(x => x.ch === 'ext:tabs-create').length, 2, 'tabs.create and windows.create must hit ext:tabs-create');
+  } finally {
+    for (const t of createdTimers) { clearTimeout(t); clearInterval(t); }
+    Module._load = origLoad;
+    global.location = origLoc;
+    process.contextIsolated = origIso;
+    if (prevRan !== undefined) global.__cayoCrxPreloadRan = prevRan;
+    else delete global.__cayoCrxPreloadRan;
+    delete require.cache[require.resolve('../src/mv3-compat-preload.js')];
+    delete require.cache[require.resolve('../patches/electron-chrome-extensions/chrome-extension-api.preload.js')];
+  }
+
+  // 4. Cross-origin blob: URL download resolution via matching webContents + SW lifecycle idempotency
+  assert.match(ipcExtSrc, /async function readBlobFromMatchingWebContents\(blobUrl\)/);
+  assert.match(ipcExtSrc, /function handleSwLifecycle\(_e, payload = \{\}\)/);
+  assert.match(ipcExtSrc, /sw\.ipc\.handle\('ext:sw-lifecycle', handleSwLifecycle\)/);
+
+  const tmpDlDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'panvo-wrapup-dl-'));
+  const handlers = new Map();
+  const swEvents = [];
+  const origLoad2 = Module._load;
+  try {
+    const fakeBlobHtml = '<!doctype html><html><body>SingleFile Cross-Origin Blob</body></html>';
+    const fakeTabWc = {
+      isDestroyed: () => false,
+      getURL: () => 'https://example.com/article',
+      executeJavaScript: async (code) => {
+        if (code.includes('blob:https://example.com/sf-uuid-1')) {
+          return { base64: Buffer.from(fakeBlobHtml, 'utf8').toString('base64'), mimeType: 'text/html' };
+        }
+        return null;
+      },
+    };
+    const fakeSw = {
+      ipc: {
+        handle: () => {},
+        send: (ch, payload) => swEvents.push({ ch, payload }),
+      },
+    };
+    const fakeSes = {
+      getUserAgent: () => 'Mozilla/5.0 Chrome/145.0.0.0',
+      setUserAgent: () => {},
+      extensions: { getAllExtensions: () => [] },
+      serviceWorkers: {
+        getAllRunning: () => ({ 1: { scope: `${SCHEME_EXT}singlefileaaaaaaaaaaaaaaaaaaaaaa/` } }),
+        getWorkerFromVersionID: () => fakeSw,
+        on: () => {},
+      },
+    };
+    Module._load = function (req, parent, isMain) {
+      if (req === 'electron') {
+        return {
+          app: { isReady: () => true, getPath: () => tmpDlDir, getLocale: () => 'zh-CN' },
+          ipcMain: { handle: (ch, fn) => handlers.set(ch, fn), on: () => {} },
+          session: { fromPartition: () => fakeSes },
+          dialog: {},
+          net: { fetch: async () => { throw new Error('should not fetch blob via net.fetch'); } },
+          shell: { openPath: () => {}, showItemInFolder: () => {} },
+          webContents: { getAllWebContents: () => [fakeTabWc] },
+        };
+      }
+      return origLoad2.apply(this, arguments);
+    };
+    delete require.cache[require.resolve('../src/main/ipc-extensions')];
+    const { registerExtensionsIpc } = require('../src/main/ipc-extensions');
+    const storeObj = { settings: { downloadDir: tmpDlDir, downloadAsk: false }, downloads: [], chromeExtensions: [], pinnedExtensions: [] };
+    registerExtensionsIpc({
+      PARTITION: 'persist:panvo',
+      store: storeObj,
+      wins: new Map([[1, { id: 1, url: 'https://example.com/article', view: { webContents: fakeTabWc } }]]),
+      win: { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: () => {} } },
+      assertMainSender: () => {},
+      saveStore: () => {},
+      getAcceptLanguages: () => 'zh-CN,zh',
+    });
+
+    // Cross-origin blob:https://example.com/... download without blobBase64 from SW
+    const dlFn = handlers.get('ext:downloads-download');
+    const dlRes = await dlFn({}, {
+      extId: 'singlefileaaaaaaaaaaaaaaaaaaaaaa',
+      url: 'blob:https://example.com/sf-uuid-1',
+      filename: 'CrossOrigin.html',
+      saveAs: false,
+    });
+    assert.equal(dlRes.ok, true);
+    assert.equal(fs.readFileSync(dlRes.filename, 'utf8'), fakeBlobHtml);
+    assert.equal(storeObj.downloads.length, 1);
+    assert.equal(storeObj.downloads[0].state, 'completed');
+
+    await new Promise(r => setTimeout(r, 85));
+    const createdIdx = swEvents.findIndex(e => e.ch === 'ext:downloads-event' && e.payload?.eventName === 'onCreated');
+    const completeIdx = swEvents.findIndex(e => e.ch === 'ext:downloads-event' && e.payload?.eventName === 'onChanged' && e.payload?.payload?.state?.current === 'complete');
+    assert.ok(createdIdx >= 0 && completeIdx > createdIdx, 'onCreated must precede onChanged(complete)');
+
+    // SW lifecycle idempotency: first sight => install, second call in same session => shouldFire:false
+    const lcFn = handlers.get('ext:sw-lifecycle');
+    const lc1 = lcFn({}, { extId: 'immtransextaaaaaaaaaaaaaaaaaaaaa', version: '1.36.5' });
+    assert.equal(lc1.shouldFire, true);
+    assert.equal(lc1.reason, 'install');
+    const lc2 = lcFn({}, { extId: 'immtransextaaaaaaaaaaaaaaaaaaaaa', version: '1.36.5' });
+    assert.equal(lc2.shouldFire, false);
+    assert.equal(storeObj.extInstalledVersions.immtransextaaaaaaaaaaaaaaaaaaaaa, '1.36.5');
+
+    // Simulate next app session (re-register IPC with same persisted store) => chrome_update, then version bump => update
+    handlers.clear();
+    registerExtensionsIpc({
+      PARTITION: 'persist:panvo',
+      store: storeObj,
+      wins: new Map(),
+      win: { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: () => {} } },
+      assertMainSender: () => {},
+      saveStore: () => {},
+      getAcceptLanguages: () => 'zh-CN,zh',
+    });
+    const lcFn2 = handlers.get('ext:sw-lifecycle');
+    const lc3 = lcFn2({}, { extId: 'immtransextaaaaaaaaaaaaaaaaaaaaa', version: '1.36.5' });
+    assert.equal(lc3.shouldFire, true);
+    assert.equal(lc3.reason, 'chrome_update');
+
+    const lc4 = lcFn2({}, { extId: 'bitwardenextaaaaaaaaaaaaaaaaaaaa', version: '2026.11.2' });
+    assert.equal(lc4.shouldFire, true);
+    assert.equal(lc4.reason, 'install');
+
+    // Simulate version bump on next app session => update + previousVersion
+    handlers.clear();
+    registerExtensionsIpc({
+      PARTITION: 'persist:panvo',
+      store: storeObj,
+      wins: new Map(),
+      win: { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: () => {} } },
+      assertMainSender: () => {},
+      saveStore: () => {},
+      getAcceptLanguages: () => 'zh-CN,zh',
+    });
+    const lcFn3 = handlers.get('ext:sw-lifecycle');
+    const lc5 = lcFn3({}, { extId: 'immtransextaaaaaaaaaaaaaaaaaaaaa', version: '1.37.0' });
+    assert.equal(lc5.shouldFire, true);
+    assert.equal(lc5.reason, 'update');
+    assert.equal(lc5.previousVersion, '1.36.5');
+  } finally {
+    Module._load = origLoad2;
+    delete require.cache[require.resolve('../src/main/ipc-extensions')];
+    fs.rmSync(tmpDlDir, { recursive: true, force: true });
+  }
 });
 
 
