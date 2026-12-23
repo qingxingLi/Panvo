@@ -2,7 +2,17 @@
 // Chrome Web Store CRX3 helpers & Chinese-localized curated extension catalog.
 // Zero Electron dependency so all parsing & catalog helpers are directly unit-testable.
 
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
 const CWS_ID_RE = /^[a-p]{32}$/;
+
+// Known public CWS RSA SPKI keys (non-secret; embedded in official CWS CRX3 headers)
+// used to backfill already-installed CWS directories that lack manifest.key.
+const KNOWN_CWS_PUBLIC_KEYS = Object.freeze({
+  jnakhhjmpmoohbjgfccbccfoifnmbdjd: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAud+Kpoe4Ju0njwgICKHHmEBG/pBR8F0jbTuUWDSmnWsiS002BE7FFhBoXVet4HEhAAIDdJYjanKN3G9rgOb/bf3NZPTAMrENViMGysmN9GefzbdAjcKrHI/3lABUemmRRM0OSjQ7Gs5Nsi11Y7VpA619XQjtrpqOXcT+nXKJ6l3GhWdBTyxaGy00snjrpV7G9TMk9IIV0TF8vgmyoxYCyR66ZGj6zzwnhyAtuOhK1bo6EpCDGLw58885DA/g2YSLuW47R7EeNL6yX9gap2XwNy7kBGe27VvzcHZDvRdN5znrVTo1YjZoJX46V2wl/T1RyS56QWDoc0n6+vo/vHYyJwIDAQAB',
+});
 
 const EXT_STORE_CATEGORIES = [
   { id: 'all', label: '全部', icon: 'layout-grid' },
@@ -229,6 +239,119 @@ function stripCrxHeader(buf) {
   throw new Error('无效的 CRX 扩展包格式');
 }
 
+function deriveExtensionIdFromPublicKey(pubKeyBuf) {
+  if (!Buffer.isBuffer(pubKeyBuf) || !pubKeyBuf.length) return '';
+  const hash = crypto.createHash('sha256').update(pubKeyBuf).digest();
+  let out = '';
+  for (let i = 0; i < 16; i++) {
+    out += String.fromCharCode(97 + (hash[i] >> 4));
+    out += String.fromCharCode(97 + (hash[i] & 0x0f));
+  }
+  return out;
+}
+
+function parseProtobufFields(buf) {
+  const fields = [];
+  let pos = 0;
+  const readVarint = () => {
+    let val = 0;
+    let shift = 0;
+    while (pos < buf.length && shift < 49) {
+      const b = buf[pos++];
+      val += (b & 0x7f) * (2 ** shift);
+      if ((b & 0x80) === 0) return val;
+      shift += 7;
+    }
+    return -1;
+  };
+  while (pos < buf.length) {
+    const tag = readVarint();
+    if (tag < 0) break;
+    const fieldNum = Math.floor(tag / 8);
+    const wireType = tag & 7;
+    if (wireType === 0) {
+      if (readVarint() < 0) break;
+    } else if (wireType === 1) {
+      pos += 8;
+    } else if (wireType === 2) {
+      const len = readVarint();
+      if (len < 0 || pos + len > buf.length) break;
+      fields.push({ fieldNum, wireType, data: buf.subarray(pos, pos + len) });
+      pos += len;
+    } else if (wireType === 5) {
+      pos += 4;
+    } else {
+      break;
+    }
+  }
+  return fields;
+}
+
+function extractCrxPublicKey(buf, expectedExtId = '') {
+  if (!Buffer.isBuffer(buf) || buf.length < 16) return '';
+  if (buf.subarray(0, 4).toString('ascii') !== 'Cr24') return '';
+  const ver = buf.readUInt32LE(4);
+  if (ver === 2) {
+    const pubLen = buf.readUInt32LE(8);
+    if (pubLen > 0 && 16 + pubLen <= buf.length) {
+      return buf.subarray(16, 16 + pubLen).toString('base64');
+    }
+    return '';
+  }
+  if (ver === 3) {
+    const headerLen = buf.readUInt32LE(8);
+    if (headerLen <= 0 || 12 + headerLen > buf.length) return '';
+    const headerBuf = buf.subarray(12, 12 + headerLen);
+    const topFields = parseProtobufFields(headerBuf);
+    const pubKeys = [];
+    let signedCrxIdHex = '';
+    for (const f of topFields) {
+      if (f.fieldNum === 2 || f.fieldNum === 3) {
+        const proofFields = parseProtobufFields(f.data);
+        for (const pf of proofFields) {
+          if (pf.fieldNum === 1 && pf.data.length > 0) pubKeys.push(pf.data);
+        }
+      } else if (f.fieldNum === 10000) {
+        const sdFields = parseProtobufFields(f.data);
+        for (const sf of sdFields) {
+          if (sf.fieldNum === 1 && sf.data.length === 16) {
+            let id = '';
+            for (let i = 0; i < 16; i++) {
+              id += String.fromCharCode(97 + (sf.data[i] >> 4));
+              id += String.fromCharCode(97 + (sf.data[i] & 0x0f));
+            }
+            signedCrxIdHex = id;
+          }
+        }
+      }
+    }
+    if (!pubKeys.length) return '';
+    const targetId = String(expectedExtId || signedCrxIdHex || '').toLowerCase();
+    if (targetId) {
+      const matched = pubKeys.find((pk) => deriveExtensionIdFromPublicKey(pk) === targetId);
+      if (matched) return matched.toString('base64');
+    }
+    return pubKeys[0].toString('base64');
+  }
+  return '';
+}
+
+function injectManifestKeyIfMissing(manifestDir, pubKeyBase64) {
+  if (!manifestDir || !pubKeyBase64) return false;
+  const mfPath = path.join(manifestDir, 'manifest.json');
+  try {
+    if (!fs.existsSync(mfPath)) return false;
+    const raw = fs.readFileSync(mfPath, 'utf8');
+    const mf = JSON.parse(raw.replace(/^\uFEFF/, ''));
+    if (!mf || typeof mf !== 'object' || mf.key) return false;
+    mf.key = String(pubKeyBase64).trim();
+    fs.writeFileSync(mfPath, JSON.stringify(mf, null, 2) + '\n', 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function getSidePanelPathFromManifest(manifest) {
   if (!manifest || typeof manifest !== 'object') return '';
   const sp = manifest.side_panel?.default_path;
@@ -265,11 +388,15 @@ function getLocalePriorityList(panvoLang, defaultLocale = 'en', osLocale = '') {
 
 module.exports = {
   CWS_ID_RE,
+  KNOWN_CWS_PUBLIC_KEYS,
   EXT_STORE_CATEGORIES,
   CURATED_CWS_CATALOG,
   extractCwsExtensionId,
   buildCwsCrxDownloadUrl,
   stripCrxHeader,
+  deriveExtensionIdFromPublicKey,
+  extractCrxPublicKey,
+  injectManifestKeyIfMissing,
   getSidePanelPathFromManifest,
   normalizePanvoLocale,
   getLocalePriorityList,

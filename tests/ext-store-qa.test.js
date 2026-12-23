@@ -2793,6 +2793,71 @@ test('Muse iframe CSP fix: relaxExtSubFrameHeaders strips frame-ancestors & X-Fr
   assert.equal(untouchedMain, null, 'mainFrame must remain untouched');
 });
 
+test('CWS CRX2/CRX3 public key extraction & manifest.key injection preserves official extension ID', () => {
+  const os = require('node:os');
+  const {
+    KNOWN_CWS_PUBLIC_KEYS,
+    deriveExtensionIdFromPublicKey,
+    extractCrxPublicKey,
+    injectManifestKeyIfMissing,
+  } = require('../src/main/cws-crx');
+
+  const museKeyB64 = KNOWN_CWS_PUBLIC_KEYS.jnakhhjmpmoohbjgfccbccfoifnmbdjd;
+  const musePubBuf = Buffer.from(museKeyB64, 'base64');
+  assert.equal(deriveExtensionIdFromPublicKey(musePubBuf), 'jnakhhjmpmoohbjgfccbccfoifnmbdjd');
+
+  // Synthetic CRX2 buffer
+  const fakeSig = Buffer.from([1, 2, 3, 4]);
+  const fakeZip = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+  const crx2 = Buffer.alloc(16 + musePubBuf.length + fakeSig.length + fakeZip.length);
+  crx2.write('Cr24', 0, 'ascii');
+  crx2.writeUInt32LE(2, 4);
+  crx2.writeUInt32LE(musePubBuf.length, 8);
+  crx2.writeUInt32LE(fakeSig.length, 12);
+  musePubBuf.copy(crx2, 16);
+  fakeSig.copy(crx2, 16 + musePubBuf.length);
+  fakeZip.copy(crx2, 16 + musePubBuf.length + fakeSig.length);
+  assert.equal(extractCrxPublicKey(crx2), museKeyB64);
+
+  // Synthetic CRX3 protobuf buffer with two sha256_with_rsa proofs (publisher + CWS)
+  const encodeVarint = (n) => {
+    const out = [];
+    let v = n;
+    while (v >= 0x80) { out.push((v & 0x7f) | 0x80); v = Math.floor(v / 128); }
+    out.push(v);
+    return Buffer.from(out);
+  };
+  const encodeLenField = (fieldNum, payload) => Buffer.concat([
+    encodeVarint(fieldNum * 8 + 2),
+    encodeVarint(payload.length),
+    payload,
+  ]);
+  const otherPub = Buffer.from('other-rsa-public-key-bytes');
+  const proof1 = encodeLenField(1, otherPub);
+  const proof2 = encodeLenField(1, musePubBuf);
+  const headerProto = Buffer.concat([encodeLenField(2, proof1), encodeLenField(2, proof2)]);
+  const crx3 = Buffer.alloc(12 + headerProto.length + fakeZip.length);
+  crx3.write('Cr24', 0, 'ascii');
+  crx3.writeUInt32LE(3, 4);
+  crx3.writeUInt32LE(headerProto.length, 8);
+  headerProto.copy(crx3, 12);
+  fakeZip.copy(crx3, 12 + headerProto.length);
+  assert.equal(extractCrxPublicKey(crx3, 'jnakhhjmpmoohbjgfccbccfoifnmbdjd'), museKeyB64);
+
+  // injectManifestKeyIfMissing writes key when missing & preserves existing key
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-crx-key-'));
+  try {
+    const mfPath = path.join(tmpDir, 'manifest.json');
+    fs.writeFileSync(mfPath, JSON.stringify({ manifest_version: 3, name: 'Muse', version: '2.1.106' }), 'utf8');
+    assert.equal(injectManifestKeyIfMissing(tmpDir, museKeyB64), true);
+    assert.equal(JSON.parse(fs.readFileSync(mfPath, 'utf8')).key, museKeyB64);
+    assert.equal(injectManifestKeyIfMissing(tmpDir, 'DIFFERENT_KEY'), false);
+    assert.equal(JSON.parse(fs.readFileSync(mfPath, 'utf8')).key, museKeyB64);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 
