@@ -1006,13 +1006,11 @@ function initExtSidePanel(ctx, state) {
         targetUrl = u.toString();
       } catch {}
     }
-    let extPreload = undefined;
-    try {
-      extPreload = require.resolve('electron-chrome-extensions/preload');
-      if (!fs.existsSync(extPreload)) extPreload = undefined;
-    } catch {}
+    // Session preloads (electron-chrome-extensions + mv3-compat-preload) already inject into every
+    // chrome-extension:// frame in deterministic order; passing webPreferences.preload here too would
+    // re-run electron-chrome-extensions AFTER mv3-compat-preload and overwrite our compat wrappers.
     const view = new WebContentsView({
-      webPreferences: { partition: ctx.PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true, zoomMode: 'isolated', ...(extPreload ? { preload: extPreload } : {}) },
+      webPreferences: { partition: ctx.PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true, zoomMode: 'isolated' },
     });
     try { view.webContents?.setZoomMode?.('isolated'); } catch {}
     if (useHostShell) {
@@ -2203,10 +2201,10 @@ function initExtSidePanel(ctx, state) {
       } else if (target.startsWith('panvo-ext://avatar-drag-end')) {
         ev.preventDefault();
         state.hooks.stopExtAvatarDrag?.(true);
-      } else if (!useHostShell && /^https?:\/\//i.test(target)) {
+      } else if (!isMuse && /^https?:\/\//i.test(target)) {
         ev.preventDefault();
         openUrlFromPopup(target, false);
-      } else if (!useHostShell && target.startsWith('chrome-extension://')) {
+      } else if (!isMuse && target.startsWith('chrome-extension://')) {
         let nextOriginPath = '';
         try {
           const nu = new URL(target);

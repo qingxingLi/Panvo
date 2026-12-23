@@ -428,6 +428,7 @@
         },
         // TODO: implement
         downloads: {
+          shouldInject: () => !origChrome.downloads && !globalThis.__panvoRealDownloadsInstalled,
           factory: (base) => {
             return {
               ...base,
@@ -599,7 +600,9 @@
                 electron.connectNative(extensionId, application, receive, disconnect, callback);
                 return port;
               },
-              openOptionsPage: invokeExtension2("runtime.openOptionsPage"),
+              openOptionsPage: (base && base.openOptionsPage && base.openOptionsPage.__panvoCompat)
+                ? base.openOptionsPage
+                : invokeExtension2("runtime.openOptionsPage"),
               sendNativeMessage: invokeExtension2("runtime.sendNativeMessage")
             };
           }
@@ -644,7 +647,7 @@
         tabs: {
           factory: (base) => {
             const api = {
-              create: invokeExtension2("tabs.create"),
+              create: (base && base.create && base.create.__panvoCompat) ? base.create : invokeExtension2("tabs.create"),
               executeScript: async function(arg1, arg2, arg3) {
                 if (typeof arg1 === "object") {
                   const [activeTab] = await api.query({
@@ -660,11 +663,11 @@
                   );
                 }
               },
-              get: invokeExtension2("tabs.get"),
+              get: (base && base.get && base.get.__panvoCompat) ? base.get : invokeExtension2("tabs.get"),
               getCurrent: invokeExtension2("tabs.getCurrent"),
               getAllInWindow: invokeExtension2("tabs.getAllInWindow"),
               insertCSS: invokeExtension2("tabs.insertCSS"),
-              query: invokeExtension2("tabs.query"),
+              query: (base && base.query && base.query.__panvoCompat) ? base.query : invokeExtension2("tabs.query"),
               reload: invokeExtension2("tabs.reload"),
               update: invokeExtension2("tabs.update"),
               remove: invokeExtension2("tabs.remove"),
@@ -732,7 +735,7 @@
               getCurrent: invokeExtension2("windows.getCurrent"),
               getLastFocused: invokeExtension2("windows.getLastFocused"),
               getAll: invokeExtension2("windows.getAll"),
-              create: invokeExtension2("windows.create"),
+              create: (base && base.create && base.create.__panvoCompat) ? base.create : invokeExtension2("windows.create"),
               update: invokeExtension2("windows.update"),
               remove: invokeExtension2("windows.remove"),
               onCreated: new ExtensionEvent("windows.onCreated"),
