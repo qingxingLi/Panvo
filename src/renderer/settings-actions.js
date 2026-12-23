@@ -38,43 +38,51 @@ function fillSystem(id,skipSync=false){
   if(id==='trash'){
     const renderTrashBody=()=>{
       const list=Array.isArray(store.trash)?store.trash:[];
+      const btnRestSt='min-width:68px;justify-content:center;text-align:center;white-space:nowrap;flex:none';
+      const btnDelSt='min-width:86px;justify-content:center;text-align:center;white-space:nowrap;flex:none';
       body.innerHTML=`<div style="height:100%;display:flex;flex-direction:column;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:18px 18px 14px;flex:none">
       <b>${list.length} 个项目</b><button class="btn danger" id="trash-empty">清空回收站</button></div>
       <div class="list" style="flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:0 10px 18px 18px">${list.map((b,i)=>{
         if(b?.type==='extension'){
           const name=b.name||b.title||'未命名扩展';
           const ic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(b.icon||''))?esc(b.icon):'';
-          const iconTile=ic
-            ?`<div class="tile" style="width:38px;height:38px;flex:none;background:var(--card);overflow:hidden;border-radius:10px"><img src="${ic}" alt="" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><span style="display:none;width:100%;height:100%;align-items:center;justify-content:center;background:#6366f1;color:#fff">${svg('puzzle',18)}</span></div>`
-            :`<div class="tile" style="width:38px;height:38px;flex:none;background:#6366f1;color:#fff;border-radius:10px">${svg('puzzle',18)}</div>`;
+          const iconTile=`<div class="tile" style="width:38px;height:38px;flex:none;background:linear-gradient(180deg,#6366f1,#4f46e5);color:#fff;position:relative;overflow:hidden;border-radius:10px;display:flex;align-items:center;justify-content:center"><span class="ext-ic-fb" style="display:flex;width:100%;height:100%;align-items:center;justify-content:center">${svg('puzzle',18)}</span>${ic?`<img class="ext-ic-img" src="${ic}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</div>`;
           const sub=`浏览器插件${b.version?' · v'+b.version:''}`;
-          return `<div class="row" style="gap:12px">${iconTile}
-            <div style="min-width:0;flex:1;display:flex;align-items:baseline;gap:10px;overflow:hidden">
-              <b style="flex-shrink:0;max-width:46%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(name)}</b>
-              <span class="u" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(sub)}</span>
+          return `<div class="row" style="align-items:center;gap:12px;padding:10px 12px">${iconTile}
+            <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;overflow:hidden">
+              <b style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(name)}">${esc(name)}</b>
+              <span class="u" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">${esc(sub)}</span>
             </div>
-            <span style="margin-left:auto;display:flex;gap:8px;flex-shrink:0"><button class="btn ghost" style="white-space:nowrap;flex-shrink:0" data-restore="${i}">恢复</button>
-            <button class="btn danger" style="white-space:nowrap;flex-shrink:0" data-del="${i}">彻底删除</button></span></div>`;
+            <span style="margin-left:12px;display:flex;align-items:center;gap:8px;flex:none"><button class="btn ghost" style="${btnRestSt}" data-restore="${i}">恢复</button>
+            <button class="btn danger" style="${btnDelSt}" data-del="${i}">彻底删除</button></span></div>`;
         }
-        return `<div class="row" style="gap:12px">${tileHTML(b.title,b.url)}
-        <div style="min-width:0;flex:1;display:flex;align-items:baseline;gap:10px;overflow:hidden">
-          <b style="flex-shrink:0;max-width:42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.title)}</b>
-          <span class="u" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(b.url)}</span>
+        return `<div class="row" style="align-items:center;gap:12px;padding:10px 12px">${tileHTML(b.title,b.url)}
+        <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;overflow:hidden">
+          <b style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(b.title)}">${esc(b.title)}</b>
+          <span class="u" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(b.url)}">${esc(b.url)}</span>
         </div>
-        <span style="margin-left:auto;display:flex;gap:8px;flex-shrink:0"><button class="btn ghost" style="white-space:nowrap;flex-shrink:0" data-restore="${i}">恢复</button>
-        <button class="btn danger" style="white-space:nowrap;flex-shrink:0" data-del="${i}">删除</button></span></div>`;
+        <span style="margin-left:12px;display:flex;align-items:center;gap:8px;flex:none"><button class="btn ghost" style="${btnRestSt}" data-restore="${i}">恢复</button>
+        <button class="btn danger" style="${btnDelSt}" data-del="${i}">删除</button></span></div>`;
       }).join('')||'<p style="color:var(--muted)">回收站是空的</p>'}</div></div>`;
       hydrateIcons(body);body.querySelectorAll('.row .tile').forEach(t=>{t.style.width='38px';t.style.height='38px';t.style.fontSize='16px';t.style.flex='none'});
+      body.querySelectorAll('img.ext-ic-img').forEach(img=>{
+        const show=()=>{if(img.naturalWidth>0){img.style.display='block';const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
+        const fail=()=>{img.remove();};
+        img.addEventListener('load',show,{once:true});
+        img.addEventListener('error',fail,{once:true});
+        if(img.complete){if(img.naturalWidth>0)show();else fail();}
+      });
       body.querySelectorAll('[data-restore]').forEach(btn=>btn.onclick=async()=>{
         const idx=+btn.dataset.restore;
         const b=store.trash[idx];if(!b)return;
         if(b.type==='extension'){
           const name=b.name||b.title||'未命名扩展';
+          const tid=b.trashId||b.id;
           btn.disabled=true;
-          const r=await api.restoreTrashedExt?.(b.id).catch(()=>null);
+          const r=await api.restoreTrashedExt?.(tid).catch(()=>null);
           if(r?.ok){
             if(Array.isArray(r.trash))store.trash=r.trash;
-            else store.trash=store.trash.filter(x=>x.id!==b.id);
+            else store.trash=store.trash.filter(x=>(x.trashId||x.id)!==tid);
             toast('已恢复插件：'+(r.name||name));
             if(typeof syncAllExtUiState==='function')syncAllExtUiState();
             else refreshAllPinnedExtBars();
@@ -96,11 +104,12 @@ function fillSystem(id,skipSync=false){
         const b=store.trash[idx];if(!b)return;
         if(b.type==='extension'){
           const name=b.name||b.title||'未命名扩展';
+          const tid=b.trashId||b.id;
           confirmDlg('彻底删除插件',`彻底删除「${name}」？此操作将永久删除磁盘文件与用户数据，无法恢复。`,async()=>{
-            const r=await api.purgeTrashedExt?.(b.id).catch(()=>null);
+            const r=await api.purgeTrashedExt?.(tid).catch(()=>null);
             if(r?.ok){
               if(Array.isArray(r.trash))store.trash=r.trash;
-              else store.trash=store.trash.filter(x=>x.id!==b.id);
+              else store.trash=store.trash.filter(x=>(x.trashId||x.id)!==tid);
               toast('已彻底删除插件');
               if(typeof syncAllExtUiState==='function')syncAllExtUiState();
               fillSystem('trash',true);
@@ -115,7 +124,7 @@ function fillSystem(id,skipSync=false){
         if(!cur.length)return;
         const extItems=cur.filter(x=>x?.type==='extension');
         confirmDlg('清空回收站',extItems.length?'永久删除全部项目？已移入回收站的插件将被彻底清除文件与数据。':'永久删除全部项目？',async()=>{
-          for(const it of extItems){await api.purgeTrashedExt?.(it.id).catch(()=>null);}
+          for(const it of extItems){await api.purgeTrashedExt?.(it.trashId||it.id).catch(()=>null);}
           store.trash=[];await save();renderDesktop();renderDock();
           if(typeof syncAllExtUiState==='function')syncAllExtUiState();
           fillSystem('trash',true);
@@ -483,29 +492,36 @@ function wireSettingsPane(body){
       const list=await api.listExtensions().catch(()=>[]);
       const globalIds=new Set(store.pinnedExtensions||[]);
       const box=main.querySelector('#set-ext-list');
+      const bindExtIcons=root=>root?.querySelectorAll('img.ext-ic-img').forEach(img=>{
+        const show=()=>{if(img.naturalWidth>0){img.style.display='block';const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
+        const fail=()=>{img.remove();};
+        img.addEventListener('load',show,{once:true});
+        img.addEventListener('error',fail,{once:true});
+        if(img.complete){if(img.naturalWidth>0)show();else fail();}
+      });
       if(box&&box.isConnected){
         box.innerHTML=list.length?list.map(x=>{
           const uiUrl=x.optionsUrl||x.popupUrl||'';
           const sic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';
-          const icHtml=sic
-            ?`<span class="perm-ic" style="background:var(--card);overflow:hidden;padding:0;box-shadow:0 0 0 1px var(--line)"><img src="${sic}" alt="" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'"><span style="display:none;width:100%;height:100%;align-items:center;justify-content:center;background:linear-gradient(180deg,#6366f1,#4f46e5);color:#fff">${svg('puzzle',15)}</span></span>`
-            :`<span class="perm-ic" style="background:linear-gradient(180deg,#6366f1,#4f46e5)">${svg('puzzle',15)}</span>`;
+          const icHtml=`<span style="width:36px;height:36px;border-radius:9px;flex:none;background:linear-gradient(180deg,#6366f1,#4f46e5);color:#fff;position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 0 0 1px var(--line)"><span class="ext-ic-fb" style="display:inline-flex;width:100%;height:100%;align-items:center;justify-content:center">${svg('puzzle',17)}</span>${sic?`<img class="ext-ic-img" src="${sic}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</span>`;
+          const hasSp=x.hasSidePanel===true;
           const spOn=x.sidePanelEnabled===true;
           const pinned=globalIds.has(x.id);
-          return `<div class="setrow">
+          return `<div class="setrow" style="min-height:56px;padding:10px 14px;gap:12px;align-items:center">
             ${icHtml}
-            <span class="set-lbl" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name)}</span>
-            <span class="perm-st ok" style="flex:none">v${esc(x.version||'1.0')}</span>
-            <div class="sp"></div>
-            <div class="set-ctl" style="gap:8px;flex-wrap:wrap">
-              <span style="font-size:12px;color:var(--muted)">扩展小窗</span>
-              <div class="gswitch ${spOn?'on':''}" data-ext-sp-sw="${esc(x.id)}" role="switch" aria-checked="${spOn}" title="扩展小窗"><i></i></div>
-              ${uiUrl?`<button class="btn sm" data-ext-opt="${esc(uiUrl)}" data-ext-name="${esc(x.name)}" title="打开插件选项页">选项</button>`:''}
-              <button class="btn sm" data-ext-pin="${esc(x.id)}" title="${pinned?'取消固定':'固定到工具栏'}">${pinned?'已固定':'固定'}</button>
-              <button class="btn danger sm" data-rm-ext="${esc(x.id)}" data-rm-path="${esc(x.path||'')}" data-rm-name="${esc(x.name)}">移入回收站</button>
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;overflow:hidden">
+              <span style="font-size:13.5px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(x.name)}">${esc(x.name)}</span>
+              <span style="font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">v${esc(x.version||'1.0')}</span>
+            </div>
+            <div class="set-ctl" style="flex:none;display:flex;align-items:center;gap:8px;margin-left:8px">
+              ${hasSp?`<span style="font-size:12px;color:var(--muted);white-space:nowrap">扩展小窗</span><div class="gswitch ${spOn?'on':''}" data-ext-sp-sw="${esc(x.id)}" role="switch" aria-checked="${spOn}" title="扩展小窗"><i></i></div>`:''}
+              ${uiUrl?`<button class="btn sm" style="white-space:nowrap;flex:none" data-ext-opt="${esc(uiUrl)}" data-ext-name="${esc(x.name)}" title="打开插件选项页">选项</button>`:''}
+              <button class="btn sm" style="white-space:nowrap;flex:none" data-ext-pin="${esc(x.id)}" title="${pinned?'取消固定':'固定到工具栏'}">${pinned?'已固定':'固定'}</button>
+              <button class="btn danger sm" style="white-space:nowrap;flex:none" data-rm-ext="${esc(x.id)}" data-rm-path="${esc(x.path||'')}" data-rm-name="${esc(x.name)}">移入回收站</button>
             </div>
           </div>`;
         }).join(''):'<div class="setrow" style="color:var(--muted)">尚未加载本地 Chrome 扩展</div>';
+        bindExtIcons(box);
         box.querySelectorAll('[data-ext-sp-sw]').forEach(sw=>sw.onclick=async()=>{
           const id=sw.dataset.extSpSw;
           const next=!sw.classList.contains('on');
@@ -558,11 +574,18 @@ function wireSettingsPane(body){
           const on=globalIds.has(x.id);
           const sic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';
           return `<div class="setrow">
-            ${sic?`<img src="${sic}" style="width:20px;height:20px;border-radius:5px;flex:none" onerror="this.style.display='none'">`:`<span class="perm-ic" style="background:#6366f1">${svg('puzzle',13)}</span>`}
+            <span class="perm-ic" style="background:#6366f1;position:relative;overflow:hidden;padding:0"><span class="ext-ic-fb" style="display:inline-flex;width:100%;height:100%;align-items:center;justify-content:center">${svg('puzzle',13)}</span>${sic?`<img class="ext-ic-img" src="${sic}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</span>
             <span class="set-lbl">${esc(x.name)}</span><div class="sp"></div>
             <div class="set-ctl"><div class="gswitch ${on?'on':''}" data-gpin="${esc(x.id)}" role="switch" aria-checked="${on}"><i></i></div></div>
           </div>`;
         }).join(''):'<div class="setrow" style="color:var(--muted)">暂无可固定的扩展</div>';
+        gBox.querySelectorAll('img.ext-ic-img').forEach(img=>{
+          const show=()=>{if(img.naturalWidth>0){img.style.display='block';const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
+          const fail=()=>{img.remove();};
+          img.addEventListener('load',show,{once:true});
+          img.addEventListener('error',fail,{once:true});
+          if(img.complete){if(img.naturalWidth>0)show();else fail();}
+        });
         gBox.querySelectorAll('[data-gpin]').forEach(sw=>sw.onclick=async()=>{
           const r=await api.togglePinExtension(sw.dataset.gpin,'').catch(()=>null);
           if(r?.ok){

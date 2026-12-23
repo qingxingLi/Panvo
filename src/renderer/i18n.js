@@ -186,11 +186,31 @@ const UI_DICT_EN={
   '精选开源浏览器插件市场':'Curated Open-Source Extensions','中文浏览器插件商店':'Browser Extension Store',
   '原版直装 · 支持扩展小窗':'Official CRX · Extension Panel',
   '原版直装 · 扩展商店':'Official CRX · Extension Store',
+  '当前页面':'Current Page','页面缩放':'Page Zoom','点击直接输入缩放比例 (50-250%)':'Click to enter zoom level (50–250%)',
+  '自动缩放宽屏网站，防止右侧裁切':'Auto-scale wide pages to prevent horizontal clipping','自适应窗口宽度':'Fit to Window Width',
+  '拓展程序':'Extensions','隐藏常见横幅与悬浮广告':'Hide common banners and floating ads',
+  '解除复制限制':'Allow Copy','恢复选中文本与右键复制':'Restore text selection and right-click copy',
+  '网页深色阅读':'Dark Reading Mode','智能适配亮色网页（自动跳过原生暗色站点）':'Smart dark mode for light sites (auto-skips native dark sites)',
+  '[ / ] 调倍速，⌥P 画中画':'[ / ] for speed, ⌥P for PiP','[ / ] 调倍速，Alt+P 画中画':'[ / ] for speed, Alt+P for PiP',
+  '自动翻译外文网页段落（双语对照）':'Auto-translate foreign page paragraphs side by side',
+  '从当前网站工具栏取消固定':'Unpin from toolbar for this site','固定到当前网站工具栏':'Pin to toolbar for this site',
+  '点击打开浮窗':'Click to open popup','已启用（后台生效）':'Enabled (active in background)','管理 ›':'Manage ›',
+  '加载本地扩展':'Load Local','管理插件':'Manage Extensions',
+  '自动':'Auto','电脑':'Desktop','手机':'Mobile','阅读':'Reader',
+  '置顶窗口':'Pin Window on Top','保持此窗口始终浮在最上层':'Keep this window floating on top',
+  '无痕模式':'Incognito Mode','内存隔离，不记录浏览历史与 Cookie':'In-memory session; does not save history or cookies',
+  '网络代理':'Network Proxy','国内影音遇地区限制可切「直连」':'Switch to Direct if regional media is blocked','自动分流':'Auto Route',
+  '记住上次页面':'Remember Last Page','下次打开自动回到上次页面':'Reopen the last visited page next time',
+  '静音此网站':'Mute Site','视频网站默认静音，可随时开启':'Mute audio for this site by default',
+  '自动隐藏标题栏，移至顶边浮现 (⇧⌘F)':'Auto-hide title bar; hover top edge to reveal (⇧⌘F)',
+  '自动隐藏标题栏，移至顶边浮现 (Ctrl+Shift+F)':'Auto-hide title bar; hover top edge to reveal (Ctrl+Shift+F)',
+  '打印':'Print','另存为 PDF':'Save as PDF','保存 HTML 网页':'Save Page as HTML','投屏':'Cast','分享':'Share',
+  '恢复默认基础配置':'Reset Site Settings',
   '去管理':'Manage','扩展小窗':'Side Panel','打开插件选项页':'Open Extension Options',
   '选项':'Options','固定':'Pin','已固定':'Pinned','固定到工具栏':'Pin to Toolbar','取消固定':'Unpin',
   '彻底删除':'Delete Permanently','彻底删除插件':'Delete Extension Permanently',
   '已开启扩展小窗':'Extension Side Panel enabled','已关闭扩展小窗':'Extension Side Panel disabled',
-  '已彻底删除插件':'Extension permanently deleted','未命名扩展':'Untitled Extension',
+  '已彻底删除插件':'Extension permanently deleted','未命名扩展':'Untitled Extension','插件管理':'Extension Manager','扩展':'Extension',
   '永久删除全部项目？已移入回收站的插件将被彻底清除文件与数据。':'Permanently delete all items? Trashed extensions will have all files and data removed.',
   '粘贴 Chrome 商店链接或 32 位 ID 一键安装':'Paste Chrome Web Store URL or 32-char ID',
   '一键安装':'Install','安装到 Panvo':'Install to Panvo','从 Chrome 应用商店直接安装此扩展到 Panvo':'Install this extension directly from Chrome Web Store to Panvo','已安装此扩展；点击管理':'Extension installed; click to manage','浏览 Chrome 应用商店':'Browse Chrome Web Store','Chrome 应用商店':'Chrome Web Store',
@@ -469,11 +489,32 @@ const UI_DICT_TW={
   '精选开源浏览器插件市场':'精選開源瀏覽器擴充市場','中文浏览器插件商店':'中文瀏覽器擴充商店',
   '原版直装 · 支持扩展小窗':'原版直裝 · 支援擴充小窗',
   '原版直装 · 扩展商店':'原版直裝 · 擴充商店',
+  '当前页面':'目前頁面','页面缩放':'頁面縮放','点击直接输入缩放比例 (50-250%)':'點擊直接輸入縮放比例 (50-250%)',
+  '自动缩放宽屏网站，防止右侧裁切':'自動縮放寬螢幕網站，防止右側裁切','自适应窗口宽度':'自適應視窗寬度',
+  '拓展程序':'擴充功能','隐藏常见横幅与悬浮广告':'隱藏常見橫幅與懸浮廣告',
+  '解除复制限制':'解除複製限制','恢复选中文本与右键复制':'恢復選取文字與右鍵複製',
+  '网页深色阅读':'網頁深色閱讀','智能适配亮色网页（自动跳过原生暗色站点）':'智慧適配亮色網頁（自動略過原生暗色網站）',
+  '[ / ] 调倍速，⌥P 画中画':'[ / ] 調倍速，⌥P 子母畫面','[ / ] 调倍速，Alt+P 画中画':'[ / ] 調倍速，Alt+P 子母畫面',
+  '自动翻译外文网页段落（双语对照）':'自動翻譯外文網頁段落（雙語對照）',
+  '从当前网站工具栏取消固定':'從目前網站工具列取消釘選','固定到当前网站工具栏':'釘選到目前網站工具列',
+  '点击打开浮窗':'點擊開啟浮窗','已启用（后台生效）':'已啟用（背景生效）','管理 ›':'管理 ›',
+  '加载本地扩展':'載入本機擴充','管理插件':'管理擴充',
+  '自动':'自動','电脑':'電腦','手机':'手機','阅读':'閱讀',
+  '置顶窗口':'視窗置頂','保持此窗口始终浮在最上层':'保持此視窗始終浮在最上層',
+  '无痕模式':'無痕模式','内存隔离，不记录浏览历史与 Cookie':'記憶體隔離，不記錄瀏覽歷史與 Cookie',
+  '网络代理':'網路代理','国内影音遇地区限制可切「直连」':'國內影音遇地區限制可切換「直連」','自动分流':'自動分流','直连':'直連','走代理':'走代理',
+  '记住上次页面':'記住上次頁面','下次打开自动回到上次页面':'下次開啟自動回到上次頁面',
+  '静音此网站':'靜音此網站','视频网站默认静音，可随时开启':'影片網站預設靜音，可隨時開啟',
+  '专注模式':'專注模式','页内查找':'頁內尋找',
+  '自动隐藏标题栏，移至顶边浮现 (⇧⌘F)':'自動隱藏標題列，移至頂邊浮現 (⇧⌘F)',
+  '自动隐藏标题栏，移至顶边浮现 (Ctrl+Shift+F)':'自動隱藏標題列，移至頂邊浮現 (Ctrl+Shift+F)',
+  '打印':'列印','另存为 PDF':'另存為 PDF','保存 HTML 网页':'儲存 HTML 網頁','投屏':'投放','分享':'分享',
+  '恢复默认基础配置':'恢復預設基礎設定',
   '去管理':'去管理','扩展小窗':'擴充小窗','打开插件选项页':'開啟擴充選項頁',
   '选项':'選項','固定':'釘選','已固定':'已釘選','固定到工具栏':'釘選到工具列','取消固定':'取消釘選',
   '彻底删除':'徹底刪除','彻底删除插件':'徹底刪除擴充',
   '已开启扩展小窗':'已開啟擴充小窗','已关闭扩展小窗':'已關閉擴充小窗',
-  '已彻底删除插件':'已徹底刪除擴充','未命名扩展':'未命名擴充',
+  '已彻底删除插件':'已徹底刪除擴充','未命名扩展':'未命名擴充','插件管理':'擴充管理','扩展':'擴充功能',
   '永久删除全部项目？已移入回收站的插件将被彻底清除文件与数据。':'永久刪除全部項目？已移入垃圾桶的擴充將被徹底清除檔案與資料。',
   '粘贴 Chrome 商店链接或 32 位 ID 一键安装':'貼上 Chrome 商店連結或 32 位 ID 一鍵安裝',
   '一键安装':'一鍵安裝','安装到 Panvo':'安裝到 Panvo','从 Chrome 应用商店直接安装此扩展到 Panvo':'從 Chrome 應用程式商店直接安裝此擴充功能到 Panvo','已安装此扩展；点击管理':'已安裝此擴充功能；點擊管理','浏览 Chrome 应用商店':'瀏覽 Chrome 應用程式商店','Chrome 应用商店':'Chrome 應用程式商店',
@@ -747,7 +788,7 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^桌面固定:\s*(\d+)$/)))return lead+'Pinned: '+m[1]+tail;
     if((m=trimmed.match(/^休眠保活中:\s*(\d+)$/)))return lead+'Sleeping: '+m[1]+tail;
     if((m=trimmed.match(/^当前有\s*(\d+)\s*个 AI 小窗固定在桌面，可点上方按钮一键收进抽屉。$/)))return lead+m[1]+' AI window(s) pinned on desktop. Click above to collapse all into the drawer.'+tail;
-    if((m=trimmed.match(/^([^·]+?)\s*·\s*(.+)$/))){const rhs=translateStr(m[2],lang);if(rhs!==m[2])return lead+translateStr(m[1],lang)+' · '+rhs+tail;}
+    if((m=trimmed.match(/^([^·]+?)\s*·\s*(.+)$/))){const lhs=translateStr(m[1],lang),rhs=translateStr(m[2],lang);if(lhs!==m[1]||rhs!==m[2])return lead+lhs+' · '+rhs+tail;}
   }else if(lang==='zh-TW'){
     let m;
     if((m=trimmed.match(/^(\d+)\s*个$/)))return lead+m[1]+' 個'+tail;
@@ -842,7 +883,7 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^桌面固定:\s*(\d+)$/)))return lead+'桌面固定: '+m[1]+tail;
     if((m=trimmed.match(/^休眠保活中:\s*(\d+)$/)))return lead+'休眠保活中: '+m[1]+tail;
     if((m=trimmed.match(/^当前有\s*(\d+)\s*个 AI 小窗固定在桌面，可点上方按钮一键收进抽屉。$/)))return lead+'目前有 '+m[1]+' 個 AI 小窗固定在桌面，可點上方按鈕一鍵收進抽屜。'+tail;
-    if((m=trimmed.match(/^([^·]+?)\s*·\s*(.+)$/))){const rhs=translateStr(m[2],lang);if(rhs!==m[2])return lead+translateStr(m[1],lang)+' · '+rhs+tail;}
+    if((m=trimmed.match(/^([^·]+?)\s*·\s*(.+)$/))){const lhs=translateStr(m[1],lang),rhs=translateStr(m[2],lang);if(lhs!==m[1]||rhs!==m[2])return lead+lhs+' · '+rhs+tail;}
   }
   return raw;
 }
@@ -916,6 +957,10 @@ function applyUILanguage(scope){
   ensureI18nObserver();
   translateDOM(scope||document.body);
   if(scope&&scope!==document.body)translateDOM(document.body);
+  if(typeof activePopWin!=='undefined'&&activePopWin){
+    if(typeof renderWinPop==='function'&&activePopWin.popMode)renderWinPop(activePopWin);
+    else if(typeof closeWinPop==='function')closeWinPop(activePopWin);
+  }
   if(typeof window!=='undefined'&&typeof window.refreshMuseSettingsPane==='function'){
     window.refreshMuseSettingsPane();
   }
