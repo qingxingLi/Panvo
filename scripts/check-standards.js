@@ -42,6 +42,7 @@ const REQUIRED_RULE_IDS = [
   'R-I18N-01',
   'R-BRAND-01',
   'R-SYNTAX-01',
+  'R-TEST-01',
 ];
 
 const PROTECTED_GUARDS = [
@@ -79,6 +80,13 @@ const PROTECTED_GUARDS = [
     invariant: /html\[dir="rtl"\]/,
     invariantDesc: 'i18n 布局样式表必须保留 html[dir="rtl"] 镜像规则',
     testFile: 'tests/i18n-core.test.js',
+  },
+  {
+    ruleId: 'R-TEST-01',
+    file: 'tests/_test-helpers.js',
+    invariant: /function\s+withNodeKeepAlive[\s\S]*clearInterval/,
+    invariantDesc: 'tests/_test-helpers.js 必须导出带 clearInterval 清理的 withNodeKeepAlive 保活工具',
+    testFile: 'tests/local-cmd.test.js',
   },
 ];
 
@@ -168,6 +176,19 @@ for (const jsRel of allSrcJs) {
   }
 }
 
+// 6b. R-TEST-01: Any test file invoking unref'd timeout paths or stalled promises must use withNodeKeepAlive
+const UNREF_TIMEOUT_RE = /\b(?:withCmdTimeout|capturePageSnapshot|captureAxSnapshot)\b|new\s+Promise\s*\(\s*\(\s*\)\s*=>\s*\{\s*\}\s*\)/;
+const allTestJs = walkJs('tests').filter(f => f.endsWith('.test.js')).sort();
+for (const testRel of allTestJs) {
+  const content = readText(testRel);
+  if (!content) continue;
+  if (UNREF_TIMEOUT_RE.test(content) && !/\bwithNodeKeepAlive\s*\(/.test(content)) {
+    errors.push(
+      `[R-TEST-01] ${testRel} 调用了 withCmdTimeout/capturePageSnapshot/captureAxSnapshot 或永不 resolve 的 Promise，必须使用 tests/_test-helpers.js 的 withNodeKeepAlive() 保活`
+    );
+  }
+}
+
 // 7. Git-diff awareness: detect modified protected files and report active rule obligations
 function getChangedFiles() {
   const files = new Set();
@@ -205,15 +226,19 @@ if (changedFiles.length) {
   }
 }
 
-// 8. Verify CI & Release workflows enforce `npm run check`
+// 8. Verify CI & Release workflows enforce `npm run check` and cross-platform matrix
 for (const wf of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
   const txt = readText(wf);
   if (txt && !txt.includes('npm run check')) {
     warnings.push(`[CI] ${wf} 尚未切换为 npm run check`);
   }
 }
+const ciWf = readText('.github/workflows/ci.yml') || '';
+if (ciWf && !ciWf.includes('windows-latest')) {
+  warnings.push('[CI] .github/workflows/ci.yml 尚未包含 windows-latest 矩阵');
+}
 
-console.log(`check-standards: scanned ${allSrcJs.length} src JS files, ${PROTECTED_GUARDS.length} protected guards.`);
+console.log(`check-standards: scanned ${allSrcJs.length} src JS files, ${PROTECTED_GUARDS.length} protected guards, ${allTestJs.length} test files.`);
 for (const n of notes) console.log(`  [INFO] ${n}`);
 for (const w of warnings) console.warn(`  [WARN] ${w}`);
 if (errors.length) {
