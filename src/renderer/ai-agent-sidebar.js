@@ -201,8 +201,11 @@
     const headTitle = host.querySelector('.ag-head-title');
     if (headTitle) headTitle.textContent = name;
 
+    const statusWrap = host.querySelector('.ag-head-status');
     const statusDot = host.querySelector('.ag-muse-dot');
     const statusTxt = host.querySelector('.ag-muse-status-txt');
+    const showStatus = state.running || isKeyMissing();
+    if (statusWrap) statusWrap.classList.toggle('is-hidden', !showStatus);
     if (statusDot) {
       statusDot.classList.toggle('busy', state.running);
       statusDot.classList.toggle('warn', !state.running && isKeyMissing());
@@ -214,7 +217,7 @@
       } else if (isKeyMissing()) {
         statusTxt.textContent = tr('agent.configUnconfigured');
       } else {
-        statusTxt.textContent = tr('agent.museStatusReady', { name });
+        statusTxt.textContent = '';
       }
     }
 
@@ -224,7 +227,9 @@
       heroAv.innerHTML = ui().renderConfiguredAvatar(avKind);
     }
     if (heroStrip) {
-      heroStrip.classList.toggle('compact-strip', state.messages.length > 0 || state.running);
+      const isEmpty = !state.messages.length && !state.running;
+      heroStrip.classList.toggle('compact-strip', !isEmpty);
+      heroStrip.classList.toggle('is-empty', isEmpty);
     }
 
     host.classList.toggle('running', state.running);
@@ -255,7 +260,12 @@
     const histPanel = host.querySelector('.ag-sessions');
     const menuBtn = host.querySelector('#ag-btn-menu');
     if (histPanel) histPanel.classList.toggle('open', state.historyOpen);
-    if (menuBtn) menuBtn.classList.toggle('on', state.historyOpen);
+    if (menuBtn) {
+      menuBtn.classList.toggle('on', state.historyOpen);
+      menuBtn.innerHTML = ui().uiIcon(state.historyOpen ? 'back' : 'menu');
+      menuBtn.title = tr(state.historyOpen ? 'agent.backToChat' : 'agent.history');
+    }
+    host.querySelector('#ag-sess-ctx')?.classList.remove('open');
 
     const sessListEl = host.querySelector('.ag-sessions-list');
     if (!sessListEl) return;
@@ -359,9 +369,7 @@
     const chunks = [];
 
     if (!state.messages.length && !state.running) {
-      chunks.push(`<div class="ag-awakening">
-        ${ui().renderPrompts(tr, escHtml)}
-      </div>`);
+      chunks.push(ui().renderEmptyState(cfg, tr, escHtml));
     } else {
       state.messages.forEach((m, idx) => {
         chunks.push(ui().renderMessageBubble(m, idx, cfg, state, tr, escHtml));
@@ -456,6 +464,20 @@
     }
   }
 
+  function syncSendButtonState() {
+    const host = getHost();
+    const sendBtn = host?.querySelector('#ag-send-btn');
+    if (!sendBtn) return;
+    if (state.running) {
+      sendBtn.disabled = false;
+      return;
+    }
+    const input = host?.querySelector('#ag-input');
+    const hasText = Boolean(String(input?.value || '').trim());
+    const hasAttachment = Boolean(state.attachedPage || state.attachedFiles.length);
+    sendBtn.disabled = !hasText && !hasAttachment;
+  }
+
   function renderSenderArea() {
     const host = getHost();
     if (!host) return;
@@ -497,6 +519,7 @@
         sendBtn.innerHTML = ui().uiIcon('send');
       }
     }
+    syncSendButtonState();
   }
 
   function renderBody() {
@@ -739,7 +762,7 @@
         </div>
         <div class="ag-head-center">
           <span class="ag-head-title">${escHtml(tr('agent.title'))}</span>
-          <span class="ag-head-status"><span class="ag-muse-dot ready"></span><span class="ag-muse-status-txt">${escHtml(tr('agent.museStatusReady'))}</span></span>
+          <span class="ag-head-status is-hidden"><span class="ag-muse-dot ready"></span><span class="ag-muse-status-txt"></span></span>
         </div>
         <button type="button" class="ag-icon-btn ag-head-set" id="ag-btn-settings" title="${escHtml(tr('agent.settings'))}">${U.uiIcon('settings')}</button>
       </div>
@@ -753,10 +776,12 @@
         </div>
         <div class="ag-sessions">
           <div class="ag-sessions-hd">
-            <span>${escHtml(tr('agent.sessionsTitle'))}</span>
+            <div class="ag-sessions-hd-l">
+              <button type="button" class="ag-icon-btn" id="ag-btn-hist-back" title="${escHtml(tr('agent.backToChat'))}">${U.uiIcon('back')}</button>
+              <span>${escHtml(tr('agent.sessionsTitle'))}</span>
+            </div>
             <div class="ag-sessions-hd-acts">
               <button type="button" class="ag-icon-btn" id="ag-btn-clear-all" title="${escHtml(tr('agent.sessionsClearAll'))}">${U.uiIcon('trash')}</button>
-              <button type="button" class="ag-icon-btn" id="ag-btn-hist-close">${U.uiIcon('close')}</button>
             </div>
           </div>
           <div class="ag-sessions-search">
@@ -764,6 +789,7 @@
             <input type="text" id="ag-sess-search" placeholder="${escHtml(tr('agent.sessionsSearchPlaceholder'))}">
           </div>
           <div class="ag-sessions-list"></div>
+          <div class="ag-sess-ctx" id="ag-sess-ctx"></div>
         </div>
         <div class="ag-messages"></div>
         <button type="button" class="ag-scroll-fab" id="ag-scroll-fab" title="${escHtml(tr('agent.scrollToBottom'))}">${U.uiIcon('down')}</button>
@@ -774,12 +800,29 @@
           <textarea class="ag-input" id="ag-input" rows="1" placeholder="${escHtml(tr('agent.museInputPlaceholder'))}"></textarea>
           <div class="ag-sender-bar">
             <div class="ag-sender-tools">
-              <button type="button" class="ag-tool-btn ag-upload-btn" id="ag-upload-btn" title="${escHtml(tr('agent.uploadFileTitle'))}">${U.uiIcon('upload')}</button>
-              <input type="file" id="ag-file-input" multiple accept="image/*,.txt,.md,.json,.csv,.js,.ts,.py,.html,.css,.log" style="display:none">
+              <div class="ag-upload-wrap">
+                <button type="button" class="ag-tool-btn ag-upload-btn" id="ag-upload-btn" title="${escHtml(tr('agent.uploadFileTitle'))}">${U.uiIcon('upload')}</button>
+                <div class="ag-upload-pop" id="ag-upload-pop">
+                  <button type="button" class="ag-upload-opt" data-ag-upload="image">${U.uiIcon('image')}<span>${escHtml(tr('agent.uploadImage'))}</span></button>
+                  <button type="button" class="ag-upload-opt" data-ag-upload="file">${U.uiIcon('file')}<span>${escHtml(tr('agent.uploadFile'))}</span></button>
+                </div>
+                <input type="file" id="ag-image-input" multiple accept="image/*" style="display:none">
+                <input type="file" id="ag-file-input" multiple accept=".txt,.md,.json,.csv,.js,.ts,.py,.html,.css,.log,.pdf,.xml,.yaml,.yml" style="display:none">
+              </div>
               <button type="button" class="ag-tool-btn" id="ag-feed-btn" title="${escHtml(tr('agent.feedPageTitle'))}">${U.uiIcon('page')}<span>${escHtml(tr('agent.feedPage'))}</span></button>
               <select class="ag-sender-model-sel" id="ag-model-sel" title="${escHtml(tr('agent.sidebarModelTitle'))}"></select>
             </div>
-            <button type="button" class="ag-send-btn" id="ag-send-btn" title="${escHtml(tr('agent.send'))}">${U.uiIcon('send')}</button>
+            <button type="button" class="ag-send-btn" id="ag-send-btn" title="${escHtml(tr('agent.send'))}" disabled>${U.uiIcon('send')}</button>
+          </div>
+        </div>
+      </div>
+      <div class="ag-confirm-mask" id="ag-clear-confirm" role="dialog" aria-modal="true">
+        <div class="ag-confirm-box">
+          <div class="ag-confirm-title">${escHtml(tr('agent.sessionsClearTitle'))}</div>
+          <div class="ag-confirm-msg" id="ag-clear-confirm-msg"></div>
+          <div class="ag-confirm-acts">
+            <button type="button" class="ag-confirm-btn" id="ag-clear-cancel">${escHtml(tr('common.cancel'))}</button>
+            <button type="button" class="ag-confirm-btn danger" id="ag-clear-ok">${escHtml(tr('agent.sessionsClearBtn'))}</button>
           </div>
         </div>
       </div>
@@ -798,55 +841,70 @@
         renderConversationsDrawer();
       }
     });
-    host.querySelector('.ag-sessions-list')?.addEventListener('click', async (ev) => {
+    const sessCtx = host.querySelector('#ag-sess-ctx');
+    const hideSessCtx = () => sessCtx?.classList.remove('open');
+
+    const deleteSessionById = async (sid) => {
+      if (!sid) return;
+      hideSessCtx();
+      await api.agentDeleteSession?.(sid).catch(() => null);
+      if (state.currentSessionId === sid) {
+        state.currentSessionId = '';
+        state.messages = [];
+      }
+      await refreshSessions();
+      renderBody();
+    };
+
+    const startInlineRename = (sid) => {
+      if (!sid) return;
+      hideSessCtx();
+      const row = [...host.querySelectorAll('.ag-sess-item')].find(el => el.dataset.agSess === sid);
+      const titleEl = row?.querySelector('.ag-sess-title');
+      if (!row || !titleEl) return;
+      const cur = state.sessions.find(x => x.id === sid)?.title || '';
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'ag-sess-rename-in';
+      inp.value = cur;
+      inp.maxLength = 60;
+      inp.setAttribute('aria-label', tr('agent.sessionRename'));
+      let done = false;
+      const finish = async (commit) => {
+        if (done) return;
+        done = true;
+        const next = String(inp.value || '').trim();
+        if (commit && next && next !== cur) {
+          await api.agentRenameSession?.(sid, next).catch(() => null);
+          await refreshSessions();
+        }
+        renderConversationsDrawer();
+      };
+      inp.addEventListener('click', (e) => e.stopPropagation());
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+      });
+      inp.addEventListener('blur', () => finish(true));
+      row.classList.add('renaming');
+      titleEl.replaceWith(inp);
+      inp.focus();
+      inp.select();
+    };
+
+    const sessList = host.querySelector('.ag-sessions-list');
+    sessList?.addEventListener('click', async (ev) => {
+      hideSessCtx();
       const delBtn = ev.target?.closest?.('[data-ag-del]');
       if (delBtn) {
         ev.stopPropagation();
-        const sid = delBtn.dataset.agDel;
-        await api.agentDeleteSession?.(sid).catch(() => null);
-        if (state.currentSessionId === sid) {
-          state.currentSessionId = '';
-          state.messages = [];
-        }
-        await refreshSessions();
-        renderBody();
+        await deleteSessionById(delBtn.dataset.agDel);
         return;
       }
       const renBtn = ev.target?.closest?.('[data-ag-rename]');
       if (renBtn) {
         ev.stopPropagation();
-        const sid = renBtn.dataset.agRename;
-        const row = renBtn.closest('.ag-sess-item');
-        const titleEl = row?.querySelector('.ag-sess-title');
-        if (!row || !titleEl) return;
-        const cur = state.sessions.find(x => x.id === sid)?.title || '';
-        const inp = document.createElement('input');
-        inp.type = 'text';
-        inp.className = 'ag-sess-rename-in';
-        inp.value = cur;
-        inp.maxLength = 60;
-        inp.setAttribute('aria-label', tr('agent.sessionRename'));
-        let done = false;
-        const finish = async (commit) => {
-          if (done) return;
-          done = true;
-          const next = String(inp.value || '').trim();
-          if (commit && next && next !== cur) {
-            await api.agentRenameSession?.(sid, next).catch(() => null);
-            await refreshSessions();
-          }
-          renderConversationsDrawer();
-        };
-        inp.addEventListener('click', (e) => e.stopPropagation());
-        inp.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') { e.preventDefault(); finish(true); }
-          else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
-        });
-        inp.addEventListener('blur', () => finish(true));
-        row.classList.add('renaming');
-        titleEl.replaceWith(inp);
-        inp.focus();
-        inp.select();
+        startInlineRename(renBtn.dataset.agRename);
         return;
       }
       if (ev.target?.closest?.('.ag-sess-rename-in')) return;
@@ -868,27 +926,60 @@
         console.warn('[agent-sidebar] agentGetSession returned empty/failed:', sid, res);
       }
     });
+
+    sessList?.addEventListener('contextmenu', (ev) => {
+      const row = ev.target?.closest?.('[data-ag-sess]');
+      if (!row || !sessCtx) return;
+      ev.preventDefault();
+      const sid = row.dataset.agSess;
+      if (!sid) return;
+      sessCtx.innerHTML = `
+        <button type="button" class="ag-sess-ctx-item" data-ctx-act="rename">${U.uiIcon('edit')}<span>${escHtml(tr('agent.sessionRename'))}</span></button>
+        <button type="button" class="ag-sess-ctx-item danger" data-ctx-act="delete">${U.uiIcon('trash')}<span>${escHtml(tr('agent.sessionDelete'))}</span></button>
+      `;
+      sessCtx.dataset.sid = sid;
+      const panelRect = host.querySelector('.ag-sessions')?.getBoundingClientRect();
+      const relX = panelRect ? (ev.clientX - panelRect.left) : 12;
+      const relY = panelRect ? (ev.clientY - panelRect.top) : 60;
+      const maxX = Math.max(8, (panelRect?.width || 360) - 148);
+      const maxY = Math.max(48, (panelRect?.height || 460) - 86);
+      sessCtx.style.left = Math.min(Math.max(8, relX), maxX) + 'px';
+      sessCtx.style.top = Math.min(Math.max(44, relY), maxY) + 'px';
+      sessCtx.classList.add('open');
+    });
+
+    sessCtx?.addEventListener('click', async (ev) => {
+      const btn = ev.target?.closest?.('[data-ctx-act]');
+      if (!btn) return;
+      ev.stopPropagation();
+      const sid = sessCtx.dataset.sid;
+      const act = btn.dataset.ctxAct;
+      hideSessCtx();
+      if (act === 'rename') startInlineRename(sid);
+      else if (act === 'delete') await deleteSessionById(sid);
+    });
+
     host.querySelector('#ag-btn-new-quick')?.addEventListener('click', startNewChat);
-    host.querySelector('#ag-btn-hist-close')?.addEventListener('click', () => {
+    host.querySelector('#ag-btn-hist-back')?.addEventListener('click', () => {
       state.historyOpen = false;
       renderConversationsDrawer();
     });
 
-    let clearConfirmTimer = null;
-    const clearAllBtn = host.querySelector('#ag-btn-clear-all');
-    clearAllBtn?.addEventListener('click', async () => {
+    const clearMask = host.querySelector('#ag-clear-confirm');
+    const clearMsg = host.querySelector('#ag-clear-confirm-msg');
+    const closeClearConfirm = () => clearMask?.classList.remove('open');
+    host.querySelector('#ag-btn-clear-all')?.addEventListener('click', () => {
       if (!state.sessions.length) return;
-      if (!clearAllBtn.classList.contains('confirming')) {
-        clearAllBtn.classList.add('confirming');
-        if (typeof toast === 'function') toast(tr('agent.sessionsClearConfirm'));
-        clearTimeout(clearConfirmTimer);
-        clearConfirmTimer = setTimeout(() => {
-          clearAllBtn.classList.remove('confirming');
-        }, 4000);
-        return;
-      }
-      clearTimeout(clearConfirmTimer);
-      clearAllBtn.classList.remove('confirming');
+      hideSessCtx();
+      if (clearMsg) clearMsg.textContent = tr('agent.sessionsClearConfirmCount', { count: state.sessions.length });
+      clearMask?.classList.add('open');
+    });
+    host.querySelector('#ag-clear-cancel')?.addEventListener('click', closeClearConfirm);
+    clearMask?.addEventListener('click', (ev) => {
+      if (ev.target === clearMask) closeClearConfirm();
+    });
+    host.querySelector('#ag-clear-ok')?.addEventListener('click', async () => {
+      closeClearConfirm();
       await api.agentClearSessions?.().catch(() => null);
       state.sessions = [];
       state.currentSessionId = '';
@@ -913,11 +1004,41 @@
       api.agentPanelAction?.('open-settings');
     });
 
+    const uploadPop = host.querySelector('#ag-upload-pop');
+    const imageIn = host.querySelector('#ag-image-input');
     const fileIn = host.querySelector('#ag-file-input');
-    host.querySelector('#ag-upload-btn')?.addEventListener('click', () => fileIn?.click());
+    const closeUploadPop = () => uploadPop?.classList.remove('open');
+    host.querySelector('#ag-upload-btn')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      uploadPop?.classList.toggle('open');
+    });
+    uploadPop?.addEventListener('click', (ev) => {
+      const opt = ev.target?.closest?.('[data-ag-upload]');
+      if (!opt) return;
+      ev.stopPropagation();
+      closeUploadPop();
+      if (opt.dataset.agUpload === 'image') imageIn?.click();
+      else fileIn?.click();
+    });
+    imageIn?.addEventListener('change', () => {
+      handleFilesSelected(imageIn.files);
+      imageIn.value = '';
+    });
     fileIn?.addEventListener('change', () => {
       handleFilesSelected(fileIn.files);
       fileIn.value = '';
+    });
+
+    document.addEventListener('click', (ev) => {
+      if (!ev.target?.closest?.('.ag-upload-wrap')) closeUploadPop();
+      if (!ev.target?.closest?.('#ag-sess-ctx')) hideSessCtx();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        closeUploadPop();
+        hideSessCtx();
+        closeClearConfirm();
+      }
     });
 
     host.querySelector('#ag-feed-btn')?.addEventListener('click', () => handleFeedCurrentPage(false));
@@ -978,6 +1099,7 @@
       input.addEventListener('input', () => {
         input.style.height = 'auto';
         input.style.height = Math.min(108, input.scrollHeight) + 'px';
+        syncSendButtonState();
       });
       input.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {

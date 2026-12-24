@@ -327,11 +327,10 @@
       window.openSettingsSheet({
         title: tr('agent.promptSheetTitle'),
         bodyHtml: `
-          <textarea id="sheet-sysprompt" placeholder="${escHtml(tr('agent.customPromptPlaceholder'))}">${escHtml(curText)}</textarea>
-          <div class="set-sheet-foot">
-            <button type="button" class="btn ghost sm" id="sheet-prompt-reset">${escHtml(tr('agent.resetDefault'))}</button>
-            <button type="button" class="btn pri sm" id="sheet-prompt-save">${escHtml(tr('common.save'))}</button>
-          </div>`,
+          <textarea id="sheet-sysprompt" placeholder="${escHtml(tr('agent.customPromptPlaceholder'))}">${escHtml(curText)}</textarea>`,
+        footHtml: `
+          <button type="button" class="btn ghost sm" id="sheet-prompt-reset">${escHtml(tr('agent.resetDefault'))}</button>
+          <button type="button" class="btn pri sm" id="sheet-prompt-save">${escHtml(tr('common.save'))}</button>`,
         onMount: (sheetEl, close) => {
           const ta = sheetEl.querySelector('#sheet-sysprompt');
           sheetEl.querySelector('#sheet-prompt-reset')?.addEventListener('click', async () => {
@@ -355,11 +354,10 @@
       window.openSettingsSheet({
         title: tr('agent.memoryRowLabel'),
         bodyHtml: `
-          <textarea id="sheet-memory-text" placeholder="${escHtml(tr('agent.memoryPlaceholder'))}">${escHtml(lastMemoryText)}</textarea>
-          <div class="set-sheet-foot">
-            <button type="button" class="btn danger sm" id="sheet-mem-clear">${escHtml(tr('agent.clearMemoryBtn'))}</button>
-            <button type="button" class="btn pri sm" id="sheet-mem-save">${escHtml(tr('agent.saveMemoryBtn'))}</button>
-          </div>`,
+          <textarea id="sheet-memory-text" placeholder="${escHtml(tr('agent.memoryPlaceholder'))}">${escHtml(lastMemoryText)}</textarea>`,
+        footHtml: `
+          <button type="button" class="btn danger sm" id="sheet-mem-clear">${escHtml(tr('agent.clearMemoryBtn'))}</button>
+          <button type="button" class="btn pri sm" id="sheet-mem-save">${escHtml(tr('agent.saveMemoryBtn'))}</button>`,
         onMount: (sheetEl, close) => {
           const ta = sheetEl.querySelector('#sheet-memory-text');
           sheetEl.querySelector('#sheet-mem-clear')?.addEventListener('click', async () => {
@@ -412,10 +410,9 @@
                 <input type="file" id="sheet-av-file" accept="image/*" style="display:none">
               </div>
             </div>
-          </div>
-          <div class="set-sheet-foot">
-            <button type="button" class="btn pri sm" id="sheet-prof-save">${escHtml(tr('common.save'))}</button>
           </div>`,
+        footHtml: `
+          <button type="button" class="btn pri sm" id="sheet-prof-save">${escHtml(tr('common.save'))}</button>`,
         onMount: (sheetEl, close) => {
           const nIn = sheetEl.querySelector('#sheet-ag-name');
           const fileIn = sheetEl.querySelector('#sheet-av-file');
@@ -471,11 +468,10 @@
           <div style="text-align:center;padding:18px 8px">
             <kbd id="sheet-sc-preview" style="font-size:18px;padding:8px 18px;border-radius:10px;background:var(--fill);border:1px solid var(--line)">${escHtml(formatAccelDisplay(curVal))}</kbd>
             <div style="margin-top:12px;font-size:12px;color:var(--muted)">${escHtml(tr('agent.shortcutSheetHint'))}</div>
-          </div>
-          <div class="set-sheet-foot">
-            <button type="button" class="btn ghost sm" id="sheet-sc-reset">${escHtml(tr('agent.resetDefault'))}</button>
-            <button type="button" class="btn sm" id="sheet-sc-close">${escHtml(tr('common.close'))}</button>
           </div>`,
+        footHtml: `
+          <button type="button" class="btn ghost sm" id="sheet-sc-reset">${escHtml(tr('agent.resetDefault'))}</button>
+          <button type="button" class="btn sm" id="sheet-sc-close">${escHtml(tr('common.close'))}</button>`,
         onMount: (sheetEl, close) => {
           const prevEl = sheetEl.querySelector('#sheet-sc-preview');
           const kbdEl = main.querySelector('#ag-cfg-sc-kbd');

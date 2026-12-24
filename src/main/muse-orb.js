@@ -228,10 +228,7 @@ function initMuseOrb(ctx, state) {
     return (state.extOrbActivity || '').trim() || (state.extOrbName || 'Muse').trim() || 'Muse';
   }
   function getMuseOrbWidth() {
-    const lbl = getMuseOrbLabel();
-    let px = 0;
-    for (const ch of lbl) { px += ch.charCodeAt(0) > 255 ? 12.5 : 7; }
-    return Math.max(78, Math.min(156, Math.round(54 + px)));
+    return 108;
   }
   function stopMuseOrbPoll({ teardownObserver = true } = {}) {
     if (state.extOrbPollTimer) { clearInterval(state.extOrbPollTimer); state.extOrbPollTimer = null; }
@@ -933,21 +930,26 @@ function initMuseOrb(ctx, state) {
       .badge.show{display:flex}
       .badge.pop{animation:badgePop .32s cubic-bezier(.34,1.56,.64,1)}
       @keyframes badgePop{0%{transform:scale(.5)}100%{transform:scale(1)}}
-      .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:clip}
-      .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 16px),transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 16px),transparent 100%)}
+      .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;position:relative}
+      .lbl-txt{display:inline-block;white-space:nowrap;transform:translateX(0);will-change:transform}
+      .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%)}
+      .pill:hover .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%)}
+      .pill:hover .lbl.overflow .lbl-txt{animation:orb-marquee var(--marquee-dur,4s) linear infinite}
+      @keyframes orb-marquee{0%,14%{transform:translateX(0)}72%,86%{transform:translateX(calc(-1 * var(--marquee-dist,0px)))}100%{transform:translateX(0)}}
     </style></head><body class="${dark ? 'dark' : ''}">
       <div class="pill" id="wrap" title="点击展开 Muse（可自由拖动位置）">
         <div class="orb-wrap">
           <div class="orb" id="orb"><img id="av" alt="Muse" draggable="false"><span class="fb">M</span></div>
           <span class="badge" id="badge"></span>
         </div>
-        <div class="lbl" id="lbl"></div>
+        <div class="lbl" id="lbl"><span class="lbl-txt" id="lbl-txt"></span></div>
       </div>
     <script>
       const wrap = document.getElementById('wrap');
       const orb = document.getElementById('orb');
       const av = document.getElementById('av');
       const lbl = document.getElementById('lbl');
+      const lblTxt = document.getElementById('lbl-txt');
       const badge = document.getElementById('badge');
       let activeSrc = '';
       let prevUnread = 0;
@@ -972,12 +974,24 @@ function initMuseOrb(ctx, state) {
         probe.src = next;
       };
       const syncOverflow = () => {
-        lbl.classList.toggle('overflow', lbl.scrollWidth > lbl.clientWidth + 1);
+        const dist = Math.ceil(lblTxt.scrollWidth - lbl.clientWidth);
+        const isOver = dist > 1;
+        lbl.classList.toggle('overflow', isOver);
+        if (isOver) {
+          const shift = dist + 6;
+          const dur = Math.max(3.2, Math.min(12, shift / 28 + 1.8));
+          lbl.style.setProperty('--marquee-dist', shift + 'px');
+          lbl.style.setProperty('--marquee-dur', dur.toFixed(2) + 's');
+        } else {
+          lbl.style.removeProperty('--marquee-dist');
+          lbl.style.removeProperty('--marquee-dur');
+        }
       };
       window.addEventListener('resize', syncOverflow);
+      document.fonts?.ready?.then(syncOverflow).catch(() => {});
       window.__setMuseOrbStatus = (name, activity, label) => {
         const txt = label || activity || name || 'Muse';
-        lbl.textContent = txt;
+        lblTxt.textContent = txt;
         if (prevUnread <= 0) wrap.title = txt;
         requestAnimationFrame(syncOverflow);
       };
