@@ -13,7 +13,7 @@ function closeCtxMenu(){
   layoutViews();
 }
 function parseCtxItem(it){
-  const lang=store?.settings?.language||'zh-CN';
+  const lang=typeof getEffectiveUILanguage==='function'?getEffectiveUILanguage():(store?.settings?.language||'zh-CN');
   let raw=translateStr(String(it[0]||''),lang);
   let checked=false;
   if(raw.startsWith('✓ ')){checked=true;raw=raw.slice(2);}
@@ -249,7 +249,7 @@ function renderBuiltinIconSections(b){
     if(res?.ok){toast(t('app.iconPicker.appliedChar',{txt}));closeModal('#iconmodal');}
     else toast(res?.error||t('app.iconPicker.changeFail'));
   });
-  const curLang=store?.settings?.language||'zh-CN';
+  const curLang=typeof getEffectiveUILanguage==='function'?getEffectiveUILanguage():(store?.settings?.language||'zh-CN');
   if(preEl.dataset.ready!==curLang){
     preEl.dataset.ready=curLang;
     preEl.innerHTML=IM_PRESETS.map((p,idx)=>{

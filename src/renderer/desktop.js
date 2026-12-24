@@ -1321,7 +1321,7 @@ function _emitDockTip(payload){
 function syncDockTip(el,optCx,optBottomY){
   if(!el||!el.isConnected||el.classList.contains('leaving')||$('#ctx')?.classList.contains('open')||document.querySelector('.overlay.open,.modal.open')){hideDockTip();return}
   const tip=el.querySelector('.docktip');
-  const text=translateStr((tip?.textContent||'').trim(),store?.settings?.language||'zh-CN');
+  const text=translateStr((tip?.textContent||'').trim(),typeof getEffectiveUILanguage==='function'?getEffectiveUILanguage():(store?.settings?.language||'zh-CN'));
   if(!text){hideDockTip();return}
   if(typeof optCx==='number'&&typeof optBottomY==='number'){
     _emitDockTip({text,cx:optCx,bottomY:optBottomY,dark:document.body.classList.contains('dark')});
