@@ -27,6 +27,7 @@ const {
   warmCwsCatalogIcons,
 } = require('./ext-storage-clean');
 const { isMuseExtensionObj } = require('./muse-side-panel-ui');
+const { initExtPolicy, ACTION_CMD_NAMES, normalizeShortcutString, resolveExtCommands } = require('./ext-policy');
 
 const MUSE_CWS_ID = 'jnakhhjmpmoohbjgfccbccfoifnmbdjd';
 
@@ -34,6 +35,7 @@ const EXT_SCHEME = 'chrome-extension' + '://';
 
 function registerExtensionsIpc(ctx) {
   registerExtMcpBridge(ctx);
+  initExtPolicy(ctx);
 
   function emitExtChanged(reason, id = '') {
     try {
@@ -43,18 +45,10 @@ function registerExtensionsIpc(ctx) {
     } catch {}
   }
 
-  function resolveExtDisplayName(x) {
-    let raw = String(x?.manifest?.name || x?.name || '').trim();
-    if (x?.path && !/^__MSG_.+__$/.test(raw)) {
-      try {
-        const diskManifest = JSON.parse(fs.readFileSync(path.join(x.path, 'manifest.json'), 'utf8'));
-        if (typeof diskManifest?.name === 'string' && /^__MSG_.+__$/.test(diskManifest.name.trim())) {
-          raw = diskManifest.name.trim();
-        }
-      } catch {}
-    }
-    const m = raw.match(/^__MSG_(.+)__$/);
-    if (!m || !x?.path) return String(x?.name || raw || path.basename(x?.path || '扩展')).trim();
+  function resolveExtMessage(x, raw, fallback = '') {
+    const str = String(raw || '').trim();
+    const m = str.match(/^__MSG_(.+)__$/);
+    if (!m || !x?.path) return str || fallback;
     const key = m[1];
     const defLoc = x?.manifest?.default_locale || 'en';
     const panvoLang = ctx.store?.settings?.language || process.env.PANVO_UI_LANG || 'system';
@@ -72,7 +66,59 @@ function registerExtensionsIpc(ctx) {
         if (hit?.message) return String(hit.message).trim();
       } catch {}
     }
-    return String(x?.name || raw).trim();
+    return fallback || str;
+  }
+
+  function readDiskManifest(x) {
+    if (x?.path) {
+      try { return JSON.parse(fs.readFileSync(path.join(x.path, 'manifest.json'), 'utf8')); } catch {}
+    }
+    return readExtManifest(x);
+  }
+
+  function resolveExtDisplayName(x) {
+    let raw = String(x?.manifest?.name || x?.name || '').trim();
+    if (x?.path && !/^__MSG_.+__$/.test(raw)) {
+      const dm = readDiskManifest(x);
+      if (typeof dm?.name === 'string' && /^__MSG_.+__$/.test(dm.name.trim())) {
+        raw = dm.name.trim();
+      }
+    }
+    return resolveExtMessage(x, raw, String(x?.name || raw || path.basename(x?.path || '扩展')).trim());
+  }
+
+  function extractExtManifestCommands(x) {
+    const dm = readDiskManifest(x);
+    const m = readExtManifest(x);
+    const cmdsObj = (dm && typeof dm.commands === 'object' && dm.commands) || (m && typeof m.commands === 'object' && m.commands) || {};
+    const platKey = process.platform === 'darwin' ? 'mac' : (process.platform === 'win32' ? 'windows' : 'linux');
+    const out = [];
+    let hasActionCmd = false;
+    for (const [cmdName, def] of Object.entries(cmdsObj)) {
+      if (!cmdName || !def || typeof def !== 'object') continue;
+      const isAction = ACTION_CMD_NAMES.has(cmdName);
+      if (isAction) hasActionCmd = true;
+      const sk = def.suggested_key && typeof def.suggested_key === 'object' ? def.suggested_key : {};
+      const rawKey = sk[platKey] || sk.default || '';
+      const rawDesc = def.description || '';
+      const desc = rawDesc ? resolveExtMessage(x, rawDesc, rawDesc) : (isAction ? '激活该扩展程序' : cmdName);
+      out.push({
+        name: cmdName,
+        description: desc,
+        suggestedKey: normalizeShortcutString(rawKey),
+        isAction,
+      });
+    }
+    const hasAction = Boolean(m.action || m.browser_action || m.page_action || getSidePanelPathFromManifest(m, x?.path));
+    if (hasAction && !hasActionCmd) {
+      out.unshift({
+        name: '_execute_action',
+        description: '激活该扩展程序',
+        suggestedKey: '',
+        isAction: true,
+      });
+    }
+    return out;
   }
 
   function resolveExtIconDataUrl(x) {
@@ -131,33 +177,110 @@ function registerExtensionsIpc(ctx) {
     return '';
   }
 
-  function buildExtListItem(x, pinnedSet, globalSet) {
+  function buildExtPolicyMeta(x) {
     const m = readExtManifest(x);
-    const sidePanelPath = getSidePanelPathFromManifest(m);
+    const dm = readDiskManifest(x);
+    const sidePanelPath = getSidePanelPathFromManifest(m, x?.path);
     const hasAction = Boolean(m.action || m.browser_action || m.page_action);
     const rawPopup = m.action?.default_popup || m.browser_action?.default_popup || m.page_action?.default_popup || sidePanelPath || '';
     const rawOpts = m.options_ui?.page || m.options_page || '';
     const toUrl = p => p ? `${EXT_SCHEME}${x.id}/${String(p).replace(/^\/+/, '')}` : '';
+    const rawDesc = dm?.description || m.description || '';
+    return {
+      name: resolveExtDisplayName(x),
+      version: x.version || m.version || '',
+      path: x.path || '',
+      icon: resolveExtIconDataUrl(x),
+      description: resolveExtMessage(x, rawDesc, String(m.description || '').trim()),
+      cwsId: inferCwsId(x.id, x.path),
+      hasAction,
+      hasSidePanel: Boolean(sidePanelPath),
+      popupUrl: toUrl(rawPopup),
+      optionsUrl: toUrl(rawOpts),
+      homepageUrl: String(m.homepage_url || '').trim(),
+      manifestCommands: extractExtManifestCommands(x),
+    };
+  }
+
+  function buildExtListItem(x, siteKey) {
+    const sk = typeof siteKey === 'string' ? siteKey : '';
+    const meta = buildExtPolicyMeta(x);
     const sidePanelMap = ctx.store?.extSidePanelEnabled || {};
     const isMuse = isMuseExtensionObj(x, MUSE_CWS_ID);
-    const spEnabled = Boolean(sidePanelPath) && (
+    const spEnabled = Boolean(meta.hasSidePanel) && (
       Object.prototype.hasOwnProperty.call(sidePanelMap, x.id)
         ? Boolean(sidePanelMap[x.id])
         : (isMuse ? ctx.getMuseConfig?.().enabled !== false : false)
     );
+    const pol = ctx.getExtPolicy?.(x.id, meta) || {
+      enabled: true, permMode: 'all', permSites: [], pinMode: 'none', pinSites: [], shortcut: '', shortcutScope: 'in_app', commands: {}, allowIncognito: false,
+    };
+    const activeOnSite = ctx.isExtActiveOnSite?.(x.id, sk, pol) !== false;
+    const pinned = Boolean(ctx.isExtPinnedOnSite?.(x.id, sk, pol));
+    const commands = resolveExtCommands(meta.manifestCommands, pol);
     return {
       id: x.id,
-      name: resolveExtDisplayName(x),
-      version: x.version || m.version || '',
-      path: x.path,
-      icon: resolveExtIconDataUrl(x),
-      pinned: pinnedSet ? pinnedSet.has(x.id) : false,
-      globalPinned: globalSet ? globalSet.has(x.id) : false,
-      hasAction,
-      hasSidePanel: Boolean(sidePanelPath),
+      name: meta.name,
+      version: meta.version,
+      path: meta.path,
+      icon: meta.icon,
+      description: meta.description,
+      cwsId: meta.cwsId,
+      hasAction: meta.hasAction,
+      hasSidePanel: meta.hasSidePanel,
       sidePanelEnabled: spEnabled,
-      popupUrl: toUrl(rawPopup),
-      optionsUrl: toUrl(rawOpts),
+      popupUrl: meta.popupUrl,
+      optionsUrl: meta.optionsUrl,
+      homepageUrl: meta.homepageUrl,
+      enabled: true,
+      permMode: pol.permMode,
+      permSites: pol.permSites,
+      pinMode: pol.pinMode,
+      pinSites: pol.pinSites,
+      shortcut: pol.shortcut,
+      shortcutScope: pol.shortcutScope,
+      commands,
+      allowIncognito: pol.allowIncognito,
+      activeOnSite,
+      pinned,
+      globalPinned: pol.pinMode === 'global',
+    };
+  }
+
+  function buildDisabledExtListItem(id, pol) {
+    const meta = pol?.meta || {};
+    const sidePanelMap = ctx.store?.extSidePanelEnabled || {};
+    const hasSidePanel = Boolean(pol?.hasSidePanel ?? meta.hasSidePanel);
+    const spEnabled = hasSidePanel && Boolean(sidePanelMap[id]);
+    const manifestCmds = Array.isArray(pol?.manifestCommands) ? pol.manifestCommands : (Array.isArray(meta.manifestCommands) ? meta.manifestCommands : []);
+    const commands = resolveExtCommands(manifestCmds, pol);
+    const extPath = pol?.path || meta.path || '';
+    return {
+      id,
+      name: pol?.name || meta.name || id,
+      version: pol?.version || meta.version || '',
+      path: extPath,
+      icon: pol?.icon || meta.icon || '',
+      description: pol?.description || meta.description || '',
+      cwsId: pol?.cwsId || meta.cwsId || inferCwsId(id, extPath),
+      hasAction: Boolean(pol?.hasAction ?? meta.hasAction),
+      hasSidePanel,
+      sidePanelEnabled: spEnabled,
+      popupUrl: pol?.popupUrl || meta.popupUrl || '',
+      optionsUrl: pol?.optionsUrl || meta.optionsUrl || '',
+      homepageUrl: pol?.homepageUrl || meta.homepageUrl || '',
+      enabled: false,
+      permMode: pol.permMode || 'all',
+      permSites: Array.isArray(pol.permSites) ? pol.permSites : [],
+      pinMode: pol.pinMode || 'none',
+      pinSites: Array.isArray(pol.pinSites) ? pol.pinSites : [],
+      shortcut: pol.shortcut || '',
+      shortcutScope: pol.shortcutScope || 'in_app',
+      commands,
+      allowIncognito: Boolean(pol.allowIncognito),
+      activeOnSite: false,
+      pinned: false,
+      globalPinned: pol.pinMode === 'global',
     };
   }
 
@@ -179,6 +302,10 @@ function registerExtensionsIpc(ctx) {
       if (ctx.store.extSidePanelEnabled && Object.prototype.hasOwnProperty.call(ctx.store.extSidePanelEnabled, id)) {
         delete ctx.store.extSidePanelEnabled[id];
       }
+      if (ctx.store.extPolicies && Object.prototype.hasOwnProperty.call(ctx.store.extPolicies, id)) {
+        delete ctx.store.extPolicies[id];
+      }
+      try { ctx.syncGlobalExtShortcuts?.(); } catch {}
     }
   }
 
@@ -205,15 +332,19 @@ function registerExtensionsIpc(ctx) {
       for (const rawDir of ctx.store.chromeExtensions || []) {
         const dir = findManifestDir(rawDir) || rawDir;
         if (!dir || !fs.existsSync(dir) || loadedPaths.has(path.resolve(dir))) continue;
+        if (ctx.isDisabledExtPath?.(dir)) continue;
         if (hasLoadedMuse && !allowExternalMuse && isMuseDir(dir)) continue;
         try { await extApi.loadExtension(dir, { allowFileAccess: true }); loadedPaths.add(path.resolve(dir)); } catch {}
       }
     }
-    const pinnedSet = new Set(getEffectivePinnedExts(siteKey));
-    const globalSet = new Set(ctx.store.pinnedExtensions || []);
     const loaded = extApi && extApi.getAllExtensions
-      ? extApi.getAllExtensions().map(x => buildExtListItem(x, pinnedSet, globalSet))
+      ? extApi.getAllExtensions().map(x => buildExtListItem(x, siteKey))
       : [];
+    const loadedIds = new Set(loaded.map(x => x.id));
+    for (const [id, pol] of Object.entries(ctx.store?.extPolicies || {})) {
+      if (!pol || pol.enabled !== false || loadedIds.has(id)) continue;
+      loaded.push(buildDisabledExtListItem(id, pol));
+    }
     return loaded;
   });
 
@@ -234,22 +365,9 @@ function registerExtensionsIpc(ctx) {
 
   ipcMain.handle('ext:toggle-pin', (e, extId, siteKey) => {
     if (!extId) return { ok: false, pinned: false };
-    if (siteKey) {
-      const cur = getEffectivePinnedExts(siteKey).slice();
-      const idx = cur.indexOf(extId);
-      let pinned = false;
-      if (idx >= 0) { cur.splice(idx, 1); pinned = false; }
-      else { cur.push(extId); pinned = true; }
-      ctx.patchSitePref(siteKey, { pinnedExtensions: cur });
-      return { ok: true, pinned, siteKey, pinnedExtensions: cur };
-    }
-    ctx.store.pinnedExtensions = Array.isArray(ctx.store.pinnedExtensions) ? ctx.store.pinnedExtensions : [];
-    const idx = ctx.store.pinnedExtensions.indexOf(extId);
-    let pinned = false;
-    if (idx >= 0) { ctx.store.pinnedExtensions.splice(idx, 1); pinned = false; }
-    else { ctx.store.pinnedExtensions.push(extId); pinned = true; }
-    ctx.saveStore();
-    return { ok: true, pinned, pinnedExtensions: ctx.store.pinnedExtensions };
+    const res = ctx.toggleExtPinForSite ? ctx.toggleExtPinForSite(extId, siteKey) : { ok: false, pinned: false };
+    if (res?.ok) emitExtChanged('toggle-pin', extId);
+    return res;
   });
 
   ipcMain.handle('ext:set-site-pins', (e, siteKey, extIds) => {
@@ -265,6 +383,48 @@ function registerExtensionsIpc(ctx) {
     const list = Array.isArray(extIds) ? [...new Set(extIds.filter(Boolean))] : [];
     ctx.patchSitePref(siteKey, { pinnedExtensions: list });
     return { ok: true, pinnedExtensions: list };
+  });
+
+  ipcMain.handle('ext:update-policy', (e, extId, patch) => {
+    ctx.assertMainSender(e);
+    if (!ctx.updateExtPolicy) return { ok: false, error: 'unavailable' };
+    const policy = ctx.updateExtPolicy(extId, patch);
+    return policy ? { ok: true, policy } : { ok: false, error: 'invalid_id' };
+  });
+
+  ipcMain.handle('ext:set-enabled', async (e, extId, enabled) => {
+    ctx.assertMainSender(e);
+    return ctx.setExtEnabled ? await ctx.setExtEnabled(extId, enabled) : { ok: false, error: 'unavailable' };
+  });
+
+  ipcMain.handle('ext:open-details', async (e, extId) => {
+    ctx.assertMainSender(e);
+    const id = String(extId || '').trim();
+    if (!id) return { ok: false };
+    const ses = session.fromPartition(ctx.PARTITION);
+    const extApi = ses?.extensions || ses;
+    const loaded = extApi?.getAllExtensions?.().find(x => x.id === id);
+    const pol = ctx.store?.extPolicies?.[id] || null;
+    const meta = loaded ? buildExtPolicyMeta(loaded) : (pol?.meta || {});
+    const openInPanvo = (url) => {
+      if (!url) return false;
+      try {
+        if (ctx.win && !ctx.win.isDestroyed()) {
+          ctx.win.webContents.send('open-window', { url, forceNew: true });
+          return true;
+        }
+      } catch {}
+      return false;
+    };
+    if (meta.optionsUrl && loaded && openInPanvo(meta.optionsUrl)) return { ok: true, target: 'options' };
+    const cwsId = meta.cwsId || inferCwsId(id, meta.path);
+    if (cwsId && openInPanvo(`https://chromewebstore.google.com/detail/${cwsId}`)) return { ok: true, target: 'cws' };
+    if (meta.homepageUrl && /^https?:\/\//i.test(meta.homepageUrl) && openInPanvo(meta.homepageUrl)) return { ok: true, target: 'homepage' };
+    if (meta.path && fs.existsSync(meta.path)) {
+      await shell.openPath(meta.path);
+      return { ok: true, target: 'folder' };
+    }
+    return { ok: false, error: 'no_details' };
   });
 
   ipcMain.handle('ext:open-popup', async (e, opts = {}) => {
@@ -402,8 +562,7 @@ function registerExtensionsIpc(ctx) {
       ctx.refreshNetAdBlockSessions?.();
       emitExtChanged('restore-trash', ext.id);
 
-      const pinnedSet = new Set(ctx.store.pinnedExtensions || []);
-      return { ok: true, ext: buildExtListItem(ext, pinnedSet, pinnedSet) };
+      return { ok: true, ext: buildExtListItem(ext, '') };
     } catch (err) {
       return { ok: false, error: err?.message || '恢复失败' };
     }
@@ -534,7 +693,7 @@ function registerExtensionsIpc(ctx) {
       const localIcon = hit ? resolveExtIconDataUrl(hit) : '';
       const iconDataUrl = localIcon || readCachedCwsIconDataUrl(item.cwsId, userDataDir) || '';
       const hasSidePanel = hit
-        ? Boolean(getSidePanelPathFromManifest(readExtManifest(hit)))
+        ? Boolean(getSidePanelPathFromManifest(readExtManifest(hit), hit.path))
         : Boolean(item.supportsSidePanel);
       return {
         ...item,
@@ -564,8 +723,10 @@ function registerExtensionsIpc(ctx) {
           'User-Agent': ctx.DESKTOP_UA || 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
         },
       });
-      if (!dlRes.ok) {
-        throw new Error(`Chrome 商店下载失败 HTTP ${dlRes.status}（请检查网络或代理设置）`);
+      if (!dlRes.ok || dlRes.status === 204) {
+        throw new Error(dlRes.status === 204
+          ? 'Chrome 商店未提供该扩展的可用安装包（可能已下架或暂不支持当前内核）'
+          : `Chrome 商店下载失败 HTTP ${dlRes.status}（请检查网络或代理设置）`);
       }
       const rawBuf = Buffer.from(await dlRes.arrayBuffer());
       const pubKey = extractCrxPublicKey(rawBuf, extId) || KNOWN_CWS_PUBLIC_KEYS[extId] || '';
@@ -593,7 +754,7 @@ function registerExtensionsIpc(ctx) {
       }
       ctx.refreshNetAdBlockSessions?.();
       emitExtChanged('install-cws', ext.id);
-      const sidePanelPath = getSidePanelPathFromManifest(manifest);
+      const sidePanelPath = getSidePanelPathFromManifest(manifest, manifestDir);
       return {
         ok: true,
         id: ext.id,
@@ -618,7 +779,7 @@ function registerExtensionsIpc(ctx) {
     const out = [];
     for (const x of loaded) {
       const manifest = readExtManifest(x);
-      const sp = getSidePanelPathFromManifest(manifest);
+      const sp = getSidePanelPathFromManifest(manifest, x.path);
       if (!sp) continue;
       const sidePanelMap = ctx.store?.extSidePanelEnabled || {};
       const isMuse = isMuseExtensionObj(x, MUSE_CWS_ID);
@@ -646,7 +807,7 @@ function registerExtensionsIpc(ctx) {
     const hit = loaded.find((x) => x.id === targetId) || null;
     if (!hit) return { ok: false, error: '未找到对应的已安装扩展' };
     const manifest = readExtManifest(hit);
-    const relPath = String(opts?.path || getSidePanelPathFromManifest(manifest) || 'panel/index.html').replace(/^\/+/, '');
+    const relPath = String(opts?.path || getSidePanelPathFromManifest(manifest, hit.path) || 'panel/index.html').replace(/^\/+/, '');
     const panelUrl = `${EXT_SCHEME}${hit.id}/${relPath}`;
     if (typeof ctx.openExtSidePanel === 'function') {
       await ctx.openExtSidePanel(hit.id, { ...opts, url: panelUrl, path: relPath, name: resolveExtDisplayName(hit) });
@@ -815,10 +976,38 @@ function registerExtensionsIpc(ctx) {
       }
     });
   }
+  const PANVO_FALLBACK_TAB_ID = 900001;
+  function buildFallbackTabDetails() {
+    return {
+      id: PANVO_FALLBACK_TAB_ID,
+      windowId: ctx.win && !ctx.win.isDestroyed() ? ctx.win.id : 1,
+      index: 0,
+      active: true,
+      highlighted: true,
+      selected: true,
+      pinned: false,
+      incognito: false,
+      url: 'about:blank',
+      pendingUrl: 'about:blank',
+      title: '新标签页',
+      favIconUrl: '',
+      status: 'complete',
+      audible: false,
+      mutedInfo: { muted: false },
+      width: 1280,
+      height: 800,
+    };
+  }
   function handleTabsQuery(_e, queryInfo = {}) {
     const q = queryInfo && typeof queryInfo === 'object' ? queryInfo : {};
     const entries = getUsableHttpWebEntries();
-    if (!entries.length) return [];
+    if (!entries.length) {
+      if (q.active === false || q.highlighted === false || q.audible === true) return [];
+      if (q.status && q.status !== 'complete') return [];
+      const fb = buildFallbackTabDetails();
+      if (q.url && !matchTabUrlPattern(fb.url, q.url)) return [];
+      return [fb];
+    }
     const activeItem = resolveActiveHttpWebEntry(entries);
     let tabs = entries.map((item, idx) => toChromeTabDetails(item, idx, item === activeItem));
     if (q.active === true) tabs = tabs.filter(t => t.active);
@@ -834,8 +1023,10 @@ function registerExtensionsIpc(ctx) {
   }
   function handleTabsGet(_e, tabId) {
     const entries = getUsableHttpWebEntries();
-    if (!entries.length) return null;
     const numId = Number(tabId);
+    if (!entries.length) {
+      return numId === PANVO_FALLBACK_TAB_ID ? buildFallbackTabDetails() : null;
+    }
     const hit = entries.find(item => item.entry.view?.webContents?.id === numId || item.winId === tabId || String(item.winId) === String(tabId) || item.entry.id === tabId || String(item.entry.id) === String(tabId));
     if (!hit) return null;
     const activeItem = resolveActiveHttpWebEntry(entries);
@@ -1333,6 +1524,61 @@ function registerExtensionsIpc(ctx) {
     return { ok: true, ids };
   }
 
+  function handleCommandsGetAll(_e, extId) {
+    const id = String(extId || '').trim();
+    if (!id) return [];
+    const ses = session.fromPartition(ctx.PARTITION);
+    const extApi = ses?.extensions || ses;
+    const hit = extApi?.getAllExtensions?.().find(x => x.id === id);
+    if (!hit) return [];
+    const manifestCmds = extractExtManifestCommands(hit);
+    const pol = ctx.getExtPolicy?.(id) || {};
+    return resolveExtCommands(manifestCmds, pol).map(c => ({
+      name: c.name,
+      description: c.description,
+      shortcut: c.shortcut,
+    }));
+  }
+
+  function dispatchExtCommand(extId, command, preferredWinId) {
+    const id = String(extId || '').trim();
+    const cmd = String(command || '').trim();
+    if (!id || !cmd) return false;
+    const prefix = `${EXT_SCHEME}${id}/`;
+    const t = (preferredWinId != null ? ctx.wins?.get?.(preferredWinId) : null) || (ctx.focusedId != null ? ctx.wins?.get?.(ctx.focusedId) : null);
+    const wcTab = t?.view?.webContents;
+    const tabInfo = (wcTab && !wcTab.isDestroyed()) ? {
+      id: wcTab.id,
+      url: t.url || wcTab.getURL?.() || '',
+      title: t.title || wcTab.getTitle?.() || '',
+      active: true,
+    } : undefined;
+    const payload = { extId: id, command: cmd, tab: tabInfo };
+    let sent = false;
+    try {
+      for (const wc of webContents.getAllWebContents?.() || []) {
+        if (!wc || wc.isDestroyed()) continue;
+        if (String(wc.getURL?.() || '').startsWith(prefix)) {
+          try { wc.send('ext:command-triggered', payload); sent = true; } catch {}
+        }
+      }
+    } catch {}
+    try {
+      const ses = session.fromPartition(ctx.PARTITION);
+      const running = ses?.serviceWorkers?.getAllRunning?.();
+      if (running && typeof running === 'object') {
+        for (const vid of Object.keys(running)) {
+          const sw = ses.serviceWorkers.getWorkerFromVersionID?.(Number(vid));
+          const swScope = String(sw?.scope || running[vid]?.scope || '');
+          if (swScope.startsWith(prefix) && typeof sw?.ipc?.send === 'function') {
+            try { sw.ipc.send('ext:command-triggered', payload); sent = true; } catch {}
+          }
+        }
+      }
+    } catch {}
+    return sent;
+  }
+
   ipcMain.handle('ext:tabs-query', handleTabsQuery);
   ipcMain.handle('ext:tabs-get', handleTabsGet);
   ipcMain.handle('ext:tabs-create', handleTabsCreate);
@@ -1346,6 +1592,7 @@ function registerExtensionsIpc(ctx) {
   ipcMain.handle('ext:downloads-open', handleDownloadsOpen);
   ipcMain.handle('ext:downloads-cancel', handleDownloadsCancel);
   ipcMain.handle('ext:downloads-erase', handleDownloadsErase);
+  ipcMain.handle('ext:commands-get-all', handleCommandsGetAll);
 
   // Electron 35+ MV3 Service Worker runs on its own sw.ipc channel; mirror compat IPC handlers there.
   const hookedCompatSw = new WeakSet();
@@ -1367,6 +1614,7 @@ function registerExtensionsIpc(ctx) {
     try { sw.ipc.handle('ext:downloads-open', handleDownloadsOpen); } catch {}
     try { sw.ipc.handle('ext:downloads-cancel', handleDownloadsCancel); } catch {}
     try { sw.ipc.handle('ext:downloads-erase', handleDownloadsErase); } catch {}
+    try { sw.ipc.handle('ext:commands-get-all', handleCommandsGetAll); } catch {}
   }
   const ensureCompatSwIpcWired = () => {
     try {
@@ -1540,7 +1788,7 @@ function registerExtensionsIpc(ctx) {
     }
   }
 
-  Object.assign(ctx, { findManifestDir, reloadExtensionsForLanguage });
+  Object.assign(ctx, { findManifestDir, reloadExtensionsForLanguage, emitExtChanged, buildExtPolicyMeta, buildExtListItem, getExtManifestCommands: extractExtManifestCommands, dispatchExtCommand });
 }
 
 module.exports = { registerExtensionsIpc };

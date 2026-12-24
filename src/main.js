@@ -187,7 +187,7 @@ function sendState() {
     sendStateTimer = null;
     if (!ctx.win || ctx.win.isDestroyed()) return;
     ctx.win.webContents.send('wins', {
-      wins: [...wins.entries()].filter(([, t]) => !t?.hiddenGateway).map(([id, t]) => ({
+      wins: [...wins.entries()].filter(([, t]) => !t?.hiddenGateway && !t?._musePendingBlank).map(([id, t]) => ({
         id, url: t.url, title: t.title, favicon: t.favicon, loading: t.loading,
         canBack: t.canBack, canFwd: t.canFwd, zoom: t.zoom, effectiveZoom: t.effectiveZoom || t.zoom,
         muted: t.muted, audible: !!t.audible, sleeping: !!t.sleeping, siteKey: t.siteKey, autoMode: t.autoMode || 'desktop', profileId: t.profileId || '', aiManaged: !!t.aiManaged,
@@ -288,6 +288,7 @@ app.whenReady().then(async () => {
   ctx.installLanCertTrust(session.defaultSession);
   ctx.installLanCertTrust(session.fromPartition(PARTITION));
   ctx.applyNativeTheme();
+  ctx.applySecureDns?.();
   const applyProxyPromise = ctx.applyProxyRules();
   nativeTheme.on('updated', () => {
     const dark = nativeTheme.shouldUseDarkColors;
@@ -318,8 +319,9 @@ app.whenReady().then(async () => {
     for (const [wid, tw] of wins.entries()) {
       const wc = tw?.view?.webContents;
       if (wc && !wc.isDestroyed() && wc === tab) {
-        if (tw._addingToExt || tw.hiddenGateway) return false;
+        if (tw._addingToExt || tw.hiddenGateway || tw._musePendingBlank) return false;
         if (isGatewayTabUrl(tw.url) || isGatewayTabUrl(wc.getURL?.())) return false;
+        if (tw.aiManaged) return true;
         tw.extBackground = false;
         ctx.focusedId = wid;
         if (ctx.win && !ctx.win.isDestroyed()) {
@@ -377,18 +379,55 @@ app.whenReady().then(async () => {
     try { targetHost = new URL(u).hostname.toLowerCase(); } catch {}
     const isMuseAuthOrHome = !!targetHost && isMuseLoginUrl.test(targetHost);
     const profId = (isExtPage || !fromMuse || isMuseAuthOrHome) ? undefined : (ctx.getMuseProfileId?.() || undefined);
+    const isMuseAiTab = Boolean(fromMuse && profId && !isExtPage && !isMuseAuthOrHome);
+    const profObj = isMuseAiTab ? ((ctx.store?.profiles || []).find(p => p && p.id === profId) || null) : null;
+    const aiPart = isMuseAiTab ? (profObj?.partition || ('persist:cayo_prof_' + profId)) : undefined;
     const deferMuseBlankReveal = fromMuse && (!u || u === 'about:blank');
     const newId = ctx.createWin(u, undefined, undefined, undefined, profId, {
+      aiManaged: isMuseAiTab,
+      partition: aiPart,
       extBackground: isBg || deferMuseBlankReveal,
       musePendingBlank: deferMuseBlankReveal,
       museWantReveal: deferMuseBlankReveal && !isBg,
+      museWantAiWindow: isMuseAiTab,
     });
     const nt = wins.get(newId);
-    if (!isBg && !deferMuseBlankReveal && nt?.view?.webContents) {
+    if (isMuseAiTab && !deferMuseBlankReveal) {
+      ctx.promoteMuseAiWindow?.(newId, u);
+    } else if (!isBg && !deferMuseBlankReveal && nt?.view?.webContents) {
       setTimeout(() => { ctx.closeUnpinnedExtPopup?.(); }, 40);
       revealExtTab(nt.view.webContents, true);
     }
     return [nt.view.webContents, ctx.win];
+  };
+  ctx.promoteMuseAiWindow = (winId, targetUrl) => {
+    const t = wins.get(winId);
+    if (!t || t._closed || t.hiddenGateway) return false;
+    const profId = t.profileId || ctx.getMuseProfileId?.() || 'muse';
+    const profObj = (ctx.store?.profiles || []).find(p => p && p.id === profId) || null;
+    const part = profObj?.partition || ('persist:cayo_prof_' + profId);
+    t.aiManaged = true;
+    t.aiPip = true;
+    t.humanTakeover = false;
+    t.aiOwnerClientId = 'muse';
+    t.aiOwnerClientName = profObj?.name || 'Muse';
+    t.aiOwnerColor = profObj?.color || '#af52de';
+    t.aiPartition = part;
+    try { ctx.mcpManager?.windowSurface?.initAiWindowSurface?.(t); } catch {}
+    const loc = ctx.store?.settings?.mcp?.defaultWindowLocation === 'drawer' ? 'drawer' : 'desktop';
+    if (ctx.win && !ctx.win.isDestroyed() && ctx.win.webContents && !ctx.win.webContents.isDestroyed()) {
+      ctx.win.webContents.send('mcp-event', {
+        type: 'ai-window-opened',
+        winId,
+        url: targetUrl || t.url || 'about:blank',
+        title: t.title || targetUrl || 'AI 协同窗口',
+        ownerClientName: t.aiOwnerClientName,
+        ownerColor: t.aiOwnerColor,
+        location: loc,
+        mode: 'pip',
+      });
+    }
+    return true;
   };
   ctx.openExtensionUrlTab = async (url, opts = {}) => {
     const [wc, win] = await openExtensionTab({ url, active: opts.active !== false, sender: opts.sender });
@@ -516,6 +555,18 @@ app.whenReady().then(async () => {
           return res;
         });
       }
+      const notifApi = ctx.chromeExts.api?.notifications;
+      if (router && typeof router.handle === 'function' && notifApi && typeof notifApi.create === 'function') {
+        const origNotifCreate = notifApi.create.bind(notifApi);
+        router.handle('notifications.create', async (event, notificationId, options) => {
+          const res = await origNotifCreate(event, notificationId, options);
+          try {
+            const extId = event?.extension?.id || '';
+            if (extId) ctx.onAiExtNotification?.(extId, options);
+          } catch {}
+          return res;
+        });
+      }
     } catch (err) {
       console.error('[ext] init ElectronChromeExtensions failed:', err);
     }
@@ -552,10 +603,15 @@ app.whenReady().then(async () => {
         console.warn('[ext] registerPreloadScript mv3-compat failed:', err?.message || err);
       }
     }
+    startLocalCmdServer(ctx).catch(() => {});
+    try { ctx.preconnectForUrl?.(ses, 'https' + '://muse.ai'); } catch {}
+    try { ctx.preconnectForUrl?.(ses, 'https' + '://www.muse.ai'); } catch {}
+    try { ctx.preconnectForUrl?.(ses, 'https' + '://hatch.ecto1.ai'); } catch {}
     if (extApi && extApi.loadExtension) {
       for (const rawDir of ctx.store.chromeExtensions || []) {
         const dir = ctx.findManifestDir(rawDir) || rawDir;
         if (!dir || !fs.existsSync(dir)) continue;
+        if (ctx.isDisabledExtPath?.(dir)) continue;
         const cwsMatch = path.basename(dir).match(/^cws-([a-p]{32})$/i);
         if (cwsMatch) {
           const knownKey = KNOWN_CWS_PUBLIC_KEYS[cwsMatch[1].toLowerCase()];
@@ -571,10 +627,11 @@ app.whenReady().then(async () => {
       if (loadedAnyExt) {
         try { ctx.refreshNetAdBlockSessions?.(); } catch {}
       }
+      try { ctx.syncGlobalExtShortcuts?.(); } catch {}
     }
     // Wait briefly for proxy rules (with loopback DIRECT bypass) before creating cmdChannelView
     // so the initial Gateway load never stalls in-flight across a proxy reconfiguration.
-    await Promise.race([applyProxyPromise.catch(() => {}), new Promise(r => setTimeout(r, 400))]);
+    await Promise.race([applyProxyPromise.catch(() => {}), new Promise(r => setTimeout(r, 150))]);
     if (ctx.findMuseExtension?.()) {
       try { ctx.ensureCmdChannelView?.(); } catch {}
       try { ctx.preconnectForUrl?.(ses, 'https' + '://muse.ai'); } catch {}
@@ -586,17 +643,21 @@ app.whenReady().then(async () => {
       try { await ctx.syncMuseConfiguredFromSession?.(); } catch {}
       // Give the MV3 Service Worker brief time to register listeners before opening panel/index.html.
       if (loadedAnyExt) {
-        await new Promise(r => setTimeout(r, 180));
+        await new Promise(r => setTimeout(r, 60));
       }
       const museCfg = ctx.getMuseConfig?.();
       const museExtObj = ctx.findMuseExtension?.();
       const museSpDisabled = museExtObj && ctx.store?.extSidePanelEnabled && Object.prototype.hasOwnProperty.call(ctx.store.extSidePanelEnabled, museExtObj.id)
         ? ctx.store.extSidePanelEnabled[museExtObj.id] === false
         : false;
-      if (museCfg?.enabled !== false && !museSpDisabled && museCfg?.prewarmOnStartup !== false) {
+      const museAsstEnabled = typeof ctx.isMuseAssistantEnabled === 'function'
+        ? ctx.isMuseAssistantEnabled(museCfg, museExtObj?.id || '')
+        : (museCfg?.enabled !== false && Boolean(museCfg?.configured));
+      if (museAsstEnabled && !museSpDisabled && museCfg?.prewarmOnStartup !== false) {
         try { ctx.prewarmMuseDrawer?.(); } catch {}
       }
     }
+    try { ctx.prewarmAiAssistants?.(); } catch {}
     try { ctx.rebuildWinTrayMenu?.(); } catch {}
   })();
   setTimeout(() => {
@@ -671,6 +732,7 @@ app.whenReady().then(async () => {
   }, 25000).unref?.();
   app.on('before-quit', () => {
     ctx.isQuitting = true;
+    try { ctx.unregisterExtGlobalShortcuts?.(); } catch {}
     try { ctx.destroyWinTray?.(); } catch {}
     try { ctx.teardownCmdChannelView?.(); } catch {}
     try { ctx.mcpManager?.snapshotActiveAiWindows?.(); } catch {}

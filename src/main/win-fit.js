@@ -229,12 +229,9 @@ function initWinFit(ctx) {
       }
     }
   }
-  async function applySiteExtensions(t, opts = {}) {
+  async function applySiteExtensions(t) {
     if (!t || !t.view || t.view.webContents.isDestroyed()) return;
     const wc = t.view.webContents;
-    const pref = ctx.getWinSitePref(t);
-    const ext = pref.extensions || {};
-    const animateSweep = !!(opts && opts.animateSweep && t.visible);
     const prevCssKeys = [...(t.cssKeys || [])];
     t.cssKeys = [];
     const injectCSS = async css => { try { const k = await wc.insertCSS(css); if (k) t.cssKeys.push(k); } catch {} };
@@ -269,219 +266,15 @@ function initWinFit(ctx) {
         })()`).catch(() => {});
       }
     }
-    if (ext.adBlock) {
-      await injectCSS('[id*="ad-banner"],[class*="ad-banner"],[class*="google-auto-placed"],ins.adsbygoogle,[data-ad-slot]{display:none!important}');
-    }
-    if (ext.allowCopy) {
-      await injectCSS('*{user-select:text!important;-webkit-user-select:text!important}');
-      wc.executeJavaScript('document.oncopy=null;document.oncontextmenu=null;document.onselectstart=null;').catch(() => {});
-    }
-    const dark = nativeTheme.shouldUseDarkColors;
-    const sweepHelper = `const runSweep = (fn) => {
-      if (!${animateSweep ? 'true' : 'false'} || document.hidden || typeof document.startViewTransition !== 'function') { fn(); return; }
-      try {
-        let st = document.getElementById('__panvo_sweep_vt');
-        if (!st) {
-          st = document.createElement('style');
-          st.id = '__panvo_sweep_vt';
-          st.textContent = '::view-transition-old(root),::view-transition-new(root){animation:none!important;mix-blend-mode:normal!important}::view-transition-new(root){animation:__panvo_vt_wipe 520ms cubic-bezier(.16,1,.3,1) both!important}@keyframes __panvo_vt_wipe{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0 0 0% 0)}}';
-          (document.head || document.documentElement).appendChild(st);
-        }
-        const vt = document.startViewTransition(() => fn());
-        vt.finished.catch(() => {}).finally(() => { document.getElementById('__panvo_sweep_vt')?.remove(); });
-      } catch {
-        document.getElementById('__panvo_sweep_vt')?.remove();
-        fn();
-      }
-    };`;
-    if (ext.darkAdapt) {
-      await injectCSS('html[data-panvo-dark-adapt="1"]{color-scheme:dark!important;filter:invert(.92) hue-rotate(180deg)!important;background:#111!important}html[data-panvo-dark-adapt="1"] img,html[data-panvo-dark-adapt="1"] video,html[data-panvo-dark-adapt="1"] picture,html[data-panvo-dark-adapt="1"] canvas,html[data-panvo-dark-adapt="1"] svg,html[data-panvo-dark-adapt="1"] iframe{filter:invert(1) hue-rotate(180deg)!important}');
-    }
-    if (ext.darkAdapt && dark) {
-      wc.executeJavaScript(`(() => {
-        const root = document.documentElement;
-        if (!root) return;
-        ${sweepHelper}
-        const hadDark = root.getAttribute('data-panvo-dark-adapt') === '1';
-        root.removeAttribute('data-panvo-video-dark');
-        if (hadDark) return;
-        const lum = el => {
-          if (!el) return null;
-          const bg = getComputedStyle(el).backgroundColor;
-          const m = bg && bg.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
-          if (!m || (m[4] !== undefined && parseFloat(m[4]) < 0.1)) return null;
-          return (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) / 255;
-        };
-        const l = lum(document.body) ?? lum(root);
-        if (l !== null && l <= 0.45) return;
-        if (l === null) {
-          const isDarkOnly = s => /^\\s*(?:only\\s+)?dark\\s*$/.test(String(s || '').toLowerCase());
-          const metaCs = document.querySelector('meta[name="color-scheme"]')?.getAttribute('content') || '';
-          const rootCs = getComputedStyle(root).colorScheme || '';
-          const bodyCs = document.body ? (getComputedStyle(document.body).colorScheme || '') : '';
-          if (isDarkOnly(metaCs) || isDarkOnly(rootCs) || isDarkOnly(bodyCs)) return;
-        }
-        runSweep(() => root.setAttribute('data-panvo-dark-adapt', '1'));
-      })()`).catch(() => {});
-    } else if (ctx.VIDEO_SITES.has(t.siteKey)) {
-      if (dark) {
-        await injectCSS('html[data-panvo-video-dark="1"]{filter:invert(.92) hue-rotate(180deg)!important;background:#111!important;color-scheme:dark!important}html[data-panvo-video-dark="1"] img,html[data-panvo-video-dark="1"] video,html[data-panvo-video-dark="1"] picture,html[data-panvo-video-dark="1"] canvas,html[data-panvo-video-dark="1"] svg,html[data-panvo-video-dark="1"] iframe{filter:invert(1) hue-rotate(180deg)!important}');
-      }
-      const isYt = t.siteKey === 'youtube.com';
-      wc.executeJavaScript(`(() => {
-        const root = document.documentElement;
-        if (!root) return;
-        ${sweepHelper}
-        root.removeAttribute('data-panvo-dark-adapt');
-        const dark = ${dark ? 'true' : 'false'};
-        const applyVideo = () => {
-          root.style.colorScheme = dark ? 'dark' : 'light';
-          ${isYt ? "if (dark) root.setAttribute('dark', ''); else root.removeAttribute('dark');" : ''}
-          if (!dark) { root.removeAttribute('data-panvo-video-dark'); return; }
-          const lum = el => {
-            if (!el) return null;
-            const bg = getComputedStyle(el).backgroundColor;
-            const m = bg && bg.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
-            if (!m || (m[4] !== undefined && parseFloat(m[4]) < 0.1)) return null;
-            return (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) / 255;
-          };
-          const l = lum(document.body) ?? lum(root);
-          if (l === null || l > 0.55) root.setAttribute('data-panvo-video-dark', '1');
-          else root.removeAttribute('data-panvo-video-dark');
-        };
-        runSweep(applyVideo);
-      })()`).catch(() => {});
-    } else {
-      wc.executeJavaScript(`(() => {
-        const root = document.documentElement;
-        if (!root) return;
-        ${sweepHelper}
-        const changed = root.hasAttribute('data-panvo-dark-adapt') || root.hasAttribute('data-panvo-video-dark') || root.style.colorScheme === 'dark';
-        if (!changed) return;
-        runSweep(() => {
-          root.removeAttribute('data-panvo-video-dark');
-          root.removeAttribute('data-panvo-dark-adapt');
-          if (root.style.colorScheme === 'dark') root.style.colorScheme = '';
-        });
-      })()`).catch(() => {});
-    }
     for (const key of prevCssKeys) { try { await wc.removeInsertedCSS(key); } catch {} }
-    if (ext.videoBoost) {
-      wc.executeJavaScript(`(() => {
-        if (window.__perchVideoBoost) return; window.__perchVideoBoost = true;
-        document.addEventListener('keydown', e => {
-          if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
-          const v = document.querySelector('video'); if (!v) return;
-          if (e.key === ']') v.playbackRate = Math.min(4, +(v.playbackRate + 0.25).toFixed(2));
-          if (e.key === '[') v.playbackRate = Math.max(0.25, +(v.playbackRate - 0.25).toFixed(2));
-          if (e.key === 'p' && e.altKey && document.pictureInPictureEnabled) {
-            document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture().catch(()=>{});
-          }
-        });
-      })()`).catch(() => {});
-    }
-    if (ext.pageTranslate) {
-      await injectCSS('.panvo-tr-line{display:block!important;margin-top:4px!important;padding-left:8px!important;border-left:2px solid rgba(14,165,233,.48)!important;font-size:.94em!important;line-height:1.55!important;opacity:.88!important;font-weight:400!important;}');
-      const targetLang = ctx.store?.settings?.language === 'en' ? 'en' : (ctx.store?.settings?.language === 'zh-TW' ? 'zh-TW' : 'zh-CN');
-      wc.executeJavaScript(`(() => {
-        if (window.__panvoPageTr?.active) return;
-        const TARGET = ${JSON.stringify(targetLang)};
-        const isTargetChinese = TARGET.startsWith('zh');
-        const SKIP_TAGS = new Set(['SCRIPT','STYLE','NOSCRIPT','CODE','PRE','KBD','SAMP','TEXTAREA','INPUT','SELECT','OPTION','SVG','MATH','CANVAS','AUDIO','VIDEO','IFRAME']);
-        const SEL = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,figcaption,dt,dd,summary';
-        const needsTranslate = txt => {
-          const s = String(txt || '').trim();
-          if (s.length < 3 || s.length > 1500) return false;
-          if (/^[\d\s\p{P}\p{S}]+$/u.test(s)) return false;
-          const cjk = (s.match(/[\u4e00-\u9fff]/g) || []).length;
-          if (isTargetChinese && cjk / s.length > 0.35) return false;
-          if (!isTargetChinese && cjk === 0 && /^[\x00-\x7F]+$/.test(s)) return false;
-          return true;
-        };
-        const canTranslateEl = el => {
-          if (!el || el.nodeType !== 1 || el.dataset.panvoTr) return false;
-          if (SKIP_TAGS.has(el.tagName)) return false;
-          if (el.closest('[translate="no"],.notranslate,code,pre,nav,header,footer,aside[role="navigation"],.panvo-tr-line')) return false;
-          if (el.querySelector(SEL)) return false;
-          const txt = (el.innerText || '').trim();
-          return needsTranslate(txt);
-        };
-        let queue = [], flushing = false, active = true;
-        const flush = async () => {
-          if (flushing || !active || !queue.length || !window.__panvoTr?.batch) return;
-          flushing = true;
-          try {
-            while (queue.length && active) {
-              const batch = [];
-              let chars = 0;
-              while (queue.length && batch.length < 12 && chars < 1400) {
-                const el = queue.shift();
-                if (!el || !el.isConnected || el.dataset.panvoTr === 'done') continue;
-                const txt = (el.innerText || '').trim();
-                if (!needsTranslate(txt)) { el.dataset.panvoTr = 'skip'; continue; }
-                batch.push({ el, txt });
-                chars += txt.length;
-              }
-              if (!batch.length) continue;
-              const res = await window.__panvoTr.batch(batch.map(b => b.txt), TARGET).catch(() => null);
-              if (!active || !res || !Array.isArray(res.items)) continue;
-              batch.forEach((b, idx) => {
-                const tr = String(res.items[idx] || '').trim();
-                if (!tr || tr.toLowerCase() === b.txt.toLowerCase()) { b.el.dataset.panvoTr = 'skip'; return; }
-                b.el.dataset.panvoTr = 'done';
-                const old = b.el.querySelector(':scope > .panvo-tr-line');
-                if (old) old.remove();
-                const span = document.createElement('span');
-                span.className = 'panvo-tr-line';
-                span.setAttribute('translate', 'no');
-                span.textContent = tr;
-                b.el.appendChild(span);
-              });
-            }
-          } finally { flushing = false; }
-        };
-        const io = new IntersectionObserver(entries => {
-          if (!active) return;
-          let added = false;
-          for (const en of entries) {
-            if (!en.isIntersecting) continue;
-            io.unobserve(en.target);
-            if (en.target.dataset.panvoTr === 'queued') {
-              queue.push(en.target); added = true;
-            }
-          }
-          if (added) flush();
-        }, { rootMargin: '220px 0px' });
-        const scan = (root = document.body) => {
-          if (!root || !active) return;
-          const list = root.querySelectorAll ? root.querySelectorAll(SEL) : [];
-          for (const el of list) {
-            if (canTranslateEl(el)) {
-              el.dataset.panvoTr = 'queued';
-              io.observe(el);
-            }
-          }
-        };
-        let mutTimer = null;
-        const mo = new MutationObserver(() => {
-          if (!active) return;
-          clearTimeout(mutTimer);
-          mutTimer = setTimeout(() => scan(document.body), 500);
-        });
-        if (document.body) { scan(document.body); mo.observe(document.body, { childList: true, subtree: true }); }
-        window.__panvoPageTr = {
-          active: true,
-          destroy() {
-            active = false; this.active = false; queue = [];
-            try { io.disconnect(); mo.disconnect(); clearTimeout(mutTimer); } catch {}
-            document.querySelectorAll('.panvo-tr-line').forEach(n => n.remove());
-            document.querySelectorAll('[data-panvo-tr]').forEach(n => delete n.dataset.panvoTr);
-          },
-        };
-      })()`).catch(() => {});
-    } else {
-      wc.executeJavaScript('try { window.__panvoPageTr?.destroy?.(); } catch {}').catch(() => {});
-    }
+    wc.executeJavaScript(`(() => {
+      const root = document.documentElement;
+      if (root) {
+        root.removeAttribute('data-panvo-dark-adapt');
+        root.removeAttribute('data-panvo-video-dark');
+      }
+      try { window.__panvoPageTr?.destroy?.(); } catch {}
+    })()`).catch(() => {});
   }
 
   async function applyReaderMode(t, enable) {

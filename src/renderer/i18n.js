@@ -53,7 +53,7 @@ const UI_DICT_EN={
   '全局展示策略':'Global Display','默认向所有网站展示固定插件':'Show Pinned Extensions on All Sites','全局固定列表':'Global Pinned List',
   '暂无可固定的扩展':'No pinnable extensions','按网站独立固定':'Per-Site Pins','添加站点':'Add Site','暂无可选站点':'No available sites',
   '站点规则':'Site Rule','恢复默认':'Reset Default','正在加载…':'Loading…','正在读取…':'Loading…',
-  'AI 助理':'AI Assistant','Muse 助理':'Muse Assistant','未配置':'Not Configured','开始配置':'Start Setup','检测中…':'Checking…','AI 助理 (Muse) 一键配置':'AI Assistant (Muse) Setup',
+  'AI 助理':'AI Assistant','AI 插件助理':'AI Extension Assistant','未配置':'Not Configured','前往安装配置':'Install & Configure','开始配置':'Start Setup','检测中…':'Checking…','AI 插件助理（扩展桥接）':'AI Extension Assistant (Bridge)','AI 插件助理 (扩展桥接)':'AI Extension Assistant (Bridge)',
   '本地 MCP 服务':'Local MCP Server','启用本地 MCP 服务':'Enable Local MCP Server','服务状态':'Status','读取中…':'Loading…',
   '● 运行中':'● Running','已停止':'Stopped','监听端口':'Port','应用端口':'Apply Port','访问令牌':'Access Token',
   '令牌操作…':'Token…','复制令牌':'Copy Token','重新生成令牌':'Regenerate Token',
@@ -333,7 +333,7 @@ const UI_DICT_EN={
   '只读':'Read','交互':'Interact','网络':'Network','下载':'Downloads','脚本':'Eval','管理':'Admin',
   '复制令牌':'Copy Token','复制配置':'Copy Config','已启用':'Enabled','已停用':'Disabled','启用':'Enable','停用':'Disable','清缓存':'Clear Cache',
   '安全与权限控制':'Security & Permissions','危险操作二次确认':'Confirm Dangerous Actions','永久允许 AI 执行页面脚本':'Always Allow Page Scripts (eval)',
-  'AI 操作审计日志':'AI Audit Logs','按 AI 客户端筛选':'Filter by AI Client','客户端筛选':'Client Filter','全部 AI 客户端':'All AI Clients','最近操作记录':'Recent Activity',
+  'AI 操作审计日志':'AI Audit Logs','按 AI 客户端筛选':'Filter by AI Client','客户端筛选':'Client Filter','全部 AI 客户端':'All AI Clients','最近操作记录':'Recent Activity','最近操作记录（实时更新）':'Recent Activity (Live)','仅看慢调用 (≥800ms)':'Slow calls only (≥800ms)','MCP 调用性能监控':'MCP Performance Monitor','总调用':'Total','平均':'Avg','慢调用(≥800ms)':'Slow (≥800ms)','最慢工具：':'Slowest tools:','AI 助理（本地网关）':'AI Assistant (Local Gateway)','[本地网关]':'[Local Gateway]','当前版本更新说明':'Release Notes','个人账号':'Personal Account','个人账号容器':'Personal Account Containers','AI 专属隔离容器（统一承接个人助理与 MCP）':'Dedicated AI Containers (Assistants & MCP)','更换头像':'Change Avatar','在此容器打开窗口':'Open Window Here','暂无个人账号容器':'No personal account containers','点击更换头像':'Click to change avatar',
   '窗口、下载与隔离容器':'Windows, Downloads & Containers','运行中的协同窗口':'Active Collaborative Windows','AI 下载保存目录':'AI Download Folder','选择目录':'Choose Folder',
   'AI 默认隔离容器数据':'Default AI Container Data','10 分钟':'10 min','请输入 AI 客户端名称':'Please enter an AI client name','请至少勾选一项权限':'Select at least one permission',
   '每个令牌至少保留一项权限':'Keep at least one permission per token','已更新令牌权限':'Token permissions updated','已删除 AI 客户端':'AI client deleted',
@@ -373,6 +373,20 @@ const UI_DICT_EN={
   '新打开的 AI 窗口将默认收入侧边抽屉':'New AI windows will default to the side drawer',
   '新打开的 AI 窗口将默认固定在桌面':'New AI windows will default to desktop pinned PiP',
   '已交还 AI':'Returned to AI',
+  '搜索已安装插件…':'Search installed extensions…','安装本地 ▾':'Install Local ▾','安装 ZIP / CRX 压缩包':'Install ZIP / CRX Package',
+  '未找到匹配的已安装插件':'No matching installed extensions','尚未安装任何拓展插件':'No extensions installed yet','前往 Panvo 商店挑选':'Browse Panvo Store',
+  '运行中':'Running','已关闭':'Disabled','全局生效':'All Sites','选择网站生效':'Specific Sites','全局固定':'Pin Globally','选择网站':'Specific Sites','不固定':'Unpinned',
+  '打开详情页':'Open Details','重新启用':'Re-enable','权限':'Permissions','生效范围':'Site Access','插件固定':'Toolbar Pinning','窗口顶栏固定':'Pin to Title Bar',
+  '快捷键':'Shortcuts','在 Panvo 内':'In Panvo','该插件未声明快捷键命令':'No shortcut commands declared','请按下组合键…':'Press shortcut…','激活该扩展程序':'Activate the extension',
+  '在无痕窗口中启用':'Allow in Incognito','扩展 ID':'Extension ID','AI 容器':'AI Container','在 AI 容器窗口中启用插件':'Enable Extensions in AI Containers',
+  '搜索桌面/启动台网站，或输入域名如 github.com 添加…':'Search Desktop/Launchpad sites, or enter domain (e.g. github.com)…',
+  '桌面和启动台暂无匹配站点，可直接在上方输入域名添加':'No matching Desktop/Launchpad sites. Enter a domain above to add.',
+  '当前网站暂无生效的拓展程序':'No active extensions on this site','AI 容器已关闭拓展插件':'Extensions are disabled in AI containers',
+  '点击后按下组合键录制，按 Esc 取消':'Click and press keys to record (Esc to cancel)','清除快捷键':'Clear shortcut',
+  '已清除快捷键':'Shortcut cleared','已设为系统全局快捷键':'Set as global shortcut','已设为仅 Panvo 内生效':'Set as in-Panvo shortcut',
+  '已复制扩展 ID':'Extension ID copied','该插件未提供详情页或选项页':'No details or options page available','请输入有效域名，例如 github.com':'Enter a valid domain, e.g. github.com',
+  '已允许在 AI 容器窗口中使用拓展插件':'Extensions enabled in AI containers','已关闭 AI 容器窗口的拓展插件':'Extensions disabled in AI containers',
+  '已开启 AI 容器拓展插件':'Extensions enabled in AI containers','已关闭 AI 容器拓展插件':'Extensions disabled in AI containers',
 };
 const UI_DICT_TW={
   '通用':'一般','外观与壁纸':'外觀與桌布','桌面与程序坞':'桌面與 Dock','网络与代理':'網路與代理',
@@ -411,7 +425,7 @@ const UI_DICT_TW={
   '工具栏固定插件':'工具列釘選擴充功能','已安装扩展':'已安裝擴充功能','打开插件界面':'開啟擴充介面','移除扩展':'移除擴充功能',
   '全局展示策略':'全域顯示策略','默认向所有网站展示固定插件':'預設向所有網站顯示釘選擴充功能','全局固定列表':'全域釘選列表',
   '按网站独立固定':'依網站獨立釘選','添加站点':'新增網站','站点规则':'網站規則','恢复默认':'恢復預設',
-  'AI 助理':'AI 助理','Muse 助理':'Muse 助理','未配置':'未設定','开始配置':'開始設定','检测中…':'偵測中…','AI 助理 (Muse) 一键配置':'AI 助理 (Muse) 一鍵設定',
+  'AI 助理':'AI 助理','AI 插件助理':'AI 外掛助理','未配置':'未設定','前往安装配置':'前往安裝設定','开始配置':'開始設定','检测中…':'偵測中…','AI 插件助理（扩展桥接）':'AI 外掛助理（擴充橋接）','AI 插件助理 (扩展桥接)':'AI 外掛助理 (擴充橋接)',
   '本地 MCP 服务':'本機 MCP 服務','启用本地 MCP 服务':'啟用本機 MCP 服務','服务状态':'服務狀態','● 运行中':'● 執行中',
   '监听端口':'監聽連接埠','应用端口':'套用連接埠','访问令牌':'存取權杖','令牌操作…':'權杖操作…','复制令牌':'複製權杖','重新生成令牌':'重新產生權杖',
   '允许 AI 执行页面脚本 (browser_eval)':'允許 AI 執行頁面腳本 (browser_eval)',
@@ -636,7 +650,7 @@ const UI_DICT_TW={
   '只读':'唯讀','交互':'互動','网络':'網路','下载':'下載','脚本':'指令碼','管理':'管理',
   '复制令牌':'複製權杖','复制配置':'複製設定','已启用':'已啟用','已停用':'已停用','启用':'啟用','停用':'停用','清缓存':'清快取',
   '安全与权限控制':'安全與權限控制','危险操作二次确认':'危險操作二次確認','永久允许 AI 执行页面脚本':'永久允許 AI 執行頁面指令碼',
-  'AI 操作审计日志':'AI 操作稽核日誌','按 AI 客户端筛选':'依 AI 用戶端篩選','客户端筛选':'用戶端篩選','全部 AI 客户端':'全部 AI 用戶端','最近操作记录':'最近操作記錄',
+  'AI 操作审计日志':'AI 操作稽核日誌','按 AI 客户端筛选':'依 AI 用戶端篩選','客户端筛选':'用戶端篩選','全部 AI 客户端':'全部 AI 用戶端','最近操作记录':'最近操作記錄','最近操作記錄（即時更新）':'最近操作記錄（即時更新）','最近操作记录（实时更新）':'最近操作記錄（即時更新）','仅看慢调用 (≥800ms)':'僅看慢呼叫 (≥800ms)','MCP 调用性能监控':'MCP 呼叫效能監控','总调用':'總呼叫','慢调用(≥800ms)':'慢呼叫(≥800ms)','AI 助理（本地网关）':'AI 助理（本機閘道）','[本地网关]':'[本機閘道]','当前版本更新说明':'目前版本更新說明','个人账号':'個人帳號','个人账号容器':'個人帳號容器','AI 專屬隔離容器（統一承接個人助理與 MCP）':'AI 專屬隔離容器（統一承接個人助理與 MCP）','AI 专属隔离容器（统一承接个人助理与 MCP）':'AI 專屬隔離容器（統一承接個人助理與 MCP）','更换头像':'更換頭像','在此容器打开窗口':'在此容器開啟視窗','暂无个人账号容器':'暫無個人帳號容器','点击更换头像':'點擊更換頭像',
   '窗口、下载与隔离容器':'視窗、下載與隔離容器','运行中的协同窗口':'執行中的協同視窗','AI 下载保存目录':'AI 下載儲存目錄','选择目录':'選擇目錄',
   'AI 默认隔离容器数据':'AI 預設隔離容器資料','10 分钟':'10 分鐘','请输入 AI 客户端名称':'請輸入 AI 用戶端名稱','请至少勾选一项权限':'請至少勾選一項權限',
   '每个令牌至少保留一项权限':'每個權杖至少保留一項權限','已更新令牌权限':'已更新權杖權限','已删除 AI 客户端':'已刪除 AI 用戶端',
@@ -676,6 +690,20 @@ const UI_DICT_TW={
   '新打开的 AI 窗口将默认收入侧边抽屉':'新開啟的 AI 視窗將預設收入側邊抽屜',
   '新打开的 AI 窗口将默认固定在桌面':'新開啟的 AI 視窗將預設固定在桌面',
   '已交还 AI':'已交還 AI',
+  '搜索已安装插件…':'搜尋已安裝擴充…','安装本地 ▾':'安裝本機 ▾','安装 ZIP / CRX 压缩包':'安裝 ZIP / CRX 壓縮檔',
+  '未找到匹配的已安装插件':'找不到符合的已安裝擴充','尚未安装任何拓展插件':'尚未安裝任何擴充功能','前往 Panvo 商店挑选':'前往 Panvo 商店挑選',
+  '运行中':'執行中','已关闭':'已關閉','全局生效':'全域生效','选择网站生效':'選擇網站生效','全局固定':'全域釘選','选择网站':'選擇網站','不固定':'不釘選',
+  '打开详情页':'開啟詳情頁','重新启用':'重新啟用','权限':'權限','生效范围':'生效範圍','插件固定':'擴充釘選','窗口顶栏固定':'視窗頂欄釘選',
+  '快捷键':'快速鍵','在 Panvo 内':'在 Panvo 內','该插件未声明快捷键命令':'此擴充未宣告快速鍵指令','请按下组合键…':'請按下組合鍵…','激活该扩展程序':'啟用此擴充功能',
+  '在无痕窗口中启用':'在無痕視窗中啟用','扩展 ID':'擴充 ID','AI 容器':'AI 容器','在 AI 容器窗口中启用插件':'在 AI 容器視窗中啟用擴充',
+  '搜索桌面/启动台网站，或输入域名如 github.com 添加…':'搜尋桌面/啟動台網站，或輸入網域如 github.com 新增…',
+  '桌面和启动台暂无匹配站点，可直接在上方输入域名添加':'桌面與啟動台暫無符合站點，可直接在上方輸入網域新增',
+  '当前网站暂无生效的拓展程序':'目前網站暫無生效的擴充功能','AI 容器已关闭拓展插件':'AI 容器已關閉擴充功能',
+  '点击后按下组合键录制，按 Esc 取消':'點擊後按下組合鍵錄製，按 Esc 取消','清除快捷键':'清除快速鍵',
+  '已清除快捷键':'已清除快速鍵','已设为系统全局快捷键':'已設為系統全域快速鍵','已设为仅 Panvo 内生效':'已設為僅 Panvo 內生效',
+  '已复制扩展 ID':'已複製擴充 ID','该插件未提供详情页或选项页':'此擴充未提供詳情頁或選項頁','请输入有效域名，例如 github.com':'請輸入有效網域，例如 github.com',
+  '已允许在 AI 容器窗口中使用拓展插件':'已允許在 AI 容器視窗中使用擴充功能','已关闭 AI 容器窗口的拓展插件':'已關閉 AI 容器視窗的擴充功能',
+  '已开启 AI 容器拓展插件':'已開啟 AI 容器擴充功能','已关闭 AI 容器拓展插件':'已關閉 AI 容器擴充功能',
 };
 function translateStr(raw,lang){
   if(!raw||lang==='zh-CN')return raw;
@@ -708,6 +736,7 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^永久删除「(.+)」？$/)))return lead+'Permanently delete "'+m[1]+'"?'+tail;
     if((m=trimmed.match(/^搜索\s*(\d+\+?)\s*网站(?:\.\.\.|…)?$/)))return lead+'Search '+m[1]+' sites…'+tail;
     if((m=trimmed.match(/^已添加\s*(\d+)\s*个网站到桌面$/)))return lead+m[1]+(m[1]==='1'?' site':' sites')+' added to desktop'+tail;
+    if((m=trimmed.match(/^已添加\s+(.+)$/)))return lead+'Added '+m[1]+tail;
     if((m=trimmed.match(/^(\d+)\s*个网站$/)))return lead+m[1]+(m[1]==='1'?' site':' sites')+tail;
     if((m=trimmed.match(/^探索\s*(\d+\+?)\s*精选网页应用$/)))return lead+'Explore '+m[1]+' Curated Web Apps'+tail;
     if((m=trimmed.match(/^(\d+)\s*个精选\s*GitHub\s*开源扩展$/)))return lead+m[1]+' curated GitHub extensions'+tail;
@@ -724,6 +753,7 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^删除失败：(.*)$/)))return lead+'Delete failed: '+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^移除失败：(.*)$/)))return lead+'Remove failed: '+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^操作失败：(.*)$/)))return lead+'Action failed: '+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^保存失败：(.*)$/)))return lead+'Save failed: '+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^上游同步失败：(.*)$/)))return lead+'Upstream sync failed: '+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^打开小窗失败：(.*)$/)))return lead+'Failed to open side panel: '+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^已同步 GitHub 上游，共收录\s*(\d+)\s*款高星开源插件$/)))return lead+'Synced from GitHub: '+m[1]+' open-source extensions'+tail;
@@ -792,6 +822,15 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^桌面固定:\s*(\d+)$/)))return lead+'Pinned: '+m[1]+tail;
     if((m=trimmed.match(/^休眠保活中:\s*(\d+)$/)))return lead+'Sleeping: '+m[1]+tail;
     if((m=trimmed.match(/^当前有\s*(\d+)\s*个 AI 小窗固定在桌面，可点上方按钮一键收进抽屉。$/)))return lead+m[1]+' AI window(s) pinned on desktop. Click above to collapse all into the drawer.'+tail;
+    if((m=trimmed.match(/^已安装插件（(\d+)）$/)))return lead+'Installed Extensions ('+m[1]+')'+tail;
+    if((m=trimmed.match(/^快捷键（(\d+)）$/)))return lead+'Shortcuts ('+m[1]+')'+tail;
+    if((m=trimmed.match(/^仅\s*(\d+)\s*个网站$/)))return lead+m[1]+(m[1]==='1'?' site':' sites')+tail;
+    if((m=trimmed.match(/^固定\s*(\d+)\s*站$/)))return lead+'Pinned ('+m[1]+')'+tail;
+    if((m=trimmed.match(/^(.+)\s+等\s*(\d+)\s*项$/)))return lead+m[1]+' +'+m[2]+tail;
+    if((m=trimmed.match(/^已绑定快捷键\s+(.+)$/)))return lead+'Shortcut set: '+m[1]+tail;
+    if((m=trimmed.match(/^已启用「(.+)」$/)))return lead+'Enabled "'+m[1]+'"'+tail;
+    if((m=trimmed.match(/^已关闭「(.+)」$/)))return lead+'Disabled "'+m[1]+'"'+tail;
+    if((m=trimmed.match(/^「(.+)」已移入回收站，可随时恢复$/)))return lead+'"'+m[1]+'" moved to Trash and can be restored anytime'+tail;
     if((m=trimmed.match(/^([^·]+?)\s*·\s*(.+)$/))){const lhs=translateStr(m[1],lang),rhs=translateStr(m[2],lang);if(lhs!==m[1]||rhs!==m[2])return lead+lhs+' · '+rhs+tail;}
   }else if(lang==='zh-TW'){
     let m;
@@ -811,6 +850,7 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^永久删除「(.+)」？$/)))return lead+'永久刪除「'+m[1]+'」？'+tail;
     if((m=trimmed.match(/^搜索\s*(\d+\+?)\s*网站(?:\.\.\.|…)?$/)))return lead+'搜尋 '+m[1]+' 網站…'+tail;
     if((m=trimmed.match(/^已添加\s*(\d+)\s*个网站到桌面$/)))return lead+'已加入 '+m[1]+' 個網站到桌面'+tail;
+    if((m=trimmed.match(/^已添加\s+(.+)$/)))return lead+'已新增 '+m[1]+tail;
     if((m=trimmed.match(/^(\d+)\s*个网站$/)))return lead+m[1]+' 個網站'+tail;
     if((m=trimmed.match(/^探索\s*(\d+\+?)\s*精选网页应用$/)))return lead+'探索 '+m[1]+' 精選網頁應用'+tail;
     if((m=trimmed.match(/^(\d+)\s*个精选\s*GitHub\s*开源扩展$/)))return lead+m[1]+' 個精選 GitHub 開源擴充功能'+tail;
@@ -827,6 +867,7 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^删除失败：(.*)$/)))return lead+'刪除失敗：'+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^移除失败：(.*)$/)))return lead+'移除失敗：'+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^操作失败：(.*)$/)))return lead+'操作失敗：'+translateStr(m[1],lang)+tail;
+    if((m=trimmed.match(/^保存失败：(.*)$/)))return lead+'儲存失敗：'+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^上游同步失败：(.*)$/)))return lead+'上游同步失敗：'+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^打开小窗失败：(.*)$/)))return lead+'開啟小窗失敗：'+translateStr(m[1],lang)+tail;
     if((m=trimmed.match(/^已同步 GitHub 上游，共收录\s*(\d+)\s*款高星开源插件$/)))return lead+'已同步 GitHub 上游，共收錄 '+m[1]+' 款高星開源擴充'+tail;
@@ -887,6 +928,15 @@ function translateStr(raw,lang){
     if((m=trimmed.match(/^桌面固定:\s*(\d+)$/)))return lead+'桌面固定: '+m[1]+tail;
     if((m=trimmed.match(/^休眠保活中:\s*(\d+)$/)))return lead+'休眠保活中: '+m[1]+tail;
     if((m=trimmed.match(/^当前有\s*(\d+)\s*个 AI 小窗固定在桌面，可点上方按钮一键收进抽屉。$/)))return lead+'目前有 '+m[1]+' 個 AI 小窗固定在桌面，可點上方按鈕一鍵收進抽屜。'+tail;
+    if((m=trimmed.match(/^已安装插件（(\d+)）$/)))return lead+'已安裝擴充（'+m[1]+'）'+tail;
+    if((m=trimmed.match(/^快捷键（(\d+)）$/)))return lead+'快速鍵（'+m[1]+'）'+tail;
+    if((m=trimmed.match(/^仅\s*(\d+)\s*个网站$/)))return lead+'僅 '+m[1]+' 個網站'+tail;
+    if((m=trimmed.match(/^固定\s*(\d+)\s*站$/)))return lead+'釘選 '+m[1]+' 站'+tail;
+    if((m=trimmed.match(/^(.+)\s+等\s*(\d+)\s*项$/)))return lead+m[1]+' 等 '+m[2]+' 項'+tail;
+    if((m=trimmed.match(/^已绑定快捷键\s+(.+)$/)))return lead+'已綁定快速鍵 '+m[1]+tail;
+    if((m=trimmed.match(/^已启用「(.+)」$/)))return lead+'已啟用「'+m[1]+'」'+tail;
+    if((m=trimmed.match(/^已关闭「(.+)」$/)))return lead+'已關閉「'+m[1]+'」'+tail;
+    if((m=trimmed.match(/^「(.+)」已移入回收站，可随时恢复$/)))return lead+'「'+m[1]+'」已移至垃圾桶，可隨時還原'+tail;
     if((m=trimmed.match(/^([^·]+?)\s*·\s*(.+)$/))){const lhs=translateStr(m[1],lang),rhs=translateStr(m[2],lang);if(lhs!==m[1]||rhs!==m[2])return lead+lhs+' · '+rhs+tail;}
   }
   return raw;

@@ -433,7 +433,8 @@ function registerWindowsIpc(ctx) {
   ipcMain.on('win:navigate', (e, id, text) => {
     const t = ctx.wins.get(id); if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) return;
     t._allowCrossNavUntil = Date.now() + 2500;
-    const u = ctx.normalizeInput(text);
+    const rawUrl = ctx.normalizeInput(text);
+    const u = (!t.aiManaged && ctx.maybeUpgradeHttpsFirst?.(rawUrl)) || rawUrl;
     const k = ctx.siteKeyOf(u);
     if (k) t.siteKey = k;
     if (ctx.store?.settings?.perfPreconnect !== false) ctx.preconnectForUrl(t.view.webContents.session, u);

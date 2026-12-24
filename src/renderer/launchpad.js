@@ -830,7 +830,20 @@ function renderLaunchpad(q,noAnim=false){
   $('#catm-ok').onclick=()=>{const v=$('#catm-in').value.trim();const fn=catModalCb;catModalCb=null;closeModal('#catmodal');if(v&&fn)fn(v)};
   $('#catm-in')?.addEventListener('keydown',e=>{if(e.key==='Enter')$('#catm-ok').click()});
 })();
-let storeFilter='all',storeQuery='',storeView='browse',storeHealthMap={},storeChecking=false,storeFeedUrl='',storeHideDead=false,storeExtCat='all';
+let storeFilter='all',storeQuery='',storeView='browse',storeHealthMap={},storeChecking=false,storeFeedUrl='',storeHideDead=false,storeExtCat='all',storeDiscoverPicks=[],storeCarouselTimer=null;
+function clearStoreCarouselTimer(){if(storeCarouselTimer){clearInterval(storeCarouselTimer);storeCarouselTimer=null;}}
+const STORE_CAT_ICONS={
+  '全部':'sparkles','浏览器插件':'puzzle','搜索门户':'search','视频':'play-circle','音乐':'music',
+  '社交':'users','购物':'store','新闻资讯':'file-text','生活服务':'sun','旅行出行':'globe',
+  '学习教育':'book-open','办公效率':'clipboard-check','在线工具':'sliders-horizontal',
+  'AI工具':'bot','开发':'code-2','设计':'palette','游戏':'zap','财经':'layers','健康':'shield','资源下载':'download'
+};
+function pickRandomStoreSites(list,count=8){
+  const pool=(Array.isArray(list)?list:[]).filter(s=>s&&s.url&&s.name);
+  const arr=pool.slice();
+  for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]];}
+  return arr.slice(0,Math.min(count,arr.length));
+}
 const EXT_STORE_CATS_FALLBACK=[
   {id:'all',label:'全部',icon:'layout-grid'},
   {id:'featured',label:'精选推荐',icon:'sparkles'},
@@ -914,7 +927,7 @@ async function renderStoreApp(body,forceReload=false){
           <button class="ws-clr" id="wsa-clr" title="清除">×</button>
         </div>
         <div class="wsapp-cats" id="wsa-cats">
-          ${cats.map(([c,n])=>`<button class="wsapp-cat ${storeView==='browse'&&c===storeCat?'on':''}" data-cat="${esc(c)}"><span>${esc(c)}</span><span class="cnt">${n}</span></button>`).join('')}
+          ${cats.map(([c,n])=>`<button class="wsapp-cat ${storeView==='browse'&&c===storeCat?'on':''}" data-cat="${esc(c)}"><span class="wsapp-cat-ic">${svg(STORE_CAT_ICONS[c]||'globe',14)}</span><span class="wsapp-cat-lbl">${esc(c)}</span><span class="cnt">${n}</span></button>`).join('')}
         </div>
         <div class="wsapp-foot">
           <button class="wsapp-mgr-btn ${storeView==='manage'?'on':''}" id="wsa-mgr-btn">${svg('sliders-horizontal',14)}<span>商店管理</span></button>
@@ -955,49 +968,54 @@ async function renderStoreApp(body,forceReload=false){
     if(windows.has('sys:store'))renderStoreApp(body,false);
   };
   const renderManage=()=>{
+    clearStoreCarouselTimer();
     if(io){io.disconnect();io=null}
     hdRight.style.display='none';
-    body.querySelector('#wsa-title').innerHTML='商店管理<small>有效性检测 · 收录与更新</small>';
+    body.querySelector('#wsa-title').innerHTML='商店管理';
     const vals=Object.values(storeHealthMap||{});
     const okN=vals.filter(v=>v?.status==='ok').length,deadN=vals.filter(v=>v?.status==='dead').length;
-    const catOpts=[...catCounts.keys()];
+    const canChkCat=storeCat&&storeCat!=='全部'&&storeCat!=='浏览器插件';
+    const statText=vals.length?`可用 ${okN} · 失效 ${deadN}`:'未检测';
     scrollEl.innerHTML=`<div class="wsapp-mgr">
-      <div class="wsapp-msec">
-        <h4>网站有效性检测</h4>
-        <p class="sub">使用系统代理/智能分流并发检测站点连通性。当前已检测 <b>${vals.length}</b> 个（🟢 可用 ${okN} · 🔴 疑似失效 ${deadN}）</p>
-        <div class="wsapp-mrow" style="margin-bottom:12px">
-          <button class="btn" id="wsm-chk-cat" style="padding:7px 14px;font-size:12.5px" ${storeChecking?'disabled':''}>检测「${esc(storeCat)}」分类</button>
-          <button class="btn ghost" id="wsm-chk-all" style="padding:7px 14px;font-size:12.5px" ${storeChecking?'disabled':''}>检测全部 ${storeData.length} 个网站</button>
-          <button class="btn ghost" id="wsm-chk-clr" style="padding:7px 12px;font-size:12.5px">清除检测记录</button>
+      <div class="set-sec">网站可用性</div>
+      <div class="wsapp-mgroup">
+        <div class="wsapp-mrow-item">
+          <div class="wsapp-mlbl"><span>连通性检测</span><span class="wsapp-mstat">${statText}</span></div>
+          <div class="wsapp-macts">
+            ${canChkCat?`<button class="wsapp-mbtn" id="wsm-chk-cat" ${storeChecking?'disabled':''}>检测「${esc(storeCat)}」</button>`:''}
+            <button class="wsapp-mbtn pri" id="wsm-chk-all" ${storeChecking?'disabled':''}>检测全部 (${storeData.length})</button>
+            ${vals.length?`<button class="wsapp-mbtn" id="wsm-chk-clr">清除</button>`:''}
+          </div>
         </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;padding-top:10px;border-top:1px solid var(--line)">
-          <div><div style="font-size:13px;font-weight:500">自动隐藏疑似失效网站</div><div style="font-size:11.5px;color:var(--muted)">开启后，商店列表会自动过滤已检出失效的网站</div></div>
+        <div class="wsapp-mrow-item">
+          <div class="wsapp-mlbl"><span>自动隐藏失效网站</span></div>
           <div class="gswitch ${storeHideDead?'on':''}" id="wsm-hide-dead" role="switch"><i></i></div>
         </div>
       </div>
-      <div class="wsapp-msec">
-        <h4>网站目录源与备份</h4>
-        <p class="sub">默认使用内置精选目录，也可一键叠加 GitHub 开源导航源或自建 JSON / WebStack YAML 订阅链接</p>
+      <div class="set-sec">目录来源</div>
+      <div class="wsapp-mgroup">
         <div class="wsapp-sources">
           <button class="wsapp-src-card ${!storeFeedUrl?'on':''}" data-feed-preset="">
-            <div><b>仅内置精选目录</b><small>本地离线 727 个精选中文网站</small></div>
+            <div><b>内置精选</b><small>${storeData.length} 个中文网站</small></div>
             <span class="wsapp-src-pill">${!storeFeedUrl?'使用中':'切换'}</span>
           </button>
           <button class="wsapp-src-card ${storeFeedUrl.includes('WebStack-Hugo')?'on':''}" data-feed-preset="https://raw.githubusercontent.com/shenweiyan/WebStack-Hugo/main/exampleSite/data/webstack.yml">
-            <div><b>WebStack 经典导航</b><small>GitHub 开源 · 自动增量合并</small></div>
+            <div><b>WebStack 导航</b><small>GitHub 开源增量</small></div>
             <span class="wsapp-src-pill">${storeFeedUrl.includes('WebStack-Hugo')?'使用中':'同步'}</span>
           </button>
         </div>
-        <div style="font-size:12px;font-weight:600;margin-bottom:6px;color:var(--muted)">自定义订阅源（可选）</div>
-        <div class="wsapp-mrow">
-          <input id="wsm-feed" value="${esc(storeFeedUrl)}" placeholder="粘贴自建 store.json 或 webstack.yml 链接…" style="flex:1;min-width:220px;padding:8px 11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:12.5px;outline:0">
-          <button class="btn" id="wsm-sync-btn" style="padding:7px 16px;font-size:12.5px;flex:none">立即更新</button>
+        <div class="wsapp-mrow-item">
+          <input class="wsapp-minput" id="wsm-feed" value="${esc(storeFeedUrl)}" placeholder="自定义 store.json 或 webstack.yml 订阅链接…">
+          <button class="wsapp-mbtn pri" id="wsm-sync-btn">更新</button>
         </div>
-        <div class="wsapp-subrow">
-          <div><div style="font-size:13px;font-weight:500">本地 JSON 目录导入与导出</div><div style="font-size:11.5px;color:var(--muted)">可导出当前目录备份分享，或导入本地 JSON 合并</div></div>
-          <div style="display:flex;gap:8px;flex:none">
-            <button class="btn ghost" id="wsm-imp-btn" style="padding:6px 13px;font-size:12px">导入…</button>
-            <button class="btn ghost" id="wsm-exp-btn" style="padding:6px 13px;font-size:12px">导出…</button>
+      </div>
+      <div class="set-sec">备份与恢复</div>
+      <div class="wsapp-mgroup">
+        <div class="wsapp-mrow-item">
+          <div class="wsapp-mlbl"><span>本地 JSON 目录</span></div>
+          <div class="wsapp-macts">
+            <button class="wsapp-mbtn" id="wsm-imp-btn">导入</button>
+            <button class="wsapp-mbtn" id="wsm-exp-btn">导出</button>
           </div>
         </div>
       </div>
@@ -1006,17 +1024,17 @@ async function renderStoreApp(body,forceReload=false){
       scrollEl.querySelector('#wsm-feed').value=btn.dataset.feedPreset;
       scrollEl.querySelector('#wsm-sync-btn').click();
     });
-    scrollEl.querySelector('#wsm-chk-cat').onclick=()=>{
-      const urls=storeData.filter(s=>storeCat==='全部'||(s.categoryName||s.category)===storeCat).map(s=>s.url);
+    scrollEl.querySelector('#wsm-chk-cat')?.addEventListener('click',()=>{
+      const urls=storeData.filter(s=>(s.categoryName||s.category)===storeCat).map(s=>s.url);
       storeView='browse';renderStoreApp(body,false).then(()=>runHealthCheck(urls));
-    };
-    scrollEl.querySelector('#wsm-chk-all').onclick=()=>{
+    });
+    scrollEl.querySelector('#wsm-chk-all')?.addEventListener('click',()=>{
       const urls=storeData.map(s=>s.url);
       storeView='browse';renderStoreApp(body,false).then(()=>runHealthCheck(urls));
-    };
-    scrollEl.querySelector('#wsm-chk-clr').onclick=async()=>{
+    });
+    scrollEl.querySelector('#wsm-chk-clr')?.addEventListener('click',async()=>{
       await api.storeClearHealth();storeHealthMap={};toast('已清除全部检测记录');renderManage();
-    };
+    });
     scrollEl.querySelector('#wsm-hide-dead').onclick=async e=>{
       storeHideDead=!storeHideDead;
       e.currentTarget.classList.toggle('on',storeHideDead);
@@ -1029,7 +1047,7 @@ async function renderStoreApp(body,forceReload=false){
       const btn=scrollEl.querySelector('#wsm-sync-btn');
       btn.disabled=true;btn.textContent='更新中…';
       const r=await api.storeSyncRemote(u);
-      btn.disabled=false;btn.textContent='立即更新';
+      btn.disabled=false;btn.textContent='更新';
       if(r?.ok){
         storeData=r.catalog.sites;storeFeedUrl=r.catalog.feedUrl||'';
         if(store?.settings)store.settings.storeFeedUrl=storeFeedUrl;
@@ -1048,6 +1066,7 @@ async function renderStoreApp(body,forceReload=false){
     if(typeof translateDOM==='function')translateDOM(scrollEl);
   };
   const renderList=()=>{
+    clearStoreCarouselTimer();
     if(storeView==='manage'){renderManage();return}
     hdRight.style.display='flex';
     if(io){io.disconnect();io=null}
@@ -1073,46 +1092,45 @@ async function renderStoreApp(body,forceReload=false){
       });
       const exts=baseExts.filter(x=>matchExtCat(x,storeExtCat));
       body.querySelector('#wsa-title').innerHTML=`浏览器插件<small>${exts.length} 个扩展</small>`;
-      const bSt='color:#fff;height:30px;padding:0 13px;border-radius:9px;font-size:12.5px;';
       scrollEl.innerHTML=`
-        <div class="wsapp-hero" style="background:linear-gradient(135deg,#0f766e 0%,#0284c7 55%,#4f46e5 100%)">
-          <div class="h-tag">BROWSER EXTENSIONS · CHROME WEB STORE</div>
-          <style>#wse-cws-in::placeholder{color:rgba(255,255,255,.78)}</style>
-          <h4>中文浏览器插件商店</h4>
-          <p>原版直装 · 扩展商店</p>
-          <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;position:relative;z-index:1;flex-wrap:wrap">
-            <input id="wse-cws-in" placeholder="粘贴 Chrome 商店链接或 32 位 ID 一键安装" style="flex:1;min-width:240px;height:34px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.16);color:#fff;font-size:12.5px;outline:0;backdrop-filter:blur(8px)">
-            <button class="btn ghost sm" id="wse-cws-btn" style="background:#fff;color:#0f172a;border:0;height:34px;padding:0 16px;border-radius:10px;font-size:12.5px;font-weight:700;flex:none">一键安装</button>
+        <div class="wse-bar">
+          <div class="wse-cws-row">
+            <input id="wse-cws-in" class="wse-cws-in" placeholder="粘贴 Chrome 应用商店链接或 32 位 ID 直接安装…">
+            <button type="button" class="wse-cws-btn" id="wse-cws-btn">安装</button>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;position:relative;z-index:1">
-            <button class="btn ghost sm" id="wse-cws-browse" style="${bSt}background:rgba(255,255,255,.26);border:1px solid rgba(255,255,255,.38);font-weight:600">浏览 Chrome 应用商店</button>
-            <button class="btn ghost sm" id="wse-zip" style="${bSt}background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.3)">安装本地 ZIP/CRX</button>
-            <button class="btn ghost sm" id="wse-dir" style="${bSt}background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.3)">加载本地目录</button>
+          <div class="wse-quick-row">
+            <button type="button" class="wse-qbtn" id="wse-cws-browse">${svg('external-link',12)}<span>Chrome 应用商店</span></button>
+            <button type="button" class="wse-qbtn" id="wse-zip">${svg('upload',12)}<span>导入 ZIP / CRX</span></button>
+            <button type="button" class="wse-qbtn" id="wse-dir">${svg('folder-open',12)}<span>加载本地目录</span></button>
           </div>
         </div>
-        <div id="wse-cat-tabs" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+        <div id="wse-cat-tabs" class="wse-cat-tabs">
           ${extCategories.map(c=>{
             const cnt=baseExts.filter(x=>matchExtCat(x,c.id)).length;
             const on=storeExtCat===c.id;
-            return `<button type="button" data-ext-cat="${esc(c.id)}" style="display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 12px;border-radius:999px;border:1px solid ${on?'transparent':'var(--line)'};background:${on?'#007aff':'var(--card)'};color:${on?'#fff':'var(--ink)'};font-size:12.5px;font-weight:${on?'600':'500'};cursor:pointer;transition:background .14s,color .14s,border-color .14s">${svg(c.icon||'layout-grid',13)}<span>${esc(c.label)}</span><span style="font-size:11px;opacity:${on?'.88':'.55'};font-variant-numeric:tabular-nums">${cnt}</span></button>`;
+            return `<button type="button" class="wse-cat-pill${on?' on':''}" data-ext-cat="${esc(c.id)}">${svg(c.icon||'layout-grid',13)}<span>${esc(c.label)}</span><span class="cnt">${cnt}</span></button>`;
           }).join('')}
         </div>
-        ${exts.length?`<div class="wsapp-grid">${exts.map(x=>{
+        ${exts.length?`<div class="wse-grid">${exts.map(x=>{
           const safeCol=/^#[0-9a-f]{3,8}$/i.test(String(x.color||''))?x.color:'#6366f1';
           const rawIcon=x.iconDataUrl||x.iconUrl||installedIconMap.get(x.loadedId||'')||installedIconMap.get(String(x.cwsId||'').toLowerCase())||'';
           const safeIcon=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(rawIcon||''))?rawIcon:'';
           const iconHtml=`<div class="tile" style="background:${safeCol};color:#fff;box-shadow:0 4px 12px ${safeCol}44;position:relative;overflow:hidden"><span class="ext-ic-fb" style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;position:relative;z-index:1;color:#fff">${svg(x.icon||'puzzle',22)}</span>${safeIcon?`<img class="ext-ic-img" src="${esc(safeIcon)}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</div>`;
-          const spBadge=x.supportsSidePanel?'<span class="vpn-tag">小窗</span>':'';
+          const spBadge=x.supportsSidePanel?'<span class="wse-tag sp">小窗</span>':'';
+          const osBadge=x.openSource?'<span class="wse-tag os">开源</span>':'';
+          const catBadge=x.tag?`<span class="wse-tag">${esc(x.tag)}</span>`:'';
+          const verBadge=x.version?`<span class="wsapp-hdot ok">v${esc(x.version)}</span>`:'';
           const actHtml=x.installed
             ?`<span class="act added" style="pointer-events:none;cursor:default">已安装</span><button class="act" data-ext-manage="1">去管理</button>`
             :`<button class="act" data-ext-act="${esc(x.id)}" data-ext-cws="${esc(x.cwsId||'')}">安装</button>`;
-          return `<div class="wsapp-card" data-ext-home="${esc(x.home||'')}">
+          return `<div class="wse-card" data-ext-home="${esc(x.home||'')}">
             ${iconHtml}
             <div class="meta">
-              <div class="name"><span>${esc(x.name)}</span><span class="wsapp-cust-tag">Chrome 原版</span>${spBadge}${x.version?`<span class="wsapp-hdot ok">v${esc(x.version)}</span>`:''}</div>
+              <div class="name"><span>${esc(x.name)}</span>${verBadge}</div>
               <div class="desc" title="${esc(x.desc)}">${esc(x.desc)}</div>
+              <div class="wse-tags">${catBadge}${osBadge}${spBadge}<span class="wse-tag cws">Chrome 原版</span></div>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;flex:none">${actHtml}</div>
+            <div class="wse-acts">${actHtml}</div>
           </div>`;
         }).join('')}</div>`:'<div class="wsapp-empty">没有找到匹配的浏览器插件</div>'}`;
       scrollEl.querySelectorAll('img.ext-ic-img').forEach(img=>{
@@ -1147,7 +1165,7 @@ async function renderStoreApp(body,forceReload=false){
           syncExtAfterAction();
           renderStoreApp(body,false);
         }else{
-          if(cwsBtn){cwsBtn.disabled=false;cwsBtn.textContent='一键安装'}
+          if(cwsBtn){cwsBtn.disabled=false;cwsBtn.textContent='安装'}
           toast('安装失败：'+(r?.error||'请检查链接/ID 或网络代理设置'));
         }
       };
@@ -1219,17 +1237,31 @@ async function renderStoreApp(body,forceReload=false){
     body.querySelector('#wsa-foot').textContent=`已添加 ${(store.bookmarks||[]).filter(b=>b.onDesktop).length} 个网站到桌面`;
     let heroHTML='';
     if(storeCat==='全部'&&!q&&storeFilter==='all'){
-      const picks=['DeepSeek','GitHub','哔哩哔哩','QQ音乐'].map(n=>storeData.find(s=>s.name===n)).filter(Boolean);
-      const showPicks=picks.length>=4?picks:storeData.slice(0,4);
-      heroHTML=`<div class="wsapp-hero">
-        <div class="h-tag">精选推荐 · WEB STORE</div>
-        <h4>探索 ${storeData.length}+ 精选网页应用</h4>
-        <p>一键添加到桌面，以 macOS 独立窗口形态沉浸使用</p>
-        <div class="wsapp-hero-row">${showPicks.map(s=>`
-          <div class="wsapp-hcard" data-hurl="${esc(s.url)}" data-hname="${esc(s.name)}">
-            ${tileHTML(s.name,s.url)}
-            <div style="min-width:0;flex:1"><b>${esc(s.name)}</b><small>${esc(s.categoryName||s.category||'精选')}</small></div>
-          </div>`).join('')}</div>
+      if(!storeDiscoverPicks.length)storeDiscoverPicks=pickRandomStoreSites(storeData,9);
+      heroHTML=`<div class="ws-discover">
+        <div class="ws-disc-hd">
+          <span class="ws-disc-title">今日推荐</span>
+          <div class="ws-disc-ctl">
+            <button type="button" class="ws-disc-btn" id="wsa-disc-shuffle">${svg('rotate-cw',12)}<span>换一批</span></button>
+            <button type="button" class="ws-disc-btn ws-disc-nav" id="wsa-disc-prev" title="向左滚动">${svg('chevron-left',14)}</button>
+            <button type="button" class="ws-disc-btn ws-disc-nav" id="wsa-disc-next" title="向右滚动">${svg('chevron-right',14)}</button>
+          </div>
+        </div>
+        <div class="ws-carousel" id="wsa-carousel">${storeDiscoverPicks.map(s=>{
+          const isAdded=added.has(normalizeBookmarkUrl(s.url));
+          const host=(()=>{try{return new URL(s.url).hostname.replace(/^www\./,'')}catch{return ''}})();
+          return `<div class="ws-fcard" data-hurl="${esc(s.url)}" data-hname="${esc(s.name)}">
+            <div class="ws-fcard-top">
+              ${tileHTML(s.name,s.url)}
+              <div style="min-width:0;flex:1"><b>${esc(s.name)}</b><span class="ws-fcard-cat">${esc(s.categoryName||s.category||'精选')}</span></div>
+            </div>
+            <div class="ws-fcard-desc">${esc(s.description||s.url)}</div>
+            <div class="ws-fcard-foot">
+              <span class="ws-fcard-host">${esc(host)}</span>
+              <button type="button" class="act${isAdded?' added':''}" data-fact-url="${esc(s.url)}" data-fact-name="${esc(s.name)}">${isAdded?'打开':'获取'}</button>
+            </div>
+          </div>`;
+        }).join('')}</div>
       </div>`;
     }
     if(!filtered.length){
@@ -1238,8 +1270,52 @@ async function renderStoreApp(body,forceReload=false){
       return;
     }
     scrollEl.innerHTML=heroHTML+`<div class="wsapp-grid" id="wsa-grid"></div><div class="wsapp-more-sentinel" style="height:24px"></div>`;
-    scrollEl.querySelectorAll('.wsapp-hcard').forEach(el=>el.onclick=()=>openWeb(el.dataset.hurl,el.dataset.hname,false,el));
-    const heroEl=scrollEl.querySelector('.wsapp-hero');
+    const carouselEl=scrollEl.querySelector('#wsa-carousel');
+    const discWrap=scrollEl.querySelector('.ws-discover');
+    let discPaused=false;
+    const getCarouselStep=()=>((carouselEl?.querySelector('.ws-fcard')?.offsetWidth)||248)+12;
+    const startCarouselAuto=()=>{
+      clearStoreCarouselTimer();
+      if(!carouselEl)return;
+      storeCarouselTimer=setInterval(()=>{
+        if(!carouselEl.isConnected||!windows.has('sys:store')){clearStoreCarouselTimer();return;}
+        if(discPaused||document.hidden||carouselEl.scrollWidth<=carouselEl.clientWidth+4)return;
+        if(carouselEl.scrollLeft+carouselEl.clientWidth>=carouselEl.scrollWidth-8){
+          carouselEl.scrollTo({left:0,behavior:'smooth'});
+        }else{
+          carouselEl.scrollBy({left:getCarouselStep(),behavior:'smooth'});
+        }
+      },3500);
+    };
+    if(carouselEl){
+      discWrap?.addEventListener('mouseenter',()=>{discPaused=true;});
+      discWrap?.addEventListener('mouseleave',()=>{discPaused=false;});
+      discWrap?.addEventListener('focusin',()=>{discPaused=true;});
+      discWrap?.addEventListener('focusout',()=>{discPaused=false;});
+      startCarouselAuto();
+    }
+    scrollEl.querySelector('#wsa-disc-shuffle')?.addEventListener('click',()=>{storeDiscoverPicks=pickRandomStoreSites(storeData,9);renderList();});
+    scrollEl.querySelector('#wsa-disc-prev')?.addEventListener('click',()=>{carouselEl?.scrollBy({left:-getCarouselStep(),behavior:'smooth'});startCarouselAuto();});
+    scrollEl.querySelector('#wsa-disc-next')?.addEventListener('click',()=>{carouselEl?.scrollBy({left:getCarouselStep(),behavior:'smooth'});startCarouselAuto();});
+    scrollEl.querySelectorAll('.ws-fcard').forEach(el=>el.onclick=e=>{if(e.target.closest('.act'))return;openWeb(el.dataset.hurl,el.dataset.hname,false,el);});
+    scrollEl.querySelectorAll('.ws-fcard .act').forEach(btn=>btn.onclick=e=>{
+      e.stopPropagation();
+      const u=btn.dataset.factUrl,n=btn.dataset.factName;
+      const existing=findDuplicateBookmark(u);
+      if(!existing){
+        store.bookmarks.push({id:'b'+Date.now()+Math.floor(Math.random()*99),title:n,url:u,onDesktop:true,addedAt:Date.now()});
+        save();renderDesktop();renderDock();syncWebWindows();
+        btn.textContent='打开';btn.classList.add('added');
+        body.querySelector('#wsa-foot').textContent=`已添加 ${(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length} 个网站到桌面`;
+        toast(n+' · 已收藏并添加到桌面');
+      }else if(!existing.onDesktop&&!existing.private){
+        existing.onDesktop=true;save();renderDesktop();renderDock();syncWebWindows();
+        btn.textContent='打开';btn.classList.add('added');
+        body.querySelector('#wsa-foot').textContent=`已添加 ${(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length} 个网站到桌面`;
+        toast(n+' · 已收藏并添加到桌面');
+      }else{openWeb(u,n,false,btn.closest('.ws-fcard'));}
+    });
+    const heroEl=scrollEl.querySelector('.ws-discover');
     if(heroEl)hydrateIcons(heroEl);
     const gridEl=scrollEl.querySelector('#wsa-grid');
     const sentinelEl=scrollEl.querySelector('.wsapp-more-sentinel');

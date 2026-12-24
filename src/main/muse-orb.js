@@ -228,10 +228,11 @@ function initMuseOrb(ctx, state) {
     return (state.extOrbActivity || '').trim() || (state.extOrbName || 'Muse').trim() || 'Muse';
   }
   function getMuseOrbWidth() {
-    const txt = getMuseOrbLabel();
+    const act = (state.extOrbActivity || '').trim();
+    if (!act) return 124;
     let px = 0;
-    for (const ch of txt) { px += ch.charCodeAt(0) > 255 ? 15 : 8.5; }
-    return Math.max(118, Math.min(224, Math.round(74 + px)));
+    for (const ch of act) { px += ch.charCodeAt(0) > 255 ? 12.5 : 7; }
+    return Math.max(124, Math.min(196, Math.round(56 + px)));
   }
   function stopMuseOrbPoll({ teardownObserver = true } = {}) {
     if (state.extOrbPollTimer) { clearInterval(state.extOrbPollTimer); state.extOrbPollTimer = null; }
@@ -369,7 +370,14 @@ function initMuseOrb(ctx, state) {
               ctx.win.show();
               ctx.win.focus();
             }
-            state.hooks.toggleExtDrawer({ forceOpen: true });
+            const museExt = state.hooks.findMuseExtension?.();
+            const targetExtId = ctx.extPopupMeta?.extId || museExt?.id || '';
+            const targetUrl = (targetExtId && museExt && museExt.id === targetExtId) ? museExt.url : '';
+            state.hooks.toggleExtDrawer({
+              ...(targetExtId ? { extId: targetExtId } : {}),
+              ...(targetUrl ? { url: targetUrl, name: museExt?.name || 'Muse' } : {}),
+              forceOpen: true,
+            });
           } catch {}
         });
         n.on('close', () => { state.activeMuseNotifications.delete(n); });
@@ -793,7 +801,14 @@ function initMuseOrb(ctx, state) {
     state.extAvatarDragged = false;
     if (!commit || !origin) return;
     if (!wasDragged) {
-      state.hooks.toggleExtDrawer({ forceOpen: true });
+      const museExt = state.hooks.findMuseExtension?.();
+      const targetExtId = ctx.extPopupMeta?.extId || museExt?.id || '';
+      const targetUrl = (targetExtId && museExt && museExt.id === targetExtId) ? museExt.url : '';
+      state.hooks.toggleExtDrawer({
+        ...(targetExtId ? { extId: targetExtId } : {}),
+        ...(targetUrl ? { url: targetUrl, name: museExt?.name || 'Muse' } : {}),
+        forceOpen: true,
+      });
       return;
     }
     const orbView = getActiveOrbView();
@@ -837,6 +852,25 @@ function initMuseOrb(ctx, state) {
     }, 16);
   }
   function resolveMuseOrbAvatar() {
+    try {
+      const cfg = ctx.getMuseConfig?.() || {};
+      const activeExtId = ctx.extPopupMeta?.extId || '';
+      const list = Array.isArray(cfg.assistants) ? cfg.assistants : [];
+      const hitEntry = activeExtId
+        ? list.find(a => a && a.extensionId === activeExtId)
+        : list.find(a => a && (a.extensionId === state.MUSE_CWS_ID || /muse/i.test(String(a.name || ''))));
+      if (hitEntry && typeof hitEntry.avatar === 'string' && hitEntry.avatar.startsWith('data:image/')) {
+        return hitEntry.avatar;
+      }
+      if (activeExtId && ctx.extPopupMeta && !ctx.extPopupMeta.isMuse) {
+        const { readExtIconDataUrl } = require('./muse-side-panel-ui');
+        const ses = session.fromPartition(ctx.PARTITION);
+        const exts = typeof ses?.extensions?.getAllExtensions === 'function' ? ses.extensions.getAllExtensions() : [];
+        const rawExt = (exts || []).find(e => e && e.id === activeExtId);
+        const extIcon = rawExt ? readExtIconDataUrl(rawExt) : '';
+        if (extIcon) return extIcon;
+      }
+    } catch {}
     if (state.extAvatarUrl) return state.extAvatarUrl;
     try {
       const cached = ctx.getMuseConfig?.().cachedAvatar;
@@ -878,27 +912,27 @@ function initMuseOrb(ctx, state) {
     return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
       *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;font-family:-apple-system,"SF Pro Text","PingFang SC","Microsoft YaHei UI",sans-serif}
       html,body{width:100%;height:100%;overflow:hidden;background:transparent}
-      .pill{position:relative;width:100%;height:100%;border-radius:26px;cursor:pointer;
-        display:flex;align-items:center;gap:10px;padding:4px 16px 4px 4px;
+      .pill{position:relative;width:100%;height:100%;border-radius:19px;cursor:pointer;
+        display:flex;align-items:center;gap:7px;padding:4px 12px 4px 4px;
         background:rgba(58,54,48,.86);backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);
         border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:background .15s}
       .pill:hover{background:rgba(68,64,58,.92)}
-      .orb-wrap{position:relative;width:44px;height:44px;flex:none}
-      .orb{width:44px;height:44px;border-radius:50%;background:#fff;
+      .orb-wrap{position:relative;width:30px;height:30px;flex:none}
+      .orb{width:30px;height:30px;border-radius:50%;background:#fff;
         display:flex;align-items:center;justify-content:center;overflow:hidden}
       .orb img{width:100%;height:100%;object-fit:cover;object-position:center top;display:none;-webkit-user-drag:none;user-select:none;pointer-events:none}
       .orb.has-img img{display:block}
-      .orb .fb{color:#4f46e5;font-size:18px;font-weight:700}
+      .orb .fb{color:#4f46e5;font-size:13px;font-weight:700}
       .orb.has-img .fb{display:none}
-      .badge{position:absolute;top:-2px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;
-        background:#ff3b30;color:#fff;font-size:11px;font-weight:700;line-height:15px;
+      .badge{position:absolute;top:-2px;right:-3px;min-width:15px;height:15px;padding:0 4px;border-radius:8px;
+        background:#ff3b30;color:#fff;font-size:10px;font-weight:700;line-height:12px;
         display:none;align-items:center;justify-content:center;text-align:center;
         border:1.5px solid rgba(58,54,48,.94);box-shadow:0 1px 4px rgba(0,0,0,.35);
         pointer-events:none;z-index:2;transform-origin:center}
       .badge.show{display:flex}
       .badge.pop{animation:badgePop .32s cubic-bezier(.34,1.56,.64,1)}
       @keyframes badgePop{0%{transform:scale(.5)}100%{transform:scale(1)}}
-      .lbl{flex:1;min-width:0;font-size:14.5px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     </style></head><body class="${dark ? 'dark' : ''}">
       <div class="pill" id="wrap" title="点击展开 Muse（可自由拖动位置）">
         <div class="orb-wrap">
@@ -1072,36 +1106,37 @@ function initMuseOrb(ctx, state) {
       html,body{width:100%;height:100%;overflow:hidden;background:transparent}
       #card{position:fixed;left:0;top:0;width:0;height:0;overflow:hidden;opacity:0;will-change:left,top,width,height,border-radius,opacity,box-shadow}
       .layer{position:absolute;inset:0;width:100%;height:100%}
-      .layer-pill{display:flex;align-items:center;gap:10px;padding:4px 16px 4px 4px;background:rgba(58,54,48,.88);border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);border-radius:inherit}
-      .p-orb{width:44px;height:44px;border-radius:50%;flex:none;background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden}
+      .layer-pill{display:flex;align-items:center;gap:7px;padding:4px 12px 4px 4px;background:rgba(58,54,48,.88);border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);border-radius:inherit}
+      .p-orb{width:30px;height:30px;border-radius:50%;flex:none;background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden}
       .p-orb img{width:100%;height:100%;object-fit:cover;object-position:center top;display:none}
       .p-orb.has-img img{display:block}
-      .p-orb .fb{color:#4f46e5;font-size:18px;font-weight:700}
+      .p-orb .fb{color:#4f46e5;font-size:13px;font-weight:700}
       .p-orb.has-img .fb{display:none}
-      .p-lbl{flex:1;min-width:0;font-size:14.5px;font-weight:500;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .p-lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .layer-win{display:flex;flex-direction:column;background:rgba(248,249,252,.96);border:1px solid rgba(15,23,42,.20);border-radius:inherit;transform-origin:center center}
       body.dark .layer-win{background:rgba(28,30,36,.94);border-color:rgba(255,255,255,.14)}
-      .w-hdr{height:34px;flex:none;display:flex;align-items:center;justify-content:center;position:relative;border-bottom:1px solid rgba(15,23,42,.08);padding:0 12px}
+      .w-hdr{height:34px;flex:none;display:flex;align-items:center;justify-content:center;position:relative;border-bottom:1px solid rgba(15,23,42,.07);padding:0 12px;overflow:hidden}
       body.dark .w-hdr{border-bottom-color:rgba(255,255,255,.08)}
-      .w-dots{position:absolute;left:12px;display:flex;gap:7px}
-      .w-dots i{width:11px;height:11px;border-radius:50%;display:block}
-      .w-dots i:nth-child(1){background:#ff5f57}
-      .w-dots i:nth-child(2){background:#febc2e}
-      .w-dots i:nth-child(3){background:#28c840}
-      .w-title{font-size:12.5px;font-weight:600;color:rgba(15,23,42,.82);display:flex;align-items:center;gap:6px}
-      body.dark .w-title{color:rgba(255,255,255,.88)}
-      .w-title b{width:7px;height:7px;border-radius:50%;background:#3b82f6;display:inline-block}
+      .w-dots{position:absolute;left:12px;display:flex;gap:7px;z-index:1}
+      .w-dots i{width:12px;height:12px;border-radius:50%;display:block}
+      .w-dots i:nth-child(1){background:#ff5f57;border:.5px solid rgba(224,68,62,.85)}
+      .w-dots i:nth-child(2){background:#febc2e;border:.5px solid rgba(216,158,36,.85)}
+      .w-dots i:nth-child(3){background:#28c840;border:.5px solid rgba(26,171,41,.85)}
+      .w-title{position:absolute;left:50%;transform:translateX(-50%);max-width:56%;overflow:hidden;font-size:12.5px;font-weight:600;letter-spacing:-.01em;color:#1d1d1f;display:flex;align-items:center;gap:6px}
+      body.dark .w-title{color:#f5f5f7}
+      .w-title b{width:7px;height:7px;border-radius:50%;background:linear-gradient(135deg,#38bdf8,#6366f1);box-shadow:0 0 0 2.5px rgba(99,102,241,.16);display:inline-block;flex:none}
+      #w-title-txt{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .w-body{flex:1;min-height:0;position:relative;overflow:hidden;background:transparent}
       .w-body img{width:100%;height:100%;object-fit:cover;object-position:top left;display:none}
       .w-body.has-snap img{display:block}
     </style></head><body>
       <div id="card">
         <div class="layer layer-win" id="l-win">
-          <div class="w-hdr"><div class="w-dots"><i></i><i></i><i></i></div><div class="w-title"><b></b>Muse</div></div>
+          <div class="w-hdr"><div class="w-dots"><i></i><i></i><i></i></div><div class="w-title"><b></b><span id="w-title-txt">Muse</span></div></div>
           <div class="w-body" id="w-body"><img id="w-snap" alt=""></div>
         </div>
         <div class="layer layer-pill" id="l-pill">
-          <div class="p-orb" id="p-orb"><img id="p-av" alt=""><span class="fb">M</span></div>
+          <div class="p-orb" id="p-orb"><img id="p-av" alt=""><span class="fb" id="p-fb">M</span></div>
           <div class="p-lbl" id="p-lbl">Muse</div>
         </div>
       </div>
@@ -1111,7 +1146,9 @@ function initMuseOrb(ctx, state) {
       const lPill = document.getElementById('l-pill');
       const pOrb = document.getElementById('p-orb');
       const pAv = document.getElementById('p-av');
+      const pFb = document.getElementById('p-fb');
       const pLbl = document.getElementById('p-lbl');
+      const wTitleTxt = document.getElementById('w-title-txt');
       const wBody = document.getElementById('w-body');
       const wSnap = document.getElementById('w-snap');
       let activeAnims = [];
@@ -1122,15 +1159,18 @@ function initMuseOrb(ctx, state) {
         if (!cfg || !cfg.from || !cfg.to) { resolve(); return; }
         if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) { resolve(); return; }
         document.body.classList.toggle('dark', !!cfg.dark);
-        pLbl.textContent = cfg.label || 'Muse';
+        const lbl = cfg.label || 'Muse';
+        pLbl.textContent = lbl;
+        pFb.textContent = (lbl.trim().slice(0, 1) || 'A').toUpperCase();
+        wTitleTxt.textContent = cfg.title || lbl;
         if (cfg.avatarSrc) { pAv.src = cfg.avatarSrc; pOrb.classList.add('has-img'); } else { pOrb.classList.remove('has-img'); pAv.removeAttribute('src'); }
         if (cfg.snapshotSrc) { wSnap.src = cfg.snapshotSrc; wBody.classList.add('has-snap'); } else { wBody.classList.remove('has-snap'); wSnap.removeAttribute('src'); }
         const isOpen = cfg.dir === 'open';
         const dur = Math.max(160, Math.min(480, Number(cfg.duration) || (isOpen ? 310 : 270)));
         const ease = isOpen ? 'cubic-bezier(0.16, 1, 0.3, 1)' : 'cubic-bezier(0.22, 1, 0.36, 1)';
         const f = cfg.from, t = cfg.to;
-        const rFrom = (isOpen ? 26 : 16) + 'px';
-        const rTo = (isOpen ? 16 : 26) + 'px';
+        const rFrom = (isOpen ? 19 : 16) + 'px';
+        const rTo = (isOpen ? 16 : 19) + 'px';
         const shPill = '0 8px 24px rgba(0,0,0,.22)';
         const shWin = '0 18px 48px rgba(0,0,0,.26)';
         card.style.opacity = '1';
@@ -1168,6 +1208,7 @@ function initMuseOrb(ctx, state) {
     state.extMorphView = view;
     state.extMorphReady = false;
     try { view.setBackgroundColor('#00000000'); } catch {}
+    try { view.setBounds({ x: 0, y: 0, width: 1, height: 1 }); } catch {}
     view.setVisible(false);
     ctx.win.contentView.addChildView(view);
     const mwc = view.webContents;
@@ -1203,7 +1244,7 @@ function initMuseOrb(ctx, state) {
       return state.extLastSnapshotUrl || '';
     }
   }
-  function runMuseMorph({ dir, from, to, snapshotSrc = '', onCommit }) {
+  function runMuseMorph({ dir, from, to, snapshotSrc = '', avatarSrc, label, title, onCommit }) {
     cancelExtMorph();
     const token = state.extMorphToken;
     const commit = () => {
@@ -1211,45 +1252,79 @@ function initMuseOrb(ctx, state) {
       try { onCommit?.(); } catch {}
     };
     const mv = ensureExtMorphView();
-    if (!mv || !state.extMorphReady || !ctx.win || ctx.win.isDestroyed() || !from || !to) {
+    if (!mv || !ctx.win || ctx.win.isDestroyed() || !from || !to) {
       commit();
       return;
     }
-    const b = ctx.win.getContentBounds();
-    const dur = dir === 'open' ? 310 : 270;
-    try {
-      mv.setBounds({ x: 0, y: 0, width: Math.max(1, b.width), height: Math.max(1, b.height) });
-      ctx.win.contentView.addChildView(mv);
-      mv.setVisible(true);
-    } catch {
-      commit();
-      return;
-    }
-    let finished = false;
-    const done = () => {
-      if (finished) return;
-      finished = true;
-      if (state.extMorphTimer) { clearTimeout(state.extMorphTimer); state.extMorphTimer = null; }
+    const startPlay = () => {
       if (token !== state.extMorphToken) return;
+      if (!state.extMorphReady || !mv?.webContents || mv.webContents.isDestroyed() || !ctx.win || ctx.win.isDestroyed()) {
+        commit();
+        return;
+      }
+      const b = ctx.win.getContentBounds();
+      const dur = dir === 'open' ? 310 : 270;
+      try {
+        mv.setBounds({ x: 0, y: 0, width: Math.max(1, b.width), height: Math.max(1, b.height) });
+        ctx.win.contentView.addChildView(mv);
+        mv.setVisible(true);
+      } catch {
+        commit();
+        return;
+      }
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        if (state.extMorphTimer) { clearTimeout(state.extMorphTimer); state.extMorphTimer = null; }
+        if (token !== state.extMorphToken) return;
+        commit();
+        setTimeout(() => {
+          if (token === state.extMorphToken && state.extMorphView && !state.extMorphView.webContents.isDestroyed()) {
+            try { state.extMorphView.setVisible(false); } catch {}
+          }
+        }, 28);
+      };
+      state.extMorphTimer = setTimeout(done, dur + 120);
+      const resolvedLabel = typeof label === 'string' && label ? label : getMuseOrbLabel();
+      const payload = {
+        dir,
+        from,
+        to,
+        duration: dur,
+        dark: nativeTheme.shouldUseDarkColors,
+        avatarSrc: typeof avatarSrc === 'string' ? avatarSrc : resolveMuseOrbAvatar(),
+        label: resolvedLabel,
+        title: typeof title === 'string' && title ? title : resolvedLabel,
+        snapshotSrc: snapshotSrc || (typeof label === 'string' ? '' : (state.extLastSnapshotUrl || '')),
+      };
+      mv.webContents.executeJavaScript(`window.__playMuseMorph?.(${JSON.stringify(payload)})`).then(done).catch(done);
+    };
+    if (state.extMorphReady) {
+      startPlay();
+      return;
+    }
+    const mwc = mv.webContents;
+    if (!mwc || mwc.isDestroyed()) {
       commit();
-      setTimeout(() => {
-        if (token === state.extMorphToken && state.extMorphView && !state.extMorphView.webContents.isDestroyed()) {
-          try { state.extMorphView.setVisible(false); } catch {}
-        }
-      }, 28);
+      return;
+    }
+    let settled = false;
+    const onReady = () => {
+      if (settled) return;
+      settled = true;
+      if (state.extMorphTimer) { clearTimeout(state.extMorphTimer); state.extMorphTimer = null; }
+      if (state.extMorphView === mv) state.extMorphReady = true;
+      startPlay();
     };
-    state.extMorphTimer = setTimeout(done, dur + 120);
-    const payload = {
-      dir,
-      from,
-      to,
-      duration: dur,
-      dark: nativeTheme.shouldUseDarkColors,
-      avatarSrc: resolveMuseOrbAvatar(),
-      label: getMuseOrbLabel(),
-      snapshotSrc: snapshotSrc || state.extLastSnapshotUrl || '',
-    };
-    mv.webContents.executeJavaScript(`window.__playMuseMorph?.(${JSON.stringify(payload)})`).then(done).catch(done);
+    mwc.once('did-finish-load', onReady);
+    state.extMorphTimer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      state.extMorphTimer = null;
+      try { mwc.removeListener?.('did-finish-load', onReady); } catch {}
+      commit();
+    }, 220);
   }
   function logMuseAvatar(level, msg, meta = {}, throttleMs = 15000) {
     const key = `${level}:${msg}:${meta.reason || ''}:${meta.source || ''}`;
@@ -1687,9 +1762,16 @@ function initMuseOrb(ctx, state) {
   function prewarmMuseDrawer() {
     if (state.extPopupView || !ctx.win || ctx.win.isDestroyed()) return false;
     const mcfg = ctx.getMuseConfig?.();
-    if (!mcfg || mcfg.enabled === false || mcfg.prewarmOnStartup === false) return false;
+    if (!mcfg || mcfg.enabled === false) return false;
     const ext = state.hooks.findMuseExtension();
     if (!ext) return false;
+    const museEnabled = typeof ctx.isMuseAssistantEnabled === 'function'
+      ? ctx.isMuseAssistantEnabled(mcfg, ext.id)
+      : Boolean(mcfg.configured);
+    if (!museEnabled) return false;
+    const asstEntry = Array.isArray(mcfg.assistants) ? mcfg.assistants.find(a => a && a.extensionId === ext.id) : null;
+    const allowPrewarm = asstEntry ? (asstEntry.prewarmOnStartup !== false) : (mcfg.prewarmOnStartup !== false);
+    if (!allowPrewarm) return false;
     state.hooks.ensureCmdChannelView();
     return state.hooks.openExtPopupView({
       winId: null,

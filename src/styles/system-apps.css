@@ -13,12 +13,16 @@ body.dark .wsapp-search:focus-within{background:rgba(46,48,58,.95);border-color:
  display:none;align-items:center;justify-content:center;cursor:pointer;flex:none}
 .wsapp-search.hasval .ws-clr{display:flex}
 .wsapp-cats{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:2px;padding-right:2px}
-.wsapp-cat{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:9px;border:0;
+.wsapp-cat{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:9px;border:0;
  background:transparent;color:var(--ink);font-size:12.5px;font-weight:500;cursor:pointer;text-align:left;transition:background .12s,color .12s}
 .wsapp-cat:hover{background:rgba(0,0,0,.05)}
 body.dark .wsapp-cat:hover{background:rgba(255,255,255,.07)}
 .wsapp-cat.on{background:#007aff;color:#fff;font-weight:600}
-.wsapp-cat .cnt{font-size:11px;opacity:.55;font-variant-numeric:tabular-nums}
+.wsapp-cat-ic{width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;color:#007aff;flex:none;opacity:.88}
+body.dark .wsapp-cat-ic{color:#60a5fa}
+.wsapp-cat.on .wsapp-cat-ic{color:#fff;opacity:1}
+.wsapp-cat-lbl{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wsapp-cat .cnt{font-size:11px;opacity:.5;font-variant-numeric:tabular-nums;flex:none}
 .wsapp-cat.on .cnt{opacity:.88}
 .wsapp-foot{font-size:11.5px;color:var(--muted);padding:8px 4px 2px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
 .wsapp-mgr-btn{width:100%;display:flex;align-items:center;gap:7px;padding:7px 10px;border-radius:9px;border:0;
@@ -37,26 +41,33 @@ body.dark .wsapp-hdot.dead{background:rgba(255,69,58,.2);color:#ff6b6b}
  background:var(--card);color:var(--ink);font-size:12px;font-weight:500;cursor:pointer;transition:background .14s,border-color .14s}
 .wsapp-chk-btn:hover{border-color:rgba(0,122,255,.35);color:#007aff}
 .wsapp-chk-btn:disabled{opacity:.65;cursor:wait}
-.wsapp-mgr{display:flex;flex-direction:column;gap:16px;max-width:680px}
-.wsapp-msec{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px}
-.wsapp-msec h4{margin:0 0 4px;font-size:14.5px;font-weight:700}
-.wsapp-msec .sub{font-size:12px;color:var(--muted);margin:0 0 12px}
-.wsapp-mrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.wsapp-mform{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
-.wsapp-mform input,.wsapp-mform select{width:100%;padding:8px 11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:12.5px;outline:0}
-.wsapp-mform input:focus,.wsapp-mform select:focus{border-color:rgba(0,122,255,.55)}
-.wsapp-sources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}
-.wsapp-src-card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 13px;border-radius:12px;
+.wsapp-mgr{display:flex;flex-direction:column;gap:6px;max-width:680px}
+.wsapp-mgr .set-sec{font-size:12px;font-weight:600;color:var(--muted);padding:10px 6px 6px;margin:0}
+.wsapp-mgr .set-sec:first-child{padding-top:2px}
+.wsapp-mgroup{background:var(--card);border:1px solid var(--line);border-radius:15px;overflow:hidden}
+.wsapp-mrow-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 15px;border-top:1px solid var(--line)}
+.wsapp-mrow-item:first-child{border-top:0}
+.wsapp-mlbl{font-size:13.5px;font-weight:500;color:var(--ink);display:flex;align-items:center;gap:8px;min-width:0}
+.wsapp-mstat{font-size:11.5px;font-weight:500;color:var(--muted)}
+.wsapp-macts{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap}
+.wsapp-mbtn{height:30px;padding:0 13px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:12px;font-weight:500;cursor:pointer;transition:background .14s,border-color .14s,color .14s}
+.wsapp-mbtn:hover{border-color:rgba(0,122,255,.35);color:#007aff}
+.wsapp-mbtn.pri{border-color:transparent;background:#007aff;color:#fff;font-weight:600}
+.wsapp-mbtn.pri:hover{background:#0066d6;color:#fff}
+.wsapp-mbtn:disabled{opacity:.55;cursor:wait}
+.wsapp-minput{flex:1;min-width:200px;height:32px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:12.5px;outline:0;transition:border-color .14s}
+.wsapp-minput:focus{border-color:rgba(0,122,255,.55)}
+.wsapp-sources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px 15px}
+.wsapp-src-card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 13px;border-radius:12px;
  border:1px solid var(--line);background:var(--bg);cursor:pointer;text-align:left;color:var(--ink);
- transition:border-color .15s,background .15s,box-shadow .15s}
+ transition:border-color .15s,background .15s}
 .wsapp-src-card:hover{border-color:rgba(0,122,255,.35)}
-.wsapp-src-card.on{border-color:#007aff;background:rgba(0,122,255,.07);box-shadow:0 0 0 2px rgba(0,122,255,.12)}
+.wsapp-src-card.on{border-color:#007aff;background:rgba(0,122,255,.06)}
 body.dark .wsapp-src-card.on{background:rgba(56,189,248,.12);border-color:#38bdf8}
 .wsapp-src-card b{display:block;font-size:13px;font-weight:600;margin-bottom:2px}
 .wsapp-src-card small{display:block;font-size:11px;color:var(--muted)}
 .wsapp-src-pill{font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;background:rgba(0,122,255,.12);color:#007aff;flex:none}
 .wsapp-src-card.on .wsapp-src-pill{background:#007aff;color:#fff}
-.wsapp-subrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:12px;margin-top:12px;border-top:1px solid var(--line)}
 .wsapp-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
 .wsapp-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px 10px;border-bottom:1px solid var(--line);flex:none}
 .wsapp-hd h3{margin:0;font-size:17px;font-weight:700;letter-spacing:-.02em;display:flex;align-items:baseline;gap:8px}
@@ -93,15 +104,72 @@ body.dark .wsapp-card:hover{box-shadow:0 10px 26px rgba(0,0,0,.35);border-color:
 .wsapp-card .name{font-size:13.5px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:5px}
 .wsapp-card .vpn-tag{font-size:10px;font-weight:600;padding:1px 5px;border-radius:99px;background:rgba(255,149,0,.14);color:#d97706;flex:none}
 .wsapp-card .desc{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wsapp-card .act{flex:none;padding:5px 13px;border-radius:999px;border:0;font-size:12px;font-weight:600;cursor:pointer;
- background:rgba(0,122,255,.12);color:#007aff;transition:background .14s,color .14s,transform .14s}
-.wsapp-card .act:hover{background:#007aff;color:#fff}
-.wsapp-card .act:active{transform:scale(.94)}
-.wsapp-card .act.added{background:rgba(52,199,89,.14);color:#1f9d45}
-.wsapp-card .act.added:hover{background:#28c840;color:#fff}
-body.dark .wsapp-card .act{background:rgba(56,189,248,.16);color:#60c5ff}
-body.dark .wsapp-card .act:hover{background:#0a84ff;color:#fff}
-body.dark .wsapp-card .act.added{background:rgba(48,209,88,.18);color:#4ade80}
+/* iOS App Store Discover Carousel (Home) */
+.ws-discover{margin-bottom:20px}
+.ws-disc-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.ws-disc-title{font-size:15px;font-weight:700;letter-spacing:-.01em;color:var(--ink)}
+.ws-disc-ctl{display:flex;align-items:center;gap:6px}
+.ws-disc-btn{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 11px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:12px;font-weight:500;cursor:pointer;transition:background .14s,border-color .14s,color .14s}
+.ws-disc-btn:hover{border-color:rgba(0,122,255,.35);color:#007aff}
+.ws-disc-nav{width:28px;padding:0;justify-content:center}
+.ws-carousel{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:2px 0 6px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.ws-carousel::-webkit-scrollbar{display:none}
+.ws-fcard{flex:0 0 calc((100% - 24px) / 3);min-width:184px;box-sizing:border-box;scroll-snap-align:start;display:flex;flex-direction:column;gap:10px;padding:14px 15px;border-radius:16px;
+ background:var(--card);border:1px solid var(--line);cursor:pointer;transition:transform .18s var(--spring),box-shadow .18s var(--ease),border-color .15s}
+.ws-fcard:hover{transform:translateY(-2px);box-shadow:0 10px 24px rgba(0,0,0,.08);border-color:rgba(0,122,255,.3)}
+body.dark .ws-fcard:hover{box-shadow:0 12px 26px rgba(0,0,0,.38);border-color:rgba(56,189,248,.34)}
+.ws-fcard-top{display:flex;align-items:center;gap:11px}
+.ws-fcard-top .tile{width:44px;height:44px;border-radius:11px;font-size:18px;flex:none;box-shadow:0 3px 10px rgba(0,0,0,.1)}
+.ws-fcard-top b{display:block;font-size:14px;font-weight:650;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ws-fcard-cat{display:inline-block;margin-top:2px;font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:rgba(0,122,255,.1);color:#007aff}
+body.dark .ws-fcard-cat{background:rgba(56,189,248,.16);color:#60c5ff}
+.ws-fcard-desc{font-size:12px;line-height:1.45;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:34px}
+.ws-fcard-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:1px solid var(--line)}
+.ws-fcard-host{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Extension Store Clean iOS Action Bar & Cards */
+.wse-bar{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-bottom:14px;display:flex;flex-direction:column;gap:10px}
+.wse-cws-row{display:flex;gap:8px;align-items:center}
+.wse-cws-in{flex:1;min-width:200px;height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:12.5px;outline:0;transition:border-color .15s,box-shadow .15s}
+.wse-cws-in:focus{border-color:rgba(0,122,255,.5);box-shadow:0 0 0 3px rgba(0,122,255,.12)}
+.wse-cws-btn{height:34px;padding:0 16px;border-radius:999px;border:0;background:#007aff;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;flex:none;transition:background .14s,transform .12s}
+.wse-cws-btn:hover{background:#0066d6}
+.wse-cws-btn:active{transform:scale(.96)}
+.wse-cws-btn:disabled{opacity:.6;cursor:wait}
+.wse-quick-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.wse-qbtn{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 11px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--muted);font-size:12px;font-weight:500;cursor:pointer;transition:background .14s,color .14s,border-color .14s}
+.wse-qbtn:hover{background:rgba(0,122,255,.08);border-color:rgba(0,122,255,.3);color:#007aff}
+.wse-cat-tabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.wse-cat-pill{display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:12.5px;font-weight:500;cursor:pointer;transition:background .14s,color .14s,border-color .14s,transform .12s}
+.wse-cat-pill:hover{border-color:rgba(0,122,255,.35);color:#007aff}
+.wse-cat-pill.on{border-color:transparent;background:#007aff;color:#fff;font-weight:600;box-shadow:0 3px 10px rgba(0,122,255,.25)}
+.wse-cat-pill .cnt{font-size:11px;opacity:.55;font-variant-numeric:tabular-nums}
+.wse-cat-pill.on .cnt{opacity:.88}
+.wse-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(276px,1fr));align-content:start;gap:12px}
+.wse-card{display:flex;align-items:flex-start;gap:13px;padding:14px 15px;border-radius:16px;min-height:92px;background:var(--card);border:1px solid var(--line);cursor:pointer;transition:transform .18s var(--spring),box-shadow .18s var(--ease),border-color .15s,background .15s}
+.wse-card:hover{transform:translateY(-1.5px);box-shadow:0 10px 26px rgba(0,0,0,.08);border-color:rgba(0,122,255,.3)}
+body.dark .wse-card:hover{box-shadow:0 12px 28px rgba(0,0,0,.38);border-color:rgba(56,189,248,.34)}
+.wse-card .tile{width:46px;height:46px;border-radius:12px;font-size:19px;flex:none;box-shadow:0 4px 12px rgba(0,0,0,.1);margin-top:2px}
+.wse-card .meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.wse-card .name{font-size:13.5px;font-weight:650;color:var(--ink);display:flex;align-items:center;gap:6px;flex-wrap:wrap;line-height:1.3}
+.wse-card .desc{font-size:12px;line-height:1.45;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal}
+.wse-tags{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:1px}
+.wse-tag{font-size:10.5px;font-weight:600;padding:1.5px 6.5px;border-radius:999px;background:rgba(127,127,127,.11);color:var(--muted);flex:none}
+.wse-tag.sp{background:rgba(14,165,233,.13);color:#0284c7}
+body.dark .wse-tag.sp{background:rgba(56,189,248,.18);color:#38bdf8}
+.wse-tag.os{background:rgba(16,185,129,.13);color:#059669}
+body.dark .wse-tag.os{background:rgba(52,211,153,.18);color:#34d399}
+.wse-tag.cws{background:rgba(0,122,255,.1);color:#007aff}
+body.dark .wse-tag.cws{background:rgba(96,165,250,.18);color:#60a5fa}
+.wse-acts{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none;margin-top:2px}
+.wsapp-card .act,.wse-card .act,.ws-fcard .act{flex:none;padding:5px 13px;border-radius:999px;border:0;font-size:12px;font-weight:600;cursor:pointer;
+ background:rgba(0,122,255,.12);color:#007aff;transition:background .14s,color .14s,transform .14s;white-space:nowrap}
+.wsapp-card .act:hover,.wse-card .act:hover,.ws-fcard .act:hover{background:#007aff;color:#fff}
+.wsapp-card .act:active,.wse-card .act:active,.ws-fcard .act:active{transform:scale(.94)}
+.wsapp-card .act.added,.wse-card .act.added,.ws-fcard .act.added{background:rgba(52,199,89,.14);color:#1f9d45}
+.wsapp-card .act.added:hover,.wse-card .act.added:hover,.ws-fcard .act.added:hover{background:#28c840;color:#fff}
+body.dark .wsapp-card .act,body.dark .wse-card .act,body.dark .ws-fcard .act{background:rgba(56,189,248,.16);color:#60c5ff}
+body.dark .wsapp-card .act:hover,body.dark .wse-card .act:hover,body.dark .ws-fcard .act:hover{background:#0a84ff;color:#fff}
+body.dark .wsapp-card .act.added,body.dark .wse-card .act.added,body.dark .ws-fcard .act.added{background:rgba(48,209,88,.18);color:#4ade80}
 .wsapp-empty{text-align:center;padding:48px 20px;color:var(--muted);font-size:13.5px}
 .overlay .zoom{transform:scale(1.025);transition:transform .22s cubic-bezier(.22,1,.36,1);display:flex;flex-direction:column;min-height:0;flex:1}
 .overlay.open .zoom{will-change:transform}

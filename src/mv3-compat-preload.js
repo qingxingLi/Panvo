@@ -38,6 +38,7 @@
     'ext:cdp-detach',
     'ext:cdp-send-command',
     'ext:cdp-get-targets',
+    'ext:commands-get-all',
   ]);
 
   function installMv3Compat(directBridge) {
@@ -177,8 +178,11 @@
         },
         open(options, cb) {
           const extId = chromeObj.runtime?.id || '';
+          const opts = options && typeof options === 'object' ? { ...options } : {};
+          const tabOpts = opts.tabId != null ? (optionsByTab.get(opts.tabId) || {}) : {};
+          const merged = { ...defaultOptions, ...tabOpts, ...opts };
           const p = hasInvoke
-            ? invoke('ext:open-side-panel', extId, options || {}).catch(() => ({ ok: false }))
+            ? invoke('ext:open-side-panel', extId, merged).catch(() => ({ ok: false }))
             : Promise.resolve({ ok: false });
           return invokeWithCb(p.then(() => undefined), cb);
         },
@@ -253,12 +257,24 @@
       safeDefine(chromeObj, 'tabs', {});
     }
     if (chromeObj.tabs && typeof chromeObj.tabs === 'object') {
+      const MUSE_EXT_ID = 'jnakhhjmpmoohbjgfccbccfoifnmbdjd';
+      const resolveExtId = () => chromeObj.runtime?.id || (typeof location !== 'undefined' && location.protocol === 'chrome-extension:' ? location.hostname : '');
+      const isMuseExt = () => String(resolveExtId() || '').toLowerCase() === MUSE_EXT_ID;
       const isHttpTab = (tab) => Boolean(tab && /^https?:\/\//i.test(String(tab.url || tab.pendingUrl || '')));
+      const isExtPageTab = (tab) => Boolean(tab && /^chrome-extension:\/\//i.test(String(tab.url || tab.pendingUrl || '')));
       if (hasInvoke) {
         const origQuery = typeof chromeObj.tabs.query === 'function' ? chromeObj.tabs.query.bind(chromeObj.tabs) : null;
         const wrappedQuery = (queryInfo, cb) => {
           const q = queryInfo && typeof queryInfo === 'object' ? queryInfo : {};
           const run = async () => {
+            const wantsNonHttp = typeof q.url === 'string'
+              && !/^https?:\/\//i.test(q.url)
+              && q.url !== '<all_urls>'
+              && !q.url.startsWith('*://');
+            if (!wantsNonHttp && !isMuseExt()) {
+              const hostTabs = await invoke('ext:tabs-query', q).catch(() => null);
+              if (Array.isArray(hostTabs) && hostTabs.length > 0) return hostTabs;
+            }
             let nativeTabs = null;
             if (origQuery) {
               try {
@@ -278,16 +294,16 @@
                 nativeTabs = null;
               }
             }
-            const wantsNonHttp = typeof q.url === 'string'
-              && !/^https?:\/\//i.test(q.url)
-              && q.url !== '<all_urls>'
-              && !q.url.startsWith('*://');
-            if (Array.isArray(nativeTabs) && nativeTabs.length > 0 && (wantsNonHttp || nativeTabs.some(isHttpTab))) {
-              return nativeTabs;
+            if (Array.isArray(nativeTabs) && nativeTabs.length > 0) {
+              if (wantsNonHttp) return nativeTabs;
+              const filtered = nativeTabs.filter(t => !isExtPageTab(t));
+              if (filtered.some(isHttpTab)) return filtered;
             }
             const hostTabs = await invoke('ext:tabs-query', q).catch(() => null);
             if (Array.isArray(hostTabs) && hostTabs.length > 0) return hostTabs;
-            return Array.isArray(nativeTabs) ? nativeTabs : [];
+            return Array.isArray(nativeTabs)
+              ? (wantsNonHttp ? nativeTabs : nativeTabs.filter(t => !isExtPageTab(t)))
+              : [];
           };
           return invokeWithCb(run(), cb);
         };
@@ -301,6 +317,10 @@
         const origGet = typeof chromeObj.tabs.get === 'function' ? chromeObj.tabs.get.bind(chromeObj.tabs) : null;
         const wrappedGet = (tabId, cb) => {
           const run = async () => {
+            if (!isMuseExt()) {
+              const hostTab = await invoke('ext:tabs-get', tabId).catch(() => null);
+              if (hostTab && typeof hostTab.id === 'number') return hostTab;
+            }
             let nativeTab = null;
             if (origGet) {
               try {
@@ -322,7 +342,7 @@
             }
             if (isHttpTab(nativeTab)) return nativeTab;
             const hostTab = await invoke('ext:tabs-get', tabId).catch(() => null);
-            if (hostTab) return hostTab;
+            if (hostTab && typeof hostTab.id === 'number') return hostTab;
             return nativeTab;
           };
           return invokeWithCb(run(), cb);
@@ -334,7 +354,6 @@
           try { chromeObj.tabs.get = wrappedGet; } catch {}
         }
 
-        const resolveExtId = () => chromeObj.runtime?.id || (typeof location !== 'undefined' && location.protocol === 'chrome-extension:' ? location.hostname : '');
         const origCreate = typeof chromeObj.tabs.create === 'function' ? chromeObj.tabs.create.bind(chromeObj.tabs) : null;
         const wrappedCreate = (createProperties, cb) => {
           const props = createProperties && typeof createProperties === 'object' ? { ...createProperties } : {};
@@ -988,9 +1007,24 @@
 
     // 7. chrome.commands
     if (!chromeObj.commands) {
+      const onCommandEvt = makeEvent();
+      if (typeof bridge.onCommandTriggered === 'function') {
+        bridge.onCommandTriggered((payload) => {
+          const myId = chromeObj.runtime?.id || '';
+          if (!payload || !payload.command) return;
+          if (payload.extId && myId && payload.extId !== myId) return;
+          try { onCommandEvt.dispatch(payload.command, payload.tab || undefined); } catch {}
+        });
+      }
       safeDefine(chromeObj, 'commands', {
-        getAll(cb) { return invokeWithCb(Promise.resolve([]), cb); },
-        onCommand: makeEvent(),
+        getAll(cb) {
+          const extId = chromeObj.runtime?.id || '';
+          if (typeof bridge.invoke === 'function' && extId) {
+            return invokeWithCb(bridge.invoke('ext:commands-get-all', extId).catch(() => []), cb);
+          }
+          return invokeWithCb(Promise.resolve([]), cb);
+        },
+        onCommand: onCommandEvt,
       });
     }
 
@@ -1428,6 +1462,9 @@
       onI18nUpdated: ipcRenderer
         ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('crx-i18n-updated', (_e, payload) => { try { fn(payload); } catch {} }); }
         : null,
+      onCommandTriggered: ipcRenderer
+        ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('ext:command-triggered', (_e, payload) => { try { fn(payload); } catch {} }); }
+        : null,
       getI18nBundle: ipcRenderer && typeof ipcRenderer.sendSync === 'function'
         ? (extId) => { try { return ipcRenderer.sendSync('crx-i18n-bundle', extId); } catch { return null; } }
         : null,
@@ -1471,6 +1508,9 @@
       : null,
     onI18nUpdated: ipcRenderer
       ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('crx-i18n-updated', (_e, payload) => { try { fn(payload); } catch {} }); }
+      : null,
+    onCommandTriggered: ipcRenderer
+      ? (fn) => { if (typeof fn === 'function') ipcRenderer.on('ext:command-triggered', (_e, payload) => { try { fn(payload); } catch {} }); }
       : null,
     getI18nBundle: ipcRenderer && typeof ipcRenderer.sendSync === 'function'
       ? (extId) => { try { return ipcRenderer.sendSync('crx-i18n-bundle', extId); } catch { return null; } }

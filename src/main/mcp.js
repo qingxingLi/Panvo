@@ -109,18 +109,39 @@ function createMcpManager(deps) {
     for (const item of grp.tools) TOOL_LABEL_MAP.set(item.name, item.label);
   }
 
-  function getEffectiveToolPermission(toolName) {
+  function resolveClientProfileId(client, winId = null) {
+    if (client && typeof client.profileId === 'string' && client.profileId.trim()) {
+      return client.profileId.trim();
+    }
+    if (winId != null) {
+      const tw = wins.get(winId);
+      if (tw && typeof tw.profileId === 'string' && tw.profileId.trim()) return tw.profileId.trim();
+    }
+    if (client && client.clientId) {
+      const profiles = Array.isArray(getStore()?.profiles) ? getStore().profiles : [];
+      const hit = profiles.find(p => p && p.ownerClientId === client.clientId);
+      if (hit && hit.id) return hit.id;
+    }
+    return '';
+  }
+
+  function getEffectiveToolPermission(toolName, profileId = '') {
     const cfg = getConfig();
+    const pid = String(profileId || '').trim();
+    if (pid && cfg.toolPermissionsByProfile && cfg.toolPermissionsByProfile[pid]) {
+      const scoped = cfg.toolPermissionsByProfile[pid][toolName];
+      if (TOOL_PERMISSION_STATES.includes(scoped)) return scoped;
+    }
     const raw = cfg.toolPermissions && cfg.toolPermissions[toolName];
     if (TOOL_PERMISSION_STATES.includes(raw)) return raw;
     if (toolName === 'browser_eval' && cfg.allowEval) return 'allow';
     return DEFAULT_TOOL_PERMISSIONS[toolName] || 'ask';
   }
 
-  function getEffectiveToolPermissions() {
+  function getEffectiveToolPermissions(profileId = '') {
     const out = {};
     for (const name of Object.keys(DEFAULT_TOOL_PERMISSIONS)) {
-      out[name] = getEffectiveToolPermission(name);
+      out[name] = getEffectiveToolPermission(name, profileId);
     }
     return out;
   }
@@ -137,6 +158,7 @@ function createMcpManager(deps) {
         allowEval: false,
         confirmDangerousActions: true,
         toolPermissions: {},
+        toolPermissionsByProfile: {},
         defaultWindowLocation: 'desktop',
         aiDownloadDir: '',
         clients: [],
@@ -152,6 +174,7 @@ function createMcpManager(deps) {
     if (typeof cfg.allowEval !== 'boolean') { cfg.allowEval = false; saveStore(); }
     if (typeof cfg.confirmDangerousActions !== 'boolean') { cfg.confirmDangerousActions = true; }
     if (!cfg.toolPermissions || typeof cfg.toolPermissions !== 'object' || Array.isArray(cfg.toolPermissions)) { cfg.toolPermissions = {}; }
+    if (!cfg.toolPermissionsByProfile || typeof cfg.toolPermissionsByProfile !== 'object' || Array.isArray(cfg.toolPermissionsByProfile)) { cfg.toolPermissionsByProfile = {}; }
     if (cfg.defaultWindowLocation !== 'desktop' && cfg.defaultWindowLocation !== 'drawer') { cfg.defaultWindowLocation = 'desktop'; }
     if (!Array.isArray(cfg.clients)) cfg.clients = [];
     if (!Array.isArray(cfg.savedAiWindows)) cfg.savedAiWindows = [];
@@ -1279,8 +1302,9 @@ function createMcpManager(deps) {
     }
   }
 
-  function createApprovalPrompt({ kind, winId, client, reason, label, toolName, taskId, onApproved, onAllowAlways, timeoutSec = 180 }) {
+  function createApprovalPrompt({ kind, winId, client, reason, label, toolName, taskId, profileId = '', onApproved, onAllowAlways, timeoutSec = 180 }) {
     const approvalId = 'apr_' + (approvalSeq++);
+    const resolvedProfileId = String(profileId || resolveClientProfileId(client, winId) || '').trim();
     const t = wins.get(winId);
     const p = new Promise(resolve => {
       const timer = setTimeout(() => {
@@ -1296,6 +1320,7 @@ function createMcpManager(deps) {
         taskId,
         kind,
         toolName: toolName || null,
+        profileId: resolvedProfileId,
         winId,
         clientId: client.clientId,
         clientName: client.name,
@@ -1303,7 +1328,7 @@ function createMcpManager(deps) {
         label,
         createdAt: Date.now(),
         onApproved,
-      onAllowAlways,
+        onAllowAlways,
         resolve,
         timer,
       });
@@ -1382,10 +1407,18 @@ function createMcpManager(deps) {
             await item.onAllowAlways();
           } else if (item.toolName) {
             const cfg = getConfig();
-            cfg.toolPermissions[item.toolName] = 'allow';
-            if (item.toolName === 'browser_eval') cfg.allowEval = true;
+            if (item.profileId) {
+              if (!cfg.toolPermissionsByProfile[item.profileId] || typeof cfg.toolPermissionsByProfile[item.profileId] !== 'object') {
+                cfg.toolPermissionsByProfile[item.profileId] = {};
+              }
+              cfg.toolPermissionsByProfile[item.profileId][item.toolName] = 'allow';
+            }
+            if (!item.profileId || item.profileId === 'ai_default') {
+              cfg.toolPermissions[item.toolName] = 'allow';
+              if (item.toolName === 'browser_eval') cfg.allowEval = true;
+            }
             saveStore();
-            emitToRenderer({ type: 'tool-permission-updated', toolName: item.toolName, state: 'allow' });
+            emitToRenderer({ type: 'tool-permission-updated', toolName: item.toolName, state: 'allow', profileId: item.profileId || '' });
           }
         }
         if (typeof item.onApproved === 'function') {
@@ -1859,8 +1892,9 @@ function createMcpManager(deps) {
     const auditSummary = sanitizeAuditSummary(name, args, hudText);
 
     const tCallStart = Date.now();
+    const activeProfileId = resolveClientProfileId(client, targetWinId);
     if (name !== 'browser_eval' && name in DEFAULT_TOOL_PERMISSIONS) {
-      const permState = getEffectiveToolPermission(name);
+      const permState = getEffectiveToolPermission(name, activeProfileId);
       if (permState === 'deny') {
         throw new Error(`TOOL_DISABLED: Tool "${name}" is disabled in Panvo Settings -> Privacy & Security -> AI Permissions.`);
       }
@@ -1893,6 +1927,7 @@ function createMcpManager(deps) {
           toolName: name,
           winId: targetWinId,
           client,
+          profileId: activeProfileId,
           reason: askReason,
           label: toolLabel,
           taskId: task.id,
@@ -2834,7 +2869,8 @@ function createMcpManager(deps) {
           const action = String(step?.action || '').trim();
           const subTool = subToolMap[action];
           if (!subTool) throw new Error(`Step ${idx}: unsupported action "${action}".`);
-          const permState = getEffectiveToolPermission(subTool);
+          const stepProfileId = resolveClientProfileId(client, id);
+          const permState = getEffectiveToolPermission(subTool, stepProfileId);
           if (permState === 'deny') {
             throw new Error(`TOOL_DISABLED: Tool "${subTool}" is disabled in Panvo Settings -> Privacy & Security -> AI Permissions.`);
           }
@@ -2852,6 +2888,7 @@ function createMcpManager(deps) {
               toolName: subTool,
               winId: id,
               client,
+              profileId: stepProfileId,
               reason: stepSummary || `请求调用工具 ${subTool}`,
               label: toolLabel,
               taskId: task.id,
@@ -3385,7 +3422,8 @@ function createMcpManager(deps) {
           if (!client.isLegacy && !auth.hasScope(client, 'eval')) {
             throw new Error(`PERMISSION_DENIED: Client "${client.name}" lacks "eval" scope required for browser_eval.`);
           }
-          const evalPerm = getEffectiveToolPermission('browser_eval');
+          const evalProfileId = resolveClientProfileId(client, winIdResolved);
+          const evalPerm = getEffectiveToolPermission('browser_eval', evalProfileId);
           if (evalPerm === 'deny') {
             throw new Error(
               'browser_eval is disabled by default for security. Enable "Allow page script execution (browser_eval)" in Panvo Settings -> Privacy & Security -> AI Permissions, or call browser_request_eval_permission to request temporary user approval.'
@@ -3407,6 +3445,7 @@ function createMcpManager(deps) {
               toolName: 'browser_eval',
               winId: winIdResolved,
               client,
+              profileId: evalProfileId,
               reason: `执行脚本 [已脱敏, ${String(args.expression ?? '').length}字]`,
               label: toolLabel,
               taskId: task.id,
@@ -4171,22 +4210,39 @@ function createMcpManager(deps) {
       const m = Number(patch.idleCloseMin);
       if (Number.isFinite(m) && m >= 0 && m <= 1440) cfg.idleCloseMin = Math.round(m);
     }
+    const scopedPid = typeof patch.profileId === 'string' ? patch.profileId.trim() : '';
     if (patch.resetToolPermissions === true) {
-      cfg.toolPermissions = {};
-      cfg.allowEval = false;
+      if (scopedPid) {
+        delete cfg.toolPermissionsByProfile[scopedPid];
+      } else {
+        cfg.toolPermissions = {};
+        cfg.allowEval = false;
+      }
     }
     if (patch.toolPermissions && typeof patch.toolPermissions === 'object' && !Array.isArray(patch.toolPermissions)) {
+      const targetMap = scopedPid
+        ? (cfg.toolPermissionsByProfile[scopedPid] = (cfg.toolPermissionsByProfile[scopedPid] && typeof cfg.toolPermissionsByProfile[scopedPid] === 'object') ? cfg.toolPermissionsByProfile[scopedPid] : {})
+        : cfg.toolPermissions;
       for (const [k, v] of Object.entries(patch.toolPermissions)) {
         if (k in DEFAULT_TOOL_PERMISSIONS && TOOL_PERMISSION_STATES.includes(v)) {
-          cfg.toolPermissions[k] = v;
-          if (k === 'browser_eval') cfg.allowEval = (v === 'allow');
+          targetMap[k] = v;
+          if (!scopedPid && k === 'browser_eval') cfg.allowEval = (v === 'allow');
         }
       }
     }
     if (typeof patch.allowEval === 'boolean') {
-      cfg.allowEval = patch.allowEval;
-      if (!patch.toolPermissions || !('browser_eval' in patch.toolPermissions)) {
-        cfg.toolPermissions.browser_eval = patch.allowEval ? 'allow' : 'deny';
+      if (scopedPid) {
+        if (!cfg.toolPermissionsByProfile[scopedPid] || typeof cfg.toolPermissionsByProfile[scopedPid] !== 'object') {
+          cfg.toolPermissionsByProfile[scopedPid] = {};
+        }
+        if (!patch.toolPermissions || !('browser_eval' in patch.toolPermissions)) {
+          cfg.toolPermissionsByProfile[scopedPid].browser_eval = patch.allowEval ? 'allow' : 'deny';
+        }
+      } else {
+        cfg.allowEval = patch.allowEval;
+        if (!patch.toolPermissions || !('browser_eval' in patch.toolPermissions)) {
+          cfg.toolPermissions.browser_eval = patch.allowEval ? 'allow' : 'deny';
+        }
       }
     }
     if (typeof patch.confirmDangerousActions === 'boolean') cfg.confirmDangerousActions = patch.confirmDangerousActions;
@@ -4311,6 +4367,7 @@ function createMcpManager(deps) {
       allowEval: !!cfg.allowEval,
       confirmDangerousActions: cfg.confirmDangerousActions !== false,
       toolPermissions: getEffectiveToolPermissions(),
+      toolPermissionsByProfile: cfg.toolPermissionsByProfile || {},
       defaultToolPermissions: DEFAULT_TOOL_PERMISSIONS,
       toolPermissionGroups: TOOL_PERMISSION_GROUPS,
       defaultWindowLocation: cfg.defaultWindowLocation || 'desktop',
@@ -4330,7 +4387,7 @@ function createMcpManager(deps) {
   }
 
   function handleAiDownload(winObj, item) {
-    const perm = getEffectiveToolPermission('ai_download_file');
+    const perm = getEffectiveToolPermission('ai_download_file', winObj?.profileId || '');
     let winId = null;
     for (const [id, w] of wins.entries()) {
       if (w === winObj) { winId = id; break; }
@@ -4425,9 +4482,9 @@ function createMcpManager(deps) {
     });
   }
 
-  async function requestBridgeApproval({ clientId = 'ext_bridge', clientName = 'Muse (扩展桥接)', winId = null, toolName = 'browser_snapshot', label = '', summary = '', onAllowAlways = null } = {}) {
+  async function requestBridgeApproval({ clientId = 'ext_bridge', clientName = 'AI 助理 (扩展桥接)', winId = null, toolName = 'browser_snapshot', label = '', summary = '', profileId = '', onAllowAlways = null } = {}) {
     const toolLabel = label || TOOL_LABEL_MAP.get(toolName) || toolName;
-    const client = { clientId, name: clientName, color: CLIENT_COLORS[0] };
+    const client = { clientId, name: clientName, profileId, color: CLIENT_COLORS[0] };
     const task = createTask('tool_permission', {
       clientId,
       clientName,
@@ -4439,6 +4496,7 @@ function createMcpManager(deps) {
       toolName,
       winId,
       client,
+      profileId,
       reason: summary || `${clientName} 请求执行 ${toolLabel}`,
       label: toolLabel,
       taskId: task.id,
@@ -4455,8 +4513,8 @@ function createMcpManager(deps) {
     };
   }
 
-  async function checkBridgePermission({ clientId = 'ext_bridge', clientName = '扩展桥接', winId = null, toolName = 'browser_snapshot', summary = '' } = {}) {
-    const permState = getEffectiveToolPermission(toolName);
+  async function checkBridgePermission({ clientId = 'ext_bridge', clientName = '扩展桥接', winId = null, toolName = 'browser_snapshot', summary = '', profileId = '' } = {}) {
+    const permState = getEffectiveToolPermission(toolName, profileId);
     if (permState === 'allow') return { allowed: true };
     if (permState === 'deny') {
       return {
@@ -4465,7 +4523,7 @@ function createMcpManager(deps) {
       };
     }
     const toolLabel = TOOL_LABEL_MAP.get(toolName) || toolName;
-    const client = { clientId, name: clientName, color: CLIENT_COLORS[0] };
+    const client = { clientId, name: clientName, profileId, color: CLIENT_COLORS[0] };
     const task = createTask('tool_permission', {
       clientId,
       clientName,
@@ -4477,6 +4535,7 @@ function createMcpManager(deps) {
       toolName,
       winId,
       client,
+      profileId,
       reason: summary || `扩展桥接请求调用工具 ${toolName}`,
       label: toolLabel,
       taskId: task.id,

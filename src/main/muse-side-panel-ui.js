@@ -151,15 +151,10 @@ function buildSidePanelShellHTML({ dark, lang, shortcut, padTop = 8, padX = 14, 
       .tl.yel svg{stroke:rgba(120,72,0,.82)}
       .tl.grn svg{stroke:rgba(0,82,16,.82)}
       .lights:hover .tl svg{opacity:1}
-      .brand{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;pointer-events:none;max-width:48%;overflow:hidden}
+      .brand{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;pointer-events:none;max-width:56%;overflow:hidden}
       .dot{width:7px;height:7px;border-radius:50%;background:linear-gradient(135deg,#38bdf8,#6366f1);box-shadow:0 0 0 2.5px rgba(99,102,241,.16);flex:none}
       .title{font-size:12.5px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .hd-right{display:flex;align-items:center;gap:6px;z-index:2}
-      .ext-sw{display:none;max-width:112px;height:22px;padding:0 18px 0 7px;border-radius:999px;font-size:11px;font-weight:500;
-        color:inherit;background:rgba(15,23,42,.06);border:1px solid rgba(15,23,42,.12);outline:none;cursor:pointer;
-        text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
-      body.dark .ext-sw{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14)}
-      .ext-sw:hover{border-color:rgba(99,102,241,.45)}
       .body-slot{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;opacity:.72}
       .spin{width:20px;height:20px;border-radius:50%;border:2px solid rgba(99,102,241,.22);border-top-color:#6366f1;animation:sp .8s linear infinite}
       body.dark .spin{border-color:rgba(255,255,255,.16);border-top-color:#818cf8}
@@ -190,10 +185,8 @@ function buildSidePanelShellHTML({ dark, lang, shortcut, padTop = 8, padX = 14, 
           <a class="tl yel" id="tl-min" href="panvo-ext://minimize" title="${escHtml(t.minTip)} (${escHtml(badge)})"><svg viewBox="0 0 12 12"><path d="M2.5 6h7"/></svg></a>
           <a class="tl grn" id="tl-size" href="panvo-ext://toggle-size" title="${escHtml(t.sizeTip)}"><svg viewBox="0 0 12 12"><path d="M3 7.5V9h1.5M9 4.5V3H7.5M3 9l6-6"/></svg></a>
         </div>
-        <div class="brand"><span class="dot"></span><span class="title" id="shell-title">Muse</span></div>
-        <div class="hd-right">
-          <select class="ext-sw" id="ext-switcher" title="${escHtml(t.switcherTip)}"></select>
-        </div>
+        <div class="brand"><span class="dot"></span><span class="title" id="shell-title">AI 助理</span></div>
+        <div class="hd-right"></div>
       </div>
       <div class="body-slot" id="loading-slot">
         <div class="spin"></div>
@@ -232,7 +225,7 @@ function buildSidePanelShellHTML({ dark, lang, shortcut, padTop = 8, padX = 14, 
         setTitle('tl-close', I18N.closeTip);
         setTitle('tl-min', I18N.minTip + ' (' + CUR_BADGE + ')');
         setTitle('tl-size', I18N.sizeTip);
-        setTitle('ext-switcher', I18N.switcherTip);
+
         setTxt('slow-hint', I18N.slowHint);
         setTxt('slow-reload-btn', I18N.reloadBtn);
         setTxt('slow-web-btn', I18N.openWebBtn);
@@ -249,37 +242,13 @@ function buildSidePanelShellHTML({ dark, lang, shortcut, padTop = 8, padX = 14, 
         CUR_BADGE = String(txt || CUR_BADGE);
         const m = document.getElementById('tl-min'); if (m) m.title = I18N.minTip + ' (' + CUR_BADGE + ')';
       };
-      window.__setShellHeader = (title, items, activeId) => {
+      window.__setShellHeader = (title) => {
         const t = document.getElementById('shell-title');
         const name = String(title || I18N.titleDefault).trim() || I18N.titleDefault;
         if (t) t.textContent = name;
         const lt = document.getElementById('load-txt');
         if (lt) lt.textContent = I18N.connectingPrefix + name + I18N.connectingSuffix;
-        const sw = document.getElementById('ext-switcher');
-        if (sw) {
-          const list = Array.isArray(items) ? items : [];
-          if (list.length >= 2) {
-            sw.innerHTML = '';
-            for (const it of list) {
-              const opt = document.createElement('option');
-              opt.value = String(it.id || '');
-              opt.textContent = String(it.name || it.id || I18N.extFallback);
-              if (opt.value && opt.value === String(activeId || '')) opt.selected = true;
-              sw.appendChild(opt);
-            }
-            sw.style.display = 'inline-block';
-          } else {
-            sw.style.display = 'none';
-          }
-        }
       };
-      const swEl = document.getElementById('ext-switcher');
-      if (swEl) {
-        swEl.addEventListener('change', () => {
-          const id = String(swEl.value || '').trim();
-          if (id) location.href = 'panvo-ext://switch-ext?id=' + encodeURIComponent(id);
-        });
-      }
       let slowTm = null;
       const armSlowTimer = () => {
         if (slowTm) clearTimeout(slowTm);
@@ -381,7 +350,7 @@ function listSidePanelExtensionsFromSession(ses, museCwsId) {
     for (const x of list) {
       const m = x?.manifest || {};
       const isMuse = isMuseExtensionObj(x, museCwsId);
-      const rel = getSidePanelPathFromManifest(m) || (isMuse ? (m.action?.default_popup || '') : '');
+      const rel = getSidePanelPathFromManifest(m, x?.path) || (isMuse ? (m.action?.default_popup || '') : '');
       if (!rel) continue;
       out.push({
         id: x.id,
@@ -439,7 +408,7 @@ const SIDE_PANEL_DE_INERT_JS = `(() => {
   } catch {}
 })();`;
 
-function buildExtPopupFrameHTML({ dark, title = '', lang = 'zh-CN', padTop = 10, padX = 16, padBottom = 24, radius = 15, headerHeight = 34 } = {}) {
+function buildExtPopupFrameHTML({ dark, title = '', lang = 'zh-CN', padTop = 10, padX = 16, padBottom = 24, radius = 16, headerHeight = 34 } = {}) {
   const t = getSidePanelShellStrings(lang);
   const htmlLang = normalizeShellLang(lang);
   const safeTitle = String(title || '').trim() || t.extFallback;
@@ -449,33 +418,47 @@ function buildExtPopupFrameHTML({ dark, title = '', lang = 'zh-CN', padTop = 10,
       html,body{width:100%;height:100%;overflow:hidden;background:transparent}
       body{padding:${padTop}px ${padX}px ${padBottom}px ${padX}px}
       .frame{width:100%;height:100%;border-radius:${radius}px;display:flex;flex-direction:column;overflow:hidden;
-        background:rgba(255,255,255,.98);border:1px solid rgba(15,23,42,.18);
-        box-shadow:0 14px 32px -4px rgba(15,23,42,.22),0 4px 12px -1px rgba(15,23,42,.12),0 0 0 .5px rgba(15,23,42,.08);color:#1d1d1f}
-      body.dark .frame{background:rgba(30,32,40,.98);border-color:rgba(255,255,255,.18);
-        box-shadow:0 16px 36px -4px rgba(0,0,0,.58),0 4px 14px rgba(0,0,0,.38),0 0 0 .5px rgba(255,255,255,.08);color:#f5f5f7}
-      .pf-hd{height:${hh}px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 8px 0 12px;
-        background:rgba(246,247,251,.96);border-bottom:1px solid rgba(15,23,42,.08)}
-      body.dark .pf-hd{background:rgba(36,38,48,.96);border-bottom-color:rgba(255,255,255,.09)}
-      .pf-brand{min-width:0;display:flex;align-items:center;gap:7px;flex:1}
-      .pf-dot{width:7px;height:7px;border-radius:50%;flex:none;background:linear-gradient(135deg,#38bdf8,#6366f1);box-shadow:0 0 0 2px rgba(99,102,241,.16)}
-      .pf-title{font-size:12px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.92}
-      .pf-acts{display:flex;align-items:center;gap:3px;flex:none}
-      .pf-btn{width:22px;height:22px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;
-        color:inherit;opacity:.64;text-decoration:none;cursor:pointer;transition:background .12s,opacity .12s,transform .08s}
+        background:rgba(247,248,252,.97);border:1px solid rgba(15,23,42,.22);
+        box-shadow:0 12px 26px -4px rgba(15,23,42,.22),0 4px 10px -1px rgba(15,23,42,.14),0 0 0 .5px rgba(15,23,42,.12),inset 0 1px 0 rgba(255,255,255,.95);
+        backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);color:#1d1d1f;
+        opacity:0;transform:translateY(-8px) scale(.965);transform-origin:top right;
+        transition:opacity .18s cubic-bezier(.22,1,.36,1),transform .2s cubic-bezier(.22,1,.36,1)}
+      .frame.open{opacity:1;transform:translateY(0) scale(1)}
+      .frame.closing{opacity:0;transform:translateY(-6px) scale(.97);transition:opacity .13s ease-in,transform .14s ease-in}
+      body.dark .frame{background:rgba(26,28,36,.95);border-color:rgba(255,255,255,.18);
+        box-shadow:0 14px 28px -4px rgba(0,0,0,.55),0 4px 12px rgba(0,0,0,.36),0 0 0 .5px rgba(255,255,255,.08),inset 0 1px 0 rgba(255,255,255,.14);color:#f5f5f7}
+      .pf-hd{position:relative;height:${hh}px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 12px;
+        border-bottom:1px solid rgba(15,23,42,.07)}
+      body.dark .pf-hd{border-bottom-color:rgba(255,255,255,.08)}
+      .lights{display:flex;align-items:center;gap:7px;z-index:1}
+      .tl{width:12px;height:12px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+        text-decoration:none;cursor:pointer;position:relative;transition:filter .12s,transform .1s}
+      .tl:active{transform:scale(.9);filter:brightness(.88)}
+      .tl.red{background:#ff5f57;border:.5px solid rgba(224,68,62,.85)}
+      .tl.grn{background:#28c840;border:.5px solid rgba(26,171,41,.85)}
+      .tl svg{width:7px;height:7px;stroke:rgba(70,12,8,.78);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;fill:none;opacity:0;transition:opacity .12s}
+      .tl.grn svg{stroke:rgba(0,82,16,.82)}
+      .lights:hover .tl svg{opacity:1}
+      .pf-brand{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;pointer-events:none;max-width:62%;overflow:hidden}
+      .pf-dot{width:7px;height:7px;border-radius:50%;flex:none;background:linear-gradient(135deg,#38bdf8,#6366f1);box-shadow:0 0 0 2.5px rgba(99,102,241,.16)}
+      .pf-title{font-size:12.5px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .pf-acts{display:flex;align-items:center;gap:4px;z-index:2}
+      .pf-btn{width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+        color:inherit;opacity:.62;text-decoration:none;cursor:pointer;transition:background .12s,opacity .12s,transform .1s}
       .pf-btn:hover{opacity:1;background:rgba(15,23,42,.07)}
       body.dark .pf-btn:hover{background:rgba(255,255,255,.11)}
-      .pf-btn:active{transform:scale(.92)}
-      .pf-btn.close:hover{color:#e11d48;background:rgba(225,29,72,.1)}
-      body.dark .pf-btn.close:hover{color:#fb7185;background:rgba(251,113,133,.16)}
-      .pf-btn svg{width:13px;height:13px;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;fill:none}
+      .pf-btn:active{transform:scale(.9)}
+      .pf-btn svg{width:12px;height:12px;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;fill:none}
       .pf-body{flex:1;min-height:0}
     </style></head><body class="${dark ? 'dark' : ''}"><div class="frame" id="frame">
       <div class="pf-hd" id="pf-hd">
+        <div class="lights">
+          <a class="tl red" id="pf-close" href="panvo-ext://close" title="${escHtml(t.popupCloseTip)}"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></a>
+          <a class="tl grn" id="pf-open-tab" href="panvo-ext://open-tab" title="${escHtml(t.popupOpenTabTip)}"><svg viewBox="0 0 12 12"><path d="M3 7.5V9h1.5M9 4.5V3H7.5M3 9l6-6"/></svg></a>
+        </div>
         <div class="pf-brand"><span class="pf-dot"></span><span class="pf-title" id="pf-title">${escHtml(safeTitle)}</span></div>
         <div class="pf-acts">
           <a class="pf-btn" id="pf-reload" href="panvo-ext://reload" title="${escHtml(t.popupReloadTip)}"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></a>
-          <a class="pf-btn" id="pf-open-tab" href="panvo-ext://open-tab" title="${escHtml(t.popupOpenTabTip)}"><svg viewBox="0 0 24 24"><path d="M14 3h7v7"/><path d="M10 14L21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg></a>
-          <a class="pf-btn close" id="pf-close" href="panvo-ext://close" title="${escHtml(t.popupCloseTip)}"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></a>
         </div>
       </div>
       <div class="pf-body"></div>
@@ -491,10 +474,65 @@ function buildExtPopupFrameHTML({ dark, title = '', lang = 'zh-CN', padTop = 10,
         setTip('pf-open-tab', next.popupOpenTabTip);
         setTip('pf-close', next.popupCloseTip);
       };
+      window.__animatePopupOpen = () => {
+        const f = document.getElementById('frame');
+        if (!f) return;
+        f.classList.remove('closing');
+        f.classList.remove('open');
+        void f.offsetWidth;
+        requestAnimationFrame(() => f.classList.add('open'));
+      };
+      window.__animatePopupClose = () => {
+        const f = document.getElementById('frame');
+        if (!f) return;
+        f.classList.remove('open');
+        f.classList.add('closing');
+      };
       document.addEventListener('pointerdown', e => {
         if (!e.target.closest('.frame')) location.href = 'panvo-ext://close';
       });
     </script></body></html>`);
+}
+
+function readExtIconDataUrl(ext) {
+  if (!ext || !ext.path) return '';
+  const fs = require('fs');
+  const path = require('path');
+  const m = ext.manifest || {};
+  const pickLargestExisting = (obj) => {
+    if (!obj) return '';
+    const candidates = [];
+    if (typeof obj === 'string') {
+      candidates.push(obj);
+    } else if (typeof obj === 'object') {
+      const numKeys = Object.keys(obj).map(Number).filter(n => Number.isFinite(n)).sort((a, b) => b - a);
+      for (const k of numKeys) candidates.push(obj[String(k)]);
+      for (const v of Object.values(obj)) {
+        if (typeof v === 'string' && !candidates.includes(v)) candidates.push(v);
+      }
+    }
+    for (const rel of candidates) {
+      if (!rel || typeof rel !== 'string') continue;
+      const full = path.join(ext.path, rel.replace(/^\/+/, ''));
+      try {
+        if (fs.existsSync(full)) return full;
+      } catch {}
+    }
+    return '';
+  };
+  const full = pickLargestExisting(m.icons)
+    || pickLargestExisting(m.action?.default_icon)
+    || pickLargestExisting(m.browser_action?.default_icon);
+  if (!full) return '';
+  try {
+    const extName = path.extname(full).toLowerCase();
+    const mime = extName === '.svg' ? 'image/svg+xml'
+      : (extName === '.jpg' || extName === '.jpeg') ? 'image/jpeg'
+      : extName === '.webp' ? 'image/webp' : 'image/png';
+    return `data:${mime};base64,${fs.readFileSync(full).toString('base64')}`;
+  } catch {
+    return '';
+  }
 }
 
 module.exports = {
@@ -504,6 +542,7 @@ module.exports = {
   buildSidePanelShellHTML,
   buildExtPopupFrameHTML,
   resolveExtDisplayName,
+  readExtIconDataUrl,
   isMuseExtensionObj,
   listSidePanelExtensionsFromSession,
   buildLocalMcpConfigJson,
