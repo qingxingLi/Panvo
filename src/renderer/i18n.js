@@ -5,7 +5,7 @@ const SET_TAB_I18N={
   'en-US':{general:'General',appearance:'Appearance',desktop:'Desktop & Dock',network:'Network & Connection',browser:'Browser',extensions:'Extensions',ai:'AI Collab',notifications:'Notifications',privacy:'Privacy & Security',permissions:'Permissions',about:'About'},
 };
 const UI_DICT_EN={
-  '通用':'General','外观与壁纸':'Appearance','桌面与程序坞':'Desktop & Dock','网络与代理':'Network & Proxy',
+  '通用':'General','外观与壁纸':'Appearance','桌面与程序坞':'Desktop & Dock','网络与连接':'Network & Connection','网络与代理':'Network & Proxy',
   '浏览器':'Browser','拓展插件':'Extensions','AI 协同':'AI Collab','通知与提醒':'Notifications',
   '隐私与安全':'Privacy & Security','系统权限':'Permissions','关于':'About','桌面级浏览器':'Desktop Web OS',
   '搜索设置…':'Search settings…','搜索结果':'Search Results',
@@ -389,7 +389,7 @@ const UI_DICT_EN={
   '已开启 AI 容器拓展插件':'Extensions enabled in AI containers','已关闭 AI 容器拓展插件':'Extensions disabled in AI containers',
 };
 const UI_DICT_TW={
-  '通用':'一般','外观与壁纸':'外觀與桌布','桌面与程序坞':'桌面與 Dock','网络与代理':'網路與代理',
+  '通用':'一般','外观与壁纸':'外觀與桌布','桌面与程序坞':'桌面與 Dock','网络与连接':'網路與連線','网络与代理':'網路與代理',
   '浏览器':'瀏覽器','拓展插件':'擴充功能','AI 协同':'AI 協同','通知与提醒':'通知與提醒',
   '隐私与安全':'隱私權與安全性','系统权限':'系統權限','关于':'關於','桌面级浏览器':'桌面級瀏覽器',
   '搜索设置…':'搜尋設定…','搜索结果':'搜尋結果','启动台':'啟動台','网页商店':'Panvo 商店','Panvo 商店':'Panvo 商店','打开 Panvo 商店':'開啟 Panvo 商店','历史记录':'歷史記錄',
@@ -1081,11 +1081,7 @@ function applyUILanguage(scope){
   if(typeof windows!=='undefined'&&windows instanceof Map&&typeof fillSystem==='function'){
     for(const sysId of ['settings','store','widgets','history','downloads','trash']){
       if(windows.has('sys:'+sysId)){
-        if(sysId==='settings'&&scope&&scope.closest?.('[data-wid="sys:settings"]')){
-          fillSystem('settings');
-        }else if(sysId!=='settings'||!scope){
-          fillSystem(sysId,true);
-        }
+        fillSystem(sysId,sysId!=='settings');
       }
     }
   }
