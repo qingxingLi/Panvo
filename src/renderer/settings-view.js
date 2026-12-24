@@ -2,6 +2,7 @@
 let setTab='general';
 let setSubPage='';
 let setSubReturnScroll=0;
+let aiPermProfileId='';
 let mcpCfgMode='stdio';
 let notifyOpenKey='';
 let setSearchQuery='';
@@ -85,7 +86,7 @@ const SET_GROUPS=[
     {id:'desktop',name:'桌面与程序坞',icon:'layout-grid',bg:'linear-gradient(180deg,#6366f1,#4f46e5)'},
   ],
   [
-    {id:'network',name:'网络与代理',icon:'globe',bg:'linear-gradient(180deg,#34c759,#16a34a)'},
+    {id:'network',name:'网络与连接',icon:'globe',bg:'linear-gradient(180deg,#34c759,#16a34a)'},
     {id:'browser',name:'浏览器',icon:'monitor',bg:'linear-gradient(180deg,#0a84ff,#0051d5)'},
     {id:'extensions',name:'拓展插件',icon:'puzzle',bg:'linear-gradient(180deg,#14b8a6,#0f766e)'},
     {id:'ai',name:'AI 协同',icon:'monitor',bg:'linear-gradient(180deg,#06b6d4,#0891b2)'},
@@ -109,17 +110,18 @@ const SET_SEARCH_INDEX=[
   {tab:'appearance',title:'内置 Panvo 岛屿与海鸥壁纸',desc:'4 套珊瑚岛与海鸥主题高清壁纸 + 必应与本地壁纸',kw:'壁纸 必应 bing 每日 本地 岛屿 海鸥 panvo'},
   {tab:'desktop',title:'程序坞图标大小',desc:'调节底部程序坞图标尺寸',kw:'程序坞 dock 大小 图标'},
   {tab:'desktop',title:'桌面小组件与布局',desc:'管理桌面小组件、恢复默认布局或清空桌面',kw:'桌面 小组件 网格 布局 恢复 默认 清空'},
-  {tab:'network',title:'智能 VPN 代理分流',desc:'国内直连、海外走系统代理',kw:'代理 vpn 分流 pac clash surge shadowrocket 网络'},
-  {tab:'network',title:'自定义代理地址',desc:'手动填写 HTTP / SOCKS5 代理端口',kw:'代理 地址 端口 7890 socks5'},
+  {tab:'network',title:'网络代理设置',desc:'默认跟随系统代理，支持手动指定 HTTP / SOCKS5 代理端口',kw:'代理 网络 连接 clash surge tun 系统代理 地址 端口 7890 7897 socks5'},
+  {tab:'network',title:'安全 DNS (DoH)',desc:'通过加密 HTTPS 解析域名，防止 DNS 劫持与污染',kw:'dns doh 安全 加密 阿里 腾讯 cloudflare 域名 解析'},
+  {tab:'network',title:'始终优先使用 HTTPS',desc:'访问 HTTP 网页时自动尝试 HTTPS，失败自动回退，局域网除外',kw:'https 安全连接 加密 http 升级'},
   {tab:'browser',title:'后台窗口休眠与性能优化',desc:'内存节省程序、休眠时长、白名单、CDN 预连接与硬件加速',kw:'性能 休眠 内存 节省 白名单 预连接 硬件加速'},
   {tab:'browser',title:'已定制站点管理',desc:'集中查看与重置所有独立配置过的网站',kw:'站点 管理 独立 设置 重置 缩放 代理'},
   {tab:'browser',title:'Chromium 内核与登录态',desc:'查看内核版本与本地 Cookie 存储',kw:'浏览器 内核 chrome chromium cookie 登录'},
-  {tab:'extensions',title:'拓展插件管理',desc:'内置净化插件与已安装 Chrome 扩展一键管理',kw:'插件 扩展 拓展 chrome extension 广告 深色'},
-  {tab:'ai',sub:'ai-muse',title:'AI 助理 (Muse) 一键配置',desc:'Muse 登录、预热、快捷键、窗口尺寸与状态栏隐藏',kw:'muse ai 助理 快捷键 登录 预热 抽屉 状态栏'},
+  {tab:'extensions',title:'拓展插件管理',desc:'已安装 Chrome 扩展列表、网站权限、顶栏固定与快捷键管理',kw:'插件 扩展 拓展 chrome extension 权限 固定 快捷键'},
+  {tab:'ai',sub:'ai-muse',title:'AI 插件助理',desc:'选择已安装的 AI 扩展插件、专属 AI 隔离容器、快捷键与窗口尺寸',kw:'ai 插件 助理 扩展 隔离容器 gateway 快捷键 抽屉 状态栏'},
   {tab:'ai',title:'AI 协同与本地 MCP 服务',desc:'内置本地 MCP 连接器、AI 独立隔离容器、Cursor / Claude 接入配置与人工接管',kw:'ai mcp 协同 agent 隔离容器 cursor claude gemini 自动化 人工接管 token 端口'},
   {tab:'notifications',title:'网页实时通知与提醒方式',desc:'横幅 / 提醒 / 无、提示音、消息预览、勿扰模式与角标控制',kw:'通知 提醒 横幅 声音 角标 勿扰 预览 实时 消息 notification alert'},
   {tab:'notifications',title:'网站通知管理与后台保活',desc:'按网站单独开关通知、设置提醒方式及关窗后后台实时保活',kw:'网站 通知 后台 保活 gmail 微信 飞书 钉钉 角标'},
-  {tab:'privacy',sub:'privacy-ai-perms',title:'AI 权限管理',desc:'统一配置 Muse 助理权限、32 项 MCP 工具及文件下载的关闭、始终询问或始终允许',kw:'ai mcp muse 权限 工具 下载 上传 关闭 始终询问 始终允许 skill'},
+  {tab:'privacy',sub:'privacy-profiles',title:'AI 权限管理',desc:'在「多账号隔离容器」中为每个 AI 账号独立配置插件助理权限、32 项 MCP 工具及文件下载权限',kw:'ai mcp 插件 助理 权限 工具 下载 上传 关闭 始终询问 始终允许 skill 容器'},
   {tab:'privacy',sub:'privacy-ai-audit',title:'AI 操作审计日志',desc:'查看并按客户端筛选所有 AI 工具调用历史记录',kw:'ai 审计 日志 记录 mcp'},
   {tab:'privacy',title:'浏览数据与 Cookie 清理',desc:'查看每个网站的 Cookie/数据大小并按项选择清理',kw:'隐私 浏览数据 cookie 缓存 清理 存储'},
   {tab:'privacy',title:'网页权限策略',desc:'按摄像头/麦克风/定位/通知/剪贴板自定义放行/询问/禁止',kw:'网站 权限 放行 询问 禁止 摄像头 麦克风 通知'},
@@ -473,28 +475,50 @@ function settingsPane(){
   }
 
   if(setTab==='network'){
-    return `<h3>网络与代理</h3>
-      <div class="set-sec">智能分流</div>
+    const dnsMode=String(s.secureDnsMode||'system');
+    const httpsFirstOn=s.httpsFirst!==false;
+    return `<h3>网络与连接</h3>
+      <div class="set-sec">代理设置</div>
       <div class="setgroup">
         <div class="setrow">
-          <span class="set-lbl">智能 VPN 代理分流</span><div class="sp"></div>
-          <div class="set-ctl"><div class="gswitch ${s.smartProxy!==false?'on':''}" id="sw-smartproxy" role="switch" aria-checked="${s.smartProxy!==false}"><i></i></div></div>
-        </div>
-        <div class="setrow">
-          <span class="set-lbl">系统代理状态</span><div class="sp"></div>
+          <span class="set-lbl">当前代理状态</span><div class="sp"></div>
           <div class="set-ctl">
-            <span class="set-val" id="proxy-status-txt">检测中…</span>
+            <span class="set-val" id="proxy-status-txt" style="max-width:240px">检测中…</span>
             <button class="btn sm" id="btn-proxy-ref">重新检测</button>
+            <button class="btn sm" id="btn-sys-net">系统网络设置</button>
           </div>
         </div>
-      </div>
-      <div class="set-sec">手动覆盖</div>
-      <div class="setgroup">
         <div class="setrow">
           <span class="set-lbl">自定义代理地址</span><div class="sp"></div>
           <div class="set-ctl">
-            <input class="set-in" id="in-customproxy" value="${esc(s.customProxy||'')}" placeholder="留空跟随系统代理">
+            <input class="set-in" id="in-customproxy" value="${esc(s.customProxy||'')}" placeholder="留空跟随系统代理，如 127.0.0.1:7897" style="width:260px">
           </div>
+        </div>
+      </div>
+      <div class="set-sec">安全与连接</div>
+      <div class="setgroup">
+        <div class="setrow">
+          <span class="set-lbl">安全 DNS (DoH)</span><div class="sp"></div>
+          <div class="set-ctl">
+            <select class="set-sel" id="set-dns-mode">
+              <option value="system"${dnsMode==='system'?' selected':''}>跟随系统</option>
+              <option value="alidns"${dnsMode==='alidns'?' selected':''}>阿里 DNS</option>
+              <option value="dnspod"${dnsMode==='dnspod'?' selected':''}>腾讯 DNSPod</option>
+              <option value="cloudflare"${dnsMode==='cloudflare'?' selected':''}>Cloudflare</option>
+              <option value="custom"${dnsMode==='custom'?' selected':''}>自定义 DoH</option>
+            </select>
+          </div>
+        </div>
+        ${dnsMode==='custom'?`
+        <div class="setrow">
+          <span class="set-lbl">自定义 DoH 地址</span><div class="sp"></div>
+          <div class="set-ctl">
+            <input class="set-in" id="in-dns-custom" value="${esc(s.secureDnsCustomUrl||'')}" placeholder="https://dns.alidns.com/dns-query" style="width:260px">
+          </div>
+        </div>`:''}
+        <div class="setrow">
+          <span class="set-lbl">始终优先使用 HTTPS</span><div class="sp"></div>
+          <div class="set-ctl"><div class="gswitch ${httpsFirstOn?'on':''}" id="sw-https-first" role="switch" aria-checked="${httpsFirstOn}"><i></i></div></div>
         </div>
       </div>`;
   }
@@ -606,67 +630,8 @@ function settingsPane(){
   }
 
   if(setTab==='extensions'){
-    const gext=Object.assign({adBlock:true,allowCopy:false,darkAdapt:true,videoBoost:false,pageTranslate:false},s.globalExtDefaults||{});
-    const builtins=[
-      ['adBlock','shield','广告与弹窗净化','#ef4444,#dc2626'],
-      ['allowCopy','clipboard-check','解除复制与右键限制','#3b82f6,#2563eb'],
-      ['darkAdapt','moon','强制网页深色适配','#6366f1,#4f46e5'],
-      ['videoBoost','play-circle','视频倍速与画中画','#10b981,#059669'],
-      ['pageTranslate','languages','网页双语翻译','#0ea5e9,#0284c7'],
-    ];
-    if(setSubPage==='ext-pins'){
-      return `${setSubHeader('拓展插件','工具栏固定插件')}
-        <div class="set-sec">全局展示策略</div>
-        <div class="setgroup">
-          <div class="setrow">
-            <span class="set-lbl">默认向所有网站展示固定插件</span><div class="sp"></div>
-            <div class="set-ctl"><div class="gswitch ${s.extPinGlobalDefault!==false?'on':''}" id="set-ext-pin-global" role="switch" aria-checked="${s.extPinGlobalDefault!==false}"><i></i></div></div>
-          </div>
-        </div>
-        <div class="set-sec">全局固定列表</div>
-        <div class="setgroup" id="set-ext-global-pins">
-          <div class="setrow" style="color:var(--muted)">正在加载…</div>
-        </div>
-        <div class="set-sec">按网站独立固定</div>
-        <div class="setgroup">
-          <div class="set-eng-add">
-            <select class="set-sel" id="set-ext-site-pick" style="flex:1"></select>
-            <button class="btn pri sm" id="set-ext-site-add">添加站点</button>
-          </div>
-        </div>
-        <div id="set-ext-site-pins"></div>`;
-    }
-    return `<h3>拓展插件</h3>
-      <div class="set-sec">内置净化与增强</div>
-      <div class="setgroup">
-        ${builtins.map(([k,ic,name,grad])=>`
-          <div class="setrow">
-            <span class="perm-ic" style="background:linear-gradient(180deg,${grad})">${svg(ic,15)}</span>
-            <span class="set-lbl">${name}</span><div class="sp"></div>
-            <div class="set-ctl"><div class="gswitch ${gext[k]?'on':''}" data-gext="${k}" data-gext-name="${name}" role="switch" aria-checked="${!!gext[k]}"><i></i></div></div>
-          </div>`).join('')}
-      </div>
-      <div class="set-sec">Chrome 扩展管理</div>
-      <div class="setgroup">
-        <div class="setrow">
-          <span class="set-lbl">安装本地扩展</span><div class="sp"></div>
-          <div class="set-ctl">
-            <select class="set-sel" id="set-ext-inst" data-gs-action="1">
-              <option value="">安装方式…</option>
-              <option value="zip">安装 ZIP 压缩包</option>
-              <option value="dir">加载已解压目录</option>
-            </select>
-          </div>
-        </div>
-        <div class="setrow link" data-sub="ext-pins">
-          <span class="set-lbl">工具栏固定插件</span><div class="sp"></div>
-          <div class="set-ctl"><span class="set-val" id="set-ext-pin-cnt">${(store.pinnedExtensions||[]).length} 个</span><span class="chev">${svg('chevron-right',15)}</span></div>
-        </div>
-      </div>
-      <div class="set-sec">已安装扩展</div>
-      <div class="setgroup" id="set-ext-list">
-        <div class="setrow" style="color:var(--muted)">正在读取…</div>
-      </div>`;
+    if(typeof window.renderExtSettingsPane==='function')return window.renderExtSettingsPane();
+    return `<h3>拓展插件</h3><div class="setgroup"><div class="setrow" style="color:var(--muted)">正在读取…</div></div>`;
   }
 
   if(setTab==='ai'){
@@ -695,10 +660,10 @@ function settingsPane(){
       <div class="set-sec">AI 助理</div>
       <div class="setgroup">
         <div class="setrow" id="muse-entry-row">
-          <span class="set-lbl nowrap">Muse 助理</span><div class="sp"></div>
+          <span class="set-lbl nowrap">AI 插件助理</span><div class="sp"></div>
           <div class="set-ctl" style="gap:8px">
-            <span class="set-val" id="muse-brief-status">检测中…</span>
-            <button type="button" class="btn pri sm" id="muse-entry-cta" style="display:none">登录 Muse</button>
+            <span class="set-val" id="muse-brief-status">未配置</span>
+            <button type="button" class="btn pri sm" id="muse-entry-cta" style="display:none">前往安装配置</button>
             <button type="button" class="btn sm" id="muse-entry-cancel" style="display:none">取消</button>
             <span class="chev" id="muse-entry-chev" style="display:none">${svg('chevron-right',15)}</span>
           </div>
@@ -1068,10 +1033,15 @@ function settingsPane(){
         </div>`;
     }
     if(setSubPage==='privacy-ai-perms'){
-      return `${setSubHeader('隐私与安全','AI 权限管理')}
+      const aiProf=aiPermProfileId&&typeof findProfile==='function'?findProfile(aiPermProfileId):null;
+      const profLabel=aiProf?`${esc(aiProf.name)} · `:'';
+      const subDesc=aiProf
+        ?`当前针对「${esc(aiProf.name)}」隔离容器独立控制插件助理 (5 项) 与 32 项 MCP 工具及文件下载权限`
+        :'统一控制 AI 插件助理 (5 项) 与 32 项 MCP 工具及 AI 文件下载：关闭 / 始终询问 / 始终允许';
+      return `${setSubHeader('多账号隔离容器',`${profLabel}AI 权限管理`)}
         <div class="setgroup">
           <div class="setrow">
-            <span class="set-lbl">AI 权限总览<small style="display:block;font-size:11.5px;color:var(--muted);font-weight:400">统一控制 Muse 助理 (5 项) 与 32 项 MCP 工具及 AI 文件下载：关闭 / 始终询问 / 始终允许</small></span>
+            <span class="set-lbl">${profLabel}AI 权限总览<small style="display:block;font-size:11.5px;color:var(--muted);font-weight:400">${subDesc}</small></span>
             <div class="sp"></div>
             <div class="set-ctl"><button class="btn sm" id="ai-perms-reset">恢复默认权限</button></div>
           </div>
@@ -1154,10 +1124,6 @@ function settingsPane(){
       </div>
       <div class="set-sec">安全与权限控制</div>
       <div class="setgroup">
-        <div class="setrow link" data-sub="privacy-ai-perms">
-          <span class="set-lbl">AI 权限管理</span><div class="sp"></div>
-          <div class="set-ctl"><span class="set-val" id="ai-perms-cnt">38 项权限</span><span class="chev">${svg('chevron-right',15)}</span></div>
-        </div>
         <div class="setrow link" data-sub="privacy-ai-audit">
           <span class="set-lbl">AI 操作审计日志</span><div class="sp"></div>
           <div class="set-ctl"><span class="set-val" id="mcp-audit-cnt">查看</span><span class="chev">${svg('chevron-right',15)}</span></div>

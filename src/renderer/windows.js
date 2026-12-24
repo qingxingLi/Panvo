@@ -1776,7 +1776,7 @@ async function openWeb(url,title,forceNew,fromEl,fromId,exactUrl,opts){
   W.siteKey=sk;
   W.profileId=profId;
   if(isStandalone||profId)W.detached=true;
-  if(isIncog)W.el.classList.add('is-incog');
+  if(isIncog){W.incognito=true;W.el.classList.add('is-incog');}
   const initRect={l:parseFloat(W.el.style.left)||0,t:parseFloat(W.el.style.top)||38,w:parseFloat(W.el.style.width)||pref.width||1160,h:parseFloat(W.el.style.height)||pref.height||720};
   const createOpts={initialBounds:calcBodyBounds(W,initRect,false)};
   if(isIncog)createOpts.incognito=true;
@@ -1947,9 +1947,12 @@ function syncWebWindows(){
     const bm=(st.pref?.browseMode&&st.pref.browseMode!=='incognito')?st.pref.browseMode:'desktop';
     const am=st.autoMode||'desktop';
     const incog=!!st.pref?.incognito;
+    W.incognito=incog;
     const aiManaged=!!(W.aiManaged||st.aiManaged);
     const profId=W.profileId||st.profileId||'';
     const prof=profId?findProfile(profId):null;
+    const isAiExtState=aiManaged||profId==='muse'||profId==='ai_default'||prof?.kind==='ai';
+    if(W._lastAiExtState!==isAiExtState||W._lastIncogExtState!==incog){W._lastAiExtState=isAiExtState;W._lastIncogExtState=incog;renderPinnedExtBarForWin(W);}
     el.classList.toggle('is-incog',incog);
     el.classList.toggle('is-ai',aiManaged);
     el.classList.toggle('is-recording',!!W.aiRecording);

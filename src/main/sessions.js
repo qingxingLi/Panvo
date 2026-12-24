@@ -1,8 +1,10 @@
 'use strict';
 const { app, session, dialog, webContents } = require('electron');
+const net = require('net');
 const path = require('path');
 const { execFile } = require('child_process');
 const { buildProxyPacScriptWith } = require('./bookmarks-io');
+const { isPrivateLanHost } = require('./cert-trust');
 const { rootDomainOf } = require('../shared/site-key');
 const { normalizePanvoLocale } = require('./cws-crx');
 const { CMD_HOST, isLocalCmdUrl, isAllowedLocalCmdInitiator, getLocalCmdRedirectUrl, startLocalCmdServer } = require('./local-cmd');
@@ -34,8 +36,185 @@ function parseWindowsProxyOutput(stdout) {
   const detected = !!(http || socks);
   const summary = detected
     ? [http ? `HTTP ${http}` : '', socks ? `SOCKS5 ${socks}` : ''].filter(Boolean).join(' / ')
-    : '未检测到系统 HTTP/SOCKS 代理（直连或 TUN 模式）';
+    : '未检测到代理（直连或纯 TUN）';
   return { detected, http, socks, summary };
+}
+
+function parseMacProxyOutput(stdout) {
+  const s = String(stdout || '');
+  const getVal = k => (s.match(new RegExp(`\\b${k}\\s*:\\s*([^\\r\\n]+)`)) || [])[1]?.trim() || '';
+  let http = '', socks = '', pacUrl = '';
+  if (getVal('HTTPEnable') === '1' && getVal('HTTPProxy') && getVal('HTTPPort')) {
+    http = `${getVal('HTTPProxy')}:${getVal('HTTPPort')}`;
+  } else if (getVal('HTTPSEnable') === '1' && getVal('HTTPSProxy') && getVal('HTTPSPort')) {
+    http = `${getVal('HTTPSProxy')}:${getVal('HTTPSPort')}`;
+  }
+  if (getVal('SOCKSEnable') === '1' && getVal('SOCKSProxy') && getVal('SOCKSPort')) {
+    socks = `${getVal('SOCKSProxy')}:${getVal('SOCKSPort')}`;
+  }
+  if (getVal('ProxyAutoConfigEnable') === '1' && getVal('ProxyAutoConfigURLString')) {
+    pacUrl = getVal('ProxyAutoConfigURLString');
+  }
+  const detected = !!(http || socks);
+  const summary = detected
+    ? [http ? `HTTP ${http}` : '', socks ? `SOCKS5 ${socks}` : ''].filter(Boolean).join(' / ')
+    : '未检测到代理（直连或纯 TUN）';
+  return { detected, http, socks, pacUrl, summary };
+}
+
+function parseResolvedProxyString(raw) {
+  let http = '', socks = '';
+  for (const part of String(raw || '').split(';')) {
+    const t = part.trim();
+    if (!t || /^DIRECT$/i.test(t)) continue;
+    const m = t.match(/^(PROXY|HTTPS|HTTP|SOCKS5|SOCKS4|SOCKS)\s+([^\s;]+)$/i);
+    if (!m) continue;
+    const kind = m[1].toUpperCase();
+    const addr = m[2].trim();
+    if (!addr) continue;
+    if ((kind === 'PROXY' || kind === 'HTTP' || kind === 'HTTPS') && !http) http = addr;
+    else if (kind.startsWith('SOCKS') && !socks) socks = addr;
+  }
+  const detected = !!(http || socks);
+  const summary = detected
+    ? [http ? `HTTP ${http}` : '', socks ? `SOCKS5 ${socks}` : ''].filter(Boolean).join(' / ')
+    : '未检测到代理（直连或纯 TUN）';
+  return { detected, http, socks, summary };
+}
+
+const LOCAL_PROXY_CANDIDATES = [
+  { port: 7897, kinds: ['socks5', 'http'] },
+  { port: 7890, kinds: ['socks5', 'http'] },
+  { port: 7878, kinds: ['socks5', 'http'] },
+  { port: 6152, kinds: ['http', 'socks5'] },
+  { port: 1087, kinds: ['http', 'socks5'] },
+  { port: 10809, kinds: ['http', 'socks5'] },
+  { port: 10808, kinds: ['socks5', 'http'] },
+  { port: 20171, kinds: ['http', 'socks5'] },
+  { port: 12334, kinds: ['socks5', 'http'] },
+  { port: 2080, kinds: ['socks5', 'http'] },
+  { port: 7891, kinds: ['socks5'] },
+  { port: 6153, kinds: ['socks5'] },
+  { port: 1086, kinds: ['socks5'] },
+  { port: 1080, kinds: ['socks5'] },
+  { port: 8889, kinds: ['http', 'socks5'] },
+  { port: 9910, kinds: ['http', 'socks5'] },
+];
+
+function probeSingleSocks5Port(host, port, timeoutMs) {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = (ok) => { if (!done) { done = true; try { sock.destroy(); } catch {} resolve(ok); } };
+    const sock = net.createConnection({ host, port });
+    sock.setTimeout(timeoutMs, () => finish(false));
+    sock.on('error', () => finish(false));
+    sock.on('connect', () => {
+      try { sock.write(Buffer.from([0x05, 0x01, 0x00])); } catch { finish(false); }
+    });
+    sock.on('data', (buf) => {
+      finish(Buffer.isBuffer(buf) && buf.length >= 2 && buf[0] === 0x05 && (buf[1] === 0x00 || buf[1] === 0x02));
+    });
+    sock.on('close', () => finish(false));
+  });
+}
+
+function probeSingleHttpProxyPort(host, port, timeoutMs) {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = (ok) => { if (!done) { done = true; try { sock.destroy(); } catch {} resolve(ok); } };
+    const sock = net.createConnection({ host, port });
+    sock.setTimeout(timeoutMs, () => finish(false));
+    sock.on('error', () => finish(false));
+    sock.on('connect', () => {
+      try { sock.write('CONNECT 127.0.0.1:0 HTTP/1.1\r\nHost: 127.0.0.1:0\r\n\r\n'); } catch { finish(false); }
+    });
+    sock.on('data', (buf) => {
+      const head = buf.toString('ascii', 0, Math.min(buf.length, 32));
+      const m = head.match(/^HTTP\/1\.[01]\s+(\d{3})\b/);
+      if (!m) return finish(false);
+      const code = Number(m[1]);
+      finish(code === 400 || code === 403 || code === 407 || code === 502 || code === 503 || code === 504);
+    });
+    sock.on('close', () => finish(false));
+  });
+}
+
+async function probeLocalProxyPorts(host = '127.0.0.1', timeoutMs = 260, candidates = LOCAL_PROXY_CANDIDATES) {
+  const checks = candidates.map(async (c) => {
+    for (const kind of c.kinds) {
+      if (kind === 'socks5') {
+        if (await probeSingleSocks5Port(host, c.port, timeoutMs)) return { kind: 'socks', addr: `${host}:${c.port}` };
+      } else if (kind === 'http') {
+        if (await probeSingleHttpProxyPort(host, c.port, timeoutMs)) return { kind: 'http', addr: `${host}:${c.port}` };
+      }
+    }
+    return null;
+  });
+  const results = await Promise.all(checks);
+  const hit = results.find(Boolean);
+  if (!hit) return { detected: false, http: '', socks: '', summary: '未检测到代理（直连或纯 TUN）' };
+  const http = hit.kind === 'http' ? hit.addr : '';
+  const socks = hit.kind === 'socks' ? hit.addr : '';
+  const tag = http ? `HTTP ${http}` : `SOCKS5 ${socks}`;
+  return { detected: true, http, socks, source: 'local-probe', summary: `本地代理 ${tag}` };
+}
+
+const SECURE_DNS_PRESETS = {
+  alidns: 'https://dns.alidns.com/dns-query',
+  dnspod: 'https://doh.pub/dns-query',
+  cloudflare: 'https://cloudflare-dns.com/dns-query',
+};
+
+function buildHostResolverConfig(mode, customUrl) {
+  const m = String(mode || 'system').trim().toLowerCase();
+  if (m === 'system') return { secureDnsMode: 'automatic' };
+  if (SECURE_DNS_PRESETS[m]) {
+    return { secureDnsMode: 'secure', secureDnsServers: [SECURE_DNS_PRESETS[m]] };
+  }
+  if (m === 'custom') {
+    const raw = String(customUrl || '').trim();
+    if (/^https:\/\/[^\s]+$/i.test(raw)) {
+      try {
+        const u = new URL(raw);
+        if (u.protocol === 'https:' && u.hostname) {
+          return { secureDnsMode: 'secure', secureDnsServers: [u.href] };
+        }
+      } catch {}
+    }
+  }
+  return { secureDnsMode: 'automatic' };
+}
+
+function toElectronProxyRules(raw) {
+  const t = String(raw || '').trim();
+  if (!t) return '';
+  if (/^socks5?:\/\//i.test(t)) {
+    const addr = t.replace(/^socks5?:\/\//i, '').replace(/\/.*$/, '').trim();
+    return addr ? `socks5://${addr}` : '';
+  }
+  const addr = t.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim();
+  return addr ? `http=${addr};https=${addr}` : '';
+}
+
+function resolveHttpsFirstUpgrade(rawUrl, opts = {}) {
+  if (opts.enabled === false) return rawUrl;
+  const s = String(rawUrl || '').trim();
+  if (!/^http:\/\//i.test(s)) return rawUrl;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:') return rawUrl;
+    const host = (u.hostname || '').toLowerCase();
+    if (!host || !host.includes('.')) return rawUrl;
+    if (u.port && u.port !== '80') return rawUrl;
+    const checkLan = typeof opts.isPrivateLanHost === 'function' ? opts.isPrivateLanHost : isPrivateLanHost;
+    if (checkLan(host)) return rawUrl;
+    if (opts.fallbackHosts && typeof opts.fallbackHosts.has === 'function' && opts.fallbackHosts.has(host)) return rawUrl;
+    u.protocol = 'https:';
+    if (u.port === '80') u.port = '';
+    return u.href;
+  } catch {
+    return rawUrl;
+  }
 }
 
 function buildChromeClientHints(ua, opts = {}) {
@@ -473,42 +652,52 @@ function initSessions(ctx) {
     } catch {}
   }
   let cachedSysProxy = { detected: false, http: '', socks: '', summary: '未检测到系统代理' };
-  function detectSystemProxy() {
-    return new Promise(resolve => {
-      if (process.platform === 'win32') {
+  async function resolveViaDefaultSession() {
+    try {
+      const defSes = session?.defaultSession;
+      if (!defSes || typeof defSes.resolveProxy !== 'function') return null;
+      const raw = await Promise.race([
+        defSes.resolveProxy('https://www.google.com'),
+        new Promise(r => setTimeout(() => r(''), 1200)),
+      ]);
+      const parsed = parseResolvedProxyString(raw);
+      return parsed.detected ? { ...parsed, source: 'system-resolve' } : null;
+    } catch {
+      return null;
+    }
+  }
+  async function detectSystemProxy() {
+    let res = null;
+    if (process.platform === 'win32') {
+      res = await new Promise(resolve => {
         execFile('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'], { timeout: 1500, windowsHide: true }, (err, out) => {
-          if (err) { resolve(cachedSysProxy); return; }
-          cachedSysProxy = parseWindowsProxyOutput(out);
-          resolve(cachedSysProxy);
+          resolve(err ? null : parseWindowsProxyOutput(out));
         });
-        return;
-      }
-      if (process.platform !== 'darwin') {
-        cachedSysProxy = { detected: false, http: '', socks: '', summary: '仅 macOS / Windows 自动检测' };
-        resolve(cachedSysProxy);
-        return;
-      }
-      execFile('/usr/sbin/scutil', ['--proxy'], { timeout: 1500 }, (err, out) => {
-        if (err) { resolve(cachedSysProxy); return; }
-        const s = String(out || '');
-        const getVal = k => (s.match(new RegExp(`\\b${k}\\s*:\\s*([^\\r\\n]+)`)) || [])[1]?.trim() || '';
-        let http = '', socks = '';
-        if (getVal('HTTPEnable') === '1' && getVal('HTTPProxy') && getVal('HTTPPort')) {
-          http = `${getVal('HTTPProxy')}:${getVal('HTTPPort')}`;
-        } else if (getVal('HTTPSEnable') === '1' && getVal('HTTPSProxy') && getVal('HTTPSPort')) {
-          http = `${getVal('HTTPSProxy')}:${getVal('HTTPSPort')}`;
-        }
-        if (getVal('SOCKSEnable') === '1' && getVal('SOCKSProxy') && getVal('SOCKSPort')) {
-          socks = `${getVal('SOCKSProxy')}:${getVal('SOCKSPort')}`;
-        }
-        const detected = !!(http || socks);
-        const summary = detected
-          ? [http ? `HTTP ${http}` : '', socks ? `SOCKS5 ${socks}` : ''].filter(Boolean).join(' / ')
-          : '未检测到系统 HTTP/SOCKS 代理（直连或 TUN 模式）';
-        cachedSysProxy = { detected, http, socks, summary };
-        resolve(cachedSysProxy);
       });
-    });
+    } else if (process.platform === 'darwin') {
+      res = await new Promise(resolve => {
+        execFile('/usr/sbin/scutil', ['--proxy'], { timeout: 1500 }, (err, out) => {
+          resolve(err ? null : parseMacProxyOutput(out));
+        });
+      });
+    } else {
+      cachedSysProxy = { detected: false, http: '', socks: '', summary: '仅 macOS / Windows 自动检测' };
+      return cachedSysProxy;
+    }
+    if (!res || !res.detected) {
+      const viaElectron = await resolveViaDefaultSession();
+      if (viaElectron && viaElectron.detected) res = viaElectron;
+    }
+    if (!res || !res.detected) {
+      const viaProbe = await probeLocalProxyPorts().catch(() => null);
+      if (viaProbe && viaProbe.detected) res = viaProbe;
+    }
+    if (res) {
+      cachedSysProxy = res;
+    } else {
+      cachedSysProxy = { detected: false, http: '', socks: '', summary: '未检测到代理（直连或纯 TUN）' };
+    }
+    return cachedSysProxy;
   }
   function parseCustomProxy(raw) {
     const t = String(raw || '').trim();
@@ -517,48 +706,101 @@ function initSessions(ctx) {
     if (/^https?:\/\//i.test(t)) return 'PROXY ' + t.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
     return 'PROXY ' + t.replace(/\/.*$/, '');
   }
-  function buildProxyPacScript(proxyStr) {
-    return buildProxyPacScriptWith(proxyStr, ctx.store?.sitePrefs || {}, ctx.store?.settings?.smartProxy !== false, CN_DIRECT_DOMAINS);
-  }
   let lastProxyConfig = null;
   async function applyProxyToSession(ses) {
     if (!ses || !lastProxyConfig) return;
     try { await ses.setProxy(lastProxyConfig); } catch {}
   }
   async function applyProxyRules() {
+    const customRaw = String(ctx.store?.settings?.customProxy || '').trim();
     try {
       const sys = await detectSystemProxy();
-      const custom = parseCustomProxy(ctx.store?.settings?.customProxy);
-      const proxyParts = [];
-      if (custom) proxyParts.push(custom);
-      else {
-        if (sys.http) proxyParts.push('PROXY ' + sys.http);
-        if (sys.socks) proxyParts.push('SOCKS5 ' + sys.socks);
-      }
+      const custom = parseCustomProxy(customRaw);
+      const sitePrefs = ctx.store?.sitePrefs || {};
+      const hasSiteProxyOverrides = Object.values(sitePrefs).some(p => p && (p.proxyMode === 'direct' || p.proxyMode === 'proxy'));
       const ses = session.fromPartition(ctx.PARTITION);
-      if (!proxyParts.length) {
-        lastProxyConfig = { mode: 'system' };
-        await ses.setProxy(lastProxyConfig);
-        for (const t of ctx.wins.values()) {
-          const ws = t?.view?.webContents && !t.view.webContents.isDestroyed() ? t.view.webContents.session : null;
-          if (ws && ws !== ses) await applyProxyToSession(ws);
+      let effectiveProxy = '';
+      if (hasSiteProxyOverrides) {
+        const proxyParts = [];
+        if (custom) proxyParts.push(custom);
+        else {
+          if (sys.http) proxyParts.push('PROXY ' + sys.http);
+          if (sys.socks) proxyParts.push('SOCKS5 ' + sys.socks);
         }
-        return { ...sys, effectiveProxy: '', smartProxy: ctx.store?.settings?.smartProxy !== false, customProxy: ctx.store?.settings?.customProxy || '' };
+        if (proxyParts.length) {
+          const proxyStr = proxyParts.join('; ');
+          const pac = buildProxyPacScriptWith(proxyStr, sitePrefs, false, []);
+          const pacUrl = 'data:application/x-ns-proxy-autoconfig;base64,' + Buffer.from(pac, 'utf8').toString('base64');
+          lastProxyConfig = { mode: 'pac_script', pacScript: pacUrl };
+          effectiveProxy = proxyStr;
+        } else {
+          lastProxyConfig = { mode: 'system' };
+        }
+      } else if (customRaw) {
+        const rules = toElectronProxyRules(customRaw);
+        lastProxyConfig = rules ? { mode: 'fixed_servers', proxyRules: rules, proxyBypassRules: '<local>' } : { mode: 'system' };
+        effectiveProxy = custom || '';
+      } else {
+        lastProxyConfig = { mode: 'system' };
+        effectiveProxy = [sys.http ? 'PROXY ' + sys.http : '', sys.socks ? 'SOCKS5 ' + sys.socks : ''].filter(Boolean).join('; ');
       }
-      const proxyStr = proxyParts.join('; ');
-      const pac = buildProxyPacScript(proxyStr);
-      const pacUrl = 'data:application/x-ns-proxy-autoconfig;base64,' + Buffer.from(pac, 'utf8').toString('base64');
-      lastProxyConfig = { mode: 'pac_script', pacScript: pacUrl };
       await ses.setProxy(lastProxyConfig);
       for (const t of ctx.wins.values()) {
         const ws = t?.view?.webContents && !t.view.webContents.isDestroyed() ? t.view.webContents.session : null;
         if (ws && ws !== ses) await applyProxyToSession(ws);
       }
-      return { ...sys, effectiveProxy: proxyStr, smartProxy: ctx.store?.settings?.smartProxy !== false, customProxy: ctx.store?.settings?.customProxy || '' };
+      return { ...sys, effectiveProxy, customProxy: customRaw };
     } catch (e) {
       console.error('[proxy]', e);
-      return { ...cachedSysProxy, effectiveProxy: '', smartProxy: ctx.store?.settings?.smartProxy !== false, customProxy: ctx.store?.settings?.customProxy || '' };
+      return { ...cachedSysProxy, effectiveProxy: '', customProxy: customRaw };
     }
+  }
+  function applySecureDns() {
+    try {
+      const cfg = buildHostResolverConfig(ctx.store?.settings?.secureDnsMode, ctx.store?.settings?.secureDnsCustomUrl);
+      if (typeof app.configureHostResolver === 'function') {
+        app.configureHostResolver(cfg);
+      }
+      return cfg;
+    } catch (e) {
+      console.error('[dns]', e);
+      return { secureDnsMode: 'automatic' };
+    }
+  }
+  const httpsFirstFallbackHosts = new Set();
+  const httpsFirstUpgraded = new Map();
+  function maybeUpgradeHttpsFirst(rawUrl) {
+    if (ctx.store?.settings?.httpsFirst === false) return rawUrl;
+    const upgraded = resolveHttpsFirstUpgrade(rawUrl, {
+      enabled: true,
+      isPrivateLanHost,
+      fallbackHosts: httpsFirstFallbackHosts,
+    });
+    if (upgraded && upgraded !== rawUrl) {
+      const now = Date.now();
+      for (const [k, rec] of httpsFirstUpgraded) {
+        if (now - rec.at > 30000) httpsFirstUpgraded.delete(k);
+      }
+      let host = '';
+      try { host = new URL(upgraded).hostname.toLowerCase(); } catch {}
+      httpsFirstUpgraded.set(upgraded, { originalUrl: rawUrl, host, at: now });
+    }
+    return upgraded;
+  }
+  function consumeHttpsFirstFallback(failedUrl) {
+    const key = String(failedUrl || '').trim();
+    if (!key) return '';
+    const rec = httpsFirstUpgraded.get(key);
+    if (!rec) return '';
+    httpsFirstUpgraded.delete(key);
+    if (Date.now() - rec.at > 30000) return '';
+    if (rec.host) {
+      httpsFirstFallbackHosts.add(rec.host);
+      if (httpsFirstFallbackHosts.size > 200) {
+        httpsFirstFallbackHosts.delete(httpsFirstFallbackHosts.values().next().value);
+      }
+    }
+    return rec.originalUrl || '';
   }
 
 
@@ -660,7 +902,7 @@ function initSessions(ctx) {
       if (wc && !wc.isDestroyed()) applyWebTypographyToWC(wc);
     }
   }
-  Object.assign(ctx, { installSessionHandlers, preconnectForUrl, installNetAdBlock, refreshNetAdBlockSessions, applyProxyToSession, applyProxyRules, getAcceptLanguages, applyWebLanguage, applyWebTypographyToWC, broadcastWebTypography });
+  Object.assign(ctx, { installSessionHandlers, preconnectForUrl, installNetAdBlock, refreshNetAdBlockSessions, applyProxyToSession, applyProxyRules, applySecureDns, maybeUpgradeHttpsFirst, consumeHttpsFirstFallback, getAcceptLanguages, applyWebLanguage, applyWebTypographyToWC, broadcastWebTypography });
 }
 
-module.exports = { initSessions, parseWindowsProxyOutput, buildChromeClientHints, applyClientHintsHeaders, relaxExtSubFrameHeaders };
+module.exports = { initSessions, SECURE_DNS_PRESETS, buildHostResolverConfig, toElectronProxyRules, resolveHttpsFirstUpgrade, parseWindowsProxyOutput, parseMacProxyOutput, parseResolvedProxyString, probeLocalProxyPorts, buildChromeClientHints, applyClientHintsHeaders, relaxExtSubFrameHeaders };

@@ -325,27 +325,19 @@ async function renderWinPop(W){
         <a class="sw ${pref.autoFit!==false?'on':''}" href="perch-pop://pref?id=${wid}&k=autoFit&v=${pref.autoFit!==false?'0':'1'}"><i></i></a>
       </div>`;
   } else if(W.popMode==='ext'){
-    const ext=pref.extensions||{};
+    const aiBlocked=isAiContainerWin(W)&&store?.settings?.extAllowInAiContainer!==true;
+    const incogWin=isIncogWin(W);
     const sk=W.siteKey||hostKeyOf(W.url);
-    const [chromeExts,sidePanelExts]=await Promise.all([
+    const [chromeExts,sidePanelExts]=aiBlocked?[[],[]]:await Promise.all([
       api.listExtensions(sk).catch(()=>[]),
       api.listSidePanelExts?.().catch(()=>[]),
     ]);
     const sidePanelMap=new Map((sidePanelExts||[]).map(s=>[s.id,s]));
-    const builtins=[
-      ['adBlock','shield','广告与弹窗净化','隐藏常见横幅与悬浮广告','linear-gradient(135deg,#ef4444,#dc2626)'],
-      ['allowCopy','clipboard-check','解除复制限制','恢复选中文本与右键复制','linear-gradient(135deg,#3b82f6,#2563eb)'],
-      ['darkAdapt','moon','网页深色阅读','智能适配亮色网页（自动跳过原生暗色站点）','linear-gradient(135deg,#6366f1,#4f46e5)'],
-      ['videoBoost','play-circle','视频倍速与画中画',`[ / ] 调倍速，${api?.platform==='win32'?'Alt+P':'⌥P'} 画中画`,'linear-gradient(135deg,#10b981,#059669)'],
-      ['pageTranslate','languages','网页双语翻译','自动翻译外文网页段落（双语对照）','linear-gradient(135deg,#0ea5e9,#0284c7)'],
-    ];
-    h=292+chromeExts.length*38;
+    const activeExts=aiBlocked?[]:(chromeExts||[]).filter(x=>x.enabled!==false&&x.activeOnSite!==false&&(!incogWin||x.allowIncognito===true));
+    h=Math.min(540,Math.max(142,102+Math.max(1,activeExts.length)*40));
     html=`
       <div class="hd"><b>拓展程序</b><span>${esc(siteLabel)}</span></div>
-      ${builtins.map(([k,icn,n,d,bg])=>`<div class="row" title="${esc(d)}"><div class="rl"><span class="ic-pill" style="background:${bg}">${svg(icn,13)}</span><span>${n}</span></div>
-        <a class="sw ${ext[k]?'on':''}" href="perch-pop://ext?id=${wid}&k=${k}&v=${ext[k]?'0':'1'}"><i></i></a></div>`).join('')}
-      <div class="div"></div>
-      ${chromeExts.map(x=>{
+      ${activeExts.length?activeExts.map(x=>{
         const spInfo=sidePanelMap.get(x.id);
         const clickUrl=x.popupUrl||(x.hasAction?'':(x.optionsUrl||spInfo?.sidePanelUrl||''));
         const canActivate=Boolean(x.popupUrl||x.hasAction||x.optionsUrl||spInfo?.sidePanelUrl);
@@ -362,7 +354,7 @@ async function renderWinPop(W){
           return `<div class="row" style="padding-right:4px" title="v${esc(x.version)} · ${actionHint}"><a class="rl" style="text-decoration:none;color:inherit;cursor:pointer;min-width:0;overflow:hidden" href="perch-pop://openext?id=${wid}&k=${encodeURIComponent(x.id)}&v=${encodeURIComponent(clickUrl)}">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></a><span style="display:inline-flex;align-items:center;gap:4px;flex:none">${badgePill}${spBtn}${pinBtn}</span></div>`;
         }
         return `<a class="row act" href="perch-pop://mgrext?id=${wid}" title="v${esc(x.version)} · 已启用（后台生效）"><span class="rl" style="min-width:0;overflow:hidden">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></span><span style="opacity:.55;font-size:11.5px;flex:none">管理 ›</span></a>`;
-      }).join('')}
+      }).join(''):`<div class="row" style="opacity:.62;justify-content:center;font-size:12px">${aiBlocked?'AI 容器已关闭拓展插件':(incogWin?'无痕窗口未启用任何拓展程序':'当前网站暂无生效的拓展程序')}</div>`}
       <div style="padding-top:6px;display:flex;gap:6px"><a class="btn" style="flex:1" href="perch-pop://loadext?id=${wid}">${svg('plus',14)}加载本地扩展</a><a class="btn" style="flex:1" href="perch-pop://mgrext?id=${wid}">管理插件</a></div>`;
   } else if(W.popMode==='prefs'){
     const bm=(pref.browseMode&&pref.browseMode!=='incognito')?pref.browseMode:'desktop';
@@ -459,7 +451,7 @@ api.onPopAction(async({act,id,k,v})=>{
   } else if(act==='pref'){
     const next=await api.setSitePref(W.id,{[k]:v==='1'});
     syncLocalPref(next||{[k]:v==='1'});
-    if(k==='incognito')toast(v==='1'?'已开启无痕模式（内存隔离，不记录历史与 Cookie）':'已退出无痕模式');
+    if(k==='incognito'){W.incognito=v==='1';renderPinnedExtBarForWin(W);toast(v==='1'?'已开启无痕模式（内存隔离，不记录历史与 Cookie）':'已退出无痕模式');}
     renderWinPop(W);
   } else if(act==='mode'){
     const next=await api.setSitePref(W.id,{browseMode:v});
@@ -635,11 +627,33 @@ if(!window._extActionStateWired){
     if(st&&typeof st==='object'){window._extActionState=st;applyExtActionStateToAllWindows();}
   });
 }
+function isAiContainerWin(W){
+  if(!W)return false;
+  if(W.aiManaged)return true;
+  const st=typeof winState!=='undefined'?winState.find(x=>x.id===W.id):null;
+  if(st?.aiManaged)return true;
+  const pid=W.profileId||st?.profileId||'';
+  if(!pid)return false;
+  if(pid==='muse'||pid==='ai_default')return true;
+  const prof=typeof findProfile==='function'?findProfile(pid):null;
+  return prof?.kind==='ai';
+}
+function isIncogWin(W){
+  if(!W)return false;
+  if(W.incognito||W.el?.classList?.contains('is-incog'))return true;
+  const st=typeof winState!=='undefined'?winState.find(x=>x.id===W.id):null;
+  return Boolean(st?.pref?.incognito);
+}
 async function renderPinnedExtBarForWin(W,list){
   const box=W?.el?.querySelector('.wt-ext-pins');if(!box)return;
+  if(isAiContainerWin(W)&&store?.settings?.extAllowInAiContainer!==true){
+    box.innerHTML='';
+    return;
+  }
+  const incogWin=isIncogWin(W);
   const sk=W.siteKey||hostKeyOf(W.url)||'';
   const render=(arr)=>{
-    const pinned=(arr||[]).filter(x=>x.pinned&&(x.popupUrl||x.hasAction||x.optionsUrl));
+    const pinned=(arr||[]).filter(x=>x.enabled!==false&&x.activeOnSite!==false&&(!incogWin||x.allowIncognito===true)&&x.pinned&&(x.popupUrl||x.hasAction||x.optionsUrl));
     box.innerHTML=pinned.map(x=>{
       const clickUrl=x.popupUrl||(x.hasAction?'':(x.optionsUrl||''));
       const sic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';

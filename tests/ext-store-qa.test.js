@@ -700,16 +700,17 @@ test('Round 2 Bug 2: mv3-compat-preload debugger.getTargets invokes ext:cdp-get-
   assert.equal(events[1].src.tabId, 502);
 });
 
-test('Round 2 Bug 3: ai-drawer.js & settings-muse.js jump to Store AI category in two-step sequence', () => {
+test('Round 2 Bug 3: ai-drawer.js & settings-muse.js jump to Store cleanly', () => {
   const aiDrawerSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'ai-drawer.js'), 'utf8');
   const settingsMuseSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-muse.js'), 'utf8');
 
-  for (const [name, src] of [['ai-drawer.js', aiDrawerSrc], ['settings-muse.js', settingsMuseSrc]]) {
-    assert.match(src, /openSystem\('store'\)/, `${name} must open store window`);
-    assert.ok(src.includes('#wsa-cats') && src.includes('.wsapp-cat'), `${name} must locate top-level store categories`);
-    assert.match(src, /浏览器插件/, `${name} must switch to 浏览器插件 category first`);
-    assert.ok(src.includes('#wse-cat-tabs') && src.includes('[data-ext-cat="ai"]'), `${name} must then click AI sub-category tab`);
-  }
+  assert.match(aiDrawerSrc, /openSystem\('store'\)/, 'ai-drawer.js must open store window');
+  assert.ok(aiDrawerSrc.includes('#wsa-cats') && aiDrawerSrc.includes('.wsapp-cat'), 'ai-drawer.js must locate top-level store categories');
+  assert.match(aiDrawerSrc, /浏览器插件/, 'ai-drawer.js must switch to 浏览器插件 category first');
+  assert.ok(aiDrawerSrc.includes('#wse-cat-tabs') && aiDrawerSrc.includes('[data-ext-cat="ai"]'), 'ai-drawer.js must then click AI sub-category tab');
+
+  // settings-muse.js now supports any extension as AI assistant and opens Panvo Store directly
+  assert.match(settingsMuseSrc, /openSystem\('store'/, 'settings-muse.js must open store window');
 });
 
 test('Round 2 Bug 4: settings-muse.js & muse-side-panel-ui.js output real/19527 MCP port with Bearer auth header', () => {
@@ -728,12 +729,11 @@ test('Round 2 Bug 4: settings-muse.js & muse-side-panel-ui.js output real/19527 
   assert.match(liveCfg.mcpServers.panvo.url, /:19888\/mcp$/);
   assert.equal(liveCfg.mcpServers.panvo.headers.Authorization, 'Bearer tok-live-xyz');
 
-  // Renderer settings-muse.js aligns with api.mcpStatus(), 19527 fallback, and Bearer header
-  const settingsMuseSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-muse.js'), 'utf8');
-  assert.match(settingsMuseSrc, /api\.mcpStatus/);
-  assert.match(settingsMuseSrc, /19527/);
-  assert.match(settingsMuseSrc, /`Bearer \$\{token/);
-  assert.match(settingsMuseSrc, /Authorization:\s*authVal/);
+  // Renderer settings-actions.js aligns with api.mcpStatus(), 19527 fallback, and Bearer header
+  const settingsActionsSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-actions.js'), 'utf8');
+  assert.match(settingsActionsSrc, /api\.mcpStatus/);
+  assert.match(settingsActionsSrc, /19527/);
+  assert.match(settingsActionsSrc, /Authorization:\s*'Bearer '\s*\+/);
 });
 
 test('Round 2 Bug 5: local-cmd validateLocalCmdOrigin strictly fails closed (403) when 0 extensions installed', () => {
@@ -1031,13 +1031,13 @@ test('Round 4 Item 1: buildExtPopupFrameHTML & extPopupFrameView full lifecycle 
   const lightHtml = decodeURIComponent(buildExtPopupFrameHTML({ dark: false }).replace(/^data:text\/html;charset=utf-8,/, ''));
   assert.match(lightHtml, /<body class="">/);
   assert.match(lightHtml, /padding:10px 16px 24px 16px/);
-  assert.match(lightHtml, /border-radius:15px/);
-  assert.match(lightHtml, /box-shadow:0 14px 32px/);
+  assert.match(lightHtml, /border-radius:16px/);
+  assert.match(lightHtml, /box-shadow:0 12px 26px/);
   assert.ok(lightHtml.includes(`if (!e.target.closest('.frame')) location.href = '${closeNav}'`));
 
   const darkHtml = decodeURIComponent(buildExtPopupFrameHTML({ dark: true }).replace(/^data:text\/html;charset=utf-8,/, ''));
   assert.match(darkHtml, /<body class="dark">/);
-  assert.match(darkHtml, /body\.dark \.frame\{background:rgba\(30,32,40,\.98\)/);
+  assert.match(darkHtml, /body\.dark \.frame\{background:rgba\(26,28,36,\.95\)/);
 
   // Normal popup (useHostShell = false)
   const h = createExtSidePanelHarness({ dark: false });
@@ -1088,10 +1088,13 @@ test('Round 4 Item 1: buildExtPopupFrameHTML & extPopupFrameView full lifecycle 
   assert.ok(h.state.extPopupFrameView.webContents._execScripts.some((s) => s.includes("classList.toggle('dark', false)")));
   assert.equal(h.state.extPopupView._bg, '#ffffff');
 
-  // Clicking outside frame sends panvo-ext close nav -> closes both frame and popup
+  // Clicking outside frame sends panvo-ext close nav -> plays close animation and closes both frame and popup
   let prevented = false;
-  h.state.extPopupFrameView.webContents.emit('will-navigate', { preventDefault: () => { prevented = true; } }, closeNav);
+  const closingFrameRef = h.state.extPopupFrameView;
+  closingFrameRef.webContents.emit('will-navigate', { preventDefault: () => { prevented = true; } }, closeNav);
   assert.equal(prevented, true);
+  assert.ok(closingFrameRef.webContents._execScripts.some((s) => s.includes('__animatePopupClose')));
+  await new Promise((r) => setTimeout(r, 180));
   assert.equal(h.state.extPopupFrameView, null);
   assert.equal(h.state.extPopupView, null);
 
@@ -1484,7 +1487,7 @@ test('Round 5 Red Line 3: Main broadcasts ext:changed on all mutations and rende
   const ipcSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-extensions.js'), 'utf8');
   const preloadSrc = fs.readFileSync(path.join(ROOT, 'src', 'preload.js'), 'utf8');
   const popSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'window-pop.js'), 'utf8');
-  const saSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-actions.js'), 'utf8');
+  const seSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-ext.js'), 'utf8');
 
   for (const reason of ['set-side-panel', 'load-dir', 'remove', 'restore-trash', 'purge-trash', 'icon-cache', 'install-cws', 'install-zip']) {
     assert.ok(ipcSrc.includes(`emitExtChanged('${reason}'`), `ipc-extensions.js must emit ext:changed for ${reason}`);
@@ -1504,8 +1507,8 @@ test('Round 5 Red Line 3: Main broadcasts ext:changed on all mutations and rende
   assert.match(popSrc, /cachedExtBySite\.clear\(\)/);
   assert.match(popSrc, /syncCwsInstallBtn\(W,W\.url\)/);
 
-  // Settings extensions pane registers live refresh hook
-  assert.match(saSrc, /window\._refreshExtSettings=\(\)=>\{if\(main\.isConnected&&setTab==='extensions'\)loadExtList\(\);\}/);
+  // Settings extensions pane registers live refresh hook (extracted to settings-ext.js)
+  assert.match(seSrc, /window\._refreshExtSettings\s*=\s*\(\)\s*=>\s*\{\s*if\s*\(root\.isConnected\s*&&\s*setTab\s*===\s*'extensions'\)\s*reload\(\);\s*\}/);
 });
 
 test('Round 5 Red Line 4: Extension locale adaptation & Settings/Trash tri-lingual i18n wiring', async () => {
@@ -1550,10 +1553,11 @@ test('Round 5 Red Line 4: Extension locale adaptation & Settings/Trash tri-lingu
 
   // translateDOM called in dynamic renderers
   const saSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-actions.js'), 'utf8');
+  const seSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'settings-ext.js'), 'utf8');
   const lpSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'launchpad.js'), 'utf8');
   const winSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'windows.js'), 'utf8');
   assert.match(saSrc, /translateDOM\(body\)/);
-  assert.match(saSrc, /translateDOM\(box\)/);
+  assert.match(seSrc, /translateDOM\(root\)/);
   assert.match(lpSrc, /translateDOM\(body\)/);
   assert.match(winSrc, /translateDOM\(btn\)/);
 
@@ -1574,6 +1578,10 @@ test('Round 5 Red Line 4: Extension locale adaptation & Settings/Trash tri-lingu
     '扩展小窗',
     '已开启扩展小窗',
     '已关闭扩展小窗',
+    '已开启 AI 容器拓展插件',
+    '已关闭 AI 容器拓展插件',
+    '保存失败：permission denied',
+    '已添加 example.com',
     '移入回收站',
     '彻底删除',
     '彻底删除插件',
@@ -2231,7 +2239,7 @@ test('Scripting ISOLATED world preservation + DevTools dedup + SW contextMenus c
   assert.match(patchCjs, /pattern\.replace\(":\/\/\*\."/);
 
   // 4. P2: Side-panel button strictly requires hasSidePanel & sidePanelEnabled===true (default false for non-Muse)
-  assert.match(ipcExtSrc, /const spEnabled = Boolean\(sidePanelPath\) && \(/);
+  assert.match(ipcExtSrc, /const spEnabled = Boolean\(meta\.hasSidePanel\) && \(/);
   assert.match(winPopSrc, /const showSidePanel=Boolean\(spInfo&&x\.hasSidePanel===true&&x\.sidePanelEnabled===true&&spInfo\.sidePanelEnabled===true\)/);
 });
 
@@ -2935,7 +2943,7 @@ test('Muse Gateway foreground-leak fix: hiddenGateway & Gateway URL tabs are exc
   const ipcWinSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc-windows.js'), 'utf8');
   const spSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ext-side-panel.js'), 'utf8');
 
-  assert.match(mainSrc, /\.filter\(\(\[, t\]\) => !t\?\.hiddenGateway\)/, 'sendState must filter out hiddenGateway tabs');
+  assert.match(mainSrc, /\.filter\(\(\[, t\]\) => !t\?\.hiddenGateway(?:\s*&&\s*!t\?\._musePendingBlank)?\)/, 'sendState must filter out hiddenGateway tabs');
   assert.match(mainSrc, /deferMuseBlankReveal/, 'openExtensionTab must defer reveal of Muse about:blank tabs');
   assert.match(mainSrc, /ctx\.markTabHiddenGateway\?\.\(tab\)/, 'tabs.update must hide Gateway tabs');
   assert.match(winsSrc, /function markTabHiddenGateway\(idOrWc\)/, 'windows.js must define markTabHiddenGateway');

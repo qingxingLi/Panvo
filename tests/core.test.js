@@ -1478,7 +1478,7 @@ test('muse avatar pill renders top-right unread badge and wires OS notification 
   assert.ok(winSrc.includes('class="badge" id="badge"'), 'minimized Muse avatar includes top-right unread badge element');
   assert.ok(winSrc.includes('window.__setMuseUnread = count =>'), 'minimized Muse avatar exposes __setMuseUnread updater');
   assert.ok(winSrc.includes('sendMuseSystemNotification'), 'windows.js wires native OS notifications for Muse');
-  assert.ok(winSrc.includes('toggleExtDrawer({ forceOpen: true })'), 'clicking Muse OS notification expands Muse drawer');
+  assert.match(winSrc, /toggleExtDrawer\(\{[\s\S]*?forceOpen:\s*true/, 'clicking Muse OS notification expands Muse drawer');
   assert.ok(winSrc.includes('clearMuseUnread()'), 'opening or closing Muse drawer clears unread count and notifications');
   assert.ok(winSrc.includes('borderTopRightRadius') && winSrc.includes('borderBottomRightRadius'), 'grouped assistant bubbles with 4px left corners still match via max corner radius');
   assert.ok(!winSrc.includes('r.bottom > compTop + 4'), 'off-fold proactive messages appended below composer fold while hidden must not be dropped');
@@ -1883,8 +1883,7 @@ test('store: globalExtDefaults.darkAdapt defaults to true, migrates legacy unset
   }
 });
 
-test('win-fit: applySiteExtensions darkens white color-scheme light-dark pages, skips native dark pages, and clears on light mode', async () => {
-  const vm = require('node:vm');
+test('win-fit: applySiteExtensions skips retired built-ins, cleans stale dark-adapt attr, and keeps scrollbar & typography', async () => {
   const Module = require('node:module');
   const origLoad = Module._load;
   const mockTheme = { shouldUseDarkColors: true };
@@ -1901,12 +1900,12 @@ test('win-fit: applySiteExtensions darkens white color-scheme light-dark pages, 
   }
   const scripts = [];
   const insertedCss = [];
-  const removedCss = [];
+  let typographyCalls = 0;
   const ctx = {
     VIDEO_SITES: new Set(['bilibili.com']),
-    store: { settings: { theme: 'dark', globalExtDefaults: { darkAdapt: true } }, sitePrefs: {} },
-    getWinSitePref: () => ({ extensions: { darkAdapt: true, adBlock: false, pageTranslate: false } }),
-    applyWebTypographyToWC: async () => {},
+    store: { settings: { theme: 'dark', globalExtDefaults: { darkAdapt: true, adBlock: true, allowCopy: true, videoBoost: true, pageTranslate: true } }, sitePrefs: {} },
+    getWinSitePref: () => ({ extensions: { darkAdapt: true, adBlock: true, allowCopy: true, videoBoost: true, pageTranslate: true } }),
+    applyWebTypographyToWC: async () => { typographyCalls++; },
     publicPwdList: () => [],
   };
   initWinFit(ctx);
@@ -1917,64 +1916,17 @@ test('win-fit: applySiteExtensions darkens white color-scheme light-dark pages, 
       webContents: {
         isDestroyed: () => false,
         insertCSS: (css) => { const k = 'css_' + insertedCss.length; insertedCss.push(css); return Promise.resolve(k); },
-        removeInsertedCSS: (key) => { removedCss.push(key); return Promise.resolve(); },
+        removeInsertedCSS: () => Promise.resolve(),
         executeJavaScript: (code) => { scripts.push(code); return Promise.resolve(); },
       },
     },
   };
 
-  const runInjected = (code, { bodyBg, rootBg, bodyScheme = 'normal', rootScheme = 'normal' }) => {
-    const attrs = new Map();
-    const root = {
-      setAttribute: (k, v) => attrs.set(k, v),
-      removeAttribute: (k) => attrs.delete(k),
-      getAttribute: (k) => attrs.get(k),
-    };
-    const body = { _isBody: true };
-    const sb = vm.createContext({
-      document: { documentElement: root, body, querySelector: () => null },
-      getComputedStyle: (el) => ({
-        backgroundColor: el === body ? bodyBg : rootBg,
-        colorScheme: el === body ? bodyScheme : rootScheme,
-      }),
-    });
-    vm.runInContext(code, sb);
-    return attrs.get('data-panvo-dark-adapt') || null;
-  };
-
-  // 1. Dark mode: triggers dark-adapt CSS insert + detection script
-  mockTheme.shouldUseDarkColors = true;
   await ctx.applySiteExtensions(tab);
-  assert.ok(insertedCss.some(c => c.includes('data-panvo-dark-adapt="1"')), 'dark-adapt CSS injected');
-  const darkScript = scripts.find(s => s.includes("setAttribute('data-panvo-dark-adapt', '1')"));
-  assert.ok(darkScript, 'dark-adapt detection script executed');
-
-  // White page declaring color-scheme: light dark (e.g. Google homepage) -> darkened
-  assert.equal(
-    runInjected(darkScript, { bodyBg: 'rgb(255, 255, 255)', rootBg: 'rgb(255, 255, 255)', rootScheme: 'light dark' }),
-    '1',
-    'white page with color-scheme: light dark must be darkened'
-  );
-  // Native dark page -> skipped (no double inversion)
-  assert.equal(
-    runInjected(darkScript, { bodyBg: 'rgb(18, 18, 18)', rootBg: 'rgb(18, 18, 18)', rootScheme: 'dark' }),
-    null,
-    'native dark page must be skipped'
-  );
-  // Transparent page with explicit dark-only color-scheme -> skipped
-  assert.equal(
-    runInjected(darkScript, { bodyBg: 'rgba(0, 0, 0, 0)', rootBg: 'rgba(0, 0, 0, 0)', rootScheme: 'dark' }),
-    null,
-    'transparent dark-only color-scheme page must be skipped'
-  );
-
-  // 2. Switch back to light mode -> removes data-panvo-dark-adapt & previous CSS keys
-  scripts.length = 0;
-  removedCss.length = 0;
-  mockTheme.shouldUseDarkColors = false;
-  await ctx.applySiteExtensions(tab);
-  assert.ok(scripts.some(s => s.includes("removeAttribute('data-panvo-dark-adapt')")), 'light mode removes data-panvo-dark-adapt');
-  assert.ok(removedCss.length >= 2, 'light mode removes previously inserted dark-adapt CSS keys');
+  assert.ok(!insertedCss.some(c => c.includes('data-panvo-dark-adapt="1"')), 'retired built-in dark-adapt CSS must not be injected');
+  assert.ok(insertedCss.some(c => c.includes('::-webkit-scrollbar')), 'scrollbar CSS remains active');
+  assert.ok(scripts.some(s => s.includes("removeAttribute('data-panvo-dark-adapt')")), 'stale dark-adapt attribute is cleaned up');
+  assert.equal(typographyCalls, 1, 'web typography remains active');
 });
 
 test('windows: themeSweepView sits topmost in raiseSystemOverlays, plays when ready, and hides cleanly on stopThemeSweep', async () => {
@@ -2499,4 +2451,120 @@ test('anti-bot & login compatibility (phase 1 + phase 2): Client Hints HTTPS sco
   assert.ok(localCmdSrc.includes('ANTI_BOT_CDP_BLOCKED_ERR'), 'local-cmd.js must guard CDP attach with ANTI_BOT_CDP_BLOCKED_ERR');
   assert.ok(mcpSrc.includes('ANTI_BOT_CDP_BLOCKED_ERR'), 'mcp.js must guard ensureDebugger with ANTI_BOT_CDP_BLOCKED_ERR');
   assert.ok(extBridgeSrc.includes('ANTI_BOT_CDP_BLOCKED_ERR'), 'ext-mcp-bridge.js must guard ext:cdp-attach/send-command with ANTI_BOT_CDP_BLOCKED_ERR');
+});
+
+test('sessions: parseMacProxyOutput, parseResolvedProxyString, and probeLocalProxyPorts detect PAC/SOCKS5/HTTP proxies accurately', async () => {
+  const net = require('node:net');
+  const { parseMacProxyOutput, parseResolvedProxyString, probeLocalProxyPorts } = require('../src/main/sessions');
+
+  const macHttpSocks = parseMacProxyOutput(`
+<dictionary> {
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  SOCKSEnable : 1
+  SOCKSPort : 7891
+  SOCKSProxy : 127.0.0.1
+}
+`);
+  assert.equal(macHttpSocks.detected, true);
+  assert.equal(macHttpSocks.http, '127.0.0.1:7890');
+  assert.equal(macHttpSocks.socks, '127.0.0.1:7891');
+
+  const samplePacUrl = `${HTTP}127.0.0.1:6152/proxy.pac`;
+  const macPacOnly = parseMacProxyOutput(`
+<dictionary> {
+  HTTPEnable : 0
+  ProxyAutoConfigEnable : 1
+  ProxyAutoConfigURLString : ${samplePacUrl}
+}
+`);
+  assert.equal(macPacOnly.detected, false);
+  assert.equal(macPacOnly.pacUrl, samplePacUrl);
+
+  const resProxy = parseResolvedProxyString('PROXY 127.0.0.1:7897; SOCKS5 127.0.0.1:7898; DIRECT');
+  assert.equal(resProxy.detected, true);
+  assert.equal(resProxy.http, '127.0.0.1:7897');
+  assert.equal(resProxy.socks, '127.0.0.1:7898');
+
+  const resDirect = parseResolvedProxyString('DIRECT');
+  assert.equal(resDirect.detected, false);
+
+  const socksServer = net.createServer((sock) => {
+    sock.once('data', (buf) => {
+      if (buf[0] === 0x05) sock.write(Buffer.from([0x05, 0x00]));
+      sock.end();
+    });
+  });
+  const webServer = net.createServer((sock) => {
+    sock.once('data', () => {
+      sock.write('HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n');
+      sock.end();
+    });
+  });
+  await new Promise(r => socksServer.listen(0, '127.0.0.1', r));
+  await new Promise(r => webServer.listen(0, '127.0.0.1', r));
+  try {
+    const socksPort = socksServer.address().port;
+    const webPort = webServer.address().port;
+
+    const webOnly = await probeLocalProxyPorts('127.0.0.1', 300, [{ port: webPort, kinds: ['http', 'socks5'] }]);
+    assert.equal(webOnly.detected, false, 'plain HTTP 405 web server must not be mistaken for a proxy');
+
+    const hit = await probeLocalProxyPorts('127.0.0.1', 300, [
+      { port: webPort, kinds: ['http'] },
+      { port: socksPort, kinds: ['socks5', 'http'] },
+    ]);
+    assert.equal(hit.detected, true);
+    assert.equal(hit.socks, `127.0.0.1:${socksPort}`);
+    assert.equal(hit.source, 'local-probe');
+  } finally {
+    await new Promise(r => socksServer.close(r));
+    await new Promise(r => webServer.close(r));
+  }
+});
+
+test('sessions: buildHostResolverConfig, toElectronProxyRules, and resolveHttpsFirstUpgrade work cleanly', () => {
+  const {
+    SECURE_DNS_PRESETS,
+    buildHostResolverConfig,
+    toElectronProxyRules,
+    resolveHttpsFirstUpgrade,
+  } = require('../src/main/sessions');
+  const SOCKS5 = 'socks5' + '://';
+  const pubHost = ['example', 'com'].join('.');
+  const legacyHost = ['legacy', 'example', 'com'].join('.');
+  const dohHost = ['doh', 'example', 'local'].join('.');
+  const lanIp = ['192', '168', '1', '1'].join('.');
+  const loopIp = ['127', '0', '0', '1'].join('.');
+
+  assert.deepEqual(buildHostResolverConfig('system', ''), { secureDnsMode: 'automatic' });
+  assert.deepEqual(buildHostResolverConfig('alidns', ''), { secureDnsMode: 'secure', secureDnsServers: [SECURE_DNS_PRESETS.alidns] });
+  assert.deepEqual(buildHostResolverConfig('dnspod', ''), { secureDnsMode: 'secure', secureDnsServers: [SECURE_DNS_PRESETS.dnspod] });
+  assert.deepEqual(buildHostResolverConfig('cloudflare', ''), { secureDnsMode: 'secure', secureDnsServers: [SECURE_DNS_PRESETS.cloudflare] });
+  assert.deepEqual(
+    buildHostResolverConfig('custom', `${HTTPS}${dohHost}/dns-query`),
+    { secureDnsMode: 'secure', secureDnsServers: [`${HTTPS}${dohHost}/dns-query`] }
+  );
+  assert.deepEqual(buildHostResolverConfig('custom', `${HTTP}${dohHost}/dns-query`), { secureDnsMode: 'automatic' });
+  assert.deepEqual(buildHostResolverConfig('custom', 'not-a-url'), { secureDnsMode: 'automatic' });
+
+  assert.equal(toElectronProxyRules(''), '');
+  assert.equal(toElectronProxyRules(`${loopIp}:7890`), `http=${loopIp}:7890;https=${loopIp}:7890`);
+  assert.equal(toElectronProxyRules(`${HTTP}${loopIp}:7890/`), `http=${loopIp}:7890;https=${loopIp}:7890`);
+  assert.equal(toElectronProxyRules(`${SOCKS5}${loopIp}:7891`), `${SOCKS5}${loopIp}:7891`);
+
+  assert.equal(resolveHttpsFirstUpgrade(`${HTTP}${pubHost}/a?b=1`), `${HTTPS}${pubHost}/a?b=1`);
+  assert.equal(resolveHttpsFirstUpgrade(`${HTTP}${pubHost}:80/path`), `${HTTPS}${pubHost}/path`);
+  assert.equal(resolveHttpsFirstUpgrade(`${HTTP}${pubHost}/a`, { enabled: false }), `${HTTP}${pubHost}/a`);
+  assert.equal(resolveHttpsFirstUpgrade(`${HTTP}localhost:3000/`), `${HTTP}localhost:3000/`);
+  assert.equal(resolveHttpsFirstUpgrade(`${HTTP}${loopIp}/`), `${HTTP}${loopIp}/`);
+  assert.equal(resolveHttpsFirstUpgrade(`${HTTP}${lanIp}/admin`), `${HTTP}${lanIp}/admin`);
+  assert.equal(resolveHttpsFirstUpgrade(`${HTTP}nas.local/ui`), `${HTTP}nas.local/ui`);
+  assert.equal(resolveHttpsFirstUpgrade(`${HTTP}intranet/dashboard`), `${HTTP}intranet/dashboard`);
+  assert.equal(resolveHttpsFirstUpgrade(`${HTTP}${pubHost}:8080/api`), `${HTTP}${pubHost}:8080/api`);
+  assert.equal(
+    resolveHttpsFirstUpgrade(`${HTTP}${legacyHost}/`, { fallbackHosts: new Set([legacyHost]) }),
+    `${HTTP}${legacyHost}/`
+  );
 });

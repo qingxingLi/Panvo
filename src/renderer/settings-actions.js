@@ -38,10 +38,10 @@ function fillSystem(id,skipSync=false){
   if(id==='trash'){
     const renderTrashBody=()=>{
       const list=Array.isArray(store.trash)?store.trash:[];
-      const btnRestSt='min-width:68px;justify-content:center;text-align:center;white-space:nowrap;flex:none';
-      const btnDelSt='min-width:86px;justify-content:center;text-align:center;white-space:nowrap;flex:none';
+      const btnRestSt='width:60px;height:28px;padding:0 10px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;flex:none';
+      const btnDelSt='width:60px;height:28px;padding:0 10px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;flex:none';
       body.innerHTML=`<div style="height:100%;display:flex;flex-direction:column;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:18px 18px 14px;flex:none">
-      <b>${list.length} 个项目</b><button class="btn danger" id="trash-empty">清空回收站</button></div>
+      <b>${list.length} 个项目</b><button class="btn danger sm" id="trash-empty" style="height:28px;padding:0 12px;font-size:12px">清空回收站</button></div>
       <div class="list" style="flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:0 10px 18px 18px">${list.map((b,i)=>{
         if(b?.type==='extension'){
           const name=b.name||b.title||'未命名扩展';
@@ -53,16 +53,16 @@ function fillSystem(id,skipSync=false){
               <b style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(name)}">${esc(name)}</b>
               <span class="u" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">${esc(sub)}</span>
             </div>
-            <span style="margin-left:12px;display:flex;align-items:center;gap:8px;flex:none"><button class="btn ghost" style="${btnRestSt}" data-restore="${i}">恢复</button>
-            <button class="btn danger" style="${btnDelSt}" data-del="${i}">彻底删除</button></span></div>`;
+            <span style="margin-left:12px;display:flex;align-items:center;gap:6px;flex:none"><button class="btn ghost sm" style="${btnRestSt}" data-restore="${i}">恢复</button>
+            <button class="btn danger sm" style="${btnDelSt}" data-del="${i}">删除</button></span></div>`;
         }
         return `<div class="row" style="align-items:center;gap:12px;padding:10px 12px">${tileHTML(b.title,b.url)}
         <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;overflow:hidden">
           <b style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(b.title)}">${esc(b.title)}</b>
           <span class="u" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(b.url)}">${esc(b.url)}</span>
         </div>
-        <span style="margin-left:12px;display:flex;align-items:center;gap:8px;flex:none"><button class="btn ghost" style="${btnRestSt}" data-restore="${i}">恢复</button>
-        <button class="btn danger" style="${btnDelSt}" data-del="${i}">删除</button></span></div>`;
+        <span style="margin-left:12px;display:flex;align-items:center;gap:6px;flex:none"><button class="btn ghost sm" style="${btnRestSt}" data-restore="${i}">恢复</button>
+        <button class="btn danger sm" style="${btnDelSt}" data-del="${i}">删除</button></span></div>`;
       }).join('')||'<p style="color:var(--muted)">回收站是空的</p>'}</div></div>`;
       hydrateIcons(body);body.querySelectorAll('.row .tile').forEach(t=>{t.style.width='38px';t.style.height='38px';t.style.fontSize='16px';t.style.flex='none'});
       body.querySelectorAll('img.ext-ic-img').forEach(img=>{
@@ -150,6 +150,12 @@ function wireSettingsPane(body){
     refreshSettingsMain(body,true,0);
   });
   main.querySelector('#set-sub-back')?.addEventListener('click',()=>{
+    if(setSubPage==='privacy-ai-perms'){
+      aiPermProfileId='';
+      setSubPage='privacy-profiles';
+      refreshSettingsMain(body,true,0);
+      return;
+    }
     setSubPage='';
     refreshSettingsMain(body,true,setSubReturnScroll);
   });
@@ -406,26 +412,54 @@ function wireSettingsPane(body){
   main.querySelector('#set-desk-reset')?.addEventListener('click',()=>confirmDlg('恢复默认布局','将桌面小组件与图标网格恢复至初始排列（已收藏的书签不会删除）？',()=>resetDesktopLayout()));
   main.querySelector('#set-desk-clear')?.addEventListener('click',()=>confirmDlg('确认清空桌面','此操作将清空桌面上的所有图标、隐藏全部桌面小组件并解散桌面文件夹（已收藏的书签仍保留在启动台中，不会删除）。确定要继续吗？',()=>clearDesktop()));
 
-  const swSp=main.querySelector('#sw-smartproxy');
-  if(swSp)swSp.onclick=async()=>{
-    store.settings.smartProxy=!(store.settings.smartProxy!==false);
-    swSp.classList.toggle('on',store.settings.smartProxy);
-    swSp.setAttribute('aria-checked',String(store.settings.smartProxy));
-    await save();
-    toast(store.settings.smartProxy?'已开启智能 VPN 代理分流':'已关闭智能分流');
-  };
   const pxTxt=main.querySelector('#proxy-status-txt'),pxBtn=main.querySelector('#btn-proxy-ref'),pxIn=main.querySelector('#in-customproxy');
   const syncPxUI=async(force)=>{
     if(!pxTxt)return;
     const st=await (force?api.refreshProxy():api.getProxyStatus()).catch(()=>null);
-    if(st)pxTxt.textContent=st.customProxy?st.effectiveProxy:st.summary;
+    if(st){
+      const label=st.customProxy?(`手动代理 · ${st.effectiveProxy}`):(`跟随系统 · ${st.summary}`);
+      pxTxt.textContent=label;
+      pxTxt.title=label;
+    }
   };
   if(pxTxt)syncPxUI(false);
-  if(pxBtn)pxBtn.onclick=async()=>{pxTxt.textContent='检测中…';await syncPxUI(true);toast('已刷新系统代理规则')};
+  if(pxBtn)pxBtn.onclick=async()=>{pxTxt.textContent='检测中…';await syncPxUI(true);toast('已刷新系统代理状态')};
+  main.querySelector('#btn-sys-net')?.addEventListener('click',async()=>{
+    await api.requestSysPerm?.('networkProxy').catch(()=>{});
+    toast(`已打开 ${api?.platform==='win32'?'Windows':'macOS'} 系统网络设置`);
+  });
   if(pxIn)pxIn.onchange=async()=>{
     store.settings.customProxy=pxIn.value.trim();
     await save();await syncPxUI(true);
-    toast(store.settings.customProxy?'已应用自定义代理':'已恢复自动检测系统代理');
+    toast(store.settings.customProxy?'已应用自定义代理':'已恢复跟随系统代理');
+  };
+  const dnsSel=main.querySelector('#set-dns-mode');
+  if(dnsSel)dnsSel.onchange=async()=>{
+    store.settings.secureDnsMode=dnsSel.value;
+    await save();
+    refreshSettingsMain(body);
+    const names={system:'跟随系统',alidns:'阿里 DNS',dnspod:'腾讯 DNSPod',cloudflare:'Cloudflare',custom:'自定义 DoH'};
+    toast('安全 DNS 已切换为 '+(names[dnsSel.value]||dnsSel.value));
+  };
+  const dnsCustomIn=main.querySelector('#in-dns-custom');
+  if(dnsCustomIn){
+    const commitDnsCustom=async()=>{
+      const val=dnsCustomIn.value.trim();
+      if(val&&!/^https:\/\//i.test(val)){toast('自定义 DoH 地址必须以 https:// 开头');return;}
+      store.settings.secureDnsCustomUrl=val;
+      await save();
+      toast(val?'已应用自定义 DoH 地址':'已清空自定义 DoH，回退跟随系统');
+    };
+    dnsCustomIn.onchange=commitDnsCustom;
+    dnsCustomIn.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();commitDnsCustom();dnsCustomIn.blur();}};
+  }
+  const swHttps=main.querySelector('#sw-https-first');
+  if(swHttps)swHttps.onclick=async()=>{
+    store.settings.httpsFirst=!(store.settings.httpsFirst!==false);
+    swHttps.classList.toggle('on',store.settings.httpsFirst);
+    swHttps.setAttribute('aria-checked',String(store.settings.httpsFirst));
+    await save();
+    toast(store.settings.httpsFirst?'已开启始终优先使用 HTTPS':'已关闭优先使用 HTTPS');
   };
 
   const swSleep=main.querySelector('#sw-sleep');
@@ -478,212 +512,7 @@ function wireSettingsPane(body){
   });
 
   if(setTab==='extensions'&&!setSearchQuery.trim()){
-    main.querySelectorAll('[data-gext]').forEach(sw=>sw.onclick=async()=>{
-      const k=sw.dataset.gext;
-      store.settings.globalExtDefaults=Object.assign({adBlock:true,allowCopy:false,darkAdapt:true,videoBoost:false},store.settings.globalExtDefaults||{});
-      const on=!store.settings.globalExtDefaults[k];
-      store.settings.globalExtDefaults[k]=on;
-      if(k==='darkAdapt')store.settings.darkAdaptUserSet=true;
-      for(const p of Object.values(store.sitePrefs||{})){if(p?.extensions)delete p.extensions[k]}
-      sw.classList.toggle('on',on);
-      sw.setAttribute('aria-checked',String(on));
-      await save();
-      toast(`已${on?'开启':'关闭'}「${sw.dataset.gextName||k}」`);
-    });
-    const extInst=main.querySelector('#set-ext-inst');
-    const syncExtUi=()=>typeof syncAllExtUiState==='function'?syncAllExtUiState():refreshAllPinnedExtBars();
-    const loadExtList=async()=>{
-      const list=await api.listExtensions().catch(()=>[]);
-      const globalIds=new Set(store.pinnedExtensions||[]);
-      const box=main.querySelector('#set-ext-list');
-      const bindExtIcons=root=>root?.querySelectorAll('img.ext-ic-img').forEach(img=>{
-        const show=()=>{if(img.naturalWidth>0){img.style.display='block';img.style.opacity='1';img.style.transform='none';img.classList.add('ready');const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
-        const fail=()=>{img.remove();};
-        img.addEventListener('load',show,{once:true});
-        img.addEventListener('error',fail,{once:true});
-        if(img.complete){if(img.naturalWidth>0)show();else fail();}
-      });
-      if(box&&box.isConnected){
-        box.innerHTML=list.length?list.map(x=>{
-          const uiUrl=x.optionsUrl||x.popupUrl||'';
-          const sic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';
-          const icHtml=`<span style="width:36px;height:36px;border-radius:9px;flex:none;background:linear-gradient(180deg,#6366f1,#4f46e5);color:#fff;position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 0 0 1px var(--line)"><span class="ext-ic-fb" style="display:inline-flex;width:100%;height:100%;align-items:center;justify-content:center">${svg('puzzle',17)}</span>${sic?`<img class="ext-ic-img" src="${sic}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</span>`;
-          const hasSp=x.hasSidePanel===true;
-          const spOn=x.sidePanelEnabled===true;
-          const pinned=globalIds.has(x.id);
-          return `<div class="setrow" style="min-height:56px;padding:10px 14px;gap:12px;align-items:center">
-            ${icHtml}
-            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;overflow:hidden">
-              <span style="font-size:13.5px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(x.name)}">${esc(x.name)}</span>
-              <span style="font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">v${esc(x.version||'1.0')}</span>
-            </div>
-            <div class="set-ctl" style="flex:none;display:flex;align-items:center;gap:8px;margin-left:8px">
-              ${hasSp?`<span style="font-size:12px;color:var(--muted);white-space:nowrap">扩展小窗</span><div class="gswitch ${spOn?'on':''}" data-ext-sp-sw="${esc(x.id)}" role="switch" aria-checked="${spOn}" title="扩展小窗"><i></i></div>`:''}
-              ${uiUrl?`<button class="btn sm" style="white-space:nowrap;flex:none" data-ext-opt="${esc(uiUrl)}" data-ext-name="${esc(x.name)}" title="打开插件选项页">选项</button>`:''}
-              <button class="btn sm" style="white-space:nowrap;flex:none" data-ext-pin="${esc(x.id)}" title="${pinned?'取消固定':'固定到工具栏'}">${pinned?'已固定':'固定'}</button>
-              <button class="btn danger sm" style="white-space:nowrap;flex:none" data-rm-ext="${esc(x.id)}" data-rm-path="${esc(x.path||'')}" data-rm-name="${esc(x.name)}">移入回收站</button>
-            </div>
-          </div>`;
-        }).join(''):'<div class="setrow" style="color:var(--muted)">尚未加载本地 Chrome 扩展</div>';
-        bindExtIcons(box);
-        box.querySelectorAll('[data-ext-sp-sw]').forEach(sw=>sw.onclick=async()=>{
-          const id=sw.dataset.extSpSw;
-          const next=!sw.classList.contains('on');
-          const r=await api.setExtSidePanelEnabled?.(id,next).catch(()=>null);
-          if(r&&r.ok===false){toast('操作失败：'+(r.error||''));return}
-          sw.classList.toggle('on',next);sw.setAttribute('aria-checked',String(next));
-          toast(next?'已开启扩展小窗':'已关闭扩展小窗');
-          syncExtUi();
-        });
-        box.querySelectorAll('[data-ext-opt]').forEach(btn=>btn.onclick=()=>{
-          openWeb(btn.dataset.extOpt,btn.dataset.extName||'插件管理',true,btn,null,true,{newWindow:true});
-        });
-        box.querySelectorAll('[data-ext-pin]').forEach(btn=>btn.onclick=async()=>{
-          const id=btn.dataset.extPin;
-          const r=await api.togglePinExtension?.(id,'').catch(()=>null);
-          if(r?.ok){
-            store.pinnedExtensions=r.pinnedExtensions||[];
-            syncExtUi();
-            loadExtList();
-          }
-        });
-        box.querySelectorAll('[data-rm-ext]').forEach(btn=>btn.onclick=async()=>{
-          const rmId=btn.dataset.rmExt,rmPath=btn.dataset.rmPath,rmName=btn.dataset.rmName||'扩展';
-          const r=await api.removeExtension(rmId,rmPath).catch(()=>null);
-          if(r?.ok){
-            store.pinnedExtensions=r.pinnedExtensions||(store.pinnedExtensions||[]).filter(x=>x!==rmId);
-            Object.values(store.sitePrefs||{}).forEach(p=>{if(Array.isArray(p?.pinnedExtensions))p.pinnedExtensions=p.pinnedExtensions.filter(x=>x!==rmId)});
-            toast(`「${rmName}」已移入回收站，可随时恢复；如需彻底清除文件与数据，请在回收站删除`);
-            syncExtUi();
-            loadExtList();
-          }else toast('移除失败：'+(r?.error||''));
-        });
-        if(typeof translateDOM==='function')translateDOM(box);
-      }
-      renderExtPinConfig(list);
-    };
-    const renderExtPinConfig=(list)=>{
-      const gBox=main.querySelector('#set-ext-global-pins');
-      const sBox=main.querySelector('#set-ext-site-pins');
-      const pick=main.querySelector('#set-ext-site-pick');
-      const pinCntEl=main.querySelector('#set-ext-pin-cnt');
-      if(pinCntEl){
-        pinCntEl.textContent=`${(store.pinnedExtensions||[]).length} 个`;
-        if(typeof translateDOM==='function')translateDOM(pinCntEl);
-      }
-      const pinnable=(list||[]).filter(x=>x.popupUrl||x.optionsUrl);
-      if(gBox){
-        const globalIds=new Set(store.pinnedExtensions||[]);
-        gBox.innerHTML=pinnable.length?pinnable.map(x=>{
-          const on=globalIds.has(x.id);
-          const sic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';
-          return `<div class="setrow">
-            <span class="perm-ic" style="background:#6366f1;position:relative;overflow:hidden;padding:0"><span class="ext-ic-fb" style="display:inline-flex;width:100%;height:100%;align-items:center;justify-content:center">${svg('puzzle',13)}</span>${sic?`<img class="ext-ic-img" src="${sic}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</span>
-            <span class="set-lbl">${esc(x.name)}</span><div class="sp"></div>
-            <div class="set-ctl"><div class="gswitch ${on?'on':''}" data-gpin="${esc(x.id)}" role="switch" aria-checked="${on}"><i></i></div></div>
-          </div>`;
-        }).join(''):'<div class="setrow" style="color:var(--muted)">暂无可固定的扩展</div>';
-        gBox.querySelectorAll('img.ext-ic-img').forEach(img=>{
-          const show=()=>{if(img.naturalWidth>0){img.style.display='block';img.style.opacity='1';img.style.transform='none';img.classList.add('ready');const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
-          const fail=()=>{img.remove();};
-          img.addEventListener('load',show,{once:true});
-          img.addEventListener('error',fail,{once:true});
-          if(img.complete){if(img.naturalWidth>0)show();else fail();}
-        });
-        gBox.querySelectorAll('[data-gpin]').forEach(sw=>sw.onclick=async()=>{
-          const r=await api.togglePinExtension(sw.dataset.gpin,'').catch(()=>null);
-          if(r?.ok){
-            store.pinnedExtensions=r.pinnedExtensions||[];
-            const on=store.pinnedExtensions.includes(sw.dataset.gpin);
-            sw.classList.toggle('on',on);sw.setAttribute('aria-checked',String(on));
-            if(pinCntEl){pinCntEl.textContent=`${store.pinnedExtensions.length} 个`;if(typeof translateDOM==='function')translateDOM(pinCntEl);}
-            syncExtUi();
-            loadExtList();
-          }
-        });
-        if(typeof translateDOM==='function')translateDOM(gBox);
-      }
-      const customSites=Object.entries(store.sitePrefs||{}).filter(([,p])=>Array.isArray(p?.pinnedExtensions));
-      if(pick){
-        const existing=new Set(customSites.map(([k])=>k));
-        const cands=new Set();
-        windows.forEach(w=>{if(w.kind==='web'){const sk=w.siteKey||hostKeyOf(w.url);if(sk&&!existing.has(sk))cands.add(sk)}});
-        (store.bookmarks||[]).forEach(b=>{const sk=b.siteKey||hostKeyOf(b.url);if(sk&&!existing.has(sk))cands.add(sk)});
-        Object.keys(store.sitePrefs||{}).forEach(sk=>{if(sk&&!existing.has(sk))cands.add(sk)});
-        const arr=[...cands].slice(0,40);
-        pick.innerHTML=arr.length?arr.map(sk=>`<option value="${esc(sk)}">${esc(sk)}</option>`).join(''):'<option value="">暂无可选站点</option>';
-        pick._gsSync?.();
-      }
-      if(sBox){
-        sBox.innerHTML=customSites.length?customSites.map(([sk,p])=>{
-          const curSet=new Set(p.pinnedExtensions||[]);
-          return `<div class="set-sec" style="margin-top:12px">${esc(sk)}</div>
-            <div class="setgroup">
-              ${pinnable.map(x=>{
-                const on=curSet.has(x.id);
-                return `<div class="setrow">
-                  <span class="set-lbl">${esc(x.name)}</span><div class="sp"></div>
-                  <div class="set-ctl"><div class="gswitch ${on?'on':''}" data-spin-site="${esc(sk)}" data-spin-id="${esc(x.id)}" role="switch" aria-checked="${on}"><i></i></div></div>
-                </div>`;
-              }).join('')}
-              <div class="setrow">
-                <span class="set-lbl">站点规则</span><div class="sp"></div>
-                <div class="set-ctl"><button class="btn sm" data-spin-reset="${esc(sk)}">恢复默认</button></div>
-              </div>
-            </div>`;
-        }).join(''):'';
-        sBox.querySelectorAll('[data-spin-id]').forEach(sw=>sw.onclick=async()=>{
-          const sk=sw.dataset.spinSite,id=sw.dataset.spinId;
-          const r=await api.togglePinExtension(id,sk).catch(()=>null);
-          if(r?.ok){
-            store.sitePrefs=store.sitePrefs||{};store.sitePrefs[sk]={...(store.sitePrefs[sk]||{}),pinnedExtensions:r.pinnedExtensions};
-            const on=(r.pinnedExtensions||[]).includes(id);
-            sw.classList.toggle('on',on);sw.setAttribute('aria-checked',String(on));
-            syncExtUi();
-          }
-        });
-        sBox.querySelectorAll('[data-spin-reset]').forEach(btn=>btn.onclick=async()=>{
-          const sk=btn.dataset.spinReset;
-          const r=await api.setSitePinnedExtensions(sk,null).catch(()=>null);
-          if(r?.ok){
-            if(store.sitePrefs?.[sk])delete store.sitePrefs[sk].pinnedExtensions;
-            renderExtPinConfig(list);syncExtUi();
-            toast(`已恢复「${sk}」为全局默认`);
-          }
-        });
-        if(typeof translateDOM==='function')translateDOM(sBox);
-      }
-    };
-    const gPinSw=main.querySelector('#set-ext-pin-global');
-    if(gPinSw)gPinSw.onclick=async()=>{
-      const on=store.settings.extPinGlobalDefault===false;
-      store.settings.extPinGlobalDefault=on;
-      gPinSw.classList.toggle('on',on);gPinSw.setAttribute('aria-checked',String(on));
-      await save();syncExtUi();
-    };
-    main.querySelector('#set-ext-site-add')?.addEventListener('click',async()=>{
-      const sk=main.querySelector('#set-ext-site-pick')?.value;if(!sk)return;
-      const initIds=store.settings.extPinGlobalDefault!==false?[...(store.pinnedExtensions||[])]:[];
-      const r=await api.setSitePinnedExtensions(sk,initIds).catch(()=>null);
-      if(r?.ok){
-        store.sitePrefs=store.sitePrefs||{};store.sitePrefs[sk]={...(store.sitePrefs[sk]||{}),pinnedExtensions:r.pinnedExtensions};
-        const list=await api.listExtensions(sk).catch(()=>[]);
-        renderExtPinConfig(list);syncExtUi();
-      }
-    });
-    if(extInst)extInst.onchange=async()=>{
-      if(extInst.value==='zip'){
-        const r=await api.installZipExt().catch(()=>null);
-        if(r?.ok){toast('已安装扩展：'+r.name);syncExtUi();loadExtList()}
-        else if(r?.error)toast('安装失败：'+r.error);
-      }else if(extInst.value==='dir'){
-        const r=await api.loadExtensionDir().catch(()=>null);
-        if(r?.ok){toast('已加载扩展：'+r.name);syncExtUi();loadExtList()}
-        else if(r?.error)toast('加载失败：'+r.error);
-      }
-    };
-    window._refreshExtSettings=()=>{if(main.isConnected&&setTab==='extensions')loadExtList();};
-    loadExtList();
+    window.wireExtSettingsPane?.(main,body);
   }
 
   if(setTab==='ai'&&!setSearchQuery.trim()){
@@ -1099,6 +928,7 @@ function wireSettingsPane(body){
       const ais=list.filter(p=>p&&(p.kind==='ai'||p.id==='muse'));
       const renderRow=p=>{
         const isSys=p.id==='muse'||p.id==='ai_default';
+        const isAi=p.kind==='ai'||p.id==='muse';
         const picker=editingAvatarPid===p.id?`
           <div style="padding:8px 14px 12px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-top:1px solid var(--sep)">
             ${AI_AVATAR_PRESETS.map(pr=>{
@@ -1119,6 +949,7 @@ function wireSettingsPane(body){
           <div class="set-ctl">
             <select class="set-sel" data-prof-act="${esc(p.id)}" data-gs-action="1">
               <option value="">操作…</option>
+              ${isAi?'<option value="ai-perms">AI 权限管理</option>':''}
               <option value="avatar">更换头像</option>
               <option value="open">在此容器打开窗口</option>
               <option value="clear">清理登录数据</option>
@@ -1148,7 +979,11 @@ function wireSettingsPane(body){
         box.querySelectorAll('[data-prof-act]').forEach(sel=>sel.onchange=async()=>{
           const pid=sel.dataset.profAct,prof=findProfile(pid),act=sel.value;
           sel.value='';
-          if(act==='avatar'){
+          if(act==='ai-perms'){
+            aiPermProfileId=pid;
+            setSubPage='privacy-ai-perms';
+            refreshSettingsMain(body,true,0);
+          }else if(act==='avatar'){
             editingAvatarPid=editingAvatarPid===pid?'':pid;
             renderProfiles();
           }else if(act==='open'){
@@ -1275,15 +1110,26 @@ function wireSettingsPane(body){
       {key:'capture',label:'截图与网络读取',code:'capture',desc:'截取当前页面画面与读取网络请求信息',def:'allow'},
       {key:'intercept',label:'网络请求拦截',code:'intercept',desc:'拦截或修改网页网络请求与调试会话',def:'deny'},
     ];
+    const getScopedMcpPerms=(st)=>{
+      const base=st?.toolPermissions||{};
+      const scoped=aiPermProfileId&&st?.toolPermissionsByProfile?.[aiPermProfileId];
+      return scoped?{...base,...scoped}:base;
+    };
+    const getScopedMusePerms=(museSt)=>{
+      const base=museSt?.config?.permissions||{};
+      const map=museSt?.permissionsByProfile||museSt?.config?.permissionsByProfile||{};
+      const scoped=aiPermProfileId&&map[aiPermProfileId];
+      return scoped?{...base,...scoped}:base;
+    };
     const updateAiPermStats=(st,museSt)=>{
       if(st!==undefined)lastMcpPermState=st;
       if(museSt!==undefined)lastMusePermState=museSt;
       const mcp=lastMcpPermState;
       const muse=lastMusePermState;
-      const perms=mcp?.toolPermissions||{};
+      const perms=getScopedMcpPerms(mcp);
       const groups=mcp?.toolPermissionGroups||[];
       const allTools=groups.flatMap(g=>g.tools||[]);
-      const musePerms=muse?.config?.permissions||{};
+      const musePerms=getScopedMusePerms(muse);
       const hasMuse=!!muse?.config;
       const cntEl=main.querySelector('#ai-perms-cnt');
       if(cntEl&&(allTools.length||hasMuse)){
@@ -1323,7 +1169,7 @@ function wireSettingsPane(body){
       const box=main.querySelector('#muse-perms-body');
       if(!box||!box.isConnected)return;
       if(!museSt?.config){box.innerHTML='';return;}
-      const perms=museSt.config.permissions||{};
+      const perms=getScopedMusePerms(museSt);
       const collapsedSet=getCollapsedGroups();
       const isCollapsed=collapsedSet.has('muse_assistant');
       const allowN=MUSE_PERM_ITEMS.filter(m=>(perms[m.key]||m.def)==='allow').length;
@@ -1334,8 +1180,8 @@ function wireSettingsPane(body){
         <div class="ai-perm-hd" data-pgrp-toggle="muse_assistant">
           <span class="ai-perm-chev">${svg('chevron-right',14)}</span>
           <div class="ai-perm-gtitle">
-            <b>Muse 个人助理（扩展桥接）</b>
-            <small>控制内置 Muse 通过浏览器桥接读写、点击、跳转、截图与拦截请求的权限</small>
+            <b>AI 插件助理（扩展桥接）</b>
+            <small>控制已配置的 AI 插件助理通过浏览器桥接读写、点击、跳转、截图与拦截请求的权限</small>
           </div>
           <span class="ai-perm-stat">${MUSE_PERM_ITEMS.length} 项 · 允${allowN} 问${askN} 关${denyN}</span>
           <select class="set-sel ai-perm-batch" data-muse-batch="1" data-gs-action="1">
@@ -1374,38 +1220,38 @@ function wireSettingsPane(body){
       box.querySelector('[data-muse-batch]')?.addEventListener('change',async ev=>{
         const val=ev.target.value;if(!val)return;
         if(val==='reset'){
-          const r=await api.museAction?.('resetPermissions').catch(()=>null);
+          const r=await api.museAction?.('resetPermissions',aiPermProfileId?{profileId:aiPermProfileId}:{}).catch(()=>null);
           if(r?.ok&&r.config){
-            renderMusePermissions({...(lastMusePermState||{}),config:r.config});
-            toast('已恢复 Muse 助理推荐权限');
+            renderMusePermissions(r.status||{...(lastMusePermState||{}),config:r.config,permissionsByProfile:r.config.permissionsByProfile});
+            toast('已恢复 AI 插件助理推荐权限');
           }
           return;
         }
         const patch={};
         MUSE_PERM_ITEMS.forEach(m=>{patch[m.key]=val;});
-        const nextCfg=await api.museUpdate?.({permissions:patch}).catch(()=>null);
+        const nextCfg=await api.museUpdate?.(aiPermProfileId?{profileId:aiPermProfileId,permissions:patch}:{permissions:patch}).catch(()=>null);
         if(nextCfg){
           MUSE_PERM_ITEMS.forEach(m=>{
             const row=box.querySelector(`.ai-perm-row[data-mperm-row="${CSS.escape(m.key)}"]`);
             row?.querySelectorAll('.ai-perm-opt').forEach(b=>b.classList.toggle('on',b.dataset.mstate===val));
           });
-          updateAiPermStats(undefined,{...(lastMusePermState||{}),config:nextCfg});
+          updateAiPermStats(undefined,{...(lastMusePermState||{}),config:nextCfg,permissionsByProfile:nextCfg.permissionsByProfile});
           const lbl=val==='allow'?'允许':(val==='ask'?'询问':'拒绝');
-          toast(`已将「Muse 个人助理」全部设为${lbl}`);
+          toast(`已将「AI 插件助理」全部设为${lbl}`);
         }
       });
       box.querySelectorAll('[data-mperm]').forEach(btn=>btn.onclick=async()=>{
         const k=btn.dataset.mperm,st=btn.dataset.mstate;
-        const nextCfg=await api.museUpdate?.({permissions:{[k]:st}}).catch(()=>null);
+        const nextCfg=await api.museUpdate?.(aiPermProfileId?{profileId:aiPermProfileId,permissions:{[k]:st}}:{permissions:{[k]:st}}).catch(()=>null);
         if(nextCfg){
           btn.closest('.ai-perm-seg')?.querySelectorAll('.ai-perm-opt').forEach(b=>b.classList.toggle('on',b.dataset.mstate===st));
-          updateAiPermStats(undefined,{...(lastMusePermState||{}),config:nextCfg});
+          updateAiPermStats(undefined,{...(lastMusePermState||{}),config:nextCfg,permissionsByProfile:nextCfg.permissionsByProfile});
         }
       });
     };
     const renderAiPermissions=(st)=>{
       updateAiPermStats(st,undefined);
-      const perms=st?.toolPermissions||{};
+      const perms=getScopedMcpPerms(st);
       const groups=st?.toolPermissionGroups||[];
       const box=main.querySelector('#ai-perms-body');
       if(!box||!box.isConnected)return;
@@ -1466,7 +1312,7 @@ function wireSettingsPane(body){
         const grp=groups.find(x=>x.id===gid);if(!grp)return;
         const patch={};
         (grp.tools||[]).forEach(t=>{patch[t.name]=val;});
-        const next=await api.mcpUpdate({toolPermissions:patch}).catch(()=>null);
+        const next=await api.mcpUpdate(aiPermProfileId?{profileId:aiPermProfileId,toolPermissions:patch}:{toolPermissions:patch}).catch(()=>null);
         if(next){
           const grpEl=box.querySelector(`.ai-perm-group[data-pgrp="${CSS.escape(gid)}"]`);
           (grp.tools||[]).forEach(t=>{
@@ -1480,7 +1326,7 @@ function wireSettingsPane(body){
       });
       box.querySelectorAll('[data-ptool]').forEach(btn=>btn.onclick=async()=>{
         const toolName=btn.dataset.ptool,state=btn.dataset.pstate;
-        const next=await api.mcpUpdate({toolPermissions:{[toolName]:state}}).catch(()=>null);
+        const next=await api.mcpUpdate(aiPermProfileId?{profileId:aiPermProfileId,toolPermissions:{[toolName]:state}}:{toolPermissions:{[toolName]:state}}).catch(()=>null);
         if(next){
           const row=btn.closest('.ai-perm-seg');
           row?.querySelectorAll('.ai-perm-opt').forEach(b=>b.classList.toggle('on',b.dataset.pstate===state));
@@ -1494,7 +1340,7 @@ function wireSettingsPane(body){
       const auditSel=main.querySelector('#mcp-audit-filter');
       if(auditSel){
         const cur=auditSel.value;
-        auditSel.innerHTML='<option value="">全部 AI 客户端</option><option value="default">主令牌</option><option value="ext_bridge">Muse (扩展桥接)</option>'+clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+        auditSel.innerHTML='<option value="">全部 AI 客户端</option><option value="default">主令牌</option><option value="ext_bridge">AI 插件助理 (扩展桥接)</option>'+clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
         auditSel.value=cur;
         auditSel._gsSync?.();
       }
@@ -1503,12 +1349,12 @@ function wireSettingsPane(body){
     if(main.querySelector('#mcp-audit-list'))loadAuditLogs('');
     api.mcpStatus?.().then(st=>{if(st&&main.isConnected)renderPrivacyMcp(st);}).catch(()=>{});
     api.museStatus?.().then(st=>{if(st&&main.isConnected)renderMusePermissions(st);}).catch(()=>{});
-    main.querySelector('#ai-perms-reset')?.addEventListener('click',()=>confirmDlg('恢复默认 AI 权限','将 Muse 助理及所有 MCP 工具与 AI 下载权限恢复为默认推荐配置？',async()=>{
+    main.querySelector('#ai-perms-reset')?.addEventListener('click',()=>confirmDlg('恢复默认 AI 权限','将该隔离容器的 AI 插件助理及所有 MCP 工具与 AI 下载权限恢复为默认推荐配置？',async()=>{
       const [st,mr]=await Promise.all([
-        api.mcpUpdate({resetToolPermissions:true}).catch(()=>null),
-        api.museAction?.('resetPermissions').catch(()=>null),
+        api.mcpUpdate(aiPermProfileId?{profileId:aiPermProfileId,resetToolPermissions:true}:{resetToolPermissions:true}).catch(()=>null),
+        api.museAction?.('resetPermissions',aiPermProfileId?{profileId:aiPermProfileId}:{}).catch(()=>null),
       ]);
-      if(mr?.ok&&mr.config)renderMusePermissions({...(lastMusePermState||{}),config:mr.config});
+      if(mr?.ok&&mr.config)renderMusePermissions(mr.status||{...(lastMusePermState||{}),config:mr.config,permissionsByProfile:mr.config.permissionsByProfile});
       if(st)renderPrivacyMcp(st);
       if(st||mr?.ok)toast('已恢复默认 AI 权限配置');
     }));

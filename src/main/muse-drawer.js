@@ -1,6 +1,7 @@
 'use strict';
 const { initExtCmdChannel } = require('./ext-cmd-channel');
 const { initExtSidePanel } = require('./ext-side-panel');
+const { initAiAssistantDock } = require('./ai-assistant-dock');
 const {
   createMuseUnreadTracker,
   diffMuseAppendedMessages,
@@ -63,9 +64,9 @@ function createSharedDrawerState() {
     MUSE_SHELL_PAD_X: 16,
     MUSE_SHELL_PAD_TOP: 12,
     MUSE_SHELL_PAD_BOTTOM: 22,
-    MUSE_AVATAR_SIZE: 44,
-    MUSE_ORB_H: 52,
-    MUSE_ORB_RADIUS: 26,
+    MUSE_AVATAR_SIZE: 30,
+    MUSE_ORB_H: 38,
+    MUSE_ORB_RADIUS: 19,
     MUSE_HOST_RE: new RegExp('^https?:\\/\\/([^/]+\\.)?(' + ['muse', 'ai'].join('\\.') + '|' + ['museai', 'com'].join('\\.') + ')(\\/|$)', 'i'),
     MUSE_CWS_ID: 'jnakhhjmpmoohbjgfccbccfoifnmbdjd',
     activityFilterCode: MUSE_ACTIVITY_FILTER_CODE,
@@ -86,6 +87,13 @@ function initMuseDrawer(ctx) {
   const cmdChannel = initExtCmdChannel(ctx, state);
   const sidePanel = initExtSidePanel(ctx, state);
   const museOrb = initMuseOrb(ctx, state);
+  const aiDock = initAiAssistantDock(ctx, {
+    ensureExtMorphView: museOrb.ensureExtMorphView,
+    cancelExtMorph: museOrb.cancelExtMorph,
+    runMuseMorph: museOrb.runMuseMorph,
+    isMorphReady: () => Boolean(state.extMorphReady),
+    syncActiveTabForExt: sidePanel.syncActiveTabForExt,
+  });
 
   Object.assign(state.hooks, cmdChannel, sidePanel, museOrb, {
     showMuseAlertOverlay: (payload) => ctx.showMuseAlertOverlay?.(payload),
@@ -94,9 +102,19 @@ function initMuseDrawer(ctx) {
 
   Object.assign(ctx, {
     closeExtPopupView: sidePanel.closeExtPopupView,
-    dismissExtPopupView: sidePanel.dismissExtPopupView,
+    dismissExtPopupView: () => { sidePanel.dismissExtPopupView(); aiDock.dismissAll(); },
     openExtPopupView: sidePanel.openExtPopupView,
     openExtSidePanel: sidePanel.openExtSidePanel,
+    openAiAssistantSlot: aiDock.openAssistant,
+    closeAiAssistantSlot: aiDock.closeAssistant,
+    applyAssistantUiConfig: (extId, entry) => {
+      aiDock.applyAssistantConfig(extId, entry);
+      const museExt = sidePanel.findMuseExtension?.();
+      if (museExt && museExt.id === extId) {
+        sidePanel.applyMuseUiConfig?.(ctx.getMuseConfig?.());
+      }
+    },
+    onAiExtNotification: aiDock.onExtensionNotification,
     listSidePanelExtensions: sidePanel.listSidePanelExtensions,
     onExtSidePanelToggleChanged: sidePanel.onExtSidePanelToggleChanged,
     findMuseExtension: sidePanel.findMuseExtension,
@@ -105,6 +123,7 @@ function initMuseDrawer(ctx) {
     recreateCmdChannelView: cmdChannel.recreateCmdChannelView,
     isMuseGatewayLocked: cmdChannel.isMuseGatewayLocked,
     prewarmMuseDrawer: museOrb.prewarmMuseDrawer,
+    prewarmAiAssistants: aiDock.prewarmAll,
     toggleExtDrawer: sidePanel.toggleExtDrawer,
     openMuseDrawer: sidePanel.openMuseDrawer,
     getMuseExtensionAuthStatus: museOrb.getMuseExtensionAuthStatus,
@@ -116,18 +135,36 @@ function initMuseDrawer(ctx) {
     getMuseDrawerBounds: sidePanel.getMuseDrawerBounds,
     setMuseOrbActivity: museOrb.setMuseOrbActivity,
     syncMuseLanguage: sidePanel.syncMuseLanguage,
-    applyMuseUiConfig: sidePanel.applyMuseUiConfig,
+    applyMuseUiConfig: (cfg) => {
+      sidePanel.applyMuseUiConfig(cfg);
+      if (cfg && cfg.enabled === false) {
+        aiDock.closeAll();
+      } else if (cfg && cfg.enabled !== false) {
+        const list = Array.isArray(cfg.assistants) ? cfg.assistants : [];
+        for (const item of list) {
+          if (item && item.extensionId && item.enabled === false) {
+            aiDock.closeAssistant(item.extensionId);
+          }
+        }
+        aiDock.prewarmAll();
+      }
+    },
+    stopExtDrags: () => {
+      sidePanel.stopExtDrawerDrag?.();
+      museOrb.stopExtAvatarDrag?.(false);
+      aiDock.stopAllDrags?.();
+    },
     sendContextToMuse: museOrb.sendContextToMuse,
     isMuseHostUrl: museOrb.isMuseHostUrl,
-    getMuseOverlayViews: sidePanel.getMuseOverlayViews,
-    hasFocusedExtPopup: sidePanel.hasFocusedExtPopup,
+    getMuseOverlayViews: () => [...sidePanel.getMuseOverlayViews(), ...aiDock.getOverlayViews()],
+    hasFocusedExtPopup: () => sidePanel.hasFocusedExtPopup() || aiDock.hasFocused(),
     focusExtPopupIfAlive: sidePanel.focusExtPopupIfAlive,
     ensureMuseGatewayAttachedIfOpen: cmdChannel.ensureMuseGatewayAttachedIfOpen,
-    repositionMuseViews: sidePanel.repositionMuseViews,
+    repositionMuseViews: () => { sidePanel.repositionMuseViews(); aiDock.repositionAll(); },
     followExtPopupBounds: sidePanel.followExtPopupBounds,
-    resetMuseViewsOnMainClosed: sidePanel.resetMuseViewsOnMainClosed,
+    resetMuseViewsOnMainClosed: () => { sidePanel.resetMuseViewsOnMainClosed(); aiDock.resetOnMainClosed(); },
     closeUnpinnedExtPopup: sidePanel.closeUnpinnedExtPopup,
-    syncMuseTheme: sidePanel.syncMuseTheme,
+    syncMuseTheme: (dark) => { sidePanel.syncMuseTheme(dark); aiDock.syncTheme(dark); },
   });
 }
 

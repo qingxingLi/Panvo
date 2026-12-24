@@ -1,6 +1,8 @@
 'use strict';
 
 const { BrowserWindow, ipcMain, session } = require('electron');
+const { readExtIconDataUrl } = require('./muse-side-panel-ui');
+const { getSidePanelPathFromManifest } = require('./cws-crx');
 
 const MUSE_LOGIN_RESET_EPOCH = 1;
 const MUSE_PRIMARY_DOMAIN = ['muse', 'ai'].join('.');
@@ -13,6 +15,7 @@ const MUSE_ORIGIN = 'https://' + MUSE_PRIMARY_DOMAIN;
 
 const MUSE_PROFILE_ID = 'muse';
 const MUSE_PROFILE_PARTITION = 'persist:cayo_prof_muse';
+const AI_CONTAINER_COLORS = ['#af52de', '#007aff', '#34c759', '#ff9500', '#ff2d55', '#5856d6', '#32ade6', '#ff3b30'];
 
 const DEFAULT_MUSE_PERMS = {
   readPage: 'allow',
@@ -25,6 +28,9 @@ const DEFAULT_MUSE_PERMS = {
 const DEFAULT_MUSE_CONFIG = {
   configured: false,
   enabled: true,
+  extensionId: '',
+  profileId: '',
+  assistants: [],
   loginResetEpoch: 0,
   useIsolatedContainer: true,
   prewarmOnStartup: true,
@@ -36,6 +42,7 @@ const DEFAULT_MUSE_CONFIG = {
   drawerPos: null,
   cachedAvatar: '',
   permissions: { ...DEFAULT_MUSE_PERMS },
+  permissionsByProfile: {},
 };
 
 const VALID_PERM_MODES = new Set(['allow', 'ask', 'deny']);
@@ -59,6 +66,72 @@ function normalizePermissions(raw) {
   return out;
 }
 
+function normalizePermissionsByProfile(rawMap) {
+  const out = {};
+  if (rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)) {
+    for (const [pid, perms] of Object.entries(rawMap)) {
+      const k = String(pid || '').trim();
+      if (k && perms && typeof perms === 'object') {
+        out[k] = normalizePermissions(perms);
+      }
+    }
+  }
+  return out;
+}
+
+function normalizeAssistantsList(rawList, legacyExtId, legacyProfileId, legacyUseIso, legacySrc = {}) {
+  const seen = new Set();
+  const out = [];
+  const normPos = (p) => (p && typeof p === 'object' && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y))
+    ? { x: Math.round(Number(p.x)), y: Math.round(Number(p.y)) }
+    : null);
+  const normAv = (v) => (typeof v === 'string' && v.startsWith('data:image/') && v.length < 300000 ? v : '');
+  if (Array.isArray(rawList)) {
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const extId = String(item.extensionId || '').trim();
+      if (!extId || seen.has(extId)) continue;
+      seen.add(extId);
+      out.push({
+        extensionId: extId,
+        name: typeof item.name === 'string' ? item.name.trim() : '',
+        profileId: typeof item.profileId === 'string' ? item.profileId.trim() : '',
+        useIsolatedContainer: item.useIsolatedContainer !== false,
+        enabled: item.enabled !== false,
+        defaultSize: VALID_SIZES.has(item.defaultSize) ? item.defaultSize : (VALID_SIZES.has(legacySrc.defaultSize) ? legacySrc.defaultSize : 'compact'),
+        minimizeOnBlankClick: item.minimizeOnBlankClick !== undefined ? !!item.minimizeOnBlankClick : (legacySrc.minimizeOnBlankClick !== undefined ? !!legacySrc.minimizeOnBlankClick : true),
+        keepAlive: item.keepAlive !== undefined ? !!item.keepAlive : true,
+        prewarmOnStartup: item.prewarmOnStartup !== undefined ? !!item.prewarmOnStartup : (legacySrc.prewarmOnStartup !== undefined ? !!legacySrc.prewarmOnStartup : true),
+        hideInnerStatusBar: item.hideInnerStatusBar !== undefined ? !!item.hideInnerStatusBar : (legacySrc.hideInnerStatusBar !== undefined ? !!legacySrc.hideInnerStatusBar : true),
+        avatar: normAv(item.avatar),
+        orbPos: normPos(item.orbPos),
+        drawerPos: normPos(item.drawerPos),
+        addedAt: Number.isFinite(Number(item.addedAt)) ? Number(item.addedAt) : 0,
+      });
+    }
+    return out;
+  }
+  if (legacyExtId) {
+    out.push({
+      extensionId: legacyExtId,
+      name: '',
+      profileId: legacyProfileId || '',
+      useIsolatedContainer: legacyUseIso !== false,
+      enabled: true,
+      defaultSize: VALID_SIZES.has(legacySrc.defaultSize) ? legacySrc.defaultSize : 'compact',
+      minimizeOnBlankClick: legacySrc.minimizeOnBlankClick !== undefined ? !!legacySrc.minimizeOnBlankClick : true,
+      keepAlive: true,
+      prewarmOnStartup: legacySrc.prewarmOnStartup !== undefined ? !!legacySrc.prewarmOnStartup : true,
+      hideInnerStatusBar: legacySrc.hideInnerStatusBar !== undefined ? !!legacySrc.hideInnerStatusBar : true,
+      avatar: '',
+      orbPos: null,
+      drawerPos: null,
+      addedAt: 0,
+    });
+  }
+  return out;
+}
+
 function normalizeMuseConfig(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const shortcut = typeof src.shortcut === 'string' && src.shortcut.trim()
@@ -69,11 +142,21 @@ function normalizeMuseConfig(raw) {
     : null);
   const orbPos = normPos(src.orbPos);
   const drawerPos = normPos(src.drawerPos);
+  const legacyExtId = typeof src.extensionId === 'string' ? src.extensionId.trim() : '';
+  const legacyProfileId = typeof src.profileId === 'string' ? src.profileId.trim() : '';
+  const legacyUseIso = src.useIsolatedContainer !== undefined ? !!src.useIsolatedContainer : DEFAULT_MUSE_CONFIG.useIsolatedContainer;
+  const assistants = normalizeAssistantsList(src.assistants, legacyExtId, legacyProfileId, legacyUseIso, src);
+  const primary = assistants.find(a => a.enabled !== false) || assistants[0] || null;
+  const extensionId = primary?.extensionId || legacyExtId;
+  const profileId = primary?.profileId || legacyProfileId;
   return {
-    configured: !!src.configured,
+    configured: Boolean(src.configured || assistants.length > 0),
     enabled: src.enabled !== undefined ? !!src.enabled : DEFAULT_MUSE_CONFIG.enabled,
+    extensionId,
+    profileId,
+    assistants,
     loginResetEpoch: Number.isFinite(Number(src.loginResetEpoch)) ? Number(src.loginResetEpoch) : 0,
-    useIsolatedContainer: src.useIsolatedContainer !== undefined ? !!src.useIsolatedContainer : DEFAULT_MUSE_CONFIG.useIsolatedContainer,
+    useIsolatedContainer: legacyUseIso,
     prewarmOnStartup: src.prewarmOnStartup !== undefined ? !!src.prewarmOnStartup : DEFAULT_MUSE_CONFIG.prewarmOnStartup,
     shortcut,
     defaultSize: VALID_SIZES.has(src.defaultSize) ? src.defaultSize : DEFAULT_MUSE_CONFIG.defaultSize,
@@ -83,7 +166,21 @@ function normalizeMuseConfig(raw) {
     drawerPos,
     cachedAvatar: (typeof src.cachedAvatar === 'string' && src.cachedAvatar.startsWith('data:image/') && src.cachedAvatar.length < 300000) ? src.cachedAvatar : '',
     permissions: normalizePermissions(src.permissions),
+    permissionsByProfile: normalizePermissionsByProfile(src.permissionsByProfile),
   };
+}
+
+function isMuseAssistantEnabled(cfg, museExtId = '') {
+  const c = cfg && typeof cfg === 'object' ? cfg : {};
+  if (c.enabled === false) return false;
+  const list = Array.isArray(c.assistants) ? c.assistants : [];
+  if (list.length > 0) {
+    const wantId = String(museExtId || '').trim();
+    if (!wantId) return false;
+    const hit = list.find(a => a && a.extensionId === wantId);
+    return Boolean(hit && hit.enabled !== false);
+  }
+  return Boolean(c.configured);
 }
 
 const SAFE_READ_CDP_METHODS = new Set([
@@ -251,20 +348,134 @@ function initMuseAssistant(ctx) {
     return normalizeMuseConfig(raw);
   }
 
+  function resolveInstalledExtById(extId) {
+    const id = String(extId || '').trim();
+    if (!id) return null;
+    try {
+      const ses = session.fromPartition(ctx.PARTITION);
+      const exts = typeof ses?.extensions?.getAllExtensions === 'function'
+        ? ses.extensions.getAllExtensions()
+        : (typeof ses?.getAllExtensions === 'function' ? ses.getAllExtensions() : []);
+      const hit = (exts || []).find(e => e && e.id === id);
+      if (!hit) return null;
+      const m = hit.manifest || {};
+      const spPath = getSidePanelPathFromManifest(m, hit.path) || m.sidebar_action?.default_panel || '';
+      const popPath = m.action?.default_popup || m.browser_action?.default_popup || '';
+      const isMuse = typeof ctx.isMuseExtension === 'function'
+        ? !!ctx.isMuseExtension(hit)
+        : /muse/i.test(String(hit.name || ''));
+      return {
+        id: hit.id,
+        name: hit.name || m.name || hit.id,
+        version: hit.version || m.version || '',
+        path: hit.path || '',
+        icon: readExtIconDataUrl(hit),
+        hasSidePanel: !!spPath,
+        sidePanelUrl: spPath ? `chrome-extension://${hit.id}/${String(spPath).replace(/^\/+/, '')}` : '',
+        popupUrl: popPath ? `chrome-extension://${hit.id}/${String(popPath).replace(/^\/+/, '')}` : '',
+        isMuse,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function resolveAssistantExtension(extIdOrNull = '') {
+    const wantId = String(extIdOrNull || '').trim();
+    if (wantId) return resolveInstalledExtById(wantId);
+    const cfg = getMuseConfig();
+    const list = Array.isArray(cfg.assistants) ? cfg.assistants : [];
+    const picked = list.find(a => a && a.enabled !== false && a.extensionId) || list[0] || null;
+    if (picked?.extensionId) return resolveInstalledExtById(picked.extensionId);
+    if (cfg.extensionId) return resolveInstalledExtById(cfg.extensionId);
+    if (cfg.configured) {
+      const muse = ctx.findMuseExtension?.() || null;
+      if (muse) return { ...muse, hasSidePanel: true, isMuse: true };
+    }
+    return null;
+  }
+
   function ensureMuseProfile() {
     if (!ctx.store) return MUSE_PROFILE_ID;
     if (!Array.isArray(ctx.store.profiles)) ctx.store.profiles = [];
     if (!ctx.store.profiles.some(p => p && p.id === MUSE_PROFILE_ID)) {
-      ctx.store.profiles.push({ id: MUSE_PROFILE_ID, name: 'Muse 助理', color: '#af52de' });
-      try { ctx.saveStoreSoon?.(); } catch {}
+      ctx.store.profiles.push({
+        id: MUSE_PROFILE_ID,
+        name: 'AI 助理',
+        color: AI_CONTAINER_COLORS[0],
+        kind: 'ai',
+        avatar: 'preset:ai',
+        partition: MUSE_PROFILE_PARTITION,
+        ownerClientId: 'muse',
+      });
+      try { ctx.saveStore?.(); } catch {}
     }
     return MUSE_PROFILE_ID;
   }
 
-  function getMuseProfileId() {
+  function ensureAssistantProfile(ext) {
+    if (!ext || ext.isMuse) return ensureMuseProfile();
+    const pid = 'ai_ext_' + String(ext.id).toLowerCase().slice(0, 12);
+    if (!ctx.store) return pid;
+    if (!Array.isArray(ctx.store.profiles)) ctx.store.profiles = [];
+    if (!ctx.store.profiles.some(p => p && p.id === pid)) {
+      const aiCount = ctx.store.profiles.filter(p => p && (p.kind === 'ai' || p.id === MUSE_PROFILE_ID)).length;
+      const color = AI_CONTAINER_COLORS[aiCount % AI_CONTAINER_COLORS.length];
+      const baseName = String(ext.name || 'AI 插件').trim().slice(0, 18) || 'AI 插件';
+      ctx.store.profiles.push({
+        id: pid,
+        name: `${baseName} 助理`,
+        color,
+        kind: 'ai',
+        avatar: 'preset:ai',
+        partition: 'persist:cayo_prof_' + pid,
+        ownerClientId: 'ext_' + String(ext.id).toLowerCase().slice(0, 12),
+      });
+      try { ctx.saveStore?.(); } catch {}
+    }
+    return pid;
+  }
+
+  function resolveAssistantContext(extIdOrNull = '') {
     const cfg = getMuseConfig();
-    if (cfg.useIsolatedContainer === false) return '';
-    return ensureMuseProfile();
+    const list = Array.isArray(cfg.assistants) ? cfg.assistants : [];
+    const wantId = String(extIdOrNull || '').trim();
+    const entry = wantId
+      ? (list.find(a => a && a.extensionId === wantId) || null)
+      : (list.find(a => a && a.enabled !== false && a.extensionId) || list[0] || null);
+    const ext = resolveInstalledExtById(wantId || entry?.extensionId || cfg.extensionId || '')
+      || (!wantId && cfg.configured ? (ctx.findMuseExtension?.() ? { ...ctx.findMuseExtension(), hasSidePanel: true, isMuse: true } : null) : null);
+    const useIso = entry ? (entry.useIsolatedContainer !== false) : (cfg.useIsolatedContainer !== false);
+    let profileId = '';
+    if (useIso) {
+      if (ext) {
+        profileId = ensureAssistantProfile(ext);
+      } else if (entry?.profileId && ctx.store?.profiles?.some(p => p && p.id === entry.profileId)) {
+        profileId = entry.profileId;
+      } else if (cfg.profileId && ctx.store?.profiles?.some(p => p && p.id === cfg.profileId)) {
+        profileId = cfg.profileId;
+      } else {
+        profileId = ensureMuseProfile();
+      }
+    }
+    const profObj = profileId ? (ctx.store?.profiles || []).find(p => p && p.id === profileId) : null;
+    return {
+      extensionId: ext?.id || entry?.extensionId || wantId || cfg.extensionId || '',
+      name: ext?.name || entry?.name || profObj?.name || 'AI 助理',
+      isMuse: Boolean(ext?.isMuse),
+      profileId,
+      partition: profObj?.partition || (profileId ? ('persist:cayo_prof_' + profileId) : ''),
+      ownerClientId: profObj?.ownerClientId || (ext && !ext.isMuse ? ('ext_' + String(ext.id).toLowerCase().slice(0, 12)) : 'muse'),
+      color: profObj?.color || AI_CONTAINER_COLORS[0],
+      useIsolatedContainer: useIso,
+      enabled: entry ? (entry.enabled !== false) : (cfg.enabled !== false),
+      ext,
+    };
+  }
+
+  function getMuseProfileId(extIdOrNull = '') {
+    const ctxInfo = resolveAssistantContext(extIdOrNull);
+    return ctxInfo.useIsolatedContainer ? ctxInfo.profileId : '';
   }
 
   function updateMuseConfig(patch = {}) {
@@ -272,13 +483,41 @@ function initMuseAssistant(ctx) {
       ctx.store.settings = {};
     }
     const cur = getMuseConfig();
+    const p = patch && typeof patch === 'object' ? patch : {};
+    const nextByProfile = { ...(cur.permissionsByProfile || {}) };
+    if (p.permissionsByProfile && typeof p.permissionsByProfile === 'object' && !Array.isArray(p.permissionsByProfile)) {
+      for (const [pid, perms] of Object.entries(p.permissionsByProfile)) {
+        const k = String(pid || '').trim();
+        if (k && perms && typeof perms === 'object') {
+          nextByProfile[k] = normalizePermissions({ ...(nextByProfile[k] || cur.permissions), ...perms });
+        }
+      }
+    }
+    let nextTopPerms = { ...cur.permissions };
+    const scopedPid = typeof p.profileId === 'string' && p.permissions ? p.profileId.trim() : '';
+    if (p.resetPermissionsProfileId) {
+      const rpid = String(p.resetPermissionsProfileId).trim();
+      if (rpid) {
+        nextByProfile[rpid] = { ...DEFAULT_MUSE_PERMS };
+        if (!cur.profileId || cur.profileId === rpid) nextTopPerms = { ...DEFAULT_MUSE_PERMS };
+      }
+    }
+    if (scopedPid && p.permissions && typeof p.permissions === 'object') {
+      nextByProfile[scopedPid] = normalizePermissions({ ...(nextByProfile[scopedPid] || cur.permissions), ...p.permissions });
+      if (!cur.profileId || cur.profileId === scopedPid) {
+        nextTopPerms = { ...nextTopPerms, ...p.permissions };
+      }
+    } else if (p.permissions && typeof p.permissions === 'object') {
+      nextTopPerms = { ...cur.permissions, ...p.permissions };
+    }
+    const cleanPatch = { ...p };
+    if (scopedPid) delete cleanPatch.profileId;
+    delete cleanPatch.resetPermissionsProfileId;
     const nextRaw = {
       ...cur,
-      ...(patch && typeof patch === 'object' ? patch : {}),
-      permissions: {
-        ...cur.permissions,
-        ...(patch && patch.permissions && typeof patch.permissions === 'object' ? patch.permissions : {}),
-      },
+      ...cleanPatch,
+      permissions: nextTopPerms,
+      permissionsByProfile: nextByProfile,
     };
     const next = normalizeMuseConfig(nextRaw);
     ctx.store.settings.museAssistant = next;
@@ -564,14 +803,20 @@ function initMuseAssistant(ctx) {
     winId = null,
     summary = '',
     clientId = 'ext_bridge',
-    clientName = 'Muse (扩展桥接)',
+    clientName = 'AI 插件助理 (扩展桥接)',
     forceAsk = false,
     crossContainerOwner = '',
+    profileId = '',
+    extensionId = '',
   } = {}) {
     const cfg = getMuseConfig();
+    const asstCtx = resolveAssistantContext(extensionId || '');
+    const activePid = String(profileId || asstCtx?.profileId || '').trim();
+    const perms = (activePid && cfg.permissionsByProfile && cfg.permissionsByProfile[activePid]) || cfg.permissions;
     const permKey = mapCdpToMusePerm(method);
-    const mode = forceAsk ? 'ask' : (cfg.permissions[permKey] || DEFAULT_MUSE_PERMS[permKey] || 'ask');
+    const mode = forceAsk ? 'ask' : (perms[permKey] || DEFAULT_MUSE_PERMS[permKey] || 'ask');
     const meta = PERM_META[permKey] || { label: permKey, toolName: 'browser_eval' };
+    const assistantName = asstCtx?.name || 'AI 助理';
 
     if (!forceAsk && mode === 'allow') {
       return { allowed: true, permKey, mode };
@@ -581,16 +826,16 @@ function initMuseAssistant(ctx) {
         allowed: false,
         permKey,
         mode,
-        reason: `MUSE_PERMISSION_DENIED: 「${meta.label}」已在 设置 → 隐私与安全 → AI 权限管理 中设为拒绝`,
+        reason: `MUSE_PERMISSION_DENIED: 「${meta.label}」已在 设置 → 隐私与安全 → 多账号隔离容器 → AI 权限管理 中设为拒绝`,
       };
     }
 
     const label = forceAsk
-      ? `Muse · 跨容器操作 (${crossContainerOwner || '其他 AI'})`
-      : `Muse · ${meta.label}`;
+      ? `${assistantName} · 跨容器操作 (${crossContainerOwner || '其他 AI'})`
+      : `${assistantName} · ${meta.label}`;
     const promptSummary = summary || (forceAsk
-      ? `Muse 请求跨容器操作「${crossContainerOwner || '其他 AI'}」的窗口 #${winId} (${method})`
-      : `Muse 请求执行 ${method}`);
+      ? `${assistantName} 请求跨容器操作「${crossContainerOwner || '其他 AI'}」的窗口 #${winId} (${method})`
+      : `${assistantName} 请求执行 ${method}`);
 
     if (typeof ctx.mcpManager?.requestBridgeApproval === 'function') {
       const res = await ctx.mcpManager.requestBridgeApproval({
@@ -600,7 +845,11 @@ function initMuseAssistant(ctx) {
         toolName: meta.toolName,
         label,
         summary: promptSummary,
-        ...(forceAsk ? {} : { onAllowAlways: () => updateMuseConfig({ permissions: { [permKey]: 'allow' } }) }),
+        ...(forceAsk ? {} : {
+          onAllowAlways: () => updateMuseConfig(
+            activePid ? { profileId: activePid, permissions: { [permKey]: 'allow' } } : { permissions: { [permKey]: 'allow' } }
+          ),
+        }),
       });
       return { ...res, permKey, mode };
     }
@@ -619,6 +868,7 @@ function initMuseAssistant(ctx) {
         winId,
         toolName: meta.toolName,
         summary: promptSummary,
+        profileId: activePid,
       });
       return { ...res, permKey, mode };
     }
@@ -626,25 +876,215 @@ function initMuseAssistant(ctx) {
   }
 
   function getMuseStatus() {
-    const hit = ctx.findMuseExtension?.() || null;
     const cfg = getMuseConfig();
+    const profiles = Array.isArray(ctx.store?.profiles) ? ctx.store.profiles : [];
+    const assistants = (Array.isArray(cfg.assistants) ? cfg.assistants : []).map((item) => {
+      const live = resolveInstalledExtById(item.extensionId);
+      const useIso = item.useIsolatedContainer !== false;
+      const pid = useIso ? (item.profileId || (live ? ensureAssistantProfile(live) : '')) : '';
+      const profObj = pid ? profiles.find(p => p && p.id === pid) : null;
+      return {
+        extensionId: item.extensionId,
+        installed: Boolean(live),
+        name: live?.name || item.name || item.extensionId,
+        version: live?.version || '',
+        icon: live?.icon || '',
+        avatar: item.avatar || '',
+        hasSidePanel: Boolean(live?.hasSidePanel),
+        isMuse: Boolean(live?.isMuse),
+        profileId: pid,
+        profileName: profObj?.name || '',
+        profileColor: profObj?.color || AI_CONTAINER_COLORS[0],
+        useIsolatedContainer: useIso,
+        enabled: item.enabled !== false,
+        defaultSize: item.defaultSize || 'compact',
+        minimizeOnBlankClick: item.minimizeOnBlankClick !== false,
+        keepAlive: item.keepAlive !== false,
+        prewarmOnStartup: item.prewarmOnStartup !== false,
+        hideInnerStatusBar: item.hideInnerStatusBar !== false,
+      };
+    });
+    const ext = resolveAssistantExtension();
+    const isMuse = Boolean(ext?.isMuse);
+    const configured = Boolean((cfg.configured && ext) || assistants.some(a => a.installed));
+    const activeProfileId = cfg.useIsolatedContainer === false ? '' : (cfg.profileId || (ext ? ensureAssistantProfile(ext) : ''));
+    const profObj = activeProfileId ? profiles.find(p => p && p.id === activeProfileId) : null;
+    const authInstalled = Boolean(ext || assistants.length > 0 || (!cfg.extensionId && ctx.findMuseExtension?.()));
+    const authState = computeAuthState(authInstalled, { ...cfg, configured });
     return {
-      installed: !!hit,
-      id: hit?.id || '',
-      name: hit?.name || 'Muse',
-      version: hit?.version || '',
-      path: hit?.path || '',
-      authState: computeAuthState(!!hit, cfg),
-      config: cfg,
+      installed: !!ext,
+      id: ext?.id || '',
+      name: ext?.name || '',
+      version: ext?.version || '',
+      path: ext?.path || '',
+      hasSidePanel: !!ext?.hasSidePanel,
+      isMuse,
+      profileId: activeProfileId,
+      profileName: profObj?.name || '',
+      authState,
+      assistants,
+      permissionsByProfile: cfg.permissionsByProfile || {},
+      profiles: Array.isArray(ctx.store?.profiles) ? ctx.store.profiles : [],
+      config: { ...cfg, configured },
       platform: process.platform,
     };
   }
 
-  async function runMuseAction(action) {
+  async function runMuseAction(action, payload = {}) {
     const act = String(action || '').trim();
+    if (act === 'configureExtension' || act === 'addAssistant') {
+      const ext = resolveInstalledExtById(payload?.extensionId);
+      if (!ext) return { ok: false, error: '未找到所选扩展，请先安装或启用该扩展' };
+      const useIso = payload?.useIsolatedContainer !== undefined ? !!payload.useIsolatedContainer : true;
+      const profileId = useIso ? ensureAssistantProfile(ext) : '';
+      if (ext.hasSidePanel && ctx.store) {
+        if (!ctx.store.extSidePanelEnabled || typeof ctx.store.extSidePanelEnabled !== 'object') {
+          ctx.store.extSidePanelEnabled = {};
+        }
+        ctx.store.extSidePanelEnabled[ext.id] = true;
+        try { ctx.saveStore?.(); } catch {}
+      }
+      try { const { startLocalCmdServer } = require('./local-cmd'); startLocalCmdServer(ctx).catch(() => {}); } catch {}
+      const cur = getMuseConfig();
+      const list = Array.isArray(cur.assistants) ? cur.assistants.map(a => ({ ...a })) : [];
+      const idx = list.findIndex(a => a.extensionId === ext.id);
+      const entry = {
+        extensionId: ext.id,
+        name: ext.name,
+        profileId,
+        useIsolatedContainer: useIso,
+        enabled: true,
+        addedAt: idx >= 0 ? (list[idx].addedAt || Date.now()) : Date.now(),
+      };
+      if (idx >= 0) list[idx] = entry;
+      else list.push(entry);
+      if (ext.isMuse) {
+        updateMuseConfig({ assistants: list, extensionId: list[0]?.extensionId || ext.id, profileId: list[0]?.profileId || profileId, useIsolatedContainer: useIso, enabled: true, configured: true });
+        const signed = await hasMuseAuthSession().catch(() => false);
+        if (signed) {
+          const status = onMuseAuthVerified();
+          return { ok: true, configured: true, status };
+        }
+        return { ok: true, configured: true, needsLogin: true, status: getMuseStatus() };
+      }
+      updateMuseConfig({ configured: true, enabled: true, assistants: list, extensionId: list[0]?.extensionId || ext.id, profileId: list[0]?.profileId || profileId, useIsolatedContainer: useIso });
+      const status = getMuseStatus();
+      ctx.sendMain?.('muse-setup-event', { step: 'configured', authState: status.authState, status });
+      return { ok: true, configured: true, status };
+    }
+    if (act === 'updateAssistantConfig') {
+      const targetId = String(payload?.extensionId || '').trim();
+      if (!targetId) return { ok: false, error: '缺少扩展 ID' };
+      const cur = getMuseConfig();
+      const ext = resolveInstalledExtById(targetId);
+      let updatedEntry = null;
+      const nextList = (Array.isArray(cur.assistants) ? cur.assistants : []).map(a => {
+        if (!a || a.extensionId !== targetId) return a;
+        const next = { ...a };
+        if (payload.defaultSize === 'compact' || payload.defaultSize === 'standard') next.defaultSize = payload.defaultSize;
+        if (payload.minimizeOnBlankClick !== undefined) next.minimizeOnBlankClick = !!payload.minimizeOnBlankClick;
+        if (payload.keepAlive !== undefined) next.keepAlive = !!payload.keepAlive;
+        if (payload.prewarmOnStartup !== undefined) next.prewarmOnStartup = !!payload.prewarmOnStartup;
+        if (payload.hideInnerStatusBar !== undefined) next.hideInnerStatusBar = !!payload.hideInnerStatusBar;
+        if (payload.enabled !== undefined) next.enabled = !!payload.enabled;
+        if (payload.useIsolatedContainer !== undefined) {
+          next.useIsolatedContainer = !!payload.useIsolatedContainer;
+          next.profileId = next.useIsolatedContainer ? (a.profileId || (ext ? ensureAssistantProfile(ext) : '')) : '';
+        }
+        if (payload.avatar !== undefined) {
+          next.avatar = (typeof payload.avatar === 'string' && payload.avatar.startsWith('data:image/') && payload.avatar.length < 300000) ? payload.avatar : '';
+        }
+        if (payload.orbPos !== undefined) next.orbPos = payload.orbPos;
+        if (payload.drawerPos !== undefined) next.drawerPos = payload.drawerPos;
+        updatedEntry = next;
+        return next;
+      });
+      const topPatch = { assistants: nextList };
+      if (ext?.isMuse && updatedEntry) {
+        topPatch.defaultSize = updatedEntry.defaultSize;
+        topPatch.minimizeOnBlankClick = updatedEntry.minimizeOnBlankClick;
+        topPatch.prewarmOnStartup = updatedEntry.prewarmOnStartup;
+        topPatch.hideInnerStatusBar = updatedEntry.hideInnerStatusBar;
+      }
+      updateMuseConfig(topPatch);
+      if (updatedEntry) {
+        try { ctx.applyAssistantUiConfig?.(targetId, updatedEntry); } catch {}
+      }
+      return { ok: true, status: getMuseStatus() };
+    }
+    if (act === 'removeAssistant') {
+      const targetId = String(payload?.extensionId || '').trim();
+      if (!targetId) return { ok: false, error: '缺少扩展 ID' };
+      const cur = getMuseConfig();
+      const nextList = (Array.isArray(cur.assistants) ? cur.assistants : []).filter(a => a && a.extensionId !== targetId);
+      const primary = nextList.find(a => a.enabled !== false) || nextList[0] || null;
+      try { ctx.closeAiAssistantSlot?.(targetId); } catch {}
+      try {
+        const museExt = ctx.findMuseExtension?.();
+        if (museExt && museExt.id === targetId) ctx.closeExtPopupView?.();
+      } catch {}
+      updateMuseConfig({
+        assistants: nextList,
+        configured: nextList.length > 0,
+        extensionId: primary?.extensionId || '',
+        profileId: primary?.profileId || '',
+      });
+      const status = getMuseStatus();
+      return { ok: true, status };
+    }
+    if (act === 'toggleAssistant') {
+      const targetId = String(payload?.extensionId || '').trim();
+      if (!targetId) return { ok: false, error: '缺少扩展 ID' };
+      const cur = getMuseConfig();
+      let nextEntry = null;
+      const nextList = (Array.isArray(cur.assistants) ? cur.assistants : []).map(a => {
+        if (!a || a.extensionId !== targetId) return a;
+        const nextEnabled = payload?.enabled !== undefined ? !!payload.enabled : (a.enabled === false);
+        nextEntry = { ...a, enabled: nextEnabled };
+        return nextEntry;
+      });
+      updateMuseConfig({ assistants: nextList });
+      if (nextEntry) {
+        try { ctx.applyAssistantUiConfig?.(targetId, nextEntry); } catch {}
+      }
+      return { ok: true, status: getMuseStatus() };
+    }
+    if (act === 'toggleAssistantIso') {
+      const targetId = String(payload?.extensionId || '').trim();
+      if (!targetId) return { ok: false, error: '缺少扩展 ID' };
+      const cur = getMuseConfig();
+      const ext = resolveInstalledExtById(targetId);
+      const nextList = (Array.isArray(cur.assistants) ? cur.assistants : []).map(a => {
+        if (!a || a.extensionId !== targetId) return a;
+        const nextIso = payload?.useIsolatedContainer !== undefined ? !!payload.useIsolatedContainer : (a.useIsolatedContainer === false);
+        const nextPid = nextIso ? (a.profileId || (ext ? ensureAssistantProfile(ext) : '')) : '';
+        return { ...a, useIsolatedContainer: nextIso, profileId: nextPid };
+      });
+      updateMuseConfig({ assistants: nextList });
+      return { ok: true, status: getMuseStatus() };
+    }
     if (act === 'openDrawer') {
-      if (getMuseConfig().enabled === false) {
+      const cfg = getMuseConfig();
+      if (cfg.enabled === false) {
         updateMuseConfig({ enabled: true });
+      }
+      const ext = resolveAssistantExtension(payload?.extensionId || '');
+      const entry = (cfg.assistants || []).find(a => a && a.extensionId === ext?.id) || null;
+      if (ext && !ext.isMuse) {
+        try { const { startLocalCmdServer } = require('./local-cmd'); startLocalCmdServer(ctx).catch(() => {}); } catch {}
+        if (typeof ctx.openAiAssistantSlot === 'function') {
+          const openRes = ctx.openAiAssistantSlot(ext, entry);
+          if (openRes && openRes.ok === false) {
+            return { ok: false, error: openRes.error || '无法打开该助理窗口', status: getMuseStatus() };
+          }
+        } else if (ext.hasSidePanel) {
+          ctx.openExtSidePanel?.(ext.id, { forceOpen: true, url: ext.sidePanelUrl, name: ext.name });
+        } else if (ext.popupUrl) {
+          ctx.openExtPopupView?.({ winId: null, extId: ext.id, url: ext.popupUrl, pinned: true, useCmdChannel: false, isSidePanel: true, name: ext.name });
+        } else {
+          return { ok: false, error: '该扩展未提供侧边栏或弹窗页面', status: getMuseStatus() };
+        }
+        return { ok: true, status: getMuseStatus() };
       }
       if (typeof ctx.openMuseDrawer === 'function') {
         ctx.openMuseDrawer();
@@ -762,20 +1202,23 @@ function initMuseAssistant(ctx) {
       const status = onMuseAuthVerified();
       return { ok: true, signedIn: true, status };
     }
-    if (act === 'logoutAndReset') {
+    if (act === 'logoutAndReset' || act === 'resetConfig') {
+      const prevExt = resolveAssistantExtension();
       signingInActive = false;
       stopPostLoginWatch();
       try { ctx.stopMuseShellLoginPoll?.(); } catch {}
-      await clearMuseLoginData();
-      updateMuseConfig({ configured: false, drawerPos: null, cachedAvatar: '', loginResetEpoch: MUSE_LOGIN_RESET_EPOCH });
+      if (!prevExt || prevExt.isMuse) {
+        await clearMuseLoginData();
+      }
+      updateMuseConfig({ configured: false, assistants: [], extensionId: '', profileId: '', drawerPos: null, cachedAvatar: '', loginResetEpoch: MUSE_LOGIN_RESET_EPOCH });
       const st = getMuseStatus();
       ctx.sendMain?.('muse-setup-event', { step: 'reset', authState: st.authState, status: st });
       return { ok: true, status: st };
     }
     if (act === 'reloadExtension') {
-      const hit = ctx.findMuseExtension?.();
+      const hit = resolveAssistantExtension(payload?.extensionId || '');
       if (!hit || !hit.path) {
-        return { ok: false, error: '未检测到已安装的 Muse 扩展' };
+        return { ok: false, error: '未检测到已配置的 AI 插件扩展' };
       }
       try { ctx.closeExtPopupView?.(); } catch {}
       try {
@@ -785,8 +1228,8 @@ function initMuseAssistant(ctx) {
           await ses.extensions.loadExtension(hit.path, { allowFileAccess: true });
         }
         const cfg = getMuseConfig();
-        if (cfg.enabled !== false && cfg.prewarmOnStartup !== false) {
-          setTimeout(() => { try { ctx.prewarmMuseDrawer?.(); } catch {} }, 450);
+        if (hit.isMuse && cfg.enabled !== false && cfg.prewarmOnStartup !== false) {
+          setTimeout(() => { try { ctx.prewarmMuseDrawer?.(); } catch {} }, 120);
         }
         return { ok: true, status: getMuseStatus() };
       } catch (e) {
@@ -794,28 +1237,33 @@ function initMuseAssistant(ctx) {
       }
     }
     if (act === 'resetPermissions') {
-      const config = updateMuseConfig({ permissions: { ...DEFAULT_MUSE_PERMS } });
-      return { ok: true, config };
+      const pid = String(payload?.profileId || '').trim();
+      const config = updateMuseConfig(pid ? { resetPermissionsProfileId: pid } : { permissions: { ...DEFAULT_MUSE_PERMS } });
+      return { ok: true, config, status: getMuseStatus() };
     }
     return { ok: false, error: `未知操作: ${act}` };
   }
 
   ipcMain.handle('muse:status', async e => {
     ctx.assertMainSender?.(e);
-    if (typeof ctx.getMuseExtensionAuthStatus === 'function') {
-      const extAuth = await ctx.getMuseExtensionAuthStatus().catch(() => null);
-      if (extAuth?.available) {
-        if (extAuth.signedIn && !getMuseConfig().configured) {
-          markMuseConfiguredIfNeeded();
-        } else if (extAuth.state === 'signedOut' && getMuseConfig().configured) {
-          signingInActive = false;
-          updateMuseConfig({ configured: false });
+    const cfg = getMuseConfig();
+    const curExt = resolveAssistantExtension();
+    if (!cfg.extensionId || curExt?.isMuse) {
+      if (typeof ctx.getMuseExtensionAuthStatus === 'function') {
+        const extAuth = await ctx.getMuseExtensionAuthStatus().catch(() => null);
+        if (extAuth?.available) {
+          if (extAuth.signedIn && !getMuseConfig().configured) {
+            markMuseConfiguredIfNeeded();
+          } else if (extAuth.state === 'signedOut' && getMuseConfig().configured) {
+            signingInActive = false;
+            updateMuseConfig({ configured: false });
+          }
+          return getMuseStatus();
         }
-        return getMuseStatus();
       }
-    }
-    if (!getMuseConfig().configured) {
-      await syncMuseConfiguredFromSession();
+      if (!getMuseConfig().configured) {
+        await syncMuseConfiguredFromSession();
+      }
     }
     return getMuseStatus();
   });
@@ -835,7 +1283,14 @@ function initMuseAssistant(ctx) {
     MUSE_PROFILE_ID,
     MUSE_PROFILE_PARTITION,
     getMuseConfig,
+    isMuseAssistantEnabled: (cfgOverride, museExtId) => isMuseAssistantEnabled(
+      cfgOverride || getMuseConfig(),
+      museExtId !== undefined ? museExtId : (ctx.findMuseExtension?.()?.id || '')
+    ),
+    resolveAssistantExtension,
+    resolveAssistantContext,
     ensureMuseProfile,
+    ensureAssistantProfile,
     getMuseProfileId,
     updateMuseConfig,
     markMuseConfiguredIfNeeded,
@@ -860,5 +1315,6 @@ module.exports = {
   MUSE_PROFILE_PARTITION,
   mapCdpToMusePerm,
   normalizeMuseConfig,
+  isMuseAssistantEnabled,
   initMuseAssistant,
 };

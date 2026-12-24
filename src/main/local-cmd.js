@@ -215,7 +215,7 @@ function startLocalCmdServer(ctx) {
       const t0 = Date.now();
       let result;
       try {
-        result = await handleLocalCmd(ctx, syntheticUrl);
+        result = await handleLocalCmd(ctx, syntheticUrl, { originExt });
       } catch (err) {
         result = {
           ...makeJsonPage(false, { ok: false, error: 'INTERNAL_ERROR', message: String(err?.message || err) }),
@@ -226,7 +226,7 @@ function startLocalCmdServer(ctx) {
         const auditClientId = originExt && !originExt.isMuse ? `ext_${originExt.id.toLowerCase().slice(0, 12)}` : 'ext_bridge';
         const auditClientName = originExt && !originExt.isMuse
           ? `${originExt.name || originExt.id.slice(0, 8)} (本地网关)`
-          : 'Muse (本地网关)';
+          : 'AI 助理 (本地网关)';
         try {
           ctx.mcpManager?.recordBridgeAudit?.({
             clientId: auditClientId,
@@ -365,13 +365,45 @@ function getProfileName(ctx, profileId) {
   return hit?.name || profileId;
 }
 
-function isMuseOwnTab(ctx, tw) {
+function resolveCmdAssistant(ctx, opts = {}) {
+  const extId = opts?.originExt?.id || ctx?.extPopupMeta?.extId || '';
+  if (typeof ctx.resolveAssistantContext === 'function') {
+    return ctx.resolveAssistantContext(extId);
+  }
+  const profileId = ctx.getMuseProfileId?.() || 'muse';
+  const profObj = (ctx.store?.profiles || []).find(p => p && p.id === profileId) || null;
+  return {
+    extensionId: extId,
+    name: profObj?.name || 'AI 助理',
+    isMuse: !extId,
+    profileId,
+    partition: profObj?.partition || ('persist:cayo_prof_' + profileId),
+    ownerClientId: profObj?.ownerClientId || 'muse',
+    color: profObj?.color || '#af52de',
+    useIsolatedContainer: true,
+    enabled: true,
+  };
+}
+
+function isMuseOwnTab(ctx, tw, asstCtx = null) {
   if (!tw || tw._closed || tw.incognito) return false;
   const wc = tw.view?.webContents;
   if (!wc || wc.isDestroyed()) return false;
-  const museProfId = ctx.getMuseProfileId?.() || 'muse';
-  if (tw.aiOwnerClientId && tw.aiOwnerClientId !== 'muse') return false;
-  return !!(tw.aiOwnerClientId === 'muse' || (tw.profileId && tw.profileId === museProfId));
+  const ownProfileIds = new Set();
+  const ownClientIds = new Set(['muse']);
+  const primaryPid = asstCtx?.profileId || ctx.getMuseProfileId?.() || 'muse';
+  if (primaryPid) ownProfileIds.add(primaryPid);
+  if (asstCtx?.ownerClientId) ownClientIds.add(asstCtx.ownerClientId);
+  const cfg = ctx.getMuseConfig?.() || {};
+  const list = Array.isArray(cfg.assistants) ? cfg.assistants : [];
+  for (const a of list) {
+    if (a?.profileId) ownProfileIds.add(a.profileId);
+  }
+  for (const p of (ctx.store?.profiles || [])) {
+    if (p && ownProfileIds.has(p.id) && p.ownerClientId) ownClientIds.add(p.ownerClientId);
+  }
+  if (tw.aiOwnerClientId && !ownClientIds.has(tw.aiOwnerClientId)) return false;
+  return Boolean((tw.aiOwnerClientId && ownClientIds.has(tw.aiOwnerClientId)) || (tw.profileId && ownProfileIds.has(tw.profileId)));
 }
 
 function isMuseOrAiTab(ctx, tw) {
@@ -490,13 +522,16 @@ function resolveTargetTab(ctx, idParam) {
 async function checkBridgePerm(ctx, method, winId, summary, opts = {}) {
   const forceAsk = !!opts.forceAsk;
   const crossContainerOwner = String(opts.crossContainerOwner || '');
+  const asstCtx = opts.asstCtx || null;
   if (typeof ctx.checkMuseCdpPermission === 'function') {
     return await ctx.checkMuseCdpPermission({
       method,
       winId,
       summary,
-      clientId: 'ext_bridge',
-      clientName: 'Muse (本地网关)',
+      clientId: asstCtx?.ownerClientId || 'ext_bridge',
+      clientName: `${asstCtx?.name || 'AI 助理'} (本地网关)`,
+      profileId: asstCtx?.profileId || '',
+      extensionId: asstCtx?.extensionId || '',
       forceAsk,
       crossContainerOwner,
     });
@@ -510,18 +545,19 @@ async function checkBridgePerm(ctx, method, winId, summary, opts = {}) {
   return { allowed: true };
 }
 
-async function checkTargetWritePerm(ctx, target, method, summary, auditTool, routePath) {
+async function checkTargetWritePerm(ctx, target, method, summary, auditTool, routePath, asstCtx = null) {
   const cross = !!target?.crossContainer;
   const owner = target?.owner || '其他 AI';
+  const callerName = asstCtx?.name || 'AI 助理';
   const effectiveSummary = cross
-    ? `Muse 请求跨容器操作「${owner}」的窗口 #${target.id}：${summary}`
+    ? `${callerName} 请求跨容器操作「${owner}」的窗口 #${target.id}：${summary}`
     : summary;
   const perm = await checkBridgePerm(
     ctx,
     method,
     target.id,
     effectiveSummary,
-    cross ? { forceAsk: true, crossContainerOwner: owner } : {},
+    cross ? { forceAsk: true, crossContainerOwner: owner, asstCtx } : { asstCtx },
   );
   if (!perm.allowed) {
     return {
@@ -543,10 +579,11 @@ async function checkTargetWritePerm(ctx, target, method, summary, auditTool, rou
   return { denied: false };
 }
 
-function resolveMuseContainerId(ctx, containerParam) {
-  // 始终强制使用 Muse 独立隔离容器，防止通过 container=default 逃逸到用户主会话
+function resolveMuseContainerId(ctx, containerParam, asstCtx = null) {
+  // 始终强制使用对应 AI 助理的独立隔离容器，防止通过 container=default 逃逸到用户主会话
   void containerParam;
-  return ctx.getMuseProfileId?.() || 'muse';
+  if (asstCtx?.profileId) return asstCtx.profileId;
+  return ctx.getMuseProfileId?.(asstCtx?.extensionId || '') || 'muse';
 }
 
 function validateHttpUrl(raw) {
@@ -1189,6 +1226,7 @@ async function cdpPressKey(wc, rawKey) {
 
 async function handleLocalCmd(ctx, rawUrl, opts = {}) {
   const depth = Number(opts?.depth) || 0;
+  const asstCtx = resolveCmdAssistant(ctx, opts);
   let u;
   try {
     u = new URL(String(rawUrl || '').trim());
@@ -1490,7 +1528,7 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     if (!ctx.win || ctx.win.isDestroyed()) {
       return { ...makeJsonPage(false, { ok: false, error: 'WINDOW_NOT_READY' }), summary: '[local-cmd] /tab/open 主窗口未就绪' };
     }
-    const profileId = resolveMuseContainerId(ctx, params.get('container'));
+    const profileId = resolveMuseContainerId(ctx, params.get('container'), asstCtx);
     const profObj = (ctx.store?.profiles || []).find(p => p && p.id === profileId) || null;
     const part = profObj?.partition || (profileId ? ('persist:cayo_prof_' + profileId) : 'persist:cayo_prof_muse');
     const wantMode = String(params.get('mode') || 'pip').toLowerCase() === 'normal' ? 'normal' : 'pip';
@@ -1502,22 +1540,23 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
       t.aiManaged = true;
       t.aiPip = isPip;
       t.humanTakeover = false;
-      t.aiOwnerClientId = 'muse';
-      t.aiOwnerClientName = profObj?.name || 'Muse';
+      t.aiOwnerClientId = profObj?.ownerClientId || 'muse';
+      t.aiOwnerClientName = profObj?.name || 'AI 助理';
       t.aiOwnerColor = profObj?.color || '#af52de';
       t.aiPartition = part;
       try { ctx.mcpManager?.windowSurface?.initAiWindowSurface?.(t); } catch {}
       showMuseHud(ctx, t, 'open', targetUrl.slice(0, 50), 8000);
     }
+    const defaultLoc = ctx.store?.settings?.mcp?.defaultWindowLocation === 'drawer' ? 'drawer' : 'desktop';
     if (ctx.win && !ctx.win.isDestroyed()) {
       ctx.win.webContents.send('mcp-event', {
         type: 'ai-window-opened',
         winId,
         url: targetUrl,
         title: targetUrl,
-        ownerClientName: profObj?.name || 'Muse',
+        ownerClientName: profObj?.name || 'AI 助理',
         ownerColor: profObj?.color || '#af52de',
-        location: 'desktop',
+        location: defaultLoc,
         mode: wantMode,
       });
     }
@@ -1977,15 +2016,18 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
       }
     }
     const cdpMethod = mapMcpToolToMuseCdpMethod(toolName);
-    const perm = await checkBridgePerm(ctx, cdpMethod, args.winId ?? ctx.focusedId ?? null, `Muse 请求调用 MCP 工具 ${toolName}`);
+    const perm = await checkBridgePerm(ctx, cdpMethod, args.winId ?? ctx.focusedId ?? null, `${asstCtx?.name || 'AI 助理'}请求调用 MCP 工具 ${toolName}`, { asstCtx });
     if (!perm.allowed) {
       return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', tool: toolName, reason: perm.reason }), auditTool: toolName, summary: `[local-cmd] /mcp/call ${toolName} 被拒绝` };
     }
-    const musePartition = ctx.MUSE_PROFILE_PARTITION || 'persist:cayo_prof_muse';
+    const activeProfileId = resolveMuseContainerId(ctx, '', asstCtx);
+    const activeProf = (ctx.store?.profiles || []).find(p => p && p.id === activeProfileId) || null;
+    const musePartition = activeProf?.partition || (activeProfileId ? ('persist:cayo_prof_' + activeProfileId) : (ctx.MUSE_PROFILE_PARTITION || 'persist:cayo_prof_muse'));
     const museClientCtx = {
-      clientId: 'muse',
-      name: 'Muse (隔离容器)',
-      color: '#af52de',
+      clientId: activeProf?.ownerClientId || asstCtx?.ownerClientId || 'muse',
+      name: activeProf?.name || asstCtx?.name || 'AI 助理 (隔离容器)',
+      color: activeProf?.color || asstCtx?.color || '#af52de',
+      profileId: activeProfileId,
       partition: musePartition,
       scopes: [...ALL_SCOPES],
       isMaster: false,

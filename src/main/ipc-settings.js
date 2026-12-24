@@ -35,6 +35,7 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
   });
   const MAC_PRIVACY_PANES = {
     localNetwork: 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork',
+    networkProxy: 'x-apple.systempreferences:com.apple.Network-Settings.extension',
     calendar: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars',
     camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
     microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
@@ -44,6 +45,7 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
   };
   const WIN_PRIVACY_PANES = {
     localNetwork: 'ms-settings:network',
+    networkProxy: 'ms-settings:network-proxy',
     calendar: 'ms-settings:privacy-calendar',
     camera: 'ms-settings:privacy-webcam',
     microphone: 'ms-settings:privacy-microphone',
@@ -421,6 +423,7 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
     ctx.saveStore();
     if (patch && patch.settings && patch.settings.theme) ctx.applyNativeTheme();
     if (patch && patch.settings && ('smartProxy' in patch.settings || 'customProxy' in patch.settings)) ctx.applyProxyRules();
+    if (patch && patch.settings && ('secureDnsMode' in patch.settings || 'secureDnsCustomUrl' in patch.settings)) ctx.applySecureDns?.();
     if (patch && patch.settings && 'shortcuts' in patch.settings) ctx.buildMenu();
     if (patch && patch.settings && ('fontSize' in patch.settings || 'fontFamily' in patch.settings)) ctx.broadcastWebTypography();
     if (patch && patch.settings && 'language' in patch.settings) { ctx.applyWebLanguage(); ctx.buildMenu(); ctx.rebuildWinTrayMenu?.(); ctx.syncMuseLanguage?.(); }
