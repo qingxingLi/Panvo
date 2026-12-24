@@ -376,34 +376,40 @@ test('gateway cross-container policy: read-only on other AI containers, forced u
 });
 
 test('capturePageSnapshot returns partial result promptly when page JS/CDP stalls (no ERR_CONNECTION_TIMED_OUT hang)', async () => {
-  const never = () => new Promise(() => {});
-  const stalledWc = {
-    isDestroyed: () => false,
-    getTitle: () => '抖音测试页',
-    getURL: () => 'https://www.douyin.com/user/self',
-    debugger: {
-      isAttached: () => true,
-      attach: () => {},
-      sendCommand: never,
-    },
-    executeJavaScript: never,
-    executeJavaScriptInIsolatedWorld: never,
-  };
-  const t0 = Date.now();
-  const snap = await capturePageSnapshot(stalledWc, 48, 12000, { axTimeoutMs: 220, domTimeoutMs: 220 });
-  const elapsed = Date.now() - t0;
-  assert.equal(snap.ok, true);
-  assert.equal(snap.id, 48);
-  assert.equal(snap.partial, true);
-  assert.equal(snap.title, '抖音测试页');
-  assert.equal(snap.url, 'https://www.douyin.com/user/self');
-  assert.ok(elapsed < 1200, `Expected prompt fallback (<1200ms), got ${elapsed}ms`);
+  // Keep Node 20 event loop alive while awaiting unref'd timeout timers in withCmdTimeout/captureAxSnapshot
+  const keepAlive = setInterval(() => {}, 25);
+  try {
+    const never = () => new Promise(() => {});
+    const stalledWc = {
+      isDestroyed: () => false,
+      getTitle: () => '抖音测试页',
+      getURL: () => 'https://www.douyin.com/user/self',
+      debugger: {
+        isAttached: () => true,
+        attach: () => {},
+        sendCommand: never,
+      },
+      executeJavaScript: never,
+      executeJavaScriptInIsolatedWorld: never,
+    };
+    const t0 = Date.now();
+    const snap = await capturePageSnapshot(stalledWc, 48, 12000, { axTimeoutMs: 220, domTimeoutMs: 220 });
+    const elapsed = Date.now() - t0;
+    assert.equal(snap.ok, true);
+    assert.equal(snap.id, 48);
+    assert.equal(snap.partial, true);
+    assert.equal(snap.title, '抖音测试页');
+    assert.equal(snap.url, 'https://www.douyin.com/user/self');
+    assert.ok(elapsed < 1200, `Expected prompt fallback (<1200ms), got ${elapsed}ms`);
 
-  const fs = require('fs');
-  const path = require('path');
-  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
-  assert.ok(mainSrc.includes('if (isGatewayTabUrl(u))'), 'createTab must route Gateway URLs to hidden cmdChannelView');
-  assert.ok(mainSrc.includes('if (isGatewayTabUrl(tabUrl)) return false;'), 'revealExtTab must never pop Gateway tabs to foreground');
+    const fs = require('fs');
+    const path = require('path');
+    const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes('if (isGatewayTabUrl(u))'), 'createTab must route Gateway URLs to hidden cmdChannelView');
+    assert.ok(mainSrc.includes('if (isGatewayTabUrl(tabUrl)) return false;'), 'revealExtTab must never pop Gateway tabs to foreground');
+  } finally {
+    clearInterval(keepAlive);
+  }
 });
 
 test('gateway initiator auth accepts any installed MV3 extension (not only Muse) while blocking uninstalled extensions, web origins, and anti-bot login CDP', async () => {
