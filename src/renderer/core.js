@@ -40,92 +40,13 @@ function springValues(from,to,params,apply,done){
 }
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const SYS_TILE={
- 'layout-grid':`<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs>
-   <linearGradient id="lg-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6b68ff"/><stop offset="52%" stop-color="#4e46e5"/><stop offset="100%" stop-color="#2e2a85"/></linearGradient>
-   <radialGradient id="lg-glow" cx="25%" cy="18%" r="70%"><stop offset="0%" stop-color="#a5b4fc" stop-opacity=".55"/><stop offset="100%" stop-color="#4e46e5" stop-opacity="0"/></radialGradient>
-   <linearGradient id="lg-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff" stop-opacity=".95"/><stop offset="50%" stop-color="#fff" stop-opacity=".28"/><stop offset="100%" stop-color="#fff" stop-opacity=".65"/></linearGradient>
-   <filter id="lg-sh" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="2.5" stdDeviation="2.2" flood-color="#141142" flood-opacity=".38"/></filter>
-  </defs>
-  <rect width="64" height="64" fill="url(#lg-bg)"/><rect width="64" height="64" fill="url(#lg-glow)"/>
-  <g filter="url(#lg-sh)">
-   <rect x="13" y="13" width="17" height="17" rx="5.5" fill="#fff" fill-opacity=".86" stroke="url(#lg-rim)" stroke-width="1"/>
-   <rect x="34" y="13" width="17" height="17" rx="5.5" fill="#c7d2fe" fill-opacity=".64" stroke="url(#lg-rim)" stroke-width="1"/>
-   <rect x="13" y="34" width="17" height="17" rx="5.5" fill="#93c5fd" fill-opacity=".64" stroke="url(#lg-rim)" stroke-width="1"/>
-   <rect x="34" y="34" width="17" height="17" rx="5.5" fill="#fff" fill-opacity=".42" stroke="url(#lg-rim)" stroke-width="1"/>
-  </g></svg>`,
- 'store':`<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs>
-   <linearGradient id="st-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#36c9ff"/><stop offset="50%" stop-color="#0a84ff"/><stop offset="100%" stop-color="#0047cc"/></linearGradient>
-   <radialGradient id="st-glow" cx="24%" cy="16%" r="72%"><stop offset="0%" stop-color="#a8ecff" stop-opacity=".58"/><stop offset="100%" stop-color="#0a84ff" stop-opacity="0"/></radialGradient>
-   <linearGradient id="st-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff" stop-opacity=".96"/><stop offset="100%" stop-color="#c2e2ff" stop-opacity=".42"/></linearGradient>
-   <filter id="st-sh" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="2.6" stdDeviation="2.4" flood-color="#00206b" flood-opacity=".36"/></filter>
-  </defs>
-  <rect width="64" height="64" fill="url(#st-bg)"/><rect width="64" height="64" fill="url(#st-glow)"/>
-  <g filter="url(#st-sh)">
-   <path d="M23.5 23.5v-4.2a8.5 8.5 0 0 1 17 0v4.2" fill="none" stroke="#fff" stroke-opacity=".86" stroke-width="3.4" stroke-linecap="round"/>
-   <path d="M14.5 23.5h35l-2.6 24.4a5.4 5.4 0 0 1-5.4 4.8H22.5a5.4 5.4 0 0 1-5.4-4.8l-2.6-24.4Z" fill="#fff" fill-opacity=".56" stroke="url(#st-rim)" stroke-width="1.1"/>
-   <circle cx="32" cy="38" r="10.2" fill="#0a84ff" fill-opacity=".22" stroke="#fff" stroke-opacity=".95" stroke-width="1.8"/>
-   <ellipse cx="32" cy="38" rx="4.8" ry="10.2" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="1.5"/>
-   <path d="M22.2 38h19.6M24 33.4h16M24 42.6h16" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="1.35" stroke-linecap="round"/>
-  </g></svg>`,
- 'history':`<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs>
-   <linearGradient id="hi-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffb84d"/><stop offset="50%" stop-color="#ff6b2b"/><stop offset="100%" stop-color="#d63616"/></linearGradient>
-   <radialGradient id="hi-glow" cx="25%" cy="18%" r="72%"><stop offset="0%" stop-color="#ffe2a8" stop-opacity=".55"/><stop offset="100%" stop-color="#ff6b2b" stop-opacity="0"/></radialGradient>
-   <linearGradient id="hi-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff" stop-opacity=".95"/><stop offset="100%" stop-color="#ffd5bd" stop-opacity=".42"/></linearGradient>
-   <filter id="hi-sh" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="2.5" stdDeviation="2.4" flood-color="#6e1600" flood-opacity=".36"/></filter>
-  </defs>
-  <rect width="64" height="64" fill="url(#hi-bg)"/><rect width="64" height="64" fill="url(#hi-glow)"/>
-  <g filter="url(#hi-sh)">
-   <circle cx="32" cy="32" r="20.5" fill="#fff" fill-opacity=".3" stroke="url(#hi-rim)" stroke-width="1.2"/>
-   <circle cx="32" cy="32" r="14.5" fill="#fff" fill-opacity=".55" stroke="url(#hi-rim)" stroke-width="1"/>
-   <path d="M32 21.5V32l7.5 4.4" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
-   <circle cx="32" cy="32" r="2.6" fill="#ff5e1a" stroke="#fff" stroke-width="1.3"/>
-  </g></svg>`,
- 'download':`<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs>
-   <linearGradient id="dl-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4ee88d"/><stop offset="52%" stop-color="#16c467"/><stop offset="100%" stop-color="#058747"/></linearGradient>
-   <radialGradient id="dl-glow" cx="26%" cy="16%" r="72%"><stop offset="0%" stop-color="#b8ffd4" stop-opacity=".52"/><stop offset="100%" stop-color="#16c467" stop-opacity="0"/></radialGradient>
-   <linearGradient id="dl-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff" stop-opacity=".95"/><stop offset="100%" stop-color="#bdf7d4" stop-opacity=".42"/></linearGradient>
-   <filter id="dl-sh" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="2.6" stdDeviation="2.4" flood-color="#003d1c" flood-opacity=".34"/></filter>
-  </defs>
-  <rect width="64" height="64" fill="url(#dl-bg)"/><rect width="64" height="64" fill="url(#dl-glow)"/>
-  <g filter="url(#dl-sh)">
-   <rect x="13" y="42.5" width="38" height="8.5" rx="4.25" fill="#fff" fill-opacity=".5" stroke="url(#dl-rim)" stroke-width="1"/>
-   <path d="M27.8 13.5a4.2 4.2 0 0 1 8.4 0v13.5h5a2.6 2.6 0 0 1 1.9 4.4l-9.2 9.6a2.6 2.6 0 0 1-3.8 0l-9.2-9.6a2.6 2.6 0 0 1 1.9-4.4h5V13.5Z" fill="#fff" fill-opacity=".86" stroke="url(#dl-rim)" stroke-width="1"/>
-  </g></svg>`,
- 'settings':`<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs>
-   <linearGradient id="se-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#dde1ea"/><stop offset="52%" stop-color="#a5acb9"/><stop offset="100%" stop-color="#6e7585"/></linearGradient>
-   <radialGradient id="se-glow" cx="25%" cy="15%" r="72%"><stop offset="0%" stop-color="#ffffff" stop-opacity=".65"/><stop offset="100%" stop-color="#a5acb9" stop-opacity="0"/></radialGradient>
-   <linearGradient id="se-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff" stop-opacity=".95"/><stop offset="100%" stop-color="#d8dde8" stop-opacity=".4"/></linearGradient>
-   <filter id="se-sh" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="2.5" stdDeviation="2.4" flood-color="#1b1f2b" flood-opacity=".38"/></filter>
-  </defs>
-  <rect width="64" height="64" fill="url(#se-bg)"/><rect width="64" height="64" fill="url(#se-glow)"/>
-  <g filter="url(#se-sh)">
-   <circle cx="32" cy="32" r="21" fill="#2c303a" fill-opacity=".42" stroke="url(#se-rim)" stroke-width="1"/>
-   <path fill="#fff" fill-opacity=".84" stroke="url(#se-rim)" stroke-width=".9" fill-rule="evenodd" d="M28.8 13.8a3.2 3.2 0 0 1 6.4 0l.6 2.6c1.15.3 2.22.76 3.2 1.34l2.36-1.48a3.2 3.2 0 0 1 4.52 4.52l-1.48 2.36c.58.98 1.04 2.05 1.34 3.2l2.6.6a3.2 3.2 0 0 1 0 6.4l-2.6.6c-.3 1.15-.76 2.22-1.34 3.2l1.48 2.36a3.2 3.2 0 0 1-4.52 4.52l-2.36-1.48c-.98.58-2.05 1.04-3.2 1.34l-.6 2.6a3.2 3.2 0 0 1-6.4 0l-.6-2.6c-1.15-.3-2.22-.76-3.2-1.34l-2.36 1.48a3.2 3.2 0 0 1-4.52-4.52l1.48-2.36c-.58-.98-1.04-2.05-1.34-3.2l-2.6-.6a3.2 3.2 0 0 1 0-6.4l2.6-.6c.3-1.15.76-2.22 1.34-3.2l-1.48-2.36a3.2 3.2 0 0 1 4.52-4.52l2.36 1.48c.98-.58 2.05-1.04 3.2-1.34l.6-2.6ZM32 24.4a7.6 7.6 0 1 0 0 15.2 7.6 7.6 0 0 0 0-15.2Z"/>
-   <circle cx="32" cy="32" r="4.5" fill="#fff" fill-opacity=".62" stroke="url(#se-rim)" stroke-width=".9"/>
-  </g></svg>`,
- 'trash-2':`<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs>
-   <linearGradient id="tr-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f6f8fc"/><stop offset="55%" stop-color="#dfe4ee"/><stop offset="100%" stop-color="#c3cbd9"/></linearGradient>
-   <linearGradient id="tr-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff" stop-opacity=".95"/><stop offset="100%" stop-color="#9ca6ba" stop-opacity=".55"/></linearGradient>
-   <filter id="tr-sh" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="2.6" stdDeviation="2.4" flood-color="#2c3448" flood-opacity=".22"/></filter>
-  </defs>
-  <rect width="64" height="64" fill="url(#tr-bg)"/>
-  <g filter="url(#tr-sh)">
-   <path d="M18 20h28l-2.9 28.5a5 5 0 0 1-5 4.5H25.9a5 5 0 0 1-5-4.5L18 20Z" fill="#fff" fill-opacity=".68" stroke="url(#tr-rim)" stroke-width="1.1"/>
-   <rect x="15" y="15.5" width="34" height="5" rx="2.5" fill="#8b94a6" fill-opacity=".75" stroke="#fff" stroke-opacity=".7" stroke-width=".8"/>
-   <path d="M25.5 26.5l1 20M32 26.5v20M38.5 26.5l-1 20" stroke="#7d879b" stroke-opacity=".52" stroke-width="2.2" stroke-linecap="round"/>
-  </g></svg>`,
- 'layout-panel-left':`<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs>
-   <linearGradient id="wg-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ff7e67"/><stop offset="48%" stop-color="#e84393"/><stop offset="100%" stop-color="#6c5ce7"/></linearGradient>
-   <radialGradient id="wg-glow" cx="24%" cy="18%" r="72%"><stop offset="0%" stop-color="#ffd1c7" stop-opacity=".5"/><stop offset="100%" stop-color="#e84393" stop-opacity="0"/></radialGradient>
-   <linearGradient id="wg-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff" stop-opacity=".95"/><stop offset="100%" stop-color="#f3d5ff" stop-opacity=".42"/></linearGradient>
-   <filter id="wg-sh" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="2.5" stdDeviation="2.4" flood-color="#3c0d52" flood-opacity=".34"/></filter>
-  </defs>
-  <rect width="64" height="64" fill="url(#wg-bg)"/><rect width="64" height="64" fill="url(#wg-glow)"/>
-  <g filter="url(#wg-sh)">
-   <rect x="12" y="12.5" width="18" height="39" rx="6" fill="#fff" fill-opacity=".86" stroke="url(#wg-rim)" stroke-width="1"/>
-   <rect x="34" y="12.5" width="18" height="17.5" rx="5.5" fill="#fff" fill-opacity=".68" stroke="url(#wg-rim)" stroke-width="1"/>
-   <rect x="34" y="34" width="18" height="17.5" rx="5.5" fill="#fff" fill-opacity=".48" stroke="url(#wg-rim)" stroke-width="1"/>
-  </g></svg>`,
+ 'layout-grid':`<img class="ready" src="icons/sys/launchpad.png" alt="Launchpad" draggable="false">`,
+ 'store':`<img class="ready" src="icons/sys/store.png" alt="Web Store" draggable="false">`,
+ 'history':`<img class="ready" src="icons/sys/history.png" alt="History" draggable="false">`,
+ 'download':`<img class="ready" src="icons/sys/downloads.png" alt="Downloads" draggable="false">`,
+ 'settings':`<img class="ready" src="icons/sys/settings.png" alt="Settings" draggable="false">`,
+ 'trash-2':`<img class="ready" src="icons/sys/trash.png" alt="Trash" draggable="false">`,
+ 'layout-panel-left':`<img class="ready" src="icons/sys/widgets.png" alt="Widgets" draggable="false">`,
  'app-window':`<img class="ready app-ic-light" src="app-icon-light.png" alt="Panvo" draggable="false"><img class="ready app-ic-dark" src="app-icon-dark.png" alt="Panvo" draggable="false">`,
 };
 const LETTER_MESH=[

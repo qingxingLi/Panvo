@@ -44,11 +44,7 @@ function openPanvoStoreFromAssistant(btn) {
 }
 
 function renderMuseSettingsSubPage() {
-  const hd = typeof setSubHeader === 'function'
-    ? setSubHeader(t('settings.muse.back'), t('settings.muse.title'))
-    : `<div class="set-sub-hd"><button type="button" class="set-back" id="set-sub-back">${svg('chevron-left', 15)}<span>${esc(t('settings.muse.back'))}</span></button><h3>${esc(t('settings.muse.title'))}</h3></div>`;
-  return `${hd}
-    <div id="muse-sub-root"><div class="setgroup"><div class="setrow"><span class="set-lbl" style="color:var(--muted)">${esc(t('settings.muse.checking'))}</span></div></div></div>`;
+  return `<div id="muse-sub-root"><div class="setgroup"><div class="setrow"><span class="set-lbl" style="color:var(--muted)">${esc(t('settings.muse.checking'))}</span></div></div></div>`;
 }
 
 function syncMuseProfilesToStore(st) {
@@ -70,6 +66,7 @@ function wireMuseSettingsPane(main, body) {
   const openSubPage = () => {
     if (typeof setSubReturnScroll !== 'undefined') setSubReturnScroll = main.scrollTop;
     setSubPage = 'ai-muse';
+    window.panvoSettingsNav?.push?.(body);
     if (typeof refreshSettingsMain === 'function') refreshSettingsMain(body, true, 0);
   };
 
@@ -80,17 +77,14 @@ function wireMuseSettingsPane(main, body) {
     const assistants = Array.isArray(st?.assistants) ? st.assistants : [];
     const isConfigured = assistants.length > 0 || !!(cfg.configured && st?.installed);
     if (cancelBtn) cancelBtn.style.display = 'none';
+    if (ctaBtn) ctaBtn.style.display = 'none';
+    if (chevEl) chevEl.style.display = '';
+    entryRow.classList.add('link');
     if (!isConfigured) {
       if (briefEl) {
         briefEl.textContent = st?.authState === 'signing_in' ? t('settings.muse.signingIn') : t('settings.muse.unconfigured');
         briefEl.style.color = '';
       }
-      if (ctaBtn) {
-        ctaBtn.textContent = t('settings.muse.installConfigure');
-        ctaBtn.style.display = '';
-      }
-      if (chevEl) chevEl.style.display = 'none';
-      entryRow.classList.add('link');
     } else {
       const enabled = cfg.enabled !== false;
       let summary = '';
@@ -107,9 +101,6 @@ function wireMuseSettingsPane(main, body) {
         briefEl.textContent = summary;
         briefEl.style.color = enabled ? '#16a34a' : '';
       }
-      if (ctaBtn) ctaBtn.style.display = 'none';
-      if (chevEl) chevEl.style.display = '';
-      entryRow.classList.add('link');
     }
   };
 

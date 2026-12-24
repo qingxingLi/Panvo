@@ -218,7 +218,7 @@ function trashBookmarks(ids){
   const removed=store.bookmarks.filter(b=>set.has(b.id));
   if(!removed.length)return;
   removed.forEach(b=>{
-    store.trash.unshift(b);
+    store.trash.unshift({...b,trashedAt:Date.now(),trashSource:'launchpad'});
     store.dockPins=(store.dockPins||[]).filter(x=>x!==b.id);
     if(store.gridLayout)delete store.gridLayout['b:'+b.id];
   });
@@ -656,6 +656,7 @@ function renderLaunchpad(q,noAnim=false){
   sys.forEach(([title,icon,fn])=>{
     const el=document.createElement('div');
     el.className='lpitem';
+    el.title=title;
     el.dataset.lpSys='1';
     el.dataset.lpSearch=title.toLowerCase();
     el.innerHTML=`${tileHTML(title,null,icon)}<span>${esc(title)}</span>`;
@@ -670,6 +671,7 @@ function renderLaunchpad(q,noAnim=false){
     const hBadge=hst?(isDead?`<span class="lp-hbadge dead" title="${esc(t('launchpad.health.badgeDeadTitle'))}">${esc(t('launchpad.health.badgeDead'))}</span>`:`<span class="lp-hbadge ok" title="${esc(t('launchpad.health.badgeOkTitle',{ms:hst.ms||0}))}"></span>`):'';
     const el=document.createElement('div');
     el.className='lpitem is-bm'+(isSel?' sel':'')+(isDead?' is-dead':'');
+    el.title=b.title||'';
     el.dataset.bid=b.id;
     el.dataset.burl=b.url||'';
     el.dataset.lpCat=b.private?'__private__':getBookmarkCategory(b);
@@ -783,6 +785,17 @@ function renderLaunchpad(q,noAnim=false){
   if(imp){imp.innerHTML=`${svg('download',14)}<span>${esc(t('launchpad.toolbar.import'))}</span>`;imp.onclick=e=>{e.stopPropagation();handleImportHtmlBookmarks()}}
   if(exp){exp.innerHTML=`${svg('upload',14)}<span>${esc(t('launchpad.toolbar.export'))}</span>`;exp.onclick=e=>{e.stopPropagation();handleExportHtmlBookmarks()}}
   if(eb){eb.innerHTML=`${svg('sliders-horizontal',14)}<span>${esc(t('launchpad.toolbar.edit'))}</span>`;eb.onclick=e=>{e.stopPropagation();setLpEditMode(!lpEditMode)}}
+  $('#launchpad')?.addEventListener('contextmenu',e=>{
+    if(e.target.closest('.lpitem,.lp-pill,input,button'))return;
+    e.preventDefault();
+    ctxMenu(e,[
+      [t(lpEditMode?'launchpad.edit.done':'launchpad.toolbar.edit'),()=>setLpEditMode(!lpEditMode),'sliders-horizontal'],
+      [t('launchpad.health.btnCheck'),()=>runLaunchpadHealthCheck(),'shield'],
+      null,
+      [t('launchpad.toolbar.import'),()=>handleImportHtmlBookmarks(),'download'],
+      [t('launchpad.toolbar.export'),()=>handleExportHtmlBookmarks(),'upload'],
+    ]);
+  });
   const cats=$('#lp-cats');
   if(cats){
     cats.addEventListener('wheel',e=>{
@@ -980,7 +993,6 @@ async function renderStoreApp(body,forceReload=false){
         <div class="wsapp-hd">
           <h3 id="wsa-title">${esc(storeView==='manage'?t('store.manage'):storeCatLabel(storeCat))}<small id="wsa-cnt"></small></h3>
           <div style="display:flex;align-items:center;gap:8px" id="wsa-hd-right">
-            <button class="wsapp-chk-btn" id="wsa-chk-btn" ${storeChecking?'disabled':''}>${svg('check',13)}<span>${esc(t(storeChecking?'store.checking':'store.checkAvail'))}</span></button>
             <div class="wsapp-tabs" id="wsa-tabs">
               <button data-f="all" class="${storeFilter==='all'?'on':''}">${esc(t('store.filterAll'))}</button>
               <button data-f="unadded" class="${storeFilter==='unadded'?'on':''}">${esc(t('store.filterUnadded'))}</button>
@@ -1292,12 +1304,16 @@ async function renderStoreApp(body,forceReload=false){
         <div class="ws-carousel" id="wsa-carousel">${storeDiscoverPicks.map(s=>{
           const isAdded=added.has(normalizeBookmarkUrl(s.url));
           const host=(()=>{try{return new URL(s.url).hostname.replace(/^www\./,'')}catch{return ''}})();
+          const catLbl=s.categoryName||s.category?storeCatLabel(s.categoryName||s.category):t('store.cats.featured');
+          const rawDesc=String(s.description||'').trim();
+          const isMachineDesc=/^提供.*相关的软件主页、下载或应用发现服务/.test(rawDesc); // i18n-ignore
+          const descTxt=(!rawDesc||isMachineDesc)?(catLbl&&host?`${catLbl} · ${host}`:(host||s.url)):rawDesc;
           return `<div class="ws-fcard" data-hurl="${esc(s.url)}" data-hname="${esc(s.name)}">
             <div class="ws-fcard-top">
               ${tileHTML(s.name,s.url)}
-              <div style="min-width:0;flex:1"><b>${esc(s.name)}</b><span class="ws-fcard-cat">${esc(s.categoryName||s.category?storeCatLabel(s.categoryName||s.category):t('store.cats.featured'))}</span></div>
+              <div style="min-width:0;flex:1"><b>${esc(s.name)}</b><span class="ws-fcard-cat">${esc(catLbl)}</span></div>
             </div>
-            <div class="ws-fcard-desc">${esc(s.description||s.url)}</div>
+            <div class="ws-fcard-desc" title="${esc(descTxt)}">${esc(descTxt)}</div>
             <div class="ws-fcard-foot">
               <span class="ws-fcard-host">${esc(host)}</span>
               <button type="button" class="act${isAdded?' added':''}" data-fact-url="${esc(s.url)}" data-fact-name="${esc(s.name)}">${esc(t(isAdded?'store.sites.open':'store.sites.get'))}</button>
@@ -1340,6 +1356,21 @@ async function renderStoreApp(body,forceReload=false){
     scrollEl.querySelector('#wsa-disc-prev')?.addEventListener('click',()=>{carouselEl?.scrollBy({left:-getCarouselStep(),behavior:'smooth'});startCarouselAuto();});
     scrollEl.querySelector('#wsa-disc-next')?.addEventListener('click',()=>{carouselEl?.scrollBy({left:getCarouselStep(),behavior:'smooth'});startCarouselAuto();});
     scrollEl.querySelectorAll('.ws-fcard').forEach(el=>el.onclick=e=>{if(e.target.closest('.act'))return;openWeb(el.dataset.hurl,el.dataset.hname,false,el);});
+    const syncStoreActForUrl=(targetUrl)=>{
+      const norm=normalizeBookmarkUrl(targetUrl);
+      added.add(norm);
+      scrollEl.querySelectorAll('.ws-fcard .act').forEach(b=>{
+        if(normalizeBookmarkUrl(b.dataset.factUrl)===norm){b.textContent=t('store.sites.open');b.classList.add('added');}
+      });
+      scrollEl.querySelectorAll('.wsapp-card').forEach(c=>{
+        if(normalizeBookmarkUrl(c.dataset.surl)===norm){
+          const b=c.querySelector('.act');
+          if(b){b.textContent=t('store.sites.open');b.classList.add('added');}
+        }
+      });
+      body.querySelector('#wsa-foot').textContent=t('store.addedFooter',{count:(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length});
+      if(storeFilter==='unadded'||storeFilter==='added')renderList();
+    };
     scrollEl.querySelectorAll('.ws-fcard .act').forEach(btn=>btn.onclick=e=>{
       e.stopPropagation();
       const u=btn.dataset.factUrl,n=btn.dataset.factName;
@@ -1347,13 +1378,11 @@ async function renderStoreApp(body,forceReload=false){
       if(!existing){
         store.bookmarks.push({id:'b'+Date.now()+Math.floor(Math.random()*99),title:n,url:u,onDesktop:true,addedAt:Date.now()});
         save();renderDesktop();renderDock();syncWebWindows();
-        btn.textContent=t('store.sites.open');btn.classList.add('added');
-        body.querySelector('#wsa-foot').textContent=t('store.addedFooter',{count:(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length});
+        syncStoreActForUrl(u);
         toast(t('store.sites.addedToast',{name:n}));
       }else if(!existing.onDesktop&&!existing.private){
         existing.onDesktop=true;save();renderDesktop();renderDock();syncWebWindows();
-        btn.textContent=t('store.sites.open');btn.classList.add('added');
-        body.querySelector('#wsa-foot').textContent=t('store.addedFooter',{count:(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length});
+        syncStoreActForUrl(u);
         toast(t('store.sites.addedToast',{name:n}));
       }else{openWeb(u,n,false,btn.closest('.ws-fcard'));}
     });
@@ -1387,14 +1416,12 @@ async function renderStoreApp(body,forceReload=false){
         if(!existing){
           store.bookmarks.push({id:'b'+Date.now()+Math.floor(Math.random()*99),title:s.name,url:s.url,onDesktop:true,addedAt:Date.now()});
           save();renderDesktop();renderDock();syncWebWindows();
-          btn.textContent=t('store.sites.open');btn.classList.add('added');
-          body.querySelector('#wsa-foot').textContent=t('store.addedFooter',{count:(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length});
+          syncStoreActForUrl(s.url);
           toast(t('store.sites.addedToast',{name:s.name}));
         }else if(!existing.onDesktop&&!existing.private){
           existing.onDesktop=true;
           save();renderDesktop();renderDock();syncWebWindows();
-          btn.textContent=t('store.sites.open');btn.classList.add('added');
-          body.querySelector('#wsa-foot').textContent=t('store.addedFooter',{count:(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length});
+          syncStoreActForUrl(s.url);
           toast(t('store.sites.addedToast',{name:s.name}));
         }else{
           openWeb(s.url,s.name,false,card);
@@ -1412,11 +1439,15 @@ async function renderStoreApp(body,forceReload=false){
         const h=storeHealthMap[s.url];
         const hTag=h?`<span class="wsapp-hdot ${h.status==='ok'?'ok':'dead'}">${h.status==='ok'?`${h.ms}ms`:esc(t('store.dead'))}</span>`:'';
         let host='';try{host=new URL(s.url).hostname.replace(/^www\./,'')}catch{}
+        const catLbl=s.categoryName||s.category?storeCatLabel(s.categoryName||s.category):'';
+        const rawDesc=String(s.description||'').trim();
+        const isMachineDesc=/^提供.*相关的软件主页、下载或应用发现服务/.test(rawDesc); // i18n-ignore
+        const descTxt=(!rawDesc||isMachineDesc)?(catLbl&&host?`${catLbl} · ${host}`:(host||s.url)):rawDesc;
         html+=`<div class="wsapp-card ${h?.status==='dead'?'is-dead':''}" data-si="${i}" data-surl="${esc(s.url)}">
           ${tileHTML(s.name,s.url)}
           <div class="meta">
             <div class="name"><span>${esc(s.name)}</span>${s.custom?`<span class="wsapp-cust-tag">${esc(t('store.sites.tagCustom'))}</span>`:''}${s.vpn?`<span class="vpn-tag">${esc(t('store.sites.tagVpn'))}</span>`:''}${hTag}</div>
-            <div class="desc" title="${esc(s.description||s.url)}">${esc(s.description||host||s.url)}</div>
+            <div class="desc" title="${esc(descTxt)}">${esc(descTxt)}</div>
           </div>
           <button class="act ${isAdded?'added':''}" data-act="${i}">${esc(t(isAdded?'store.sites.open':'store.sites.get'))}</button>
         </div>`;
@@ -1454,7 +1485,7 @@ async function renderStoreApp(body,forceReload=false){
     scrollEl.scrollTop=0;
     renderManage();
   };
-  chkBtn.onclick=()=>{
+  if(chkBtn)chkBtn.onclick=()=>{
     const urls=lastFiltered.map(s=>s.url);
     runHealthCheck(urls);
   };

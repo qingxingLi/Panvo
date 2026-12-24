@@ -1,0 +1,387 @@
+// Panvo Built-in AI Personal Assistant — Ant Design X (RICH Paradigm) UI Components
+(() => {
+  'use strict';
+
+  function uiIcon(name) {
+    const map = {
+      menu: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M4 6h12M4 10h12M4 14h12"/></svg>',
+      upload: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4.5v11M4.5 10h11"/></svg>',
+      file: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h5.5L15 7v9.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/><path d="M11.5 3.5V7H15"/></svg>',
+      image: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="13" height="11" rx="2"/><circle cx="7.5" cy="8.5" r="1.2"/><path d="M4.5 13.5l3.5-3.2 2.8 2.5 2.2-1.8 2.5 2.5"/></svg>',
+      new: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M10 4.5v11M4.5 10h11"/></svg>',
+      history: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.5"/><path d="M10 6.8V10l2.2 1.4"/></svg>',
+      settings: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 3.4v1.7M10 14.9v1.7M3.4 10h1.7M14.9 10h1.7M5.3 5.3l1.2 1.2M13.5 13.5l1.2 1.2M14.7 5.3l-1.2 1.2M6.5 13.5l-1.2 1.2"/></svg>',
+      close: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>',
+      page: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h5.5L15 7v9.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/><path d="M11.5 3.5V7H15"/></svg>',
+      slash: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M12.5 4.2L7.5 15.8"/></svg>',
+      send: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15.5V5M5.5 9.2L10 4.7l4.5 4.5"/></svg>',
+      stop: '<svg viewBox="0 0 20 20" width="13" height="13" fill="currentColor"><rect x="5.5" y="5.5" width="9" height="9" rx="2"/></svg>',
+      copy: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="9" height="9" rx="2"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>',
+      check: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>',
+      retry: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10a5.5 5.5 0 1 1 1.4 3.7"/><path d="M4.5 6.5V10H8"/></svg>',
+      thumbUp: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 9V16.5H4.5A1 1 0 0 1 3.5 15.5V10a1 1 0 0 1 1-1h3zm0 0l2.4-5.2a1.4 1.4 0 0 1 2.6.6V8h3.3a1.2 1.2 0 0 1 1.2 1.4l-.9 5.5a1.5 1.5 0 0 1-1.5 1.3H7.5"/></svg>',
+      thumbDown: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 11V3.5h3a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-3zm0 0l-2.4 5.2a1.4 1.4 0 0 1-2.6-.6V12H4.2a1.2 1.2 0 0 1-1.2-1.4l.9-5.5a1.5 1.5 0 0 1 1.5-1.3h7.1"/></svg>',
+      edit: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.8l2.7 2.7-8.7 8.7H4.8v-2.7l8.7-8.7z"/></svg>',
+      trash: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.2h4V6M6.5 6l.7 9.5h5.6L13.5 6"/></svg>',
+      search: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="9" cy="9" r="5"/><path d="M13 13l3.5 3.5"/></svg>',
+      down: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4.5v10M5.5 10.5L10 15l4.5-4.5"/></svg>',
+      doc: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3.5h6L15 7v9.5a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/><path d="M7.5 10.5h5M7.5 13.5h3.5"/></svg>',
+      globe: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.5"/><path d="M3.8 10h12.4M10 3.5c1.8 2 2.7 4.2 2.7 6.5S11.8 14.5 10 16.5M10 3.5C8.2 5.5 7.3 7.7 7.3 10s.9 4.5 2.7 6.5"/></svg>',
+      list: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M7.5 6h8M7.5 10h8M7.5 14h8M4.5 6h.01M4.5 10h.01M4.5 14h.01"/></svg>',
+      form: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="13" height="11" rx="2.5"/><path d="M6.8 8.5h6.4M6.8 12h4"/></svg>',
+      brain: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.5a2.5 2.5 0 0 0-4.2 1.8A2.5 2.5 0 0 0 3.5 11a2.5 2.5 0 0 0 2 4.3A2.3 2.3 0 0 0 10 15.5V4.5a2 2 0 0 0-2 0zm4 0a2.5 2.5 0 0 1 4.2 1.8A2.5 2.5 0 0 1 16.5 11a2.5 2.5 0 0 1-2 4.3A2.3 2.3 0 0 1 10 15.5V4.5a2 2 0 0 1 2 0z"/></svg>',
+      err: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l8 8M14 6l-8 8"/></svg>',
+      shield: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3l6 2.5v4.3c0 3.6-2.5 6.4-6 7.4-3.5-1-6-3.8-6-7.4V5.5L10 3z"/></svg>',
+    };
+    return map[name] || '';
+  }
+
+  function robotHeroSvg() {
+    return `<svg class="ag-robot-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 420" role="img" aria-label="Panvo Robot Head Animated Avatar">
+      <defs>
+        <linearGradient id="agRobotFrame" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#3F4754"/>
+          <stop offset="32%" stop-color="#1E242D"/>
+          <stop offset="70%" stop-color="#13171D"/>
+          <stop offset="100%" stop-color="#2E3540"/>
+        </linearGradient>
+        <linearGradient id="agRobotShell" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#F8FAFC"/>
+          <stop offset="55%" stop-color="#E2E8F0"/>
+          <stop offset="100%" stop-color="#CBD5E1"/>
+        </linearGradient>
+        <linearGradient id="agRobotEye" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#334155"/>
+          <stop offset="100%" stop-color="#0F172A"/>
+        </linearGradient>
+        <linearGradient id="agRobotSheen" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+          <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.34"/>
+          <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+          <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+        </linearGradient>
+        <radialGradient id="agRobotShadow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#0F172A" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+        </radialGradient>
+        <filter id="agRobotDrop" x="-20%" y="-20%" width="140%" height="150%">
+          <feDropShadow dx="0" dy="10" stdDeviation="9" flood-color="#0F172A" flood-opacity="0.16"/>
+        </filter>
+        <clipPath id="agRobotClip">
+          <rect x="81" y="131" width="258" height="138" rx="31"/>
+        </clipPath>
+      </defs>
+      <ellipse class="ag-rh-shadow" cx="210" cy="332" rx="92" ry="12" fill="url(#agRobotShadow)"/>
+      <g class="ag-rh-float">
+        <g class="ag-rh-tilt" filter="url(#agRobotDrop)">
+          <rect x="72" y="122" width="276" height="156" rx="38" fill="url(#agRobotShell)" stroke="url(#agRobotFrame)" stroke-width="11"/>
+          <rect x="82" y="132" width="256" height="136" rx="30" fill="none" stroke="#FFFFFF" stroke-width="2.5" opacity="0.78"/>
+          <g clip-path="url(#agRobotClip)">
+            <g class="ag-rh-look">
+              <g class="ag-rh-blink">
+                <rect x="143" y="164" width="28" height="44" rx="14" fill="url(#agRobotEye)"/>
+                <circle cx="152" cy="177" r="4.4" fill="#FFFFFF" opacity="0.94"/>
+                <rect x="249" y="164" width="28" height="44" rx="14" fill="url(#agRobotEye)"/>
+                <circle cx="258" cy="177" r="4.4" fill="#FFFFFF" opacity="0.94"/>
+              </g>
+            </g>
+            <path class="ag-rh-smile" d="M 181 226 Q 210 245 239 226" fill="none" stroke="#334155" stroke-width="8" stroke-linecap="round"/>
+            <rect class="ag-rh-sheen" x="72" y="112" width="90" height="176" fill="url(#agRobotSheen)"/>
+          </g>
+        </g>
+      </g>
+    </svg>`;
+  }
+
+  function renderConfiguredAvatar(kind) {
+    if (typeof kind === 'string' && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(kind)) {
+      const safeSrc = kind.replace(/"/g, '&quot;');
+      return `<img class="ag-custom-av-img" src="${safeSrc}" alt="avatar">`;
+    }
+    return robotHeroSvg();
+  }
+
+  function avatarSvg(kind) {
+    return renderConfiguredAvatar(kind);
+  }
+
+  function renderWelcome(cfg, tr, escHtml) {
+    const name = cfg?.assistantName || tr('agent.title');
+    const model = cfg?.model || '';
+    return `<div class="ag-welcome">
+      <div class="ag-welcome-glow"></div>
+      <div class="ag-welcome-top">
+        <div class="ag-welcome-icon">${avatarSvg(cfg?.assistantAvatar)}</div>
+        <div class="ag-welcome-copy">
+          <div class="ag-welcome-title-row">
+            <h4>${escHtml(tr('agent.welcomeTitle'))}</h4>
+            <span class="ag-welcome-badge">${uiIcon('shield')}<span>${escHtml(tr('agent.isolatedBadge'))}</span></span>
+          </div>
+          <p>${escHtml(tr('agent.welcomeDesc'))}</p>
+        </div>
+      </div>
+      ${model ? `<div class="ag-welcome-meta"><span class="ag-meta-pill">${escHtml(name)}</span><span class="ag-meta-pill mono">${escHtml(model)}</span></div>` : ''}
+    </div>`;
+  }
+
+  function renderPrompts(tr, escHtml) {
+    const promptCards = [
+      { icon: 'doc', tone: 'blue', title: tr('agent.prompt1Title'), desc: tr('agent.prompt1Desc') },
+      { icon: 'globe', tone: 'cyan', title: tr('agent.prompt2Title'), desc: tr('agent.prompt2Desc') },
+      { icon: 'list', tone: 'violet', title: tr('agent.prompt3Title'), desc: tr('agent.prompt3Desc') },
+      { icon: 'form', tone: 'emerald', title: tr('agent.prompt4Title'), desc: tr('agent.prompt4Desc') },
+    ];
+    return `<div class="ag-prompts-wrap">
+      <div class="ag-prompts-label">${escHtml(tr('agent.promptsHeading'))}</div>
+      <div class="ag-prompts-grid">
+        ${promptCards.map((p, idx) => `
+          <button type="button" class="ag-prompt-card tone-${p.tone}" data-ag-prompt="${idx}" style="--ag-stagger:${idx}">
+            <span class="ag-prompt-ico ${p.tone}">${uiIcon(p.icon)}</span>
+            <span class="ag-prompt-title">${escHtml(p.title)}</span>
+            <span class="ag-prompt-desc">${escHtml(p.desc)}</span>
+          </button>`).join('')}
+      </div>
+    </div>`;
+  }
+
+  function groupSessionsByDate(sessions, tr) {
+    const now = new Date();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startYesterday = startToday - 86400000;
+    const groups = { today: [], yesterday: [], earlier: [] };
+    for (const s of sessions) {
+      const ts = Number(s.updatedAt || s.createdAt || 0);
+      if (ts >= startToday) groups.today.push(s);
+      else if (ts >= startYesterday) groups.yesterday.push(s);
+      else groups.earlier.push(s);
+    }
+    return [
+      { label: tr('agent.groupToday'), items: groups.today },
+      { label: tr('agent.groupYesterday'), items: groups.yesterday },
+      { label: tr('agent.groupEarlier'), items: groups.earlier },
+    ].filter(g => g.items.length > 0);
+  }
+
+  function fmtSessionTime(ts, tr) {
+    const n = Number(ts) || 0;
+    if (!n) return '';
+    const diff = Math.max(0, Date.now() - n);
+    if (diff < 60000) return tr('agent.timeJustNow');
+    if (diff < 3600000) return tr('agent.timeMinsAgo', { n: Math.floor(diff / 60000) });
+    if (diff < 86400000) return tr('agent.timeHoursAgo', { n: Math.floor(diff / 3600000) });
+    return tr('agent.timeDaysAgo', { n: Math.floor(diff / 86400000) });
+  }
+
+  function renderConversations(sessions, currentSessionId, searchQuery, tr, escHtml) {
+    const q = String(searchQuery || '').trim().toLowerCase();
+    const filtered = q
+      ? sessions.filter(s => String(s.title || '').toLowerCase().includes(q))
+      : sessions;
+    const grouped = groupSessionsByDate(filtered, tr);
+    if (!grouped.length) {
+      return `<div class="ag-sessions-empty">${escHtml(tr('agent.sessionsEmpty'))}</div>`;
+    }
+    return grouped.map(g => `
+      <div class="ag-sess-group">
+        <div class="ag-sess-group-lbl">${escHtml(g.label)}</div>
+        ${g.items.map(s => {
+          const tm = fmtSessionTime(s.updatedAt || s.createdAt, tr);
+          return `
+          <div class="ag-sess-item${s.id === currentSessionId ? ' active' : ''}" data-ag-sess="${escHtml(s.id)}">
+            <span class="ag-sess-title">${escHtml(s.title || tr('agent.sessionUntitled'))}</span>
+            ${tm ? `<span class="ag-sess-time">${escHtml(tm)}</span>` : ''}
+            <span class="ag-sess-ops">
+              <button type="button" class="ag-sess-op" data-ag-rename="${escHtml(s.id)}" title="${escHtml(tr('agent.sessionRename'))}">${uiIcon('edit')}</button>
+              <button type="button" class="ag-sess-op del" data-ag-del="${escHtml(s.id)}" title="${escHtml(tr('agent.sessionDelete'))}">${uiIcon('close')}</button>
+            </span>
+          </div>`;
+        }).join('')}
+      </div>`).join('');
+  }
+
+  function renderThinkBlock(thinkText, isStreaming, tr, escHtml) {
+    if (!thinkText) return '';
+    const title = isStreaming ? tr('agent.thinkingLabel') : tr('agent.thoughtLabel');
+    return `<details class="ag-think${isStreaming ? ' live' : ''}"${isStreaming ? ' open' : ''}>
+      <summary>
+        <span class="ag-think-ico">${uiIcon('brain')}</span>
+        <span>${escHtml(title)}</span>
+      </summary>
+      <div class="ag-think-body">${escHtml(thinkText)}</div>
+    </details>`;
+  }
+
+  function renderThoughtChain(steps, openByDefault, isRunning, tr, escHtml) {
+    if (!Array.isArray(steps) || !steps.length) return '';
+    const hasErr = steps.some(s => s.ok === false);
+    const hasRun = isRunning || steps.some(s => s.running);
+    const title = hasRun ? tr('agent.thoughtRunning') : tr('agent.thoughtDone', { count: steps.length });
+    const headState = hasRun ? 'run' : (hasErr ? 'err' : 'ok');
+    const nodes = steps.map(st => {
+      const cls = st.running ? 'run' : (st.ok === false ? 'err' : 'ok');
+      const nodeIcon = st.running
+        ? '<span class="ag-tc-spinner"></span>'
+        : (st.ok === false ? uiIcon('err') : uiIcon('check'));
+      const winBadge = st.winId != null ? `<span class="ag-tc-win">${escHtml(tr('agent.stepWindow', { winId: st.winId }))}</span>` : '';
+      const brief = st.running
+        ? tr('agent.stepRunning')
+        : (st.ok === false ? (st.error || tr('agent.stepFailed')) : (st.brief || tr('agent.stepDone')));
+      const dur = typeof st.durationMs === 'number' ? `<span class="ag-tc-dur">${st.durationMs}ms</span>` : '';
+      return `<div class="ag-tc-node ${cls}">
+        <div class="ag-tc-rail"><span class="ag-tc-dot">${nodeIcon}</span><span class="ag-tc-line"></span></div>
+        <div class="ag-tc-content">
+          <div class="ag-tc-row">
+            <span class="ag-tc-name">${escHtml(st.name || 'tool')}</span>
+            ${winBadge}
+            ${dur}
+          </div>
+          <div class="ag-tc-desc" title="${escHtml(brief)}">${escHtml(brief)}</div>
+        </div>
+      </div>`;
+    }).join('');
+    return `<details class="ag-thought-chain ${headState}"${openByDefault ? ' open' : ''}>
+      <summary>
+        <span class="ag-tc-badge ${headState}"></span>
+        <span class="ag-tc-title">${escHtml(title)}</span>
+      </summary>
+      <div class="ag-tc-list">${nodes}</div>
+    </details>`;
+  }
+
+  function renderMessageBubble(m, idx, cfg, state, tr, escHtml) {
+    const md = window.PanvoAgentMarkdown;
+    if (m.role === 'user') {
+      const attParts = [];
+      if (m.attachedPage?.title) {
+        attParts.push(`<div class="ag-msg-att">${uiIcon('page')}<span>${escHtml(m.attachedPage.title)}</span></div>`);
+      }
+      if (Array.isArray(m.attachedFiles) && m.attachedFiles.length) {
+        for (const f of m.attachedFiles) {
+          attParts.push(`<div class="ag-msg-att">${uiIcon(f.kind === 'image' ? 'image' : 'file')}<span>${escHtml(f.name)}</span></div>`);
+        }
+      }
+      const att = attParts.length ? `<div class="ag-msg-att-row">${attParts.join('')}</div>` : '';
+      return `<div class="ag-msg user">${att}<div class="ag-bubble">${escHtml(m.content || '')}</div></div>`;
+    }
+    const split = md ? md.splitThinkBlocks(m.content || '') : { thinkText: '', thinkingOpen: false, bodyText: m.content || '' };
+    const thinkHtml = renderThinkBlock(split.thinkText, false, tr, escHtml);
+    const chainHtml = renderThoughtChain(m.steps, false, false, tr, escHtml);
+    const copyCodeLbl = tr('agent.actionCopyCode');
+    const bodyHtml = split.bodyText
+      ? `<div class="ag-bubble">${md ? md.renderMarkdown(split.bodyText, copyCodeLbl) : escHtml(split.bodyText)}</div>`
+      : '';
+    const sources = [];
+    if (Array.isArray(m.steps)) {
+      for (const st of m.steps) {
+        const match = String(st?.brief || '').match(/https?:\/\/[^\s)]+/);
+        if (match) sources.push(match[0]);
+      }
+    }
+    const uniqueSources = [...new Set(sources)].slice(0, 4);
+    const sourcesHtml = uniqueSources.length
+      ? `<div class="ag-sources-bar">${uniqueSources.map(u => {
+          let host = u;
+          try { host = new URL(u).hostname; } catch {}
+          return `<a class="ag-source-pill" href="${escHtml(u)}" target="_blank" rel="noopener noreferrer">${uiIcon('globe')}<span>${escHtml(host)}</span></a>`;
+        }).join('')}</div>`
+      : '';
+    const errHtml = m.error ? `<div class="ag-err-box">${escHtml(tr('agent.errorPrefix', { error: m.error }))}</div>` : '';
+    const stopHtml = m.stopped ? `<div class="ag-stopped-tag">${escHtml(tr('agent.stoppedNote'))}</div>` : '';
+    const isCopied = state.copiedMsgIdx === idx;
+    const fb = state.feedbackMap?.[idx] || '';
+    const actionsHtml = (m.content || m.error) ? `
+      <div class="ag-bubble-actions">
+        ${m.content ? `<button type="button" class="ag-act-btn${isCopied ? ' done' : ''}" data-ag-copy="${idx}" title="${escHtml(tr(isCopied ? 'agent.actionCopied' : 'agent.actionCopy'))}">${uiIcon(isCopied ? 'check' : 'copy')}</button>` : ''}
+        <button type="button" class="ag-act-btn" data-ag-retry="${idx}" title="${escHtml(tr('agent.actionRetry'))}">${uiIcon('retry')}</button>
+        <button type="button" class="ag-act-btn${fb === 'up' ? ' liked' : ''}" data-ag-fb="up:${idx}" title="${escHtml(tr('agent.actionLike'))}">${uiIcon('thumbUp')}</button>
+        <button type="button" class="ag-act-btn${fb === 'down' ? ' disliked' : ''}" data-ag-fb="down:${idx}" title="${escHtml(tr('agent.actionDislike'))}">${uiIcon('thumbDown')}</button>
+      </div>` : '';
+    return `<div class="ag-msg assistant">
+      <div class="ag-msg-av">${avatarSvg(cfg?.assistantAvatar)}</div>
+      <div class="ag-msg-col">${chainHtml}${thinkHtml}${bodyHtml}${sourcesHtml}${errHtml}${stopHtml}${actionsHtml}</div>
+    </div>`;
+  }
+
+  function renderStreamingBubble(state, cfg, tr, escHtml) {
+    const md = window.PanvoAgentMarkdown;
+    const chainHtml = renderThoughtChain(state.liveSteps, true, true, tr, escHtml);
+    const split = md ? md.splitThinkBlocks(state.liveText || '') : { thinkText: '', thinkingOpen: false, bodyText: state.liveText || '' };
+    const thinkHtml = renderThinkBlock(split.thinkText, split.thinkingOpen, tr, escHtml);
+    const cursorHtml = state.config?.streamingEffect !== false ? '<span class="ag-stream-cursor"></span>' : '';
+    const liveBubble = split.bodyText
+      ? `<div class="ag-bubble streaming">${md ? md.renderMarkdown(split.bodyText, tr('agent.actionCopyCode')) : escHtml(split.bodyText)}${cursorHtml}</div>`
+      : (!thinkHtml ? `<div class="ag-bubble ag-thinking"><span></span><span></span><span></span></div>` : '');
+    return `<div class="ag-msg assistant live">
+      <div class="ag-msg-av pulse">${avatarSvg(cfg?.assistantAvatar)}</div>
+      <div class="ag-msg-col">${chainHtml}${thinkHtml}${liveBubble}</div>
+    </div>`;
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n}B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)}KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)}MB`;
+  }
+
+  function renderAttachmentsList(attachedPage, attachedFiles, tr, escHtml) {
+    const cards = [];
+    if (attachedPage) {
+      let hostLabel = '';
+      try { hostLabel = new URL(attachedPage.url).hostname; } catch {}
+      cards.push(`<div class="ag-att-card">
+        <span class="ag-att-ico">${uiIcon('page')}</span>
+        <div class="ag-att-meta">
+          <span class="ag-att-title">${escHtml(attachedPage.title || attachedPage.url)}</span>
+          <span class="ag-att-sub">${escHtml(hostLabel || tr('agent.attachmentTag'))} · ${escHtml(tr('agent.attachmentTag'))}</span>
+        </div>
+        <button type="button" class="ag-att-rm" id="ag-rm-att" title="${escHtml(tr('agent.feedPageRemove'))}">${uiIcon('close')}</button>
+      </div>`);
+    }
+    if (Array.isArray(attachedFiles) && attachedFiles.length) {
+      attachedFiles.forEach((f, idx) => {
+        const preview = f.kind === 'image' && f.dataUrl
+          ? `<img class="ag-file-thumb" src="${escHtml(f.dataUrl)}" alt="">`
+          : `<span class="ag-att-ico">${uiIcon('file')}</span>`;
+        cards.push(`<div class="ag-att-card ag-file-card">
+          ${preview}
+          <div class="ag-att-meta">
+            <span class="ag-att-title">${escHtml(f.name)}</span>
+            <span class="ag-att-sub">${escHtml(formatBytes(f.size))}</span>
+          </div>
+          <button type="button" class="ag-att-rm" data-ag-rm-file="${idx}" title="${escHtml(tr('agent.feedPageRemove'))}">${uiIcon('close')}</button>
+        </div>`);
+      });
+    }
+    return cards.join('');
+  }
+
+  function renderSlashMenu(items, activeIdx, tr, escHtml) {
+    if (!items.length) return '';
+    return `<div class="ag-sug-hd">${escHtml(tr('agent.slashHeader'))}</div>` +
+      items.map((it, idx) => `
+        <button type="button" class="ag-sug-item${idx === activeIdx ? ' active' : ''}" data-sug-idx="${idx}">
+          <span class="ag-sug-cmd">${escHtml(it.cmd)}</span>
+          <span class="ag-sug-meta">
+            <span class="ag-sug-title">${escHtml(it.title)}</span>
+            <span class="ag-sug-desc">${escHtml(it.desc)}</span>
+          </span>
+        </button>`).join('');
+  }
+
+  window.PanvoAgentUI = {
+    uiIcon,
+    avatarSvg,
+    renderConfiguredAvatar,
+    robotHeroSvg,
+    renderWelcome,
+    renderPrompts,
+    renderConversations,
+    renderThinkBlock,
+    renderThoughtChain,
+    renderMessageBubble,
+    renderStreamingBubble,
+    renderAttachmentsList,
+    renderSlashMenu,
+  };
+})();

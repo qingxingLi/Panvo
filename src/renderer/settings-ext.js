@@ -120,21 +120,9 @@
 
   function renderSummaryChips(x){
     const on = x.enabled !== false;
-    const permTxt = x.permMode === 'sites'
-      ? t('settings.ext.permSitesCount', { count: (x.permSites || []).length })
-      : t('settings.ext.permAll');
-    const pinTxt = x.pinMode === 'global'
-      ? t('settings.ext.pinGlobal')
-      : (x.pinMode === 'sites' ? t('settings.ext.pinSitesCount', { count: (x.pinSites || []).length }) : t('settings.ext.pinNone'));
-    const activeCmds = (Array.isArray(x.commands) ? x.commands : []).filter(c => c && c.shortcut);
-    const firstSc = activeCmds.length ? formatAcceleratorLabel(activeCmds[0].shortcut) : formatAcceleratorLabel(x.shortcut);
-    const scTxt = activeCmds.length > 1 ? t('settings.ext.shortcutsMore', { first: firstSc, count: activeCmds.length }) : firstSc;
     return `
       <span class="ext-status-dot ${on ? '' : 'off'}"></span>
       <span>${esc(on ? t('settings.ext.statusRunning') : t('settings.ext.statusDisabled'))}</span>
-      <span class="ext-chip ${x.permMode === 'all' && on ? 'accent' : ''}">${esc(permTxt)}</span>
-      <span class="ext-chip">${esc(pinTxt)}</span>
-      ${scTxt ? `<span class="ext-chip kbd">${esc(scTxt)}</span>` : ''}
     `;
   }
 
@@ -183,7 +171,7 @@
         || String(x.id || '').toLowerCase().includes(q);
     });
     const rowsHtml = filtered.length ? filtered.map(x => `
-      <div class="setrow ext-app-row ${x.enabled === false ? 'is-disabled' : ''}" data-open-ext="${esc(x.id)}">
+      <div class="setrow link ext-app-row ${x.enabled === false ? 'is-disabled' : ''}" data-open-ext="${esc(x.id)}">
         ${renderIconHtml(x.icon, 'ext-app-ic', 18)}
         <div class="ext-app-meta">
           <div class="ext-app-name-row">
@@ -219,7 +207,10 @@
         <div class="set-sec">${esc(t('settings.ext.secAiContainer'))}</div>
         <div class="setgroup">
           <div class="setrow">
-            <span class="set-lbl">${esc(t('settings.ext.allowInAiContainer'))}</span><div class="sp"></div>
+            <div class="set-lbl-col">
+              <span class="set-lbl">${esc(t('settings.ext.allowInAiContainer'))}</span>
+              <span class="set-sub">${esc(t('settings.ext.aiContainerSubtitle'))}</span>
+            </div><div class="sp"></div>
             <div class="set-ctl"><div class="gswitch ${store?.settings?.extAllowInAiContainer === true ? 'on' : ''}" id="ext-opt-ai-container" role="switch" aria-checked="${store?.settings?.extAllowInAiContainer === true}"><i></i></div></div>
           </div>
         </div>
@@ -237,11 +228,6 @@
 
     return `
       <div class="ext-mgr-wrap">
-        <div class="set-sub-hd" style="margin-bottom:0">
-          <button type="button" class="set-back" id="ext-detail-back">${svg('chevron-left', 15)}<span>${esc(t('settings.tabs.extensions'))}</span></button>
-          <h3>${esc(t('settings.ext.detailTitle'))}</h3>
-        </div>
-
         <div class="setgroup ext-hero-card">
           <div class="ext-hero-top">
             ${renderIconHtml(x.icon, 'ext-app-ic ext-hero-ic', 24)}
@@ -342,11 +328,16 @@
     `;
   }
 
-  window.renderExtSettingsPane = function(){
-    return `<h3>${esc(t('settings.tabs.extensions'))}</h3><div id="ext-mgr-root"><div class="setgroup"><div class="setrow" style="color:var(--muted)">${esc(t('common.loading'))}</div></div></div>`;
+  window.panvoExtSettingsState = {
+    getSelectedId: () => selectedExtId,
+    setSelectedId: (id) => { selectedExtId = id || ''; }
   };
 
-  window.wireExtSettingsPane = function(main){
+  window.renderExtSettingsPane = function(){
+    return `<div id="ext-mgr-root"><div class="setgroup"><div class="setrow" style="color:var(--muted)">${esc(t('common.loading'))}</div></div></div>`;
+  };
+
+  window.wireExtSettingsPane = function(main, body){
     const root = main.querySelector('#ext-mgr-root');
     if (!root) return;
     let suppressRefreshUntil = 0;
@@ -358,10 +349,9 @@
 
     const renderNow = (animate = false, targetScroll = null) => {
       if (!root.isConnected) return;
-      const heading = main.querySelector(':scope > h3');
       const cur = selectedExtId ? cachedExts.find(x => x.id === selectedExtId) : null;
       if (!cur) selectedExtId = '';
-      if (heading) heading.style.display = cur ? 'none' : '';
+      window.panvoSettingsNav?.sync?.(body, cur ? (cur.name || t('settings.ext.detailTitle')) : undefined, '');
       root.innerHTML = cur ? renderLevel2Html(cur) : renderLevel1Html(cachedExts);
       if (animate) {
         const wrap = root.querySelector('.ext-mgr-wrap');
@@ -443,6 +433,7 @@
           selectedExtId = row.dataset.openExt;
           permSiteQuery = '';
           pinSiteQuery = '';
+          window.panvoSettingsNav?.push?.(body);
           renderNow(true, 0);
         };
       });
@@ -456,11 +447,6 @@
         syncUi();
         await reload();
       };
-
-      root.querySelector('#ext-detail-back')?.addEventListener('click', () => {
-        selectedExtId = '';
-        renderNow(true, extListScroll);
-      });
 
       root.querySelector('#ext-act-details')?.addEventListener('click', async () => {
         const r = await api.openExtDetails?.(ext.id).catch(() => null);

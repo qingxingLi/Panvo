@@ -40,29 +40,45 @@ function fillSystem(id,skipSync=false){
       const list=Array.isArray(store.trash)?store.trash:[];
       const btnRestSt='min-width:60px;height:28px;padding:0 10px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;flex:none';
       const btnDelSt='min-width:60px;height:28px;padding:0 10px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;flex:none';
+      const fmtTrashMeta=b=>{
+        const parts=[];
+        if(b?.trashedAt){
+          const diffMin=Math.max(0,Math.floor((Date.now()-Number(b.trashedAt))/60000));
+          if(diffMin<1)parts.push(t('trash.timeJustNow'));
+          else if(diffMin<60)parts.push(t('trash.timeMinsAgo',{n:diffMin}));
+          else if(diffMin<1440)parts.push(t('trash.timeHoursAgo',{n:Math.floor(diffMin/60)}));
+          else parts.push(t('trash.timeDaysAgo',{n:Math.floor(diffMin/1440)}));
+        }
+        if(b?.trashSource==='desktop')parts.push(t('trash.srcDesktop'));
+        else if(b?.trashSource==='launchpad')parts.push(t('trash.srcLaunchpad'));
+        else if(b?.type==='extension')parts.push(t('trash.srcExtensions'));
+        return parts.join(' · ');
+      };
       body.innerHTML=`<div style="height:100%;display:flex;flex-direction:column;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:18px 18px 14px;flex:none">
       <b>${esc(t('plural.items',{count:list.length}))}</b><button class="btn danger sm" id="trash-empty" style="height:28px;padding:0 12px;font-size:12px">${esc(t('trash.emptyAction'))}</button></div>
       <div class="list" style="flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:0 10px 18px 18px">${list.map((b,i)=>{
+        const meta=fmtTrashMeta(b);
         if(b?.type==='extension'){
           const name=b.name||b.title||t('trash.untitledExtension');
           const ic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(b.icon||''))?esc(b.icon):'';
           const iconTile=`<div class="tile" style="width:38px;height:38px;flex:none;background:linear-gradient(180deg,#6366f1,#4f46e5);color:#fff;position:relative;overflow:hidden;border-radius:10px;display:flex;align-items:center;justify-content:center"><span class="ext-ic-fb" style="display:flex;width:100%;height:100%;align-items:center;justify-content:center">${svg('puzzle',18)}</span>${ic?`<img class="ext-ic-img" src="${ic}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</div>`;
-          const sub=`${t('trash.extensionSub')}${b.version?' · v'+b.version:''}`;
+          const sub=`${t('trash.extensionSub')}${b.version?' · v'+b.version:''}${meta?' · '+meta:''}`;
           return `<div class="row" style="align-items:center;gap:12px;padding:10px 12px">${iconTile}
             <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;overflow:hidden">
               <b style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(name)}">${esc(name)}</b>
-              <span class="u" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">${esc(sub)}</span>
+              <span class="u" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(sub)}">${esc(sub)}</span>
             </div>
             <span style="margin-inline-start:12px;display:flex;align-items:center;gap:6px;flex:none"><button class="btn ghost sm" style="${btnRestSt}" data-restore="${i}">${esc(t('common.restore'))}</button>
-            <button class="btn danger sm" style="${btnDelSt}" data-del="${i}">${esc(t('common.delete'))}</button></span></div>`;
+            <button class="btn ghost sm" style="${btnDelSt}" data-del="${i}">${esc(t('common.delete'))}</button></span></div>`;
         }
+        const sub=meta?`${b.url||''} · ${meta}`:(b.url||'');
         return `<div class="row" style="align-items:center;gap:12px;padding:10px 12px">${tileHTML(b.title,b.url)}
         <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;overflow:hidden">
           <b style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(b.title)}">${esc(b.title)}</b>
-          <span class="u" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(b.url)}">${esc(b.url)}</span>
+          <span class="u" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(sub)}">${esc(sub)}</span>
         </div>
         <span style="margin-inline-start:12px;display:flex;align-items:center;gap:6px;flex:none"><button class="btn ghost sm" style="${btnRestSt}" data-restore="${i}">${esc(t('common.restore'))}</button>
-        <button class="btn danger sm" style="${btnDelSt}" data-del="${i}">${esc(t('common.delete'))}</button></span></div>`;
+        <button class="btn ghost sm" style="${btnDelSt}" data-del="${i}">${esc(t('common.delete'))}</button></span></div>`;
       }).join('')||`<p style="color:var(--muted)">${esc(t('trash.emptyState'))}</p>`}</div></div>`;
       hydrateIcons(body);body.querySelectorAll('.row .tile').forEach(t=>{t.style.width='38px';t.style.height='38px';t.style.fontSize='16px';t.style.flex='none'});
       body.querySelectorAll('img.ext-ic-img').forEach(img=>{
@@ -138,32 +154,63 @@ function fillSystem(id,skipSync=false){
     }
   }
 }
+window.openSettingsSheet=function({title='',bodyHtml='',footHtml='',onMount,onClose}={}){  
+  document.querySelector('#panvo-settings-sheet')?.remove();
+  const modal=document.createElement('div');
+  modal.id='panvo-settings-sheet';
+  modal.className='modal open show set-sheet-modal';
+  modal.setAttribute('role','dialog');
+  modal.setAttribute('aria-modal','true');
+  modal.innerHTML=`<div class="box">
+    <div class="set-sheet-hd">
+      <h4>${esc(title)}</h4>
+      <button type="button" class="set-sheet-cls" aria-label="${esc(t('common.close'))}">${svg('x',15)}</button>
+    </div>
+    <div class="set-sheet-body">${bodyHtml||''}</div>
+    ${footHtml?`<div class="set-sheet-foot">${footHtml}</div>`:''}
+  </div>`;
+  let closed=false;
+  const onKey=ev=>{if(ev.key==='Escape'){ev.stopPropagation();close();}};
+  const close=()=>{
+    if(closed)return;
+    closed=true;
+    document.removeEventListener('keydown',onKey,true);
+    closeAllGlassSelects();
+    modal.remove();
+    if(typeof onClose==='function')onClose();
+  };
+  modal.addEventListener('click',ev=>{if(ev.target===modal)close();});
+  modal.querySelector('.set-sheet-cls')?.addEventListener('click',close);
+  modal.querySelectorAll('[data-sheet-close]').forEach(el=>el.addEventListener('click',close));
+  document.addEventListener('keydown',onKey,true);
+  document.body.appendChild(modal);
+  hydrateIcons(modal);
+  upgradeGlassSelects(modal);
+  translateDOM(modal);
+  if(typeof onMount==='function')onMount(modal,close);
+  return {modal,close};
+};
 function wireSettingsPane(body){
   const main=body.querySelector('#setmain');if(!main)return;
   closeAllGlassSelects();
+  syncSettingsNavBar(body,undefined,'');
   main.querySelectorAll('.seg').forEach(seg=>positionSegLens(seg,true));
   upgradeGlassSelects(main);
 
   main.querySelectorAll('[data-sub]').forEach(el=>el.onclick=()=>{
     setSubReturnScroll=main.scrollTop;
     setSubPage=el.dataset.sub;
+    if(setSubPage!=='privacy-ai-perms')aiPermProfileId='';
+    if(setSubPage==='ai-agent')window.panvoAgentSettingsState?.setState?.('main','');
+    pushSettingsNav(body);
     refreshSettingsMain(body,true,0);
-  });
-  main.querySelector('#set-sub-back')?.addEventListener('click',()=>{
-    if(setSubPage==='privacy-ai-perms'){
-      aiPermProfileId='';
-      setSubPage='privacy-profiles';
-      refreshSettingsMain(body,true,0);
-      return;
-    }
-    setSubPage='';
-    refreshSettingsMain(body,true,setSubReturnScroll);
   });
 
   main.querySelectorAll('[data-jump]').forEach(el=>el.onclick=()=>{
     setSearchQuery='';
     const qIn=body.querySelector('#set-q');if(qIn)qIn.value='';
     setSubPage=el.dataset.jumpSub||'';
+    if(setSubPage!=='privacy-ai-perms')aiPermProfileId='';
     switchSettingsTab(body,el.dataset.jump,true);
   });
 
@@ -201,6 +248,7 @@ function wireSettingsPane(body){
   };
   main.querySelector('#set-eng-addbtn')?.addEventListener('click',addCustomEng);
   main.querySelector('#set-eng-url')?.addEventListener('keydown',e=>{if(e.key==='Enter')addCustomEng()});
+  main.querySelector('#set-open-lp')?.addEventListener('click',()=>showOverlay('launchpad'));
   main.querySelector('#set-open-hist')?.addEventListener('click',()=>openSystem('history'));
 
   if(window._panvoKbdRecCleanup){window._panvoKbdRecCleanup();window._panvoKbdRecCleanup=null;}
@@ -302,10 +350,10 @@ function wireSettingsPane(body){
       if(!defBrTxt.isConnected||!r)return;
       if(r.isDefault){
         defBrTxt.textContent=t('settings.actions.isDefaultBrowser');
-        if(defBrBtn){defBrBtn.textContent=t('settings.actions.setAsDefaultDone');defBrBtn.disabled=true;}
+        if(defBrBtn)defBrBtn.style.display='none';
       }else{
         defBrTxt.textContent=t('settings.actions.notDefaultBrowser');
-        if(defBrBtn){defBrBtn.textContent=t('settings.general.setAsDefault');defBrBtn.disabled=false;}
+        if(defBrBtn){defBrBtn.style.display='';defBrBtn.textContent=t('settings.general.setAsDefault');defBrBtn.disabled=false;}
       }
     };
     syncDefBr();
@@ -374,21 +422,11 @@ function wireSettingsPane(body){
     };
   }
 
-  const gtt=main.querySelector('#glass-theme-toggle');
-  if(gtt)gtt.onclick=(ev)=>{
-    const nextDark=!document.body.classList.contains('dark');
-    store.settings.theme=nextDark?'dark':'light';
-    gtt.classList.toggle('is-dark',nextDark);
-    gtt.setAttribute('aria-checked',String(nextDark));
-    main.querySelectorAll('#theme-cards .theme-card').forEach(c=>c.classList.toggle('on',c.dataset.v===store.settings.theme));
-    applyThemeWithSweep(nextDark,ev||gtt,true,()=>save());
-  };
   main.querySelectorAll('#theme-cards .theme-card').forEach(el=>el.onclick=(ev)=>{
     const mode=el.dataset.v;
     store.settings.theme=mode;
     el.parentElement.querySelectorAll('.theme-card').forEach(c=>c.classList.toggle('on',c===el));
     const nextDark=mode==='dark'?true:mode==='light'?false:window.matchMedia('(prefers-color-scheme: dark)').matches;
-    if(gtt){gtt.classList.toggle('is-dark',nextDark);gtt.setAttribute('aria-checked',String(nextDark));}
     applyThemeWithSweep(nextDark,ev||el,false,()=>save());
   });
   const wallAct=main.querySelector('#wall-act');
@@ -407,18 +445,21 @@ function wireSettingsPane(body){
   });
 
   const range=main.querySelector('#dock-size');
-  if(range)range.oninput=()=>{store.settings.dockSize=+range.value;
-    main.querySelector('#dock-size-v').textContent=range.value+'px';applySettings();save()};
+  if(range)range.oninput=()=>{store.settings.dockSize=+range.value;applySettings();save()};
   main.querySelector('#set-open-widgets')?.addEventListener('click',()=>openWidgetManager());
-  main.querySelector('#set-desk-reset')?.addEventListener('click',()=>confirmDlg(t('settings.actions.resetLayoutTitle'),t('settings.actions.resetLayoutConfirm'),()=>resetDesktopLayout()));
-  main.querySelector('#set-desk-clear')?.addEventListener('click',()=>confirmDlg(t('settings.actions.clearDesktopTitle'),t('settings.actions.clearDesktopConfirm'),()=>clearDesktop()));
+  const deskAct=main.querySelector('#set-desk-act');
+  if(deskAct)deskAct.onchange=()=>{
+    const act=deskAct.value;
+    if(act==='reset')confirmDlg(t('settings.actions.resetLayoutTitle'),t('settings.actions.resetLayoutConfirm'),()=>resetDesktopLayout());
+    else if(act==='clear')confirmDlg(t('settings.actions.clearDesktopTitle'),t('settings.actions.clearDesktopConfirm'),()=>clearDesktop());
+  };
 
   const pxTxt=main.querySelector('#proxy-status-txt'),pxBtn=main.querySelector('#btn-proxy-ref'),pxIn=main.querySelector('#in-customproxy');
   const syncPxUI=async(force)=>{
     if(!pxTxt)return;
     const st=await (force?api.refreshProxy():api.getProxyStatus()).catch(()=>null);
     if(st){
-      const label=st.customProxy?(`${t('settings.network.proxyManualPrefix')} · ${st.effectiveProxy}`):(`${t('settings.network.proxySystemPrefix')} · ${st.summary}`);
+      const label=st.customProxy?t('settings.network.proxyManualPrefix',{proxy:st.effectiveProxy}):t('settings.network.proxySystemPrefix',{summary:st.summary});
       pxTxt.textContent=label;
       pxTxt.title=label;
     }
@@ -507,9 +548,17 @@ function wireSettingsPane(body){
     store.sitePrefs=await api.clearAllSitePrefs();
     refreshSettingsMain(body);toast(t('settings.actions.allSitePrefsReset'));
   }));
+  const brCacheEl=main.querySelector('#br-cache-size');
+  const fmtBrCache=b=>b>=1048576?(b/1048576).toFixed(1)+' MB':b>=1024?(b/1024).toFixed(1)+' KB':(b||0)+' B';
+  const refreshBrCache=()=>{
+    if(!brCacheEl||!brCacheEl.isConnected)return;
+    api.listSiteData?.().then(d=>{if(d&&brCacheEl.isConnected)brCacheEl.textContent=fmtBrCache(d.cacheBytes||0);}).catch(()=>{});
+  };
+  refreshBrCache();
   main.querySelector('#btn-clear-cache')?.addEventListener('click',async()=>{
     const r=await api.clearHttpCache().catch(()=>null);
     toast(t(r?.ok?'settings.actions.cacheCleared':'settings.actions.cacheClearFailed'));
+    refreshBrCache();
   });
 
   if(setTab==='extensions'&&!setSearchQuery.trim()){
@@ -549,19 +598,18 @@ function wireSettingsPane(body){
       lastMcpState=st;
       if(store?.settings)store.settings.mcp={...(store.settings.mcp||{}),enabled:!!st.enabled,allowEval:!!st.allowEval,confirmDangerousActions:st.confirmDangerousActions!==false,port:st.configuredPort||st.port||19527,idleCloseMin:st.idleCloseMin,defaultWindowLocation:st.defaultWindowLocation||'desktop',token:st.token,aiDownloadDir:st.aiDownloadDir||''};
       const enEl=main.querySelector('#mcp-enable'),stEl=main.querySelector('#mcp-status-val');
-      const portEl=main.querySelector('#mcp-port'),tokEl=main.querySelector('#mcp-token-txt'),dlEl=main.querySelector('#mcp-dl-dir');
+      const tokEl=main.querySelector('#mcp-token-txt'),dlEl=main.querySelector('#mcp-dl-dir');
       const cntEl=main.querySelector('#mcp-ai-cnt'),cliCntEl=main.querySelector('#mcp-clients-cnt'),winsEl=main.querySelector('#mcp-ai-wins'),idleEl=main.querySelector('#mcp-idle-close'),locEl=main.querySelector('#mcp-default-location');
       if(enEl){enEl.classList.toggle('on',!!st.enabled);enEl.setAttribute('aria-checked',String(!!st.enabled));}
       if(dlEl)dlEl.textContent=st.aiDownloadDir||st.defaultDownloadDir||'~/Downloads/Panvo-AI';
-      if(portEl&&document.activeElement!==portEl)portEl.value=st.configuredPort||st.port||19527;
       if(idleEl){idleEl.value=String(st.idleCloseMin??10);idleEl._gsSync?.();}
       if(locEl){locEl.value=st.defaultWindowLocation==='drawer'?'drawer':'desktop';locEl._gsSync?.();}
       if(stEl){
         if(st.lastError)stEl.innerHTML=`<span style="color:#ff3b30">${esc(st.lastError)}</span>`;
-        else if(st.running)stEl.innerHTML=`<span style="color:#16a34a">${esc(t('settings.actions.mcpRunning'))}</span> · ${esc(st.endpoint)}`;
+        else if(st.running)stEl.innerHTML=`<span style="color:#16a34a">${esc(t('settings.actions.mcpRunning'))}</span>`;
         else stEl.textContent=t('settings.actions.mcpStopped');
       }
-      if(tokEl)tokEl.textContent=st.token||'—';
+      if(tokEl)tokEl.textContent=st.token?t('settings.ai.tokenGenerated'):'—';
       updateCfgCode();
       const clients=st.clients||[];
       if(cliCntEl)cliCntEl.textContent=t('settings.actions.countUnit',{count:clients.length});
@@ -663,11 +711,114 @@ function wireSettingsPane(body){
       if(st)renderMcpStatus(st);
       toast(t(next?'settings.actions.mcpEnabledToast':'settings.actions.mcpStoppedToast'));
     };
-    main.querySelector('#mcp-port-save')?.addEventListener('click',async()=>{
-      const p=Number(main.querySelector('#mcp-port')?.value);
-      if(!Number.isInteger(p)||p<1024||p>65535){toast(t('settings.actions.invalidPort'));return}
-      const st=await api.mcpUpdate({port:p}).catch(()=>null);
-      if(st){renderMcpStatus(st);toast(st.lastError?st.lastError:t('settings.actions.mcpPortUpdated',{port:p}))}
+    main.querySelector('#mcp-btn-details')?.addEventListener('click',()=>{
+      const st=lastMcpState;
+      if(!st)return;
+      const cfgText=mcpCfgMode==='http'?buildHttpCfg(st):buildStdioCfg(st);
+      window.openSettingsSheet({
+        title:t('settings.ai.connDetailsTitle'),
+        bodyHtml:`<div class="setgroup">
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('settings.ai.endpointLabel'))}</span><div class="sp"></div>
+            <div class="set-ctl" style="gap:8px">
+              <span class="set-val" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;user-select:text">${esc(st.endpoint||'—')}</span>
+              <button type="button" class="btn sm" id="sheet-mcp-copy-ep">${esc(t('settings.ai.copyEndpoint'))}</button>
+            </div>
+          </div>
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('settings.ai.protocol'))}</span><div class="sp"></div>
+            <div class="set-ctl">
+              <select class="set-sel" id="sheet-mcp-mode">
+                <option value="stdio"${mcpCfgMode==='stdio'?' selected':''}>${esc(t('settings.ai.protocolStdio'))}</option>
+                <option value="http"${mcpCfgMode==='http'?' selected':''}>${esc(t('settings.ai.protocolHttp'))}</option>
+              </select>
+            </div>
+          </div>
+          <div style="padding:10px 15px 12px">
+            <pre class="mcp-code" id="sheet-mcp-json">${esc(cfgText)}</pre>
+          </div>
+        </div>`,
+        footHtml:`<button type="button" class="btn pri sm" id="sheet-mcp-copy-cfg">${esc(t('settings.ai.copyConfigBtn'))}</button>`,
+        onMount:(modal)=>{
+          modal.querySelector('#sheet-mcp-copy-ep')?.addEventListener('click',()=>{
+            if(!st.endpoint)return;
+            api.copyText(st.endpoint);
+            toast(t('settings.ai.endpointCopied'));
+          });
+          const modeSel=modal.querySelector('#sheet-mcp-mode');
+          const jsonPre=modal.querySelector('#sheet-mcp-json');
+          if(modeSel)modeSel.onchange=()=>{
+            mcpCfgMode=modeSel.value;
+            if(jsonPre)jsonPre.textContent=mcpCfgMode==='http'?buildHttpCfg(st):buildStdioCfg(st);
+          };
+          modal.querySelector('#sheet-mcp-copy-cfg')?.addEventListener('click',()=>{
+            api.copyText(mcpCfgMode==='http'?buildHttpCfg(st):buildStdioCfg(st));
+            toast(t(mcpCfgMode==='http'?'settings.actions.copiedHttpCfg':'settings.actions.copiedStdioCfg'));
+          });
+        },
+      });
+    });
+    main.querySelector('#mcp-btn-adv')?.addEventListener('click',()=>{
+      const curPort=lastMcpState?.configuredPort||lastMcpState?.port||19527;
+      window.openSettingsSheet({
+        title:t('settings.ai.advancedTitle'),
+        bodyHtml:`<div class="setgroup">
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('settings.ai.listenPort'))}</span><div class="sp"></div>
+            <div class="set-ctl">
+              <input class="set-in" id="sheet-mcp-port" type="number" min="1024" max="65535" value="${esc(String(curPort))}" style="width:120px;text-align:center">
+            </div>
+          </div>
+        </div>`,
+        footHtml:`<button type="button" class="btn pri sm" id="sheet-mcp-port-save">${esc(t('settings.ai.applyPortBtn'))}</button>`,
+        onMount:(modal,close)=>{
+          const savePort=async()=>{
+            const p=Number(modal.querySelector('#sheet-mcp-port')?.value);
+            if(!Number.isInteger(p)||p<1024||p>65535){toast(t('settings.actions.invalidPort'));return;}
+            const st=await api.mcpUpdate({port:p}).catch(()=>null);
+            if(st){renderMcpStatus(st);toast(st.lastError?st.lastError:t('settings.actions.mcpPortUpdated',{port:p}));if(!st.lastError)close();}
+          };
+          modal.querySelector('#sheet-mcp-port-save')?.addEventListener('click',savePort);
+          modal.querySelector('#sheet-mcp-port')?.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();savePort();}});
+        },
+      });
+    });
+    main.querySelector('#mcp-btn-token')?.addEventListener('click',()=>{
+      let revealed=false;
+      const maskToken=tok=>tok?`${tok.slice(0,6)}••••••••••••${tok.slice(-4)}`:'—';
+      window.openSettingsSheet({
+        title:t('settings.ai.tokenSheetTitle'),
+        bodyHtml:`<div class="setgroup">
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('settings.ai.masterToken'))}</span><div class="sp"></div>
+            <div class="set-ctl" style="gap:8px">
+              <span class="set-val" id="sheet-tok-val" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;user-select:text;max-width:260px">${esc(maskToken(lastMcpState?.token))}</span>
+              <button type="button" class="btn sm" id="sheet-tok-toggle">${esc(t('settings.ai.revealToken'))}</button>
+            </div>
+          </div>
+        </div>`,
+        footHtml:`<button type="button" class="btn danger sm" id="sheet-tok-regen">${esc(t('settings.ai.regenToken'))}</button><button type="button" class="btn pri sm" id="sheet-tok-copy">${esc(t('settings.ai.copyToken'))}</button>`,
+        onMount:(modal)=>{
+          const valEl=modal.querySelector('#sheet-tok-val');
+          const togBtn=modal.querySelector('#sheet-tok-toggle');
+          const syncTok=()=>{
+            const tok=lastMcpState?.token||'';
+            if(valEl)valEl.textContent=revealed?(tok||'—'):maskToken(tok);
+            if(togBtn)togBtn.textContent=t(revealed?'settings.ai.hideToken':'settings.ai.revealToken');
+          };
+          togBtn?.addEventListener('click',()=>{revealed=!revealed;syncTok();});
+          modal.querySelector('#sheet-tok-copy')?.addEventListener('click',()=>{
+            if(!lastMcpState?.token)return;
+            api.copyText(lastMcpState.token);toast(t('settings.actions.copiedBearerToken'));
+          });
+          modal.querySelector('#sheet-tok-regen')?.addEventListener('click',()=>{
+            confirmDlg(t('settings.actions.regenTokenTitle'),t('settings.actions.regenTokenConfirm'),async()=>{
+              const st=await api.mcpRegenToken().catch(()=>null);
+              if(st){renderMcpStatus(st);syncTok();toast(t('settings.actions.newTokenGenerated'));}
+            });
+          });
+        },
+      });
     });
     const locSel=main.querySelector('#mcp-default-location');
     if(locSel)locSel.onchange=async()=>{
@@ -683,25 +834,6 @@ function wireSettingsPane(body){
       if(st)renderMcpStatus(st);
       toast(m>0?t('settings.actions.aiIdleCloseSetToast',{minutes:m}):t('settings.actions.aiIdleCloseOffToast'));
     };
-    const tokAct=main.querySelector('#mcp-token-act');
-    if(tokAct)tokAct.onchange=async()=>{
-      if(tokAct.value==='copy'){
-        if(!lastMcpState?.token)return;
-        api.copyText(lastMcpState.token);toast(t('settings.actions.copiedBearerToken'));
-      }else if(tokAct.value==='regen'){
-        confirmDlg(t('settings.actions.regenTokenTitle'),t('settings.actions.regenTokenConfirm'),async()=>{
-          const st=await api.mcpRegenToken().catch(()=>null);
-          if(st){renderMcpStatus(st);toast(t('settings.actions.newTokenGenerated'))}
-        });
-      }
-    };
-    const cfgModeSel=main.querySelector('#mcp-cfg-mode');
-    if(cfgModeSel)cfgModeSel.onchange=()=>{mcpCfgMode=cfgModeSel.value;updateCfgCode()};
-    main.querySelector('#mcp-copy-cfg')?.addEventListener('click',()=>{
-      if(!lastMcpState)return;
-      api.copyText(mcpCfgMode==='http'?buildHttpCfg(lastMcpState):buildStdioCfg(lastMcpState));
-      toast(t(mcpCfgMode==='http'?'settings.actions.copiedHttpCfg':'settings.actions.copiedStdioCfg'));
-    });
     main.querySelector('#mcp-pick-dl')?.addEventListener('click',async()=>{
       const r=await api.mcpPickDownloadDir?.().catch(()=>null);
       if(r?.ok){
@@ -753,13 +885,15 @@ function wireSettingsPane(body){
       if(listEl&&listEl.isConnected){
         listEl.innerHTML=d.sites.length?d.sites.map(s=>`
           <div class="setrow">
-            <span class="set-lbl">${esc(s.domain)}</span>
+            <span class="sd-site-ic">${tileHTML(s.domain,'https://'+s.domain)}</span>
+            <span class="set-lbl" style="margin-left:10px">${esc(s.domain)}</span>
             <div class="sp"></div>
             <div class="set-ctl">
               <span class="set-val">${esc(t('settings.actions.siteCookiesSize',{count:s.cookies,size:fmtSize(s.bytes)}))}</span>
               <button class="btn sm" data-clr-dom="${esc(s.domain)}">${esc(t('common.clear'))}</button>
             </div>
           </div>`).join(''):`<div class="setrow" style="color:var(--muted)">${esc(t('settings.actions.noSiteCookieData'))}</div>`;
+        if(typeof hydrateIcons==='function')hydrateIcons(listEl);
         listEl.querySelectorAll('[data-clr-dom]').forEach(btn=>btn.onclick=async()=>{
           const dom=btn.dataset.clrDom;
           await api.clearSiteData({domain:dom}).catch(()=>{});
@@ -801,7 +935,8 @@ function wireSettingsPane(body){
       if(!box||!box.isConnected)return;
       box.innerHTML=list.length?list.map(p=>`
         <div class="setrow">
-          <span class="set-lbl">${esc(p.host)}</span>
+          <span class="sd-site-ic">${tileHTML(p.host,'https://'+p.host)}</span>
+          <span class="set-lbl" style="margin-left:10px">${esc(p.host)}</span>
           <div class="sp"></div>
           <div class="set-ctl">
             <span class="set-val" data-pw-val="${esc(p.id)}">${esc(p.username)}</span>
@@ -813,6 +948,7 @@ function wireSettingsPane(body){
             </select>
           </div>
         </div>`).join(''):`<div class="setrow" style="color:var(--muted)">${esc(t('settings.actions.noSavedPasswords'))}</div>`;
+      if(typeof hydrateIcons==='function')hydrateIcons(box);
       upgradeGlassSelects(box);
       box.querySelectorAll('[data-pw-act]').forEach(sel=>sel.onchange=async()=>{
         const id=sel.dataset.pwAct,act=sel.value;
@@ -984,6 +1120,7 @@ function wireSettingsPane(body){
           if(act==='ai-perms'){
             aiPermProfileId=pid;
             setSubPage='privacy-ai-perms';
+            pushSettingsNav(body);
             refreshSettingsMain(body,true,0);
           }else if(act==='avatar'){
             editingAvatarPid=editingAvatarPid===pid?'':pid;
@@ -1025,13 +1162,6 @@ function wireSettingsPane(body){
     main.querySelector('#set-priv-pin')?.addEventListener('click',()=>{
       openPinModal(store.settings.privacyPinHash?'change':'setup',()=>refreshSettingsMain(body));
     });
-    const privChips=main.querySelector('#priv-ag-tools-chips');
-    if(privChips){
-      api.agentGetConfig?.().then(r=>{
-        if(!main.isConnected||!r?.ok||!Array.isArray(r.allowedTools))return;
-        privChips.innerHTML=r.allowedTools.map(name=>`<span class="ag-tool-chip">${esc(name)}</span>`).join('');
-      }).catch(()=>{});
-    }
     main.querySelector('#priv-ag-clearsess')?.addEventListener('click',async()=>{
       await api.agentClearSessions?.().catch(()=>null);
       toast(t('agent.sessionsClearedToast'));
@@ -1046,12 +1176,15 @@ function wireSettingsPane(body){
       }
       return parts.join(' · ');
     };
-    const loadAuditLogs=async(clientId='')=>{
+    const loadAuditLogs=async(filterVal='')=>{
       const box=main.querySelector('#mcp-audit-list');
       const sumBox=main.querySelector('#mcp-perf-summary');
       const slowOnly=!!main.querySelector('#mcp-audit-slow-only')?.checked;
       if(!box)return;
-      const raw=await api.mcpAuditLogs?.({clientId:clientId||undefined,limit:120}).catch(()=>[]);
+      const query={limit:120};
+      if(filterVal&&filterVal.startsWith('client:'))query.clientId=filterVal.slice(7);
+      else if(filterVal)query.profileId=filterVal;
+      const raw=await api.mcpAuditLogs?.(query).catch(()=>[]);
       const allRows=Array.isArray(raw)?raw:[];
       if(sumBox){
         if(!allRows.length){
@@ -1096,7 +1229,7 @@ function wireSettingsPane(body){
         const phaseTxt=fmtPhases(r.phases);
         return `<div class="ai-audit-row ${isErr?'is-err':''}" style="grid-template-columns:64px 96px 1fr auto auto">
           <span style="color:var(--muted);font-family:ui-monospace,monospace">${esc(ts)}</span>
-          <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.clientName||(r.clientId==='default'?t('settings.actions.masterTokenName'):r.clientId)||t('settings.actions.masterTokenName'))}</span>
+          <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc((r.profileId&&(typeof findProfile==='function'?findProfile(r.profileId)?.name:''))||(r.profileId==='ai_panvo_agent'?(store?.settings?.panvoAgent?.assistantName||'Panvo AI'):'')||r.clientName||(r.clientId==='default'?t('settings.actions.masterTokenName'):r.clientId)||t('settings.actions.masterTokenName'))}</span>
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc((r.summary||r.error||'')+(phaseTxt?' | '+phaseTxt:''))}"><code>${esc(r.tool||'')}</code> ${esc(r.summary||r.error||'')}${phaseTxt?`<span style="margin-left:6px;font-size:11px;color:var(--muted)">[${esc(phaseTxt)}]</span>`:''}</span>
           <span style="font-family:ui-monospace,monospace;font-size:11.5px;font-weight:600;color:${durColor};white-space:nowrap">${fmtDur(dur)}</span>
           <span class="perm-st ${isErr?'err':'ok'}">${esc(t(isErr?'settings.actions.statusFailed':'settings.actions.statusSuccess'))}</span>
@@ -1355,18 +1488,35 @@ function wireSettingsPane(body){
         }
       });
     };
+    const populateAuditContainerFilter=(clients=[])=>{
+      const auditSel=main.querySelector('#mcp-audit-filter');
+      if(!auditSel)return;
+      const cur=auditSel.value;
+      const aiProfiles=(typeof getProfiles==='function'?getProfiles():[]).filter(p=>p&&(p.kind==='ai'||p.id==='muse'));
+      const seenIds=new Set(aiProfiles.map(p=>p.id));
+      const opts=[{value:'',label:t('settings.privacy.allAiContainers')}];
+      if(!seenIds.has('ai_panvo_agent')){
+        opts.push({value:'ai_panvo_agent',label:store?.settings?.panvoAgent?.assistantName||'Panvo AI'});
+        seenIds.add('ai_panvo_agent');
+      }
+      for(const p of aiProfiles){
+        opts.push({value:p.id,label:p.name||p.id});
+      }
+      const ownedClientIds=new Set(aiProfiles.map(p=>p.ownerClientId).filter(Boolean));
+      for(const c of clients){
+        if(!c?.id||ownedClientIds.has(c.id))continue;
+        opts.push({value:'client:'+c.id,label:c.name||c.id});
+      }
+      auditSel.innerHTML=opts.map(o=>`<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+      if(opts.some(o=>o.value===cur))auditSel.value=cur;
+      auditSel._gsSync?.();
+    };
     const renderPrivacyMcp=(st)=>{
       if(!st)return;
-      const clients=st.clients||[];
-      const auditSel=main.querySelector('#mcp-audit-filter');
-      if(auditSel){
-        const cur=auditSel.value;
-        auditSel.innerHTML=`<option value="">${esc(t('settings.privacy.allAiClients'))}</option><option value="default">${esc(t('settings.actions.masterTokenName'))}</option><option value="ext_bridge">${esc(t('settings.actions.extBridgeName'))}</option>`+clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-        auditSel.value=cur;
-        auditSel._gsSync?.();
-      }
+      populateAuditContainerFilter(st.clients||[]);
       renderAiPermissions(st);
     };
+    if(main.querySelector('#mcp-audit-filter'))populateAuditContainerFilter([]);
     if(main.querySelector('#mcp-audit-list'))loadAuditLogs('');
     api.mcpStatus?.().then(st=>{if(st&&main.isConnected)renderPrivacyMcp(st);}).catch(()=>{});
     api.museStatus?.().then(st=>{if(st&&main.isConnected)renderMusePermissions(st);}).catch(()=>{});
@@ -1542,11 +1692,12 @@ function wireSettingsPane(body){
 
   main.querySelector('#set-open-datadir')?.addEventListener('click',()=>api.openDataDir());
   main.querySelector('#set-open-logsdir')?.addEventListener('click',()=>api.openLogsDir?.());
-  if(main.querySelector('#chrome-ver')||main.querySelector('#electron-ver')||main.querySelector('#app-ver')){
+  if(main.querySelector('#app-ver')||main.querySelector('#set-sys-info-btn')){
     let activeRepo='';
     let latestDownloadUrl='';
     let currentReleaseNotes='';
     let showingCurrentNotes=false;
+    let lastAppInfo=null;
     const wireNotesLinks=notesBox=>{
       if(!notesBox||notesBox.dataset.extWired)return;
       notesBox.dataset.extWired='1';
@@ -1559,6 +1710,15 @@ function wireSettingsPane(body){
       });
     };
     const fmtBytes=b=>b>=1048576?(b/1048576).toFixed(2)+' MB':(b>=1024?(b/1024).toFixed(1)+' KB':b+' B');
+    const fmtRelChecked=ts=>{
+      if(!ts)return '';
+      const diffMin=Math.max(0,Math.floor((Date.now()-new Date(ts).getTime())/60000));
+      if(diffMin<1)return t('settings.about.checkedJustNow');
+      if(diffMin<60)return t('settings.about.checkedMinsAgo',{mins:diffMin});
+      const diffHr=Math.floor(diffMin/60);
+      if(diffHr<24)return t('settings.about.checkedHoursAgo',{hours:diffHr});
+      return new Date(ts).toLocaleTimeString(typeof getLocale==='function'?getLocale():undefined,{hour:'2-digit',minute:'2-digit',hour12:false});
+    };
     const renderUpdateState=st=>{
       if(!st)return;
       const txt=main.querySelector('#upd-status-txt');
@@ -1581,8 +1741,10 @@ function wireSettingsPane(body){
           wireNotesLinks(notesBox);
         }
       }else if(st.status==='up-to-date'){
-        const tStr=st.checkedAt?new Date(st.checkedAt).toLocaleTimeString(typeof getLocale==='function'?getLocale():undefined,{hour:'2-digit',minute:'2-digit',hour12:false}):'';
-        txt.textContent=t('settings.actions.upToDateVersion',{current:st.displayVersion||'V1.0'})+(tStr?t('settings.actions.lastCheckedAt',{time:tStr}):'');
+        const rel=fmtRelChecked(st.checkedAt);
+        const label=rel?`${t('settings.about.upToDateShort')} · ${rel}`:t('settings.about.upToDateShort');
+        txt.textContent=label;
+        txt.title=label;
         if(dlBtn)dlBtn.style.display='none';
         if(notesRow&&!showingCurrentNotes)notesRow.style.display='none';
       }else if(st.status==='unconfigured'){
@@ -1594,14 +1756,25 @@ function wireSettingsPane(body){
       }
     };
     api.appInfo().then(info=>{
-      const c=main.querySelector('#chrome-ver'),e=main.querySelector('#electron-ver'),a=main.querySelector('#app-ver'),rt=main.querySelector('#runtime-ver'),rh=main.querySelector('#set-repo-hint');
-      if(c)c.textContent='Chromium '+info.chrome;
-      if(e)e.textContent='Electron '+info.electron;
+      lastAppInfo=info;
+      const a=main.querySelector('#app-ver'),rh=main.querySelector('#set-repo-hint');
       if(a)a.textContent=info.displayVersion||('V'+info.version);
-      if(rt)rt.textContent=`${info.platform==='darwin'?'macOS':(info.platform==='win32'?'Windows':info.platform)} (${info.arch})`;
       activeRepo=info.defaultRepo||'qingxingLi/panvo';
       if(rh)rh.textContent=activeRepo;
       currentReleaseNotes=info.currentReleaseNotes||'';
+    });
+    main.querySelector('#set-sys-info-btn')?.addEventListener('click',()=>{
+      const info=lastAppInfo||{};
+      const rtStr=info.platform?`${info.platform==='darwin'?'macOS':(info.platform==='win32'?'Windows':info.platform)} (${info.arch||''})`:'—';
+      window.openSettingsSheet({
+        title:t('settings.about.systemInfoTitle'),
+        bodyHtml:`<div class="setgroup">
+          <div class="setrow"><span class="set-lbl">${esc(t('settings.about.chromiumKernel'))}</span><div class="sp"></div><div class="set-ctl"><span class="set-val">${esc(info.chrome?'Chromium '+info.chrome:'—')}</span></div></div>
+          <div class="setrow"><span class="set-lbl">${esc(t('settings.about.electronFramework'))}</span><div class="sp"></div><div class="set-ctl"><span class="set-val">${esc(info.electron?'Electron '+info.electron:'—')}</span></div></div>
+          <div class="setrow"><span class="set-lbl">${esc(t('settings.about.runtimeEnv'))}</span><div class="sp"></div><div class="set-ctl"><span class="set-val">${esc(rtStr)}</span></div></div>
+          <div class="setrow"><span class="set-lbl">${esc(t('settings.browser.loginPersistence'))}</span><div class="sp"></div><div class="set-ctl"><span class="perm-st ok">${esc(t('settings.browser.enabledBadge'))}</span></div></div>
+        </div>`,
+      });
     });
     main.querySelector('#set-cur-notes')?.addEventListener('click',()=>{
       const notesRow=main.querySelector('#upd-notes-row');
@@ -1711,6 +1884,87 @@ function renderReleaseNotesMd(md){
   closeList();
   return html.join('');
 }
+let setNavStack=[];
+let setNavIdx=-1;
+function getSettingsNavSnapshot(){
+  const extId=window.panvoExtSettingsState?.getSelectedId?.()||'';
+  const agentView=window.panvoAgentSettingsState?.getView?.()||'main';
+  const agentProv=window.panvoAgentSettingsState?.getProvider?.()||'';
+  return {
+    tab:setTab,
+    sub:setSubPage,
+    aiPermProfileId:aiPermProfileId||'',
+    extId:setTab==='extensions'?extId:'',
+    agentView:setTab==='ai'&&setSubPage==='ai-agent'?agentView:'main',
+    agentProv:setTab==='ai'&&setSubPage==='ai-agent'?agentProv:'',
+    scroll:0,
+  };
+}
+function sameSettingsNav(a,b){
+  return !!a&&!!b&&a.tab===b.tab&&a.sub===b.sub&&a.aiPermProfileId===b.aiPermProfileId&&a.extId===b.extId&&a.agentView===b.agentView&&a.agentProv===b.agentProv;
+}
+function syncSettingsNavBar(body,customTitle,customMetaHtml){
+  const b=body||windows.get('sys:settings')?.el?.querySelector('.winbody');
+  if(!b)return;
+  const backBtn=b.querySelector('#set-nav-back');
+  const fwdBtn=b.querySelector('#set-nav-fwd');
+  const titleEl=b.querySelector('#set-nav-title');
+  const metaEl=b.querySelector('#set-nav-meta');
+  if(backBtn)backBtn.disabled=setNavIdx<=0;
+  if(fwdBtn)fwdBtn.disabled=setNavIdx<0||setNavIdx>=setNavStack.length-1;
+  if(titleEl){
+    const nextTitle=typeof customTitle==='string'&&customTitle?customTitle:(typeof getSettingsPageTitle==='function'?getSettingsPageTitle():setTabLabel(setTab));
+    titleEl.textContent=nextTitle;
+  }
+  if(metaEl&&customMetaHtml!==undefined){
+    metaEl.innerHTML=customMetaHtml||'';
+  }
+}
+function pushSettingsNav(body){
+  if(setSearchQuery.trim()){syncSettingsNavBar(body);return;}
+  const b=body||windows.get('sys:settings')?.el?.querySelector('.winbody');
+  const main=b?.querySelector('#setmain');
+  if(setNavIdx>=0&&setNavStack[setNavIdx]&&main)setNavStack[setNavIdx].scroll=main.scrollTop;
+  const snap=getSettingsNavSnapshot();
+  if(setNavIdx>=0&&sameSettingsNav(setNavStack[setNavIdx],snap)){syncSettingsNavBar(b);return;}
+  setNavStack=setNavStack.slice(0,setNavIdx+1);
+  setNavStack.push(snap);
+  if(setNavStack.length>40)setNavStack.shift();
+  setNavIdx=setNavStack.length-1;
+  syncSettingsNavBar(b);
+}
+function applySettingsNavSnapshot(body,snap){
+  if(!body||!snap)return;
+  setSearchQuery='';
+  const qIn=body.querySelector('#set-q');if(qIn)qIn.value='';
+  setTab=snap.tab||'general';
+  setSubPage=snap.sub||'';
+  aiPermProfileId=snap.aiPermProfileId||'';
+  window.panvoExtSettingsState?.setSelectedId?.(snap.extId||'');
+  window.panvoAgentSettingsState?.setState?.(snap.agentView||'main',snap.agentProv||'');
+  body.querySelectorAll('.setitem').forEach(el=>el.classList.toggle('on',el.dataset.tab===setTab));
+  refreshSettingsMain(body,true,snap.scroll||0);
+}
+function goSettingsBack(body){
+  if(setNavIdx<=0)return;
+  const main=body?.querySelector('#setmain');
+  if(main&&setNavStack[setNavIdx])setNavStack[setNavIdx].scroll=main.scrollTop;
+  setNavIdx--;
+  applySettingsNavSnapshot(body,setNavStack[setNavIdx]);
+}
+function goSettingsForward(body){
+  if(setNavIdx<0||setNavIdx>=setNavStack.length-1)return;
+  const main=body?.querySelector('#setmain');
+  if(main&&setNavStack[setNavIdx])setNavStack[setNavIdx].scroll=main.scrollTop;
+  setNavIdx++;
+  applySettingsNavSnapshot(body,setNavStack[setNavIdx]);
+}
+window.panvoSettingsNav={
+  push:(body)=>pushSettingsNav(body),
+  sync:(body,title,metaHtml)=>syncSettingsNavBar(body,title,metaHtml),
+  back:(body)=>goSettingsBack(body),
+  forward:(body)=>goSettingsForward(body),
+};
 function refreshSettingsMain(body,animate=false,targetScroll=null){
   const main=body?.querySelector('#setmain');if(!main)return;
   closeAllGlassSelects();
@@ -1718,15 +1972,34 @@ function refreshSettingsMain(body,animate=false,targetScroll=null){
   main.innerHTML=`<div class="set-inner${animate?' setmain-anim':''}">${settingsPane()}</div>`;
   wireSettingsPane(body);
   main.scrollTop=nextScroll;
-  if(nextScroll>0)requestAnimationFrame(()=>{if(main.isConnected)main.scrollTop=nextScroll;});
+  const navBar=body?.querySelector('#set-nav-bar');
+  if(navBar)navBar.classList.toggle('scrolled',nextScroll>4);
+  if(nextScroll>0)requestAnimationFrame(()=>{if(main.isConnected){main.scrollTop=nextScroll;if(navBar)navBar.classList.toggle('scrolled',main.scrollTop>4);}});
 }
 function switchSettingsTab(body,tabId,keepSub=false){
   setTab=tabId;
-  if(!keepSub)setSubPage='';
+  if(!keepSub){
+    setSubPage='';
+    aiPermProfileId='';
+  }
+  if(tabId!=='extensions')window.panvoExtSettingsState?.setSelectedId?.('');
+  if(tabId!=='ai'||setSubPage!=='ai-agent')window.panvoAgentSettingsState?.setState?.('main','');
   body.querySelectorAll('.setitem').forEach(el=>el.classList.toggle('on',el.dataset.tab===tabId));
-  refreshSettingsMain(body,true);
+  pushSettingsNav(body);
+  refreshSettingsMain(body,true,0);
 }
 function wireSettings(body){
+  if(!setNavStack.length){
+    setNavStack=[getSettingsNavSnapshot()];
+    setNavIdx=0;
+  }
+  body.querySelector('#set-nav-back')?.addEventListener('click',()=>goSettingsBack(body));
+  body.querySelector('#set-nav-fwd')?.addEventListener('click',()=>goSettingsForward(body));
+  const main=body.querySelector('#setmain');
+  const navBar=body.querySelector('#set-nav-bar');
+  if(main&&navBar){
+    main.addEventListener('scroll',()=>{navBar.classList.toggle('scrolled',main.scrollTop>4);},{passive:true});
+  }
   body.querySelector('#set-me')?.addEventListener('click',()=>{
     setSearchQuery='';const qIn=body.querySelector('#set-q');if(qIn)qIn.value='';
     switchSettingsTab(body,'about');

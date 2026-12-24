@@ -721,19 +721,18 @@ function freezeWin(W,fast=true,isResize=false){
     api.winBounds(W.id,null);
     return Promise.resolve();
   }
-  const capMs=api?.platform==='win32'?(fast?90:180):(fast?45:100);
+  const capMs=api?.platform==='win32'?(fast?180:280):(fast?240:320);
   W.freezing=Promise.race([api.capture(W.id,fast),new Promise(r=>setTimeout(()=>r(''),capMs))])
     .catch(()=>'')
     .then(async snap=>{
       if(W._freezeGen!==gen)return;
       W.freezing=null;
-      if(snap){
-        W.thumb=snap;W._thumbAt=Date.now();
-        if(W.frozen||W.dragging||W.resizing||W.animating){
-          const img=setWinThumb(W,snap,isResize);
-          if(img?.decode)await img.decode().catch(()=>{});
-          if(W._freezeGen!==gen)return;
-        }
+      const imgSrc=snap||W.thumb||'';
+      if(snap){W.thumb=snap;W._thumbAt=Date.now();}
+      if(imgSrc&&(W.frozen||W.dragging||W.resizing||W.animating)){
+        const img=setWinThumb(W,imgSrc,isResize);
+        if(img?.decode)await img.decode().catch(()=>{});
+        if(W._freezeGen!==gen)return;
       }
       if(W.frozen||W.dragging||W.resizing||W.animating)api.winBounds(W.id,null);
     });
@@ -1091,11 +1090,16 @@ function _layoutViewsNow(){
     ...document.querySelectorAll('#panvo-alerts .panvo-alert'),
   ].map(el=>el.getBoundingClientRect());
   const drawerAvoid=window.panvoAiDrawer?.getAvoidRect?.();
-  const agentAvoid=window.panvoAgentSidebar?.getAvoidRect?.();
   const dockEl=$('#dock');
   const dockTop=dockEl?dockEl.getBoundingClientRect().top:innerHeight-DOCK_SAFE;
   const sorted=[...windows.entries()].filter(([,w])=>!w.minimized&&!w.closing&&!w._closingPrep&&!(w.aiManaged&&w.aiLocation==='drawer'))
     .sort((a,b)=>+a[1].el.style.zIndex-+b[1].el.style.zIndex);
+  const topVisibleWin=sorted[sorted.length-1]?.[1]||null;
+  const sysAppTop=Boolean(!overlayOpen&&!modalOpen&&topVisibleWin&&topVisibleWin.kind==='sys');
+  if(sysAppTop!==window._lastSysAppTop){
+    window._lastSysAppTop=sysAppTop;
+    api.setSystemAppActive?.(sysAppTop);
+  }
   const winRects=new Map();
   sorted.forEach(([,w])=>{winRects.set(w,{z:+w.el.style.zIndex,rect:w.el.getBoundingClientRect()});});
   api.winOrder(sorted.filter(([,w])=>w.kind==='web'&&w.id).map(([,w])=>w.id));
@@ -1123,10 +1127,6 @@ function _layoutViewsNow(){
     let liveW=r.width;
     if(drawerAvoid&&rectsOverlap(drawerAvoid,r)){
       liveW=Math.min(liveW,Math.max(0,Math.floor(drawerAvoid.left-r.left)));
-      if(liveW<120){freezeWin(W,true);return}
-    }
-    if(agentAvoid&&rectsOverlap(agentAvoid,r)){
-      liveW=Math.min(liveW,Math.max(0,Math.floor(agentAvoid.left-r.left)));
       if(liveW<120){freezeWin(W,true);return}
     }
     unfreezeWin(W,{x:r.left,y:r.top,width:liveW,height:safeH});

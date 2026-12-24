@@ -1966,8 +1966,10 @@ function createMcpManager(deps) {
       if (approvalMs >= 10) phases.approvalMs = approvalMs;
       Object.assign(phases, perf);
       pushAuditLog({
-        clientId: client.clientId,
+        clientId: client.clientId || client.id || 'default',
         clientName: client.name,
+        profileId: activeProfileId || resolveClientProfileId(client, auditWinId) || '',
+        partition: (auditWinId != null ? wins.get(auditWinId)?.aiPartition : '') || client.partition || '',
         winId: auditWinId,
         alias: auditAlias,
         tool: name,
@@ -1991,8 +1993,10 @@ function createMcpManager(deps) {
       if (approvalMs >= 10) phases.approvalMs = approvalMs;
       Object.assign(phases, perf);
       pushAuditLog({
-        clientId: client.clientId,
+        clientId: client.clientId || client.id || 'default',
         clientName: client.name,
+        profileId: activeProfileId || resolveClientProfileId(client, errWinId) || '',
+        partition: (errWinId != null ? wins.get(errWinId)?.aiPartition : '') || client.partition || '',
         winId: errWinId,
         alias: errAlias,
         tool: name,
@@ -4347,6 +4351,21 @@ function createMcpManager(deps) {
   function getAuditLogs(filter = {}) {
     const limit = Math.min(200, Math.max(1, Number(filter.limit) || 80));
     let list = auditLogs.slice();
+    if (filter.profileId) {
+      const pid = String(filter.profileId);
+      const profiles = Array.isArray(getStore?.()?.profiles) ? getStore().profiles : [];
+      const prof = profiles.find(p => p && p.id === pid) || null;
+      list = list.filter(x => {
+        if (x.profileId === pid) return true;
+        if (prof?.partition && x.partition && x.partition === prof.partition) return true;
+        if (prof?.ownerClientId && x.clientId === prof.ownerClientId) return true;
+        if (pid === 'ai_panvo_agent' && (x.clientId === 'panvo_agent' || x.partition === 'persist:panvo_ai_agent')) return true;
+        if (pid === 'ai_default' && !x.profileId && x.clientId === 'default') return true;
+        if (pid === 'muse' && (x.clientId === 'muse' || x.clientId === 'ext_bridge')) return true;
+        return false;
+      });
+    }
+    if (filter.partition) list = list.filter(x => x.partition === filter.partition);
     if (filter.clientId) list = list.filter(x => x.clientId === filter.clientId);
     if (filter.clientName) {
       const q = String(filter.clientName).toLowerCase();
@@ -4404,8 +4423,10 @@ function createMcpManager(deps) {
     if (perm === 'deny') {
       try { if (typeof item?.cancel === 'function') item.cancel(); } catch { /* ignore */ }
       pushAuditLog({
-        clientId: client.clientId,
+        clientId: client.clientId || client.id || 'default',
         clientName: client.name,
+        profileId: winObj?.profileId || resolveClientProfileId(client, winId) || '',
+        partition: winObj?.aiPartition || '',
         winId,
         alias: winObj?.aiAlias || null,
         tool: 'ai_download_file',
@@ -4437,8 +4458,10 @@ function createMcpManager(deps) {
         onApproved: () => {
           try { if (typeof item?.resume === 'function') item.resume(); } catch { /* ignore */ }
           pushAuditLog({
-            clientId: client.clientId,
+            clientId: client.clientId || client.id || 'default',
             clientName: client.name,
+            profileId: winObj?.profileId || resolveClientProfileId(client, winId) || '',
+            partition: winObj?.aiPartition || '',
             winId,
             alias: winObj?.aiAlias || null,
             tool: 'ai_download_file',
@@ -4452,8 +4475,10 @@ function createMcpManager(deps) {
         if (!outcome?.approved) {
           try { if (typeof item?.cancel === 'function') item.cancel(); } catch { /* ignore */ }
           pushAuditLog({
-            clientId: client.clientId,
+            clientId: client.clientId || client.id || 'default',
             clientName: client.name,
+            profileId: winObj?.profileId || resolveClientProfileId(client, winId) || '',
+            partition: winObj?.aiPartition || '',
             winId,
             alias: winObj?.aiAlias || null,
             tool: 'ai_download_file',
@@ -4472,6 +4497,8 @@ function createMcpManager(deps) {
     pushAuditLog({
       clientId: entry.clientId || 'ext_bridge',
       clientName: entry.clientName || '扩展桥接',
+      profileId: entry.profileId || ((entry.clientId === 'muse' || entry.clientId === 'ext_bridge' || !entry.clientId) ? 'muse' : ''),
+      partition: entry.partition || '',
       winId: entry.winId ?? null,
       alias: entry.alias || null,
       tool: entry.tool || 'browser_snapshot',

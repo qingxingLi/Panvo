@@ -28,7 +28,9 @@ const {
   scrubSecretFromText,
   streamChatCompletion,
   testProviderConnection,
+  fetchProviderModels,
 } = require('./agent-providers');
+const { initAgentOrb } = require('./agent-orb');
 
 const AGENT_CLIENT_ID = 'panvo_agent';
 const AGENT_PROFILE_ID = 'ai_panvo_agent';
@@ -52,6 +54,13 @@ const ALLOWED_AGENT_TOOLS = new Set([
   'browser_close',
   'browser_request_takeover',
 ]);
+
+const PERSONA_INSTRUCTIONS = {
+  balanced: '作为 Panvo 浏览器内置个人助理，结合无障碍树与网页上下文，以清晰、友好的方式帮助用户读页、检索、整理信息与分步交互。',
+  researcher: '采用深度研究分析师人设：交叉核对网页事实，使用清晰的小标题与要点列表组织结论，并在回答中注明来源页面标题或 URL。',
+  coder: '采用资深软件工程师人设：提供精准的技术方案与带有语言标记的干净代码片段，主动指出边界条件与潜在风险。',
+  concise: '采用极简干练操作员人设：回答直奔主题、以可执行步骤为主，避免冗余寒暄与废话。',
+};
 
 const SYSTEM_PROMPT = [
   'You are Panvo AI, the built-in personal browser assistant inside Panvo Browser.',
@@ -116,6 +125,7 @@ function summarizeToolResult(toolName, rawRes) {
 function createAgentOrchestrator({
   getConfig,
   getApiKey,
+  getMemoryText = () => '',
   getToolDefinitions,
   callMcpTool,
   emitEvent = () => {},
@@ -129,6 +139,7 @@ function createAgentOrchestrator({
     historyMessages = [],
     userMessage = '',
     attachedPage = null,
+    attachedFiles = [],
   }) {
     const cfg = normalizeAgentConfig(getConfig?.() || {});
     const apiKey = String(getApiKey?.() || '').trim();
@@ -136,7 +147,13 @@ function createAgentOrchestrator({
     activeRuns.set(runId, ac);
 
     const tools = buildOpenAiToolsFromMcp(getToolDefinitions?.() || []);
-    const messages = [{ role: 'system', content: SYSTEM_PROMPT }];
+    const personaText = cfg.customSystemPrompt
+      ? cfg.customSystemPrompt
+      : (PERSONA_INSTRUCTIONS[cfg.personaPreset] || '');
+    const memText = cfg.memoryEnabled ? String(getMemoryText?.() || '').trim().slice(0, 4000) : '';
+    const memSection = memText ? `\n\n[Persistent User Memory]\n${memText}` : '';
+    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}`;
+    const messages = [{ role: 'system', content: SYSTEM_PROMPT + runtimeInfo }];
     for (const m of (historyMessages || [])) {
       if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
       if (typeof m.content === 'string' && m.content.trim()) {
@@ -148,7 +165,26 @@ function createAgentOrchestrator({
       const snippet = String(attachedPage.text || '').slice(0, 8000);
       finalUserContent += `\n\n[Attached Single-Shot Page Snapshot]\nTitle: ${attachedPage.title || ''}\nURL: ${attachedPage.url}\nContent:\n${snippet}`;
     }
-    messages.push({ role: 'user', content: finalUserContent });
+    const imageParts = [];
+    if (Array.isArray(attachedFiles) && attachedFiles.length) {
+      for (const f of attachedFiles.slice(0, 6)) {
+        if (!f || !f.name) continue;
+        if (f.kind === 'image' && typeof f.dataUrl === 'string' && f.dataUrl.startsWith('data:image/')) {
+          imageParts.push({ type: 'image_url', image_url: { url: f.dataUrl } });
+          finalUserContent += `\n\n[Attached Image: ${f.name}]`;
+        } else if (typeof f.text === 'string' && f.text.trim()) {
+          finalUserContent += `\n\n[Attached File: ${f.name}]\n${f.text.slice(0, 8000)}`;
+        }
+      }
+    }
+    if (imageParts.length && cfg.provider !== 'anthropic') {
+      messages.push({
+        role: 'user',
+        content: [{ type: 'text', text: finalUserContent }, ...imageParts],
+      });
+    } else {
+      messages.push({ role: 'user', content: finalUserContent });
+    }
 
     const stepsTrace = [];
     let fullAssistantText = '';
@@ -157,7 +193,7 @@ function createAgentOrchestrator({
     emitEvent({ type: 'start', sessionId, runId, model: cfg.model, provider: cfg.provider });
 
     try {
-      while (step < cfg.maxSteps) {
+      while (!cfg.maxSteps || step < cfg.maxSteps) {
         if (ac.signal.aborted) {
           emitEvent({ type: 'stopped', sessionId, runId, step });
           return { ok: false, stopped: true, step, content: fullAssistantText, steps: stepsTrace };
@@ -315,7 +351,9 @@ function initPanvoAgent(ctx) {
     if (!ctx.store.settings || typeof ctx.store.settings !== 'object') {
       ctx.store.settings = {};
     }
+    const prevOrbPos = ctx.store.settings.panvoAgent?.orbPos;
     ctx.store.settings.panvoAgent = normalizeAgentConfig(nextCfg);
+    if (prevOrbPos) ctx.store.settings.panvoAgent.orbPos = prevOrbPos;
     try { ctx.saveStore?.(); } catch {}
     return ctx.store.settings.panvoAgent;
   }
@@ -343,6 +381,7 @@ function initPanvoAgent(ctx) {
     const cfg = getRawAgentConfig();
     return {
       id: AGENT_CLIENT_ID,
+      clientId: AGENT_CLIENT_ID,
       name: cfg.assistantName || 'Panvo AI',
       color: AGENT_COLOR,
       partition: AGENT_PARTITION,
@@ -388,9 +427,38 @@ function initPanvoAgent(ctx) {
     };
   }
 
+  // Memory persistence (local Markdown file in userData, never stores API keys)
+  function getMemoryFilePath() {
+    try { return path.join(app.getPath('userData'), 'panvo-agent-memory.md'); } catch { return ''; }
+  }
+
+  function loadMemoryText() {
+    const fp = getMemoryFilePath();
+    if (!fp || !fs.existsSync(fp)) return '';
+    try { return fs.readFileSync(fp, 'utf8'); } catch { return ''; }
+  }
+
+  function saveMemoryText(content) {
+    const fp = getMemoryFilePath();
+    if (!fp) return false;
+    try {
+      fs.writeFileSync(fp, String(content || '').slice(0, 32000), { encoding: 'utf8', mode: 0o600 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function assertAgentSender(e) {
+    const panelWc = ctx.getAgentPanelWebContents?.();
+    if (panelWc && e?.sender === panelWc) return;
+    ctx.assertMainSender?.(e);
+  }
+
   const orchestrator = createAgentOrchestrator({
     getConfig: () => getRawAgentConfig(),
     getApiKey: () => decryptApiKey(getRawAgentConfig().encryptedApiKey, safeStorage),
+    getMemoryText: () => loadMemoryText(),
     getToolDefinitions: () => ctx.mcpManager?.TOOL_DEFINITIONS || [],
     callMcpTool: async (toolName, args) => {
       if (!ctx.mcpManager || typeof ctx.mcpManager.handleToolCall !== 'function') {
@@ -400,20 +468,36 @@ function initPanvoAgent(ctx) {
     },
     emitEvent: (ev) => {
       try { ctx.sendMain?.('agent-event', ev); } catch {}
+      try {
+        const pwc = ctx.getAgentPanelWebContents?.();
+        if (pwc && !pwc.isDestroyed()) pwc.send('agent-event', ev);
+      } catch {}
+      try { ctx.onAgentOrbEvent?.(ev); } catch {}
     },
   });
 
+  ipcMain.handle('agent:get-ui-prefs', (e) => {
+    assertAgentSender(e);
+    return {
+      ok: true,
+      theme: ctx.store?.settings?.theme || 'auto',
+      lang: ctx.store?.settings?.lang || 'system',
+    };
+  });
+
   ipcMain.handle('agent:get-config', (e) => {
-    ctx.assertMainSender?.(e);
+    assertAgentSender(e);
     return {
       ok: true,
       config: toPublicAgentConfig(getRawAgentConfig()),
       presets: Object.values(PROVIDER_PRESETS),
+      personaDefaults: PERSONA_INSTRUCTIONS,
+      allowedTools: [...ALLOWED_AGENT_TOOLS],
     };
   });
 
   ipcMain.handle('agent:save-config', (e, patch = {}) => {
-    ctx.assertMainSender?.(e);
+    assertAgentSender(e);
     const cur = getRawAgentConfig();
     const next = { ...cur };
     if (typeof patch.provider === 'string') next.provider = patch.provider;
@@ -424,6 +508,11 @@ function initPanvoAgent(ctx) {
     if (typeof patch.shortcut === 'string') next.shortcut = patch.shortcut;
     if (typeof patch.assistantName === 'string') next.assistantName = patch.assistantName;
     if (typeof patch.assistantAvatar === 'string') next.assistantAvatar = patch.assistantAvatar;
+    if (typeof patch.personaPreset === 'string') next.personaPreset = patch.personaPreset;
+    if (typeof patch.customSystemPrompt === 'string') next.customSystemPrompt = patch.customSystemPrompt;
+    if (patch.memoryEnabled !== undefined) next.memoryEnabled = Boolean(patch.memoryEnabled);
+    if (patch.streamingEffect !== undefined) next.streamingEffect = Boolean(patch.streamingEffect);
+    if (patch.autoAttachPage !== undefined) next.autoAttachPage = Boolean(patch.autoAttachPage);
     if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
       const enc = encryptApiKey(patch.apiKey.trim(), safeStorage);
       if (!enc.ok) return { ok: false, errorCode: enc.errorCode, error: enc.error };
@@ -431,18 +520,20 @@ function initPanvoAgent(ctx) {
       next.keyHint = enc.keyHint;
     }
     const saved = saveRawAgentConfig(next);
+    try { ctx.syncAgentOrb?.(); } catch {}
     return { ok: true, config: toPublicAgentConfig(saved) };
   });
 
   ipcMain.handle('agent:clear-key', (e) => {
-    ctx.assertMainSender?.(e);
+    assertAgentSender(e);
     const cur = getRawAgentConfig();
     const saved = saveRawAgentConfig({ ...cur, encryptedApiKey: '', keyHint: '' });
+    try { ctx.syncAgentOrb?.(); } catch {}
     return { ok: true, config: toPublicAgentConfig(saved) };
   });
 
   ipcMain.handle('agent:test-connection', async (e, override = null) => {
-    ctx.assertMainSender?.(e);
+    assertAgentSender(e);
     const cur = getRawAgentConfig();
     const cfg = override && typeof override === 'object'
       ? normalizeAgentConfig({ ...cur, ...override })
@@ -453,8 +544,20 @@ function initPanvoAgent(ctx) {
     return await testProviderConnection({ config: cfg, apiKey: rawKey });
   });
 
+  ipcMain.handle('agent:list-models', async (e, override = null) => {
+    assertAgentSender(e);
+    const cur = getRawAgentConfig();
+    const cfg = override && typeof override === 'object'
+      ? normalizeAgentConfig({ ...cur, ...override })
+      : cur;
+    const rawKey = (override && typeof override.apiKey === 'string' && override.apiKey.trim())
+      ? override.apiKey.trim()
+      : decryptApiKey(cur.encryptedApiKey, safeStorage);
+    return await fetchProviderModels({ config: cfg, apiKey: rawKey });
+  });
+
   ipcMain.handle('agent:list-sessions', (e) => {
-    ctx.assertMainSender?.(e);
+    assertAgentSender(e);
     const list = loadSessions().map(s => ({
       id: s.id,
       title: s.title,
@@ -466,13 +569,13 @@ function initPanvoAgent(ctx) {
   });
 
   ipcMain.handle('agent:get-session', (e, sessionId) => {
-    ctx.assertMainSender?.(e);
+    assertAgentSender(e);
     const hit = loadSessions().find(s => s && s.id === sessionId) || null;
     return { ok: Boolean(hit), session: hit };
   });
 
   ipcMain.handle('agent:create-session', (e, title = '') => {
-    ctx.assertMainSender?.(e);
+    assertAgentSender(e);
     const list = loadSessions();
     const s = createSessionObj(title);
     list.unshift(s);
@@ -481,22 +584,114 @@ function initPanvoAgent(ctx) {
   });
 
   ipcMain.handle('agent:delete-session', (e, sessionId) => {
-    ctx.assertMainSender?.(e);
+    assertAgentSender(e);
     const list = loadSessions().filter(s => s && s.id !== sessionId);
     saveSessions(list);
     return { ok: true };
   });
 
+  ipcMain.handle('agent:rename-session', (e, sessionId, title = '') => {
+    assertAgentSender(e);
+    const nextTitle = String(title || '').trim().slice(0, 60);
+    if (!nextTitle) return { ok: false, error: 'Title cannot be empty' };
+    const list = loadSessions();
+    const hit = list.find(s => s && s.id === sessionId);
+    if (!hit) return { ok: false, error: 'Session not found' };
+    hit.title = nextTitle;
+    hit.updatedAt = Date.now();
+    saveSessions(list);
+    return { ok: true, session: hit };
+  });
+
+  ipcMain.handle('agent:clear-sessions', (e) => {
+    assertAgentSender(e);
+    saveSessions([]);
+    return { ok: true };
+  });
+
+  ipcMain.handle('agent:get-memory', (e) => {
+    assertAgentSender(e);
+    const fp = getMemoryFilePath();
+    const content = loadMemoryText();
+    let updatedAt = 0;
+    try {
+      if (fp && fs.existsSync(fp)) updatedAt = fs.statSync(fp).mtimeMs || 0;
+    } catch {}
+    return {
+      ok: true,
+      enabled: getRawAgentConfig().memoryEnabled !== false,
+      path: fp,
+      content,
+      updatedAt,
+    };
+  });
+
+  ipcMain.handle('agent:save-memory', (e, content = '') => {
+    assertAgentSender(e);
+    const ok = saveMemoryText(content);
+    return { ok, path: getMemoryFilePath(), content: loadMemoryText() };
+  });
+
+  ipcMain.handle('agent:clear-memory', (e) => {
+    assertAgentSender(e);
+    const ok = saveMemoryText('');
+    return { ok, path: getMemoryFilePath(), content: '' };
+  });
+
   ipcMain.handle('agent:feed-current-page', async (e) => {
-    ctx.assertMainSender?.(e);
-    if (typeof ctx.runMuseAction === 'function') {
-      return await ctx.runMuseAction('feedCurrentPage', { extensionId: AGENT_CLIENT_ID });
+    assertAgentSender(e);
+    const orderedIds = String(ctx.lastWinOrderKey || '')
+      .split(',')
+      .map(s => Number(s.trim()))
+      .filter(n => Number.isFinite(n) && n > 0)
+      .reverse();
+    const allIds = [...(ctx.wins?.keys?.() || [])].reverse();
+    const candidates = [];
+    if (ctx.focusedId) candidates.push(ctx.focusedId);
+    for (const id of orderedIds) {
+      if (!candidates.includes(id)) candidates.push(id);
     }
-    return { ok: false, error: '当前没有可分享的活动网页' };
+    for (const id of allIds) {
+      if (!candidates.includes(id)) candidates.push(id);
+    }
+
+    let targetEntry = null;
+    for (const id of candidates) {
+      const entry = ctx.wins?.get?.(id);
+      const wc = entry?.view?.webContents;
+      if (!wc || wc.isDestroyed()) continue;
+      const u = String(wc.getURL?.() || entry.url || '');
+      if (/^https?:\/\//i.test(u)) {
+        targetEntry = entry;
+        break;
+      }
+    }
+
+    if (!targetEntry) {
+      if (typeof ctx.runMuseAction === 'function') {
+        const res = await ctx.runMuseAction('feedCurrentPage', { extensionId: AGENT_CLIENT_ID });
+        if (res?.ok && (res.snapshot || res.page)) {
+          const p = res.page || res.snapshot;
+          return { ok: true, page: p, snapshot: p };
+        }
+        return res;
+      }
+      return { ok: false, error: '当前没有可引用的活动网页' };
+    }
+
+    const fwc = targetEntry.view.webContents;
+    const pageUrl = String(fwc.getURL?.() || targetEntry.url || '');
+    const pageTitle = String(fwc.getTitle?.() || targetEntry.title || pageUrl);
+    let pageText = '';
+    try {
+      pageText = String(await fwc.executeJavaScript('String(document.body?.innerText || "").slice(0, 12000)', true) || '');
+    } catch {}
+    const snapshot = { url: pageUrl, title: pageTitle, text: pageText, singleShot: true };
+    return { ok: true, page: snapshot, snapshot };
   });
 
   ipcMain.handle('agent:send-message', async (e, payload = {}) => {
-    ctx.assertMainSender?.(e);
+    assertAgentSender(e);
     const text = String(payload?.text || '').trim();
     if (!text) return { ok: false, error: '请输入消息内容' };
     const sessions = loadSessions();
@@ -512,6 +707,9 @@ function initPanvoAgent(ctx) {
       role: 'user',
       content: text,
       attachedPage: payload?.attachedPage ? { url: payload.attachedPage.url, title: payload.attachedPage.title } : null,
+      attachedFiles: Array.isArray(payload?.attachedFiles)
+        ? payload.attachedFiles.map(f => ({ name: f.name, kind: f.kind, size: f.size || 0 }))
+        : [],
       ts: Date.now(),
     };
     session.messages.push(userMsg);
@@ -525,6 +723,7 @@ function initPanvoAgent(ctx) {
       historyMessages: historyBefore,
       userMessage: text,
       attachedPage: payload?.attachedPage || null,
+      attachedFiles: Array.isArray(payload?.attachedFiles) ? payload.attachedFiles : [],
     });
 
     const latestSessions = loadSessions();
@@ -548,8 +747,16 @@ function initPanvoAgent(ctx) {
   });
 
   ipcMain.handle('agent:stop', (e, runId = '') => {
-    ctx.assertMainSender?.(e);
+    assertAgentSender(e);
     return { ok: true, stopped: orchestrator.stopRun(runId) };
+  });
+
+  initAgentOrb(ctx, {
+    getConfig: () => toPublicAgentConfig(getRawAgentConfig()),
+    isKeyMissing: () => {
+      const c = toPublicAgentConfig(getRawAgentConfig());
+      return c.keyRequired !== false && !c.hasApiKey;
+    },
   });
 
   Object.assign(ctx, {
@@ -568,6 +775,7 @@ module.exports = {
   AGENT_PROFILE_ID,
   AGENT_PARTITION,
   ALLOWED_AGENT_TOOLS,
+  PERSONA_INSTRUCTIONS,
   buildOpenAiToolsFromMcp,
   createAgentOrchestrator,
   initPanvoAgent,

@@ -510,7 +510,7 @@ function renderFolderPopBody(folderOrId,focusName){
         [t('desktop.menu.openNewWindow'),()=>{closeFolderPop();openWeb(b.url,b.title,true,null,null,false,{newWindow:true})}],
         '-',
         [t('desktop.folder.moveOut'),()=>{removeItemFromFolder(fid,b.id);toast(t('desktop.folder.toastMovedOut',{title:b.title}))},'external-link'],
-        [t('desktop.menu.moveToTrash'),()=>{confirmDlg(t('desktop.menu.moveToTrash'),t('desktop.menu.trashConfirm',{title:b.title}),()=>{removeItemFromFolder(fid,b.id);store.trash.unshift(b);store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);delete store.gridLayout['b:'+b.id];reflowDesktopIcons();save();renderDesktop(true);renderDock();toast(t('desktop.menu.toastTrashed',{title:b.title}));})},'trash-2'],
+        [t('desktop.menu.moveToTrash'),()=>{confirmDlg(t('desktop.menu.moveToTrash'),t('desktop.menu.trashConfirm',{title:b.title}),()=>{removeItemFromFolder(fid,b.id);store.trash.unshift({...b,trashedAt:Date.now(),trashSource:'desktop'});store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);delete store.gridLayout['b:'+b.id];reflowDesktopIcons();save();renderDesktop(true);renderDock();toast(t('desktop.menu.toastTrashed',{title:b.title}));})},'trash-2'],
       ]);
     };
   });
@@ -730,7 +730,7 @@ function renderDesktop(animate){
     attachGridItemDrag(el,item);
     el.querySelector('.badge').onclick=e=>{e.stopPropagation();
       confirmDlg(t('desktop.menu.moveToTrash'),t('desktop.menu.trashConfirm',{title:b.title}),()=>{
-        store.trash.unshift(b);store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);
+        store.trash.unshift({...b,trashedAt:Date.now(),trashSource:'desktop'});store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);
         delete store.gridLayout[key];selectedDeskIds.delete(b.id);reflowDesktopIcons();
         save();renderDesktop(true);renderDock();updateDeskEditBar();toast(t('desktop.menu.toastTrashed',{title:b.title}));});};
     el.oncontextmenu=e=>{e.preventDefault();
@@ -744,7 +744,7 @@ function renderDesktop(animate){
       [t('desktop.menu.changeIcon'),()=>openIconPicker(b)],
       [t('desktop.menu.editLayout'),()=>{setJiggle(true);toast(t('desktop.menu.toastEditIcon'))}],'-',
       [t('desktop.menu.removeFromDesktop'),()=>{b.onDesktop=false;delete store.gridLayout[key];reflowDesktopIcons();save();renderDesktop(true)}],
-      [t('desktop.menu.moveToTrash'),()=>{store.trash.unshift(b);store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);delete store.gridLayout[key];reflowDesktopIcons();save();renderDesktop(true);renderDock()}],
+      [t('desktop.menu.moveToTrash'),()=>{store.trash.unshift({...b,trashedAt:Date.now(),trashSource:'desktop'});store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);delete store.gridLayout[key];reflowDesktopIcons();save();renderDesktop(true);renderDock()}],
     ])};
     d.appendChild(el);
   });
@@ -894,7 +894,7 @@ function attachGridItemDrag(el,item){
       }
       if(lastTarget.toTrash&&item.kind==='icon'){
         const b=item.bookmark;
-        store.trash.unshift(b);store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);
+        store.trash.unshift({...b,trashedAt:Date.now(),trashSource:'desktop'});store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);
         delete store.gridLayout[item.key];
         reflowDesktopIcons();
         save();renderDesktop(true);renderDock();toast(t('desktop.menu.toastTrashed',{title:b.title}));return;

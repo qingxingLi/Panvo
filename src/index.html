@@ -48,12 +48,6 @@
 <div class="overlay" id="launchpad"><div class="zoom">
   <div class="lp-top">
     <div class="lg-search"><input type="search" id="lp-search" placeholder="搜索应用与网站" data-i18n-placeholder="html.lpSearchPlaceholder"><button class="clr" id="lp-clr" aria-label="清除" data-i18n-aria="common.clear">×</button></div>
-    <div class="lp-acts">
-      <button class="lp-act-btn" id="lp-check" title="检测网站有效性 / 扫描重复书签" data-i18n-title="html.lpCheckTitle"></button>
-      <button class="lp-act-btn" id="lp-import" title="导入 Chrome / Safari / Edge HTML 书签" data-i18n-title="html.lpImportTitle"></button>
-      <button class="lp-act-btn" id="lp-export" title="将当前书签导出为通用 HTML 书签文件" data-i18n-title="html.lpExportTitle"></button>
-      <button class="lp-act-btn" id="lp-edit-btn" title="进入编辑模式（多选、排序、拖动到分组、删除）" data-i18n-title="html.lpEditTitle"></button>
-    </div>
   </div>
   <div class="lp-cats-wrap"><div class="lp-cats" id="lp-cats"></div></div>
   <div class="lp-editbar" id="lp-editbar">
@@ -62,6 +56,10 @@
     <button class="lp-eb-btn" id="lp-sel-none" data-i18n="common.cancel">取消</button>
     <button class="lp-eb-btn" id="lp-batch-move" disabled data-i18n="html.lpBatchMove">移动到分组…</button>
     <button class="lp-eb-btn danger" id="lp-batch-del" disabled data-i18n="html.lpBatchDel">移入回收站</button>
+    <span class="lp-eb-sep"></span>
+    <button class="lp-eb-btn" id="lp-check" title="检测网站有效性 / 扫描重复书签" data-i18n-title="html.lpCheckTitle"></button>
+    <button class="lp-eb-btn" id="lp-import" title="导入 Chrome / Safari / Edge HTML 书签" data-i18n-title="html.lpImportTitle"></button>
+    <button class="lp-eb-btn" id="lp-export" title="将当前书签导出为通用 HTML 书签文件" data-i18n-title="html.lpExportTitle"></button>
     <button class="lp-eb-btn primary" id="lp-edit-done" data-i18n="common.done">完成</button>
   </div>
   <div class="lp-privbar" id="lp-privbar">
