@@ -92,7 +92,7 @@ test('settings-view: SHORTCUT_DEFS and SYSTEM_RESERVED_ACCELS adapt for Windows 
   assert.ok(start > 0 && end > start, 'shortcut defs block found');
   const snippet = src.slice(start, end) + '\nthis.__out = { SHORTCUT_DEFS, SYSTEM_RESERVED_ACCELS, checkShortcutOccupancy };';
 
-  const winCtx = vm.createContext({ api: { platform: 'win32' } });
+  const winCtx = vm.createContext({ api: { platform: 'win32' }, t: k => k });
   vm.runInContext(snippet, winCtx);
   const winDefs = Object.fromEntries(winCtx.__out.SHORTCUT_DEFS.map(([id, , def]) => [id, def]));
   assert.equal(winDefs['switch-window'], 'CmdOrCtrl+Tab');
@@ -102,7 +102,7 @@ test('settings-view: SHORTCUT_DEFS and SYSTEM_RESERVED_ACCELS adapt for Windows 
   assert.equal(winCtx.__out.checkShortcutOccupancy('close-window', 'Alt+F4', {})?.type, 'system');
   assert.equal(winCtx.__out.checkShortcutOccupancy('switch-window', 'CmdOrCtrl+Tab', {}), null);
 
-  const macCtx = vm.createContext({ api: { platform: 'darwin' } });
+  const macCtx = vm.createContext({ api: { platform: 'darwin' }, t: k => k });
   vm.runInContext(snippet, macCtx);
   const macDefs = Object.fromEntries(macCtx.__out.SHORTCUT_DEFS.map(([id, , def]) => [id, def]));
   assert.equal(macDefs['switch-window'], 'Alt+Tab');
@@ -359,8 +359,8 @@ test('AI PiP supervisor windows stay below user windows and shift alerts away fr
     assert.ok(Number(w.el.style.zIndex) <= 22, 'all AI PiP z-index values stay <= 22 after compression');
   }
 
-  assert.ok(appSrc.includes("['刷新',()=>refreshDesktopUI(),'rotate-cw']"), 'desktop context menu Refresh uses non-destructive refreshDesktopUI');
-  assert.ok(!appSrc.includes("['刷新',()=>api.hardReload()"), 'desktop context menu Refresh never destroys open windows via hardReload');
+  assert.ok(appSrc.includes("[t('app.desktop.ctxRefresh'),()=>refreshDesktopUI(),'rotate-cw']"), 'desktop context menu Refresh uses non-destructive refreshDesktopUI');
+  assert.ok(!appSrc.includes("()=>api.hardReload()"), 'desktop context menu Refresh never destroys open windows via hardReload');
 });
 
 test('pollMuseActivityOnce excludes composer reply-quote banners from minimized Muse orb status', () => {

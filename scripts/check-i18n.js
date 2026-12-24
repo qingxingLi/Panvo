@@ -203,7 +203,92 @@ for (const fileRel of codeFiles) {
   }
 }
 
-// 4. Ratchet: warn/block newly added hardcoded Chinese UI literals in migrated files (git diff)
+// 4. Anti-regression guard: block hardcoded Chinese UI literals in src/renderer/*.js (except i18n.js) and src/index.html
+const RENDERER_CJK_EXEMPT_FILES = new Set([
+  'src/renderer/i18n.js',
+]);
+
+function stripJsCommentsPreserveLines(srcText) {
+  let out = '';
+  let i = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  let inBlock = false;
+  let inLine = false;
+  while (i < srcText.length) {
+    const ch = srcText[i];
+    const next = srcText[i + 1];
+    if (inLine) {
+      if (ch === '\n') { inLine = false; out += '\n'; }
+      i++;
+      continue;
+    }
+    if (inBlock) {
+      if (ch === '*' && next === '/') { inBlock = false; i += 2; }
+      else { if (ch === '\n') out += '\n'; i++; }
+      continue;
+    }
+    if (inSingle) {
+      out += ch;
+      if (ch === '\\' && i + 1 < srcText.length) { out += next; i += 2; continue; }
+      if (ch === "'" || ch === '\n') inSingle = false;
+      i++;
+      continue;
+    }
+    if (inDouble) {
+      out += ch;
+      if (ch === '\\' && i + 1 < srcText.length) { out += next; i += 2; continue; }
+      if (ch === '"' || ch === '\n') inDouble = false;
+      i++;
+      continue;
+    }
+    if (inTemplate) {
+      out += ch;
+      if (ch === '\\' && i + 1 < srcText.length) { out += next; i += 2; continue; }
+      if (ch === '`') inTemplate = false;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '/') { inLine = true; i += 2; continue; }
+    if (ch === '/' && next === '*') { inBlock = true; i += 2; continue; }
+    if (ch === "'") inSingle = true;
+    else if (ch === '"') inDouble = true;
+    else if (ch === '`') inTemplate = true;
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+const rendererJsFiles = walkFiles('src/renderer', ['.js']);
+for (const fileRel of rendererJsFiles) {
+  if (RENDERER_CJK_EXEMPT_FILES.has(fileRel)) continue;
+  const raw = fs.readFileSync(path.join(ROOT, fileRel), 'utf8');
+  const rawLines = raw.split(/\r?\n/);
+  const strippedLines = stripJsCommentsPreserveLines(raw).split(/\r?\n/);
+  for (let i = 0; i < strippedLines.length; i++) {
+    if (rawLines[i] && rawLines[i].includes('i18n-ignore')) continue;
+    const codeLine = strippedLines[i];
+    if (CJK_RE.test(codeLine)) {
+      errors.push(`[hardcoded-cjk] ${fileRel}:${i + 1} 存在未迁 t() 的硬编码中文: ${codeLine.trim().slice(0, 90)}`);
+    }
+  }
+}
+
+if (fs.existsSync(path.join(ROOT, 'src/index.html'))) {
+  const htmlLines = fs.readFileSync(path.join(ROOT, 'src/index.html'), 'utf8').split(/\r?\n/);
+  for (let i = 0; i < htmlLines.length; i++) {
+    const line = htmlLines[i];
+    if (line.includes('i18n-ignore')) continue;
+    const noComment = line.replace(/<!--.*?-->/g, '');
+    if (CJK_RE.test(noComment) && !/data-i18n/.test(noComment)) {
+      errors.push(`[hardcoded-cjk] src/index.html:${i + 1} 存在缺少 data-i18n* 的硬编码中文: ${noComment.trim().slice(0, 90)}`);
+    }
+  }
+}
+
+// 5. Ratchet: warn/block newly added hardcoded Chinese UI literals in migrated shared files (git diff)
 const MIGRATED_RATCHET_FILES = [
   'src/shared/i18n-core.js',
 ];
@@ -229,7 +314,7 @@ try {
 } catch {}
 
 console.log(
-  `check-i18n: validated ${localeFiles.length} locales (${Object.keys(baseFlat).length} base keys), ${checkedKeyRefs} key references.`
+  `check-i18n: validated ${localeFiles.length} locales (${Object.keys(baseFlat).length} base keys), ${checkedKeyRefs} key references, ${rendererJsFiles.length - RENDERER_CJK_EXEMPT_FILES.size} renderer JS + index.html (0 hardcoded UI CJK).`
 );
 for (const w of warnings) console.warn(`  [WARN] ${w}`);
 if (errors.length) {

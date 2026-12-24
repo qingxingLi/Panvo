@@ -121,17 +121,17 @@
   function renderSummaryChips(x){
     const on = x.enabled !== false;
     const permTxt = x.permMode === 'sites'
-      ? `仅 ${(x.permSites || []).length} 个网站`
-      : '全局生效';
+      ? t('settings.ext.permSitesCount', { count: (x.permSites || []).length })
+      : t('settings.ext.permAll');
     const pinTxt = x.pinMode === 'global'
-      ? '全局固定'
-      : (x.pinMode === 'sites' ? `固定 ${(x.pinSites || []).length} 站` : '不固定');
+      ? t('settings.ext.pinGlobal')
+      : (x.pinMode === 'sites' ? t('settings.ext.pinSitesCount', { count: (x.pinSites || []).length }) : t('settings.ext.pinNone'));
     const activeCmds = (Array.isArray(x.commands) ? x.commands : []).filter(c => c && c.shortcut);
     const firstSc = activeCmds.length ? formatAcceleratorLabel(activeCmds[0].shortcut) : formatAcceleratorLabel(x.shortcut);
-    const scTxt = activeCmds.length > 1 ? `${firstSc} 等 ${activeCmds.length} 项` : firstSc;
+    const scTxt = activeCmds.length > 1 ? t('settings.ext.shortcutsMore', { first: firstSc, count: activeCmds.length }) : firstSc;
     return `
       <span class="ext-status-dot ${on ? '' : 'off'}"></span>
-      <span>${on ? '运行中' : '已关闭'}</span>
+      <span>${esc(on ? t('settings.ext.statusRunning') : t('settings.ext.statusDisabled'))}</span>
       <span class="ext-chip ${x.permMode === 'all' && on ? 'accent' : ''}">${esc(permTxt)}</span>
       <span class="ext-chip">${esc(pinTxt)}</span>
       ${scTxt ? `<span class="ext-chip kbd">${esc(scTxt)}</span>` : ''}
@@ -163,12 +163,12 @@
         </div>
         <span class="ext-site-check">${checked ? svg('check', 12) : ''}</span>
       </div>`;
-    }).join('') : `<div style="padding:14px 8px;text-align:center;font-size:12px;color:var(--muted)">桌面和启动台暂无匹配站点，可直接在上方输入域名添加</div>`;
+    }).join('') : `<div style="padding:14px 8px;text-align:center;font-size:12px;color:var(--muted)">${esc(t('settings.ext.noMatchingSites'))}</div>`;
 
     return `<div class="ext-site-picker" data-picker-kind="${kind}">
       <div class="ext-site-add-bar">
-        <input class="ext-site-add-in" data-site-input="${kind}" value="${esc(query || '')}" placeholder="搜索桌面/启动台网站，或输入域名如 github.com 添加…">
-        <button type="button" class="btn sm" data-site-add="${kind}">添加</button>
+        <input class="ext-site-add-in" data-site-input="${kind}" value="${esc(query || '')}" placeholder="${esc(t('settings.ext.siteSearchPlaceholder'))}">
+        <button type="button" class="btn sm" data-site-add="${kind}">${esc(t('common.add'))}</button>
       </div>
       <div class="ext-site-list">${rowsHtml}</div>
     </div>`;
@@ -196,8 +196,8 @@
       </div>
     `).join('') : `
       <div class="ext-empty-box">
-        <div>${list.length ? '未找到匹配的已安装插件' : '尚未安装任何拓展插件'}</div>
-        ${!list.length ? `<button type="button" class="btn pri sm" id="ext-empty-store">前往 Panvo 商店挑选</button>` : ''}
+        <div>${esc(list.length ? t('settings.ext.emptyFiltered') : t('settings.ext.emptyNone'))}</div>
+        ${!list.length ? `<button type="button" class="btn pri sm" id="ext-empty-store">${esc(t('settings.ext.goStorePick'))}</button>` : ''}
       </div>
     `;
     return `
@@ -205,25 +205,25 @@
         <div class="ext-mgr-toolbar">
           <div class="ext-mgr-search-box">
             <span class="ext-search-ic">${svg('search', 14)}</span>
-            <input class="ext-mgr-search" id="ext-mgr-search" value="${esc(extSearchQuery)}" placeholder="搜索已安装插件…">
+            <input class="ext-mgr-search" id="ext-mgr-search" value="${esc(extSearchQuery)}" placeholder="${esc(t('settings.ext.searchPlaceholder'))}">
           </div>
-          <button type="button" class="btn pri sm" id="ext-mgr-store">${svg('plus', 14)}Panvo 商店</button>
+          <button type="button" class="btn pri sm" id="ext-mgr-store">${svg('plus', 14)}${esc(t('topbar.store'))}</button>
           <div class="ext-inst-dd">
-            <button type="button" class="btn sm" id="ext-mgr-inst-btn">安装本地 ▾</button>
+            <button type="button" class="btn sm" id="ext-mgr-inst-btn">${esc(t('settings.ext.installLocal'))} ▾</button>
             <div class="ext-inst-menu" id="ext-mgr-inst-menu">
-              <button type="button" class="ext-inst-item" data-inst-act="zip">${svg('file-archive', 14)}安装 ZIP / CRX 压缩包</button>
-              <button type="button" class="ext-inst-item" data-inst-act="dir">${svg('folder-open', 14)}加载已解压目录</button>
+              <button type="button" class="ext-inst-item" data-inst-act="zip">${svg('file-archive', 14)}${esc(t('settings.ext.installZip'))}</button>
+              <button type="button" class="ext-inst-item" data-inst-act="dir">${svg('folder-open', 14)}${esc(t('settings.ext.loadUnpacked'))}</button>
             </div>
           </div>
         </div>
-        <div class="set-sec">AI 容器</div>
+        <div class="set-sec">${esc(t('settings.ext.secAiContainer'))}</div>
         <div class="setgroup">
           <div class="setrow">
-            <span class="set-lbl">在 AI 容器窗口中启用插件</span><div class="sp"></div>
+            <span class="set-lbl">${esc(t('settings.ext.allowInAiContainer'))}</span><div class="sp"></div>
             <div class="set-ctl"><div class="gswitch ${store?.settings?.extAllowInAiContainer === true ? 'on' : ''}" id="ext-opt-ai-container" role="switch" aria-checked="${store?.settings?.extAllowInAiContainer === true}"><i></i></div></div>
           </div>
         </div>
-        <div class="set-sec">已安装插件（${list.length}）</div>
+        <div class="set-sec">${esc(t('settings.ext.installedCount', { count: list.length }))}</div>
         <div class="setgroup ext-app-list">${rowsHtml}</div>
       </div>
     `;
@@ -238,8 +238,8 @@
     return `
       <div class="ext-mgr-wrap">
         <div class="set-sub-hd" style="margin-bottom:0">
-          <button type="button" class="set-back" id="ext-detail-back">${svg('chevron-left', 15)}<span>拓展插件</span></button>
-          <h3>插件详情</h3>
+          <button type="button" class="set-back" id="ext-detail-back">${svg('chevron-left', 15)}<span>${esc(t('settings.tabs.extensions'))}</span></button>
+          <h3>${esc(t('settings.ext.detailTitle'))}</h3>
         </div>
 
         <div class="setgroup ext-hero-card">
@@ -249,45 +249,45 @@
               <div class="ext-hero-title">${esc(x.name)}</div>
               <div class="ext-hero-sub">
                 <span class="ext-status-dot ${on ? '' : 'off'}"></span>
-                <span>${on ? '运行中' : '已关闭'}</span>
+                <span>${esc(on ? t('settings.ext.statusRunning') : t('settings.ext.statusDisabled'))}</span>
                 ${x.version ? `<span>· v${esc(x.version)}</span>` : ''}
               </div>
               ${x.description ? `<div class="ext-hero-desc" title="${esc(x.description)}">${esc(x.description)}</div>` : ''}
             </div>
           </div>
           <div class="ext-hero-actions">
-            <button type="button" class="btn sm" id="ext-act-details">${svg('external-link', 13)}打开详情页</button>
-            <button type="button" class="btn sm" id="ext-act-toggle-en">${on ? '关闭' : '重新启用'}</button>
-            <button type="button" class="btn danger sm" id="ext-act-remove">移除</button>
+            <button type="button" class="btn sm" id="ext-act-details">${svg('external-link', 13)}${esc(t('settings.ext.openDetails'))}</button>
+            <button type="button" class="btn sm" id="ext-act-toggle-en">${esc(on ? t('settings.ext.disable') : t('settings.ext.reEnable'))}</button>
+            <button type="button" class="btn danger sm" id="ext-act-remove">${esc(t('settings.ext.remove'))}</button>
           </div>
         </div>
 
-        <div class="set-sec">权限</div>
+        <div class="set-sec">${esc(t('settings.ext.secPermissions'))}</div>
         <div class="setgroup">
           <div class="setrow">
-            <span class="set-lbl">生效范围</span><div class="sp"></div>
+            <span class="set-lbl">${esc(t('settings.ext.effectiveScope'))}</span><div class="sp"></div>
             <div class="ext-seg">
-              <button type="button" class="ext-seg-btn ${permMode === 'all' ? 'on' : ''}" data-perm-mode="all">全局生效</button>
-              <button type="button" class="ext-seg-btn ${permMode === 'sites' ? 'on' : ''}" data-perm-mode="sites">选择网站生效</button>
+              <button type="button" class="ext-seg-btn ${permMode === 'all' ? 'on' : ''}" data-perm-mode="all">${esc(t('settings.ext.permAll'))}</button>
+              <button type="button" class="ext-seg-btn ${permMode === 'sites' ? 'on' : ''}" data-perm-mode="sites">${esc(t('settings.ext.permSites'))}</button>
             </div>
           </div>
           ${permMode === 'sites' ? renderSiteAppPicker('perm', x.permSites || [], permSiteQuery) : ''}
         </div>
 
-        <div class="set-sec">插件固定</div>
+        <div class="set-sec">${esc(t('settings.ext.secPin'))}</div>
         <div class="setgroup">
           <div class="setrow">
-            <span class="set-lbl">窗口顶栏固定</span><div class="sp"></div>
+            <span class="set-lbl">${esc(t('settings.ext.topbarPin'))}</span><div class="sp"></div>
             <div class="ext-seg">
-              <button type="button" class="ext-seg-btn ${pinMode === 'global' ? 'on' : ''}" data-pin-mode="global">全局固定</button>
-              <button type="button" class="ext-seg-btn ${pinMode === 'sites' ? 'on' : ''}" data-pin-mode="sites">选择网站</button>
-              <button type="button" class="ext-seg-btn ${pinMode === 'none' ? 'on' : ''}" data-pin-mode="none">不固定</button>
+              <button type="button" class="ext-seg-btn ${pinMode === 'global' ? 'on' : ''}" data-pin-mode="global">${esc(t('settings.ext.pinGlobal'))}</button>
+              <button type="button" class="ext-seg-btn ${pinMode === 'sites' ? 'on' : ''}" data-pin-mode="sites">${esc(t('settings.ext.pinSites'))}</button>
+              <button type="button" class="ext-seg-btn ${pinMode === 'none' ? 'on' : ''}" data-pin-mode="none">${esc(t('settings.ext.pinNone'))}</button>
             </div>
           </div>
           ${pinMode === 'sites' ? renderSiteAppPicker('pin', x.pinSites || [], pinSiteQuery) : ''}
         </div>
 
-        <div class="set-sec">快捷键（${cmdList.length}）</div>
+        <div class="set-sec">${esc(t('settings.ext.secShortcuts', { count: cmdList.length }))}</div>
         <div class="setgroup">
           ${cmdList.length ? cmdList.map(c => {
             const toks = formatAcceleratorTokens(c.shortcut);
@@ -295,46 +295,46 @@
             return `<div class="setrow ext-cmd-row">
               <span class="ext-cmd-desc">${esc(c.description || c.name)}</span>
               <div class="ext-cmd-ctl">
-                <button type="button" class="ext-kbd-rec" data-cmd-rec="${esc(c.name)}" title="点击后按下组合键录制，按 Esc 取消">
-                  ${toks.length ? toks.map(k => `<span class="ext-kbd-cap">${esc(k)}</span>`).join('') : '<span style="color:var(--muted)">未设置</span>'}
+                <button type="button" class="ext-kbd-rec" data-cmd-rec="${esc(c.name)}" title="${esc(t('settings.ext.shortcutRecordTitle'))}">
+                  ${toks.length ? toks.map(k => `<span class="ext-kbd-cap">${esc(k)}</span>`).join('') : `<span style="color:var(--muted)">${esc(t('settings.ext.shortcutUnset'))}</span>`}
                 </button>
-                ${c.shortcut ? `<button type="button" class="ext-kbd-clear" data-cmd-clear="${esc(c.name)}" title="清除快捷键">${svg('x', 13)}</button>` : ''}
+                ${c.shortcut ? `<button type="button" class="ext-kbd-clear" data-cmd-clear="${esc(c.name)}" title="${esc(t('settings.ext.shortcutClearTitle'))}">${svg('x', 13)}</button>` : ''}
                 <select class="ext-scope-sel" data-cmd-scope="${esc(c.name)}" ${c.shortcut ? '' : 'disabled'}>
-                  <option value="in_app" ${scopeVal === 'in_app' ? 'selected' : ''}>在 Panvo 内</option>
-                  <option value="global" ${scopeVal === 'global' ? 'selected' : ''}>全局生效</option>
+                  <option value="in_app" ${scopeVal === 'in_app' ? 'selected' : ''}>${esc(t('settings.ext.scopeInApp'))}</option>
+                  <option value="global" ${scopeVal === 'global' ? 'selected' : ''}>${esc(t('settings.ext.scopeGlobal'))}</option>
                 </select>
               </div>
             </div>`;
-          }).join('') : `<div class="setrow" style="color:var(--muted)">该插件未声明快捷键命令</div>`}
+          }).join('') : `<div class="setrow" style="color:var(--muted)">${esc(t('settings.ext.noShortcuts'))}</div>`}
         </div>
 
-        <div class="set-sec">其他</div>
+        <div class="set-sec">${esc(t('settings.ext.secOther'))}</div>
         <div class="setgroup">
           <div class="setrow">
-            <span class="set-lbl">运行隔离角色</span><div class="sp"></div>
+            <span class="set-lbl">${esc(t('settings.ext.isolationRole'))}</span><div class="sp"></div>
             <div class="set-ctl">
               <select class="setsel" id="ext-opt-role">
-                <option value="auto" ${(x.policyRole || 'auto') === 'auto' ? 'selected' : ''}>自动判断（当前：${x.role === 'ai_isolated' ? 'AI 隔离容器' : '普通插件'}）</option>
-                <option value="ai_isolated" ${x.policyRole === 'ai_isolated' ? 'selected' : ''}>AI 助理（严格隔离容器）</option>
-                <option value="standard" ${x.policyRole === 'standard' ? 'selected' : ''}>普通插件（读取当前页）</option>
+                <option value="auto" ${(x.policyRole || 'auto') === 'auto' ? 'selected' : ''}>${esc(t('settings.ext.roleAuto', { current: x.role === 'ai_isolated' ? t('settings.ext.roleAiContainer') : t('settings.ext.roleNormal') }))}</option>
+                <option value="ai_isolated" ${x.policyRole === 'ai_isolated' ? 'selected' : ''}>${esc(t('settings.ext.roleAiIsolated'))}</option>
+                <option value="standard" ${x.policyRole === 'standard' ? 'selected' : ''}>${esc(t('settings.ext.roleStandard'))}</option>
               </select>
             </div>
           </div>
           ${x.hasSidePanel ? `
             <div class="setrow">
-              <span class="set-lbl">扩展小窗</span><div class="sp"></div>
+              <span class="set-lbl">${esc(t('settings.ext.sidePanel'))}</span><div class="sp"></div>
               <div class="set-ctl"><div class="gswitch ${x.sidePanelEnabled ? 'on' : ''}" id="ext-opt-sidepanel" role="switch" aria-checked="${!!x.sidePanelEnabled}"><i></i></div></div>
             </div>
           ` : ''}
           <div class="setrow">
-            <span class="set-lbl">在无痕窗口中启用</span><div class="sp"></div>
+            <span class="set-lbl">${esc(t('settings.ext.allowIncognito'))}</span><div class="sp"></div>
             <div class="set-ctl"><div class="gswitch ${x.allowIncognito ? 'on' : ''}" id="ext-opt-incog" role="switch" aria-checked="${!!x.allowIncognito}"><i></i></div></div>
           </div>
           <div class="setrow">
-            <span class="set-lbl">扩展 ID</span><div class="sp"></div>
+            <span class="set-lbl">${esc(t('settings.ext.extensionId'))}</span><div class="sp"></div>
             <div class="set-ctl" style="gap:8px">
               <span class="ext-id-code" title="${esc(x.id)}">${esc(x.id)}</span>
-              <button type="button" class="btn sm" id="ext-copy-id">复制</button>
+              <button type="button" class="btn sm" id="ext-copy-id">${esc(t('settings.ext.copy'))}</button>
             </div>
           </div>
         </div>
@@ -343,12 +343,14 @@
   }
 
   window.renderExtSettingsPane = function(){
-    return `<h3>拓展插件</h3><div id="ext-mgr-root"><div class="setgroup"><div class="setrow" style="color:var(--muted)">正在读取…</div></div></div>`;
+    return `<h3>${esc(t('settings.tabs.extensions'))}</h3><div id="ext-mgr-root"><div class="setgroup"><div class="setrow" style="color:var(--muted)">${esc(t('common.loading'))}</div></div></div>`;
   };
 
   window.wireExtSettingsPane = function(main){
     const root = main.querySelector('#ext-mgr-root');
     if (!root) return;
+    let suppressRefreshUntil = 0;
+    const holdSwitchAnim = () => { suppressRefreshUntil = Date.now() + 480; };
     const syncUi = () => {
       if (typeof syncAllExtUiState === 'function') syncAllExtUiState();
       else if (typeof refreshAllPinnedExtBars === 'function') refreshAllPinnedExtBars();
@@ -411,12 +413,12 @@
             const act = btn.dataset.instAct;
             if (act === 'zip') {
               const r = await api.installZipExt().catch(() => null);
-              if (r?.ok) { toast('已安装扩展：' + r.name); syncUi(); reload(); }
-              else if (r?.error) toast('安装失败：' + r.error);
+              if (r?.ok) { toast(t('settings.ext.toastInstalled', { name: r.name })); syncUi(); reload(); }
+              else if (r?.error) toast(t('settings.ext.toastInstallFailed', { error: r.error }));
             } else if (act === 'dir') {
               const r = await api.loadExtensionDir().catch(() => null);
-              if (r?.ok) { toast('已加载扩展：' + r.name); syncUi(); reload(); }
-              else if (r?.error) toast('加载失败：' + r.error);
+              if (r?.ok) { toast(t('settings.ext.toastLoaded', { name: r.name })); syncUi(); reload(); }
+              else if (r?.error) toast(t('settings.ext.toastLoadFailed', { error: r.error }));
             }
           };
         });
@@ -425,13 +427,14 @@
       root.querySelector('#ext-opt-ai-container')?.addEventListener('click', (e) => {
         const sw = e.currentTarget;
         const next = !sw.classList.contains('on');
+        holdSwitchAnim();
         sw.classList.toggle('on', next);
         sw.setAttribute('aria-checked', String(next));
         store.settings = store.settings || {};
         store.settings.extAllowInAiContainer = next;
         if (typeof save === 'function') save();
-        toast(next ? '已开启 AI 容器拓展插件' : '已关闭 AI 容器拓展插件');
-        syncUi();
+        toast(t(next ? 'settings.ext.toastAiContainerOn' : 'settings.ext.toastAiContainerOff'));
+        if (typeof refreshAllPinnedExtBars === 'function') refreshAllPinnedExtBars();
       });
 
       root.querySelectorAll('[data-open-ext]').forEach(row => {
@@ -448,7 +451,7 @@
     const wireLevel2 = (ext) => {
       const updatePolicy = async (patch, msg) => {
         const r = await api.updateExtPolicy?.(ext.id, patch).catch(() => null);
-        if (!r?.ok) { toast('保存失败：' + (r?.error || '')); return; }
+        if (!r?.ok) { toast(t('settings.ext.toastSaveFailed', { error: r?.error || '' })); return; }
         if (msg) toast(msg);
         syncUi();
         await reload();
@@ -461,14 +464,14 @@
 
       root.querySelector('#ext-act-details')?.addEventListener('click', async () => {
         const r = await api.openExtDetails?.(ext.id).catch(() => null);
-        if (!r?.ok) toast('该插件未提供详情页或选项页');
+        if (!r?.ok) toast(t('settings.ext.toastNoDetails'));
       });
 
       root.querySelector('#ext-act-toggle-en')?.addEventListener('click', async () => {
         const next = ext.enabled === false;
         const r = await api.setExtEnabled?.(ext.id, next).catch(() => null);
-        if (!r?.ok) { toast('操作失败：' + (r?.error || '')); return; }
-        toast(next ? `已启用「${ext.name}」` : `已关闭「${ext.name}」`);
+        if (!r?.ok) { toast(t('settings.ext.toastActionFailed', { error: r?.error || '' })); return; }
+        toast(t(next ? 'settings.ext.toastEnabled' : 'settings.ext.toastDisabled', { name: ext.name }));
         syncUi();
         await reload();
       });
@@ -477,11 +480,11 @@
         const r = await api.removeExtension(ext.id, ext.path || '').catch(() => null);
         if (r?.ok) {
           selectedExtId = '';
-          toast(`「${ext.name}」已移入回收站，可随时恢复`);
+          toast(t('settings.ext.toastMovedToTrash', { name: ext.name }));
           syncUi();
           await reload();
         } else {
-          toast('移除失败：' + (r?.error || ''));
+          toast(t('settings.ext.toastRemoveFailed', { error: r?.error || '' }));
         }
       });
 
@@ -504,12 +507,12 @@
         const addBtn = root.querySelector(`[data-site-add="${kind}"]`);
         const doAdd = () => {
           const host = normalizeHostInput(input?.value || '');
-          if (!host) { toast('请输入有效域名，例如 github.com'); return; }
+          if (!host) { toast(t('settings.ext.toastInvalidDomain')); return; }
           const curList = Array.isArray(ext[field]) ? ext[field].slice() : [];
           if (!curList.includes(host)) curList.push(host);
           if (kind === 'perm') permSiteQuery = '';
           else pinSiteQuery = '';
-          updatePolicy({ [field]: curList }, `已添加 ${host}`);
+          updatePolicy({ [field]: curList }, t('settings.ext.toastSiteAdded', { host }));
         };
         if (input) {
           input.oninput = () => {
@@ -553,13 +556,13 @@
             if (e.key === 'Escape') { cleanup(); renderNow(); return; }
             if (e.key === 'Backspace' || e.key === 'Delete') {
               cleanup();
-              updatePolicy({ commandUpdate: { name: cmdName, shortcut: '' } }, '已清除快捷键');
+              updatePolicy({ commandUpdate: { name: cmdName, shortcut: '' } }, t('settings.ext.toastShortcutCleared'));
               return;
             }
             const acc = buildAcceleratorFromEvent(e);
             if (!acc) return;
             cleanup();
-            updatePolicy({ commandUpdate: { name: cmdName, shortcut: acc } }, `已绑定快捷键 ${formatAcceleratorLabel(acc)}`);
+            updatePolicy({ commandUpdate: { name: cmdName, shortcut: acc } }, t('settings.ext.toastShortcutBound', { shortcut: formatAcceleratorLabel(acc) }));
           };
           const cleanup = () => {
             window.removeEventListener('keydown', onKey, true);
@@ -568,7 +571,7 @@
           cleanup._btn = recBtn;
           activeRecCleanup = cleanup;
           recBtn.classList.add('recording');
-          recBtn.textContent = '请按下组合键…';
+          recBtn.textContent = t('settings.ext.shortcutRecording');
           window.addEventListener('keydown', onKey, true);
         };
       });
@@ -576,22 +579,22 @@
       root.querySelectorAll('[data-cmd-clear]').forEach(btn => {
         btn.onclick = () => {
           if (activeRecCleanup) activeRecCleanup();
-          updatePolicy({ commandUpdate: { name: btn.dataset.cmdClear, shortcut: '' } }, '已清除快捷键');
+          updatePolicy({ commandUpdate: { name: btn.dataset.cmdClear, shortcut: '' } }, t('settings.ext.toastShortcutCleared'));
         };
       });
 
       root.querySelectorAll('[data-cmd-scope]').forEach(sel => {
         sel.onchange = () => {
           const scope = sel.value === 'global' ? 'global' : 'in_app';
-          updatePolicy({ commandUpdate: { name: sel.dataset.cmdScope, scope } }, scope === 'global' ? '已设为系统全局快捷键' : '已设为仅 Panvo 内生效');
+          updatePolicy({ commandUpdate: { name: sel.dataset.cmdScope, scope } }, t(scope === 'global' ? 'settings.ext.toastScopeGlobal' : 'settings.ext.toastScopeInApp'));
         };
       });
 
       root.querySelector('#ext-opt-role')?.addEventListener('change', async (e) => {
         const role = e.currentTarget.value;
         const r = await api.setExtRole?.(ext.id, role).catch(() => null);
-        if (r && r.ok === false) { toast('操作失败：' + (r.error || '')); return; }
-        toast(r?.role === 'ai_isolated' ? '已设为 AI 助理（严格隔离容器）' : '已设为普通插件（可读取当前页）');
+        if (r && r.ok === false) { toast(t('settings.ext.toastActionFailed', { error: r.error || '' })); return; }
+        toast(t(r?.role === 'ai_isolated' ? 'settings.ext.toastRoleAi' : 'settings.ext.toastRoleStandard'));
         syncUi();
         await reload();
       });
@@ -599,25 +602,47 @@
       root.querySelector('#ext-opt-sidepanel')?.addEventListener('click', async (e) => {
         const sw = e.currentTarget;
         const next = !sw.classList.contains('on');
+        holdSwitchAnim();
+        sw.classList.toggle('on', next);
+        sw.setAttribute('aria-checked', String(next));
         const r = await api.setExtSidePanelEnabled?.(ext.id, next).catch(() => null);
-        if (r && r.ok === false) { toast('操作失败：' + (r.error || '')); return; }
-        toast(next ? '已开启扩展小窗' : '已关闭扩展小窗');
-        syncUi();
-        await reload();
+        if (r && r.ok === false) {
+          sw.classList.toggle('on', !next);
+          sw.setAttribute('aria-checked', String(!next));
+          toast(t('settings.ext.toastActionFailed', { error: r.error || '' }));
+          return;
+        }
+        ext.sidePanelEnabled = next;
+        toast(t(next ? 'settings.ext.toastSidePanelOn' : 'settings.ext.toastSidePanelOff'));
+        if (typeof refreshAllPinnedExtBars === 'function') refreshAllPinnedExtBars();
       });
 
-      root.querySelector('#ext-opt-incog')?.addEventListener('click', (e) => {
-        const next = !e.currentTarget.classList.contains('on');
-        updatePolicy({ allowIncognito: next });
+      root.querySelector('#ext-opt-incog')?.addEventListener('click', async (e) => {
+        const sw = e.currentTarget;
+        const next = !sw.classList.contains('on');
+        holdSwitchAnim();
+        sw.classList.toggle('on', next);
+        sw.setAttribute('aria-checked', String(next));
+        const r = await api.updateExtPolicy?.(ext.id, { allowIncognito: next }).catch(() => null);
+        if (!r?.ok) {
+          sw.classList.toggle('on', !next);
+          sw.setAttribute('aria-checked', String(!next));
+          toast(t('settings.ext.toastSaveFailed', { error: r?.error || '' }));
+          return;
+        }
+        ext.allowIncognito = next;
+        if (typeof refreshAllPinnedExtBars === 'function') refreshAllPinnedExtBars();
       });
 
       root.querySelector('#ext-copy-id')?.addEventListener('click', () => {
-        navigator.clipboard?.writeText(ext.id).then(() => toast('已复制扩展 ID')).catch(() => {});
+        navigator.clipboard?.writeText(ext.id).then(() => toast(t('settings.ext.toastIdCopied'))).catch(() => {});
       });
     };
 
     window._refreshExtSettings = () => {
-      if (root.isConnected && setTab === 'extensions') reload();
+      if (!root.isConnected || setTab !== 'extensions') return;
+      if (Date.now() < suppressRefreshUntil) return;
+      reload();
     };
     reload();
   };

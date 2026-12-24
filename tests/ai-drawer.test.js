@@ -784,6 +784,11 @@ test('Regression 12: ai-drawer renders clickable Muse unread alert card in #panv
       : null,
   };
 
+  const i18nCore = require('../src/shared/i18n-core');
+  const zhCatalog = JSON.parse(fs.readFileSync(path.join(__dirname, '../src/locales/zh-CN.json'), 'utf8'));
+  const rt = i18nCore.createI18n({ catalogs: { 'zh-CN': zhCatalog }, preference: 'zh-CN' });
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
   const sandbox = {
     window: {},
     document: {
@@ -791,6 +796,8 @@ test('Regression 12: ai-drawer renders clickable Muse unread alert card in #panv
       createElement: (tag) => makeElem(tag),
       addEventListener: () => {},
     },
+    t: (k, vars) => rt.t(k, vars),
+    esc,
     api: {
       onMuseSetupEvent: (cb) => { museEventCb = cb; return () => {}; },
       toggleExtDrawer: (opts) => { toggleCalls.push(opts); },

@@ -72,13 +72,13 @@
 
   function statusMeta(w){
     if(w.aiWaitingUser||pendingTakeoverWins.has(w.id)){
-      return {cls:'waiting',label:'等待用户'};
+      return {cls:'waiting',label:t('aiDrawer.status.waiting')};
     }
     const hud=workingHudText.get(w.id);
     if(hud){
       return {cls:'working',label:hud};
     }
-    return {cls:'idle',label:'待命'};
+    return {cls:'idle',label:t('aiDrawer.status.idle')};
   }
 
   function renderDrawer(){
@@ -98,7 +98,7 @@
     });
     const canCollapse=desktopItems.length>0;
 
-    const batchLabel=canCollapse?'全部收进抽屉':(canRestore?'恢复桌面固定窗':'全部收进抽屉');
+    const batchLabel=canCollapse?t('aiDrawer.collapseAll'):(canRestore?t('aiDrawer.restoreDesktop'):t('aiDrawer.collapseAll'));
     const batchDisabled=!canCollapse&&!canRestore;
 
     const escFn=typeof esc==='function'?esc:(s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
@@ -106,9 +106,9 @@
     const cardsHtml=drawerItems.length
       ? drawerItems.map(({key,w})=>{
           const st=statusMeta(w);
-          const owner=w.aiOwnerClientName||'AI 协同';
+          const owner=w.aiOwnerClientName||t('aiDrawer.ownerFallback');
           const color=w.aiOwnerColor||'#06b6d4';
-          const title=w.aiAlias?`${w.aiAlias} · ${w.title||'AI 窗口'}`:(w.title||w.url||'AI 协同窗口');
+          const title=w.aiAlias?`${w.aiAlias} · ${w.title||t('aiDrawer.winFallback')}`:(w.title||w.url||t('aiDrawer.collabWinFallback'));
           const fav=w.favicon&&/^(https?:|data:|file:)/i.test(w.favicon)
             ? `<img class="aid-fav" src="${escFn(w.favicon)}" alt="">`
             : `<span class="aid-dot" style="background:${escFn(color)}"></span>`;
@@ -124,30 +124,30 @@
               </div>
             </div>
             <div class="aid-card-acts">
-              <button type="button" class="aid-act danger" data-aid-close="${w.id}" title="关闭 AI 窗口">×</button>
+              <button type="button" class="aid-act danger" data-aid-close="${w.id}" title="${escFn(t('aiDrawer.closeWinTitle'))}">×</button>
             </div>
           </div>`;
         }).join('')
       : `<div class="aid-empty">
-          <div class="aid-empty-title">抽屉里暂无 AI 窗口</div>
-          <div class="aid-empty-sub">${desktopItems.length?`当前有 ${desktopItems.length} 个 AI 小窗固定在桌面，可点上方按钮一键收进抽屉。`:'AI 打开窗口或收进抽屉后会显示在这里，休眠不占渲染资源且保持登录态。'}</div>
+          <div class="aid-empty-title">${escFn(t('aiDrawer.emptyTitle'))}</div>
+          <div class="aid-empty-sub">${escFn(desktopItems.length?t('aiDrawer.emptySubDesktop',{count:desktopItems.length}):t('aiDrawer.emptySubIdle'))}</div>
         </div>`;
 
     const nextHtml=`
       <div class="aid-head">
         <div class="aid-title-wrap">
-          <span class="aid-title">AI 抽屉</span>
+          <span class="aid-title">${escFn(t('aiDrawer.title'))}</span>
           <span class="aid-count">${drawerItems.length}</span>
         </div>
         <div class="aid-head-acts">
           <button type="button" class="aid-batch-btn" id="aid-batch-toggle" ${batchDisabled?'disabled':''}>${escFn(batchLabel)}</button>
-          <button type="button" class="aid-close-btn" id="aid-close" title="收起抽屉">×</button>
+          <button type="button" class="aid-close-btn" id="aid-close" title="${escFn(t('aiDrawer.closeDrawerTitle'))}">×</button>
         </div>
       </div>
       <div class="aid-list" id="aid-list">${cardsHtml}</div>
       <div class="aid-foot">
-        <span>桌面固定: ${desktopItems.length}</span>
-        <span>休眠保活中: ${drawerItems.length}</span>
+        <span>${escFn(t('aiDrawer.footDesktop',{count:desktopItems.length}))}</span>
+        <span>${escFn(t('aiDrawer.footDrawer',{count:drawerItems.length}))}</span>
       </div>`;
     if(el.dataset.lastHtml===nextHtml)return;
     el.dataset.lastHtml=nextHtml;
@@ -378,16 +378,16 @@
     const escFn=typeof esc==='function'?esc:(s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
     const unreadNum=Number.isFinite(Number(ev.unreadCount))?Math.max(0,Math.floor(Number(ev.unreadCount))):0;
     const badgeText=ev.reason==='task_done'
-      ? '任务完成'
-      : (unreadNum>1?`${Math.min(999,unreadNum)} 条未读`:(unreadNum===1?'1 条未读':'新消息'));
-    const body=String(ev.body||'收到新消息');
+      ? t('aiDrawer.alert.taskDone')
+      : (unreadNum>1?t('aiDrawer.alert.unreadMany',{count:Math.min(999,unreadNum)}):(unreadNum===1?t('aiDrawer.alert.unreadOne'):t('aiDrawer.alert.newMsg')));
+    const body=String(ev.body||t('aiDrawer.alert.bodyFallback'));
     const avInner=typeof ev.avatarSrc==='string'&&ev.avatarSrc.startsWith('data:image/')
       ? `<img src="${escFn(ev.avatarSrc)}" alt="Muse">`
       : `<span class="panvo-muse-fb" aria-hidden="true">M</span>`;
     const card=document.createElement('div');
     card.className='panvo-alert is-ai panvo-muse-alert';
     card.dataset.museUnreadAlert='1';
-    card.innerHTML=`<div class="panvo-alert-top"><div class="panvo-alert-ic">${avInner}</div><div class="panvo-alert-txt"><div class="panvo-alert-site"><span class="panvo-muse-head"><span class="panvo-muse-name">Muse</span><span class="panvo-muse-pill">${escFn(badgeText)}</span></span><span class="panvo-muse-time">刚刚</span></div><div class="panvo-alert-body">${escFn(body)}</div></div></div><div class="panvo-alert-btns"><button type="button" data-muse-alert-close="1">关闭</button><button type="button" class="pri" data-muse-alert-open="1">展开 Muse</button></div>`;
+    card.innerHTML=`<div class="panvo-alert-top"><div class="panvo-alert-ic">${avInner}</div><div class="panvo-alert-txt"><div class="panvo-alert-site"><span class="panvo-muse-head"><span class="panvo-muse-name">Muse</span><span class="panvo-muse-pill">${escFn(badgeText)}</span></span><span class="panvo-muse-time">${escFn(t('aiDrawer.alert.justNow'))}</span></div><div class="panvo-alert-body">${escFn(body)}</div></div></div><div class="panvo-alert-btns"><button type="button" data-muse-alert-close="1">${escFn(t('aiDrawer.alert.close'))}</button><button type="button" class="pri" data-muse-alert-open="1">${escFn(t('aiDrawer.alert.openMuse'))}</button></div>`;
     const openMuse=()=>{
       dismissMuseUnreadAlert();
       api.toggleExtDrawer?.({forceOpen:true});
@@ -414,13 +414,13 @@
         const subTabs=root.querySelector('#wse-cat-tabs');
         if(subTabs){
           const aiTab=subTabs.querySelector('[data-ext-cat="ai"]')
-            ||[...subTabs.querySelectorAll('button,[data-ext-cat]')].find(b=>/AI\s*[与與&]\s*[侧側]?[边邊]?[栏欄]?|AI\s*&?\s*Side/i.test(b.textContent||''));
+            ||[...subTabs.querySelectorAll('button,[data-ext-cat]')].find(b=>/AI\s*[与與&]\s*[侧側]?[边邊]?[栏欄]?|AI\s*&?\s*Side/i.test(b.textContent||'')); // i18n-ignore
           if(aiTab){aiTab.click();return;}
         }
         const cats=root.querySelector('#wsa-cats');
         if(cats&&!clickedExtCat){
           const btns=[...cats.querySelectorAll('.wsapp-cat')];
-          const extBtn=btns.find(b=>b.dataset.cat==='浏览器插件'||b.dataset.cat==='开源插件'||/浏览器插件|瀏覽器外掛|开源插件|Extensions/i.test((b.dataset.cat||'')+' '+(b.textContent||'')));
+          const extBtn=btns.find(b=>b.dataset.cat==='浏览器插件'||b.dataset.cat==='开源插件'||/浏览器插件|瀏覽器外掛|开源插件|Extensions/i.test((b.dataset.cat||'')+' '+(b.textContent||''))); // i18n-ignore
           if(extBtn){clickedExtCat=true;extBtn.click();}
         }
         if(tries<18)setTimeout(pick,65);
@@ -430,10 +430,7 @@
   }
 
   function getMcpCopiedToastText(){
-    const lang=typeof store!=='undefined'?String(store?.settings?.language||'zh-CN'):'zh-CN';
-    if(/^zh[-_]?(tw|hk|mo|hant)/i.test(lang))return '已複製本機 MCP 設定，可直接貼上至外部 AI 用戶端';
-    if(/^en/i.test(lang))return 'Local MCP config copied — paste into your AI client';
-    return '已复制本地 MCP 配置，可直接粘贴到外部 AI 客户端';
+    return t('aiDrawer.mcpCopied');
   }
 
   function init(){

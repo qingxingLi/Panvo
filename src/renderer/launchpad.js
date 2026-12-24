@@ -1,12 +1,31 @@
 // Launchpad & bookmark manager
-const LP_SMART_CATS=['效率与办公','AI 与开发','影音娱乐','搜索与资讯','购物与生活','云盘与工具','其他'];
+const LP_SMART_CATS=['效率与办公','AI 与开发','影音娱乐','搜索与资讯','购物与生活','云盘与工具','其他']; // i18n-ignore
+const LP_SMART_CAT_KEY={
+  '效率与办公':'productivity', // i18n-ignore
+  'AI 与开发':'aiDev', // i18n-ignore
+  '影音娱乐':'media', // i18n-ignore
+  '搜索与资讯':'searchNews', // i18n-ignore
+  '购物与生活':'shoppingLife', // i18n-ignore
+  '云盘与工具':'cloudTools', // i18n-ignore
+  '其他':'other', // i18n-ignore
+};
+function lpCatLabel(cat){
+  const k=LP_SMART_CAT_KEY[cat];
+  return k?t('launchpad.cats.'+k):cat;
+}
+function lpIsReservedCat(name){
+  if(!name)return true;
+  if(name==='全部'||name==='系统应用'||name==='隐私空间'||LP_SMART_CATS.includes(name))return true; // i18n-ignore
+  const localized=[t('launchpad.cats.all'),t('launchpad.cats.systemApps'),t('launchpad.cats.privateSpace'),...LP_SMART_CATS.map(lpCatLabel)];
+  return localized.includes(name);
+}
 const LP_CAT_RULES=[
-  {cat:'AI 与开发',re:/github|gitlab|gitee|stackoverflow|deepseek|chatgpt|openai|claude|gemini|perplexity|hugging|vercel|cloudflare|npmjs|docker|codepen|juejin|csdn|v2ex|leetcode|cursor|kimi|doubao|tongyi|qwen|poe|midjourney|开发者|编程|代码|ai\b|gpt/i},
-  {cat:'效率与办公',re:/wps|kdocs|金山文档|notion|feishu|lark|dingtalk|腾讯文档|docs\.qq|shimo|yuque|语雀|gitmind|xmind|processon|figma|canva|trello|linear|jira|asana|slack|mail|gmail|outlook|163\.com\/mail|qq\.com\/.*mail|office|excel|word|calendar|todo|思维导图|文档|办公|邮箱|翻译|youdao|fanyi|deepl/i},
-  {cat:'影音娱乐',re:/bilibili|哔哩哔哩|douyin|抖音|tiktok|youtube|youtu\.be|netflix|iqiyi|youku|v\.qq|mango|music|qq音乐|kugou|酷狗|163\.com\/#?\/?music|spotify|apple\.com\/music|twitch|huya|douyu|steam|epicgames|pokemon|宝可梦|moyu|摸鱼|game|游戏|电影|动漫|音乐|视频/i},
-  {cat:'搜索与资讯',re:/google\.|bing\.|baidu\.|yandex\.|duckduckgo|sogou|zhihu|知乎|weibo|微博|xiaohongshu|小红书|reddit|twitter|x\.com|news|36kr|sspai|少数派|ithome|hackernews|wikipedia|维基|百科|搜索|资讯/i},
-  {cat:'购物与生活',re:/taobao|淘宝|tmall|天猫|jd\.com|京东|pinduoduo|拼多多|amazon|ebay|meituan|美团|dianping|大众点评|ctrip|携程|12306|fliggy|airbnb|booking|smzdm|值得买|ele\.me|饿了么|购物|商城|旅游|外卖/i},
-  {cat:'云盘与工具',re:/jianguoyun|坚果云|drive\.google|pan\.baidu|alipan|aliyundrive|quark|115\.com|dropbox|onedrive|icloud|nas|fnos|飞牛|synology|群晖|openlist|alist|192\.168\.|10\.0\.|localhost|127\.0\.|speedtest|tinyjpg|iloveimg|pdf|tool|网盘|云盘|云端硬盘|工具/i},
+  {cat:'AI 与开发',re:/github|gitlab|gitee|stackoverflow|deepseek|chatgpt|openai|claude|gemini|perplexity|hugging|vercel|cloudflare|npmjs|docker|codepen|juejin|csdn|v2ex|leetcode|cursor|kimi|doubao|tongyi|qwen|poe|midjourney|开发者|编程|代码|ai\b|gpt/i}, // i18n-ignore
+  {cat:'效率与办公',re:/wps|kdocs|金山文档|notion|feishu|lark|dingtalk|腾讯文档|docs\.qq|shimo|yuque|语雀|gitmind|xmind|processon|figma|canva|trello|linear|jira|asana|slack|mail|gmail|outlook|163\.com\/mail|qq\.com\/.*mail|office|excel|word|calendar|todo|思维导图|文档|办公|邮箱|翻译|youdao|fanyi|deepl/i}, // i18n-ignore
+  {cat:'影音娱乐',re:/bilibili|哔哩哔哩|douyin|抖音|tiktok|youtube|youtu\.be|netflix|iqiyi|youku|v\.qq|mango|music|qq音乐|kugou|酷狗|163\.com\/#?\/?music|spotify|apple\.com\/music|twitch|huya|douyu|steam|epicgames|pokemon|宝可梦|moyu|摸鱼|game|游戏|电影|动漫|音乐|视频/i}, // i18n-ignore
+  {cat:'搜索与资讯',re:/google\.|bing\.|baidu\.|yandex\.|duckduckgo|sogou|zhihu|知乎|weibo|微博|xiaohongshu|小红书|reddit|twitter|x\.com|news|36kr|sspai|少数派|ithome|hackernews|wikipedia|维基|百科|搜索|资讯/i}, // i18n-ignore
+  {cat:'购物与生活',re:/taobao|淘宝|tmall|天猫|jd\.com|京东|pinduoduo|拼多多|amazon|ebay|meituan|美团|dianping|大众点评|ctrip|携程|12306|fliggy|airbnb|booking|smzdm|值得买|ele\.me|饿了么|购物|商城|旅游|外卖/i}, // i18n-ignore
+  {cat:'云盘与工具',re:/jianguoyun|坚果云|drive\.google|pan\.baidu|alipan|aliyundrive|quark|115\.com|dropbox|onedrive|icloud|nas|fnos|飞牛|synology|群晖|openlist|alist|192\.168\.|10\.0\.|localhost|127\.0\.|speedtest|tinyjpg|iloveimg|pdf|tool|网盘|云盘|云端硬盘|工具/i}, // i18n-ignore
 ];
 let lpCat='__all__',lpEditMode=false,lpSelected=new Set(),lpPrivacyUnlocked=false,lpPendingImport=null,lpDragMoved=false;
 let lpHealthMap={},lpChecking=false,lpDiagMsg='',lpDiagDeadIds=[];
@@ -31,14 +50,14 @@ function smartClassifyBookmark(b){
   for(const r of LP_CAT_RULES){if(r.re.test(text))return r.cat}
   const cn=getStoreHostCat(b?.url);
   if(cn){
-    if(/AI|开发|编程|设计|代码/i.test(cn))return 'AI 与开发';
-    if(/办公|效率|文档|学习|翻译/i.test(cn))return '效率与办公';
-    if(/影音|视频|音乐|娱乐|游戏|动漫/i.test(cn))return '影音娱乐';
-    if(/搜索|资讯|社区|新闻|阅读/i.test(cn))return '搜索与资讯';
-    if(/购物|生活|出行|电商/i.test(cn))return '购物与生活';
-    if(/云盘|网盘|工具|存储|NAS/i.test(cn))return '云盘与工具';
+    if(/AI|开发|编程|设计|代码/i.test(cn))return 'AI 与开发'; // i18n-ignore
+    if(/办公|效率|文档|学习|翻译/i.test(cn))return '效率与办公'; // i18n-ignore
+    if(/影音|视频|音乐|娱乐|游戏|动漫/i.test(cn))return '影音娱乐'; // i18n-ignore
+    if(/搜索|资讯|社区|新闻|阅读/i.test(cn))return '搜索与资讯'; // i18n-ignore
+    if(/购物|生活|出行|电商/i.test(cn))return '购物与生活'; // i18n-ignore
+    if(/云盘|网盘|工具|存储|NAS/i.test(cn))return '云盘与工具'; // i18n-ignore
   }
-  return '其他';
+  return '其他'; // i18n-ignore
 }
 function getBookmarkCategory(b){
   if(b?.private)return '__private__';
@@ -51,7 +70,7 @@ function getBookmarkCategory(b){
 }
 function ensureCustomCat(name){
   const n=String(name||'').trim();
-  if(!n||n==='全部'||n==='系统应用'||n==='隐私空间'||LP_SMART_CATS.includes(n))return n;
+  if(lpIsReservedCat(n))return n;
   const list=lpCustomCats();
   if(!list.includes(n))list.push(n);
   return n;
@@ -68,21 +87,21 @@ function openPinModal(mode,onSuccess){
   if(rec)rec.style.display='none';
   if(fg)fg.style.display=(mode==='unlock')?'inline-block':'none';
   if(mode==='setup'){
-    $('#pin-title').textContent='设置隐私空间密码';
-    $('#pin-desc').textContent='首次使用隐私分组，请设置访问密码（本地加密存储）。';
-    oldIn.style.display='none';p1.placeholder='请输入新密码（至少 4 位）';p2.style.display='block';
+    $('#pin-title').textContent=t('launchpad.pin.setupTitle');
+    $('#pin-desc').textContent=t('launchpad.pin.setupDesc');
+    oldIn.style.display='none';p1.placeholder=t('launchpad.pin.newPlaceholder');p2.style.display='block';
   }else if(mode==='reset'){
-    $('#pin-title').textContent='重设隐私空间密码';
-    $('#pin-desc').textContent='本机身份验证已通过，请设置新的隐私空间密码（原有隐私书签已保留）。';
-    oldIn.style.display='none';p1.placeholder='请输入新密码（至少 4 位）';p2.style.display='block';
+    $('#pin-title').textContent=t('launchpad.pin.resetTitle');
+    $('#pin-desc').textContent=t('launchpad.pin.resetDesc');
+    oldIn.style.display='none';p1.placeholder=t('launchpad.pin.newPlaceholder');p2.style.display='block';
   }else if(mode==='change'){
-    $('#pin-title').textContent='修改隐私空间密码';
-    $('#pin-desc').textContent='验证当前密码后即可设置新密码。';
-    oldIn.style.display='block';p1.placeholder='请输入新密码（至少 4 位）';p2.style.display='block';
+    $('#pin-title').textContent=t('launchpad.pin.changeTitle');
+    $('#pin-desc').textContent=t('launchpad.pin.changeDesc');
+    oldIn.style.display='block';p1.placeholder=t('launchpad.pin.newPlaceholder');p2.style.display='block';
   }else{
-    $('#pin-title').textContent='输入隐私空间密码';
-    $('#pin-desc').textContent='隐私分组受密码保护，请输入密码以查看内容。';
-    oldIn.style.display='none';p1.placeholder='请输入隐私密码';p2.style.display='none';
+    $('#pin-title').textContent=t('launchpad.pin.unlockTitle');
+    $('#pin-desc').textContent=t('launchpad.pin.unlockDesc');
+    oldIn.style.display='none';p1.placeholder=t('launchpad.pin.enterPlaceholder');p2.style.display='none';
   }
   openModal('#pinmodal');
   setTimeout(()=>(mode==='change'?oldIn:p1).focus(),60);
@@ -90,24 +109,24 @@ function openPinModal(mode,onSuccess){
 async function submitPinModal(){
   const oldVal=$('#pin-old').value,v1=$('#pin-in').value,v2=$('#pin-in2').value,err=$('#pin-err');
   if(pinModalMode==='setup'||pinModalMode==='reset'){
-    if(v1.length<4){err.textContent='密码长度至少需要 4 位';return}
-    if(v1!==v2){err.textContent='两次输入的密码不一致';return}
+    if(v1.length<4){err.textContent=t('launchpad.pin.errMinLen');return}
+    if(v1!==v2){err.textContent=t('launchpad.pin.errMismatch');return}
     store.settings.privacyPinHash=await sha256Hex(v1);
     await save();lpPrivacyUnlocked=true;closeModal('#pinmodal');
-    toast(pinModalMode==='reset'?'隐私空间密码已重设':'隐私空间密码已设置');
+    toast(t(pinModalMode==='reset'?'launchpad.pin.resetDone':'launchpad.pin.setupDone'));
     pinModalCb&&pinModalCb();
   }else if(pinModalMode==='change'){
     const oldH=await sha256Hex(oldVal);
-    if(oldH!==store.settings.privacyPinHash){err.textContent='当前密码不正确';return}
-    if(v1.length<4){err.textContent='新密码长度至少需要 4 位';return}
-    if(v1!==v2){err.textContent='两次输入的新密码不一致';return}
+    if(oldH!==store.settings.privacyPinHash){err.textContent=t('launchpad.pin.errOldWrong');return}
+    if(v1.length<4){err.textContent=t('launchpad.pin.errNewMinLen');return}
+    if(v1!==v2){err.textContent=t('launchpad.pin.errNewMismatch');return}
     store.settings.privacyPinHash=await sha256Hex(v1);
     await save();closeModal('#pinmodal');
-    toast('隐私空间密码已更新');
+    toast(t('launchpad.pin.updated'));
     pinModalCb&&pinModalCb();
   }else{
     const h=await sha256Hex(v1);
-    if(h!==store.settings.privacyPinHash){err.textContent='密码不正确，请重试';$('#pin-in').select();return}
+    if(h!==store.settings.privacyPinHash){err.textContent=t('launchpad.pin.errWrong');$('#pin-in').select();return}
     lpPrivacyUnlocked=true;closeModal('#pinmodal');
     pinModalCb&&pinModalCb();
   }
@@ -118,7 +137,7 @@ function ensurePrivacyPin(onReady){
 }
 let catModalCb=null;
 function openCatModal(title,initialVal,cb){
-  $('#catm-title').textContent=title||'新建自定义分组';
+  $('#catm-title').textContent=title||t('launchpad.catModal.newTitle');
   $('#catm-in').value=initialVal||'';
   catModalCb=cb;
   openModal('#catmodal');
@@ -136,7 +155,7 @@ function updateLpEditBar(){
   const bar=$('#lp-editbar');if(!bar)return;
   bar.classList.toggle('show',lpEditMode);
   const cnt=lpSelected.size;
-  $('#lp-sel-info').textContent=`已选 ${cnt} 项`;
+  $('#lp-sel-info').textContent=t('launchpad.edit.selectedCount',{count:cnt});
   $('#lp-batch-move').disabled=cnt===0;
   $('#lp-batch-del').disabled=cnt===0;
 }
@@ -184,7 +203,7 @@ function moveBookmarksToCategory(ids,targetCat){
       save();renderDesktop();renderDock();lpSelected.clear();updateLpEditBar();
       if(windows.has('sys:history'))fillSystem('history');
       renderLaunchpad($('#lp-search')?.value.trim()||'',true);
-      toast(`已将 ${list.length} 个网站移入隐私空间，并清除对应历史记录`);
+      toast(t('launchpad.edit.movedPrivate',{count:list.length}));
     });
     return;
   }
@@ -192,7 +211,7 @@ function moveBookmarksToCategory(ids,targetCat){
   list.forEach(b=>{b.private=false;b.category=dest});
   save();lpSelected.clear();updateLpEditBar();
   renderLaunchpad($('#lp-search')?.value.trim()||'',true);
-  toast(dest?`已移至「${dest}」分组`:'已恢复为系统智能分类');
+  toast(dest?t('launchpad.edit.movedCat',{name:lpCatLabel(dest)}):t('launchpad.edit.movedSmart'));
 }
 function trashBookmarks(ids){
   const set=new Set(ids);
@@ -209,20 +228,20 @@ function trashBookmarks(ids){
   save();renderDesktop();renderDock();updateLpEditBar();
   if(windows.has('sys:trash'))fillSystem('trash');
   renderLaunchpad($('#lp-search')?.value.trim()||'',true);
-  toast(removed.length===1?`「${removed[0].title}」已移入回收站`:`已将 ${removed.length} 个网站移入回收站`);
+  toast(removed.length===1?t('launchpad.edit.trashedOne',{title:removed[0].title}):t('launchpad.edit.trashedMany',{count:removed.length}));
 }
 function buildMoveCategoryMenuItems(ids,curCat){
   const customs=lpCustomCats();
   const items=[
-    ...LP_SMART_CATS.map(c=>[`${curCat===c?'✓ ':''}${c}`,()=>moveBookmarksToCategory(ids,c),'layers']),
+    ...LP_SMART_CATS.map(c=>[`${curCat===c?'✓ ':''}${lpCatLabel(c)}`,()=>moveBookmarksToCategory(ids,c),'layers']),
     ...(customs.length?['-',...customs.map(c=>[`${curCat===c?'✓ ':''}${c}`,()=>moveBookmarksToCategory(ids,c),'layers'])]:[]),
     '-',
-    ['新建自定义分组…',()=>openCatModal('新建自定义分组','',name=>{
+    [t('launchpad.catModal.newMenu'),()=>openCatModal(t('launchpad.catModal.newTitle'),'',name=>{
       const n=name.trim();if(!n)return;
       ensureCustomCat(n);moveBookmarksToCategory(ids,n);
     }),'folder-plus'],
-    ['恢复系统智能分类',()=>moveBookmarksToCategory(ids,'__smart__'),'rotate-ccw'],
-    ['移入隐私空间',()=>moveBookmarksToCategory(ids,'__private__'),'lock'],
+    [t('launchpad.edit.restoreSmart'),()=>moveBookmarksToCategory(ids,'__smart__'),'rotate-ccw'],
+    [t('launchpad.edit.moveToPrivate'),()=>moveBookmarksToCategory(ids,'__private__'),'lock'],
   ];
   return items;
 }
@@ -251,8 +270,8 @@ function applyImportedBookmarks(parsed,keepFolders){
   });
   save();
   renderLaunchpad($('#lp-search')?.value.trim()||'',true);
-  const modeLabel=keepFolders?'保持原有分组':'系统智能分组';
-  toast(`已导入 ${added} 个书签（${modeLabel}${skipped?`，跳过 ${skipped} 个重复`:''}）`);
+  const modeLabel=t(keepFolders?'launchpad.import.modeKeep':'launchpad.import.modeSmart');
+  toast(skipped?t('launchpad.import.doneWithSkipped',{added,mode:modeLabel,skipped}):t('launchpad.import.done',{added,mode:modeLabel}));
 }
 function updateLpDiagBar(){
   const bar=$('#lp-diagbar');if(!bar)return;
@@ -262,29 +281,29 @@ function updateLpDiagBar(){
   if(selBtn)selBtn.style.display=lpDiagDeadIds.length?'inline-block':'none';
 }
 async function runLaunchpadHealthCheck(){
-  if(lpChecking){toast('正在检测中，请稍候…');return}
+  if(lpChecking){toast(t('launchpad.health.busy'));return}
   const targets=store.bookmarks.filter(b=>(!b.private||lpPrivacyUnlocked)&&/^https?:\/\/[^/\s]+/i.test(String(b.url||'').trim()));
-  if(!targets.length){toast('当前没有可检测的有效网址书签');return}
+  if(!targets.length){toast(t('launchpad.health.noTargets'));return}
   lpChecking=true;lpDiagMsg='';lpDiagDeadIds=[];updateLpDiagBar();
   const btn=$('#lp-check');
-  if(btn)btn.innerHTML=`${svg('rotate-cw',14)}<span>检测中 0/${targets.length}…</span>`;
+  if(btn)btn.innerHTML=`${svg('rotate-cw',14)}<span>${esc(t('launchpad.health.checkingProgress',{done:0,total:targets.length}))}</span>`;
   try{
     const urls=[...new Set(targets.map(b=>b.url))];
     const res=await api.storeCheckHealth(urls);
-    if(!res?.ok){toast(res?.error||'检测失败：无法连接检测服务');return}
+    if(!res?.ok){toast(res?.error||t('launchpad.health.failedConnect'));return}
     const map=res.health||{};
     Object.assign(lpHealthMap,map);
     const dead=targets.filter(b=>lpHealthMap[b.url]?.status==='dead');
     lpDiagDeadIds=dead.map(b=>b.id);
-    lpDiagMsg=dead.length?`检测完成（共 ${targets.length} 个）：发现 ${dead.length} 个疑似失效网站`:`检测完成（共 ${targets.length} 个）：全部网站均可正常访问`;
+    lpDiagMsg=dead.length?t('launchpad.health.doneDead',{total:targets.length,dead:dead.length}):t('launchpad.health.doneAllOk',{total:targets.length});
     updateLpDiagBar();
     renderLaunchpad($('#lp-search')?.value.trim()||'',true);
     toast(lpDiagMsg);
   }catch(err){
-    toast('检测失败：'+(err?.message||'网络异常'));
+    toast(t('launchpad.health.failed',{error:err?.message||t('launchpad.health.networkErr')}));
   }finally{
     lpChecking=false;
-    if(btn)btn.innerHTML=`${svg('shield',14)}<span>检测</span>`;
+    if(btn)btn.innerHTML=`${svg('shield',14)}<span>${esc(t('launchpad.health.btnCheck'))}</span>`;
   }
 }
 function scanLaunchpadDuplicates(){
@@ -300,26 +319,26 @@ function scanLaunchpadDuplicates(){
   });
   if(!dupIds.length){
     lpDiagMsg='';lpDiagDeadIds=[];updateLpDiagBar();
-    toast('未发现重复书签或空占位书签');
+    toast(t('launchpad.health.noDups'));
     return;
   }
   lpCat='__all__';
   lpSelected=new Set(dupIds);
   lpDiagDeadIds=[];
-  lpDiagMsg=`发现 ${dupIds.length} 个重复或无效占位书签，已在编辑模式中自动勾选，可直接点「移入回收站」清理`;
+  lpDiagMsg=t('launchpad.health.dupsDiag',{count:dupIds.length});
   setLpEditMode(true);
   updateLpDiagBar();
-  toast(`已自动勾选 ${dupIds.length} 个重复/无效书签`);
+  toast(t('launchpad.health.dupsToast',{count:dupIds.length}));
 }
 async function handleImportHtmlBookmarks(){
   const res=await api.importHtmlBookmarks();
   if(!res||res.canceled)return;
-  if(!res.ok){toast('导入失败：'+(res.error||'无法读取文件'));return}
-  if(!res.items?.length){toast('未在 HTML 文件中解析到有效书签');return}
+  if(!res.ok){toast(t('launchpad.import.failed',{error:res.error||t('launchpad.import.errRead')}));return}
+  if(!res.items?.length){toast(t('launchpad.import.noValid'));return}
   if(res.folders&&res.folders.length>0){
     lpPendingImport=res;
-    $('#imp-desc').textContent=`从「${res.fileName}」解析到 ${res.items.length} 个书签，包含 ${res.folders.length} 个原有分组：`;
-    $('#imp-folders').innerHTML=res.folders.slice(0,24).map(f=>`<span style="padding:3px 10px;border-radius:999px;background:var(--fill);font-size:12px;color:var(--ink)">${esc(f)}</span>`).join('')+(res.folders.length>24?`<span style="font-size:12px;color:var(--muted);padding:3px 4px">等 ${res.folders.length} 个分组</span>`:'');
+    $('#imp-desc').textContent=t('launchpad.import.confirmDesc',{file:res.fileName,count:res.items.length,folders:res.folders.length});
+    $('#imp-folders').innerHTML=res.folders.slice(0,24).map(f=>`<span style="padding:3px 10px;border-radius:999px;background:var(--fill);font-size:12px;color:var(--ink)">${esc(f)}</span>`).join('')+(res.folders.length>24?`<span style="font-size:12px;color:var(--muted);padding:3px 4px">${esc(t('launchpad.import.moreFolders',{count:res.folders.length}))}</span>`:'');
     openModal('#importmodal');
   }else{
     applyImportedBookmarks(res,false);
@@ -329,15 +348,15 @@ async function handleExportHtmlBookmarks(){
   const groupMap=new Map();
   const visible=store.bookmarks.filter(b=>!b.private||lpPrivacyUnlocked);
   visible.forEach(b=>{
-    const cat=b.private?'隐私空间':getBookmarkCategory(b);
+    const cat=b.private?t('launchpad.cats.privateSpace'):lpCatLabel(getBookmarkCategory(b));
     if(!groupMap.has(cat))groupMap.set(cat,[]);
     groupMap.get(cat).push({title:b.title,url:b.url});
   });
   const groups=[...groupMap.entries()].map(([name,items])=>({name,items}));
-  if(!groups.length){toast('当前没有可导出的书签');return}
+  if(!groups.length){toast(t('launchpad.export.empty'));return}
   const res=await api.exportHtmlBookmarks({groups});
-  if(res?.ok)toast(`已导出 ${res.count} 个书签为 HTML 文件`);
-  else if(res&&!res.canceled)toast('导出失败：'+(res.error||'未知错误'));
+  if(res?.ok)toast(t('launchpad.export.done',{count:res.count}));
+  else if(res&&!res.canceled)toast(t('launchpad.export.failed',{error:res.error||t('launchpad.export.unknownErr')}));
 }
 function renderLaunchpadCats(){
   const box=$('#lp-cats');if(!box)return;
@@ -347,17 +366,18 @@ function renderLaunchpadCats(){
   pubBms.forEach(b=>{const c=getBookmarkCategory(b);counts.set(c,(counts.get(c)||0)+1)});
   const customs=lpCustomCats();
   const pills=[];
-  pills.push({id:'__all__',label:'全部',cnt:6+pubBms.length,droppable:false});
-  pills.push({id:'__sys__',label:'系统应用',cnt:6,droppable:false});
-  LP_SMART_CATS.forEach(c=>pills.push({id:c,label:c,cnt:counts.get(c)||0,droppable:true}));
+  pills.push({id:'__all__',label:t('launchpad.cats.all'),cnt:6+pubBms.length,droppable:false});
+  pills.push({id:'__sys__',label:t('launchpad.cats.systemApps'),cnt:6,droppable:false});
+  LP_SMART_CATS.forEach(c=>pills.push({id:c,label:lpCatLabel(c),cnt:counts.get(c)||0,droppable:true}));
   if(customs.length){
     pills.push({sep:true});
     customs.forEach(c=>pills.push({id:c,label:c,cnt:counts.get(c)||0,droppable:true,custom:true}));
   }
   pills.push({sep:true});
-  pills.push({id:'__private__',label:'隐私空间',cnt:lpPrivacyUnlocked?privCnt:null,droppable:true,priv:true});
+  pills.push({id:'__private__',label:t('launchpad.cats.privateSpace'),cnt:lpPrivacyUnlocked?privCnt:null,droppable:true,priv:true});
 
-  const catsSig=[pubBms.length,privCnt,lpPrivacyUnlocked?1:0,customs.join(','),LP_SMART_CATS.map(c=>counts.get(c)||0).join(','),customs.map(c=>counts.get(c)||0).join(',')].join('#');
+  const curLang=typeof getLang==='function'?getLang():'';
+  const catsSig=[curLang,pubBms.length,privCnt,lpPrivacyUnlocked?1:0,customs.join(','),LP_SMART_CATS.map(c=>counts.get(c)||0).join(','),customs.map(c=>counts.get(c)||0).join(',')].join('#');
   if(box.dataset.catsSig===catsSig&&box.children.length){
     box.querySelectorAll('.lp-pill').forEach(btn=>btn.classList.toggle('on',btn.dataset.cat===lpCat));
     return;
@@ -393,22 +413,22 @@ function renderLaunchpadCats(){
       btn.oncontextmenu=e=>{
         e.preventDefault();e.stopPropagation();
         ctxMenu(e,[
-          ['重命名分组…',()=>openCatModal('重命名分组',cid,newName=>{
+          [t('launchpad.catModal.renameMenu'),()=>openCatModal(t('launchpad.catModal.renameTitle'),cid,newName=>{
             const nn=newName.trim();if(!nn||nn===cid)return;
-            if(LP_SMART_CATS.includes(nn)||nn==='全部'||nn==='系统应用'||nn==='隐私空间'){toast('该名称为系统保留分组名');return}
+            if(lpIsReservedCat(nn)){toast(t('launchpad.catModal.reservedName'));return}
             const list=lpCustomCats();
             const idx=list.indexOf(cid);if(idx>=0)list[idx]=nn;
             store.bookmarks.forEach(b=>{if(b.category===cid)b.category=nn});
             if(lpCat===cid)lpCat=nn;
             save();renderLaunchpad($('#lp-search')?.value.trim()||'',true);
-            toast(`已重命名为「${nn}」`);
+            toast(t('launchpad.catModal.renamed',{name:nn}));
           }),'pencil'],
-          ['删除此分组（保留书签）',()=>confirmDlg('删除自定义分组',`删除分组「${cid}」后，该分组内的网站将自动归回系统智能分类，不会删除书签。`,()=>{
+          [t('launchpad.catModal.deleteMenu'),()=>confirmDlg(t('launchpad.catModal.deleteTitle'),t('launchpad.catModal.deleteMsg',{name:cid}),()=>{
             store.settings.customCategories=lpCustomCats().filter(x=>x!==cid);
             store.bookmarks.forEach(b=>{if(b.category===cid)b.category=''});
             if(lpCat===cid)lpCat='__all__';
             save();renderLaunchpad($('#lp-search')?.value.trim()||'',true);
-            toast(`已删除分组「${cid}」`);
+            toast(t('launchpad.catModal.deleted',{name:cid}));
           }),'trash-2']
         ]);
       };
@@ -423,7 +443,7 @@ function attachLaunchpadItemDrag(el,b){
     const pressT=lpEditMode?null:setTimeout(()=>{
       canDrag=true;lpDragMoved=true;
       setLpEditMode(true);
-      toast('已进入启动台编辑模式：可多选、拖动排序或拖至上方分类标签');
+      toast(t('launchpad.edit.enterHint'));
       setTimeout(()=>{if(!active)lpDragMoved=false},260);
     },420);
     const clearIndicators=()=>{
@@ -583,7 +603,7 @@ function applyLaunchpadFilter(g,kw){
   if(emp){
     emp.classList.toggle('lp-hide',visCount>0);
     if(visCount===0){
-      emp.innerHTML=`${svg(lpCat==='__private__'?'lock':'search',28)}<span>${lpCat==='__private__'?'隐私空间暂无网站，可右键网站或拖动图标到「隐私空间」加入':'该分类下暂无匹配的网站'}</span>`;
+      emp.innerHTML=`${svg(lpCat==='__private__'?'lock':'search',28)}<span>${esc(t(lpCat==='__private__'?'launchpad.empty.private':'launchpad.empty.category'))}</span>`;
     }
   }
   g.scrollTop=0;
@@ -605,9 +625,15 @@ function renderLaunchpad(q,noAnim=false){
   const privBar=$('#lp-privbar');
   if(privBar)privBar.classList.toggle('show',lpCat==='__private__'&&lpPrivacyUnlocked);
   updateLpEditBar();
+  const chk=$('#lp-check'),imp=$('#lp-import'),exp=$('#lp-export'),eb=$('#lp-edit-btn');
+  if(chk&&!lpChecking)chk.innerHTML=`${svg('shield',14)}<span>${esc(t('launchpad.health.btnCheck'))}</span>`;
+  if(imp)imp.innerHTML=`${svg('download',14)}<span>${esc(t('launchpad.toolbar.import'))}</span>`;
+  if(exp)exp.innerHTML=`${svg('upload',14)}<span>${esc(t('launchpad.toolbar.export'))}</span>`;
+  if(eb)eb.innerHTML=`${svg('sliders-horizontal',14)}<span>${esc(t('launchpad.toolbar.edit'))}</span>`;
   const g=$('#lp-grid');
   const kw=(q||'').trim().toLowerCase();
-  const baseSig=[lpPrivacyUnlocked?1:0,Object.values(lpHealthMap).map(x=>x.status).join(''),
+  const curLang=typeof getLang==='function'?getLang():'';
+  const baseSig=[curLang,lpPrivacyUnlocked?1:0,Object.values(lpHealthMap).map(x=>x.status).join(''),
     (store.bookmarks||[]).map(b=>b.id+':'+(b.private?1:0)+':'+(b.category||'')+':'+(b.title||'')+':'+(b.url||'')+':'+(b.icon||'')).join('|')].join('##');
   const viewSig=lpCat+'##'+kw+'##'+[...lpSelected].sort().join(',');
   if(g.dataset.baseSig===baseSig&&g.querySelector('.lpitem,.lp-empty')){
@@ -621,18 +647,18 @@ function renderLaunchpad(q,noAnim=false){
   g.innerHTML='';
   if(lpIconObs){lpIconObs.disconnect();lpIconObs=null}
   const frag=document.createDocumentFragment();
-  const sys=[['Panvo 商店','store',()=>{showOverlay(null);openSystem('store')}],
-             ['小组件库','layout-panel-left',()=>{showOverlay(null);openSystem('widgets')}],
-             ['设置','settings',()=>{showOverlay(null);openSystem('settings')}],
-             ['历史记录','history',()=>{showOverlay(null);openSystem('history')}],
-             ['下载','download',()=>{showOverlay(null);openSystem('downloads')}],
-             ['回收站','trash-2',()=>{showOverlay(null);openSystem('trash')}]];
+  const sys=[[t('system.titles.store'),'store',()=>{showOverlay(null);openSystem('store')}],
+             [t('system.titles.widgets'),'layout-panel-left',()=>{showOverlay(null);openSystem('widgets')}],
+             [t('system.titles.settings'),'settings',()=>{showOverlay(null);openSystem('settings')}],
+             [t('system.titles.history'),'history',()=>{showOverlay(null);openSystem('history')}],
+             [t('system.titles.downloads'),'download',()=>{showOverlay(null);openSystem('downloads')}],
+             [t('system.titles.trash'),'trash-2',()=>{showOverlay(null);openSystem('trash')}]];
   sys.forEach(([title,icon,fn])=>{
     const el=document.createElement('div');
     el.className='lpitem';
     el.dataset.lpSys='1';
     el.dataset.lpSearch=title.toLowerCase();
-    el.innerHTML=`${tileHTML(title,null,icon)}<span>${title}</span>`;
+    el.innerHTML=`${tileHTML(title,null,icon)}<span>${esc(title)}</span>`;
     el.onclick=()=>{if(lpEditMode)return;fn()};
     frag.appendChild(el);
   });
@@ -641,7 +667,7 @@ function renderLaunchpad(q,noAnim=false){
     const isSel=lpSelected.has(b.id);
     const hst=lpHealthMap[b.url];
     const isDead=hst?.status==='dead';
-    const hBadge=hst?(isDead?`<span class="lp-hbadge dead" title="疑似失效">失效</span>`:`<span class="lp-hbadge ok" title="可访问 (${hst.ms||0}ms)"></span>`):'';
+    const hBadge=hst?(isDead?`<span class="lp-hbadge dead" title="${esc(t('launchpad.health.badgeDeadTitle'))}">${esc(t('launchpad.health.badgeDead'))}</span>`:`<span class="lp-hbadge ok" title="${esc(t('launchpad.health.badgeOkTitle',{ms:hst.ms||0}))}"></span>`):'';
     const el=document.createElement('div');
     el.className='lpitem is-bm'+(isSel?' sel':'')+(isDead?' is-dead':'');
     el.dataset.bid=b.id;
@@ -649,8 +675,8 @@ function renderLaunchpad(q,noAnim=false){
     el.dataset.lpCat=b.private?'__private__':getBookmarkCategory(b);
     el.dataset.lpSearch=((b.title||'')+' '+(b.url||'')).toLowerCase();
     el.innerHTML=`
-      <button type="button" class="lp-del" title="移入回收站">${svg('minus',12)}</button>
-      <button type="button" class="lp-chk" title="选择">${svg('check',12)}</button>
+      <button type="button" class="lp-del" title="${esc(t('launchpad.item.trashTitle'))}">${svg('minus',12)}</button>
+      <button type="button" class="lp-chk" title="${esc(t('launchpad.item.selectTitle'))}">${svg('check',12)}</button>
       ${hBadge}
       ${tileHTML(b.title,b.url)}
       <span>${esc(b.title)}</span>`;
@@ -677,34 +703,34 @@ function renderLaunchpad(q,noAnim=false){
       const inDock=(store.dockPins||[]).includes(b.id);
       const curCat=getBookmarkCategory(b);
       ctxMenu(e,[
-        ['更换图标…',()=>openIconPicker(b),'image'],
-        ['编辑',()=>editBookmark(b),'pencil'],
-        ['更换分组',buildMoveCategoryMenuItems([b.id],curCat),'layers'],
-        ...(!b.private?[['多开账号容器',buildProfileMenuItems(b.url,b.title),'users']]:[]),
+        [t('launchpad.ctx.changeIcon'),()=>openIconPicker(b),'image'],
+        [t('launchpad.ctx.edit'),()=>editBookmark(b),'pencil'],
+        [t('launchpad.ctx.changeCat'),buildMoveCategoryMenuItems([b.id],curCat),'layers'],
+        ...(!b.private?[[t('launchpad.ctx.multiAccount'),buildProfileMenuItems(b.url,b.title),'users']]:[]),
         '-',
-        [b.onDesktop?'从桌面移除':'添加到桌面',()=>{
-          if(b.private&&!b.onDesktop){toast('隐私分组内的网站无法直接放到桌面，请先移出隐私分组');return}
+        [t(b.onDesktop?'launchpad.ctx.removeFromDesktop':'launchpad.ctx.addToDesktop'),()=>{
+          if(b.private&&!b.onDesktop){toast(t('launchpad.ctx.privateDesktopBlocked'));return}
           b.onDesktop=!b.onDesktop;
           if(!b.onDesktop&&store.gridLayout)delete store.gridLayout['b:'+b.id];
           if(typeof reflowDesktopIcons==='function')reflowDesktopIcons();
-          save();renderDesktop();toast(b.onDesktop?`「${b.title}」已添加到桌面`:`「${b.title}」已从桌面移除`);
+          save();renderDesktop();toast(t(b.onDesktop?'launchpad.ctx.addedDesktop':'launchpad.ctx.removedDesktop',{title:b.title}));
         },'monitor'],
-        [inDock?'从程序坞移除':'添加到程序坞',()=>{
-          if(b.private&&!inDock){toast('隐私分组内的网站无法固定到程序坞，请先移出隐私分组');return}
+        [t(inDock?'launchpad.ctx.removeFromDock':'launchpad.ctx.addToDock'),()=>{
+          if(b.private&&!inDock){toast(t('launchpad.ctx.privateDockBlocked'));return}
           if(inDock)store.dockPins=store.dockPins.filter(x=>x!==b.id);
           else store.dockPins.push(b.id);
-          save();renderDock();toast(inDock?`「${b.title}」已从程序坞移除`:`「${b.title}」已固定到程序坞`);
+          save();renderDock();toast(t(inDock?'launchpad.ctx.removedDock':'launchpad.ctx.addedDock',{title:b.title}));
         },'pin'],
-        [b.private?'移出隐私分组':'添加到隐私分组',()=>{
+        [t(b.private?'launchpad.ctx.removePrivate':'launchpad.ctx.addPrivate'),()=>{
           if(b.private){
             b.private=false;save();renderLaunchpad($('#lp-search')?.value.trim()||'',true);
-            toast(`「${b.title}」已移出隐私分组`);
+            toast(t('launchpad.ctx.removedPrivate',{title:b.title}));
           }else{
             moveBookmarksToCategory([b.id],'__private__');
           }
         },b.private?'unlock':'lock'],
         '-',
-        ['移入回收站',()=>trashBookmarks([b.id]),'trash-2']
+        [t('launchpad.ctx.moveToTrash'),()=>trashBookmarks([b.id]),'trash-2']
       ]);
     };
     attachLaunchpadItemDrag(el,b);
@@ -730,14 +756,14 @@ function renderLaunchpad(q,noAnim=false){
 (()=>{
   const chk=$('#lp-check'),imp=$('#lp-import'),exp=$('#lp-export'),eb=$('#lp-edit-btn');
   if(chk){
-    chk.innerHTML=`${svg('shield',14)}<span>检测</span>`;
+    chk.innerHTML=`${svg('shield',14)}<span>${esc(t('launchpad.health.btnCheck'))}</span>`;
     chk.onclick=e=>{
       e.stopPropagation();
       const hasBadges=Object.keys(lpHealthMap).length>0||!!lpDiagMsg;
       ctxMenu(e,[
-        ['检测网站有效性',()=>runLaunchpadHealthCheck(),'globe',{enabled:!lpChecking}],
-        ['扫描重复书签',()=>scanLaunchpadDuplicates(),'copy'],
-        ...(hasBadges?['-',['清除检测状态',()=>{lpHealthMap={};lpDiagMsg='';lpDiagDeadIds=[];updateLpDiagBar();renderLaunchpad($('#lp-search')?.value.trim()||'',true);toast('已清除检测状态')},'rotate-ccw']]:[])
+        [t('launchpad.health.menuCheck'),()=>runLaunchpadHealthCheck(),'globe',{enabled:!lpChecking}],
+        [t('launchpad.health.menuScanDup'),()=>scanLaunchpadDuplicates(),'copy'],
+        ...(hasBadges?['-',[t('launchpad.health.menuClear'),()=>{lpHealthMap={};lpDiagMsg='';lpDiagDeadIds=[];updateLpDiagBar();renderLaunchpad($('#lp-search')?.value.trim()||'',true);toast(t('launchpad.health.cleared'))},'rotate-ccw']]:[])
       ]);
     };
   }
@@ -747,16 +773,16 @@ function renderLaunchpad(q,noAnim=false){
     lpCat='__all__';
     lpSelected=new Set(lpDiagDeadIds.filter(id=>store.bookmarks.some(b=>b.id===id)));
     setLpEditMode(true);
-    toast(`已选中 ${lpSelected.size} 个疑似失效网站`);
+    toast(t('launchpad.health.selectedDead',{count:lpSelected.size}));
   };
   $('#lp-diag-clear').onclick=e=>{
     e.stopPropagation();
     lpHealthMap={};lpDiagMsg='';lpDiagDeadIds=[];updateLpDiagBar();
     renderLaunchpad($('#lp-search')?.value.trim()||'',true);
   };
-  if(imp){imp.innerHTML=`${svg('download',14)}<span>导入</span>`;imp.onclick=e=>{e.stopPropagation();handleImportHtmlBookmarks()}}
-  if(exp){exp.innerHTML=`${svg('upload',14)}<span>导出</span>`;exp.onclick=e=>{e.stopPropagation();handleExportHtmlBookmarks()}}
-  if(eb){eb.innerHTML=`${svg('sliders-horizontal',14)}<span>编辑</span>`;eb.onclick=e=>{e.stopPropagation();setLpEditMode(!lpEditMode)}}
+  if(imp){imp.innerHTML=`${svg('download',14)}<span>${esc(t('launchpad.toolbar.import'))}</span>`;imp.onclick=e=>{e.stopPropagation();handleImportHtmlBookmarks()}}
+  if(exp){exp.innerHTML=`${svg('upload',14)}<span>${esc(t('launchpad.toolbar.export'))}</span>`;exp.onclick=e=>{e.stopPropagation();handleExportHtmlBookmarks()}}
+  if(eb){eb.innerHTML=`${svg('sliders-horizontal',14)}<span>${esc(t('launchpad.toolbar.edit'))}</span>`;eb.onclick=e=>{e.stopPropagation();setLpEditMode(!lpEditMode)}}
   const cats=$('#lp-cats');
   if(cats){
     cats.addEventListener('wheel',e=>{
@@ -785,13 +811,13 @@ function renderLaunchpad(q,noAnim=false){
     e.stopPropagation();
     if(!lpSelected.size)return;
     const ids=[...lpSelected];
-    confirmDlg('批量移入回收站',`将选中的 ${ids.length} 个网站移入回收站？`,()=>trashBookmarks(ids));
+    confirmDlg(t('launchpad.edit.batchTrashTitle'),t('launchpad.edit.batchTrashMsg',{count:ids.length}),()=>trashBookmarks(ids));
   };
   $('#lp-edit-done').onclick=e=>{e.stopPropagation();setLpEditMode(false)};
   $('#lp-priv-lock').onclick=e=>{
     e.stopPropagation();lpPrivacyUnlocked=false;lpCat='__all__';
     renderLaunchpad($('#lp-search')?.value.trim()||'',true);
-    toast('隐私空间已锁定');
+    toast(t('launchpad.pin.locked'));
   };
   $('#lp-priv-chpin').onclick=e=>{e.stopPropagation();openPinModal('change')};
   $('#pin-cancel').onclick=()=>closeModal('#pinmodal');
@@ -802,24 +828,24 @@ function renderLaunchpad(q,noAnim=false){
   };
   $('#pin-rec-sys').onclick=async()=>{
     const err=$('#pin-err');err.textContent='';
-    const res=await api.authSystemPrivacy('验证本机机主身份以重置 Panvo 隐私空间密码');
+    const res=await api.authSystemPrivacy(t('launchpad.pin.authPrompt'));
     if(res?.ok){
       const cb=pinModalCb;
       openPinModal('reset',cb);
     }else if(!res?.canceled){
-      err.textContent=res?.error||'系统身份验证未通过，可重试或选择清空重置';
+      err.textContent=res?.error||t('launchpad.pin.authFailed');
     }
   };
   $('#pin-rec-wipe').onclick=()=>{
     closeModal('#pinmodal');
-    confirmDlg('清空并重置隐私空间','将永久移除隐私空间内的所有网站并清除旧密码（其他普通书签不受影响）。确定继续吗？',async()=>{
+    confirmDlg(t('launchpad.pin.wipeTitle'),t('launchpad.pin.wipeMsg'),async()=>{
       store.bookmarks=store.bookmarks.filter(b=>!b.private);
       delete store.settings.privacyPinHash;
       lpPrivacyUnlocked=false;
       if(lpCat==='__private__')lpCat='__all__';
       await save();
       renderLaunchpad($('#lp-search')?.value.trim()||'',true);
-      toast('已清空隐私空间并重置密码');
+      toast(t('launchpad.pin.wipeDone'));
     });
   };
   ['#pin-old','#pin-in','#pin-in2'].forEach(sel=>$(sel)?.addEventListener('keydown',e=>{if(e.key==='Enter')submitPinModal()}));
@@ -833,11 +859,27 @@ function renderLaunchpad(q,noAnim=false){
 let storeFilter='all',storeQuery='',storeView='browse',storeHealthMap={},storeChecking=false,storeFeedUrl='',storeHideDead=false,storeExtCat='all',storeDiscoverPicks=[],storeCarouselTimer=null;
 function clearStoreCarouselTimer(){if(storeCarouselTimer){clearInterval(storeCarouselTimer);storeCarouselTimer=null;}}
 const STORE_CAT_ICONS={
-  '全部':'sparkles','浏览器插件':'puzzle','搜索门户':'search','视频':'play-circle','音乐':'music',
-  '社交':'users','购物':'store','新闻资讯':'file-text','生活服务':'sun','旅行出行':'globe',
-  '学习教育':'book-open','办公效率':'clipboard-check','在线工具':'sliders-horizontal',
-  'AI工具':'bot','开发':'code-2','设计':'palette','游戏':'zap','财经':'layers','健康':'shield','资源下载':'download'
+  '全部':'sparkles','浏览器插件':'puzzle','搜索门户':'search','视频':'play-circle','音乐':'music', // i18n-ignore
+  '社交':'users','购物':'store','新闻资讯':'file-text','生活服务':'sun','旅行出行':'globe', // i18n-ignore
+  '学习教育':'book-open','办公效率':'clipboard-check','在线工具':'sliders-horizontal', // i18n-ignore
+  'AI工具':'bot','开发':'code-2','设计':'palette','游戏':'zap','财经':'layers','健康':'shield','资源下载':'download' // i18n-ignore
 };
+const STORE_CAT_KEY={
+  '全部':'all','浏览器插件':'extensions','搜索门户':'searchPortal','视频':'video','音乐':'music', // i18n-ignore
+  '社交':'social','购物':'shopping','新闻资讯':'news','生活服务':'life','旅行出行':'travel', // i18n-ignore
+  '学习教育':'education','办公效率':'office','在线工具':'tools','AI工具':'ai','开发':'dev', // i18n-ignore
+  '设计':'design','游戏':'games','财经':'finance','健康':'health','资源下载':'downloads','其他':'other' // i18n-ignore
+};
+function storeCatLabel(cat){
+  const k=STORE_CAT_KEY[cat];
+  return k?t('store.cats.'+k):cat;
+}
+function extCatLabel(c){
+  if(!c)return '';
+  const k='store.extCats.'+c.id;
+  const v=t(k);
+  return v!==k?v:(c.label||c.id);
+}
 function pickRandomStoreSites(list,count=8){
   const pool=(Array.isArray(list)?list:[]).filter(s=>s&&s.url&&s.name);
   const arr=pool.slice();
@@ -845,14 +887,14 @@ function pickRandomStoreSites(list,count=8){
   return arr.slice(0,Math.min(count,arr.length));
 }
 const EXT_STORE_CATS_FALLBACK=[
-  {id:'all',label:'全部',icon:'layout-grid'},
-  {id:'featured',label:'精选推荐',icon:'sparkles'},
-  {id:'ai',label:'AI 与侧边栏',icon:'bot'},
-  {id:'translate',label:'翻译与阅读',icon:'languages'},
-  {id:'privacy',label:'隐私与净化',icon:'shield'},
-  {id:'productivity',label:'效率与工具',icon:'zap'},
-  {id:'devtools',label:'开发者工具',icon:'code-2'},
-  {id:'appearance',label:'外观与脚本',icon:'moon'},
+  {id:'all',icon:'layout-grid'},
+  {id:'featured',icon:'sparkles'},
+  {id:'ai',icon:'bot'},
+  {id:'translate',icon:'languages'},
+  {id:'privacy',icon:'shield'},
+  {id:'productivity',icon:'zap'},
+  {id:'devtools',icon:'code-2'},
+  {id:'appearance',icon:'moon'},
 ];
 api.onStoreHealthProgress?.(({done,total,url,result})=>{
   if(url&&result){
@@ -861,7 +903,7 @@ api.onStoreHealthProgress?.(({done,total,url,result})=>{
   }
   if(lpChecking){
     const lbtn=$('#lp-check');
-    if(lbtn)lbtn.innerHTML=`${svg('rotate-cw',14)}<span>检测中 ${done}/${total}…</span>`;
+    if(lbtn)lbtn.innerHTML=`${svg('rotate-cw',14)}<span>${esc(t('launchpad.health.checkingProgress',{done,total}))}</span>`;
     const g=$('#lp-grid');
     if(g&&url&&result){
       g.querySelectorAll(`.lpitem.is-bm[data-burl="${CSS.escape(url)}"]`).forEach(el=>{
@@ -870,26 +912,26 @@ api.onStoreHealthProgress?.(({done,total,url,result})=>{
         let hb=el.querySelector('.lp-hbadge');
         if(!hb){hb=document.createElement('span');el.appendChild(hb)}
         hb.className='lp-hbadge '+(dead?'dead':'ok');
-        hb.textContent=dead?'失效':'';
-        hb.title=dead?'疑似失效':`可访问 (${result.ms||0}ms)`;
+        hb.textContent=dead?t('launchpad.health.badgeDead'):'';
+        hb.title=dead?t('launchpad.health.badgeDeadTitle'):t('launchpad.health.badgeOkTitle',{ms:result.ms||0});
       });
     }
   }
   const W=windows.get('sys:store');if(!W)return;
   const btn=W.el.querySelector('#wsa-chk-btn');
-  if(btn)btn.textContent=`检测中 ${done}/${total}…`;
+  if(btn)btn.textContent=t('store.checkingProgress',{done,total});
   const card=W.el.querySelector(`.wsapp-card[data-surl="${CSS.escape(url)}"]`);
   if(card&&result){
     card.classList.toggle('is-dead',result.status==='dead');
     let hEl=card.querySelector('.wsapp-hdot');
     if(!hEl){hEl=document.createElement('span');card.querySelector('.name')?.appendChild(hEl);}
     hEl.className='wsapp-hdot '+(result.status==='ok'?'ok':'dead');
-    hEl.textContent=result.status==='ok'?`${result.ms}ms`:'失效';
+    hEl.textContent=result.status==='ok'?`${result.ms}ms`:t('store.dead');
   }
 });
 async function renderStoreApp(body,forceReload=false){
   if(!storeData||forceReload){
-    if(!storeData)body.innerHTML='<div class="wsapp-empty">正在加载 Panvo 商店目录…</div>';
+    if(!storeData)body.innerHTML=`<div class="wsapp-empty">${esc(t('store.loading'))}</div>`;
     const d=await api.storeData().catch(()=>({sites:[],health:{}}));
     storeData=d.sites||[];
     rebuildKnownSubdomainSets(storeData);
@@ -897,7 +939,7 @@ async function renderStoreApp(body,forceReload=false){
     storeFeedUrl=d.feedUrl||'';
     storeHideDead=!!d.hideDeadSites;
   }
-  if(storeCat==='开源插件')storeCat='浏览器插件';
+  if(storeCat==='开源插件')storeCat='浏览器插件'; // i18n-ignore
   const [extCatalogRaw,extCatsRaw,installedExtsRaw]=await Promise.all([
     api.listExtCatalog?.().catch(()=>[]),
     api.listExtCategories?.().catch(()=>[]),
@@ -915,34 +957,34 @@ async function renderStoreApp(body,forceReload=false){
   const extCategories=(Array.isArray(extCatsRaw)&&extCatsRaw.length)?extCatsRaw:EXT_STORE_CATS_FALLBACK;
   if(!extCategories.some(c=>c.id===storeExtCat))storeExtCat='all';
   const catCounts=new Map();
-  storeData.forEach(s=>{const c=s.categoryName||s.category||'其他';catCounts.set(c,(catCounts.get(c)||0)+1)});
-  const cats=[['全部',storeData.length],['浏览器插件',extCatalog.length],...catCounts.entries()];
+  storeData.forEach(s=>{const c=s.categoryName||s.category||'其他';catCounts.set(c,(catCounts.get(c)||0)+1)}); // i18n-ignore
+  const cats=[['全部',storeData.length],['浏览器插件',extCatalog.length],...catCounts.entries()]; // i18n-ignore
   const addedUrls=()=>new Set((store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).map(b=>normalizeBookmarkUrl(b.url)));
   body.innerHTML=`
     <div class="wsapp">
       <div class="wsapp-side">
         <div class="wsapp-search ${storeQuery?'hasval':''}">
           ${svg('search',14)}
-          <input id="wsa-q" placeholder="搜索 ${storeData.length}+ 网站…" value="${esc(storeQuery)}">
-          <button class="ws-clr" id="wsa-clr" title="清除">×</button>
+          <input id="wsa-q" placeholder="${esc(t('store.searchPlaceholder',{count:storeData.length}))}" value="${esc(storeQuery)}">
+          <button class="ws-clr" id="wsa-clr" title="${esc(t('store.clearTitle'))}">×</button>
         </div>
         <div class="wsapp-cats" id="wsa-cats">
-          ${cats.map(([c,n])=>`<button class="wsapp-cat ${storeView==='browse'&&c===storeCat?'on':''}" data-cat="${esc(c)}"><span class="wsapp-cat-ic">${svg(STORE_CAT_ICONS[c]||'globe',14)}</span><span class="wsapp-cat-lbl">${esc(c)}</span><span class="cnt">${n}</span></button>`).join('')}
+          ${cats.map(([c,n])=>`<button class="wsapp-cat ${storeView==='browse'&&c===storeCat?'on':''}" data-cat="${esc(c)}"><span class="wsapp-cat-ic">${svg(STORE_CAT_ICONS[c]||'globe',14)}</span><span class="wsapp-cat-lbl">${esc(storeCatLabel(c))}</span><span class="cnt">${n}</span></button>`).join('')}
         </div>
         <div class="wsapp-foot">
-          <button class="wsapp-mgr-btn ${storeView==='manage'?'on':''}" id="wsa-mgr-btn">${svg('sliders-horizontal',14)}<span>商店管理</span></button>
-          <div id="wsa-foot" style="padding:0 6px">已添加 ${(store.bookmarks||[]).filter(b=>b.onDesktop).length} 个网站到桌面</div>
+          <button class="wsapp-mgr-btn ${storeView==='manage'?'on':''}" id="wsa-mgr-btn">${svg('sliders-horizontal',14)}<span>${esc(t('store.manage'))}</span></button>
+          <div id="wsa-foot" style="padding:0 6px">${esc(t('store.addedFooter',{count:(store.bookmarks||[]).filter(b=>b.onDesktop).length}))}</div>
         </div>
       </div>
       <div class="wsapp-main">
         <div class="wsapp-hd">
-          <h3 id="wsa-title">${esc(storeView==='manage'?'商店管理':storeCat)}<small id="wsa-cnt"></small></h3>
+          <h3 id="wsa-title">${esc(storeView==='manage'?t('store.manage'):storeCatLabel(storeCat))}<small id="wsa-cnt"></small></h3>
           <div style="display:flex;align-items:center;gap:8px" id="wsa-hd-right">
-            <button class="wsapp-chk-btn" id="wsa-chk-btn" ${storeChecking?'disabled':''}>${svg('check',13)}<span>${storeChecking?'检测中…':'检测可用性'}</span></button>
+            <button class="wsapp-chk-btn" id="wsa-chk-btn" ${storeChecking?'disabled':''}>${svg('check',13)}<span>${esc(t(storeChecking?'store.checking':'store.checkAvail'))}</span></button>
             <div class="wsapp-tabs" id="wsa-tabs">
-              <button data-f="all" class="${storeFilter==='all'?'on':''}">全部</button>
-              <button data-f="unadded" class="${storeFilter==='unadded'?'on':''}">未添加</button>
-              <button data-f="added" class="${storeFilter==='added'?'on':''}">已添加</button>
+              <button data-f="all" class="${storeFilter==='all'?'on':''}">${esc(t('store.filterAll'))}</button>
+              <button data-f="unadded" class="${storeFilter==='unadded'?'on':''}">${esc(t('store.filterUnadded'))}</button>
+              <button data-f="added" class="${storeFilter==='added'?'on':''}">${esc(t('store.filterAdded'))}</button>
             </div>
           </div>
         </div>
@@ -957,65 +999,65 @@ async function renderStoreApp(body,forceReload=false){
   const runHealthCheck=async urls=>{
     if(storeChecking||!urls.length)return;
     storeChecking=true;
-    if(chkBtn){chkBtn.disabled=true;chkBtn.textContent=`检测中 0/${urls.length}…`}
+    if(chkBtn){chkBtn.disabled=true;chkBtn.textContent=t('store.checkingProgress',{done:0,total:urls.length})}
     const res=await api.storeCheckHealth(urls).catch(()=>({ok:false}));
     storeChecking=false;
-    if(!res?.ok){toast(res?.error||'检测失败：网络或服务异常');if(windows.has('sys:store'))renderStoreApp(body,false);return}
+    if(!res?.ok){toast(res?.error||t('store.checkFailed'));if(windows.has('sys:store'))renderStoreApp(body,false);return}
     if(res.health)storeHealthMap=res.health;
     const okCnt=urls.filter(u=>storeHealthMap[u]?.status==='ok').length;
     const deadCnt=urls.filter(u=>storeHealthMap[u]?.status==='dead').length;
-    toast(`检测完成：${okCnt} 个可访问，${deadCnt} 个疑似失效`);
+    toast(t('store.checkDone',{ok:okCnt,dead:deadCnt}));
     if(windows.has('sys:store'))renderStoreApp(body,false);
   };
   const renderManage=()=>{
     clearStoreCarouselTimer();
     if(io){io.disconnect();io=null}
     hdRight.style.display='none';
-    body.querySelector('#wsa-title').innerHTML='商店管理';
+    body.querySelector('#wsa-title').textContent=t('store.manage');
     const vals=Object.values(storeHealthMap||{});
     const okN=vals.filter(v=>v?.status==='ok').length,deadN=vals.filter(v=>v?.status==='dead').length;
-    const canChkCat=storeCat&&storeCat!=='全部'&&storeCat!=='浏览器插件';
-    const statText=vals.length?`可用 ${okN} · 失效 ${deadN}`:'未检测';
+    const canChkCat=storeCat&&storeCat!=='全部'&&storeCat!=='浏览器插件'; // i18n-ignore
+    const statText=vals.length?t('store.manageStat',{ok:okN,dead:deadN}):t('store.manageUnchecked');
     scrollEl.innerHTML=`<div class="wsapp-mgr">
-      <div class="set-sec">网站可用性</div>
+      <div class="set-sec">${esc(t('store.manageSecAvail'))}</div>
       <div class="wsapp-mgroup">
         <div class="wsapp-mrow-item">
-          <div class="wsapp-mlbl"><span>连通性检测</span><span class="wsapp-mstat">${statText}</span></div>
+          <div class="wsapp-mlbl"><span>${esc(t('store.manageConnCheck'))}</span><span class="wsapp-mstat">${esc(statText)}</span></div>
           <div class="wsapp-macts">
-            ${canChkCat?`<button class="wsapp-mbtn" id="wsm-chk-cat" ${storeChecking?'disabled':''}>检测「${esc(storeCat)}」</button>`:''}
-            <button class="wsapp-mbtn pri" id="wsm-chk-all" ${storeChecking?'disabled':''}>检测全部 (${storeData.length})</button>
-            ${vals.length?`<button class="wsapp-mbtn" id="wsm-chk-clr">清除</button>`:''}
+            ${canChkCat?`<button class="wsapp-mbtn" id="wsm-chk-cat" ${storeChecking?'disabled':''}>${esc(t('store.manageCheckCat',{cat:storeCatLabel(storeCat)}))}</button>`:''}
+            <button class="wsapp-mbtn pri" id="wsm-chk-all" ${storeChecking?'disabled':''}>${esc(t('store.manageCheckAll',{count:storeData.length}))}</button>
+            ${vals.length?`<button class="wsapp-mbtn" id="wsm-chk-clr">${esc(t('store.manageClear'))}</button>`:''}
           </div>
         </div>
         <div class="wsapp-mrow-item">
-          <div class="wsapp-mlbl"><span>自动隐藏失效网站</span></div>
+          <div class="wsapp-mlbl"><span>${esc(t('store.manageAutoHideDead'))}</span></div>
           <div class="gswitch ${storeHideDead?'on':''}" id="wsm-hide-dead" role="switch"><i></i></div>
         </div>
       </div>
-      <div class="set-sec">目录来源</div>
+      <div class="set-sec">${esc(t('store.manageSecSource'))}</div>
       <div class="wsapp-mgroup">
         <div class="wsapp-sources">
           <button class="wsapp-src-card ${!storeFeedUrl?'on':''}" data-feed-preset="">
-            <div><b>内置精选</b><small>${storeData.length} 个中文网站</small></div>
-            <span class="wsapp-src-pill">${!storeFeedUrl?'使用中':'切换'}</span>
+            <div><b>${esc(t('store.manageBuiltin'))}</b><small>${esc(t('store.manageBuiltinDesc',{count:storeData.length}))}</small></div>
+            <span class="wsapp-src-pill">${esc(t(!storeFeedUrl?'store.manageInUse':'store.manageSwitch'))}</span>
           </button>
           <button class="wsapp-src-card ${storeFeedUrl.includes('WebStack-Hugo')?'on':''}" data-feed-preset="https://raw.githubusercontent.com/shenweiyan/WebStack-Hugo/main/exampleSite/data/webstack.yml">
-            <div><b>WebStack 导航</b><small>GitHub 开源增量</small></div>
-            <span class="wsapp-src-pill">${storeFeedUrl.includes('WebStack-Hugo')?'使用中':'同步'}</span>
+            <div><b>${esc(t('store.manageWebstack'))}</b><small>${esc(t('store.manageWebstackDesc'))}</small></div>
+            <span class="wsapp-src-pill">${esc(t(storeFeedUrl.includes('WebStack-Hugo')?'store.manageInUse':'store.manageSync'))}</span>
           </button>
         </div>
         <div class="wsapp-mrow-item">
-          <input class="wsapp-minput" id="wsm-feed" value="${esc(storeFeedUrl)}" placeholder="自定义 store.json 或 webstack.yml 订阅链接…">
-          <button class="wsapp-mbtn pri" id="wsm-sync-btn">更新</button>
+          <input class="wsapp-minput" id="wsm-feed" value="${esc(storeFeedUrl)}" placeholder="${esc(t('store.manageFeedPlaceholder'))}">
+          <button class="wsapp-mbtn pri" id="wsm-sync-btn">${esc(t('store.manageUpdate'))}</button>
         </div>
       </div>
-      <div class="set-sec">备份与恢复</div>
+      <div class="set-sec">${esc(t('store.manageSecBackup'))}</div>
       <div class="wsapp-mgroup">
         <div class="wsapp-mrow-item">
-          <div class="wsapp-mlbl"><span>本地 JSON 目录</span></div>
+          <div class="wsapp-mlbl"><span>${esc(t('store.manageLocalJson'))}</span></div>
           <div class="wsapp-macts">
-            <button class="wsapp-mbtn" id="wsm-imp-btn">导入</button>
-            <button class="wsapp-mbtn" id="wsm-exp-btn">导出</button>
+            <button class="wsapp-mbtn" id="wsm-imp-btn">${esc(t('store.manageImport'))}</button>
+            <button class="wsapp-mbtn" id="wsm-exp-btn">${esc(t('store.manageExport'))}</button>
           </div>
         </div>
       </div>
@@ -1033,35 +1075,35 @@ async function renderStoreApp(body,forceReload=false){
       storeView='browse';renderStoreApp(body,false).then(()=>runHealthCheck(urls));
     });
     scrollEl.querySelector('#wsm-chk-clr')?.addEventListener('click',async()=>{
-      await api.storeClearHealth();storeHealthMap={};toast('已清除全部检测记录');renderManage();
+      await api.storeClearHealth();storeHealthMap={};toast(t('store.manageCleared'));renderManage();
     });
     scrollEl.querySelector('#wsm-hide-dead').onclick=async e=>{
       storeHideDead=!storeHideDead;
       e.currentTarget.classList.toggle('on',storeHideDead);
       store.settings.hideDeadSites=storeHideDead;
       await save();
-      toast(storeHideDead?'已开启自动隐藏失效网站':'已显示全部网站');
+      toast(t(storeHideDead?'store.manageAutoHideOn':'store.manageAutoHideOff'));
     };
     scrollEl.querySelector('#wsm-sync-btn').onclick=async()=>{
       const u=scrollEl.querySelector('#wsm-feed').value.trim();
       const btn=scrollEl.querySelector('#wsm-sync-btn');
-      btn.disabled=true;btn.textContent='更新中…';
+      btn.disabled=true;btn.textContent=t('store.manageUpdating');
       const r=await api.storeSyncRemote(u);
-      btn.disabled=false;btn.textContent='更新';
+      btn.disabled=false;btn.textContent=t('store.manageUpdate');
       if(r?.ok){
         storeData=r.catalog.sites;storeFeedUrl=r.catalog.feedUrl||'';
         if(store?.settings)store.settings.storeFeedUrl=storeFeedUrl;
-        toast(r.msg||'目录已更新');renderStoreApp(body,false);
-      }else toast(r?.error||'更新失败');
+        toast(r.msg||t('store.manageUpdated'));renderStoreApp(body,false);
+      }else toast(r?.error||t('store.manageUpdateFailed'));
     };
     scrollEl.querySelector('#wsm-imp-btn').onclick=async()=>{
       const r=await api.storeImportJson();
-      if(r?.ok){storeData=r.catalog.sites;toast(`已导入 ${r.count} 个网站`);renderStoreApp(body,false)}
-      else if(!r?.canceled)toast(r?.error||'导入失败');
+      if(r?.ok){storeData=r.catalog.sites;toast(t('store.manageImported',{count:r.count}));renderStoreApp(body,false)}
+      else if(!r?.canceled)toast(r?.error||t('store.manageImportFailed'));
     };
     scrollEl.querySelector('#wsm-exp-btn').onclick=async()=>{
       const r=await api.storeExportJson();
-      if(r?.ok)toast(`已导出 ${r.count} 个网站到 JSON`);
+      if(r?.ok)toast(t('store.manageExported',{count:r.count}));
     };
     if(typeof translateDOM==='function')translateDOM(scrollEl);
   };
@@ -1072,7 +1114,7 @@ async function renderStoreApp(body,forceReload=false){
     if(io){io.disconnect();io=null}
     const added=addedUrls();
     const q=storeQuery.trim().toLowerCase();
-    if(storeCat==='浏览器插件'){
+    if(storeCat==='浏览器插件'){ // i18n-ignore
       hdRight.style.display='flex';
       if(chkBtn)chkBtn.style.display='none';
       const matchExtCat=(x,cid)=>{
@@ -1091,24 +1133,24 @@ async function renderStoreApp(body,forceReload=false){
           ||(x.cwsId||'').toLowerCase().includes(q);
       });
       const exts=baseExts.filter(x=>matchExtCat(x,storeExtCat));
-      body.querySelector('#wsa-title').innerHTML=`浏览器插件<small>${exts.length} 个扩展</small>`;
+      body.querySelector('#wsa-title').innerHTML=`${esc(t('store.cats.extensions'))}<small>${esc(t('store.ext.count',{count:exts.length}))}</small>`;
       scrollEl.innerHTML=`
         <div class="wse-bar">
           <div class="wse-cws-row">
-            <input id="wse-cws-in" class="wse-cws-in" placeholder="粘贴 Chrome 应用商店链接或 32 位 ID 直接安装…">
-            <button type="button" class="wse-cws-btn" id="wse-cws-btn">安装</button>
+            <input id="wse-cws-in" class="wse-cws-in" placeholder="${esc(t('store.ext.cwsPlaceholder'))}">
+            <button type="button" class="wse-cws-btn" id="wse-cws-btn">${esc(t('store.ext.install'))}</button>
           </div>
           <div class="wse-quick-row">
-            <button type="button" class="wse-qbtn" id="wse-cws-browse">${svg('external-link',12)}<span>Chrome 应用商店</span></button>
-            <button type="button" class="wse-qbtn" id="wse-zip">${svg('upload',12)}<span>导入 ZIP / CRX</span></button>
-            <button type="button" class="wse-qbtn" id="wse-dir">${svg('folder-open',12)}<span>加载本地目录</span></button>
+            <button type="button" class="wse-qbtn" id="wse-cws-browse">${svg('external-link',12)}<span>${esc(t('store.ext.cwsBrowse'))}</span></button>
+            <button type="button" class="wse-qbtn" id="wse-zip">${svg('upload',12)}<span>${esc(t('store.ext.importZip'))}</span></button>
+            <button type="button" class="wse-qbtn" id="wse-dir">${svg('folder-open',12)}<span>${esc(t('store.ext.loadDir'))}</span></button>
           </div>
         </div>
         <div id="wse-cat-tabs" class="wse-cat-tabs">
           ${extCategories.map(c=>{
             const cnt=baseExts.filter(x=>matchExtCat(x,c.id)).length;
             const on=storeExtCat===c.id;
-            return `<button type="button" class="wse-cat-pill${on?' on':''}" data-ext-cat="${esc(c.id)}">${svg(c.icon||'layout-grid',13)}<span>${esc(c.label)}</span><span class="cnt">${cnt}</span></button>`;
+            return `<button type="button" class="wse-cat-pill${on?' on':''}" data-ext-cat="${esc(c.id)}">${svg(c.icon||'layout-grid',13)}<span>${esc(extCatLabel(c))}</span><span class="cnt">${cnt}</span></button>`;
           }).join('')}
         </div>
         ${exts.length?`<div class="wse-grid">${exts.map(x=>{
@@ -1116,23 +1158,23 @@ async function renderStoreApp(body,forceReload=false){
           const rawIcon=x.iconDataUrl||x.iconUrl||installedIconMap.get(x.loadedId||'')||installedIconMap.get(String(x.cwsId||'').toLowerCase())||'';
           const safeIcon=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(rawIcon||''))?rawIcon:'';
           const iconHtml=`<div class="tile" style="background:${safeCol};color:#fff;box-shadow:0 4px 12px ${safeCol}44;position:relative;overflow:hidden"><span class="ext-ic-fb" style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;position:relative;z-index:1;color:#fff">${svg(x.icon||'puzzle',22)}</span>${safeIcon?`<img class="ext-ic-img" src="${esc(safeIcon)}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</div>`;
-          const spBadge=x.supportsSidePanel?'<span class="wse-tag sp">小窗</span>':'';
-          const osBadge=x.openSource?'<span class="wse-tag os">开源</span>':'';
+          const spBadge=x.supportsSidePanel?`<span class="wse-tag sp">${esc(t('store.ext.tagSidePanel'))}</span>`:'';
+          const osBadge=x.openSource?`<span class="wse-tag os">${esc(t('store.ext.tagOpenSource'))}</span>`:'';
           const catBadge=x.tag?`<span class="wse-tag">${esc(x.tag)}</span>`:'';
           const verBadge=x.version?`<span class="wsapp-hdot ok">v${esc(x.version)}</span>`:'';
           const actHtml=x.installed
-            ?`<span class="act added" style="pointer-events:none;cursor:default">已安装</span><button class="act" data-ext-manage="1">去管理</button>`
-            :`<button class="act" data-ext-act="${esc(x.id)}" data-ext-cws="${esc(x.cwsId||'')}">安装</button>`;
+            ?`<span class="act added" style="pointer-events:none;cursor:default">${esc(t('store.ext.installed'))}</span><button class="act" data-ext-manage="1">${esc(t('store.ext.manage'))}</button>`
+            :`<button class="act" data-ext-act="${esc(x.id)}" data-ext-cws="${esc(x.cwsId||'')}">${esc(t('store.ext.install'))}</button>`;
           return `<div class="wse-card" data-ext-home="${esc(x.home||'')}">
             ${iconHtml}
             <div class="meta">
               <div class="name"><span>${esc(x.name)}</span>${verBadge}</div>
               <div class="desc" title="${esc(x.desc)}">${esc(x.desc)}</div>
-              <div class="wse-tags">${catBadge}${osBadge}${spBadge}<span class="wse-tag cws">Chrome 原版</span></div>
+              <div class="wse-tags">${catBadge}${osBadge}${spBadge}<span class="wse-tag cws">${esc(t('store.ext.tagCws'))}</span></div>
             </div>
             <div class="wse-acts">${actHtml}</div>
           </div>`;
-        }).join('')}</div>`:'<div class="wsapp-empty">没有找到匹配的浏览器插件</div>'}`;
+        }).join('')}</div>`:`<div class="wsapp-empty">${esc(t('store.ext.empty'))}</div>`}`;
       scrollEl.querySelectorAll('img.ext-ic-img').forEach(img=>{
         const show=()=>{
           if(img.naturalWidth>0){
@@ -1156,17 +1198,17 @@ async function renderStoreApp(body,forceReload=false){
       const cwsBtn=scrollEl.querySelector('#wse-cws-btn');
       const doCwsInstall=async()=>{
         const raw=(cwsIn?.value||'').trim();
-        if(!raw){toast('请粘贴 Chrome 应用商店链接或 32 位扩展 ID');cwsIn?.focus();return}
-        if(cwsBtn){cwsBtn.disabled=true;cwsBtn.textContent='安装中…'}
+        if(!raw){toast(t('store.ext.pastePrompt'));cwsIn?.focus();return}
+        if(cwsBtn){cwsBtn.disabled=true;cwsBtn.textContent=t('store.ext.installing')}
         const r=await api.installCwsExt?.(raw).catch(()=>null);
         if(r?.ok){
           if(cwsIn)cwsIn.value='';
-          toast(`已安装插件：${r.name}${r.version?' v'+r.version:''}`);
+          toast(t('store.ext.installedToast',{name:`${r.name}${r.version?' v'+r.version:''}`}));
           syncExtAfterAction();
           renderStoreApp(body,false);
         }else{
-          if(cwsBtn){cwsBtn.disabled=false;cwsBtn.textContent='安装'}
-          toast('安装失败：'+(r?.error||'请检查链接/ID 或网络代理设置'));
+          if(cwsBtn){cwsBtn.disabled=false;cwsBtn.textContent=t('store.ext.install')}
+          toast(t('store.ext.installFailed',{error:r?.error||t('store.ext.installErrHint')}));
         }
       };
       cwsBtn?.addEventListener('click',doCwsInstall);
@@ -1175,17 +1217,17 @@ async function renderStoreApp(body,forceReload=false){
         const cwsItem=extCatalog.find(x=>x.source==='chrome-web-store'&&x.home);
         let cwsHome='https'+'://chromewebstore.google.com/';
         if(cwsItem?.home){try{cwsHome=new URL(cwsItem.home).origin+'/'}catch{}}
-        openWeb(cwsHome,'Chrome 应用商店',false,ev.currentTarget);
+        openWeb(cwsHome,t('store.ext.cwsBrowse'),false,ev.currentTarget);
       });
       scrollEl.querySelector('#wse-zip')?.addEventListener('click',async()=>{
         const r=await api.installZipExt().catch(()=>null);
-        if(r?.ok){toast('已安装扩展：'+r.name);syncExtAfterAction();renderStoreApp(body,false)}
-        else if(r?.error)toast('安装失败：'+r.error);
+        if(r?.ok){toast(t('store.ext.installedToast',{name:r.name}));syncExtAfterAction();renderStoreApp(body,false)}
+        else if(r?.error)toast(t('store.ext.installFailed',{error:r.error}));
       });
       scrollEl.querySelector('#wse-dir')?.addEventListener('click',async()=>{
         const r=await api.loadExtensionDir().catch(()=>null);
-        if(r?.ok){toast('已加载扩展：'+r.name);syncExtAfterAction();renderStoreApp(body,false)}
-        else if(r?.error)toast('加载失败：'+r.error);
+        if(r?.ok){toast(t('store.ext.loadedToast',{name:r.name}));syncExtAfterAction();renderStoreApp(body,false)}
+        else if(r?.error)toast(t('store.ext.loadFailed',{error:r.error}));
       });
       scrollEl.querySelectorAll('[data-ext-cat]').forEach(btn=>btn.onclick=()=>{
         storeExtCat=btn.dataset.extCat||'all';
@@ -1195,7 +1237,7 @@ async function renderStoreApp(body,forceReload=false){
         if(e.target.closest('button'))return;
         const home=card.dataset.extHome||'';
         if(!/^https?:\/\//i.test(home))return;
-        openWeb(home,card.querySelector('.name span')?.textContent||'插件详情',false,card);
+        openWeb(home,card.querySelector('.name span')?.textContent||t('store.ext.detailFallback'),false,card);
       });
       scrollEl.querySelectorAll('[data-ext-manage]').forEach(btn=>btn.onclick=e=>{
         e.stopPropagation();
@@ -1207,15 +1249,15 @@ async function renderStoreApp(body,forceReload=false){
         e.stopPropagation();
         const cid=btn.dataset.extAct;
         const cwsId=btn.dataset.extCws||'';
-        btn.disabled=true;btn.textContent='安装中…';
+        btn.disabled=true;btn.textContent=t('store.ext.installing');
         const r=await api.installCwsExt?.(cwsId||cid).catch(()=>null);
         if(r?.ok){
-          toast(`已安装插件：${r.name}${r.version?' v'+r.version:''}`);
+          toast(t('store.ext.installedToast',{name:`${r.name}${r.version?' v'+r.version:''}`}));
           syncExtAfterAction();
           renderStoreApp(body,false);
         }else{
-          btn.disabled=false;btn.textContent='安装';
-          toast('安装失败：'+(r?.error||'请检查网络或代理设置'));
+          btn.disabled=false;btn.textContent=t('store.ext.install');
+          toast(t('store.ext.installFailed',{error:r?.error||t('store.ext.installErrNet')}));
         }
       });
       if(typeof translateDOM==='function')translateDOM(scrollEl);
@@ -1223,8 +1265,8 @@ async function renderStoreApp(body,forceReload=false){
     }
     if(chkBtn)chkBtn.style.display='';
     const filtered=storeData.filter(s=>{
-      const cat=s.categoryName||s.category||'其他';
-      if(storeCat!=='全部'&&cat!==storeCat)return false;
+      const cat=s.categoryName||s.category||'其他'; // i18n-ignore
+      if(storeCat!=='全部'&&cat!==storeCat)return false; // i18n-ignore
       if(storeHideDead&&storeHealthMap[s.url]?.status==='dead')return false;
       const sNorm=normalizeBookmarkUrl(s.url);
       if(storeFilter==='added'&&!added.has(sNorm))return false;
@@ -1233,18 +1275,18 @@ async function renderStoreApp(body,forceReload=false){
       return (s.name||'').toLowerCase().includes(q)||(s.description||'').toLowerCase().includes(q)||(s.url||'').toLowerCase().includes(q);
     });
     lastFiltered=filtered;
-    body.querySelector('#wsa-title').innerHTML=`${esc(q?'搜索结果':storeCat)}<small>${filtered.length} 个网站</small>`;
-    body.querySelector('#wsa-foot').textContent=`已添加 ${(store.bookmarks||[]).filter(b=>b.onDesktop).length} 个网站到桌面`;
+    body.querySelector('#wsa-title').innerHTML=`${esc(q?t('store.sites.searchResults'):storeCatLabel(storeCat))}<small>${esc(t('store.sites.count',{count:filtered.length}))}</small>`;
+    body.querySelector('#wsa-foot').textContent=t('store.addedFooter',{count:(store.bookmarks||[]).filter(b=>b.onDesktop).length});
     let heroHTML='';
-    if(storeCat==='全部'&&!q&&storeFilter==='all'){
+    if(storeCat==='全部'&&!q&&storeFilter==='all'){ // i18n-ignore
       if(!storeDiscoverPicks.length)storeDiscoverPicks=pickRandomStoreSites(storeData,9);
       heroHTML=`<div class="ws-discover">
         <div class="ws-disc-hd">
-          <span class="ws-disc-title">今日推荐</span>
+          <span class="ws-disc-title">${esc(t('store.sites.todayPicks'))}</span>
           <div class="ws-disc-ctl">
-            <button type="button" class="ws-disc-btn" id="wsa-disc-shuffle">${svg('rotate-cw',12)}<span>换一批</span></button>
-            <button type="button" class="ws-disc-btn ws-disc-nav" id="wsa-disc-prev" title="向左滚动">${svg('chevron-left',14)}</button>
-            <button type="button" class="ws-disc-btn ws-disc-nav" id="wsa-disc-next" title="向右滚动">${svg('chevron-right',14)}</button>
+            <button type="button" class="ws-disc-btn" id="wsa-disc-shuffle">${svg('rotate-cw',12)}<span>${esc(t('store.sites.shuffle'))}</span></button>
+            <button type="button" class="ws-disc-btn ws-disc-nav" id="wsa-disc-prev" title="${esc(t('store.sites.scrollLeft'))}">${svg('chevron-left',14)}</button>
+            <button type="button" class="ws-disc-btn ws-disc-nav" id="wsa-disc-next" title="${esc(t('store.sites.scrollRight'))}">${svg('chevron-right',14)}</button>
           </div>
         </div>
         <div class="ws-carousel" id="wsa-carousel">${storeDiscoverPicks.map(s=>{
@@ -1253,19 +1295,19 @@ async function renderStoreApp(body,forceReload=false){
           return `<div class="ws-fcard" data-hurl="${esc(s.url)}" data-hname="${esc(s.name)}">
             <div class="ws-fcard-top">
               ${tileHTML(s.name,s.url)}
-              <div style="min-width:0;flex:1"><b>${esc(s.name)}</b><span class="ws-fcard-cat">${esc(s.categoryName||s.category||'精选')}</span></div>
+              <div style="min-width:0;flex:1"><b>${esc(s.name)}</b><span class="ws-fcard-cat">${esc(s.categoryName||s.category?storeCatLabel(s.categoryName||s.category):t('store.cats.featured'))}</span></div>
             </div>
             <div class="ws-fcard-desc">${esc(s.description||s.url)}</div>
             <div class="ws-fcard-foot">
               <span class="ws-fcard-host">${esc(host)}</span>
-              <button type="button" class="act${isAdded?' added':''}" data-fact-url="${esc(s.url)}" data-fact-name="${esc(s.name)}">${isAdded?'打开':'获取'}</button>
+              <button type="button" class="act${isAdded?' added':''}" data-fact-url="${esc(s.url)}" data-fact-name="${esc(s.name)}">${esc(t(isAdded?'store.sites.open':'store.sites.get'))}</button>
             </div>
           </div>`;
         }).join('')}</div>
       </div>`;
     }
     if(!filtered.length){
-      scrollEl.innerHTML=heroHTML+`<div class="wsapp-empty">没有找到匹配的网站，试试换个关键词或分类</div>`;
+      scrollEl.innerHTML=heroHTML+`<div class="wsapp-empty">${esc(t('store.sites.empty'))}</div>`;
       hydrateIcons(scrollEl);
       return;
     }
@@ -1305,14 +1347,14 @@ async function renderStoreApp(body,forceReload=false){
       if(!existing){
         store.bookmarks.push({id:'b'+Date.now()+Math.floor(Math.random()*99),title:n,url:u,onDesktop:true,addedAt:Date.now()});
         save();renderDesktop();renderDock();syncWebWindows();
-        btn.textContent='打开';btn.classList.add('added');
-        body.querySelector('#wsa-foot').textContent=`已添加 ${(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length} 个网站到桌面`;
-        toast(n+' · 已收藏并添加到桌面');
+        btn.textContent=t('store.sites.open');btn.classList.add('added');
+        body.querySelector('#wsa-foot').textContent=t('store.addedFooter',{count:(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length});
+        toast(t('store.sites.addedToast',{name:n}));
       }else if(!existing.onDesktop&&!existing.private){
         existing.onDesktop=true;save();renderDesktop();renderDock();syncWebWindows();
-        btn.textContent='打开';btn.classList.add('added');
-        body.querySelector('#wsa-foot').textContent=`已添加 ${(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length} 个网站到桌面`;
-        toast(n+' · 已收藏并添加到桌面');
+        btn.textContent=t('store.sites.open');btn.classList.add('added');
+        body.querySelector('#wsa-foot').textContent=t('store.addedFooter',{count:(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length});
+        toast(t('store.sites.addedToast',{name:n}));
       }else{openWeb(u,n,false,btn.closest('.ws-fcard'));}
     });
     const heroEl=scrollEl.querySelector('.ws-discover');
@@ -1333,8 +1375,8 @@ async function renderStoreApp(body,forceReload=false){
         card.oncontextmenu=e=>{
           e.preventDefault();
           ctxMenu(e,[
-            ['打开',()=>openWeb(s.url,s.name)],
-            ['从商店移除此自定义网站',async()=>{const r=await api.storeRemoveSite(s.url);if(r?.ok){storeData=r.catalog.sites;toast('已移除 '+s.name);renderStoreApp(body,false)}}],
+            [t('store.sites.open'),()=>openWeb(s.url,s.name)],
+            [t('store.sites.removeCustom'),async()=>{const r=await api.storeRemoveSite(s.url);if(r?.ok){storeData=r.catalog.sites;toast(t('store.sites.removedCustom',{name:s.name}));renderStoreApp(body,false)}}],
           ]);
         };
       }
@@ -1345,15 +1387,15 @@ async function renderStoreApp(body,forceReload=false){
         if(!existing){
           store.bookmarks.push({id:'b'+Date.now()+Math.floor(Math.random()*99),title:s.name,url:s.url,onDesktop:true,addedAt:Date.now()});
           save();renderDesktop();renderDock();syncWebWindows();
-          btn.textContent='打开';btn.classList.add('added');
-          body.querySelector('#wsa-foot').textContent=`已添加 ${(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length} 个网站到桌面`;
-          toast(s.name+' · 已收藏并添加到桌面');
+          btn.textContent=t('store.sites.open');btn.classList.add('added');
+          body.querySelector('#wsa-foot').textContent=t('store.addedFooter',{count:(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length});
+          toast(t('store.sites.addedToast',{name:s.name}));
         }else if(!existing.onDesktop&&!existing.private){
           existing.onDesktop=true;
           save();renderDesktop();renderDock();syncWebWindows();
-          btn.textContent='打开';btn.classList.add('added');
-          body.querySelector('#wsa-foot').textContent=`已添加 ${(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length} 个网站到桌面`;
-          toast(s.name+' · 已收藏并添加到桌面');
+          btn.textContent=t('store.sites.open');btn.classList.add('added');
+          body.querySelector('#wsa-foot').textContent=t('store.addedFooter',{count:(store.bookmarks||[]).filter(b=>b.onDesktop&&!b.private).length});
+          toast(t('store.sites.addedToast',{name:s.name}));
         }else{
           openWeb(s.url,s.name,false,card);
         }
@@ -1368,15 +1410,15 @@ async function renderStoreApp(body,forceReload=false){
         const s=filtered[i];
         const isAdded=added.has(normalizeBookmarkUrl(s.url));
         const h=storeHealthMap[s.url];
-        const hTag=h?`<span class="wsapp-hdot ${h.status==='ok'?'ok':'dead'}">${h.status==='ok'?`${h.ms}ms`:'失效'}</span>`:'';
+        const hTag=h?`<span class="wsapp-hdot ${h.status==='ok'?'ok':'dead'}">${h.status==='ok'?`${h.ms}ms`:esc(t('store.dead'))}</span>`:'';
         let host='';try{host=new URL(s.url).hostname.replace(/^www\./,'')}catch{}
         html+=`<div class="wsapp-card ${h?.status==='dead'?'is-dead':''}" data-si="${i}" data-surl="${esc(s.url)}">
           ${tileHTML(s.name,s.url)}
           <div class="meta">
-            <div class="name"><span>${esc(s.name)}</span>${s.custom?'<span class="wsapp-cust-tag">自定义</span>':''}${s.vpn?'<span class="vpn-tag">需代理</span>':''}${hTag}</div>
+            <div class="name"><span>${esc(s.name)}</span>${s.custom?`<span class="wsapp-cust-tag">${esc(t('store.sites.tagCustom'))}</span>`:''}${s.vpn?`<span class="vpn-tag">${esc(t('store.sites.tagVpn'))}</span>`:''}${hTag}</div>
             <div class="desc" title="${esc(s.description||s.url)}">${esc(s.description||host||s.url)}</div>
           </div>
-          <button class="act ${isAdded?'added':''}" data-act="${i}">${isAdded?'打开':'获取'}</button>
+          <button class="act ${isAdded?'added':''}" data-act="${i}">${esc(t(isAdded?'store.sites.open':'store.sites.get'))}</button>
         </div>`;
       }
       frag.innerHTML=html;
@@ -1396,7 +1438,7 @@ async function renderStoreApp(body,forceReload=false){
   };
   body.querySelectorAll('.wsapp-cat').forEach(btn=>btn.onclick=()=>{
     storeView='browse';storeCat=btn.dataset.cat;
-    if(storeCat==='浏览器插件'&&storeFilter!=='all'){
+    if(storeCat==='浏览器插件'&&storeFilter!=='all'){ // i18n-ignore
       storeFilter='all';
       body.querySelectorAll('#wsa-tabs button').forEach(b=>b.classList.toggle('on',b.dataset.f==='all'));
     }

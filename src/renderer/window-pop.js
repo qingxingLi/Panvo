@@ -6,28 +6,19 @@ async function refreshPillIp(W){
   const st=winState.find(x=>x.id===W.id);
   const url=st?.url||W.url||'';
   if(!url||url.startsWith('about:')){
-    ipBtn.className='dyn-ip err';ipBtn.dataset.ip='';ipVal.textContent='无 IP';return;
+    ipBtn.className='dyn-ip err';ipBtn.dataset.ip='';ipVal.textContent=t('winPop.ip.none');return;
   }
-  ipBtn.className='dyn-ip loading';ipVal.textContent='解析中…';
+  ipBtn.className='dyn-ip loading';ipVal.textContent=t('winPop.ip.resolving');
   const info=await api.resolveHostIp(url).catch(()=>null);
   if(!ipBtn.isConnected)return;
   if(info&&info.ip){
     ipBtn.className='dyn-ip';
     ipBtn.dataset.ip=info.ip;
-    ipBtn.title=`${info.host} (${info.protocol}) · 点击复制 IP`;
+    ipBtn.title=t('winPop.ip.copyTitle',{host:info.host,protocol:info.protocol});
     ipVal.textContent=info.ip;
   }else{
-    ipBtn.className='dyn-ip err';ipBtn.dataset.ip='';ipVal.textContent='未解析';
+    ipBtn.className='dyn-ip err';ipBtn.dataset.ip='';ipVal.textContent=t('winPop.ip.unresolved');
   }
-}
-const ADDR_AC_I18N={
-  'zh-CN':{hdMatch:'匹配建议',hdRecent:'书签与最近访问',bm:'书签',hist:'历史',hintNav:'选择',hintFill:'补全',hintGo:'直达'},
-  'zh-TW':{hdMatch:'符合建議',hdRecent:'書籤與最近造訪',bm:'書籤',hist:'歷史',hintNav:'選擇',hintFill:'補全',hintGo:'前往'},
-  'en-US':{hdMatch:'Suggestions',hdRecent:'Bookmarks & Recent',bm:'Bookmark',hist:'History',hintNav:'Select',hintFill:'Complete',hintGo:'Go'},
-};
-function addrAcCopy(){
-  const lang=store?.settings?.language||'zh-CN';
-  return ADDR_AC_I18N[lang]||ADDR_AC_I18N[lang.startsWith('en')?'en-US':lang.startsWith('zh-TW')||lang.startsWith('zh-HK')?'zh-TW':'zh-CN'];
 }
 let activeAddrAc=null;
 function buildAddrSuggestions(rawQuery,currentUrl=''){
@@ -121,13 +112,12 @@ function openAddrAutocomplete(W,rawQuery){
   const q=rawQuery!==undefined?rawQuery:addr.value;
   const items=buildAddrSuggestions(q,curUrl);
   if(!items.length){closeAddrAutocomplete(W);return}
-  const t=addrAcCopy();
   activeAddrAc={W,pill,addr,items,idx:-1};
   drop.dataset.mode='addr';
   drop.classList.add('addr-ac');
   const trimmed=String(q||'').trim();
   drop.innerHTML=`
-    <div class="sh-hd"><span>${esc(trimmed?t.hdMatch:t.hdRecent)}</span></div>
+    <div class="sh-hd"><span>${esc(trimmed?t('winPop.addrAc.hdMatch'):t('winPop.addrAc.hdRecent'))}</span></div>
     <div class="sh-list addr-ac-list">${items.map((it,i)=>{
       const dispUrl=it.url.replace(/^https?:\/\//i,'').replace(/\/$/,'');
       return `<div class="addr-ac-row" data-aci="${i}">
@@ -136,10 +126,10 @@ function openAddrAutocomplete(W,rawQuery){
           <div class="addr-ac-t">${esc(it.title)}</div>
           <div class="addr-ac-u">${esc(dispUrl)}</div>
         </div>
-        <span class="addr-ac-tag ${it.kind==='bm'?'bm':'hist'}">${esc(it.kind==='bm'?t.bm:t.hist)}</span>
+        <span class="addr-ac-tag ${it.kind==='bm'?'bm':'hist'}">${esc(it.kind==='bm'?t('winPop.addrAc.bm'):t('winPop.addrAc.hist'))}</span>
       </div>`;
     }).join('')}</div>
-    <div class="addr-ac-foot"><span><kbd>↑↓</kbd> ${esc(t.hintNav)}</span><span><kbd>Tab</kbd> ${esc(t.hintFill)}</span><span><kbd>↵</kbd> ${esc(t.hintGo)}</span></div>`;
+    <div class="addr-ac-foot"><span><kbd>↑↓</kbd> ${esc(t('winPop.addrAc.hintNav'))}</span><span><kbd>Tab</kbd> ${esc(t('winPop.addrAc.hintFill'))}</span><span><kbd>↵</kbd> ${esc(t('winPop.addrAc.hintGo'))}</span></div>`;
   hydrateIcons(drop);
   drop.classList.add('show');
   repositionAddrAutocomplete();
@@ -301,7 +291,7 @@ async function renderWinPop(W){
   if(!W||!W.popMode||!W.el.isConnected)return;
   const st=winState.find(x=>x.id===W.id)||{};
   const pref=st.pref||{zoom:1,autoFit:true,rememberLastUrl:false,muted:false,browseMode:'desktop',extensions:{}};
-  const siteLabel=st.siteKey||hostKeyOf(st.url||W.url)||'当前页面';
+  const siteLabel=st.siteKey||hostKeyOf(st.url||W.url)||t('winPop.currentPage');
   const curZoomPct=Math.round((st.effectiveZoom||st.zoom||1)*100);
   const wid=W.id;
   const ic=n=>`<span class="ic">${svg(n,15)}</span>`;
@@ -310,18 +300,18 @@ async function renderWinPop(W){
     h=196;
     const presets=[75,100,125,150];
     html=`
-      <div class="hd"><b>页面缩放</b><span>${esc(siteLabel)}</span></div>
+      <div class="hd"><b>${esc(t('winPop.zoom.title'))}</b><span>${esc(siteLabel)}</span></div>
       <div class="zbox">
         <a class="zstep" href="perch-pop://zoom?id=${wid}&k=out">−</a>
-        <input class="zpill-in" data-id="${wid}" data-cur="${curZoomPct}" value="${curZoomPct}%" title="点击直接输入缩放比例 (50-250%)">
+        <input class="zpill-in" data-id="${wid}" data-cur="${curZoomPct}" value="${curZoomPct}%" title="${esc(t('winPop.zoom.inputTitle'))}">
         <a class="zstep" href="perch-pop://zoom?id=${wid}&k=in">+</a>
       </div>
       <div class="zpresets">
         ${presets.map(p=>`<a class="${curZoomPct===p?'on':''}" href="perch-pop://zoom?id=${wid}&k=${p===100?'reset':'set'}&v=${p}">${p}%</a>`).join('')}
       </div>
       <div class="div"></div>
-      <div class="row" title="自动缩放宽屏网站，防止右侧裁切">
-        <div class="rl">${ic('maximize')}<span>自适应窗口宽度</span></div>
+      <div class="row" title="${esc(t('winPop.zoom.autoFitTitle'))}">
+        <div class="rl">${ic('maximize')}<span>${esc(t('winPop.zoom.autoFit'))}</span></div>
         <a class="sw ${pref.autoFit!==false?'on':''}" href="perch-pop://pref?id=${wid}&k=autoFit&v=${pref.autoFit!==false?'0':'1'}"><i></i></a>
       </div>`;
   } else if(W.popMode==='ext'){
@@ -336,7 +326,7 @@ async function renderWinPop(W){
     const activeExts=aiBlocked?[]:(chromeExts||[]).filter(x=>x.enabled!==false&&x.activeOnSite!==false&&(!incogWin||x.allowIncognito===true));
     h=Math.min(540,Math.max(142,102+Math.max(1,activeExts.length)*40));
     html=`
-      <div class="hd"><b>拓展程序</b><span>${esc(siteLabel)}</span></div>
+      <div class="hd"><b>${esc(t('winPop.ext.title'))}</b><span>${esc(siteLabel)}</span></div>
       ${activeExts.length?activeExts.map(x=>{
         const spInfo=sidePanelMap.get(x.id);
         const clickUrl=x.popupUrl||(x.hasAction?'':(x.optionsUrl||spInfo?.sidePanelUrl||''));
@@ -347,78 +337,79 @@ async function renderWinPop(W){
         const safeExtIcon=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(iconSrc))?esc(iconSrc):'';
         const extIc=safeExtIcon?`<img src="${safeExtIcon}" style="width:18px;height:18px;border-radius:5px;object-fit:contain;flex:none">`:ic('puzzle');
         const badgePill=actState?.text?`<span style="height:16px;min-width:16px;padding:0 5px;border-radius:999px;font-size:10px;font-weight:700;line-height:16px;text-align:center;flex:none;background:${esc(actState.color||'#d93025')};color:${esc(actState.textColor||'#ffffff')}">${esc(String(actState.text).slice(0,4))}</span>`:'';
-        const spBtn=showSidePanel?`<a href="perch-pop://opensidepanel?id=${wid}&k=${encodeURIComponent(x.id)}" title="打开扩展小窗" style="height:22px;padding:0 7px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;flex:none;text-decoration:none;font-size:11px;font-weight:600;color:#007aff;background:rgba(0,122,255,.12);white-space:nowrap">打开小窗</a>`:'';
-        const pinBtn=canActivate?`<a href="perch-pop://pinext?id=${wid}&k=${encodeURIComponent(x.id)}" title="${x.pinned?'从当前网站工具栏取消固定':'固定到当前网站工具栏'}" style="width:24px;height:24px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;flex:none;color:${x.pinned?'#007aff':'inherit'};opacity:${x.pinned?'1':'.45'};background:${x.pinned?'rgba(0,122,255,.12)':'transparent'}">${svg('pin',13)}</a>`:'';
+        const spBtn=showSidePanel?`<a href="perch-pop://opensidepanel?id=${wid}&k=${encodeURIComponent(x.id)}" title="${esc(t('winPop.ext.openSidePanelTitle'))}" style="height:22px;padding:0 7px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;flex:none;text-decoration:none;font-size:11px;font-weight:600;color:#007aff;background:rgba(0,122,255,.12);white-space:nowrap">${esc(t('winPop.ext.openSidePanel'))}</a>`:'';
+        const pinBtn=canActivate?`<a href="perch-pop://pinext?id=${wid}&k=${encodeURIComponent(x.id)}" title="${esc(x.pinned?t('winPop.ext.unpinTitle'):t('winPop.ext.pinTitle'))}" style="width:24px;height:24px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;flex:none;color:${x.pinned?'#007aff':'inherit'};opacity:${x.pinned?'1':'.45'};background:${x.pinned?'rgba(0,122,255,.12)':'transparent'}">${svg('pin',13)}</a>`:'';
         if(canActivate){
-          const actionHint=x.hasAction&&!x.popupUrl?'点击立即执行':'点击打开浮窗';
-          return `<div class="row" style="padding-right:4px" title="v${esc(x.version)} · ${actionHint}"><a class="rl" style="text-decoration:none;color:inherit;cursor:pointer;min-width:0;overflow:hidden" href="perch-pop://openext?id=${wid}&k=${encodeURIComponent(x.id)}&v=${encodeURIComponent(clickUrl)}">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></a><span style="display:inline-flex;align-items:center;gap:4px;flex:none">${badgePill}${spBtn}${pinBtn}</span></div>`;
+          const actionHint=x.hasAction&&!x.popupUrl?t('winPop.ext.clickRun'):t('winPop.ext.clickPopup');
+          return `<div class="row" style="padding-right:4px" title="v${esc(x.version)} · ${esc(actionHint)}"><a class="rl" style="text-decoration:none;color:inherit;cursor:pointer;min-width:0;overflow:hidden" href="perch-pop://openext?id=${wid}&k=${encodeURIComponent(x.id)}&v=${encodeURIComponent(clickUrl)}">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></a><span style="display:inline-flex;align-items:center;gap:4px;flex:none">${badgePill}${spBtn}${pinBtn}</span></div>`;
         }
-        return `<a class="row act" href="perch-pop://mgrext?id=${wid}" title="v${esc(x.version)} · 已启用（后台生效）"><span class="rl" style="min-width:0;overflow:hidden">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></span><span style="opacity:.55;font-size:11.5px;flex:none">管理 ›</span></a>`;
-      }).join(''):`<div class="row" style="opacity:.62;justify-content:center;font-size:12px">${aiBlocked?'AI 容器已关闭拓展插件':(incogWin?'无痕窗口未启用任何拓展程序':'当前网站暂无生效的拓展程序')}</div>`}
-      <div style="padding-top:6px;display:flex;gap:6px"><a class="btn" style="flex:1" href="perch-pop://loadext?id=${wid}">${svg('plus',14)}加载本地扩展</a><a class="btn" style="flex:1" href="perch-pop://mgrext?id=${wid}">管理插件</a></div>`;
+        return `<a class="row act" href="perch-pop://mgrext?id=${wid}" title="v${esc(x.version)} · ${esc(t('winPop.ext.bgActive'))}"><span class="rl" style="min-width:0;overflow:hidden">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}</span></span><span style="opacity:.55;font-size:11.5px;flex:none">${esc(t('winPop.ext.manageArrow'))}</span></a>`;
+      }).join(''):`<div class="row" style="opacity:.62;justify-content:center;font-size:12px">${esc(aiBlocked?t('winPop.ext.emptyAi'):(incogWin?t('winPop.ext.emptyIncog'):t('winPop.ext.emptySite')))}</div>`}
+      <div style="padding-top:6px;display:flex;gap:6px"><a class="btn" style="flex:1" href="perch-pop://loadext?id=${wid}">${svg('plus',14)}${esc(t('winPop.ext.loadLocal'))}</a><a class="btn" style="flex:1" href="perch-pop://mgrext?id=${wid}">${esc(t('winPop.ext.manageBtn'))}</a></div>`;
   } else if(W.popMode==='prefs'){
     const bm=(pref.browseMode&&pref.browseMode!=='incognito')?pref.browseMode:'desktop';
     const isIncog=!!pref.incognito;
     h=520;
     const pm=pref.proxyMode||'auto';
+    const focusShortcut=api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F';
     html=`
-      <div class="hd"><b>网页设置</b><span>${esc(siteLabel)}</span></div>
+      <div class="hd"><b>${esc(t('winPop.prefs.title'))}</b><span>${esc(siteLabel)}</span></div>
       <div class="seg">
-        <a class="${bm==='auto'?'on':''}" href="perch-pop://mode?id=${wid}&v=auto">${svg('sliders-horizontal',12)}自动</a>
-        <a class="${bm==='desktop'?'on':''}" href="perch-pop://mode?id=${wid}&v=desktop">${svg('monitor',12)}电脑</a>
-        <a class="${bm==='mobile'?'on':''}" href="perch-pop://mode?id=${wid}&v=mobile">${svg('smartphone',12)}手机</a>
-        <a class="${bm==='reader'?'on':''}" href="perch-pop://mode?id=${wid}&v=reader">${svg('book-open',12)}阅读</a>
+        <a class="${bm==='auto'?'on':''}" href="perch-pop://mode?id=${wid}&v=auto">${svg('sliders-horizontal',12)}${esc(t('winPop.prefs.modeAuto'))}</a>
+        <a class="${bm==='desktop'?'on':''}" href="perch-pop://mode?id=${wid}&v=desktop">${svg('monitor',12)}${esc(t('winPop.prefs.modeDesktop'))}</a>
+        <a class="${bm==='mobile'?'on':''}" href="perch-pop://mode?id=${wid}&v=mobile">${svg('smartphone',12)}${esc(t('winPop.prefs.modeMobile'))}</a>
+        <a class="${bm==='reader'?'on':''}" href="perch-pop://mode?id=${wid}&v=reader">${svg('book-open',12)}${esc(t('winPop.prefs.modeReader'))}</a>
       </div>
       <div class="div"></div>
       <div class="zbox" style="margin-bottom:4px">
         <a class="zstep" href="perch-pop://zoom?id=${wid}&k=out">−</a>
-        <input class="zpill-in" data-id="${wid}" data-cur="${curZoomPct}" value="${curZoomPct}%" title="点击直接输入缩放比例 (50-250%)">
+        <input class="zpill-in" data-id="${wid}" data-cur="${curZoomPct}" value="${curZoomPct}%" title="${esc(t('winPop.zoom.inputTitle'))}">
         <a class="zstep" href="perch-pop://zoom?id=${wid}&k=in">+</a>
       </div>
-      <div class="row" title="自动缩放宽屏网站，防止右侧裁切">
-        <div class="rl">${ic('maximize')}<span>自适应窗口宽度</span></div>
+      <div class="row" title="${esc(t('winPop.zoom.autoFitTitle'))}">
+        <div class="rl">${ic('maximize')}<span>${esc(t('winPop.zoom.autoFit'))}</span></div>
         <a class="sw ${pref.autoFit!==false?'on':''}" href="perch-pop://pref?id=${wid}&k=autoFit&v=${pref.autoFit!==false?'0':'1'}"><i></i></a>
       </div>
-      <div class="row" title="保持此窗口始终浮在最上层">
-        <div class="rl">${ic('pin')}<span>置顶窗口</span></div>
+      <div class="row" title="${esc(t('winPop.prefs.pinTitle'))}">
+        <div class="rl">${ic('pin')}<span>${esc(t('winPop.prefs.pin'))}</span></div>
         <a class="sw ${W.pinned?'on':''}" href="perch-pop://cmd?id=${wid}&k=pin"><i></i></a>
       </div>
-      <div class="row" title="内存隔离，不记录浏览历史与 Cookie">
-        <div class="rl">${ic('shield')}<span>无痕模式</span></div>
+      <div class="row" title="${esc(t('winPop.prefs.incognitoTitle'))}">
+        <div class="rl">${ic('shield')}<span>${esc(t('winPop.prefs.incognito'))}</span></div>
         <a class="sw ${isIncog?'on':''}" href="perch-pop://pref?id=${wid}&k=incognito&v=${isIncog?'0':'1'}"><i></i></a>
       </div>
       <div class="div"></div>
-      <div class="row" style="margin-bottom:2px" title="国内影音遇地区限制可切「直连」">
-        <div class="rl">${ic('globe')}<span>网络代理</span></div>
+      <div class="row" style="margin-bottom:2px" title="${esc(t('winPop.prefs.proxyTitle'))}">
+        <div class="rl">${ic('globe')}<span>${esc(t('winPop.prefs.proxy'))}</span></div>
       </div>
       <div class="seg" style="margin-bottom:4px">
-        <a class="${pm==='auto'?'on':''}" href="perch-pop://proxy?id=${wid}&v=auto">自动分流</a>
-        <a class="${pm==='direct'?'on':''}" href="perch-pop://proxy?id=${wid}&v=direct">直连</a>
-        <a class="${pm==='proxy'?'on':''}" href="perch-pop://proxy?id=${wid}&v=proxy">走代理</a>
+        <a class="${pm==='auto'?'on':''}" href="perch-pop://proxy?id=${wid}&v=auto">${esc(t('winPop.prefs.proxyAuto'))}</a>
+        <a class="${pm==='direct'?'on':''}" href="perch-pop://proxy?id=${wid}&v=direct">${esc(t('winPop.prefs.proxyDirect'))}</a>
+        <a class="${pm==='proxy'?'on':''}" href="perch-pop://proxy?id=${wid}&v=proxy">${esc(t('winPop.prefs.proxyProxy'))}</a>
       </div>
       <div class="div"></div>
-      <div class="row" title="下次打开自动回到上次页面">
-        <div class="rl">${ic('history')}<span>记住上次页面</span></div>
+      <div class="row" title="${esc(t('winPop.prefs.rememberTitle'))}">
+        <div class="rl">${ic('history')}<span>${esc(t('winPop.prefs.remember'))}</span></div>
         <a class="sw ${pref.rememberLastUrl?'on':''}" href="perch-pop://pref?id=${wid}&k=rememberLastUrl&v=${pref.rememberLastUrl?'0':'1'}"><i></i></a>
       </div>
-      <div class="row" title="视频网站默认静音，可随时开启">
-        <div class="rl">${ic('volume-x')}<span>静音此网站</span></div>
+      <div class="row" title="${esc(t('winPop.prefs.mutedTitle'))}">
+        <div class="rl">${ic('volume-x')}<span>${esc(t('winPop.prefs.muted'))}</span></div>
         <a class="sw ${pref.muted?'on':''}" href="perch-pop://pref?id=${wid}&k=muted&v=${pref.muted?'0':'1'}"><i></i></a>
       </div>
-      <div class="row" title="自动隐藏标题栏，移至顶边浮现 (${api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F'})">
-        <div class="rl">${ic('eye-off')}<span>专注模式</span></div>
+      <div class="row" title="${esc(t('winPop.prefs.focusTitle',{shortcut:focusShortcut}))}">
+        <div class="rl">${ic('eye-off')}<span>${esc(t('winPop.prefs.focus'))}</span></div>
         <a class="sw ${W.focusMode?'on':''}" href="perch-pop://cmd?id=${wid}&k=focusmode"><i></i></a>
       </div>
       <div class="div"></div>
-      <a class="row act" href="perch-pop://cmd?id=${wid}&k=print"><span class="rl">${ic('printer')}<span>打印</span></span><span style="opacity:.5;font-size:11.5px">${api?.platform==='win32'?'Ctrl+P':'⌘P'}</span></a>
-      <a class="row act" href="perch-pop://cmd?id=${wid}&k=pdf"><span class="rl">${ic('file-text')}<span>另存为 PDF</span></span></a>
-      <a class="row act" href="perch-pop://cmd?id=${wid}&k=html"><span class="rl">${ic('file-code')}<span>保存 HTML 网页</span></span></a>
-      <a class="row act" href="perch-pop://cmd?id=${wid}&k=cast"><span class="rl">${ic('cast')}<span>投屏</span></span></a>
-      <a class="row act" href="perch-pop://cmd?id=${wid}&k=share"><span class="rl">${ic('share-2')}<span>分享</span></span></a>
+      <a class="row act" href="perch-pop://cmd?id=${wid}&k=print"><span class="rl">${ic('printer')}<span>${esc(t('winPop.prefs.print'))}</span></span><span style="opacity:.5;font-size:11.5px">${api?.platform==='win32'?'Ctrl+P':'⌘P'}</span></a>
+      <a class="row act" href="perch-pop://cmd?id=${wid}&k=pdf"><span class="rl">${ic('file-text')}<span>${esc(t('winPop.prefs.pdf'))}</span></span></a>
+      <a class="row act" href="perch-pop://cmd?id=${wid}&k=html"><span class="rl">${ic('file-code')}<span>${esc(t('winPop.prefs.html'))}</span></span></a>
+      <a class="row act" href="perch-pop://cmd?id=${wid}&k=cast"><span class="rl">${ic('cast')}<span>${esc(t('winPop.prefs.cast'))}</span></span></a>
+      <a class="row act" href="perch-pop://cmd?id=${wid}&k=share"><span class="rl">${ic('share-2')}<span>${esc(t('winPop.prefs.share'))}</span></span></a>
       <div class="div"></div>
-      <a class="row act" href="perch-pop://cmd?id=${wid}&k=find"><span class="rl">${ic('search')}<span>页内查找</span></span><span style="opacity:.5;font-size:11.5px">${api?.platform==='win32'?'Ctrl+F':'⌘F'}</span></a>
-      <a class="row act" href="perch-pop://cmd?id=${wid}&k=devtools"><span class="rl">${ic('code-2')}<span>开发者工具</span></span></a>
-      <a class="row act danger" href="perch-pop://cmd?id=${wid}&k=reset"><span class="rl">${ic('rotate-ccw')}<span>恢复默认基础配置</span></span></a>`;
+      <a class="row act" href="perch-pop://cmd?id=${wid}&k=find"><span class="rl">${ic('search')}<span>${esc(t('winPop.prefs.find'))}</span></span><span style="opacity:.5;font-size:11.5px">${api?.platform==='win32'?'Ctrl+F':'⌘F'}</span></a>
+      <a class="row act" href="perch-pop://cmd?id=${wid}&k=devtools"><span class="rl">${ic('code-2')}<span>${esc(t('winPop.prefs.devtools'))}</span></span></a>
+      <a class="row act danger" href="perch-pop://cmd?id=${wid}&k=reset"><span class="rl">${ic('rotate-ccw')}<span>${esc(t('winPop.prefs.reset'))}</span></span></a>`;
   }
   const r=W.el.getBoundingClientRect();
   const w=W.popMode==='prefs'?324:304;
@@ -451,17 +442,17 @@ api.onPopAction(async({act,id,k,v})=>{
   } else if(act==='pref'){
     const next=await api.setSitePref(W.id,{[k]:v==='1'});
     syncLocalPref(next||{[k]:v==='1'});
-    if(k==='incognito'){W.incognito=v==='1';renderPinnedExtBarForWin(W);toast(v==='1'?'已开启无痕模式（内存隔离，不记录历史与 Cookie）':'已退出无痕模式');}
+    if(k==='incognito'){W.incognito=v==='1';renderPinnedExtBarForWin(W);toast(v==='1'?t('winPop.toast.incognitoOn'):t('winPop.toast.incognitoOff'));}
     renderWinPop(W);
   } else if(act==='mode'){
     const next=await api.setSitePref(W.id,{browseMode:v});
     syncLocalPref(next||{browseMode:v});
-    toast(v==='auto'?'已开启自动模式（窄窗自动切手机版，宽窗自动切电脑版）':v==='mobile'?'已切换为手机浏览模式':v==='reader'?'已开启阅读模式':'已切换为电脑浏览模式');
+    toast(v==='auto'?t('winPop.toast.modeAuto'):v==='mobile'?t('winPop.toast.modeMobile'):v==='reader'?t('winPop.toast.modeReader'):t('winPop.toast.modeDesktop'));
     renderWinPop(W);
   } else if(act==='proxy'){
     const next=await api.setSitePref(W.id,{proxyMode:v});
     syncLocalPref(next||{proxyMode:v});
-    toast(v==='direct'?'该站点已切换为直连（不走代理）并刷新':v==='proxy'?'该站点已强制走代理并刷新':'该站点已切换为智能自动分流并刷新');
+    toast(v==='direct'?t('winPop.toast.proxyDirect'):v==='proxy'?t('winPop.toast.proxyProxy'):t('winPop.toast.proxyAuto'));
     renderWinPop(W);
   } else if(act==='ext'){
     const next=await api.setSitePref(W.id,{extensions:{[k]:v==='1'}});
@@ -469,14 +460,14 @@ api.onPopAction(async({act,id,k,v})=>{
     renderWinPop(W);
   } else if(act==='loadext'){
     const r=await api.loadExtensionDir();
-    if(r?.ok){toast('已加载扩展 · '+r.name);renderWinPop(W)}
-    else if(r?.error)toast('加载失败：'+r.error);
+    if(r?.ok){toast(t('winPop.toast.extLoaded',{name:r.name}));renderWinPop(W)}
+    else if(r?.error)toast(t('winPop.toast.extLoadFail',{error:r.error}));
   } else if(act==='pinext'){
     const sk=W.siteKey||hostKeyOf(W.url);
     const r=await api.togglePinExtension(k||'',sk).catch(()=>null);
     if(r?.ok){
       if(sk){store.sitePrefs=store.sitePrefs||{};store.sitePrefs[sk]={...(store.sitePrefs[sk]||{}),pinnedExtensions:r.pinnedExtensions};}
-      toast(r.pinned?`已为「${sk||'当前窗口'}」固定到工具栏`:'已从当前网站工具栏取消固定');
+      toast(r.pinned?t('winPop.toast.extPinned',{site:sk||t('winPop.currentWindow')}):t('winPop.toast.extUnpinned'));
       refreshAllPinnedExtBars();
       setTimeout(()=>renderWinPop(W),60);
     }
@@ -489,12 +480,12 @@ api.onPopAction(async({act,id,k,v})=>{
     const extId=k||'',extUrl=v||'';
     const res=await api.openExtPopup({winId:W.id,extId,url:extUrl,anchor}).catch(()=>null);
     if(!res?.dispatchedAction&&!res?.nativePopup&&(res?.fallbackUrl||extUrl)){
-      openWeb(res?.fallbackUrl||extUrl,'扩展面板',true,null,null,true,{newWindow:true});
+      openWeb(res?.fallbackUrl||extUrl,t('winPop.ext.panelTitle'),true,null,null,true,{newWindow:true});
     }
   } else if(act==='opensidepanel'){
     closeWinPop(W);
     const res=await api.openExtSidePanel?.(k||'').catch(()=>null);
-    if(res&&!res.ok)toast('打开小窗失败：'+(res.error||''));
+    if(res&&!res.ok)toast(t('winPop.toast.sidePanelFail',{error:res.error||''}));
   } else if(act==='mgrext'){
     closeWinPop(W);
     setTab='extensions';openSystem('settings');
@@ -511,11 +502,11 @@ api.onPopAction(async({act,id,k,v})=>{
       if(k==='find')openFindForWin(W);
       else if(k==='star')starWindow(W.id);
       else if(k==='devtools')api.devtools(W.id);
-      else if(k==='reset'){await api.resetSitePref(W.id);toast('已恢复默认基础配置')}
+      else if(k==='reset'){await api.resetSitePref(W.id);toast(t('winPop.toast.resetDone'))}
       else if(['print','pdf','html','cast','share'].includes(k)){
         const r=await api.winAction(W.id,k);
         if(r?.msg)toast(r.msg);
-        else if(r?.error)toast('操作失败：'+r.error);
+        else if(r?.error)toast(t('winPop.toast.actionFail',{error:r.error}));
       }
     }
   }
@@ -542,11 +533,11 @@ function starWindow(id){
   if(idx>=0){
     const removed=store.bookmarks.splice(idx,1)[0];
     store.dockPins=store.dockPins.filter(x=>x!==removed.id);
-    save();renderDesktop();renderDock();syncWebWindows();toast('已取消收藏');
+    save();renderDesktop();renderDock();syncWebWindows();toast(t('winPop.toast.unstarred'));
     return;
   }
   store.bookmarks.push({id:'b'+Date.now(),title:st.title||st.url,url:st.url,onDesktop:true,addedAt:Date.now()});
-  save();renderDesktop();renderDock();syncWebWindows();toast('已收藏并添加到桌面');
+  save();renderDesktop();renderDock();syncWebWindows();toast(t('winPop.toast.starred'));
 }
 
 async function refreshAllPinnedExtBars(){

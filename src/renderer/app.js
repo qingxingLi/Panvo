@@ -22,7 +22,7 @@ function parseCtxItem(it){
   const m=raw.match(/\s*\(([⌘⇧⌥⌃A-Za-z0-9+]+)\)\s*$/);
   if(m){kbd=m[1];raw=raw.slice(0,m.index);}
   const opts=it[3]||{};
-  const danger=opts.danger!==undefined?!!opts.danger:/^(移入回收站|删除|清空|关闭窗口|关闭 AI 窗口|解散文件夹|移出桌面|从桌面移除)/.test(raw);
+  const danger=opts.danger!==undefined?!!opts.danger:/^(移入回收站|删除|清空|关闭窗口|关闭 AI 窗口|解散文件夹|移出桌面|从桌面移除)/.test(raw); // i18n-ignore
   return {label:raw,checked,kbd,icon:it[2]||null,enabled:opts.enabled!==false,danger};
 }
 function buildCtxList(arr,isSub){
@@ -189,32 +189,32 @@ let editTarget=null,editIsNew=false;
 function editBookmark(b,isNew=false){editTarget=b;editIsNew=!!isNew;$('#edit-name').value=b.title;$('#edit-url').value=b.url;openModal('#editmodal')}
 let iconPickerTarget=null;
 const IM_PALETTES=[
-  {name:'经典红',c1:'#ff5f57',c2:'#e11d48'},
-  {name:'深海蓝',c1:'#38bdf8',c2:'#0066ff'},
-  {name:'翡翠绿',c1:'#34d399',c2:'#059669'},
-  {name:'暮光紫',c1:'#a78bfa',c2:'#6d28d9'},
-  {name:'琥珀橙',c1:'#fb923c',c2:'#ea580c'},
-  {name:'极夜黑',c1:'#3f4451',c2:'#18181b'},
+  {nameKey:'app.iconPicker.palette.red',c1:'#ff5f57',c2:'#e11d48'},
+  {nameKey:'app.iconPicker.palette.blue',c1:'#38bdf8',c2:'#0066ff'},
+  {nameKey:'app.iconPicker.palette.green',c1:'#34d399',c2:'#059669'},
+  {nameKey:'app.iconPicker.palette.purple',c1:'#a78bfa',c2:'#6d28d9'},
+  {nameKey:'app.iconPicker.palette.orange',c1:'#fb923c',c2:'#ea580c'},
+  {nameKey:'app.iconPicker.palette.black',c1:'#3f4451',c2:'#18181b'},
 ];
 const IM_PRESETS=[
-  {label:'邮箱',c1:'#ff5f57',c2:'#e11d48',path:'<rect x="4" y="6" width="16" height="12" rx="2"/><path d="m4 7 8 6 8-6"/>'},
-  {label:'聊天',c1:'#34d399',c2:'#059669',path:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'},
-  {label:'办公',c1:'#38bdf8',c2:'#0284c7',path:'<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>'},
-  {label:'文档',c1:'#60a5fa',c2:'#2563eb',path:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/>'},
-  {label:'云盘',c1:'#38bdf8',c2:'#0369a1',path:'<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>'},
-  {label:'笔记',c1:'#fbbf24',c2:'#d97706',path:'<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>'},
-  {label:'日历',c1:'#fb7185',c2:'#e11d48',path:'<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>'},
-  {label:'代码',c1:'#3f4451',c2:'#18181b',path:'<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>'},
-  {label:'AI助手',c1:'#a78bfa',c2:'#6d28d9',path:'<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>'},
-  {label:'音乐',c1:'#f43f5e',c2:'#be123c',path:'<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>'},
-  {label:'视频',c1:'#fb923c',c2:'#dc2626',path:'<polygon points="6 3 20 12 6 21 6 3"/>'},
-  {label:'购物',c1:'#f97316',c2:'#c2410c',path:'<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/>'},
-  {label:'财务',c1:'#10b981',c2:'#047857',path:'<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>'},
-  {label:'NAS',c1:'#64748b',c2:'#334155',path:'<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>'},
-  {label:'网络',c1:'#06b6d4',c2:'#0e7490',path:'<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>'},
-  {label:'看板',c1:'#6366f1',c2:'#4338ca',path:'<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>'},
-  {label:'设计',c1:'#ec4899',c2:'#be185d',path:'<circle cx="13.5" cy="6.5" r=".5" fill="#fff"/><circle cx="17.5" cy="10.5" r=".5" fill="#fff"/><circle cx="8.5" cy="7.5" r=".5" fill="#fff"/><circle cx="6.5" cy="12.5" r=".5" fill="#fff"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6Z"/>'},
-  {label:'安全',c1:'#22c55e',c2:'#15803d',path:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>'},
+  {labelKey:'app.iconPicker.preset.mail',c1:'#ff5f57',c2:'#e11d48',path:'<rect x="4" y="6" width="16" height="12" rx="2"/><path d="m4 7 8 6 8-6"/>'},
+  {labelKey:'app.iconPicker.preset.chat',c1:'#34d399',c2:'#059669',path:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'},
+  {labelKey:'app.iconPicker.preset.office',c1:'#38bdf8',c2:'#0284c7',path:'<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>'},
+  {labelKey:'app.iconPicker.preset.doc',c1:'#60a5fa',c2:'#2563eb',path:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/>'},
+  {labelKey:'app.iconPicker.preset.cloud',c1:'#38bdf8',c2:'#0369a1',path:'<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>'},
+  {labelKey:'app.iconPicker.preset.notes',c1:'#fbbf24',c2:'#d97706',path:'<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>'},
+  {labelKey:'app.iconPicker.preset.calendar',c1:'#fb7185',c2:'#e11d48',path:'<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>'},
+  {labelKey:'app.iconPicker.preset.code',c1:'#3f4451',c2:'#18181b',path:'<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>'},
+  {labelKey:'app.iconPicker.preset.ai',c1:'#a78bfa',c2:'#6d28d9',path:'<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>'},
+  {labelKey:'app.iconPicker.preset.music',c1:'#f43f5e',c2:'#be123c',path:'<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>'},
+  {labelKey:'app.iconPicker.preset.video',c1:'#fb923c',c2:'#dc2626',path:'<polygon points="6 3 20 12 6 21 6 3"/>'},
+  {labelKey:'app.iconPicker.preset.shop',c1:'#f97316',c2:'#c2410c',path:'<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/>'},
+  {labelKey:'app.iconPicker.preset.finance',c1:'#10b981',c2:'#047857',path:'<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>'},
+  {labelKey:'app.iconPicker.preset.nas',c1:'#64748b',c2:'#334155',path:'<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>'},
+  {labelKey:'app.iconPicker.preset.network',c1:'#06b6d4',c2:'#0e7490',path:'<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>'},
+  {labelKey:'app.iconPicker.preset.kanban',c1:'#6366f1',c2:'#4338ca',path:'<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>'},
+  {labelKey:'app.iconPicker.preset.design',c1:'#ec4899',c2:'#be185d',path:'<circle cx="13.5" cy="6.5" r=".5" fill="#fff"/><circle cx="17.5" cy="10.5" r=".5" fill="#fff"/><circle cx="8.5" cy="7.5" r=".5" fill="#fff"/><circle cx="6.5" cy="12.5" r=".5" fill="#fff"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6Z"/>'},
+  {labelKey:'app.iconPicker.preset.security',c1:'#22c55e',c2:'#15803d',path:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>'},
 ];
 function svgToDataUrl(svgStr){
   return 'data:image/svg+xml;base64,'+btoa(unescape(encodeURIComponent(svgStr)));
@@ -239,23 +239,24 @@ function renderBuiltinIconSections(b){
     const du=makeCharIconDataUrl(txt,pal.c1,pal.c2);
     return `<button type="button" class="im-cand" data-im-char="${idx}">
       <div class="im-thumb"><img src="${du}" draggable="false"></div>
-      <span class="im-lbl">${esc(pal.name)}</span>
+      <span class="im-lbl">${esc(t(pal.nameKey))}</span>
     </button>`;
   }).join('');
   charEl.querySelectorAll('[data-im-char]').forEach(btn=>btn.onclick=async()=>{
     const pal=IM_PALETTES[+btn.dataset.imChar];if(!pal)return;
     const du=makeCharIconDataUrl(txt,pal.c1,pal.c2);
     const res=await api.setCustomIcon(b.url,{kind:'dataUrl',dataUrl:du});
-    if(res?.ok){toast(`已应用字符图标「${txt}」`);closeModal('#iconmodal');}
-    else toast(res?.error||'更换图标失败');
+    if(res?.ok){toast(t('app.iconPicker.appliedChar',{txt}));closeModal('#iconmodal');}
+    else toast(res?.error||t('app.iconPicker.changeFail'));
   });
-  if(!preEl.dataset.ready){
-    preEl.dataset.ready='1';
+  const curLang=store?.settings?.language||'zh-CN';
+  if(preEl.dataset.ready!==curLang){
+    preEl.dataset.ready=curLang;
     preEl.innerHTML=IM_PRESETS.map((p,idx)=>{
       const du=makePresetIconDataUrl(p);
       return `<button type="button" class="im-cand" data-im-pre="${idx}">
         <div class="im-thumb"><img src="${du}" draggable="false"></div>
-        <span class="im-lbl">${esc(p.label)}</span>
+        <span class="im-lbl">${esc(t(p.labelKey))}</span>
       </button>`;
     }).join('');
   }
@@ -263,39 +264,39 @@ function renderBuiltinIconSections(b){
     const p=IM_PRESETS[+btn.dataset.imPre];if(!p)return;
     const du=makePresetIconDataUrl(p);
     const res=await api.setCustomIcon(b.url,{kind:'dataUrl',dataUrl:du});
-    if(res?.ok){toast(`已应用「${p.label}」内置图标`);closeModal('#iconmodal');}
-    else toast(res?.error||'更换图标失败');
+    if(res?.ok){toast(t('app.iconPicker.appliedPreset',{label:t(p.labelKey)}));closeModal('#iconmodal');}
+    else toast(res?.error||t('app.iconPicker.changeFail'));
   });
 }
 async function fetchRemoteIconCands(b){
   const box=$('#im-cands');if(!box||!b)return;
-  box.innerHTML='<div style="grid-column:1/-1;text-align:center;padding:18px 0;color:var(--muted);font-size:12px">正在从网站抓取可用图标…</div>';
+  box.innerHTML=`<div style="grid-column:1/-1;text-align:center;padding:18px 0;color:var(--muted);font-size:12px">${esc(t('app.iconPicker.fetching'))}</div>`;
   const list=await api.listIconCandidates(b.url).catch(()=>[]);
   if(iconPickerTarget!==b)return;
   if(!list||!list.length){
-    box.innerHTML='<div style="grid-column:1/-1;text-align:center;padding:14px 0;color:var(--muted);font-size:12px">未从网站抓取到可用图标，推荐直接选用上方内置图标</div>';
+    box.innerHTML=`<div style="grid-column:1/-1;text-align:center;padding:14px 0;color:var(--muted);font-size:12px">${esc(t('app.iconPicker.fetchEmpty'))}</div>`;
     return;
   }
   box.innerHTML=list.map((it,idx)=>{
-    const isLow=it.w&&it.h&&Math.min(it.w,it.h)<48&&!/矢量/.test(it.detail||'');
+    const isLow=it.w&&it.h&&Math.min(it.w,it.h)<48&&!/矢量|vector|svg/i.test(it.detail||''); // i18n-ignore
     const safeUrl=/^(?:data:image\/|https?:\/\/)/i.test(String(it.dataUrl||''))?esc(it.dataUrl):'';
     return `<button type="button" class="im-cand ${isLow?'low':''}" data-ic-idx="${idx}">
       <div class="im-thumb pad">${safeUrl?`<img src="${safeUrl}" draggable="false">`:''}</div>
       <span class="im-lbl">${esc(it.label)}</span>
-      <span class="im-sub">${esc(it.detail)}${isLow?' · 偏小':''}</span>
+      <span class="im-sub">${esc(it.detail)}${isLow?esc(t('app.iconPicker.lowRes')):''}</span>
     </button>`;
   }).join('');
   box.querySelectorAll('[data-ic-idx]').forEach(btn=>btn.onclick=async()=>{
     const it=list[+btn.dataset.icIdx];if(!it)return;
     const res=await api.setCustomIcon(b.url,{kind:'dataUrl',dataUrl:it.dataUrl});
-    if(res?.ok){toast(`已应用「${it.label}」图标`);closeModal('#iconmodal');}
-    else toast(res?.error||'更换图标失败');
+    if(res?.ok){toast(t('app.iconPicker.appliedRemote',{label:it.label}));closeModal('#iconmodal');}
+    else toast(res?.error||t('app.iconPicker.changeFail'));
   });
 }
 async function openIconPicker(b){
   if(!b||!b.url)return;
   iconPickerTarget=b;
-  $('#im-title').textContent='更换图标 · '+b.title;
+  $('#im-title').textContent=t('app.iconPicker.title',{title:b.title});
   $('#im-url').value='';
   const defChar=([...(String(b.title||'').trim()||siteKeyOf(b.url)||'C')][0]||'C').toUpperCase();
   const charIn=$('#im-char-in');
@@ -312,20 +313,20 @@ $('#im-close').onclick=()=>closeModal('#iconmodal');
 $('#im-reset').onclick=async()=>{
   if(!iconPickerTarget)return;
   await api.setCustomIcon(iconPickerTarget.url,{kind:'reset'});
-  toast('已恢复默认图标');closeModal('#iconmodal');
+  toast(t('app.iconPicker.resetDone'));closeModal('#iconmodal');
 };
 $('#im-pick-file').onclick=async()=>{
   if(!iconPickerTarget)return;
   const res=await api.setCustomIcon(iconPickerTarget.url,{kind:'file'});
-  if(res?.ok){toast('已更换为自定义图片图标');closeModal('#iconmodal')}
-  else if(!res?.canceled)toast(res?.error||'更换失败');
+  if(res?.ok){toast(t('app.iconPicker.customApplied'));closeModal('#iconmodal')}
+  else if(!res?.canceled)toast(res?.error||t('app.iconPicker.customFail'));
 };
 $('#im-apply-url').onclick=async()=>{
   if(!iconPickerTarget)return;
-  const u=$('#im-url').value.trim();if(!u){toast('请输入图片链接');return}
+  const u=$('#im-url').value.trim();if(!u){toast(t('app.iconPicker.enterUrl'));return}
   const res=await api.setCustomIcon(iconPickerTarget.url,{kind:'url',url:u});
-  if(res?.ok){toast('已应用链接图标');closeModal('#iconmodal')}
-  else toast(res?.error||'图片下载失败');
+  if(res?.ok){toast(t('app.iconPicker.urlApplied'));closeModal('#iconmodal')}
+  else toast(res?.error||t('app.iconPicker.urlDownloadFail'));
 };
 let cfFn=null;
 function confirmDlg(title,body,fn){$('#cf-title').textContent=title;$('#cf-body').textContent=body;cfFn=fn;openModal('#confirmmodal')}
@@ -334,10 +335,10 @@ $('#edit-save').onclick=()=>{
   if(editTarget){
     const rawName=$('#edit-name').value.trim();
     let rawUrl=$('#edit-url').value.trim();
-    if(!rawUrl||/^https?:\/\/?$/i.test(rawUrl)){toast('请输入有效的网站链接');return}
+    if(!rawUrl||/^https?:\/\/?$/i.test(rawUrl)){toast(t('app.bookmark.invalidUrl'));return}
     if(!/^https?:\/\//i.test(rawUrl))rawUrl='https://'+rawUrl;
     const dup=findDuplicateBookmark(rawUrl,editIsNew?null:editTarget.id);
-    if(dup){toast(`该网址已存在于书签「${dup.title}」中，无需重复添加`);return}
+    if(dup){toast(t('app.bookmark.dupUrl',{title:dup.title}));return}
     editTarget.title=rawName||hostKeyOf(rawUrl)||rawUrl;
     editTarget.url=rawUrl;
     if(editIsNew)store.bookmarks.push(editTarget);
@@ -358,21 +359,21 @@ function parseClipboardUrl(raw){
 }
 function compactDesktopIcons(){
   reflowDesktopIcons({byName:false});
-  save();renderDesktop(true);toast('已自动紧凑排列桌面图标与文件夹');
+  save();renderDesktop(true);toast(t('app.desktop.compacted'));
 }
 function sortDesktopIconsByName(){
   reflowDesktopIcons({byName:true});
-  save();renderDesktop(true);toast('桌面文件夹与图标已按名称排序');
+  save();renderDesktop(true);toast(t('app.desktop.sortedByName'));
 }
 function minimizeAllWindows(){
   const openKeys=[...windows.entries()].filter(([,w])=>!w.closing&&!w.minimized).map(([k])=>k);
-  if(!openKeys.length){toast('当前没有可最小化的窗口');return}
+  if(!openKeys.length){toast(t('app.desktop.noMinWins'));return}
   openKeys.forEach(k=>minimizeWindow(k));
-  toast(`已最小化 ${openKeys.length} 个窗口`);
+  toast(t('app.desktop.minimizedCount',{count:openKeys.length}));
 }
 async function closeAllWindows(){
   const openEntries=[...windows.entries()].filter(([,w])=>!w.closing);
-  if(!openEntries.length){toast('当前没有可关闭的窗口');return}
+  if(!openEntries.length){toast(t('app.desktop.noCloseWins'));return}
   if(activePopWin)closeWinPop(activePopWin);
   const allWebIds=new Set();
   openEntries.forEach(([,W])=>{
@@ -401,7 +402,7 @@ async function closeAllWindows(){
     count++;
   });
   renderDock();layoutViews();
-  toast(`已关闭 ${count} 个窗口`);
+  toast(t('app.desktop.closedCount',{count}));
 }
 $('#desktop').addEventListener('contextmenu',async e=>{
   if(e.target.id!=='desktop')return;e.preventDefault();
@@ -411,25 +412,25 @@ $('#desktop').addEventListener('contextmenu',async e=>{
   const hasClosedTabs=closedTabStack.length>0;
 
   const organizeSubmenu=[
-    ['编辑桌面布局（多选/建文件夹/移动）',()=>{setJiggle(true);toast('已进入编辑模式，可多选图标合并文件夹或拖动位置')},'move'],
+    [t('app.desktop.ctxEditLayout'),()=>{setJiggle(true);toast(t('app.desktop.ctxEditToast'))},'move'],
     '-',
-    ['自动整理图标（紧凑排列）',()=>compactDesktopIcons(),'layout-grid'],
-    ['按名称排序图标',()=>sortDesktopIconsByName(),'sliders-horizontal'],
+    [t('app.desktop.ctxCompact'),()=>compactDesktopIcons(),'layout-grid'],
+    [t('app.desktop.ctxSortName'),()=>sortDesktopIconsByName(),'sliders-horizontal'],
     '-',
-    ['恢复默认布局',()=>confirmDlg('恢复默认布局','将恢复默认小组件与图标排列位置，已收藏的书签不会丢失。确定继续吗？',()=>resetDesktopLayout()),'rotate-ccw']
+    [t('app.desktop.ctxResetLayout'),()=>confirmDlg(t('app.desktop.ctxResetLayout'),t('app.desktop.ctxResetConfirm'),()=>resetDesktopLayout()),'rotate-ccw']
   ];
   const isWin=api?.platform==='win32';
   const windowSubmenu=[
-    ['全部最小化（显示桌面）',()=>minimizeAllWindows(),'minus',{enabled:visibleWinCount>0}],
-    [`关闭所有窗口 (${isWin?'Ctrl+Shift+W':'⇧⌘W'})`,()=>closeAllWindows(),'x',{enabled:totalWinCount>0,danger:true}],
+    [t('app.desktop.ctxMinimizeAll'),()=>minimizeAllWindows(),'minus',{enabled:visibleWinCount>0}],
+    [t('app.desktop.ctxCloseAll',{key:isWin?'Ctrl+Shift+W':'⇧⌘W'}),()=>closeAllWindows(),'x',{enabled:totalWinCount>0,danger:true}],
     '-',
-    [`恢复刚关闭的标签页 (${isWin?'Ctrl+Shift+T':'⇧⌘T'})`,()=>reopenClosedTab(),'history',{enabled:hasClosedTabs}],
+    [t('app.desktop.ctxReopenTab',{key:isWin?'Ctrl+Shift+T':'⇧⌘T'}),()=>reopenClosedTab(),'history',{enabled:hasClosedTabs}],
   ];
   const clipItems=clip?[
-    [`打开剪贴板链接（${clip.host.length>20?clip.host.slice(0,20)+'…':clip.host}）`,()=>openWeb(clip.url,clip.host,true,null,null,true),'globe'],
-    ['将剪贴板链接存为书签',()=>{
+    [t('app.desktop.ctxOpenClip',{host:clip.host.length>20?clip.host.slice(0,20)+'…':clip.host}),()=>openWeb(clip.url,clip.host,true,null,null,true),'globe'],
+    [t('app.desktop.ctxSaveClip'),()=>{
       const dup=findDuplicateBookmark(clip.url);
-      if(dup){toast(`该链接已存在于书签「${dup.title}」中，无需重复添加`);return}
+      if(dup){toast(t('app.bookmark.dupLink',{title:dup.title}));return}
       const b={id:'b'+Date.now(),title:clip.host,url:clip.url,onDesktop:true};
       editBookmark(b,true);
     },'bookmark-plus'],
@@ -438,17 +439,17 @@ $('#desktop').addEventListener('contextmenu',async e=>{
 
   ctxMenu(e,[
     ...clipItems,
-    ['刷新',()=>refreshDesktopUI(),'rotate-cw'],
-    ['新建网页窗口',()=>{const nw=getNewWindowTarget();openWeb(nw.url,nw.title,true,null,null,false,{newWindow:true})},'app-window'],
-    ['新建无痕窗口',()=>{const nw=getNewWindowTarget();openWeb(nw.url,'无痕窗口',true,null,null,false,{incognito:true});toast('已打开无痕窗口（内存隔离，不记录历史与 Cookie）')},'shield'],
-    ['新建书签',()=>{const b={id:'b'+Date.now(),title:'新书签',url:'https://',onDesktop:true};
+    [t('app.desktop.ctxRefresh'),()=>refreshDesktopUI(),'rotate-cw'],
+    [t('app.desktop.ctxNewWebWin'),()=>{const nw=getNewWindowTarget();openWeb(nw.url,nw.title,true,null,null,false,{newWindow:true})},'app-window'],
+    [t('app.desktop.ctxNewIncog'),()=>{const nw=getNewWindowTarget();openWeb(nw.url,t('app.desktop.incogTitle'),true,null,null,false,{incognito:true});toast(t('app.desktop.incogOpened'))},'shield'],
+    [t('app.desktop.ctxNewBookmark'),()=>{const b={id:'b'+Date.now(),title:t('app.bookmark.newDefault'),url:'https://',onDesktop:true};
       editBookmark(b,true)},'bookmark-plus'],
     '-',
-    ['桌面整理',organizeSubmenu,'move'],
-    ['窗口管理',windowSubmenu,'layers'],
+    [t('app.desktop.ctxOrganize'),organizeSubmenu,'move'],
+    [t('app.desktop.ctxWinMgr'),windowSubmenu,'layers'],
     '-',
-    [`全局搜索与命令 (${isWin?'Ctrl+K':'⌘K'})`,()=>openCmdPalette(),'search'],
-    ['关于 Panvo',()=>{setTab='about';openSystem('settings')},'info']
+    [t('app.desktop.ctxCmdPalette',{key:isWin?'Ctrl+K':'⌘K'}),()=>openCmdPalette(),'search'],
+    [t('app.aboutPanvo'),()=>{setTab='about';openSystem('settings')},'info']
   ]);
 });
 function refreshDesktopUI(){
@@ -461,7 +462,7 @@ function refreshDesktopUI(){
   try{syncWebWindows();}catch{}
   try{reflowAiPipWindows();}catch{}
   try{if(typeof refreshAllPinnedExtBars==='function')Promise.resolve(refreshAllPinnedExtBars()).catch(()=>{});}catch{}
-  toast('桌面已刷新');
+  toast(t('app.desktop.refreshed'));
 }
 function focusedWin(){return [...windows.entries()].find(([,w])=>w.el.classList.contains('focused'))}
 function focusWindowByIndex(idx){
@@ -594,7 +595,7 @@ function pushSwitcherView(){
   const dark=document.body.classList.contains('dark');
   const items=winSwKeys.map(k=>{
     const w=windows.get(k);
-    const title=String(w?.title||w?.url||'窗口');
+    const title=String(w?.title||w?.url||t('app.winFallback'));
     const letter=String((w?.title||w?.url||'W').trim().slice(0,1).toUpperCase());
     let icon='',svgStr='',cover=false,bg='linear-gradient(135deg,#38bdf8,#0284c7)';
     if(k.startsWith('sys:')){
@@ -772,7 +773,7 @@ api.onWinFocused(payload=>{
     if($('#launchpad')?.classList.contains('open'))showOverlay(null);
     const st=winState.find(s=>s.id===wid);
     const u=payload.url||st?.url||'about:blank';
-    const title=payload.title||st?.title||u||'新窗口';
+    const title=payload.title||st?.title||u||t('win.newWindow');
     const key='exttab:'+wid+':'+Date.now();
     const W=makeWindow(key,{title,kind:'web',url:u,width:1160,height:720});
     W.id=wid;
@@ -852,16 +853,16 @@ api.onInAppAlert?.(d=>{
   card.className='panvo-alert';
   const timeStr=new Date(d.ts||Date.now()).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
   card.innerHTML=`<div class="panvo-alert-top">
-    <div class="panvo-alert-ic">${tileHTML(d.siteTitle||d.title||'通知',d.url||'')}</div>
+    <div class="panvo-alert-ic">${tileHTML(d.siteTitle||d.title||t('app.alert.notifyFallback'),d.url||'')}</div>
     <div class="panvo-alert-txt">
       <div class="panvo-alert-site"><span>${esc(d.siteTitle||'Panvo')}</span><span>${esc(timeStr)}</span></div>
-      <div class="panvo-alert-title">${esc(d.title||'新消息')}</div>
+      <div class="panvo-alert-title">${esc(d.title||t('app.alert.newMsgFallback'))}</div>
       <div class="panvo-alert-body">${esc(d.body||'')}</div>
     </div>
   </div>
   <div class="panvo-alert-btns">
-    <button type="button" data-al-close>关闭</button>
-    ${d.url?'<button type="button" class="pri" data-al-open>打开</button>':''}
+    <button type="button" data-al-close>${esc(t('app.alert.close'))}</button>
+    ${d.url?`<button type="button" class="pri" data-al-open>${esc(t('app.alert.open'))}</button>`:''}
   </div>`;
   card.querySelector('[data-al-close]')?.addEventListener('click',()=>{card.remove();layoutViews();});
   card.querySelector('[data-al-open]')?.addEventListener('click',()=>{
@@ -876,7 +877,7 @@ api.onInAppAlert?.(d=>{
 api.onMcpEvent?.(d=>{
   if(!d||!d.type)return;
   const findAiWin=wid=>[...windows.entries()].find(([,w])=>w.kind==='web'&&w.id===wid);
-  const idleHudLabel=w=>((w.aiOwnerClientName||'AI 协同')+(w.aiAlias?' · '+w.aiAlias:'')+' · 待命');
+  const idleHudLabel=w=>((w.aiOwnerClientName||t('settings.tabs.ai'))+(w.aiAlias?' · '+w.aiAlias:'')+' · '+t('app.ai.standby'));
   if(d.type==='ai-window-opened'){
     const loc=d.location==='drawer'?'drawer':'desktop';
     const existEntry=findAiWin(d.winId);
@@ -896,11 +897,11 @@ api.onMcpEvent?.(d=>{
     }
     const key='ai:'+d.winId+':'+Date.now();
     const initPr=aiPipRect();
-    const W=makeWindow(key,{title:d.title||'AI 协同窗口',kind:'web',url:d.url||'about:blank',width:initPr.width,height:initPr.height,noFocus:true,onOpenDone:()=>reflowAiPipWindows()});
+    const W=makeWindow(key,{title:d.title||t('app.ai.collabWin'),kind:'web',url:d.url||'about:blank',width:initPr.width,height:initPr.height,noFocus:true,onOpenDone:()=>reflowAiPipWindows()});
     W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=true;W.pinned=false;W.dockUrl=d.url||'';
     W.aiLocation=loc;
     W.aiAlias=d.alias||'';W.aiOwnerClientName=d.ownerClientName||'';W.aiOwnerColor=d.ownerColor||'';
-    W.tabs=[{id:d.winId,url:d.url||'',title:d.title||'AI 协同窗口',favicon:''}];
+    W.tabs=[{id:d.winId,url:d.url||'',title:d.title||t('app.ai.collabWin'),favicon:''}];
     W.el.classList.add('is-ai','ai-pip');
     bumpWinZ(W);
     window.panvoWinElements?.registerElement?.(W.id,loc,{alias:W.aiAlias});
@@ -933,7 +934,7 @@ api.onMcpEvent?.(d=>{
       const ew=entry[1];
       ew.aiTakeoverActive=!!d.active;
       const lbl=ew.el.querySelector('.wt-ai-pip span');
-      if(lbl)lbl.textContent=d.active?t('交还 AI'):t('收起小窗');
+      if(lbl)lbl.textContent=d.active?t('win.tb.aiHandback'):t('win.ai.collapsePip');
     }
     return;
   }
@@ -956,7 +957,7 @@ api.onMcpEvent?.(d=>{
     return;
   }
   if(d.type==='ai-action-hud'){
-    window.panvoAiDrawer?.onActionHud?.({winId:d.winId,active:true,text:d.text||'运行中'});
+    window.panvoAiDrawer?.onActionHud?.({winId:d.winId,active:true,text:d.text||t('app.ai.running')});
     const entry=findAiWin(d.winId);
     if(entry){
       const [,ew]=entry;
@@ -964,7 +965,7 @@ api.onMcpEvent?.(d=>{
       const txt=hud?.querySelector('.ai-hud-txt');
       if(hud&&txt){
         const prefix=d.clientName?(d.clientName+' · '):'';
-        txt.textContent=prefix+(d.text||'正在执行操作…');
+        txt.textContent=prefix+(d.text||t('app.ai.executing'));
         hud.classList.add('active');
         clearTimeout(ew._hudTimer);
         ew._hudTimer=setTimeout(()=>{
@@ -986,7 +987,7 @@ api.onMcpEvent?.(d=>{
       const txt=hud?.querySelector('.ai-hud-txt');
       if(hud&&txt){
         hud.classList.toggle('active',ew.aiRecording);
-        txt.textContent=ew.aiRecording?'● 正在录制你的操作步骤…':idleHudLabel(ew);
+        txt.textContent=ew.aiRecording?t('app.ai.recordingSteps'):idleHudLabel(ew);
       }
       syncWebWindows();
     }
@@ -1043,21 +1044,21 @@ api.onMcpEvent?.(d=>{
     const card=document.createElement('div');
     card.className='panvo-alert is-ai';
     card.dataset.approvalId=d.id;
-    const who=d.clientName||'AI 客户端';
+    const who=d.clientName||t('app.ai.clientFallback');
     const ttlMin=Math.max(1,Math.round((d.ttlMs||300000)/60000));
     const preferOnce=d.mode==='once';
     card.innerHTML=`<div class="panvo-alert-top">
       <div class="panvo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#8b5cf6,#0891b2);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
       <div class="panvo-alert-txt">
-        <div class="panvo-alert-site"><span>${esc(who)} 申请临时脚本权限</span><span>eval</span></div>
-        <div class="panvo-alert-title">允许在 AI 窗口执行 JavaScript？</div>
-        <div class="panvo-alert-body">${esc(d.reason||'AI 请求临时使用 browser_eval 读取或操作页面脚本')}</div>
+        <div class="panvo-alert-site"><span>${esc(t('app.ai.evalSite',{who}))}</span><span>eval</span></div>
+        <div class="panvo-alert-title">${esc(t('app.ai.evalTitle'))}</div>
+        <div class="panvo-alert-body">${esc(d.reason||t('app.ai.evalBodyFallback'))}</div>
       </div>
     </div>
     <div class="panvo-alert-btns">
-      <button type="button" data-ap-deny>拒绝</button>
-      <button type="button"${preferOnce?' class="pri"':''} data-ap-once>允许一次</button>
-      <button type="button"${preferOnce?'':' class="pri"'} data-ap-ttl>允许 ${ttlMin} 分钟</button>
+      <button type="button" data-ap-deny>${esc(t('app.ai.btnDeny'))}</button>
+      <button type="button"${preferOnce?' class="pri"':''} data-ap-once>${esc(t('app.ai.btnAllowOnce'))}</button>
+      <button type="button"${preferOnce?'':' class="pri"'} data-ap-ttl>${esc(t('app.ai.btnAllowTtl',{min:ttlMin}))}</button>
     </div>`;
     const evalEntry=findAiWin(d.winId);
     if(evalEntry){
@@ -1066,12 +1067,12 @@ api.onMcpEvent?.(d=>{
       ew.el.classList.add('is-waiting-user');
       const hud=ew.el.querySelector('.ai-pip-hud');
       const txt=hud?.querySelector('.ai-hud-txt');
-      if(hud&&txt){clearTimeout(ew._hudTimer);hud.classList.add('active');txt.textContent='AI 等待你操作';}
+      if(hud&&txt){clearTimeout(ew._hudTimer);hud.classList.add('active');txt.textContent=t('app.ai.waitingUser');}
       syncWebWindows();
     }
-    card.querySelector('[data-ap-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast('已拒绝临时脚本权限');});
-    card.querySelector('[data-ap-once]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_once').catch(()=>{});card.remove();layoutViews();toast('已授权执行一次 eval');});
-    card.querySelector('[data-ap-ttl]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_timed',{durationSec:Math.round((d.ttlMs||300000)/1000)}).catch(()=>{});card.remove();layoutViews();toast(`已临时授权 eval（${ttlMin} 分钟）`);});
+    card.querySelector('[data-ap-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.evalDenied'));});
+    card.querySelector('[data-ap-once]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_once').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.evalAllowedOnce'));});
+    card.querySelector('[data-ap-ttl]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_timed',{durationSec:Math.round((d.ttlMs||300000)/1000)}).catch(()=>{});card.remove();layoutViews();toast(t('app.ai.evalAllowedTtl',{min:ttlMin}));});
     host.prepend(card);
     while(host.children.length>4)host.lastElementChild?.remove();
     layoutViews();
@@ -1082,20 +1083,20 @@ api.onMcpEvent?.(d=>{
     const card=document.createElement('div');
     card.className='panvo-alert is-ai';
     card.dataset.approvalId=d.id;
-    const who=d.clientName||'AI 客户端';
-    const label=d.label||d.toolName||'AI 工具';
+    const who=d.clientName||t('app.ai.clientFallback');
+    const label=d.label||d.toolName||t('app.ai.toolFallback');
     card.innerHTML=`<div class="panvo-alert-top">
       <div class="panvo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#06b6d4,#6366f1);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
       <div class="panvo-alert-txt">
-        <div class="panvo-alert-site"><span>${esc(who)} 请求工具权限</span><span>${esc(d.toolName||'mcp')}</span></div>
-        <div class="panvo-alert-title">允许调用「${esc(label)}」？</div>
-        <div class="panvo-alert-body">${esc(d.reason||'该工具当前设为「始终询问」，请确认是否允许调用。')}</div>
+        <div class="panvo-alert-site"><span>${esc(t('app.ai.toolSite',{who}))}</span><span>${esc(d.toolName||'mcp')}</span></div>
+        <div class="panvo-alert-title">${esc(t('app.ai.toolTitle',{label}))}</div>
+        <div class="panvo-alert-body">${esc(d.reason||t('app.ai.toolBodyFallback'))}</div>
       </div>
     </div>
     <div class="panvo-alert-btns">
-      <button type="button" data-tp-deny>拒绝</button>
-      <button type="button" data-tp-once>允许一次</button>
-      <button type="button" class="pri" data-tp-always>始终允许</button>
+      <button type="button" data-tp-deny>${esc(t('app.ai.btnDeny'))}</button>
+      <button type="button" data-tp-once>${esc(t('app.ai.btnAllowOnce'))}</button>
+      <button type="button" class="pri" data-tp-always>${esc(t('app.ai.btnAllowAlways'))}</button>
     </div>`;
     const tpEntry=findAiWin(d.winId);
     if(tpEntry){
@@ -1104,12 +1105,12 @@ api.onMcpEvent?.(d=>{
       ew.el.classList.add('is-waiting-user');
       const hud=ew.el.querySelector('.ai-pip-hud');
       const txt=hud?.querySelector('.ai-hud-txt');
-      if(hud&&txt){clearTimeout(ew._hudTimer);hud.classList.add('active');txt.textContent='AI 等待你操作';}
+      if(hud&&txt){clearTimeout(ew._hudTimer);hud.classList.add('active');txt.textContent=t('app.ai.waitingUser');}
       syncWebWindows();
     }
-    card.querySelector('[data-tp-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast(`已拒绝调用「${label}」`);});
-    card.querySelector('[data-tp-once]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_once').catch(()=>{});card.remove();layoutViews();toast(`已允许本次调用「${label}」`);});
-    card.querySelector('[data-tp-always]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_always').catch(()=>{});card.remove();layoutViews();toast(`已将「${label}」设为始终允许`);});
+    card.querySelector('[data-tp-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.toolDenied',{label}));});
+    card.querySelector('[data-tp-once]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_once').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.toolAllowedOnce',{label}));});
+    card.querySelector('[data-tp-always]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_always').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.toolAllowedAlways',{label}));});
     host.prepend(card);
     while(host.children.length>4)host.lastElementChild?.remove();
     layoutViews();
@@ -1120,26 +1121,26 @@ api.onMcpEvent?.(d=>{
     const card=document.createElement('div');
     card.className='panvo-alert is-danger';
     card.dataset.approvalId=d.id;
-    const who=d.clientName||'AI 客户端';
+    const who=d.clientName||t('app.ai.clientFallback');
     card.innerHTML=`<div class="panvo-alert-top">
       <div class="panvo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#ef4444,#f97316);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
       <div class="panvo-alert-txt">
-        <div class="panvo-alert-site"><span>高风险操作二次确认 · ${esc(who)}</span><span>#${esc(String(d.winId||''))}</span></div>
-        <div class="panvo-alert-title">${esc(d.summary||'确认允许 AI 执行此操作？')}</div>
-        <div class="panvo-alert-body">${esc(d.detail||'检测到提交、付款、删除或发布等不可逆操作')}</div>
+        <div class="panvo-alert-site"><span>${esc(t('app.ai.dangerSite',{who}))}</span><span>#${esc(String(d.winId||''))}</span></div>
+        <div class="panvo-alert-title">${esc(d.summary||t('app.ai.dangerTitleFallback'))}</div>
+        <div class="panvo-alert-body">${esc(d.detail||t('app.ai.dangerBodyFallback'))}</div>
       </div>
     </div>
     <div class="panvo-alert-btns">
-      <button type="button" data-da-view>查看窗口</button>
-      <button type="button" data-da-deny>拒绝</button>
-      <button type="button" class="pri" data-da-allow>确认执行</button>
+      <button type="button" data-da-view>${esc(t('app.ai.btnViewWin'))}</button>
+      <button type="button" data-da-deny>${esc(t('app.ai.btnDeny'))}</button>
+      <button type="button" class="pri" data-da-allow>${esc(t('app.ai.btnConfirmExec'))}</button>
     </div>`;
     card.querySelector('[data-da-view]')?.addEventListener('click',()=>{
       const entry=findAiWin(d.winId);
       if(entry)revealAiWin(entry[0],entry[1]);
     });
-    card.querySelector('[data-da-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast('已拦截该操作');});
-    card.querySelector('[data-da-allow]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow').catch(()=>{});card.remove();layoutViews();toast('已确认放行操作');});
+    card.querySelector('[data-da-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.dangerBlocked'));});
+    card.querySelector('[data-da-allow]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.dangerAllowed'));});
     host.prepend(card);
     while(host.children.length>4)host.lastElementChild?.remove();
     layoutViews();
@@ -1172,12 +1173,12 @@ api.onMcpEvent?.(d=>{
       ew.el.classList.add('is-waiting-user');
       const hud=ew.el.querySelector('.ai-pip-hud');
       const txt=hud?.querySelector('.ai-hud-txt');
-      if(hud&&txt){clearTimeout(ew._hudTimer);hud.classList.add('active');txt.textContent='AI 等待你操作';}
+      if(hud&&txt){clearTimeout(ew._hudTimer);hud.classList.add('active');txt.textContent=t('app.ai.waitingUser');}
       syncWebWindows();
       if(alreadyExpanded){
         dismissAiAlertsForWin(d.winId);
         focusWindow(ek);
-        toast(`AI 等待你操作：${d.reason||'完成后请点击顶部「交还 AI」'}`);
+        toast(t('app.ai.takeoverExpandedToast',{reason:d.reason||t('app.ai.takeoverExpandedFallback')}));
         return;
       }
     }
@@ -1189,20 +1190,20 @@ api.onMcpEvent?.(d=>{
     card.innerHTML=`<div class="panvo-alert-top">
       <div class="panvo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#06b6d4,#0891b2);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg></div>
       <div class="panvo-alert-txt">
-        <div class="panvo-alert-site"><span>AI 协同请求人工接管</span><span>#${esc(String(d.winId))}</span></div>
-        <div class="panvo-alert-title">${esc(d.title||'AI 协同窗口')}</div>
-        <div class="panvo-alert-body">${esc(d.reason||'请协助完成登录、验证码或确认操作')}</div>
+        <div class="panvo-alert-site"><span>${esc(t('app.ai.takeoverSite'))}</span><span>#${esc(String(d.winId))}</span></div>
+        <div class="panvo-alert-title">${esc(d.title||t('app.ai.collabWin'))}</div>
+        <div class="panvo-alert-body">${esc(d.reason||t('app.ai.takeoverBodyFallback'))}</div>
       </div>
     </div>
     <div class="panvo-alert-btns">
-      <button type="button" data-tk-cancel>取消</button>
-      <button type="button" data-tk-focus>前往接管</button>
-      <button type="button" class="pri" data-tk-done>已完成，交还 AI</button>
+      <button type="button" data-tk-cancel>${esc(t('common.cancel'))}</button>
+      <button type="button" data-tk-focus>${esc(t('app.ai.btnTakeover'))}</button>
+      <button type="button" class="pri" data-tk-done>${esc(t('app.ai.btnTakeoverDone'))}</button>
     </div>`;
     card.querySelector('[data-tk-cancel]')?.addEventListener('click',async()=>{
-      await api.mcpTakeoverDone(d.id,'用户已取消接管请求','cancelled').catch(()=>{});
+      await api.mcpTakeoverDone(d.id,t('app.ai.takeoverCancelReason'),'cancelled').catch(()=>{});
       card.remove();layoutViews();
-      toast('已取消接管请求');
+      toast(t('app.ai.takeoverCancelToast'));
     });
     card.querySelector('[data-tk-focus]')?.addEventListener('click',()=>{
       card.remove();
@@ -1211,11 +1212,11 @@ api.onMcpEvent?.(d=>{
       layoutViews();
     });
     card.querySelector('[data-tk-done]')?.addEventListener('click',async()=>{
-      await api.mcpTakeoverDone(d.id,'用户已完成人工接管并交还控制权','completed').catch(()=>{});
+      await api.mcpTakeoverDone(d.id,t('app.ai.takeoverDoneReason'),'completed').catch(()=>{});
       const entry=findAiWin(d.winId);
       if(entry&&!entry[1].aiPip&&entry[1].aiLocation!=='drawer')setAiPipMode(entry[1],true);
       card.remove();layoutViews();
-      toast('已交还 AI');
+      toast(t('app.ai.takeoverDoneToast'));
     });
     host.prepend(card);layoutViews();
     return;
@@ -1229,14 +1230,14 @@ api.onMcpEvent?.(d=>{
     card.innerHTML=`<div class="panvo-alert-top">
       <div class="panvo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#28c840,#0891b2);color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
       <div class="panvo-alert-txt">
-        <div class="panvo-alert-site"><span>AI 协同检测到登录页面</span><span>#${esc(String(d.winId))}</span></div>
-        <div class="panvo-alert-title">${esc(d.title||'需要输入账号密码')}</div>
-        <div class="panvo-alert-body">检测到账号/密码登录框，展开后将自动开启隐私锁，AI 无法查看输入内容。</div>
+        <div class="panvo-alert-site"><span>${esc(t('app.ai.loginSite'))}</span><span>#${esc(String(d.winId))}</span></div>
+        <div class="panvo-alert-title">${esc(d.title||t('app.ai.loginTitleFallback'))}</div>
+        <div class="panvo-alert-body">${esc(t('app.ai.loginBody'))}</div>
       </div>
     </div>
     <div class="panvo-alert-btns">
-      <button type="button" data-lg-ignore>忽略</button>
-      <button type="button" class="pri" data-lg-takeover>前往接管</button>
+      <button type="button" data-lg-ignore>${esc(t('app.ai.btnIgnore'))}</button>
+      <button type="button" class="pri" data-lg-takeover>${esc(t('app.ai.btnTakeover'))}</button>
     </div>`;
     card.querySelector('[data-lg-ignore]')?.addEventListener('click',()=>{card.remove();layoutViews();});
     card.querySelector('[data-lg-takeover]')?.addEventListener('click',()=>{card.remove();
@@ -1282,21 +1283,21 @@ api.onUpdateAvailable?.(info=>{
   card.innerHTML=`<div class="panvo-alert-top">
     <div class="panvo-alert-ic">${tileHTML('Panvo',null,'app-window')}</div>
     <div class="panvo-alert-txt">
-      <div class="panvo-alert-site"><span>Panvo 软件更新</span><span>${esc(verLabel)}</span></div>
-      <div class="panvo-alert-title">发现新版本 ${esc(verLabel)}</div>
-      <div class="panvo-alert-body">${esc(notesPreview||`当前版本 ${info.displayVersion||'V1.0'}，前往 GitHub 查看更新说明与安装包。`)}</div>
+      <div class="panvo-alert-site"><span>${esc(t('app.update.site'))}</span><span>${esc(verLabel)}</span></div>
+      <div class="panvo-alert-title">${esc(t('app.update.title',{ver:verLabel}))}</div>
+      <div class="panvo-alert-body">${esc(notesPreview||t('app.update.bodyFallback',{cur:info.displayVersion||'V1.0'}))}</div>
     </div>
   </div>
   <div class="panvo-alert-btns">
-    <button type="button" data-upd-later>稍后提醒</button>
-    <button type="button" data-upd-skip>忽略此版本</button>
-    <button type="button" class="pri" data-upd-go>前往下载</button>
+    <button type="button" data-upd-later>${esc(t('app.update.btnLater'))}</button>
+    <button type="button" data-upd-skip>${esc(t('app.update.btnSkip'))}</button>
+    <button type="button" class="pri" data-upd-go>${esc(t('app.update.btnDownload'))}</button>
   </div>`;
   card.querySelector('[data-upd-later]')?.addEventListener('click',()=>{card.remove();layoutViews();});
   card.querySelector('[data-upd-skip]')?.addEventListener('click',async()=>{
     await api.skipUpdateVersion?.(info.latestVersion).catch(()=>{});
     card.remove();layoutViews();
-    toast(`已忽略 ${verLabel} 的自动提醒`);
+    toast(t('app.update.skippedToast',{ver:verLabel}));
   });
   card.querySelector('[data-upd-go]')?.addEventListener('click',()=>{
     const target=info.downloadUrl||info.releaseUrl;
