@@ -11,7 +11,9 @@ const SHELL_HEADER_H = 34;
 const SHELL_PAD_X = 16;
 const SHELL_PAD_TOP = 12;
 const SHELL_PAD_BOTTOM = 22;
-const ORB_W = 124;
+const ORB_W_MIN = 78;
+const ORB_W_MAX = 156;
+const ORB_W = ORB_W_MIN;
 const ORB_H = 38;
 const ORB_RADIUS = 19;
 const SCROLLBAR_CSS = '*{scrollbar-width:thin;scrollbar-color:rgba(128,128,128,.28) transparent}::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:rgba(128,128,128,.28);border-radius:999px}::-webkit-scrollbar-thumb:hover{background:rgba(128,128,128,.48)}::-webkit-scrollbar-corner{background:transparent}';
@@ -20,7 +22,14 @@ const BOTTOM_ROUND_CSS = 'html{clip-path:inset(0 round 0 0 15px 15px)!important;
 function shortOrbLabel(raw) {
   const s = String(raw || 'AI').trim();
   const base = s.split(/\s*[:：\-—|｜]\s*/)[0].trim() || s;
-  return base.slice(0, 14) || 'AI';
+  return base || 'AI';
+}
+
+function calcOrbWidth(rawLabel) {
+  const s = shortOrbLabel(rawLabel);
+  let px = 0;
+  for (const ch of s) px += ch.charCodeAt(0) > 255 ? 12.5 : 7;
+  return Math.max(ORB_W_MIN, Math.min(ORB_W_MAX, Math.round(54 + px)));
 }
 
 function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', initUnread = 0 }) {
@@ -34,7 +43,7 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
     *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;font-family:-apple-system,"SF Pro Text","PingFang SC","Microsoft YaHei UI",sans-serif}
     html,body{width:100%;height:100%;overflow:hidden;background:transparent}
     .pill{position:relative;width:100%;height:100%;border-radius:19px;cursor:pointer;
-      display:flex;align-items:center;gap:7px;padding:4px 12px 4px 4px;
+      display:flex;align-items:center;gap:6px;padding:4px 11px 4px 4px;
       background:rgba(58,54,48,.86);backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);
       border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:background .15s,transform .12s}
     .pill:hover{background:rgba(68,64,58,.92)}
@@ -51,7 +60,8 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
     .badge.show{display:flex}
     .badge.pop{animation:badgePop .32s cubic-bezier(.34,1.56,.64,1)}
     @keyframes badgePop{0%{transform:scale(.5)}100%{transform:scale(1)}}
-    .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:clip}
+    .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 16px),transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 16px),transparent 100%)}
   </style></head><body class="${dark ? 'dark' : ''}">
     <div class="pill" id="pill" title="点击展开（可自由拖动位置）">
       <div class="av-wrap">
@@ -66,19 +76,28 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
       const lbl = document.getElementById('lbl');
       const badge = document.getElementById('badge');
       let prevUnread = 0;
+      let curName = ${initLabel};
+      const syncOverflow = () => {
+        lbl.classList.toggle('overflow', lbl.scrollWidth > lbl.clientWidth + 1);
+      };
       const toShort = (s) => {
         const raw = String(s || 'AI').trim();
-        return (raw.split(new RegExp('[\\\\s]*[:：\\\\-—|｜][\\\\s]*'))[0].trim() || raw).slice(0, 14) || 'AI';
+        return (raw.split(new RegExp('[\\\\s]*[:：\\\\-—|｜][\\\\s]*'))[0].trim() || raw) || 'AI';
       };
       window.__setOrbMeta = (src, name) => {
-        if (name) lbl.textContent = toShort(name);
+        if (name) {
+          curName = toShort(name);
+          lbl.textContent = curName;
+          if (prevUnread <= 0) pill.title = curName;
+          requestAnimationFrame(syncOverflow);
+        }
         if (src) {
           av.innerHTML = '';
           const img = document.createElement('img');
           img.src = src;
           av.appendChild(img);
         } else {
-          av.textContent = ${initLetter};
+          av.textContent = (curName || ${initLetter}).trim().slice(0, 1).toUpperCase() || 'A';
         }
       };
       window.__setOrbUnread = (n) => {
@@ -86,7 +105,7 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
         if (c > 0) {
           badge.textContent = c > 99 ? '99+' : String(c);
           badge.classList.add('show');
-          pill.title = toShort(${initLabel}) + '（' + c + ' 条未读消息，点击展开）';
+          pill.title = curName + '（' + c + ' 条未读消息，点击展开）';
           if (c > prevUnread) {
             badge.classList.remove('pop');
             void badge.offsetWidth;
@@ -95,10 +114,11 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
         } else {
           badge.textContent = '';
           badge.classList.remove('show', 'pop');
-          pill.title = '点击展开（可自由拖动位置）';
+          pill.title = curName;
         }
         prevUnread = c;
       };
+      window.addEventListener('resize', syncOverflow);
       window.__setOrbMeta(${initSrc}, ${initLabel});
       window.__setOrbUnread(${count});
       let down = false;
@@ -200,8 +220,8 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     return { x, y, width: pw, height: ph };
   }
 
-  function getOrbWidth() {
-    return ORB_W;
+  function getOrbWidth(slot) {
+    return calcOrbWidth(slot?.name || 'AI');
   }
 
   function getOrbRect(slot, b) {
@@ -673,6 +693,9 @@ function initAiAssistantDock(ctx, morphHooks = null) {
         openAssistant(ext, entry, { prewarm: true });
       }
       return;
+    }
+    if (entry.name && typeof entry.name === 'string' && entry.name.trim()) {
+      slot.name = entry.name.trim();
     }
     slot.compact = entry.defaultSize !== 'standard';
     slot.keepAlive = entry.keepAlive !== false;

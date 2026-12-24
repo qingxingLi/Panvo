@@ -239,7 +239,14 @@ async function minimizeWindow(key){
     W.el.classList.add('minimized');
     W.el.style.transform='';W.el.style.opacity='';
     W.el.querySelector('img.thumb')?.remove();
-    if(t.el){t.el.classList.remove('recv');requestAnimationFrame(()=>t.el.classList.add('recv'))}
+    if(t.el){
+      clearTimeout(t.el._recvT);clearTimeout(t.el._bounceT);
+      t.el.classList.remove('recv','bounce');
+      requestAnimationFrame(()=>{
+        t.el.classList.add('recv');
+        t.el._recvT=setTimeout(()=>t.el.classList.remove('recv'),420);
+      });
+    }
     renderDock();layoutViews();
   };
   if(typeof W.el.animate==='function'){

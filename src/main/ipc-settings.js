@@ -421,12 +421,12 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
       }
     }
     ctx.saveStore();
-    if (patch && patch.settings && patch.settings.theme) ctx.applyNativeTheme();
+    if (patch && patch.settings && patch.settings.theme) { ctx.applyNativeTheme(); ctx.syncAgentUiPrefs?.(); }
     if (patch && patch.settings && ('smartProxy' in patch.settings || 'customProxy' in patch.settings)) ctx.applyProxyRules();
     if (patch && patch.settings && ('secureDnsMode' in patch.settings || 'secureDnsCustomUrl' in patch.settings)) ctx.applySecureDns?.();
     if (patch && patch.settings && 'shortcuts' in patch.settings) ctx.buildMenu();
     if (patch && patch.settings && ('fontSize' in patch.settings || 'fontFamily' in patch.settings)) ctx.broadcastWebTypography();
-    if (patch && patch.settings && 'language' in patch.settings) { ctx.applyWebLanguage(); ctx.buildMenu(); ctx.rebuildWinTrayMenu?.(); ctx.syncMuseLanguage?.(); }
+    if (patch && patch.settings && 'language' in patch.settings) { ctx.applyWebLanguage(); ctx.buildMenu(); ctx.rebuildWinTrayMenu?.(); ctx.syncMuseLanguage?.(); ctx.syncAgentUiPrefs?.(); }
     if (patch && patch.settings && 'winCloseAction' in patch.settings) ctx.rebuildWinTrayMenu?.();
     if (patch && ((patch.settings && 'notifications' in patch.settings) || 'notifySites' in patch)) ctx.broadcastBadges(true);
     if (changedExtKeys.length) {

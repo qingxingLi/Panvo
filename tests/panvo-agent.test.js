@@ -2,6 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const {
   PROVIDER_PRESETS,
   normalizeAgentConfig,
@@ -10,10 +13,12 @@ const {
   decryptApiKey,
   scrubSecretFromText,
   classifyProviderError,
+  convertMessagesToAnthropic,
   testProviderConnection,
 } = require('../src/main/agent-providers');
 const {
   ALLOWED_AGENT_TOOLS,
+  selectFeedableWindow,
   createAgentOrchestrator,
 } = require('../src/main/panvo-agent');
 
@@ -264,4 +269,155 @@ test('Provider presets include DeepSeek, OpenAI, Anthropic, Gemini, Ollama, Cust
   assert.equal(normalized.streamingEffect, false);
   assert.equal(normalized.autoAttachPage, true);
   assert.equal(normalized.assistantAvatar, 'robot');
+});
+
+test('Per-provider API key isolation: switching provider does not leak previous provider key', () => {
+  const fakeSafeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (str) => Buffer.from('ENC::' + str, 'utf8'),
+    decryptString: (buf) => Buffer.from(buf).toString('utf8').replace(/^ENC::/, ''),
+  };
+  const dsEnc = encryptApiKey('sk-deepseek-11112222', fakeSafeStorage);
+  const oaEnc = encryptApiKey('sk-openai-33334444', fakeSafeStorage);
+
+  const cfgDeepseek = normalizeAgentConfig({
+    provider: 'deepseek',
+    providerKeys: { deepseek: { encryptedApiKey: dsEnc.encrypted, keyHint: dsEnc.keyHint } },
+  });
+  assert.equal(toPublicAgentConfig(cfgDeepseek).hasApiKey, true);
+  assert.equal(toPublicAgentConfig(cfgDeepseek).providerKeys, undefined);
+
+  // Switching to OpenAI must NOT inherit DeepSeek key
+  const cfgOpenAiEmpty = normalizeAgentConfig({
+    ...cfgDeepseek,
+    provider: 'openai',
+    encryptedApiKey: '',
+    keyHint: '',
+  });
+  assert.equal(cfgOpenAiEmpty.encryptedApiKey, '');
+  assert.equal(toPublicAgentConfig(cfgOpenAiEmpty).hasApiKey, false);
+
+  // Adding OpenAI key preserves DeepSeek key independently
+  const cfgBoth = normalizeAgentConfig({
+    ...cfgOpenAiEmpty,
+    providerKeys: {
+      ...cfgOpenAiEmpty.providerKeys,
+      openai: { encryptedApiKey: oaEnc.encrypted, keyHint: oaEnc.keyHint },
+    },
+  });
+  assert.equal(decryptApiKey(cfgBoth.encryptedApiKey, fakeSafeStorage), 'sk-openai-33334444');
+  const switchedBack = normalizeAgentConfig({ ...cfgBoth, provider: 'deepseek', encryptedApiKey: '', keyHint: '' });
+  assert.equal(decryptApiKey(switchedBack.encryptedApiKey, fakeSafeStorage), 'sk-deepseek-11112222');
+});
+
+test('Anthropic adapter: merges consecutive tool_result blocks and converts attached images', async () => {
+  const conv = convertMessagesToAnthropic([
+    { role: 'system', content: 'sys' },
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Describe this screenshot' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+      ],
+    },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        { id: 'tc_1', type: 'function', function: { name: 'browser_open', arguments: '{"url":"https://example.com"}' } },
+        { id: 'tc_2', type: 'function', function: { name: 'browser_snapshot', arguments: '{"winId":1}' } },
+      ],
+    },
+    { role: 'tool', tool_call_id: 'tc_1', content: '{"winId":1}' },
+    { role: 'tool', tool_call_id: 'tc_2', content: '{"title":"Example"}' },
+  ]);
+
+  assert.equal(conv.system, 'sys');
+  assert.deepEqual(conv.messages.map(m => m.role), ['user', 'assistant', 'user']);
+  assert.equal(conv.messages[0].content[1].type, 'image');
+  assert.equal(conv.messages[0].content[1].source.media_type, 'image/png');
+  assert.equal(conv.messages[0].content[1].source.data, 'iVBORw0KGgo=');
+  assert.equal(conv.messages[2].content.length, 2);
+  assert.equal(conv.messages[2].content[0].type, 'tool_result');
+  assert.equal(conv.messages[2].content[1].tool_use_id, 'tc_2');
+
+  // Orchestrator must pass image parts for Anthropic too
+  let seenUserMsg = null;
+  const orch = createAgentOrchestrator({
+    getConfig: () => ({ provider: 'anthropic', model: 'claude-3-5-sonnet-latest' }),
+    getApiKey: () => 'sk-ant-test-9999',
+    getToolDefinitions: () => [],
+    callMcpTool: async () => ({}),
+    streamImpl: async ({ messages }) => {
+      seenUserMsg = messages.find(m => m.role === 'user');
+      return { content: 'ok', toolCalls: [] };
+    },
+  });
+  await orch.runTurn({
+    sessionId: 's_img',
+    runId: 'r_img',
+    userMessage: 'look',
+    attachedFiles: [{ name: 'a.png', kind: 'image', dataUrl: 'data:image/png;base64,AAAA' }],
+  });
+  assert.ok(Array.isArray(seenUserMsg.content));
+  assert.equal(seenUserMsg.content.some(p => p.type === 'image_url'), true);
+});
+
+test('selectFeedableWindow: skips aiManaged and incognito windows', () => {
+  const makeWin = (url, flags = {}) => ({
+    url,
+    ...flags,
+    view: { webContents: { isDestroyed: () => false, getURL: () => url } },
+  });
+  const wins = new Map([
+    [1, makeWin('https://example.com/normal')],
+    [2, makeWin('https://example.com/private', { incognito: true })],
+    [3, makeWin('https://example.com/ai', { aiManaged: true })],
+  ]);
+  const picked = selectFeedableWindow(wins, { focusedId: 3, lastWinOrderKey: '1,2,3' });
+  assert.equal(picked?.url, 'https://example.com/normal');
+
+  const onlyPrivate = new Map([
+    [2, makeWin('https://example.com/private', { incognito: true })],
+    [3, makeWin('https://example.com/ai', { aiManaged: true })],
+  ]);
+  assert.equal(selectFeedableWindow(onlyPrivate, { focusedId: 2, lastWinOrderKey: '2,3' }), null);
+});
+
+test('Renderer hygiene & Markdown renderer: tables, h4, XSS safety, and zero window.prompt/confirm', () => {
+  const sidebarSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-sidebar.js'), 'utf8');
+  assert.equal(/window\.(prompt|confirm)\s*\(/.test(sidebarSrc), false, 'Electron renderer must not call window.prompt/confirm');
+
+  const mdSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-markdown.js'), 'utf8');
+  const sandbox = { window: {} };
+  vm.runInNewContext(mdSrc, sandbox);
+  const md = sandbox.window.PanvoAgentMarkdown;
+  const html = md.renderMarkdown('#### Subheading\n\n| Name | Score |\n| --- | --- |\n| Alpha | 95 |\n\n<script>alert(1)</script> [bad](javascript:alert(1))');
+  assert.ok(html.includes('<h6 class="ag-md-h">Subheading</h6>'));
+  assert.ok(html.includes('<table class="ag-md-table">'));
+  assert.ok(html.includes('<th>Name</th>'));
+  assert.ok(html.includes('<td>Alpha</td>'));
+  assert.equal(html.includes('<script>'), false);
+  assert.equal(html.includes('<a '), false);
+});
+
+test('Mini-window chat scrolling: upward wheel locks scroll, streaming updates in-place, CSS avoids containment/flex shrink', () => {
+  const sidebarSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-sidebar.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(__dirname, '../src/styles/ai-agent-sidebar.css'), 'utf8');
+
+  // 1. Streaming deltas must schedule incremental in-place bubble updates, not wipe msgBox.innerHTML
+  assert.ok(sidebarSrc.includes('scheduleStreamingUpdate()'), 'delta events should use rAF-throttled incremental update');
+  assert.ok(sidebarSrc.includes('updateStreamingBubble()'), 'streaming bubble should update in place');
+  assert.ok(sidebarSrc.includes('prevScrollTop = msgBox.scrollTop'), 'full re-renders must preserve scrollTop when user scrolled up');
+
+  // 2. Immediate upward wheel & touch intent detection cancels pending auto-scroll
+  assert.ok(/addEventListener\('wheel'/.test(sidebarSrc), 'must listen to wheel events for immediate upward-scroll detection');
+  assert.ok(sidebarSrc.includes('if (ev.deltaY < 0)'), 'upward wheel must immediately set userScrolledUp');
+  assert.ok(sidebarSrc.includes('cancelAutoScroll()'), 'must cancel pending auto-scroll rAF on upward scroll');
+
+  // 3. CSS scroll container must not use contain:layout style or allow .ag-msg flex shrinking
+  assert.equal(/\.ag-messages\{[^}]*contain\s*:/s.test(cssSrc), false, '.ag-messages should not set CSS contain');
+  assert.equal(/\.ag-msg\{[^}]*contain\s*:/s.test(cssSrc), false, '.ag-msg should not set CSS contain');
+  assert.ok(/\.ag-msg\{[^}]*flex-shrink\s*:\s*0/s.test(cssSrc), '.ag-msg must set flex-shrink: 0');
+  assert.ok(/\.ag-messages\{[^}]*overflow-anchor\s*:\s*none/s.test(cssSrc), '.ag-messages should set overflow-anchor: none');
 });

@@ -9,8 +9,8 @@ let _electron = {};
 try { _electron = require('electron'); } catch {}
 const { WebContentsView, ipcMain, screen } = _electron;
 
-const ORB_W_MIN = 124;
-const ORB_W_MAX = 196;
+const ORB_W_MIN = 78;
+const ORB_W_MAX = 156;
 const ORB_H = 38;
 const PANEL_DEF_W = 396;
 const PANEL_DEF_H = 590;
@@ -46,7 +46,7 @@ function buildOrbHtml() {
     *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;font-family:-apple-system,"SF Pro Text","PingFang SC",sans-serif}
     html,body{width:100%;height:100%;overflow:hidden;background:transparent}
     .pill{position:relative;width:100%;height:100%;border-radius:19px;cursor:pointer;
-      display:flex;align-items:center;gap:7px;padding:4px 12px 4px 4px;
+      display:flex;align-items:center;gap:6px;padding:4px 11px 4px 4px;
       background:rgba(58,54,48,.88);border:1px solid rgba(255,255,255,.22);
       box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:opacity .18s ease,background .15s,transform .18s cubic-bezier(.22,1,.36,1)}
     .pill:hover{background:rgba(68,64,58,.94)}
@@ -72,7 +72,8 @@ function buildOrbHtml() {
       display:none;align-items:center;justify-content:center;
       border:1.5px solid rgba(58,54,48,.94);pointer-events:none;z-index:2}
     .badge.show{display:flex}
-    .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:clip}
+    .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 16px),transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 16px),transparent 100%)}
   </style></head><body>
     <div class="pill" id="pill">
       <div class="orb-wrap">
@@ -92,9 +93,16 @@ function buildOrbHtml() {
         void pill.offsetWidth;
         pill.classList.add('pop');
       };
+      const syncOverflow = () => {
+        lbl.classList.toggle('overflow', lbl.scrollWidth > lbl.clientWidth + 1);
+      };
+      window.addEventListener('resize', syncOverflow);
       window.__panvoAgentOrbUpdate = (st) => {
         if (!st) return;
-        lbl.textContent = st.name || 'Panvo';
+        const nextName = st.name || 'Panvo';
+        lbl.textContent = nextName;
+        pill.title = nextName;
+        requestAnimationFrame(syncOverflow);
         pill.classList.toggle('busy', Boolean(st.busy));
         pill.classList.toggle('dimmed', Boolean(st.dimmed));
         const av = String(st.avatar || '');
@@ -176,10 +184,10 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
   }
 
   function calcOrbWidth(name) {
-    const s = String(name || 'Panvo');
+    const s = String(name || 'Panvo').trim() || 'Panvo';
     let px = 0;
     for (const ch of s) px += ch.charCodeAt(0) > 255 ? 12.5 : 7;
-    return Math.max(ORB_W_MIN, Math.min(ORB_W_MAX, Math.round(56 + px)));
+    return Math.max(ORB_W_MIN, Math.min(ORB_W_MAX, Math.round(54 + px)));
   }
 
   function loadSavedOrbPos() {
@@ -335,6 +343,13 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
         }
       } catch {}
     });
+    panelView.webContents.setWindowOpenHandler(({ url }) => {
+      const targetUrl = String(url || '').trim();
+      if (/^https?:\/\//i.test(targetUrl)) {
+        try { ctx.sendMain?.('open-window', targetUrl); } catch {}
+      }
+      return { action: 'deny' };
+    });
     panelView.webContents.on('did-fail-load', (_ev, code, desc, url) => {
       console.error('[agent-orb] panelView did-fail-load', { code, desc, url });
     });
@@ -369,6 +384,9 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       dimmed,
     };
     orbView.webContents.executeJavaScript(`window.__panvoAgentOrbUpdate?.(${JSON.stringify(payload)})`).catch(() => {});
+    if (orbVisible && ctx.win && !ctx.win.isDestroyed()) {
+      try { orbView.setBounds(getOrbBounds()); } catch {}
+    }
   }
 
   function syncViews() {
@@ -608,6 +626,11 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
   ctx.getAgentPanelWebContents = () => (panelView && panelView.webContents && !panelView.webContents.isDestroyed() ? panelView.webContents : null);
   ctx.onAgentOrbEvent = onAgentEvent;
   ctx.syncAgentOrb = () => syncViews();
+  ctx.syncAgentUiPrefs = () => {
+    try {
+      if (isAlive(panelView)) panelView.webContents.send('agent-config-updated');
+    } catch {}
+  };
 }
 
 module.exports = { initAgentOrb };

@@ -158,7 +158,7 @@ window.openSettingsSheet=function({title='',bodyHtml='',footHtml='',onMount,onCl
   document.querySelector('#panvo-settings-sheet')?.remove();
   const modal=document.createElement('div');
   modal.id='panvo-settings-sheet';
-  modal.className='modal open show set-sheet-modal';
+  modal.className='modal set-sheet-modal';
   modal.setAttribute('role','dialog');
   modal.setAttribute('aria-modal','true');
   modal.innerHTML=`<div class="box">
@@ -176,8 +176,13 @@ window.openSettingsSheet=function({title='',bodyHtml='',footHtml='',onMount,onCl
     closed=true;
     document.removeEventListener('keydown',onKey,true);
     closeAllGlassSelects();
-    modal.remove();
+    modal.classList.remove('show');
     if(typeof onClose==='function')onClose();
+    setTimeout(()=>{
+      modal.classList.remove('open');
+      modal.remove();
+      if(typeof layoutViews==='function')layoutViews();
+    },220);
   };
   modal.addEventListener('click',ev=>{if(ev.target===modal)close();});
   modal.querySelector('.set-sheet-cls')?.addEventListener('click',close);
@@ -188,6 +193,10 @@ window.openSettingsSheet=function({title='',bodyHtml='',footHtml='',onMount,onCl
   upgradeGlassSelects(modal);
   translateDOM(modal);
   if(typeof onMount==='function')onMount(modal,close);
+  modal.classList.add('open');
+  void modal.offsetWidth;
+  modal.classList.add('show');
+  if(typeof layoutViews==='function')layoutViews();
   return {modal,close};
 };
 function wireSettingsPane(body){

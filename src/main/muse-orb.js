@@ -228,11 +228,10 @@ function initMuseOrb(ctx, state) {
     return (state.extOrbActivity || '').trim() || (state.extOrbName || 'Muse').trim() || 'Muse';
   }
   function getMuseOrbWidth() {
-    const act = (state.extOrbActivity || '').trim();
-    if (!act) return 124;
+    const lbl = getMuseOrbLabel();
     let px = 0;
-    for (const ch of act) { px += ch.charCodeAt(0) > 255 ? 12.5 : 7; }
-    return Math.max(124, Math.min(196, Math.round(56 + px)));
+    for (const ch of lbl) { px += ch.charCodeAt(0) > 255 ? 12.5 : 7; }
+    return Math.max(78, Math.min(156, Math.round(54 + px)));
   }
   function stopMuseOrbPoll({ teardownObserver = true } = {}) {
     if (state.extOrbPollTimer) { clearInterval(state.extOrbPollTimer); state.extOrbPollTimer = null; }
@@ -913,7 +912,7 @@ function initMuseOrb(ctx, state) {
       *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;font-family:-apple-system,"SF Pro Text","PingFang SC","Microsoft YaHei UI",sans-serif}
       html,body{width:100%;height:100%;overflow:hidden;background:transparent}
       .pill{position:relative;width:100%;height:100%;border-radius:19px;cursor:pointer;
-        display:flex;align-items:center;gap:7px;padding:4px 12px 4px 4px;
+        display:flex;align-items:center;gap:6px;padding:4px 11px 4px 4px;
         background:rgba(58,54,48,.86);backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);
         border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:opacity .18s ease,background .15s}
       .pill:hover{background:rgba(68,64,58,.92)}
@@ -934,7 +933,8 @@ function initMuseOrb(ctx, state) {
       .badge.show{display:flex}
       .badge.pop{animation:badgePop .32s cubic-bezier(.34,1.56,.64,1)}
       @keyframes badgePop{0%{transform:scale(.5)}100%{transform:scale(1)}}
-      .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:clip}
+      .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 16px),transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 16px),transparent 100%)}
     </style></head><body class="${dark ? 'dark' : ''}">
       <div class="pill" id="wrap" title="点击展开 Muse（可自由拖动位置）">
         <div class="orb-wrap">
@@ -971,8 +971,15 @@ function initMuseOrb(ctx, state) {
         };
         probe.src = next;
       };
+      const syncOverflow = () => {
+        lbl.classList.toggle('overflow', lbl.scrollWidth > lbl.clientWidth + 1);
+      };
+      window.addEventListener('resize', syncOverflow);
       window.__setMuseOrbStatus = (name, activity, label) => {
-        lbl.textContent = label || activity || name || 'Muse';
+        const txt = label || activity || name || 'Muse';
+        lbl.textContent = txt;
+        if (prevUnread <= 0) wrap.title = txt;
+        requestAnimationFrame(syncOverflow);
       };
       window.__setMuseOrbDimmed = dimmed => {
         wrap.classList.toggle('dimmed', Boolean(dimmed));
@@ -1112,13 +1119,13 @@ function initMuseOrb(ctx, state) {
       html,body{width:100%;height:100%;overflow:hidden;background:transparent}
       #card{position:fixed;left:0;top:0;width:0;height:0;overflow:hidden;opacity:0;will-change:left,top,width,height,border-radius,opacity,box-shadow}
       .layer{position:absolute;inset:0;width:100%;height:100%}
-      .layer-pill{display:flex;align-items:center;gap:7px;padding:4px 12px 4px 4px;background:rgba(58,54,48,.88);border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);border-radius:inherit}
+      .layer-pill{display:flex;align-items:center;gap:6px;padding:4px 11px 4px 4px;background:rgba(58,54,48,.88);border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);border-radius:inherit}
       .p-orb{width:30px;height:30px;border-radius:50%;flex:none;background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden}
       .p-orb img{width:100%;height:100%;object-fit:cover;object-position:center top;display:none}
       .p-orb.has-img img{display:block}
       .p-orb .fb{color:#4f46e5;font-size:13px;font-weight:700}
       .p-orb.has-img .fb{display:none}
-      .p-lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .p-lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:clip}
       .layer-win{display:flex;flex-direction:column;background:rgba(248,249,252,.96);border:1px solid rgba(15,23,42,.20);border-radius:inherit;transform-origin:center center}
       body.dark .layer-win{background:rgba(28,30,36,.94);border-color:rgba(255,255,255,.14)}
       .w-hdr{height:34px;flex:none;display:flex;align-items:center;justify-content:center;position:relative;border-bottom:1px solid rgba(15,23,42,.07);padding:0 12px;overflow:hidden}
