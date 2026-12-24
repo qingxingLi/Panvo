@@ -2751,7 +2751,7 @@ function initExtSidePanel(ctx, state) {
     }
   }
 
-  function syncActiveTabForExt(winId = null, extId = '') {
+  function syncActiveTabForExt(winId = null, extId = '', opts = {}) {
     const id = String(extId || '').trim();
     if (id && typeof ctx.isIsolatedAiExtension === 'function' && ctx.isIsolatedAiExtension(id)) {
       const asstCtx = ctx.resolveAssistantContext?.(id) || null;
@@ -2768,6 +2768,10 @@ function initExtSidePanel(ctx, state) {
         if (!best || (Number(entry.lastActiveAt) || 0) > (Number(best.lastActiveAt) || 0)) {
           best = entry;
         }
+      }
+      if (!best && opts?.allowProvision !== false && typeof ctx.ensureIsolatedAiBlankTab === 'function') {
+        const created = ctx.ensureIsolatedAiBlankTab(id);
+        if (created?.entry) best = created.entry;
       }
       const bwc = best?.view?.webContents;
       if (!bwc || bwc.isDestroyed()) return { tabId: -1, wc: null, entry: null };
