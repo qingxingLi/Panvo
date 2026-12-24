@@ -4,6 +4,7 @@
 <link rel="stylesheet" href="styles/system-apps.css">
 <link rel="stylesheet" href="styles/dark.css">
 <link rel="stylesheet" href="styles/ai-drawer.css">
+<link rel="stylesheet" href="styles/ai-agent-sidebar.css">
 <link rel="stylesheet" href="styles/settings-ext.css">
 <link rel="stylesheet" href="styles/i18n-layout.css">
 </head><body>
@@ -18,6 +19,7 @@
   <div class="at-right">
     <button class="at-btn" id="at-new" title="新建窗口" data-i18n-title="topbar.newWindow"></button>
     <button class="at-btn" id="at-winmgr" title="窗口管理" data-i18n-title="topbar.windowManager"></button>
+    <button class="at-btn" id="at-ai-agent" title="AI 个人助理" data-i18n-title="topbar.aiAgent"></button>
     <button class="at-btn" id="at-ai-drawer" title="AI 抽屉" data-i18n-title="topbar.aiDrawer"></button>
     <button class="at-btn" id="at-store" title="Panvo 商店" data-i18n-title="topbar.store"></button>
     <button class="at-btn" id="at-downloads" title="下载管理" data-i18n-title="topbar.downloads"></button>
@@ -41,6 +43,7 @@
 <div id="dockwrap"><div id="dock"></div></div>
 <div id="resize-veil"></div>
 <div id="ai-drawer" aria-label="AI 抽屉"></div>
+<div id="ai-agent-sidebar" aria-label="AI 个人助理"></div>
 
 <div class="overlay" id="launchpad"><div class="zoom">
   <div class="lp-top">
@@ -250,5 +253,6 @@
 <script src="renderer/window-elements.js"></script>
 <script src="renderer/ai-animations.js"></script>
 <script src="renderer/ai-drawer.js"></script>
+<script src="renderer/ai-agent-sidebar.js"></script>
 <script src="renderer/app.js"></script>
 </body></html>

@@ -518,6 +518,124 @@ function wireSettingsPane(body){
 
   if(setTab==='ai'&&!setSearchQuery.trim()){
     window.wireMuseSettingsPane?.(main,body);
+    let agentPresets=[];
+    const syncAgentCfgUI=(cfg)=>{
+      if(!cfg)return;
+      const brief=main.querySelector('#agent-brief-status');
+      if(brief){
+        brief.textContent=(cfg.hasApiKey||cfg.keyRequired===false)
+          ?t('agent.configConfigured',{model:cfg.model})
+          :t('agent.configUnconfigured');
+      }
+      const pSel=main.querySelector('#ag-cfg-provider');
+      const uIn=main.querySelector('#ag-cfg-baseurl');
+      const mIn=main.querySelector('#ag-cfg-model');
+      const kh=main.querySelector('#ag-cfg-keyhint');
+      const clrBtn=main.querySelector('#ag-cfg-clearkey');
+      const tRng=main.querySelector('#ag-cfg-temp');
+      const tVal=main.querySelector('#ag-cfg-temp-v');
+      const sIn=main.querySelector('#ag-cfg-maxsteps');
+      const nIn=main.querySelector('#ag-cfg-name');
+      const aSel=main.querySelector('#ag-cfg-avatar');
+      if(pSel){pSel.value=cfg.provider||'deepseek';pSel._gsSync?.();}
+      if(uIn&&document.activeElement!==uIn)uIn.value=cfg.baseUrl||'';
+      if(mIn&&document.activeElement!==mIn)mIn.value=cfg.model||'';
+      if(kh)kh.textContent=cfg.hasApiKey?t('agent.apiKeySavedHint',{hint:cfg.keyHint||'***'}):'';
+      if(clrBtn)clrBtn.style.display=cfg.hasApiKey?'':'none';
+      if(tRng){tRng.value=String(cfg.temperature??0.3);if(tVal)tVal.textContent=String(cfg.temperature??0.3);}
+      if(sIn&&document.activeElement!==sIn)sIn.value=String(cfg.maxSteps??15);
+      if(nIn&&document.activeElement!==nIn)nIn.value=cfg.assistantName||'Panvo AI';
+      if(aSel){aSel.value=cfg.assistantAvatar||'spark';aSel._gsSync?.();}
+    };
+    api.agentGetConfig?.().then(r=>{
+      if(!main.isConnected||!r?.ok)return;
+      agentPresets=Array.isArray(r.presets)?r.presets:[];
+      syncAgentCfgUI(r.config);
+    }).catch(()=>{});
+    const saveAgentPatch=async(patch,silent=false)=>{
+      const r=await api.agentSaveConfig?.(patch).catch(()=>null);
+      if(r?.ok&&r.config){
+        syncAgentCfgUI(r.config);
+        window.panvoAgentSidebar?.refreshConfig?.();
+        if(!silent)toast(t('agent.savedToast'));
+      }else if(r&&!r.ok){
+        toast(r.error||'保存失败');
+      }
+      return r;
+    };
+    const agProv=main.querySelector('#ag-cfg-provider');
+    if(agProv)agProv.onchange=async()=>{
+      const preset=agentPresets.find(x=>x.id===agProv.value);
+      const patch={provider:agProv.value};
+      if(preset){
+        if(preset.baseUrl)patch.baseUrl=preset.baseUrl;
+        if(preset.defaultModel)patch.model=preset.defaultModel;
+      }
+      await saveAgentPatch(patch);
+    };
+    const agBase=main.querySelector('#ag-cfg-baseurl');
+    if(agBase)agBase.onchange=()=>saveAgentPatch({baseUrl:agBase.value.trim()});
+    const agModel=main.querySelector('#ag-cfg-model');
+    if(agModel)agModel.onchange=()=>saveAgentPatch({model:agModel.value.trim()});
+    main.querySelector('#ag-cfg-savekey')?.addEventListener('click',async()=>{
+      const keyIn=main.querySelector('#ag-cfg-apikey');
+      const rawKey=(keyIn?.value||'').trim();
+      if(!rawKey){toast(t('agent.apiKeyPlaceholder'));return;}
+      const r=await saveAgentPatch({
+        provider:agProv?.value,
+        baseUrl:agBase?.value.trim(),
+        model:agModel?.value.trim(),
+        apiKey:rawKey,
+      });
+      if(r?.ok&&keyIn)keyIn.value='';
+    });
+    main.querySelector('#ag-cfg-clearkey')?.addEventListener('click',async()=>{
+      const r=await api.agentClearKey?.().catch(()=>null);
+      if(r?.ok&&r.config){
+        syncAgentCfgUI(r.config);
+        window.panvoAgentSidebar?.refreshConfig?.();
+        toast(t('agent.keyClearedToast'));
+      }
+    });
+    const agTestBtn=main.querySelector('#ag-cfg-testbtn');
+    if(agTestBtn)agTestBtn.onclick=async()=>{
+      const resEl=main.querySelector('#ag-cfg-testres');
+      const keyIn=main.querySelector('#ag-cfg-apikey');
+      agTestBtn.disabled=true;
+      if(resEl)resEl.textContent=t('agent.testingConnection');
+      const override={
+        provider:agProv?.value,
+        baseUrl:agBase?.value.trim(),
+        model:agModel?.value.trim(),
+      };
+      if(keyIn?.value.trim())override.apiKey=keyIn.value.trim();
+      const r=await api.agentTestConnection?.(override).catch(err=>({ok:false,error:err?.message||'Network error'}));
+      agTestBtn.disabled=false;
+      if(r?.ok){
+        const msg=t('agent.testSuccess',{ms:r.latencyMs||0,model:r.model||''});
+        if(resEl){resEl.style.color='#16a34a';resEl.textContent=msg;}
+        toast(msg);
+      }else{
+        const msg=t('agent.testFailed',{error:r?.error||'Unknown error'});
+        if(resEl){resEl.style.color='#ef4444';resEl.textContent=msg;}
+        toast(msg);
+      }
+    };
+    const agTemp=main.querySelector('#ag-cfg-temp');
+    if(agTemp){
+      agTemp.oninput=()=>{const v=main.querySelector('#ag-cfg-temp-v');if(v)v.textContent=agTemp.value;};
+      agTemp.onchange=()=>saveAgentPatch({temperature:Number(agTemp.value)},true);
+    }
+    const agSteps=main.querySelector('#ag-cfg-maxsteps');
+    if(agSteps)agSteps.onchange=()=>saveAgentPatch({maxSteps:Number(agSteps.value)},true);
+    const agName=main.querySelector('#ag-cfg-name');
+    if(agName)agName.onchange=()=>saveAgentPatch({assistantName:agName.value.trim()});
+    const agAv=main.querySelector('#ag-cfg-avatar');
+    if(agAv)agAv.onchange=()=>saveAgentPatch({assistantAvatar:agAv.value});
+    main.querySelector('#ag-cfg-sc-row')?.addEventListener('click',()=>{
+      setSubPage='general-shortcuts';
+      switchSettingsTab(body,'general',true);
+    });
     let lastMcpState=null;
     const buildStdioCfg=(st,tok,srvName)=>JSON.stringify({
       mcpServers:{

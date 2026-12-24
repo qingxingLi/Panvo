@@ -482,6 +482,11 @@ addEventListener('keydown',e=>{
     const fsEntry=[...windows.entries()].find(([,w])=>w.fullscreen&&!w.closing);
     if(fsEntry)toggleFullScreen(fsEntry[0]);}
   if(mod&&!e.shiftKey&&!e.altKey&&k==='k'){e.preventDefault();openCmdPalette();return}
+  if(typeof eventToAccel==='function'){
+    const curAccel=eventToAccel(e);
+    const agentSc=(store?.settings?.shortcuts?.['toggle-ai-agent']||'Shift+CmdOrCtrl+A').toLowerCase();
+    if(curAccel&&curAccel.toLowerCase()===agentSc){e.preventDefault();window.panvoAgentSidebar?.toggle?.();return;}
+  }
   const fw=focusedWin(),key=fw?.[0],FW=fw?.[1];
   if(e.ctrlKey&&e.altKey&&key&&['arrowleft','arrowright','arrowup','arrowdown'].includes(k)){
     e.preventDefault();
@@ -1315,6 +1320,7 @@ document.addEventListener('click',e=>{
   store=await api.getStore();
   initAppTopbar();
   window.panvoAiDrawer?.init?.();
+  window.panvoAgentSidebar?.init?.();
   const th=await api.getTheme();applyTheme(th.dark);
   applySettings();renderDesktop();applyUILanguage();renderDock();
   api.getBadges?.().then(d=>{if(d){siteBadges=d.badges||{};badgeBgSites=d.bgSites||{};syncDesktopBadges();renderDock()}}).catch(()=>{});

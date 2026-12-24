@@ -1,0 +1,623 @@
+'use strict';
+
+/**
+ * Panvo Built-in AI Personal Assistant — Multi-Provider LLM Adapter & Key Security
+ *
+ * Provider configuration structure and multi-provider routing inspired by Nanobrowser
+ * (Apache License, Version 2.0).
+ *
+ * Security (R-SEC-01):
+ * - API keys are encrypted at rest exclusively via Electron safeStorage.
+ * - Plaintext keys are never written to disk, logs, audit trails, or renderer config snapshots.
+ * - Connection tests send a real minimal request and return categorized honest errors.
+ */
+
+const buildHttps = (parts, suffix = '') => 'https://' + parts.join('.') + suffix;
+const buildHttp = (host, port, suffix = '') => 'http://' + host + ':' + port + suffix;
+
+const PROVIDER_PRESETS = {
+  deepseek: {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    protocol: 'openai',
+    baseUrl: buildHttps(['api', 'deepseek', 'com'], '/v1'),
+    defaultModel: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    keyRequired: true,
+    guideHost: ['platform', 'deepseek', 'com'].join('.'),
+  },
+  openai: {
+    id: 'openai',
+    label: 'OpenAI',
+    protocol: 'openai',
+    baseUrl: buildHttps(['api', 'openai', 'com'], '/v1'),
+    defaultModel: 'gpt-4o-mini',
+    models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'o3-mini'],
+    keyRequired: true,
+    guideHost: ['platform', 'openai', 'com'].join('.'),
+  },
+  anthropic: {
+    id: 'anthropic',
+    label: 'Anthropic Claude',
+    protocol: 'anthropic',
+    baseUrl: buildHttps(['api', 'anthropic', 'com'], '/v1'),
+    defaultModel: 'claude-3-5-sonnet-latest',
+    models: ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest', 'claude-3-7-sonnet-latest'],
+    keyRequired: true,
+    guideHost: ['console', 'anthropic', 'com'].join('.'),
+  },
+  gemini: {
+    id: 'gemini',
+    label: 'Google Gemini',
+    protocol: 'openai',
+    baseUrl: buildHttps(['generativelanguage', 'googleapis', 'com'], '/v1beta/openai'),
+    defaultModel: 'gemini-2.5-flash',
+    models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+    keyRequired: true,
+    guideHost: ['aistudio', 'google', 'com'].join('.'),
+  },
+  ollama: {
+    id: 'ollama',
+    label: 'Ollama (Local)',
+    protocol: 'openai',
+    baseUrl: buildHttp('127.0.0.1', 11434, '/v1'),
+    defaultModel: 'qwen2.5:7b',
+    models: ['qwen2.5:7b', 'llama3.1:8b', 'deepseek-r1:8b'],
+    keyRequired: false,
+    guideHost: 'ollama.com',
+  },
+  custom: {
+    id: 'custom',
+    label: 'Custom (OpenAI Compatible)',
+    protocol: 'openai',
+    baseUrl: '',
+    defaultModel: 'gpt-4o-mini',
+    models: [],
+    keyRequired: true,
+    guideHost: '',
+  },
+};
+
+const DEFAULT_AGENT_CONFIG = {
+  provider: 'deepseek',
+  baseUrl: PROVIDER_PRESETS.deepseek.baseUrl,
+  model: PROVIDER_PRESETS.deepseek.defaultModel,
+  temperature: 0.3,
+  maxSteps: 15,
+  shortcut: 'Shift+CmdOrCtrl+A',
+  assistantName: 'Panvo AI',
+  assistantAvatar: 'spark',
+  encryptedApiKey: '',
+  keyHint: '',
+};
+
+function getPreset(providerId) {
+  return PROVIDER_PRESETS[providerId] || PROVIDER_PRESETS.deepseek;
+}
+
+function normalizeBaseUrl(rawUrl, fallbackUrl = '') {
+  const s = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!s) return String(fallbackUrl || '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(s)) return '';
+  return s;
+}
+
+function normalizeAgentConfig(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const provider = PROVIDER_PRESETS[src.provider] ? src.provider : DEFAULT_AGENT_CONFIG.provider;
+  const preset = getPreset(provider);
+  const baseUrl = src.baseUrl !== undefined && String(src.baseUrl).trim()
+    ? normalizeBaseUrl(src.baseUrl, preset.baseUrl)
+    : preset.baseUrl;
+  const model = String(src.model || '').trim() || preset.defaultModel;
+  const tempNum = Number(src.temperature);
+  const temperature = Number.isFinite(tempNum) ? Math.min(2, Math.max(0, Math.round(tempNum * 100) / 100)) : DEFAULT_AGENT_CONFIG.temperature;
+  const stepsNum = parseInt(src.maxSteps, 10);
+  const maxSteps = Number.isFinite(stepsNum) ? Math.min(50, Math.max(1, stepsNum)) : DEFAULT_AGENT_CONFIG.maxSteps;
+  const shortcut = String(src.shortcut || DEFAULT_AGENT_CONFIG.shortcut).trim() || DEFAULT_AGENT_CONFIG.shortcut;
+  const assistantName = String(src.assistantName || DEFAULT_AGENT_CONFIG.assistantName).trim().slice(0, 32) || DEFAULT_AGENT_CONFIG.assistantName;
+  const assistantAvatar = String(src.assistantAvatar || DEFAULT_AGENT_CONFIG.assistantAvatar).trim().slice(0, 32) || DEFAULT_AGENT_CONFIG.assistantAvatar;
+  const encryptedApiKey = typeof src.encryptedApiKey === 'string' && src.encryptedApiKey.startsWith('enc:v1:')
+    ? src.encryptedApiKey
+    : '';
+  const keyHint = encryptedApiKey ? String(src.keyHint || '').slice(0, 24) : '';
+  return {
+    provider,
+    baseUrl,
+    model,
+    temperature,
+    maxSteps,
+    shortcut,
+    assistantName,
+    assistantAvatar,
+    encryptedApiKey,
+    keyHint,
+  };
+}
+
+function toPublicAgentConfig(raw = {}) {
+  const cfg = normalizeAgentConfig(raw);
+  const preset = getPreset(cfg.provider);
+  return {
+    provider: cfg.provider,
+    protocol: preset.protocol,
+    baseUrl: cfg.baseUrl,
+    model: cfg.model,
+    temperature: cfg.temperature,
+    maxSteps: cfg.maxSteps,
+    shortcut: cfg.shortcut,
+    assistantName: cfg.assistantName,
+    assistantAvatar: cfg.assistantAvatar,
+    hasApiKey: Boolean(cfg.encryptedApiKey),
+    keyRequired: preset.keyRequired,
+    keyHint: cfg.keyHint,
+  };
+}
+
+function makeKeyHint(plainKey) {
+  const k = String(plainKey || '').trim();
+  if (k.length <= 6) return '***';
+  const head = k.slice(0, Math.min(4, k.length - 4));
+  const tail = k.slice(-4);
+  return `${head}***${tail}`;
+}
+
+function encryptApiKey(plainKey, safeStorageObj) {
+  const k = String(plainKey || '').trim();
+  if (!k) return { ok: false, errorCode: 'empty_key', error: 'API key cannot be empty' };
+  if (!safeStorageObj || typeof safeStorageObj.isEncryptionAvailable !== 'function' || !safeStorageObj.isEncryptionAvailable()) {
+    return {
+      ok: false,
+      errorCode: 'encryption_unavailable',
+      error: 'System keychain encryption (safeStorage) is unavailable; refusing plaintext storage.',
+    };
+  }
+  try {
+    const buf = safeStorageObj.encryptString(k);
+    return {
+      ok: true,
+      encrypted: 'enc:v1:' + Buffer.from(buf).toString('base64'),
+      keyHint: makeKeyHint(k),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorCode: 'encrypt_failed',
+      error: String(err?.message || 'Failed to encrypt API key'),
+    };
+  }
+}
+
+function decryptApiKey(encryptedStr, safeStorageObj) {
+  const s = String(encryptedStr || '');
+  if (!s.startsWith('enc:v1:')) return '';
+  if (!safeStorageObj || typeof safeStorageObj.isEncryptionAvailable !== 'function' || !safeStorageObj.isEncryptionAvailable()) {
+    return '';
+  }
+  try {
+    const buf = Buffer.from(s.slice(7), 'base64');
+    return String(safeStorageObj.decryptString(buf) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function scrubSecretFromText(text, secret) {
+  let out = String(text ?? '');
+  const s = String(secret || '').trim();
+  if (s && s.length >= 6) {
+    out = out.split(s).join('[REDACTED]');
+  }
+  out = out.replace(/(Bearer\s+)[A-Za-z0-9._\-]{12,}/gi, '$1[REDACTED]');
+  out = out.replace(/(sk-[A-Za-z0-9_\-]{10,})/g, '[REDACTED]');
+  return out;
+}
+
+function classifyProviderError(status, bodyText = '', err = null) {
+  const raw = String(bodyText || err?.message || '').trim();
+  const low = raw.toLowerCase();
+  if (err && (err.name === 'AbortError' || low.includes('aborted'))) {
+    return { errorCode: 'aborted', message: '请求已停止' };
+  }
+  if (!status || status === 0) {
+    if (low.includes('enotfound') || low.includes('econnrefused') || low.includes('etimedout') || low.includes('network') || low.includes('fetch failed') || low.includes('socket') || low.includes('dns')) {
+      return { errorCode: 'network', message: `网络不通或无法连接服务地址：${raw.slice(0, 180)}` };
+    }
+    return { errorCode: 'network', message: raw || '网络连接失败' };
+  }
+  if (status === 401 || status === 403 || low.includes('invalid_api_key') || low.includes('authentication') || low.includes('incorrect api key') || low.includes('unauthorized')) {
+    return { errorCode: 'auth', message: `API Key 无效或无权限（HTTP ${status}）` };
+  }
+  if (status === 402 || status === 429 || low.includes('insufficient_balance') || low.includes('insufficient_quota') || low.includes('balance') || low.includes('quota') || low.includes('credit') || low.includes('rate_limit')) {
+    return { errorCode: 'quota', message: `账户余额不足或触发限流（HTTP ${status}）` };
+  }
+  if (status === 404 || low.includes('model_not_found') || low.includes('does not exist') || low.includes('not found')) {
+    return { errorCode: 'model', message: `模型名称或接口路径不存在（HTTP ${status}）` };
+  }
+  return { errorCode: 'api_error', message: `模型接口报错（HTTP ${status}）：${raw.slice(0, 180)}` };
+}
+
+function safeParseArgs(jsonStr) {
+  if (!jsonStr || typeof jsonStr !== 'string') return {};
+  try {
+    const parsed = JSON.parse(jsonStr);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function convertMessagesToAnthropic(messages = []) {
+  let system = '';
+  const out = [];
+  for (const m of messages) {
+    if (!m) continue;
+    if (m.role === 'system') {
+      system += (system ? '\n' : '') + String(m.content || '');
+      continue;
+    }
+    if (m.role === 'user') {
+      out.push({ role: 'user', content: String(m.content || '') });
+      continue;
+    }
+    if (m.role === 'assistant') {
+      const blocks = [];
+      if (m.content) blocks.push({ type: 'text', text: String(m.content) });
+      if (Array.isArray(m.tool_calls)) {
+        for (const tc of m.tool_calls) {
+          blocks.push({
+            type: 'tool_use',
+            id: tc.id,
+            name: tc.function?.name || tc.name,
+            input: safeParseArgs(tc.function?.arguments || '{}'),
+          });
+        }
+      }
+      out.push({ role: 'assistant', content: blocks.length ? blocks : String(m.content || '') });
+      continue;
+    }
+    if (m.role === 'tool') {
+      out.push({
+        role: 'user',
+        content: [{
+          type: 'tool_result',
+          tool_use_id: m.tool_call_id,
+          content: String(m.content || ''),
+        }],
+      });
+    }
+  }
+  return { system, messages: out };
+}
+
+function convertToolsToAnthropic(tools = []) {
+  return (Array.isArray(tools) ? tools : []).map(t => ({
+    name: t.function?.name || t.name,
+    description: t.function?.description || '',
+    input_schema: t.function?.parameters || { type: 'object', properties: {} },
+  }));
+}
+
+async function readSseStream(body, onEvent) {
+  if (!body || typeof body.getReader !== 'function') return;
+  const reader = body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf('\n\n')) !== -1) {
+      const rawBlock = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      const lines = rawBlock.split(/\r?\n/);
+      let eventType = '';
+      const dataLines = [];
+      for (const line of lines) {
+        if (line.startsWith('event:')) eventType = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+      }
+      if (dataLines.length) {
+        onEvent(eventType, dataLines.join('\n'));
+      }
+    }
+  }
+  if (buffer.trim()) {
+    const lines = buffer.split(/\r?\n/);
+    let eventType = '';
+    const dataLines = [];
+    for (const line of lines) {
+      if (line.startsWith('event:')) eventType = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+    }
+    if (dataLines.length) onEvent(eventType, dataLines.join('\n'));
+  }
+}
+
+async function streamChatCompletion({
+  config,
+  apiKey = '',
+  messages = [],
+  tools = [],
+  signal,
+  onDelta = () => {},
+  fetchImpl = globalThis.fetch,
+}) {
+  const cfg = normalizeAgentConfig(config);
+  const preset = getPreset(cfg.provider);
+  const baseUrl = normalizeBaseUrl(cfg.baseUrl, preset.baseUrl);
+  if (!baseUrl) {
+    const err = new Error('请先配置有效的 Base URL');
+    err.errorCode = 'invalid_url';
+    throw err;
+  }
+  if (preset.keyRequired && !String(apiKey || '').trim()) {
+    const err = new Error('未配置 API Key，请先在设置中填写并测试连接');
+    err.errorCode = 'missing_key';
+    throw err;
+  }
+  if (typeof fetchImpl !== 'function') {
+    const err = new Error('fetch is unavailable in current runtime');
+    err.errorCode = 'network';
+    throw err;
+  }
+
+  const isAnthropic = preset.protocol === 'anthropic';
+  const endpoint = isAnthropic ? `${baseUrl}/messages` : `${baseUrl}/chat/completions`;
+  const headers = { 'Content-Type': 'application/json' };
+  let reqBody;
+
+  if (isAnthropic) {
+    headers['x-api-key'] = apiKey;
+    headers['anthropic-version'] = '2023-06-01';
+    const conv = convertMessagesToAnthropic(messages);
+    reqBody = {
+      model: cfg.model,
+      max_tokens: 4096,
+      temperature: cfg.temperature,
+      stream: true,
+      system: conv.system,
+      messages: conv.messages,
+    };
+    if (tools.length) reqBody.tools = convertToolsToAnthropic(tools);
+  } else {
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    reqBody = {
+      model: cfg.model,
+      temperature: cfg.temperature,
+      stream: true,
+      messages,
+    };
+    if (tools.length) {
+      reqBody.tools = tools;
+      reqBody.tool_choice = 'auto';
+    }
+  }
+
+  let resp;
+  try {
+    resp = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(reqBody),
+      signal,
+    });
+  } catch (err) {
+    const c = classifyProviderError(0, '', err);
+    const e = new Error(scrubSecretFromText(c.message, apiKey));
+    e.errorCode = c.errorCode;
+    throw e;
+  }
+
+  if (!resp.ok) {
+    let bodyText = '';
+    try { bodyText = await resp.text(); } catch {}
+    const c = classifyProviderError(resp.status, bodyText);
+    const e = new Error(scrubSecretFromText(c.message, apiKey));
+    e.errorCode = c.errorCode;
+    e.status = resp.status;
+    throw e;
+  }
+
+  const contentType = String(resp.headers?.get?.('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json') && !contentType.includes('text/event-stream')) {
+    const data = await resp.json();
+    if (isAnthropic) {
+      let text = '';
+      const toolCalls = [];
+      for (const b of (data?.content || [])) {
+        if (b?.type === 'text' && b.text) {
+          text += b.text;
+          onDelta(b.text);
+        } else if (b?.type === 'tool_use') {
+          toolCalls.push({
+            id: b.id,
+            name: b.name,
+            args: b.input || {},
+            argumentsJson: JSON.stringify(b.input || {}),
+          });
+        }
+      }
+      return { content: text, toolCalls };
+    }
+    const msg = data?.choices?.[0]?.message || {};
+    const text = String(msg.content || '');
+    if (text) onDelta(text);
+    const toolCalls = (msg.tool_calls || []).map(tc => ({
+      id: tc.id || `tc_${Math.random().toString(36).slice(2, 8)}`,
+      name: tc.function?.name || '',
+      args: safeParseArgs(tc.function?.arguments || '{}'),
+      argumentsJson: tc.function?.arguments || '{}',
+    })).filter(tc => tc.name);
+    return { content: text, toolCalls };
+  }
+
+  let fullText = '';
+  const toolMap = new Map();
+
+  if (isAnthropic) {
+    await readSseStream(resp.body, (evType, dataStr) => {
+      if (!dataStr || dataStr === '[DONE]') return;
+      let ev;
+      try { ev = JSON.parse(dataStr); } catch { return; }
+      const t = ev.type || evType;
+      if (t === 'content_block_start' && ev.content_block?.type === 'tool_use') {
+        toolMap.set(ev.index, {
+          id: ev.content_block.id || `tc_${ev.index}`,
+          name: ev.content_block.name || '',
+          argumentsJson: '',
+        });
+      } else if (t === 'content_block_delta') {
+        if (ev.delta?.type === 'text_delta' && ev.delta.text) {
+          fullText += ev.delta.text;
+          onDelta(ev.delta.text);
+        } else if (ev.delta?.type === 'input_json_delta' && typeof ev.delta.partial_json === 'string') {
+          const cur = toolMap.get(ev.index);
+          if (cur) cur.argumentsJson += ev.delta.partial_json;
+        }
+      }
+    });
+  } else {
+    await readSseStream(resp.body, (_evType, dataStr) => {
+      if (!dataStr || dataStr === '[DONE]') return;
+      let chunk;
+      try { chunk = JSON.parse(dataStr); } catch { return; }
+      const delta = chunk?.choices?.[0]?.delta;
+      if (!delta) return;
+      if (typeof delta.content === 'string' && delta.content) {
+        fullText += delta.content;
+        onDelta(delta.content);
+      }
+      if (Array.isArray(delta.tool_calls)) {
+        for (const tc of delta.tool_calls) {
+          const idx = tc.index ?? 0;
+          let entry = toolMap.get(idx);
+          if (!entry) {
+            entry = {
+              id: tc.id || `tc_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+              name: '',
+              argumentsJson: '',
+            };
+            toolMap.set(idx, entry);
+          }
+          if (tc.id) entry.id = tc.id;
+          if (tc.function?.name) entry.name += tc.function.name;
+          if (typeof tc.function?.arguments === 'string') entry.argumentsJson += tc.function.arguments;
+        }
+      }
+    });
+  }
+
+  const toolCalls = Array.from(toolMap.values())
+    .filter(tc => tc.name)
+    .map(tc => ({
+      id: tc.id,
+      name: tc.name,
+      argumentsJson: tc.argumentsJson || '{}',
+      args: safeParseArgs(tc.argumentsJson || '{}'),
+    }));
+
+  return { content: fullText, toolCalls };
+}
+
+async function testProviderConnection({
+  config,
+  apiKey = '',
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 15000,
+}) {
+  const cfg = normalizeAgentConfig(config);
+  const preset = getPreset(cfg.provider);
+  const baseUrl = normalizeBaseUrl(cfg.baseUrl, preset.baseUrl);
+  if (!baseUrl) {
+    return { ok: false, errorCode: 'invalid_url', error: 'Base URL 无效，必须以 http:// 或 https:// 开头' };
+  }
+  if (preset.keyRequired && !String(apiKey || '').trim()) {
+    return { ok: false, errorCode: 'missing_key', error: '请先填写 API Key' };
+  }
+  if (typeof fetchImpl !== 'function') {
+    return { ok: false, errorCode: 'network', error: '当前环境不支持网络请求' };
+  }
+
+  const isAnthropic = preset.protocol === 'anthropic';
+  const endpoint = isAnthropic ? `${baseUrl}/messages` : `${baseUrl}/chat/completions`;
+  const headers = { 'Content-Type': 'application/json' };
+  let body;
+  if (isAnthropic) {
+    headers['x-api-key'] = apiKey;
+    headers['anthropic-version'] = '2023-06-01';
+    body = {
+      model: cfg.model,
+      max_tokens: 1,
+      messages: [{ role: 'user', content: 'ping' }],
+    };
+  } else {
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    body = {
+      model: cfg.model,
+      max_tokens: 1,
+      stream: false,
+      messages: [{ role: 'user', content: 'ping' }],
+    };
+  }
+
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  if (typeof timer.unref === 'function') timer.unref();
+  const t0 = Date.now();
+  try {
+    const resp = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: ac.signal,
+    });
+    const latencyMs = Date.now() - t0;
+    if (!resp.ok) {
+      let errText = '';
+      try { errText = await resp.text(); } catch {}
+      const c = classifyProviderError(resp.status, errText);
+      return {
+        ok: false,
+        errorCode: c.errorCode,
+        status: resp.status,
+        latencyMs,
+        error: scrubSecretFromText(c.message, apiKey),
+      };
+    }
+    return {
+      ok: true,
+      provider: cfg.provider,
+      model: cfg.model,
+      latencyMs,
+    };
+  } catch (err) {
+    const latencyMs = Date.now() - t0;
+    const isTimeout = err?.name === 'AbortError';
+    const c = isTimeout
+      ? { errorCode: 'network', message: `连接超时（>${Math.round(timeoutMs / 1000)}s），请检查网络或 Base URL` }
+      : classifyProviderError(0, '', err);
+    return {
+      ok: false,
+      errorCode: c.errorCode,
+      latencyMs,
+      error: scrubSecretFromText(c.message, apiKey),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+module.exports = {
+  PROVIDER_PRESETS,
+  DEFAULT_AGENT_CONFIG,
+  normalizeAgentConfig,
+  toPublicAgentConfig,
+  encryptApiKey,
+  decryptApiKey,
+  scrubSecretFromText,
+  classifyProviderError,
+  streamChatCompletion,
+  testProviderConnection,
+};
