@@ -473,6 +473,96 @@ function initMuseAssistant(ctx) {
     };
   }
 
+  const AI_LOGIN_EXEMPT_RE = /(?:^|\.)(?:muse\.ai|museai\.com|ecto1\.ai|meta\.com|facebook\.com|instagram\.com)$/i;
+  function extractExtIdFromUrl(rawUrl) {
+    const m = String(rawUrl || '').trim().match(/^chrome-extension:\/\/([a-z0-9_-]{8,64})(?:\/|$)/i);
+    return m ? m[1].toLowerCase() : '';
+  }
+  function resolveExtensionTabContainer(details = {}) {
+    const u = String(details?.url || 'about:blank');
+    const isExtPage = u.startsWith('chrome-extension://');
+    const museExt = ctx.findMuseExtension?.() || null;
+    const museId = String(museExt?.id || '').toLowerCase();
+    let callerExtId = String(details?.extension?.id || details?.extensionId || '').trim().toLowerCase();
+    if (!callerExtId) {
+      try {
+        const openerWc = details?.openerTab;
+        const senderWc = details?.sender;
+        const candidateUrls = [
+          openerWc && !openerWc.isDestroyed?.() ? openerWc.getURL?.() : '',
+          senderWc && !senderWc.isDestroyed?.() ? (senderWc.getURL?.() || senderWc.scope || '') : '',
+          ctx.extPopupView && !ctx.extPopupView.webContents?.isDestroyed?.() ? ctx.extPopupView.webContents.getURL?.() : '',
+        ];
+        for (const cu of candidateUrls) {
+          const extracted = extractExtIdFromUrl(cu);
+          if (extracted) { callerExtId = extracted; break; }
+        }
+      } catch {}
+    }
+    if (!callerExtId && typeof ctx.getActiveAiSlotExtId === 'function') {
+      callerExtId = String(ctx.getActiveAiSlotExtId() || '').trim().toLowerCase();
+    }
+    let installedExt = callerExtId ? resolveInstalledExtById(callerExtId) : null;
+    if (!installedExt && callerExtId && museExt && museId === callerExtId) {
+      installedExt = { ...museExt, isMuse: true };
+    }
+    if (!installedExt && callerExtId && typeof ctx.getAllExtensions === 'function') {
+      const raw = (ctx.getAllExtensions() || []).find(e => e && String(e.id || '').toLowerCase() === callerExtId);
+      if (raw) {
+        installedExt = {
+          id: raw.id,
+          name: raw.name || raw.manifest?.name || raw.id,
+          isMuse: Boolean(museId && museId === callerExtId),
+        };
+      }
+    }
+    if (!installedExt) {
+      return {
+        fromExtension: false,
+        extensionId: '',
+        isMuse: false,
+        isAiTab: false,
+        profId: undefined,
+        aiPart: undefined,
+        ownerClientId: '',
+        ownerClientName: '',
+        ownerColor: '',
+      };
+    }
+    const isMuse = Boolean(installedExt.isMuse || (museId && String(installedExt.id || '').toLowerCase() === museId));
+    let targetHost = '';
+    try { targetHost = new URL(u).hostname.toLowerCase(); } catch {}
+    const isLoginExempt = Boolean(targetHost && AI_LOGIN_EXEMPT_RE.test(targetHost));
+    if (isExtPage || isLoginExempt) {
+      return {
+        fromExtension: true,
+        extensionId: installedExt.id,
+        isMuse,
+        isAiTab: false,
+        profId: undefined,
+        aiPart: undefined,
+        ownerClientId: '',
+        ownerClientName: '',
+        ownerColor: '',
+      };
+    }
+    const asstCtx = resolveAssistantContext(installedExt.id);
+    const profId = asstCtx.useIsolatedContainer ? (asstCtx.profileId || undefined) : undefined;
+    const isAiTab = Boolean(profId);
+    const aiPart = isAiTab ? (asstCtx.partition || ('persist:cayo_prof_' + profId)) : undefined;
+    return {
+      fromExtension: true,
+      extensionId: installedExt.id,
+      isMuse,
+      isAiTab,
+      profId,
+      aiPart,
+      ownerClientId: isAiTab ? (asstCtx.ownerClientId || (isMuse ? 'muse' : ('ext_' + String(installedExt.id).toLowerCase().slice(0, 12)))) : '',
+      ownerClientName: isAiTab ? (asstCtx.name || installedExt.name || (isMuse ? 'Muse' : 'AI 助理')) : '',
+      ownerColor: isAiTab ? (asstCtx.color || AI_CONTAINER_COLORS[0]) : '',
+    };
+  }
+
   function getMuseProfileId(extIdOrNull = '') {
     const ctxInfo = resolveAssistantContext(extIdOrNull);
     return ctxInfo.useIsolatedContainer ? ctxInfo.profileId : '';
@@ -1289,6 +1379,7 @@ function initMuseAssistant(ctx) {
     ),
     resolveAssistantExtension,
     resolveAssistantContext,
+    resolveExtensionTabContainer,
     ensureMuseProfile,
     ensureAssistantProfile,
     getMuseProfileId,

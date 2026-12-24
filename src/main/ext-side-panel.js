@@ -351,7 +351,7 @@ function initExtSidePanel(ctx, state) {
         const asstEntry = activeExtId && Array.isArray(mCfg.assistants)
           ? mCfg.assistants.find(a => a && a.extensionId === activeExtId)
           : null;
-        const keepAliveAsst = Boolean(asstEntry ? (asstEntry.keepAlive !== false) : ctx.extPopupMeta?.isMuse);
+        const keepAliveAsst = asstEntry ? (asstEntry.keepAlive !== false) : true;
         if (state.extShellGuideMode || !keepAliveAsst) {
           closeExtPopupView();
         } else {
@@ -542,9 +542,12 @@ function initExtSidePanel(ctx, state) {
     } else if (state.lastSidePanelExtId === id) {
       state.lastSidePanelExtId = '';
     }
-    if (!enabled && state.extPopupView && (ctx.extPopupMeta?.isSidePanel || ctx.extPopupMeta?.isMuse) && ctx.extPopupMeta?.extId === id) {
-      closeExtPopupView();
-      return;
+    if (!enabled) {
+      try { ctx.closeAiAssistantSlot?.(id); } catch {}
+      if (state.extPopupView && (ctx.extPopupMeta?.isSidePanel || ctx.extPopupMeta?.isMuse) && ctx.extPopupMeta?.extId === id) {
+        closeExtPopupView();
+        return;
+      }
     }
     if (state.extShellView?.webContents && !state.extShellView.webContents.isDestroyed()) {
       const activeId = ctx.extPopupMeta?.extId || state.extShellPendingHeader?.activeId || '';
@@ -600,20 +603,22 @@ function initExtSidePanel(ctx, state) {
       return toggleExtDrawer({ ...opts, extId: hit.id, url: hit.url, forceOpen: opts.forceOpen !== false, allowWhenDisabled: true });
     }
     state.lastSidePanelExtId = hit.id;
-    if (state.extPopupView && ctx.extPopupMeta?.extId === hit.id && !opts.forceOpen && !state.extPopupMinimized) {
-      return minimizeExtPopupView();
-    }
     const mCfg = ctx.getMuseConfig?.() || {};
     const asstEntry = Array.isArray(mCfg.assistants)
       ? mCfg.assistants.find(a => a && a.extensionId === hit.id && a.enabled !== false)
       : null;
-    const isConfiguredAsst = Boolean(asstEntry) || (mCfg.configured && mCfg.extensionId === hit.id);
-    if (mCfg.enabled !== false && isConfiguredAsst) {
+    if (typeof ctx.openAiAssistantSlot === 'function') {
       startLocalCmdServer(ctx).catch(() => {});
-      if (typeof ctx.openAiAssistantSlot === 'function') {
-        const liveExt = ctx.resolveAssistantExtension?.(hit.id) || { ...hit, sidePanelUrl: opts.url || hit.url };
-        return ctx.openAiAssistantSlot(liveExt, asstEntry);
-      }
+      const liveExt = ctx.resolveAssistantExtension?.(hit.id) || {
+        id: hit.id,
+        name: opts.name || hit.name,
+        sidePanelUrl: opts.url || hit.url,
+        isMuse: false,
+      };
+      return ctx.openAiAssistantSlot(liveExt, asstEntry, { toggle: !opts.forceOpen });
+    }
+    if (state.extPopupView && ctx.extPopupMeta?.extId === hit.id && !opts.forceOpen && !state.extPopupMinimized) {
+      return minimizeExtPopupView();
     }
     const ok = openExtPopupView({
       winId: opts.winId || null,
@@ -2251,8 +2256,16 @@ function initExtSidePanel(ctx, state) {
       const target = String(navUrl || '');
       if (target.startsWith('panvo-ext://close')) {
         ev.preventDefault();
-        if (isMuse && ctx.getMuseConfig?.().enabled !== false) minimizeExtPopupView();
-        else closeExtPopupView();
+        if (useHostShell) {
+          const mCfg = ctx.getMuseConfig?.() || {};
+          const asstEntry = extId && Array.isArray(mCfg.assistants)
+            ? mCfg.assistants.find(a => a && a.extensionId === extId)
+            : null;
+          if (!asstEntry || asstEntry.keepAlive !== false) minimizeExtPopupView();
+          else closeExtPopupView();
+        } else {
+          closeExtPopupView();
+        }
       } else if (target.startsWith('panvo-ext://minimize')) {
         ev.preventDefault();
         minimizeExtPopupView();
