@@ -32,6 +32,8 @@
       brain: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.5a2.5 2.5 0 0 0-4.2 1.8A2.5 2.5 0 0 0 3.5 11a2.5 2.5 0 0 0 2 4.3A2.3 2.3 0 0 0 10 15.5V4.5a2 2 0 0 0-2 0zm4 0a2.5 2.5 0 0 1 4.2 1.8A2.5 2.5 0 0 1 16.5 11a2.5 2.5 0 0 1-2 4.3A2.3 2.3 0 0 1 10 15.5V4.5a2 2 0 0 1 2 0z"/></svg>',
       err: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l8 8M14 6l-8 8"/></svg>',
       shield: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3l6 2.5v4.3c0 3.6-2.5 6.4-6 7.4-3.5-1-6-3.8-6-7.4V5.5L10 3z"/></svg>',
+      back: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L7 10l5.5 5.5"/></svg>',
+      chevronRight: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4.8L12.7 10l-5.2 5.2"/></svg>',
     };
     return map[name] || '';
   }
@@ -126,21 +128,30 @@
 
   function renderPrompts(tr, escHtml) {
     const promptCards = [
-      { icon: 'doc', tone: 'blue', title: tr('agent.prompt1Title'), desc: tr('agent.prompt1Desc') },
-      { icon: 'globe', tone: 'cyan', title: tr('agent.prompt2Title'), desc: tr('agent.prompt2Desc') },
-      { icon: 'list', tone: 'violet', title: tr('agent.prompt3Title'), desc: tr('agent.prompt3Desc') },
-      { icon: 'form', tone: 'emerald', title: tr('agent.prompt4Title'), desc: tr('agent.prompt4Desc') },
+      { icon: 'doc', title: tr('agent.prompt1Title'), desc: tr('agent.prompt1Desc') },
+      { icon: 'globe', title: tr('agent.prompt2Title'), desc: tr('agent.prompt2Desc') },
+      { icon: 'list', title: tr('agent.prompt3Title'), desc: tr('agent.prompt3Desc') },
+      { icon: 'form', title: tr('agent.prompt4Title'), desc: tr('agent.prompt4Desc') },
     ];
     return `<div class="ag-prompts-wrap">
-      <div class="ag-prompts-label">${escHtml(tr('agent.promptsHeading'))}</div>
       <div class="ag-prompts-grid">
         ${promptCards.map((p, idx) => `
-          <button type="button" class="ag-prompt-card tone-${p.tone}" data-ag-prompt="${idx}" style="--ag-stagger:${idx}">
-            <span class="ag-prompt-ico ${p.tone}">${uiIcon(p.icon)}</span>
+          <button type="button" class="ag-prompt-card" data-ag-prompt="${idx}" style="--ag-stagger:${idx}">
+            <span class="ag-prompt-ico">${uiIcon(p.icon)}</span>
             <span class="ag-prompt-title">${escHtml(p.title)}</span>
             <span class="ag-prompt-desc">${escHtml(p.desc)}</span>
           </button>`).join('')}
       </div>
+    </div>`;
+  }
+
+  function renderEmptyState(cfg, tr, escHtml) {
+    return `<div class="ag-awakening">
+      <div class="ag-empty-hero">
+        <div class="ag-empty-av">${avatarSvg(cfg?.assistantAvatar)}</div>
+        <div class="ag-empty-greeting">${escHtml(tr('agent.emptyGreeting'))}</div>
+      </div>
+      ${renderPrompts(tr, escHtml)}
     </div>`;
   }
 
@@ -186,9 +197,10 @@
         <div class="ag-sess-group-lbl">${escHtml(g.label)}</div>
         ${g.items.map(s => {
           const tm = fmtSessionTime(s.updatedAt || s.createdAt, tr);
+          const titleText = s.title || tr('agent.sessionUntitled');
           return `
           <div class="ag-sess-item${s.id === currentSessionId ? ' active' : ''}" data-ag-sess="${escHtml(s.id)}">
-            <span class="ag-sess-title">${escHtml(s.title || tr('agent.sessionUntitled'))}</span>
+            <span class="ag-sess-title" title="${escHtml(titleText)}">${escHtml(titleText)}</span>
             ${tm ? `<span class="ag-sess-time">${escHtml(tm)}</span>` : ''}
             <span class="ag-sess-ops">
               <button type="button" class="ag-sess-op" data-ag-rename="${escHtml(s.id)}" title="${escHtml(tr('agent.sessionRename'))}">${uiIcon('edit')}</button>
@@ -211,11 +223,42 @@
     </details>`;
   }
 
+  function formatStepSummaryLine(steps, isRunning, tr) {
+    const latest = [...steps].reverse().find(s => s.running) || steps[steps.length - 1];
+    const name = String(latest?.name || '').toLowerCase();
+    const rawBrief = String(latest?.brief || '');
+    const urlMatch = rawBrief.match(/https?:\/\/[^\s)]+/);
+    let target = '';
+    if (urlMatch) {
+      try { target = new URL(urlMatch[0]).hostname; } catch { target = urlMatch[0]; }
+    }
+    let label = '';
+    if (name.includes('open') || name.includes('navigate')) {
+      label = target ? tr('agent.toolOpened', { target }) : tr('agent.toolRan', { name: latest?.name || 'tool' });
+    } else if (name.includes('snapshot') || name.includes('screenshot')) {
+      label = target ? tr('agent.toolOpened', { target }) : tr('agent.toolReadPage');
+    } else if (name.includes('click')) {
+      label = tr('agent.toolClicked');
+    } else if (name.includes('type') || name.includes('paste')) {
+      label = tr('agent.toolTyped');
+    } else if (target) {
+      label = tr('agent.toolOpened', { target });
+    } else if (latest?.name) {
+      label = tr('agent.toolRan', { name: latest.name });
+    } else {
+      label = isRunning ? tr('agent.thoughtRunning') : tr('agent.thoughtDone', { count: steps.length });
+    }
+    if (steps.length > 1) {
+      label += ` · ${tr('agent.toolStepsMore', { count: steps.length })}`;
+    }
+    return label;
+  }
+
   function renderThoughtChain(steps, openByDefault, isRunning, tr, escHtml) {
     if (!Array.isArray(steps) || !steps.length) return '';
     const hasErr = steps.some(s => s.ok === false);
     const hasRun = isRunning || steps.some(s => s.running);
-    const title = hasRun ? tr('agent.thoughtRunning') : tr('agent.thoughtDone', { count: steps.length });
+    const title = formatStepSummaryLine(steps, hasRun, tr);
     const headState = hasRun ? 'run' : (hasErr ? 'err' : 'ok');
     const nodes = steps.map(st => {
       const cls = st.running ? 'run' : (st.ok === false ? 'err' : 'ok');
@@ -241,8 +284,9 @@
     }).join('');
     return `<details class="ag-thought-chain ${headState}"${openByDefault ? ' open' : ''}>
       <summary>
-        <span class="ag-tc-badge ${headState}"></span>
+        ${hasRun ? '<span class="ag-tc-spinner"></span>' : ''}
         <span class="ag-tc-title">${escHtml(title)}</span>
+        <span class="ag-tc-chev">${uiIcon('chevronRight')}</span>
       </summary>
       <div class="ag-tc-list">${nodes}</div>
     </details>`;
@@ -304,7 +348,7 @@
 
   function renderStreamingBubble(state, cfg, tr, escHtml) {
     const md = window.PanvoAgentMarkdown;
-    const chainHtml = renderThoughtChain(state.liveSteps, true, true, tr, escHtml);
+    const chainHtml = renderThoughtChain(state.liveSteps, false, true, tr, escHtml);
     const split = md ? md.splitThinkBlocks(state.liveText || '') : { thinkText: '', thinkingOpen: false, bodyText: state.liveText || '' };
     const thinkHtml = renderThinkBlock(split.thinkText, split.thinkingOpen, tr, escHtml);
     const cursorHtml = state.config?.streamingEffect !== false ? '<span class="ag-stream-cursor"></span>' : '';
@@ -325,16 +369,12 @@
   }
 
   function renderAttachmentsList(attachedPage, attachedFiles, tr, escHtml) {
-    const cards = [];
+    const chips = [];
     if (attachedPage) {
-      let hostLabel = '';
-      try { hostLabel = new URL(attachedPage.url).hostname; } catch {}
-      cards.push(`<div class="ag-att-card">
-        <span class="ag-att-ico">${uiIcon('page')}</span>
-        <div class="ag-att-meta">
-          <span class="ag-att-title">${escHtml(attachedPage.title || attachedPage.url)}</span>
-          <span class="ag-att-sub">${escHtml(hostLabel || tr('agent.attachmentTag'))} · ${escHtml(tr('agent.attachmentTag'))}</span>
-        </div>
+      const pageLabel = attachedPage.title || attachedPage.url;
+      chips.push(`<div class="ag-att-chip" title="${escHtml(pageLabel)}">
+        <span class="ag-att-chip-ico">${uiIcon('page')}</span>
+        <span class="ag-att-chip-txt">${escHtml(pageLabel)}</span>
         <button type="button" class="ag-att-rm" id="ag-rm-att" title="${escHtml(tr('agent.feedPageRemove'))}">${uiIcon('close')}</button>
       </div>`);
     }
@@ -342,18 +382,15 @@
       attachedFiles.forEach((f, idx) => {
         const preview = f.kind === 'image' && f.dataUrl
           ? `<img class="ag-file-thumb" src="${escHtml(f.dataUrl)}" alt="">`
-          : `<span class="ag-att-ico">${uiIcon('file')}</span>`;
-        cards.push(`<div class="ag-att-card ag-file-card">
+          : `<span class="ag-att-chip-ico">${uiIcon('file')}</span>`;
+        chips.push(`<div class="ag-att-chip ag-file-chip" title="${escHtml(f.name)} (${escHtml(formatBytes(f.size))})">
           ${preview}
-          <div class="ag-att-meta">
-            <span class="ag-att-title">${escHtml(f.name)}</span>
-            <span class="ag-att-sub">${escHtml(formatBytes(f.size))}</span>
-          </div>
+          <span class="ag-att-chip-txt">${escHtml(f.name)}</span>
           <button type="button" class="ag-att-rm" data-ag-rm-file="${idx}" title="${escHtml(tr('agent.feedPageRemove'))}">${uiIcon('close')}</button>
         </div>`);
       });
     }
-    return cards.join('');
+    return chips.length ? `<div class="ag-att-chips">${chips.join('')}</div>` : '';
   }
 
   function renderSlashMenu(items, activeIdx, tr, escHtml) {
@@ -376,6 +413,7 @@
     robotHeroSvg,
     renderWelcome,
     renderPrompts,
+    renderEmptyState,
     renderConversations,
     renderThinkBlock,
     renderThoughtChain,

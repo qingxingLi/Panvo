@@ -9,8 +9,7 @@ let _electron = {};
 try { _electron = require('electron'); } catch {}
 const { WebContentsView, ipcMain, screen } = _electron;
 
-const ORB_W_MIN = 78;
-const ORB_W_MAX = 156;
+const ORB_W = 108;
 const ORB_H = 38;
 const PANEL_DEF_W = 396;
 const PANEL_DEF_H = 590;
@@ -72,20 +71,25 @@ function buildOrbHtml() {
       display:none;align-items:center;justify-content:center;
       border:1.5px solid rgba(58,54,48,.94);pointer-events:none;z-index:2}
     .badge.show{display:flex}
-    .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:clip}
-    .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 16px),transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 16px),transparent 100%)}
+    .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;position:relative}
+    .lbl-txt{display:inline-block;white-space:nowrap;transform:translateX(0);will-change:transform}
+    .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%)}
+    .pill:hover .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%)}
+    .pill:hover .lbl.overflow .lbl-txt{animation:orb-marquee var(--marquee-dur,4s) linear infinite}
+    @keyframes orb-marquee{0%,14%{transform:translateX(0)}72%,86%{transform:translateX(calc(-1 * var(--marquee-dist,0px)))}100%{transform:translateX(0)}}
   </style></head><body>
     <div class="pill" id="pill">
       <div class="orb-wrap">
         <div class="orb" id="orb">${buildRobotSvg()}</div>
         <span class="badge" id="badge"></span>
       </div>
-      <span class="lbl" id="lbl">Panvo</span>
+      <span class="lbl" id="lbl"><span class="lbl-txt" id="lbl-txt">Panvo</span></span>
     </div>
     <script>
       const pill = document.getElementById('pill');
       const orb = document.getElementById('orb');
       const lbl = document.getElementById('lbl');
+      const lblTxt = document.getElementById('lbl-txt');
       const badge = document.getElementById('badge');
       const robotHtml = ${JSON.stringify(buildRobotSvg())};
       window.__panvoAgentOrbPop = () => {
@@ -94,20 +98,32 @@ function buildOrbHtml() {
         pill.classList.add('pop');
       };
       const syncOverflow = () => {
-        lbl.classList.toggle('overflow', lbl.scrollWidth > lbl.clientWidth + 1);
+        const dist = Math.ceil(lblTxt.scrollWidth - lbl.clientWidth);
+        const isOver = dist > 1;
+        lbl.classList.toggle('overflow', isOver);
+        if (isOver) {
+          const shift = dist + 6;
+          const dur = Math.max(3.2, Math.min(12, shift / 28 + 1.8));
+          lbl.style.setProperty('--marquee-dist', shift + 'px');
+          lbl.style.setProperty('--marquee-dur', dur.toFixed(2) + 's');
+        } else {
+          lbl.style.removeProperty('--marquee-dist');
+          lbl.style.removeProperty('--marquee-dur');
+        }
       };
       window.addEventListener('resize', syncOverflow);
+      document.fonts?.ready?.then(syncOverflow).catch(() => {});
       window.__panvoAgentOrbUpdate = (st) => {
         if (!st) return;
         const nextName = st.name || 'Panvo';
-        lbl.textContent = nextName;
+        lblTxt.textContent = nextName;
         pill.title = nextName;
         requestAnimationFrame(syncOverflow);
         pill.classList.toggle('busy', Boolean(st.busy));
         pill.classList.toggle('dimmed', Boolean(st.dimmed));
         const av = String(st.avatar || '');
         if (/^data:image\\//i.test(av)) {
-          orb.innerHTML = '<img src="' + av.replace(/"/g, '&quot;') + '" alt="">';
+          orb.innerHTML = '<img src="' + av.replace(/"/g, '&quot;') + '" alt="" draggable="false">';
         } else {
           if (!orb.querySelector('.robot-svg')) orb.innerHTML = robotHtml;
         }
@@ -119,31 +135,24 @@ function buildOrbHtml() {
           badge.classList.remove('show');
         }
       };
-      let drag = null;
+      let down = false;
+      const finish = () => {
+        if (!down) return;
+        down = false;
+        location.href = 'panvo-agent://orb-drag-end';
+      };
+      pill.addEventListener('dragstart', (e) => e.preventDefault());
       pill.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return;
-        drag = { id: e.pointerId, sx: e.screenX, sy: e.screenY, moved: false };
-        pill.setPointerCapture(e.pointerId);
+        e.preventDefault();
+        down = true;
+        try { pill.setPointerCapture(e.pointerId); } catch {}
+        location.href = 'panvo-agent://orb-drag-start';
       });
-      pill.addEventListener('pointermove', (e) => {
-        if (!drag || e.pointerId !== drag.id) return;
-        const dx = e.screenX - drag.sx;
-        const dy = e.screenY - drag.sy;
-        if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-        drag.moved = true;
-        drag.sx = e.screenX;
-        drag.sy = e.screenY;
-        console.log('__AGENT_ORB_DRAG__' + dx + ',' + dy);
-      });
-      const end = (e) => {
-        if (!drag || e.pointerId !== drag.id) return;
-        const moved = drag.moved;
-        drag = null;
-        if (moved) console.log('__AGENT_ORB_DRAG_END__');
-        else console.log('__AGENT_ORB_CLICK__');
-      };
-      pill.addEventListener('pointerup', end);
-      pill.addEventListener('pointercancel', end);
+      pill.addEventListener('pointerup', finish);
+      pill.addEventListener('pointercancel', finish);
+      pill.addEventListener('lostpointercapture', finish);
+      window.addEventListener('blur', finish);
     </script>
   </body></html>`);
 }
@@ -162,6 +171,9 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
   let busy = false;
   let dimmed = false;
   let activeDragTimer = null;
+  let orbDragTimer = null;
+  let orbDragOrigin = null;
+  let orbDragged = false;
   let hidePanelTimer = null;
   let lastOpenAt = 0;
 
@@ -179,15 +191,57 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
     }
   }
 
-  function isAlive(v) {
-    try { return Boolean(v && v.webContents && !v.webContents.isDestroyed()); } catch { return false; }
+  function stopOrbDrag(commit = true) {
+    if (orbDragTimer) {
+      clearInterval(orbDragTimer);
+      orbDragTimer = null;
+    }
+    const wasDragged = orbDragged;
+    const origin = orbDragOrigin;
+    orbDragOrigin = null;
+    orbDragged = false;
+    if (!commit || !origin) return;
+    if (!wasDragged) {
+      console.info('[agent-orb] orb clicked -> openPanel');
+      openPanel();
+      return;
+    }
+    if (isAlive(orbView) && ctx.win && !ctx.win.isDestroyed()) {
+      const b = ctx.win.getContentBounds();
+      const cur = orbView.getBounds();
+      const nx = Math.max(8, Math.min(Math.max(8, b.width - ORB_W - 8), Math.round(cur.x)));
+      const ny = Math.max(36, Math.min(Math.max(36, b.height - ORB_H - 16), Math.round(cur.y)));
+      saveOrbPos({ x: nx, y: ny });
+      try { orbView.setBounds({ x: nx, y: ny, width: ORB_W, height: ORB_H }); } catch {}
+    }
   }
 
-  function calcOrbWidth(name) {
-    const s = String(name || 'Panvo').trim() || 'Panvo';
-    let px = 0;
-    for (const ch of s) px += ch.charCodeAt(0) > 255 ? 12.5 : 7;
-    return Math.max(ORB_W_MIN, Math.min(ORB_W_MAX, Math.round(54 + px)));
+  function startOrbDrag() {
+    stopOrbDrag(false);
+    if (!ctx.win || ctx.win.isDestroyed() || !isAlive(orbView)) return;
+    const pt0 = screen.getCursorScreenPoint();
+    const cur = orbView.getBounds();
+    orbDragged = false;
+    orbDragOrigin = { sx: pt0.x, sy: pt0.y, x: cur.x, y: cur.y };
+    orbDragTimer = setInterval(() => {
+      if (!orbDragOrigin || !ctx.win || ctx.win.isDestroyed() || !isAlive(orbView)) {
+        stopOrbDrag(false);
+        return;
+      }
+      const pt = screen.getCursorScreenPoint();
+      const dx = pt.x - orbDragOrigin.sx;
+      const dy = pt.y - orbDragOrigin.sy;
+      if (!orbDragged && Math.hypot(dx, dy) > 4) orbDragged = true;
+      if (!orbDragged) return;
+      const b = ctx.win.getContentBounds();
+      const nx = Math.max(8, Math.min(Math.max(8, b.width - ORB_W - 8), Math.round(orbDragOrigin.x + dx)));
+      const ny = Math.max(36, Math.min(Math.max(36, b.height - ORB_H - 16), Math.round(orbDragOrigin.y + dy)));
+      try { orbView.setBounds({ x: nx, y: ny, width: ORB_W, height: ORB_H }); } catch {}
+    }, 16);
+  }
+
+  function isAlive(v) {
+    try { return Boolean(v && v.webContents && !v.webContents.isDestroyed()); } catch { return false; }
   }
 
   function loadSavedOrbPos() {
@@ -231,11 +285,9 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
   }
 
   function getOrbBounds() {
-    const cfg = getConfig?.() || {};
-    const name = cfg.assistantName || 'Panvo';
-    if (!ctx.win || ctx.win.isDestroyed()) return { x: 12, y: 120, width: ORB_W_MIN, height: ORB_H };
+    if (!ctx.win || ctx.win.isDestroyed()) return { x: 12, y: 120, width: ORB_W, height: ORB_H };
     const b = ctx.win.getContentBounds();
-    const w = calcOrbWidth(name);
+    const w = ORB_W;
     const h = ORB_H;
     const minX = 8;
     const maxX = Math.max(minX, b.width - w - 8);
@@ -278,24 +330,21 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
     });
     orbView.setBackgroundColor('#00000000');
-    orbView.webContents.on('console-message', (ev, _lvl, legacyMsg) => {
-      const msg = typeof ev?.message === 'string' ? ev.message : legacyMsg;
-      if (typeof msg !== 'string') return;
-      if (msg === '__AGENT_ORB_CLICK__') {
-        console.info('[agent-orb] orb clicked -> openPanel');
-        openPanel();
-      } else if (msg.startsWith('__AGENT_ORB_DRAG__')) {
-        const [dx, dy] = msg.slice(18).split(',').map(Number);
-        if (!Number.isFinite(dx) || !Number.isFinite(dy) || !orbView || !ctx.win || ctx.win.isDestroyed()) return;
-        const cur = orbView.getBounds();
-        const b = ctx.win.getContentBounds();
-        const nx = Math.max(8, Math.min(Math.max(8, b.width - cur.width - 8), cur.x + Math.round(dx)));
-        const ny = Math.max(36, Math.min(Math.max(36, b.height - cur.height - 16), cur.y + Math.round(dy)));
-        orbView.setBounds({ x: nx, y: ny, width: cur.width, height: cur.height });
-      } else if (msg === '__AGENT_ORB_DRAG_END__' && orbView) {
-        const cur = orbView.getBounds();
-        saveOrbPos({ x: cur.x, y: cur.y });
+    try { orbView.setBorderRadius?.(19); } catch {}
+    orbView.webContents.on('will-navigate', (ev, navUrl) => {
+      const target = String(navUrl || '');
+      if (target.startsWith('panvo-agent://orb-drag-start')) {
+        ev.preventDefault();
+        startOrbDrag();
+      } else if (target.startsWith('panvo-agent://orb-drag-end')) {
+        ev.preventDefault();
+        stopOrbDrag(true);
       }
+    });
+    orbView.webContents.once('destroyed', () => {
+      stopOrbDrag(false);
+      orbView = null;
+      orbReady = false;
     });
     orbView.webContents.once('did-finish-load', () => {
       orbReady = true;
@@ -384,9 +433,6 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       dimmed,
     };
     orbView.webContents.executeJavaScript(`window.__panvoAgentOrbUpdate?.(${JSON.stringify(payload)})`).catch(() => {});
-    if (orbVisible && ctx.win && !ctx.win.isDestroyed()) {
-      try { orbView.setBounds(getOrbBounds()); } catch {}
-    }
   }
 
   function syncViews() {
@@ -611,6 +657,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
     ctx.win.on('resize', reposition);
     ctx.win.on('closed', () => {
       stopDragTimer();
+      stopOrbDrag(false);
       clearHideTimer();
       orbVisible = false;
       panelVisible = false;

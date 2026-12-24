@@ -11,9 +11,7 @@ const SHELL_HEADER_H = 34;
 const SHELL_PAD_X = 16;
 const SHELL_PAD_TOP = 12;
 const SHELL_PAD_BOTTOM = 22;
-const ORB_W_MIN = 78;
-const ORB_W_MAX = 156;
-const ORB_W = ORB_W_MIN;
+const ORB_W = 108;
 const ORB_H = 38;
 const ORB_RADIUS = 19;
 const SCROLLBAR_CSS = '*{scrollbar-width:thin;scrollbar-color:rgba(128,128,128,.28) transparent}::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:rgba(128,128,128,.28);border-radius:999px}::-webkit-scrollbar-thumb:hover{background:rgba(128,128,128,.48)}::-webkit-scrollbar-corner{background:transparent}';
@@ -23,13 +21,6 @@ function shortOrbLabel(raw) {
   const s = String(raw || 'AI').trim();
   const base = s.split(/\s*[:：\-—|｜]\s*/)[0].trim() || s;
   return base || 'AI';
-}
-
-function calcOrbWidth(rawLabel) {
-  const s = shortOrbLabel(rawLabel);
-  let px = 0;
-  for (const ch of s) px += ch.charCodeAt(0) > 255 ? 12.5 : 7;
-  return Math.max(ORB_W_MIN, Math.min(ORB_W_MAX, Math.round(54 + px)));
 }
 
 function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', initUnread = 0 }) {
@@ -60,25 +51,41 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
     .badge.show{display:flex}
     .badge.pop{animation:badgePop .32s cubic-bezier(.34,1.56,.64,1)}
     @keyframes badgePop{0%{transform:scale(.5)}100%{transform:scale(1)}}
-    .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:clip}
-    .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 16px),transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 16px),transparent 100%)}
+    .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;position:relative}
+    .lbl-txt{display:inline-block;white-space:nowrap;transform:translateX(0);will-change:transform}
+    .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%)}
+    .pill:hover .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%)}
+    .pill:hover .lbl.overflow .lbl-txt{animation:orb-marquee var(--marquee-dur,4s) linear infinite}
+    @keyframes orb-marquee{0%,14%{transform:translateX(0)}72%,86%{transform:translateX(calc(-1 * var(--marquee-dist,0px)))}100%{transform:translateX(0)}}
   </style></head><body class="${dark ? 'dark' : ''}">
     <div class="pill" id="pill" title="点击展开（可自由拖动位置）">
       <div class="av-wrap">
         <div class="av" id="av"></div>
         <span class="badge" id="badge"></span>
       </div>
-      <div class="lbl" id="lbl"></div>
+      <div class="lbl" id="lbl"><span class="lbl-txt" id="lbl-txt"></span></div>
     </div>
     <script>
       const pill = document.getElementById('pill');
       const av = document.getElementById('av');
       const lbl = document.getElementById('lbl');
+      const lblTxt = document.getElementById('lbl-txt');
       const badge = document.getElementById('badge');
       let prevUnread = 0;
       let curName = ${initLabel};
       const syncOverflow = () => {
-        lbl.classList.toggle('overflow', lbl.scrollWidth > lbl.clientWidth + 1);
+        const dist = Math.ceil(lblTxt.scrollWidth - lbl.clientWidth);
+        const isOver = dist > 1;
+        lbl.classList.toggle('overflow', isOver);
+        if (isOver) {
+          const shift = dist + 6;
+          const dur = Math.max(3.2, Math.min(12, shift / 28 + 1.8));
+          lbl.style.setProperty('--marquee-dist', shift + 'px');
+          lbl.style.setProperty('--marquee-dur', dur.toFixed(2) + 's');
+        } else {
+          lbl.style.removeProperty('--marquee-dist');
+          lbl.style.removeProperty('--marquee-dur');
+        }
       };
       const toShort = (s) => {
         const raw = String(s || 'AI').trim();
@@ -87,7 +94,7 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
       window.__setOrbMeta = (src, name) => {
         if (name) {
           curName = toShort(name);
-          lbl.textContent = curName;
+          lblTxt.textContent = curName;
           if (prevUnread <= 0) pill.title = curName;
           requestAnimationFrame(syncOverflow);
         }
@@ -95,6 +102,7 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
           av.innerHTML = '';
           const img = document.createElement('img');
           img.src = src;
+          img.draggable = false;
           av.appendChild(img);
         } else {
           av.textContent = (curName || ${initLetter}).trim().slice(0, 1).toUpperCase() || 'A';
@@ -119,19 +127,27 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
         prevUnread = c;
       };
       window.addEventListener('resize', syncOverflow);
+      document.fonts?.ready?.then(syncOverflow).catch(() => {});
       window.__setOrbMeta(${initSrc}, ${initLabel});
       window.__setOrbUnread(${count});
       let down = false;
-      pill.addEventListener('mousedown', (e) => {
-        if (e.button !== 0) return;
-        down = true;
-        location.href = 'panvo-asst://orb-drag-start';
-      });
-      window.addEventListener('mouseup', () => {
+      const finish = () => {
         if (!down) return;
         down = false;
         location.href = 'panvo-asst://orb-drag-end';
+      };
+      pill.addEventListener('dragstart', (e) => e.preventDefault());
+      pill.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        down = true;
+        try { pill.setPointerCapture(e.pointerId); } catch {}
+        location.href = 'panvo-asst://orb-drag-start';
       });
+      pill.addEventListener('pointerup', finish);
+      pill.addEventListener('pointercancel', finish);
+      pill.addEventListener('lostpointercapture', finish);
+      window.addEventListener('blur', finish);
     </script>
   </body></html>`;
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
@@ -220,8 +236,8 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     return { x, y, width: pw, height: ph };
   }
 
-  function getOrbWidth(slot) {
-    return calcOrbWidth(slot?.name || 'AI');
+  function getOrbWidth() {
+    return ORB_W;
   }
 
   function getOrbRect(slot, b) {
