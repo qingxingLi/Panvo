@@ -811,7 +811,7 @@ test('Option A: CWS detail page top-bar install button parsing, wiring, CSS, and
   assert.match(i18nSrc, /'安装到 Panvo':'Install to Panvo'/);
   assert.match(i18nSrc, /'安装到 Panvo':'安裝到 Panvo'/);
 
-  const fnMatch = winSrc.match(/function extractCwsExtIdFromUrl[\s\S]*?^}\nfunction isCwsExtInstalledInList[\s\S]*?^}/m);
+  const fnMatch = winSrc.match(/function extractCwsExtIdFromUrl[\s\S]*?^}\r?\nfunction isCwsExtInstalledInList[\s\S]*?^}/m);
   assert.ok(fnMatch, 'extractCwsExtIdFromUrl and isCwsExtInstalledInList must exist in src/renderer/windows.js');
   const { extractCwsExtIdFromUrl, isCwsExtInstalledInList } = new Function(`${fnMatch[0]}\nreturn { extractCwsExtIdFromUrl, isCwsExtInstalledInList };`)();
 
