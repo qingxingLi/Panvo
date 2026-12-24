@@ -1199,31 +1199,83 @@ function initMuseOrb(ctx, state) {
       });
     </script></body></html>`);
   }
-  function ensureExtMorphView() {
-    if (state.extMorphView?.webContents && !state.extMorphView.webContents.isDestroyed()) return state.extMorphView;
+  // Per-slot isolated morph animation states (prevents concurrent close/open across multiple AI assistants from cancelling each other's onCommit)
+  const morphSlots = new Map();
+  function getMorphSlot(slotKey = 'muse') {
+    const key = String(slotKey || 'muse').trim() || 'muse';
+    let entry = morphSlots.get(key);
+    if (!entry) {
+      entry = { key, view: null, ready: false, token: 0, timer: null, pendingCommit: null };
+      morphSlots.set(key, entry);
+    }
+    return entry;
+  }
+  function syncLegacyMorphMirror(entry) {
+    if (entry.key !== 'muse') return;
+    state.extMorphView = entry.view;
+    state.extMorphReady = entry.ready;
+    state.extMorphToken = entry.token;
+    state.extMorphTimer = entry.timer;
+  }
+  function ensureExtMorphView(slotKey = 'muse') {
+    const entry = getMorphSlot(slotKey);
+    if (entry.view?.webContents && !entry.view.webContents.isDestroyed()) return entry.view;
     if (!ctx.win || ctx.win.isDestroyed()) return null;
     const view = new WebContentsView({
       webPreferences: { partition: ctx.PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
-    state.extMorphView = view;
-    state.extMorphReady = false;
+    entry.view = view;
+    entry.ready = false;
+    syncLegacyMorphMirror(entry);
     try { view.setBackgroundColor('#00000000'); } catch {}
     try { view.setBounds({ x: 0, y: 0, width: 1, height: 1 }); } catch {}
     view.setVisible(false);
     ctx.win.contentView.addChildView(view);
     const mwc = view.webContents;
-    mwc.once('did-finish-load', () => { if (state.extMorphView === view) state.extMorphReady = true; });
-    mwc.once('destroyed', () => { if (state.extMorphView === view) { state.extMorphView = null; state.extMorphReady = false; } });
+    mwc.once('did-finish-load', () => {
+      if (entry.view === view) {
+        entry.ready = true;
+        syncLegacyMorphMirror(entry);
+      }
+    });
+    mwc.once('destroyed', () => {
+      if (entry.view === view) {
+        entry.view = null;
+        entry.ready = false;
+        syncLegacyMorphMirror(entry);
+      }
+    });
     mwc.loadURL(museMorphHTML()).catch(() => {});
     return view;
   }
-  function cancelExtMorph() {
-    state.extMorphToken++;
-    if (state.extMorphTimer) { clearTimeout(state.extMorphTimer); state.extMorphTimer = null; }
-    if (state.extMorphView && !state.extMorphView.webContents.isDestroyed()) {
-      try { state.extMorphView.setVisible(false); } catch {}
-      try { state.extMorphView.webContents.executeJavaScript('window.__cancelMuseMorph?.()').catch(() => {}); } catch {}
+  function cancelExtMorph(slotKey = 'muse', opts = {}) {
+    const entry = getMorphSlot(slotKey);
+    entry.token++;
+    if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+    const pending = entry.pendingCommit;
+    entry.pendingCommit = null;
+    if (opts && opts.flushCommit && typeof pending === 'function') {
+      try { pending(); } catch {}
     }
+    if (entry.view && !entry.view.webContents.isDestroyed()) {
+      try { entry.view.setVisible(false); } catch {}
+      try { entry.view.webContents.executeJavaScript('window.__cancelMuseMorph?.()').catch(() => {}); } catch {}
+    }
+    syncLegacyMorphMirror(entry);
+  }
+  function destroyExtMorphView(slotKey) {
+    const key = String(slotKey || '').trim();
+    if (!key || key === 'muse') return;
+    const entry = morphSlots.get(key);
+    if (!entry) return;
+    cancelExtMorph(key);
+    if (entry.view) {
+      try { if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(entry.view); } catch {}
+      try { if (!entry.view.webContents.isDestroyed()) entry.view.webContents.destroy(); } catch {}
+      entry.view = null;
+      entry.ready = false;
+    }
+    morphSlots.delete(key);
   }
   async function captureMuseSnapshotQuick(view, timeoutMs = 45) {
     try {
@@ -1244,21 +1296,26 @@ function initMuseOrb(ctx, state) {
       return state.extLastSnapshotUrl || '';
     }
   }
-  function runMuseMorph({ dir, from, to, snapshotSrc = '', avatarSrc, label, title, onCommit }) {
-    cancelExtMorph();
-    const token = state.extMorphToken;
+  function runMuseMorph({ slotKey = 'muse', dir, from, to, snapshotSrc = '', avatarSrc, label, title, onCommit }) {
+    const entry = getMorphSlot(slotKey);
+    cancelExtMorph(entry.key, { flushCommit: true });
+    const token = entry.token;
+    let committed = false;
     const commit = () => {
-      if (token !== state.extMorphToken) return;
+      if (committed) return;
+      committed = true;
+      if (entry.pendingCommit === commit) entry.pendingCommit = null;
       try { onCommit?.(); } catch {}
     };
-    const mv = ensureExtMorphView();
+    entry.pendingCommit = commit;
+    const mv = ensureExtMorphView(entry.key);
     if (!mv || !ctx.win || ctx.win.isDestroyed() || !from || !to) {
       commit();
       return;
     }
     const startPlay = () => {
-      if (token !== state.extMorphToken) return;
-      if (!state.extMorphReady || !mv?.webContents || mv.webContents.isDestroyed() || !ctx.win || ctx.win.isDestroyed()) {
+      if (token !== entry.token) return;
+      if (!entry.ready || !mv?.webContents || mv.webContents.isDestroyed() || !ctx.win || ctx.win.isDestroyed()) {
         commit();
         return;
       }
@@ -1276,16 +1333,17 @@ function initMuseOrb(ctx, state) {
       const done = () => {
         if (finished) return;
         finished = true;
-        if (state.extMorphTimer) { clearTimeout(state.extMorphTimer); state.extMorphTimer = null; }
-        if (token !== state.extMorphToken) return;
+        if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; syncLegacyMorphMirror(entry); }
+        if (token !== entry.token) return;
         commit();
         setTimeout(() => {
-          if (token === state.extMorphToken && state.extMorphView && !state.extMorphView.webContents.isDestroyed()) {
-            try { state.extMorphView.setVisible(false); } catch {}
+          if (token === entry.token && entry.view && !entry.view.webContents.isDestroyed()) {
+            try { entry.view.setVisible(false); } catch {}
           }
         }, 28);
       };
-      state.extMorphTimer = setTimeout(done, dur + 120);
+      entry.timer = setTimeout(done, dur + 120);
+      syncLegacyMorphMirror(entry);
       const resolvedLabel = typeof label === 'string' && label ? label : getMuseOrbLabel();
       const payload = {
         dir,
@@ -1300,7 +1358,7 @@ function initMuseOrb(ctx, state) {
       };
       mv.webContents.executeJavaScript(`window.__playMuseMorph?.(${JSON.stringify(payload)})`).then(done).catch(done);
     };
-    if (state.extMorphReady) {
+    if (entry.ready) {
       startPlay();
       return;
     }
@@ -1313,18 +1371,20 @@ function initMuseOrb(ctx, state) {
     const onReady = () => {
       if (settled) return;
       settled = true;
-      if (state.extMorphTimer) { clearTimeout(state.extMorphTimer); state.extMorphTimer = null; }
-      if (state.extMorphView === mv) state.extMorphReady = true;
+      if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; syncLegacyMorphMirror(entry); }
+      if (entry.view === mv) { entry.ready = true; syncLegacyMorphMirror(entry); }
       startPlay();
     };
     mwc.once('did-finish-load', onReady);
-    state.extMorphTimer = setTimeout(() => {
+    entry.timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      state.extMorphTimer = null;
+      entry.timer = null;
+      syncLegacyMorphMirror(entry);
       try { mwc.removeListener?.('did-finish-load', onReady); } catch {}
       commit();
     }, 220);
+    syncLegacyMorphMirror(entry);
   }
   function logMuseAvatar(level, msg, meta = {}, throttleMs = 15000) {
     const key = `${level}:${msg}:${meta.reason || ''}:${meta.source || ''}`;
@@ -1957,6 +2017,7 @@ function initMuseOrb(ctx, state) {
     startMuseShellLoginPoll,
     ensureExtMorphView,
     cancelExtMorph,
+    destroyExtMorphView,
     captureMuseSnapshotQuick,
     runMuseMorph,
     captureMuseAvatar,

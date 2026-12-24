@@ -90,6 +90,7 @@ function initMuseDrawer(ctx) {
   const aiDock = initAiAssistantDock(ctx, {
     ensureExtMorphView: museOrb.ensureExtMorphView,
     cancelExtMorph: museOrb.cancelExtMorph,
+    destroyExtMorphView: museOrb.destroyExtMorphView,
     runMuseMorph: museOrb.runMuseMorph,
     isMorphReady: () => Boolean(state.extMorphReady),
     syncActiveTabForExt: sidePanel.syncActiveTabForExt,

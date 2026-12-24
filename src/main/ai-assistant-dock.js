@@ -258,7 +258,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
   }
 
   function startSlotDrag(slot) {
-    morphHooks?.cancelExtMorph?.();
+    morphHooks?.cancelExtMorph?.(slot.extId);
     stopSlotDrag(slot);
     if (!ctx.win || ctx.win.isDestroyed()) return;
     const b = ctx.win.getContentBounds();
@@ -296,7 +296,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
   }
 
   function startOrbDrag(slot) {
-    morphHooks?.cancelExtMorph?.();
+    morphHooks?.cancelExtMorph?.(slot.extId);
     stopOrbDrag(slot, false);
     if (!ctx.win || ctx.win.isDestroyed() || !slot.avatarView || slot.avatarView.webContents.isDestroyed()) return;
     const pt0 = screen.getCursorScreenPoint();
@@ -332,7 +332,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     view.setBorderRadius(ORB_RADIUS);
     view.setVisible(false);
     ctx.win.contentView.addChildView(view);
-    morphHooks?.ensureExtMorphView?.();
+    morphHooks?.ensureExtMorphView?.(slot.extId);
     const wc = view.webContents;
     wc.on('will-navigate', (ev, navUrl) => {
       const target = String(navUrl || '');
@@ -380,6 +380,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
         try { slot.contentView?.setVisible(false); } catch {}
         try { orb?.setVisible(false); } catch {}
         morphHooks.runMuseMorph?.({
+          slotKey: slot.extId,
           dir: 'close',
           from: fromRect,
           to: toRect,
@@ -409,7 +410,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
       } catch {}
       if (!fromRect) fromRect = getOrbRect(slot, b);
     }
-    const synced = bindActiveTabUrl(slot.url);
+    const synced = bindActiveTabUrl(slot.url, slot.extId);
     if (synced.tabId >= 0 && synced.tabId !== slot.boundTabId && slot.contentView && !slot.contentView.webContents.isDestroyed()) {
       slot.boundTabId = synced.tabId;
       slot.contentView.webContents.loadURL(synced.url).catch(() => {});
@@ -437,6 +438,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     };
     if (!opts.instant && wasHidden && fromRect && toRect && typeof morphHooks?.runMuseMorph === 'function') {
       morphHooks.runMuseMorph?.({
+        slotKey: slot.extId,
         dir: 'open',
         from: fromRect,
         to: toRect,
@@ -455,6 +457,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
   function destroySlotViews(slot) {
     stopSlotDrag(slot);
     stopOrbDrag(slot, false);
+    morphHooks?.destroyExtMorphView?.(slot.extId);
     for (const v of [slot.contentView, slot.shellView, slot.avatarView]) {
       if (!v) continue;
       try { if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(v); } catch {}
@@ -476,6 +479,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
         try { slot.shellView?.setVisible(false); } catch {}
         try { slot.contentView?.setVisible(false); } catch {}
         morphHooks.runMuseMorph?.({
+          slotKey: slot.extId,
           dir: 'close',
           from: fromRect,
           to: toRect,
@@ -493,13 +497,13 @@ function initAiAssistantDock(ctx, morphHooks = null) {
       });
       return true;
     }
-    morphHooks?.cancelExtMorph?.();
+    morphHooks?.cancelExtMorph?.(slot.extId);
     destroySlotViews(slot);
     return true;
   }
 
-  function bindActiveTabUrl(rawUrl) {
-    const syncRes = morphHooks?.syncActiveTabForExt?.() || null;
+  function bindActiveTabUrl(rawUrl, extId = '') {
+    const syncRes = morphHooks?.syncActiveTabForExt?.(null, extId) || null;
     const tabId = (syncRes && typeof syncRes.tabId === 'number') ? syncRes.tabId : -1;
     let url = String(rawUrl || '');
     if (tabId >= 0 && url) {
@@ -524,7 +528,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     const targetUrl = ext.sidePanelUrl || ext.popupUrl || '';
     if (!targetUrl) return { ok: false, error: '该扩展未提供侧边栏或弹窗页面' };
     try { const { startLocalCmdServer } = require('./local-cmd'); startLocalCmdServer(ctx).catch(() => {}); } catch {}
-    const boundInit = bindActiveTabUrl(targetUrl);
+    const boundInit = bindActiveTabUrl(targetUrl, ext.id);
     const profObj = cfgEntry.profileId ? (ctx.store?.profiles || []).find(p => p && p.id === cfgEntry.profileId) : null;
     const slot = {
       extId: ext.id,
@@ -588,7 +592,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
       } else if (target.startsWith('panvo-ext://reload')) {
         ev.preventDefault();
         if (slot.contentView && !slot.contentView.webContents.isDestroyed()) {
-          const rebound = bindActiveTabUrl(slot.url);
+          const rebound = bindActiveTabUrl(slot.url, slot.extId);
           if (rebound.tabId >= 0) {
             slot.boundTabId = rebound.tabId;
             slot.contentView.webContents.loadURL(rebound.url).catch(() => {});
