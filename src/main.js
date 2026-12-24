@@ -425,14 +425,22 @@ app.whenReady().then(async () => {
     return true;
   };
   ctx.openExtensionUrlTab = async (url, opts = {}) => {
-    const [wc, win] = await openExtensionTab({ url, active: opts.active !== false, sender: opts.sender });
-    if (ctx.chromeExts && wc && !wc.isDestroyed?.() && win && !win.isDestroyed?.()) {
+    const [wc, win] = await openExtensionTab({
+      url,
+      active: opts.active !== false,
+      extensionId: opts.extId || opts.extensionId || '',
+      sender: opts.sender,
+    });
+    if (!wc || wc.isDestroyed?.() || !Number.isInteger(wc.id) || wc.id <= 0) {
+      throw new Error('Failed to create extension tab with a real webContents.id');
+    }
+    if (ctx.chromeExts && win && !win.isDestroyed?.()) {
       try {
         if (!ctx.chromeExts.ctx?.store?.getTabById?.(wc.id)) ctx.chromeExts.addTab(wc, win);
       } catch {}
     }
     return {
-      id: wc?.id ?? -1,
+      id: wc.id,
       url: String(url || ''),
       active: opts.active !== false,
       windowId: win?.id ?? 1,

@@ -310,6 +310,16 @@
 
         <div class="set-sec">其他</div>
         <div class="setgroup">
+          <div class="setrow">
+            <span class="set-lbl">运行隔离角色</span><div class="sp"></div>
+            <div class="set-ctl">
+              <select class="setsel" id="ext-opt-role">
+                <option value="auto" ${(x.policyRole || 'auto') === 'auto' ? 'selected' : ''}>自动判断（当前：${x.role === 'ai_isolated' ? 'AI 隔离容器' : '普通插件'}）</option>
+                <option value="ai_isolated" ${x.policyRole === 'ai_isolated' ? 'selected' : ''}>AI 助理（严格隔离容器）</option>
+                <option value="standard" ${x.policyRole === 'standard' ? 'selected' : ''}>普通插件（读取当前页）</option>
+              </select>
+            </div>
+          </div>
           ${x.hasSidePanel ? `
             <div class="setrow">
               <span class="set-lbl">扩展小窗</span><div class="sp"></div>
@@ -575,6 +585,15 @@
           const scope = sel.value === 'global' ? 'global' : 'in_app';
           updatePolicy({ commandUpdate: { name: sel.dataset.cmdScope, scope } }, scope === 'global' ? '已设为系统全局快捷键' : '已设为仅 Panvo 内生效');
         };
+      });
+
+      root.querySelector('#ext-opt-role')?.addEventListener('change', async (e) => {
+        const role = e.currentTarget.value;
+        const r = await api.setExtRole?.(ext.id, role).catch(() => null);
+        if (r && r.ok === false) { toast('操作失败：' + (r.error || '')); return; }
+        toast(r?.role === 'ai_isolated' ? '已设为 AI 助理（严格隔离容器）' : '已设为普通插件（可读取当前页）');
+        syncUi();
+        await reload();
       });
 
       root.querySelector('#ext-opt-sidepanel')?.addEventListener('click', async (e) => {

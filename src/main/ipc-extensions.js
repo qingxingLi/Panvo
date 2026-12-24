@@ -233,6 +233,9 @@ function registerExtensionsIpc(ctx) {
       optionsUrl: meta.optionsUrl,
       homepageUrl: meta.homepageUrl,
       enabled: true,
+      role: typeof ctx.resolveExtRole === 'function' ? ctx.resolveExtRole(x.id, x.manifest) : 'standard',
+      policyRole: pol.role || 'auto',
+      guessedRole: typeof ctx.guessExtRoleFromManifest === 'function' ? ctx.guessExtRoleFromManifest(x.manifest, { hasSidePanel: meta.hasSidePanel }) : 'standard',
       permMode: pol.permMode,
       permSites: pol.permSites,
       pinMode: pol.pinMode,
@@ -361,6 +364,19 @@ function registerExtensionsIpc(ctx) {
     try { ctx.onExtSidePanelToggleChanged?.(id, flag); } catch {}
     emitExtChanged('set-side-panel', id);
     return { ok: true, enabled: flag };
+  });
+
+  ipcMain.handle('ext:set-role', (e, extId, roleRaw) => {
+    if (typeof ctx.assertMainSender === 'function') ctx.assertMainSender(e);
+    const id = String(extId || '').trim();
+    if (!id) return { ok: false, error: 'Missing extension id' };
+    const role = (roleRaw === 'ai_isolated' || roleRaw === 'standard') ? roleRaw : 'auto';
+    if (typeof ctx.updateExtPolicy === 'function') {
+      ctx.updateExtPolicy(id, { role });
+    }
+    const resolved = typeof ctx.resolveExtRole === 'function' ? ctx.resolveExtRole(id) : role;
+    emitExtChanged('set-role', id);
+    return { ok: true, role: resolved, policyRole: role };
   });
 
   ipcMain.handle('ext:toggle-pin', (e, extId, siteKey) => {
@@ -908,17 +924,48 @@ function registerExtensionsIpc(ctx) {
   ipcMain.handle('ext:session-storage', handleSessionStorage);
 
   const isHttpWebUrl = (u) => /^https?:\/\//i.test(String(u || ''));
-  function getUsableHttpWebEntries() {
+  function resolveCallerExtId(e, fallbackExtId = '') {
+    try {
+      const rawUrl = String(
+        e?.senderFrame?.url
+        || (typeof e?.sender?.getURL === 'function' ? e.sender.getURL() : '')
+        || e?.serviceWorker?.scope
+        || e?.sender?.scope
+        || ''
+      ).trim();
+      const m = rawUrl.match(/^chrome-extension:\/\/([a-z0-9_-]{8,64})(?:\/|$)/i);
+      if (m) return m[1];
+    } catch {}
+    return String(fallbackExtId || '').trim();
+  }
+  function getUsableHttpWebEntries(scopeOpts = {}) {
     if (!ctx.wins || typeof ctx.wins.entries !== 'function') return [];
+    const isolatedAiExtId = String(scopeOpts?.isolatedAiExtId || '').trim();
+    let wantPid = '';
+    let wantOwner = '';
+    if (isolatedAiExtId) {
+      const asstCtx = ctx.resolveAssistantContext?.(isolatedAiExtId) || null;
+      wantPid = String(asstCtx?.profileId || '').trim();
+      wantOwner = String(asstCtx?.ownerClientId || '').trim().toLowerCase();
+    }
     const list = [];
     for (const [winId, entry] of ctx.wins.entries()) {
-      if (!entry || entry.sleeping || entry.aiManaged) continue;
+      if (!entry || entry.sleeping) continue;
+      if (isolatedAiExtId) {
+        if (!entry.aiManaged) continue;
+        const matchPid = wantPid && entry.profileId === wantPid;
+        const matchOwner = wantOwner && String(entry.aiOwnerClientId || '').toLowerCase() === wantOwner;
+        if (!matchPid && !matchOwner) continue;
+      } else if (entry.aiManaged) {
+        continue;
+      }
       const wc = entry.view?.webContents;
       if (!wc || wc.isDestroyed()) continue;
       if (ctx.win && !ctx.win.isDestroyed() && wc === ctx.win.webContents) continue;
       if (ctx.extPopupView && !ctx.extPopupView.webContents?.isDestroyed?.() && wc === ctx.extPopupView.webContents) continue;
       const url = String(wc.getURL?.() || entry.url || '');
-      if (!isHttpWebUrl(url)) continue;
+      if (!isolatedAiExtId && !isHttpWebUrl(url)) continue;
+      if (isolatedAiExtId && !isHttpWebUrl(url) && url !== 'about:blank') continue;
       list.push({ winId, entry });
     }
     return list;
@@ -1000,8 +1047,11 @@ function registerExtensionsIpc(ctx) {
   }
   function handleTabsQuery(_e, queryInfo = {}) {
     const q = queryInfo && typeof queryInfo === 'object' ? queryInfo : {};
-    const entries = getUsableHttpWebEntries();
+    const callerExtId = resolveCallerExtId(_e, q.extId);
+    const isIsolatedAi = Boolean(callerExtId && typeof ctx.isIsolatedAiExtension === 'function' && ctx.isIsolatedAiExtension(callerExtId));
+    const entries = getUsableHttpWebEntries(isIsolatedAi ? { isolatedAiExtId: callerExtId } : {});
     if (!entries.length) {
+      if (isIsolatedAi) return [];
       if (q.active === false || q.highlighted === false || q.audible === true) return [];
       if (q.status && q.status !== 'complete') return [];
       const fb = buildFallbackTabDetails();
@@ -1022,9 +1072,12 @@ function registerExtensionsIpc(ctx) {
     return tabs;
   }
   function handleTabsGet(_e, tabId) {
-    const entries = getUsableHttpWebEntries();
+    const callerExtId = resolveCallerExtId(_e);
+    const isIsolatedAi = Boolean(callerExtId && typeof ctx.isIsolatedAiExtension === 'function' && ctx.isIsolatedAiExtension(callerExtId));
+    const entries = getUsableHttpWebEntries(isIsolatedAi ? { isolatedAiExtId: callerExtId } : {});
     const numId = Number(tabId);
     if (!entries.length) {
+      if (isIsolatedAi) return null;
       return numId === PANVO_FALLBACK_TAB_ID ? buildFallbackTabDetails() : null;
     }
     const hit = entries.find(item => item.entry.view?.webContents?.id === numId || item.winId === tabId || String(item.winId) === String(tabId) || item.entry.id === tabId || String(item.entry.id) === String(tabId));
@@ -1035,7 +1088,9 @@ function registerExtensionsIpc(ctx) {
   async function handleScriptingExec(_e, payload = {}) {
     const op = String(payload.op || 'executeScript');
     const target = payload.target && typeof payload.target === 'object' ? payload.target : {};
-    const entries = getUsableHttpWebEntries();
+    const callerExtId = resolveCallerExtId(_e, payload.extId);
+    const isIsolatedAi = Boolean(callerExtId && typeof ctx.isIsolatedAiExtension === 'function' && ctx.isIsolatedAiExtension(callerExtId));
+    const entries = getUsableHttpWebEntries(isIsolatedAi ? { isolatedAiExtId: callerExtId } : {});
     let hit = null;
     if (target.tabId != null) {
       const numId = Number(target.tabId);
@@ -1046,7 +1101,12 @@ function registerExtensionsIpc(ctx) {
     const entry = hit?.entry || null;
     const wc = entry?.view?.webContents;
     if (!wc || wc.isDestroyed()) {
-      return { ok: false, error: 'Cannot access target tab: no active HTTP(S) web page' };
+      return {
+        ok: false,
+        error: isIsolatedAi
+          ? 'FORBIDDEN: AI 隔离扩展仅允许访问自身隔离容器内的标签页，禁止访问个人窗口'
+          : 'Cannot access target tab: no active HTTP(S) web page',
+      };
     }
     const targetUrl = String(wc.getURL?.() || entry.url || '');
     if (!isHttpWebUrl(targetUrl)) {
@@ -1121,7 +1181,7 @@ function registerExtensionsIpc(ctx) {
     }
   }
   async function handleTabsCreate(_e, payload = {}) {
-    const extId = String(payload?.extId || '').trim();
+    const extId = resolveCallerExtId(_e, payload?.extId);
     const rawUrl = String(payload?.url || '').trim();
     const active = payload?.active !== false;
     let resolvedUrl = rawUrl;
@@ -1139,24 +1199,14 @@ function registerExtensionsIpc(ctx) {
       resolvedUrl = 'about:blank';
     }
     try {
-      const isInternalCmd = /^https?:\/\/(?:127\.0\.0\.1(?::\d+)?\/__panvo_cmd\/|cmd\.panvo\.local(?:\/|$))/i.test(resolvedUrl);
-      const isMuseCaller = Boolean(extId && MUSE_CWS_ID && extId.toLowerCase() === MUSE_CWS_ID.toLowerCase());
-      if (ctx.win && !ctx.win.isDestroyed() && resolvedUrl !== 'about:blank' && active && !isInternalCmd && !isMuseCaller) {
-        // Use Panvo's native open-window flow for active extension tabs so bounds, chrome, and focus match user windows 1:1.
-        ctx.win.webContents.send('open-window', { url: resolvedUrl, forceNew: true });
-        setTimeout(() => { ctx.closeUnpinnedExtPopup?.(); }, 80);
-        return { ok: true, tab: { id: Date.now() % 1000000, url: resolvedUrl, active: true, windowId: ctx.win.id || 1 } };
+      if (typeof ctx.openExtensionUrlTab !== 'function') {
+        return { ok: false, error: 'Host tab creator unavailable (cannot obtain real webContents.id)' };
       }
-      if (typeof ctx.openExtensionUrlTab === 'function') {
-        const tab = await ctx.openExtensionUrlTab(resolvedUrl, { active });
-        return { ok: true, tab };
+      const tab = await ctx.openExtensionUrlTab(resolvedUrl, { active, extId, sender: _e?.sender });
+      if (!tab || !Number.isInteger(tab.id) || tab.id <= 0) {
+        return { ok: false, error: 'Failed to create tab with real webContents.id' };
       }
-      if (ctx.win && !ctx.win.isDestroyed()) {
-        ctx.win.webContents.send('open-window', { url: resolvedUrl, forceNew: true, ...(active ? {} : { noFocus: true }) });
-        if (active) setTimeout(() => { ctx.closeUnpinnedExtPopup?.(); }, 80);
-        return { ok: true, tab: { id: -1, url: resolvedUrl, active, windowId: ctx.win.id || 1 } };
-      }
-      return { ok: false, error: 'Host window unavailable' };
+      return { ok: true, tab };
     } catch (err) {
       return { ok: false, error: err?.message || 'tabs.create failed' };
     }
@@ -1788,7 +1838,20 @@ function registerExtensionsIpc(ctx) {
     }
   }
 
-  Object.assign(ctx, { findManifestDir, reloadExtensionsForLanguage, emitExtChanged, buildExtPolicyMeta, buildExtListItem, getExtManifestCommands: extractExtManifestCommands, dispatchExtCommand });
+  function findInstalledExtensionById(extId) {
+    const id = String(extId || '').trim();
+    if (!id) return null;
+    try {
+      const ses = session.fromPartition(ctx.PARTITION);
+      const extApi = ses?.extensions || ses;
+      const all = typeof extApi?.getAllExtensions === 'function' ? extApi.getAllExtensions() : [];
+      const hit = all.find(x => x && x.id === id);
+      if (hit) return hit;
+    } catch {}
+    return null;
+  }
+
+  Object.assign(ctx, { findManifestDir, findInstalledExtensionById, reloadExtensionsForLanguage, emitExtChanged, buildExtPolicyMeta, buildExtListItem, getExtManifestCommands: extractExtManifestCommands, dispatchExtCommand });
 }
 
 module.exports = { registerExtensionsIpc };

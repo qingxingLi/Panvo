@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('api', {
   restoreTrashedExt: trashId => ipcRenderer.invoke('ext:restore-trash', trashId),
   purgeTrashedExt: trashId => ipcRenderer.invoke('ext:purge-trash', trashId),
   setExtSidePanelEnabled: (extId, enabled) => ipcRenderer.invoke('ext:set-side-panel', extId, !!enabled),
+  setExtRole: (extId, role) => ipcRenderer.invoke('ext:set-role', extId, role),
   onExtChanged: fn => {
     const h = (_e, d) => fn(d);
     ipcRenderer.on('ext:changed', h);

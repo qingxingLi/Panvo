@@ -615,3 +615,111 @@ test('Bug 2: closing two simultaneously open AI side panels minimizes both into 
   assert.ok(panelSrc.includes('ctx.openAiAssistantSlot(liveExt, asstEntry'), 'ext-side-panel.js must route non-Muse side panels to multi-instance dock');
 });
 
+test('R-ID-01 & AI role isolation: no fake tabId, manifest role guess, and container-scoped APIs', async () => {
+  const { guessExtRoleFromManifest, initExtPolicy } = require('../src/main/ext-policy');
+
+  // 1. Manifest role heuristic: AI agent (debugger or sidePanel+scripting+tabs) vs standard (translator/adblock)
+  assert.equal(guessExtRoleFromManifest({ permissions: ['debugger', 'sidePanel', 'tabs'] }), 'ai_isolated');
+  assert.equal(guessExtRoleFromManifest({ permissions: ['sidePanel', 'scripting', 'tabs'] }), 'ai_isolated');
+  assert.equal(guessExtRoleFromManifest({ permissions: ['storage', 'activeTab'] }), 'standard');
+  assert.equal(guessExtRoleFromManifest({ permissions: ['declarativeNetRequest', 'tabs'] }), 'standard');
+
+  // 2. Policy override & resolution
+  const ctx = {
+    store: { extPolicies: {}, settings: { museAssistant: { assistants: [] } } },
+    saveStore: () => {},
+    findInstalledExtensionById: (id) => (
+      id === 'ext_ai_agent'
+        ? { id, manifest: { permissions: ['debugger', 'sidePanel'] } }
+        : { id, manifest: { permissions: ['storage', 'activeTab'] } }
+    ),
+  };
+  initExtPolicy(ctx);
+  assert.equal(ctx.isIsolatedAiExtension('ext_ai_agent'), true);
+  assert.equal(ctx.isIsolatedAiExtension('ext_translator'), false);
+  ctx.updateExtPolicy('ext_ai_agent', { role: 'standard' });
+  assert.equal(ctx.isIsolatedAiExtension('ext_ai_agent'), false);
+  ctx.updateExtPolicy('ext_translator', { role: 'ai_isolated' });
+  assert.equal(ctx.isIsolatedAiExtension('ext_translator'), true);
+
+  // 3. R-ID-01 source contract: no fabricated Date.now() or -1 tabId in ipc-extensions.js / main.js
+  const ipcExtSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ipc-extensions.js'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  assert.ok(!/tab\s*:\s*\{\s*id\s*:\s*(?:Date\.now\s*\(|Math\.random\s*\(|-1\b)/.test(ipcExtSrc), 'ipc-extensions.js must never return fabricated tabId');
+  assert.ok(!/id\s*:\s*wc\?\.id\s*\?\?\s*-1/.test(mainSrc), 'main.js openExtensionUrlTab must never fall back to fake id -1');
+  assert.ok(ipcExtSrc.includes('FORBIDDEN: AI 隔离扩展仅允许访问自身隔离容器内的标签页'), 'handleScriptingExec must block isolated AI extensions from personal tabs');
+
+  // 4. Single-shot explicit page feed (read-only snapshot, no persistent downgrade)
+  const fedEvents = [];
+  const feedCtx = {
+    PARTITION: 'persist:test',
+    focusedId: 'win_personal_1',
+    wins: new Map([['win_personal_1', {
+      id: 'win_personal_1',
+      url: 'https://example.com/article',
+      title: 'Example Article',
+      view: {
+        webContents: {
+          isDestroyed: () => false,
+          getURL: () => 'https://example.com/article',
+          getTitle: () => 'Example Article',
+          executeJavaScript: async () => 'Hello article body',
+        },
+      },
+    }]]),
+    store: { settings: { museAssistant: { enabled: true, configured: true, assistants: [] } }, profiles: [] },
+    saveStore: () => {},
+    sendMain: (ch, payload) => fedEvents.push({ ch, payload }),
+    findMuseExtension: () => null,
+  };
+  initMuseAssistant(feedCtx);
+  const feedRes = await feedCtx.runMuseAction('feedCurrentPage', { extensionId: 'ext_ai_agent' });
+  assert.equal(feedRes.ok, true);
+  assert.equal(feedRes.snapshot.singleShot, true);
+  assert.equal(feedRes.snapshot.url, 'https://example.com/article');
+  assert.equal(feedRes.snapshot.text, 'Hello article body');
+  assert.equal(fedEvents.length, 1);
+  assert.equal(fedEvents[0].ch, 'ai-assistant-page-fed');
+});
+
+test('Bug 2 root fix: per-slot runMuseMorph executes concurrent close onCommit for 3 slots without swallowing', async () => {
+  const { initMuseOrb } = require('../src/main/muse-orb');
+  const children = [];
+  const ctx = {
+    PARTITION: 'persist:test',
+    store: { settings: { language: 'zh-CN' } },
+    win: {
+      isDestroyed: () => false,
+      getContentBounds: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      contentView: {
+        addChildView: (v) => { if (!children.includes(v)) children.push(v); },
+        removeChildView: (v) => { const i = children.indexOf(v); if (i >= 0) children.splice(i, 1); },
+      },
+    },
+    getMuseConfig: () => ({ enabled: true, configured: true, assistants: [] }),
+  };
+  const state = { hooks: {}, extMorphView: null, extMorphReady: false, extMorphToken: 0, extMorphTimer: null, extLastSnapshotUrl: '' };
+  const orb = initMuseOrb(ctx, state);
+
+  const committed = [];
+  const from = { x: 1000, y: 80, width: 340, height: 480 };
+  const to = { x: 1320, y: 380, width: 108, height: 44 };
+
+  // Fire 3 concurrent close morphs across Muse + 2 third-party AI slots
+  orb.runMuseMorph({ slotKey: 'muse', dir: 'close', from, to, label: 'Muse', onCommit: () => committed.push('muse') });
+  orb.runMuseMorph({ slotKey: 'ext_nano', dir: 'close', from, to, label: 'Nano', onCommit: () => committed.push('ext_nano') });
+  orb.runMuseMorph({ slotKey: 'ext_sider', dir: 'close', from, to, label: 'Sider', onCommit: () => committed.push('ext_sider') });
+
+  // Emit did-finish-load on all 3 independent morph views
+  assert.equal(children.length, 3, 'Each concurrent slot must have its own isolated morph view');
+  for (const v of children) v.webContents.emit('did-finish-load');
+  await new Promise(r => setTimeout(r, 30));
+
+  assert.deepEqual(committed.sort(), ['ext_nano', 'ext_sider', 'muse'], 'All 3 concurrent close morphs must invoke onCommit without cancelling each other');
+
+  // Cleanup non-Muse morph views
+  orb.destroyExtMorphView('ext_nano');
+  orb.destroyExtMorphView('ext_sider');
+  assert.equal(children.length, 1, 'Destroying non-Muse slot morph views must remove them cleanly');
+});
+
