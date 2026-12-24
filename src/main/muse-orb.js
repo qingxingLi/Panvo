@@ -915,8 +915,10 @@ function initMuseOrb(ctx, state) {
       .pill{position:relative;width:100%;height:100%;border-radius:19px;cursor:pointer;
         display:flex;align-items:center;gap:7px;padding:4px 12px 4px 4px;
         background:rgba(58,54,48,.86);backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);
-        border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:background .15s}
+        border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:opacity .18s ease,background .15s}
       .pill:hover{background:rgba(68,64,58,.92)}
+      .pill.dimmed{opacity:.28}
+      .pill.dimmed:hover{opacity:.96}
       .orb-wrap{position:relative;width:30px;height:30px;flex:none}
       .orb{width:30px;height:30px;border-radius:50%;background:#fff;
         display:flex;align-items:center;justify-content:center;overflow:hidden}
@@ -971,6 +973,9 @@ function initMuseOrb(ctx, state) {
       };
       window.__setMuseOrbStatus = (name, activity, label) => {
         lbl.textContent = label || activity || name || 'Muse';
+      };
+      window.__setMuseOrbDimmed = dimmed => {
+        wrap.classList.toggle('dimmed', Boolean(dimmed));
       };
       window.__setMuseUnread = count => {
         const n = Math.max(0, Math.min(999, Number(count) || 0));
@@ -1048,6 +1053,7 @@ function initMuseOrb(ctx, state) {
     });
     awc.on('did-finish-load', () => {
       pushMuseOrbUnread();
+      if (state.extOrbDimmed) awc.executeJavaScript('window.__setMuseOrbDimmed?.(true)').catch(() => {});
     });
     awc.loadURL(museAvatarHTML(nativeTheme.shouldUseDarkColors, resolveMuseOrbAvatar(), state.museUnreadTracker.getUnreadCount())).catch(() => {});
     return view;
@@ -1989,8 +1995,16 @@ function initMuseOrb(ctx, state) {
   function isMuseHostUrl(rawUrl) {
     return state.MUSE_HOST_RE.test(String(rawUrl || ''));
   }
+  function setMuseOrbDimmed(dimmed) {
+    state.extOrbDimmed = Boolean(dimmed);
+    if (state.extAvatarView?.webContents && !state.extAvatarView.webContents.isDestroyed()) {
+      state.extAvatarView.webContents.executeJavaScript(`window.__setMuseOrbDimmed?.(${state.extOrbDimmed})`).catch(() => {});
+    }
+  }
+  ctx.setMuseOrbDimmed = setMuseOrbDimmed;
 
   return {
+    setMuseOrbDimmed,
     getMuseOrbLabel,
     getMuseOrbWidth,
     stopMuseOrbPoll,

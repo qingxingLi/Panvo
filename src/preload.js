@@ -187,17 +187,57 @@ contextBridge.exposeInMainWorld('api', {
   },
   focusDesktop: () => ipcRenderer.send('desktop:focus'),
   onMcpEvent: fn => ipcRenderer.on('mcp-event', (e, d) => fn(d)),
+  agentGetUiPrefs: () => ipcRenderer.invoke('agent:get-ui-prefs'),
   agentGetConfig: () => ipcRenderer.invoke('agent:get-config'),
   agentSaveConfig: patch => ipcRenderer.invoke('agent:save-config', patch),
   agentClearKey: () => ipcRenderer.invoke('agent:clear-key'),
   agentTestConnection: override => ipcRenderer.invoke('agent:test-connection', override),
+  agentListModels: override => ipcRenderer.invoke('agent:list-models', override),
   agentListSessions: () => ipcRenderer.invoke('agent:list-sessions'),
   agentGetSession: sessionId => ipcRenderer.invoke('agent:get-session', sessionId),
   agentCreateSession: title => ipcRenderer.invoke('agent:create-session', title),
   agentDeleteSession: sessionId => ipcRenderer.invoke('agent:delete-session', sessionId),
+  agentRenameSession: (sessionId, title) => ipcRenderer.invoke('agent:rename-session', sessionId, title),
+  agentClearSessions: () => ipcRenderer.invoke('agent:clear-sessions'),
+  agentGetMemory: () => ipcRenderer.invoke('agent:get-memory'),
+  agentSaveMemory: content => ipcRenderer.invoke('agent:save-memory', content),
+  agentClearMemory: () => ipcRenderer.invoke('agent:clear-memory'),
   agentFeedCurrentPage: () => ipcRenderer.invoke('agent:feed-current-page'),
   agentSendMessage: payload => ipcRenderer.invoke('agent:send-message', payload),
   agentStop: runId => ipcRenderer.invoke('agent:stop', runId),
+  agentSyncOrb: payload => ipcRenderer.send('agent:sync-orb', payload),
+  agentPanelAction: (action, data) => ipcRenderer.send('agent:panel-action', action, data),
+  setSystemAppActive: active => ipcRenderer.send('orb:sys-app-active', Boolean(active)),
+  onAgentPanelSync: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('agent-panel-sync', h);
+    return () => ipcRenderer.removeListener('agent-panel-sync', h);
+  },
+  onAgentConfigUpdated: fn => {
+    const h = () => fn();
+    ipcRenderer.on('agent-config-updated', h);
+    return () => ipcRenderer.removeListener('agent-config-updated', h);
+  },
+  onAgentHostState: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('agent-host-state', h);
+    return () => ipcRenderer.removeListener('agent-host-state', h);
+  },
+  onAgentOpenSettings: fn => {
+    const h = () => fn();
+    ipcRenderer.on('agent-open-settings', h);
+    return () => ipcRenderer.removeListener('agent-open-settings', h);
+  },
+  onAgentNotifyReply: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('agent-notify-reply', h);
+    return () => ipcRenderer.removeListener('agent-notify-reply', h);
+  },
+  onAgentOrbClick: fn => {
+    const h = () => fn();
+    ipcRenderer.on('agent-orb-click', h);
+    return () => ipcRenderer.removeListener('agent-orb-click', h);
+  },
   onAgentEvent: fn => {
     const h = (_e, d) => fn(d);
     ipcRenderer.on('agent-event', h);

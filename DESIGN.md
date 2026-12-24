@@ -1,18 +1,142 @@
-# Panvo Design System (V1.0)
+# Panvo UI 设计规范（V2.0）
 
-This document defines the visual language and interaction principles for **Panvo**, a macOS spatial Web OS browser.
+> 本文档定义 **Panvo**（跨平台空间桌面 Web OS 浏览器）的视觉 Token、材质分层、标准组件、动效曲线与 AI 交互范式。所有 UI 改动与新模块开发均以此为准，并配合 `AI_RULES.md` 与 `npm run smoke:visual` 持续演进。
 
-## 1. Visual Direction
-- **Spatial Desktop Canvas**: Web apps live as first-class icons and folders on a full-bleed macOS desktop backed by adaptive wallpapers (curated coastal/island wallpapers, Bing daily wallpapers, or user-selected local images).
-- **Liquid Glass Surfaces**: Floating shells (Dock, top status bar, command palette, widgets, settings panels, and AI PiP chrome) use translucent frosted glass (`backdrop-filter: blur(...)`) with subtle specular borders and elevation shadows that adapt cleanly to both **Light** and **Dark** macOS appearances.
-- **Typography**: macOS system stack (`-apple-system`, `SF Pro Display`, `PingFang SC`) with tabular numerals (`font-variant-numeric: tabular-nums`) for clocks, gauges, download speeds, and counters.
+## 1. 核心设计原则
+- **空间桌面优先（Spatial Desktop First）**：网页以独立窗口和桌面图标/文件夹形式存在，避免传统浏览器的厚重工具栏堆叠。
+- **双材质分层（Liquid Glass + Clean Surface）**：系统外壳（Dock、弹窗、右键菜单、设置卡片、桌面小组件）使用液态玻璃材质；高频读写区域（网页正文、内置 AI 个人助理小窗）采用低干扰实体底色，避免多重 `backdrop-filter` 叠加造成文字发灰或掉帧。
+- **表层极简，专业下沉**：主界面只保留高频状态与单步操作，进阶参数收进二级页或右键菜单；新组件必须复用全局基础类，禁止各模块私造同名变体。
+- **默认安全与边界可见**：AI 隔离容器、隐私无痕、录制态、人工接管态必须有明确的边框色与状态胶囊标识。
 
-## 2. Core Surfaces & Layout
-- **Desktop Grid**: Free-placement grid supporting single web app tiles, folder stacks, and live widgets (Clock & Calendar, Weather, System Monitor, Media Controls, Pomodoro, Sticky Notes, Workspaces, Recent Sites).
-- **Floating Dock**: Centered bottom glass bar with configurable icon scale (`36px–64px`), live unread badges, running-window indicators, and quick system app triggers (Launchpad, Web Store, History, Downloads, Settings, Trash).
-- **Web Windows**: Chromeless frameless-style macOS window chrome inside the spatial shell with multi-tab strip, compact URL bar, per-site controls (mobile/desktop/reader mode, proxy routing, extension pins, zoom), and keyboard tiling (`⌃ ⌥ ← / → / ↑ / ↓`).
-- **Launchpad**: Fullscreen frosted overlay with instant search, custom bookmark folders, and passcode / Touch ID protected Privacy Vault.
+## 2. 色彩与语义 Token
 
-## 3. AI Collaboration & Privacy UI
-- **Non-Intrusive PiP**: AI-driven windows open in a compact top-right Picture-in-Picture container with a clear status pill and one-click **Focus / Take Over** controls.
-- **Privacy Lock**: When login forms, 2FA prompts, or CAPTCHAs are detected, the window expands with an explicit human-takeover banner and blocks AI capture/input until the user clicks **Return Control to AI**.
+所有新样式必须优先引用 `src/styles/desktop-widgets.css`（浅色）与 `src/styles/dark.css`（深色）中的全局变量，禁止写死纯黑 `#000` 或未适配深色模式的字色。
+
+| 语义用途 | CSS 变量 | 浅色模式 (`:root`) | 深色模式 (`body.dark`) |
+| :--- | :--- | :--- | :--- |
+| 主文字 | `--ink` / `--text` | `#111114` | `#f5f5f7` |
+| 次级说明文字 | `--muted` | `rgba(17, 17, 20, .55)` | `rgba(245, 245, 247, .58)` |
+| 细分割线 / 边框 | `--line` / `--border` | `rgba(0, 0, 0, .09)` | `rgba(255, 255, 255, .11)` |
+| 浅底填充 / 悬浮态 | `--fill` / `--fill-2` | `#f4f4f6` / `#ececef` | `rgba(255,255,255,.08)` / `.14` |
+| 卡片玻璃底 | `--card` | `rgba(255, 255, 255, .78)` | `rgba(40, 42, 52, .78)` |
+| 页面基础背景 | `--bg` | `#f5f5f7` | `#1c1d22` |
+| 主强调色（系统蓝） | — | `#007aff` / `#0a84ff` | `#0a84ff` / `#60a5fa` |
+| 成功 / 开关开启 | — | `#34c759` / `#28c840` | `#30d158` / `#4ade80` |
+| 警告 / 等待接管 | — | `#ff9500` / `#f59e0b` | `#ff9f0a` / `#fbbf24` |
+| 危险 / 报错 / 录制 | `--danger` | `#e5484d` / `#ff3b30` | `#ff453a` / `#ff6961` |
+| AI 隔离容器标识 | — | `#06b6d4`（青色边框与胶囊） | `#22d3ee` |
+| 无痕模式标识 | — | `#8b5cf6`（紫色边框与胶囊） | `#a78bfa` |
+
+### 材质分层标准
+- **Liquid Glass（系统壳层）**：浅色使用 `linear-gradient(180deg, rgba(255,255,255,.86), rgba(244,247,252,.78))` + `backdrop-filter: blur(22px–28px) saturate(1.75–1.9)` + 顶部内高光 `inset 0 1px 0 #fff`；深色使用 `rgba(44,46,56,.88→.82)` + `rgba(255,255,255,.16)` 描边。
+- **Clean Warm Surface（内置 AI 助理小窗）**：浅色底 `#fbf9f5` / 顶栏 `#f5f2ec` / 气泡 `#f1ede5`；深色底 `#191b21` / 顶栏 `#20232b` / 气泡 `#252832`，不叠加整窗模糊，保证长文本阅读对比度与拖拽流畅度。
+- **Windows 性能降级**：`body.platform-win` 在窗口 `.dragging` / `.animating` / `.resizing` 期间强制关闭 `backdrop-filter`，避免合成器掉帧。
+
+## 3. 排版、圆角与层级阶梯
+
+### 字体栈
+- **UI 正文**：`-apple-system, "SF Pro Display", "PingFang SC", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif`
+- **等宽数据（代码、URL、端口、Token、模型名）**：`ui-monospace, SFMono-Regular, Menlo, monospace`
+- **数字对齐**：时钟、百分比、进度、计数、快捷键提示必须加 `font-variant-numeric: tabular-nums`。
+
+### 字号阶梯
+| 级别 | 字号 / 字重 | 典型场景 |
+| :--- | :--- | :--- |
+| 页面主标题 | `20px–21px` / `700` | 设置页主标题 `h3`、二级页标题 |
+| 卡片 / 模块标题 | `14px–15px` / `600–700` | 商店卡片标题、AI 欢迎卡片、弹窗标题 |
+| 标准正文 / 设置行 | `13px–13.5px` / `500` | `.setrow` 标签、菜单项 `.ctx-it`、常规按钮 |
+| 紧凑控件 / 对话正文 | `12px–12.8px` / `500–600` | `.btn.sm`、`.gselect-btn`、AI 对话气泡 |
+| 辅助标签 / 状态胶囊 | `10.5px–11.5px` / `600` | 分组小标题 `.set-sec`、Badge、快捷键 `kbd` |
+
+### 圆角阶梯
+| 级别 | 数值 | 适用元素 |
+| :--- | :--- | :--- |
+| 微小元素 | `6px–8px` | 快捷键 `kbd`、行内小图标、工具按钮 `.tbtn` |
+| 小卡片 / 输入框 | `10px–12px` | 搜索框、列表行、代码块、`.winbody` 内嵌视口 |
+| 独立无边框窗口 | **`14px`（强门禁）** | AI 助理小窗、插件侧边面板（`R-MAC-01`：`setBorderRadius(14)`） |
+| 卡片 / 菜单 / 设置组 | `14px–16px` | `.setgroup`、右键菜单 `#ctx`、商店卡片、AI 提示卡 |
+| 主窗口 / 浮层面板 | `18px–22px` | 网页窗口 `.win` (`18px`)、AI 悬浮窗 (`20px`)、弹窗浮层 `.wpop` (`22px`) |
+| 桌面容器 / 模态框 | `26px–34px` | 桌面小组件 `.wcard` / Dock (`26px`)、模态框 `.modal .box` (`34px`) |
+| 胶囊 / 圆形 | `999px` / `50%` | 按钮、下拉、开关、地址胶囊 `.sitepill`、分段控件 `.seg` |
+
+### Z-Index 层级约定
+- `2`：桌面图标与小组件层 `#desktop`
+- `10+`：网页与系统应用窗口层 `#winlayer`
+- `280`：全屏遮罩（启动台 `#launchpad`）
+- `290–295`：Dock `#dockwrap` (`290`)、AI 助理悬浮窗与桌面胶囊 (`291`)、顶部状态栏 `#app-topbar` (`295`)
+- `380–390`：下拉浮层 `#eng-drop` / `#sh-drop` (`380`)、绿灯平铺浮层 `#green-pop` (`390`)
+- `410–462`：模态框 `.modal` (`410`)、Toast `#toast` (`420`)、桌面编辑条 (`440`)、文件夹浮层 (`445`)、右键菜单 `#ctx` (`460`)
+- `99980–99990`：引导气泡、系统通知 `#panvo-alerts`、全局下拉弹出层 `.gselect-pop`
+
+## 4. 核心基础组件规范（必须复用）
+
+### 4.1 液态玻璃开关（`.gswitch`）
+- **标准尺寸**：`54px × 28px`（紧凑弹窗 `.wpop` 内为 `42px × 24px`），滑块 `28px × 22px`，开启位移 `translateX(20px)`。
+- **弹性形变**：按下或切换时触发 `.morphing`（滑块拉宽至 `34px × 26px` 并呈现半透明液态玻璃折射）。
+- **铁律**：切换开关时**禁止触发父容器 `innerHTML` 重建**，必须原地切换 `.on` 类名并交由全局事件处理，否则会直接打断弹性形变动画。
+
+### 4.2 设置分组与设置行（`.setgroup` / `.setrow`）
+- **结构**：`.set-sec` 分组标题 + `.setgroup` 玻璃卡片容器 + `.setrow` 单行条目（`min-height: 48px`，`padding: 11px 16px`）。
+- **单行红线（`R-UI-01`）**：`.setrow` 内禁止塞入 `<small>` 多行备注把左侧标签挤成竖排；补充说明通过紧凑状态标签、输入框 placeholder 或下钻二级页承接。
+- **macOS 顶部历史导航栏（`.set-nav-bar`）**：设置右侧内容区顶部常驻 `54px` 导航栏（不随正文滚动），左侧固定液态玻璃双圆键胶囊（`.set-nav-pill`，含返回 `<` 与前进 `>`，无历史时置灰禁用），紧随当前页加粗标题（`.set-nav-title`）与可选状态胶囊（`.set-nav-meta`），由设置内历史栈统一接管一级页、二级页、三级页与扩展详情的返回/前进，禁止在正文区再叠加独立 `<h3>` 或 `.set-back` 返回条。
+- **二级菜单右箭头规范（`.setrow.link`）**：凡点击后会进入下级页面或详情页的设置行，必须携带 `.setrow.link` 并在该行最右侧始终显示 `chevron-right` 箭头（`.chev`），不允许以文字按钮替代或按配置状态隐藏。
+- **右列对齐规范**：同一分组卡片内的同类控件必须高度和宽度统一：
+  - 常规设置页：`.btn.sm` / `.set-in` / `.gselect` 统一高 `28px`，全圆角 `999px`。
+  - 表单密集区（如内置 AI 助理 `.ag-set-group`）：输入框与下拉统一 `width: 240px; height: 32px`，数字框统一 `96px`，按钮统一 `height: 32px; min-width: 86px`。
+
+### 4.3 下拉选择（`.gselect`）与分段控件（`.seg`）
+- 设置页内优先使用自定义液态玻璃下拉 `.gselect`（自动镜像原生 `<select>`），下拉弹层 `.gselect-pop` 固定挂载顶层避免被卡片 `overflow: hidden` 裁切。
+- 2–4 个互斥枚举项优先使用滑动透镜分段控件 `.seg`（`.seg-lens` 弹簧滑动）或三态权限分段 `.ai-perm-seg`（`拒绝红 / 询问橙 / 允许绿`）。
+
+### 4.4 按钮体系（`.btn`）
+- **主按钮**：高对比深色渐变（浅色模式）或纯白反色（深色模式），在设置页与强调操作中使用系统蓝 `.btn.pri.sm`。
+- **次按钮**：`.btn.ghost` / `.btn.sm`，玻璃半透明底 + 细描边。
+- **危险按钮**：`.btn.danger` / `.btn.danger.sm`，默认低饱和红底红字，hover 时翻转为实心红底白字，防止误触感过强。
+- **内置应用列表行与全局按钮规则**：同一视图仅保留 1 处最高级别的红色危险按钮（如「清空回收站」「清空全部历史」），列表逐行删除一律降级为 `.btn.ghost.sm` 次按钮；列表项超过 2 个操作时，仅保留 1 个主动作按钮 + 尾部 `…` 更多菜单（并同步支持右键菜单），避免整页红绿按钮视觉噪音。
+
+### 4.5 窗口顶部与胶囊地址栏（`.titlebar` / `.sitepill`）
+- 顶栏固定高 `44px`，采用三栏网格 `minmax(0,1fr) auto minmax(0,1fr)`：左侧红黄绿三灯 + 多标签条，中间 `.sitepill` 居中胶囊（未展开高 `32px`，展开态高 `34px`），右侧 `.win-tools`。
+- 响应式容器查询 `@container win`：宽度 `≤720px` 隐藏前进按钮，`≤580px` 折叠状态胶囊文字仅留图标，避免顶栏挤压重叠。
+
+### 4.6 系统图标与设置图标规范（iOS 3D 实体微浮雕 · 零蓝紫）
+- **视觉风格**：统一采用 **Apple iOS 3D 实体微浮雕**风格——饱满圆润几何、哑光陶瓷 / 磨砂亚克力触感、左上 45° 柔和棚拍光、顶部微高光倒角、柔和环境光遮蔽（AO）与带色相的接触投影，正视图（无透视畸变），方圆倒角统一 `26.5%`（`--icon-radius`）。
+- **色彩红线（严格禁用蓝、紫）**：系统应用图标与设置页图标（`.set-ic` / `.perm-ic`）**严禁使用任何蓝色或紫色**（含天蓝、钴蓝、青蓝、靛蓝、紫罗兰、薰衣草及偏蓝枪灰），仅使用高饱和暖色、自然植绿与纯净中性色（翡翠绿、向日葵金黄、活力橘橙、珊瑚红、玫粉、珍珠白、中性银灰、中性炭黑）。
+- **7 枚系统应用图标（`src/icons/sys/*.png`，`256×256` 满出血方图）**：
+  - **启动台（`launchpad.png`）**：珍珠白哑光陶瓷底 + 2×2 饱满彩色 3D 方块（翡翠绿 / 金黄 / 玫粉 / 橘橙）。
+  - **网页商店（`store.png`）**：珍珠白哑光陶瓷底 + 珊瑚红 3D 购物袋 + 纯白微浮雕地球线框。
+  - **小组件库（`widgets.png`）**：暖琥珀金黄底 + 左侧纯白竖条 + 右上翡翠绿 + 右下珊瑚红 3D 磁贴。
+  - **历史记录（`history.png`）**：活力橘橙底 + 纯白 3D 陶瓷表盘 + 中性炭黑与橙红圆润指针。
+  - **下载（`downloads.png`）**：翡翠绿底 + 纯白 3D 圆润向下箭头与托盘。
+  - **设置（`settings.png`）**：中性珍珠银金属底 + 中性炭黑凹槽圆井 + 拉丝白 8 齿圆润齿轮。
+  - **回收站（`trash.png`）**：中性浅银陶瓷底 + 饱满拉丝白竖纹圆筒回收箱。
+- **设置页图标（`.set-ic` / `.perm-ic`）**：
+  - 统一使用 `155deg` 三段式陶瓷渐变 + 左上 45° 径向高光（`::before`）+ 顶部内白高光与底部内压暗阴影，内部 SVG 符号附带微弱 `drop-shadow` 形成浮雕立体感。
+  - 浅陶瓷底徽章（`.is-light`，如桌面、关于）使用珍珠白/珍珠银底搭配暖橙或炭黑符号，呼应 Dock 浅底系统图标。
+
+## 5. 动效规范
+- **标准缓出**：`--ease: cubic-bezier(.22, 1, .36, 1)`（透明、展开、颜色过渡，`160ms–240ms`）。
+- **弹性回弹**：`--spring: cubic-bezier(.22, 1.25, .36, 1)`（按钮按压、弹层进场、开关透镜，`200ms–340ms`）。
+- **图标弹跳**：`--icon-pop: cubic-bezier(.34, 1.4, .64, 1)`（桌面图标、启动台、工作区磁贴 hover）。
+- **按压反馈**：所有可点击按钮/胶囊 `:active` 统一微缩 `scale(.94–.96)`，时长 `80ms–90ms`。
+- **无障碍兜底**：全局遵守 `@media (prefers-reduced-motion: reduce)`，将动画与过渡压缩至 `0.01ms`。
+
+## 6. AI 交互与悬浮小窗规范
+- **形态原则**：AI 助理默认采用**可拖拽、可 8 向缩放、可平铺切换的独立悬浮小窗（PiP）**，不做成死板固定侧边栏；收起后可化为桌面右下角胶囊（与 Muse 胶囊等宽等高 `124px × 38px`）。
+- **零配置直达**：顶部工具栏常驻 AI 入口，不额外提供“隐藏入口开关”；未配置 API Key 时点击入口直接跳转设置页配置，不弹空白报错窗。
+- **对话交互范式（参考 Ant Design X RICH）**：
+  - **Awakening**：空会话展示欢迎卡 + 2×2 分色快捷指令卡（`.ag-prompt-card`），卡片进场带 `60ms` 阶梯延迟。
+  - **Input**：底部 `Sender` 集成模型实时下拉（从服务商 `/models` 接口拉取，不硬编码死列表）、`/` 斜杠指令面板、`Attachments` 单次当前页快照引用卡片。
+  - **Process**：推理过程折叠展示（`Think`），工具调用按纵向时间轴展示（`ThoughtChain`，带运行态脉冲/耗时/目标窗口标签）。
+  - **Output**：Markdown 气泡 + 代码块复制 + 气泡底部复制/重试操作条 + 按日期分组的历史会话侧栏。
+- **隐私与隔离标识**：AI 托管窗口统一青色外框；触发登录/2FA/验证码时切为琥珀色等待态（`.is-waiting-user`）并弹出人工接管横幅；录制态切为红色脉冲外框（`.is-recording`）。
+
+## 7. 国际化（i18n）与 RTL 布局规范
+- 所有可见文案走 `t('key')` 或 `data-i18n*`，三语词库（`zh-CN` / `zh-TW` / `en-US`）同步维护，通过 `npm run check:i18n` 零硬编码门禁。
+- `.setrow` 允许弹性换行，左侧 `.set-lbl` 必须 `min-width: 0; overflow-wrap: anywhere` 防止德语等长词撑破布局。
+- `html[dir="rtl"]` 下自动镜像侧边栏、设置行、返回/展开箭头；URL、IP、端口、Token、代码块强制 `direction: ltr; unicode-bidi: isolate`。
+
+## 8. UI 变更交付自检清单
+1. 浅色与深色模式（`body.dark`）均已核对，无文字低对比或硬编码白底。
+2. 设置页新增控件复用 `.setgroup` / `.setrow` / `.gswitch` / `.gselect`，未违反 `R-UI-01` 且开关切换未重绘 DOM。
+3. 独立无边框窗口保持 `setBorderRadius(14)`（`R-MAC-01`）。
+4. 运行 `npm run check` 与 `npm run smoke:visual` 确认无像素偏移与圆角裁切异常。

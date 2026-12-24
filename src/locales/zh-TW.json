@@ -260,9 +260,9 @@
     "welcomeDesc": "基於隔離容器的瀏覽器個人助理，幫你讀頁、檢索與自動操作。",
     "promptsHeading": "試試這樣問我",
     "prompt1Title": "總結目前分頁",
-    "prompt1Desc": "單次投餵目前網頁，提煉核心重點",
+    "prompt1Desc": "總結這一頁的核心內容",
     "prompt2Title": "開啟網頁檢索",
-    "prompt2Desc": "在隔離容器開啟網站並提取資訊",
+    "prompt2Desc": "幫我開啟網站並查找資料",
     "prompt3Title": "提取結構重點",
     "prompt3Desc": "將目前網頁資訊整理為清單或對比",
     "prompt4Title": "協助填表操作",
@@ -340,12 +340,41 @@
     "memoryClearedToast": "記憶檔案已清空",
     "defaultRobotAvatar": "預設動態頭像",
     "uploadCustomAvatar": "上傳圖片",
-    "museStatusReady": "{name} 正在隔離容器中待命",
-    "museStatusRunning": "{name} 正在思考與執行中…",
+    "museStatusReady": "已就緒",
+    "museStatusRunning": "處理中…",
     "museInputPlaceholder": "傳送訊息、上傳檔案或圖片…",
     "uploadFileTitle": "上傳檔案或圖片",
     "analyzeAttachmentPrompt": "請檢視並分析我附加的內容",
-    "sugOpenFill": "開啟 https://"
+    "notifyReplyReady": "{name} 已回覆，點擊桌面頭像檢視",
+    "assistantDisabledToast": "已關閉內建 AI 助理",
+    "sugOpenFill": "開啟 https://",
+    "statusConnected": "已連線 · {model}",
+    "statusUnconfiguredShort": "未配置",
+    "providerUnconfiguredTag": "（未配置）",
+    "personaLabel": "助理人設",
+    "personaCustom": "自訂…",
+    "editPromptBtn": "編輯提示詞",
+    "promptSheetTitle": "自訂系統提示詞",
+    "memorySubtitle": "助理會記住你的偏好，保存在本機",
+    "memoryRowLabel": "助理記憶",
+    "memoryEntries": "已有 {count} 條",
+    "memoryViewEdit": "檢視 / 編輯",
+    "streamingLabel": "逐字顯示回覆",
+    "wakeShortcutLabel": "喚出快速鍵",
+    "shortcutSheetTitle": "設定喚出快速鍵",
+    "shortcutSheetHint": "按下新的組合鍵立即生效，按 Esc 取消",
+    "customBaseUrlLabel": "服務位址",
+    "editProfileBtn": "名稱與頭像",
+    "profileSheetTitle": "助理名稱與頭像",
+    "providerCustomShort": "自訂",
+    "editApiKeyBtn": "修改",
+    "resetApiKeyBtn": "重設",
+    "apiKeySheetTitle": "修改 API Key",
+    "sessionsClearConfirm": "確定要清空全部歷史對話嗎？此操作無法復原。",
+    "timeJustNow": "剛剛",
+    "timeMinsAgo": "{n}分鐘前",
+    "timeHoursAgo": "{n}小時前",
+    "timeDaysAgo": "{n}天前"
   },
   "settings": {
     "searchPlaceholder": "搜尋設定…",
@@ -449,7 +478,9 @@
       "customDohUrl": "自訂 DoH 位址",
       "httpsFirst": "始終優先使用 HTTPS",
       "proxyManualPrefix": "手動代理 · {proxy}",
-      "proxySystemPrefix": "跟隨系統 · {summary}"
+      "proxySystemPrefix": "跟隨系統 · {summary}",
+      "customProxySubtitle": "留空則跟隨系統代理",
+      "customProxyExample": "例如 127.0.0.1:7897"
     },
     "aiPerms": {
       "parentProfiles": "多帳號隔離容器",
@@ -747,7 +778,10 @@
       "toastRoleStandard": "已設為一般外掛（可讀取目前頁面）",
       "toastSidePanelOn": "已開啟擴充小窗",
       "toastSidePanelOff": "已關閉擴充小窗",
-      "toastIdCopied": "已複製擴充 ID"
+      "toastIdCopied": "已複製擴充 ID",
+      "aiContainerSubtitle": "開啟後，已安裝的外掛也會在 AI 隔離視窗中執行",
+      "discoverTitle": "發現更多實用外掛",
+      "discoverDesc": "前往 Panvo 商店瀏覽精選翻譯、劃詞、效率與 AI 擴充功能，一鍵安裝。"
     },
     "muse": {
       "back": "AI 協同",
@@ -1065,7 +1099,10 @@
       "manageWidgets": "管理桌面小工具",
       "desktopLayout": "桌面版面",
       "resetDefaultLayout": "恢復預設版面",
-      "clearDesktop": "清空桌面"
+      "clearDesktop": "清空桌面",
+      "sizeSmall": "小",
+      "sizeLarge": "大",
+      "layoutActionPlaceholder": "佈局操作…"
     },
     "browser": {
       "badgeAuto": "自動模式",
@@ -1104,7 +1141,10 @@
       "loginPersistence": "登入狀態持久化",
       "enabledBadge": "已開啟",
       "diskCache": "網頁磁碟快取",
-      "clearCacheBtn": "清除快取"
+      "clearCacheBtn": "清除快取",
+      "sleepingSubtitle": "目前 {count} 個視窗休眠中",
+      "preloadFrequent": "預載入常用網站",
+      "secSiteCache": "站點與快取"
     },
     "ai": {
       "activeWindowsTitle": "活躍 AI 協同視窗",
@@ -1145,7 +1185,20 @@
       "min30": "30 分鐘",
       "hour1": "1 小時",
       "defaultAiContainerData": "AI 預設隔離容器資料",
-      "clearNowBtn": "立即清理"
+      "clearNowBtn": "立即清理",
+      "connDetailsBtn": "接入詳情",
+      "connDetailsTitle": "本機 MCP 接入詳情",
+      "advancedBtn": "進階設定",
+      "advancedTitle": "MCP 進階設定",
+      "tokenGenerated": "已產生",
+      "tokenManageBtn": "檢視 / 重設",
+      "tokenSheetTitle": "主存取權杖",
+      "aiTokensRow": "AI 權杖",
+      "endpointLabel": "本機服務位址",
+      "copyEndpoint": "複製位址",
+      "endpointCopied": "已複製本機服務位址",
+      "revealToken": "顯示完整權杖",
+      "hideToken": "隱藏權杖"
     },
     "notifications": {
       "styleAlert": "提醒",
@@ -1261,7 +1314,10 @@
       "setPin": "設定密碼",
       "secSecurityPerms": "安全與權限控制",
       "view": "檢視",
-      "secWebPerms": "網頁權限原則"
+      "secWebPerms": "網頁權限原則",
+      "secFilterContainer": "依 AI 隔離容器篩選",
+      "containerFilter": "隔離容器篩選",
+      "allAiContainers": "全部 AI 隔離容器"
     },
     "permissions": {
       "secNetCal": "網路與行事曆",
@@ -1302,7 +1358,14 @@
       "githubRepo": "GitHub 儲存庫",
       "issues": "問題回報 (Issues)",
       "feedbackEmail": "問題回報信箱",
-      "copy": "複製"
+      "copy": "複製",
+      "systemInfo": "系統資訊",
+      "systemInfoTitle": "系統與核心資訊",
+      "openDirBtn": "打開",
+      "checkedJustNow": "剛剛檢查",
+      "checkedMinsAgo": "{mins} 分鐘前檢查",
+      "checkedHoursAgo": "{hours} 小時前檢查",
+      "upToDateShort": "已是最新"
     },
     "actions": {
       "engineSwitched": "預設搜尋引擎已切換為 {name}",
@@ -1553,7 +1616,14 @@
     "deleteFailed": "刪除失敗：{error}",
     "permDeleteTitle": "永久刪除",
     "permDeleteConfirm": "永久刪除「{title}」？",
-    "emptyConfirmTitle": "清空回收站"
+    "emptyConfirmTitle": "清空回收站",
+    "timeJustNow": "剛剛",
+    "timeMinsAgo": "{n} 分鐘前",
+    "timeHoursAgo": "{n} 小時前",
+    "timeDaysAgo": "{n} 天前",
+    "srcDesktop": "來自桌面",
+    "srcLaunchpad": "來自啟動台",
+    "srcExtensions": "來自擴充功能"
   },
   "plural": {
     "items_other": "{count} 個項目",
@@ -2051,7 +2121,9 @@
     "toastCleanedDay": "已清理今日瀏覽記錄",
     "confirmClearTitle": "清空瀏覽歷史",
     "confirmClearMsg": "確認永久清空全部瀏覽歷史記錄？",
-    "toastClearedAll": "瀏覽歷史已清空"
+    "toastClearedAll": "瀏覽歷史已清空",
+    "accountAiOpened": "AI 開啟",
+    "accountAiOpenedTip": "由 AI 助理自動開啟的網頁"
   },
   "downloads": {
     "etaSec": "剩餘 {sec} 秒",
@@ -2100,7 +2172,8 @@
     "deleteFile": "刪檔案",
     "retryTitle": "重新下載",
     "retry": "重試",
-    "empty": "暫無下載記錄"
+    "empty": "暫無下載記錄",
+    "moreActions": "更多操作"
   },
   "desktop": {
     "widget": {
@@ -2434,7 +2507,12 @@
       "refTitle": "重新整理天氣",
       "refreshingToast": "正在重新整理天氣…",
       "citySwitched": "天氣城市已切換為 {city}",
-      "cityAuto": "已切換為自動定位天氣"
+      "cityAuto": "已切換為自動定位天氣",
+      "previewCity": "台北",
+      "previewDesc": "晴",
+      "previewToday": "今天",
+      "previewTomorrow": "明天",
+      "previewDay3": "後天"
     },
     "media": {
       "quick": {

@@ -31,6 +31,7 @@ function renderHistoryApp(body){
   const hist=allHist.map((h,origIdx)=>h&&!isPrivateHistoryUrl(h.url)?{...h,_origIdx:origIdx,accountKey:h.accountKey||(h.aiManaged?'ai':(h.profileId?'prof:'+h.profileId:'default'))}:null).filter(Boolean);
   const shList=getSearchHistory();
   const hostOf=u=>{try{return new URL(u).hostname.replace(/^www\./,'')}catch{return t('history.otherHost')}};
+  const displayUrlOf=u=>{try{const o=new URL(u);const h=o.hostname.replace(/^www\./,'');const p=(o.pathname||'')+(o.search||'');return p&&p!=='/'?(h+p.replace(/\/$/,'')):h}catch{return String(u||'').replace(/^https?:\/\//i,'').replace(/^www\./i,'').replace(/\/$/,'')}};
   const fmtHM=(ts,showDate=false)=>{
     if(!ts)return '';
     const d=new Date(ts);
@@ -64,7 +65,7 @@ function renderHistoryApp(body){
           <div style="font-size:11px;font-weight:600;color:var(--muted);padding:0 10px 2px">${esc(t('history.quickClean'))}</div>
           <button id="ha-c1h">${esc(t('history.clean1h'))}</button>
           <button id="ha-cday">${esc(t('history.cleanDay'))}</button>
-          <button id="ha-call">${esc(t('history.cleanAll'))}</button>
+          <button id="ha-call" class="danger">${esc(t('history.cleanAll'))}</button>
         </div>
       </div>
       <div class="ha-main">
@@ -89,7 +90,7 @@ function renderHistoryApp(body){
           <div class="ha-row" data-u="${esc(h.url)}" data-t="${esc(h.title||'')}" data-idx="${h._idx}">
             ${histSelectMode?`<input type="checkbox" class="ha-chk" data-cidx="${h._idx}" ${histSelected.has(h._idx)?'checked':''}>`:''}
             ${tileHTML(h.title||hostOf(h.url),h.url)}
-            <div class="ha-meta"><div class="ha-t">${esc(h.title||h.url)}${h.accountKey!=='default'?`<span class="perm-st ${h.accountKey==='ai'?'ok':'sys'}" style="margin-left:6px;font-size:10px;padding:1px 6px;vertical-align:middle">${esc(h.accountLabel||(h.accountKey==='ai'?t('history.accountAi'):t('history.accountCustom')))}</span>`:''}</div><div class="ha-u">${esc(hostOf(h.url))} · ${esc(h.url)}</div></div>
+            <div class="ha-meta"><div class="ha-t">${esc(h.title||h.url)}${h.accountKey!=='default'?`<span class="perm-st ${h.accountKey==='ai'?'ok':'sys'}" style="margin-left:6px;font-size:10px;padding:1px 6px;vertical-align:middle"${h.accountKey==='ai'?` title="${esc(t('history.accountAiOpenedTip'))}"`:''}>${esc(h.accountKey==='ai'?t('history.accountAiOpened'):(h.accountLabel||t('history.accountCustom')))}</span>`:''}</div><div class="ha-u" title="${esc(h.url)}">${esc(displayUrlOf(h.url))}</div></div>
             <span class="ha-tm">${fmtHM(h.at||h.time,k!=='today')}</span>
             ${histSelectMode?'':`<button class="ha-del" data-didx="${h._idx}" title="${esc(t('history.deleteItemTitle'))}">×</button>`}
           </div>`).join('')}
@@ -304,37 +305,91 @@ function renderDownloadsApp(body){
     await api.downloadClear();
     toast(t('downloads.toastClearedDone'));
   });
+  const runDlAction=async(act,id,p='')=>{
+    if(act==='pause'){await api.downloadPause(id)}
+    else if(act==='resume'){
+      const r=await api.downloadResume(id);
+      if(r&&r.mode==='restarted')toast(t('downloads.toastRestarted'));
+      else if(!r?.ok)toast(t('downloads.toastResumeFail'));
+    }
+    else if(act==='cancel'){await api.downloadCancel(id);toast(t('downloads.toastCancelled'))}
+    else if(act==='open'){
+      const r=await api.downloadOpen(p);
+      if(!r?.ok)toast(r?.error||t('downloads.toastOpenFail'));
+    }
+    else if(act==='show'){if(p)api.showFile(p)}
+    else if(act==='remove'){
+      await api.downloadRemove(id,false);
+      toast(t('downloads.toastRecordRemoved'));
+    }
+    else if(act==='delete-file'){
+      const rec=(store.downloads||[]).find(x=>String(x.id)===String(id));
+      const fname=rec?.name||t('downloads.fileFallback');
+      confirmDlg(t('downloads.confirmDeleteTitle'),t('downloads.confirmDeleteMsg',{name:fname}),async()=>{
+        const r=await api.downloadRemove(id,true);
+        if(r?.ok)toast(r.fileDeleted?t('downloads.toastFileDeleted'):t('downloads.toastFileMissingRemoved'));
+        else toast(r?.error||t('downloads.toastDeleteFail'));
+      });
+    }
+  };
+  const buildDlMenuItems=d=>{
+    if(!d)return [];
+    const isPaused=d.state==='paused'||!!d.paused;
+    const isProg=d.state==='progressing'&&!isPaused;
+    const isDone=d.state==='completed';
+    const items=[];
+    if(isProg){
+      items.push([t('downloads.pause'),()=>runDlAction('pause',d.id),'pause']);
+      items.push([t('downloads.cancel'),()=>runDlAction('cancel',d.id),'x']);
+    }else if(isPaused){
+      items.push([t('downloads.resume'),()=>runDlAction('resume',d.id),'play']);
+      items.push([t('downloads.cancel'),()=>runDlAction('cancel',d.id),'x']);
+    }else if(isDone){
+      if(d.path){
+        items.push([t('downloads.openFile'),()=>runDlAction('open',d.id,d.path),'external-link']);
+        items.push([api?.platform==='win32'?t('downloads.showWin'):t('downloads.showMac'),()=>runDlAction('show',d.id,d.path),'folder-open']);
+      }
+      items.push(null);
+      items.push([t('downloads.removeRecord'),()=>runDlAction('remove',d.id),'x']);
+      if(d.path)items.push([t('downloads.deleteFile'),()=>runDlAction('delete-file',d.id,d.path),'trash-2']);
+    }else{
+      if(d.url)items.push([t('downloads.retry'),()=>runDlAction('resume',d.id),'rotate-cw']);
+      items.push([t('downloads.removeRecord'),()=>runDlAction('remove',d.id),'x']);
+    }
+    return items;
+  };
   body.querySelectorAll('[data-dl-act]').forEach(btn=>{
-    btn.onclick=async e=>{
+    btn.onclick=e=>{
       e.stopPropagation();
-      const act=btn.dataset.dlAct,id=btn.dataset.dlId,p=btn.dataset.dlPath||'';
-      if(act==='pause'){await api.downloadPause(id)}
-      else if(act==='resume'){
-        const r=await api.downloadResume(id);
-        if(r&&r.mode==='restarted')toast(t('downloads.toastRestarted'));
-        else if(!r?.ok)toast(t('downloads.toastResumeFail'));
-      }
-      else if(act==='cancel'){await api.downloadCancel(id);toast(t('downloads.toastCancelled'))}
-      else if(act==='open'){
-        const r=await api.downloadOpen(p);
-        if(!r?.ok)toast(r?.error||t('downloads.toastOpenFail'));
-      }
-      else if(act==='show'){if(p)api.showFile(p)}
-      else if(act==='remove'){
-        await api.downloadRemove(id,false);
-        toast(t('downloads.toastRecordRemoved'));
-      }
-      else if(act==='delete-file'){
-        const rec=(store.downloads||[]).find(x=>String(x.id)===String(id));
-        const fname=rec?.name||t('downloads.fileFallback');
-        confirmDlg(t('downloads.confirmDeleteTitle'),t('downloads.confirmDeleteMsg',{name:fname}),async()=>{
-          const r=await api.downloadRemove(id,true);
-          if(r?.ok)toast(r.fileDeleted?t('downloads.toastFileDeleted'):t('downloads.toastFileMissingRemoved'));
-          else toast(r?.error||t('downloads.toastDeleteFail'));
-        });
-      }
+      runDlAction(btn.dataset.dlAct,btn.dataset.dlId,btn.dataset.dlPath||'');
     };
   });
+  body.querySelectorAll('[data-dl-more]').forEach(btn=>{
+    btn.onclick=e=>{
+      e.stopPropagation();
+      const d=(store.downloads||[]).find(x=>String(x.id)===String(btn.dataset.dlMore));
+      const items=buildDlMenuItems(d);
+      if(items.length)ctxMenu(e,items);
+    };
+  });
+  body.querySelectorAll('.dl-row').forEach(row=>{
+    row.oncontextmenu=e=>{
+      e.preventDefault();
+      const d=(store.downloads||[]).find(x=>String(x.id)===String(row.dataset.id));
+      const items=buildDlMenuItems(d);
+      if(items.length)ctxMenu(e,items);
+    };
+  });
+}
+function dlIconName(name){
+  const ext=(String(name||'').split('.').pop()||'').toLowerCase();
+  if(['dmg','pkg','exe','msi','deb','rpm','appimage'].includes(ext))return 'package';
+  if(['zip','rar','7z','tar','gz','tgz','bz2','xz'].includes(ext))return 'archive';
+  if(['pdf','doc','docx','txt','md','rtf','xls','xlsx','ppt','pptx','csv'].includes(ext))return 'file-text';
+  if(['js','ts','jsx','tsx','json','html','css','py','sh','yml','yaml','xml','sql','go','rs','c','cpp','h','java'].includes(ext))return 'code-2';
+  if(['png','jpg','jpeg','gif','webp','svg','bmp','ico','heic'].includes(ext))return 'image';
+  if(['mp4','mov','mkv','webm','avi','mp3','wav','flac','m4a','aac'].includes(ext))return 'play-circle';
+  return 'file';
 }
 function downloadsHTML(list){
   return list.map(d=>{
@@ -345,36 +400,31 @@ function downloadsHTML(list){
     const isInterrupted=d.state==='interrupted';
     const hasTotal=(d.total||0)>0;
     const pct=hasTotal?Math.min(100,Math.round((d.received||0)/d.total*100)):(isDone?100:0);
-    const szText=hasTotal?`${fmtDlBytes(d.received)} / ${fmtDlBytes(d.total)}`:fmtDlBytes(d.received);
+    const szText=isDone?fmtDlBytes(d.total||d.received):(hasTotal?`${fmtDlBytes(d.received)} / ${fmtDlBytes(d.total)}`:fmtDlBytes(d.received));
     const spdText=isProg&&d.speed>0?`${fmtDlBytes(d.speed)}/s`:'';
     const etaText=isProg&&hasTotal&&d.speed>0?fmtDlEta(d.total-d.received,d.speed):'';
     const icCls=isProg?'active':isPaused?'paused':isDone?'done':'err';
     const tagCls=icCls;
     const pctStr=hasTotal?pct+'%':'';
-    const tagText=isProg?t('downloads.stateDownloading',{pct:pctStr}).trim():isPaused?t('downloads.statePaused',{pct:pctStr}).trim():isDone?t('downloads.stateDone'):isCancelled?t('downloads.stateCancelled'):isInterrupted?t('downloads.stateInterrupted'):esc(d.state);
+    const tagText=isProg?t('downloads.stateDownloading',{pct:pctStr}).trim():isPaused?t('downloads.statePaused',{pct:pctStr}).trim():isDone?'':isCancelled?t('downloads.stateCancelled'):isInterrupted?t('downloads.stateInterrupted'):esc(d.state);
     const barCls=isPaused?' paused':(isCancelled||isInterrupted)?' err':'';
+    const moreBtn=`<button class="dl-btn dl-more" data-dl-more="${esc(d.id)}" title="${esc(t('downloads.moreActions'))}">${svg('more-horizontal',14)}</button>`;
     let acts='';
     if(isProg){
-      acts=`<button class="dl-btn warn" data-dl-act="pause" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.pauseTitle'))}">${svg('pause',13)}<span>${esc(t('downloads.pause'))}</span></button>
-            <button class="dl-btn danger" data-dl-act="cancel" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.cancelTitle'))}">${svg('x',13)}<span>${esc(t('downloads.cancel'))}</span></button>`;
+      acts=`<button class="dl-btn warn" data-dl-act="pause" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.pauseTitle'))}">${svg('pause',13)}<span>${esc(t('downloads.pause'))}</span></button>${moreBtn}`;
     }else if(isPaused){
-      acts=`<button class="dl-btn primary" data-dl-act="resume" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.resumeTitle'))}">${svg('play',13)}<span>${esc(t('downloads.resume'))}</span></button>
-            <button class="dl-btn danger" data-dl-act="cancel" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.cancelTitle'))}">${svg('x',13)}<span>${esc(t('downloads.cancel'))}</span></button>`;
+      acts=`<button class="dl-btn primary" data-dl-act="resume" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.resumeTitle'))}">${svg('play',13)}<span>${esc(t('downloads.resume'))}</span></button>${moreBtn}`;
     }else if(isDone){
-      acts=`${d.path?`<button class="dl-btn primary" data-dl-act="open" data-dl-id="${esc(d.id)}" data-dl-path="${esc(d.path)}" title="${esc(t('downloads.openFileTitle'))}">${svg('external-link',13)}<span>${esc(t('downloads.openFile'))}</span></button>
-            <button class="dl-btn" data-dl-act="show" data-dl-id="${esc(d.id)}" data-dl-path="${esc(d.path)}" title="${esc(api?.platform==='win32'?t('downloads.showWinTitle'):t('downloads.showMacTitle'))}">${svg('folder-open',13)}<span>${esc(api?.platform==='win32'?t('downloads.showWin'):t('downloads.showMac'))}</span></button>`:''}
-            <button class="dl-btn" data-dl-act="remove" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.removeRecordTitle'))}"><span>${esc(t('downloads.removeRecord'))}</span></button>
-            ${d.path?`<button class="dl-btn danger" data-dl-act="delete-file" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.deleteFileTitle'))}">${svg('trash-2',13)}<span>${esc(t('downloads.deleteFile'))}</span></button>`:''}`;
+      acts=`${d.path?`<button class="dl-btn primary" data-dl-act="open" data-dl-id="${esc(d.id)}" data-dl-path="${esc(d.path)}" title="${esc(t('downloads.openFileTitle'))}">${svg('external-link',13)}<span>${esc(t('downloads.openFile'))}</span></button>`:''}${moreBtn}`;
     }else{
-      acts=`${d.url?`<button class="dl-btn primary" data-dl-act="resume" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.retryTitle'))}">${svg('rotate-cw',13)}<span>${esc(t('downloads.retry'))}</span></button>`:''}
-            <button class="dl-btn" data-dl-act="remove" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.removeRecordShortTitle'))}"><span>${esc(t('downloads.removeRecord'))}</span></button>`;
+      acts=`${d.url?`<button class="dl-btn primary" data-dl-act="resume" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.retryTitle'))}">${svg('rotate-cw',13)}<span>${esc(t('downloads.retry'))}</span></button>`:''}${moreBtn}`;
     }
     return `<div class="dl-row" data-id="${esc(d.id)}">
-      <div class="dl-ic ${icCls}">${svg(isDone?'check-circle-2':isPaused?'pause-circle':isProg?'file-down':'alert-circle',18)}</div>
+      <div class="dl-ic ${icCls}">${svg(isDone?dlIconName(d.name):isPaused?'pause-circle':isProg?'file-down':'alert-circle',18)}</div>
       <div style="min-width:0;flex:1">
         <div style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(d.name)}">${esc(d.name)}</div>
         <div class="dl-meta">
-          <span class="dl-tag ${tagCls}">${esc(tagText)}</span>
+          ${tagText?`<span class="dl-tag ${tagCls}">${esc(tagText)}</span>`:''}
           <span>${szText}</span>
           ${spdText?`<span>${spdText}</span>`:''}
           ${etaText?`<span>${etaText}</span>`:''}

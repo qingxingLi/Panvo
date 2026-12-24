@@ -83,10 +83,15 @@ const DEFAULT_AGENT_CONFIG = {
   baseUrl: PROVIDER_PRESETS.deepseek.baseUrl,
   model: PROVIDER_PRESETS.deepseek.defaultModel,
   temperature: 0.3,
-  maxSteps: 15,
+  maxSteps: 0,
   shortcut: 'Shift+CmdOrCtrl+A',
   assistantName: 'Panvo AI',
-  assistantAvatar: 'spark',
+  assistantAvatar: 'robot',
+  personaPreset: 'balanced',
+  customSystemPrompt: '',
+  memoryEnabled: true,
+  streamingEffect: true,
+  autoAttachPage: false,
   encryptedApiKey: '',
   keyHint: '',
 };
@@ -113,10 +118,20 @@ function normalizeAgentConfig(raw = {}) {
   const tempNum = Number(src.temperature);
   const temperature = Number.isFinite(tempNum) ? Math.min(2, Math.max(0, Math.round(tempNum * 100) / 100)) : DEFAULT_AGENT_CONFIG.temperature;
   const stepsNum = parseInt(src.maxSteps, 10);
-  const maxSteps = Number.isFinite(stepsNum) ? Math.min(50, Math.max(1, stepsNum)) : DEFAULT_AGENT_CONFIG.maxSteps;
+  const maxSteps = Number.isFinite(stepsNum) && stepsNum > 0 ? Math.min(200, stepsNum) : 0;
   const shortcut = String(src.shortcut || DEFAULT_AGENT_CONFIG.shortcut).trim() || DEFAULT_AGENT_CONFIG.shortcut;
   const assistantName = String(src.assistantName || DEFAULT_AGENT_CONFIG.assistantName).trim().slice(0, 32) || DEFAULT_AGENT_CONFIG.assistantName;
-  const assistantAvatar = String(src.assistantAvatar || DEFAULT_AGENT_CONFIG.assistantAvatar).trim().slice(0, 32) || DEFAULT_AGENT_CONFIG.assistantAvatar;
+  const rawAv = String(src.assistantAvatar || DEFAULT_AGENT_CONFIG.assistantAvatar).trim();
+  const isCustomImg = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawAv);
+  const assistantAvatar = isCustomImg
+    ? rawAv.slice(0, 65536)
+    : (['robot', 'spark', 'orbit', 'bot', 'leaf', 'aurora'].includes(rawAv) ? rawAv : DEFAULT_AGENT_CONFIG.assistantAvatar);
+  const validPersonas = new Set(['balanced', 'researcher', 'coder', 'concise']);
+  const personaPreset = validPersonas.has(src.personaPreset) ? src.personaPreset : DEFAULT_AGENT_CONFIG.personaPreset;
+  const customSystemPrompt = String(src.customSystemPrompt || '').trim().slice(0, 2000);
+  const memoryEnabled = src.memoryEnabled !== undefined ? Boolean(src.memoryEnabled) : DEFAULT_AGENT_CONFIG.memoryEnabled;
+  const streamingEffect = src.streamingEffect !== undefined ? Boolean(src.streamingEffect) : DEFAULT_AGENT_CONFIG.streamingEffect;
+  const autoAttachPage = src.autoAttachPage !== undefined ? Boolean(src.autoAttachPage) : DEFAULT_AGENT_CONFIG.autoAttachPage;
   const encryptedApiKey = typeof src.encryptedApiKey === 'string' && src.encryptedApiKey.startsWith('enc:v1:')
     ? src.encryptedApiKey
     : '';
@@ -130,6 +145,11 @@ function normalizeAgentConfig(raw = {}) {
     shortcut,
     assistantName,
     assistantAvatar,
+    personaPreset,
+    customSystemPrompt,
+    memoryEnabled,
+    streamingEffect,
+    autoAttachPage,
     encryptedApiKey,
     keyHint,
   };
@@ -148,6 +168,11 @@ function toPublicAgentConfig(raw = {}) {
     shortcut: cfg.shortcut,
     assistantName: cfg.assistantName,
     assistantAvatar: cfg.assistantAvatar,
+    personaPreset: cfg.personaPreset,
+    customSystemPrompt: cfg.customSystemPrompt,
+    memoryEnabled: cfg.memoryEnabled,
+    streamingEffect: cfg.streamingEffect,
+    autoAttachPage: cfg.autoAttachPage,
     hasApiKey: Boolean(cfg.encryptedApiKey),
     keyRequired: preset.keyRequired,
     keyHint: cfg.keyHint,
@@ -609,6 +634,56 @@ async function testProviderConnection({
   }
 }
 
+async function fetchProviderModels({ config, apiKey, fetchImpl = globalThis.fetch, timeoutMs = 10000 }) {
+  const cfg = normalizeAgentConfig(config);
+  const preset = getPreset(cfg.provider);
+  const fallback = Array.isArray(preset.models) ? [...preset.models] : [];
+  if (!cfg.baseUrl) {
+    return { ok: false, models: fallback, source: 'fallback', error: 'Base URL 未配置' };
+  }
+  if (preset.keyRequired && !String(apiKey || '').trim()) {
+    return { ok: false, models: fallback, source: 'fallback', error: '尚未配置 API Key' };
+  }
+  const base = cfg.baseUrl.replace(/\/+$/, '');
+  const endpoint = base + '/models';
+  const headers = { Accept: 'application/json' };
+  if (preset.protocol === 'anthropic') {
+    headers['x-api-key'] = apiKey;
+    headers['anthropic-version'] = '2023-06-01';
+  } else if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  if (typeof timer.unref === 'function') timer.unref();
+  try {
+    const resp = await fetchImpl(endpoint, { method: 'GET', headers, signal: ac.signal });
+    if (!resp.ok) {
+      let errText = '';
+      try { errText = await resp.text(); } catch {}
+      const c = classifyProviderError(resp.status, errText);
+      return { ok: false, models: fallback, source: 'fallback', error: scrubSecretFromText(c.message, apiKey) };
+    }
+    const json = await resp.json().catch(() => null);
+    let ids = [];
+    if (Array.isArray(json?.data)) {
+      ids = json.data.map(x => String(x?.id || '').trim()).filter(Boolean);
+    } else if (Array.isArray(json?.models)) {
+      ids = json.models.map(x => String(x?.id || x?.name || '').replace(/^models\//, '').trim()).filter(Boolean);
+    }
+    ids = [...new Set(ids)];
+    if (!ids.length) {
+      return { ok: false, models: fallback, source: 'fallback', error: '接口未返回模型列表' };
+    }
+    return { ok: true, models: ids, source: 'api' };
+  } catch (err) {
+    const msg = err?.name === 'AbortError' ? '拉取模型列表超时' : classifyProviderError(0, '', err).message;
+    return { ok: false, models: fallback, source: 'fallback', error: scrubSecretFromText(msg, apiKey) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 module.exports = {
   PROVIDER_PRESETS,
   DEFAULT_AGENT_CONFIG,
@@ -620,4 +695,5 @@ module.exports = {
   classifyProviderError,
   streamChatCompletion,
   testProviderConnection,
+  fetchProviderModels,
 };

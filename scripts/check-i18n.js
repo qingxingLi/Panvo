@@ -180,6 +180,10 @@ function hasKeyInBase(key) {
   );
 }
 
+const LITERAL_PLACEHOLDER_KEYS = new Set([
+  'settings.general.engineUrlPlaceholder',
+]);
+
 for (const fileRel of codeFiles) {
   const src = fs.readFileSync(path.join(ROOT, fileRel), 'utf8');
   let m;
@@ -190,6 +194,20 @@ for (const fileRel of codeFiles) {
     checkedKeyRefs++;
     if (!hasKeyInBase(key)) {
       errors.push(`[missing-key] ${fileRel} 引用了未定义的 i18n 键: t('${key}')`);
+      continue;
+    }
+    if (!LITERAL_PLACEHOLDER_KEYS.has(key)) {
+      const baseVal = Object.prototype.hasOwnProperty.call(baseFlat, key)
+        ? baseFlat[key]
+        : baseFlat[`${key}_other`];
+      const reqPh = extractPlaceholders(baseVal);
+      if (reqPh.size > 0) {
+        const afterKey = src.slice(m.index + m[0].length, m.index + m[0].length + 40);
+        if (/^\s*\)/.test(afterKey)) {
+          const lineNo = src.slice(0, m.index).split(/\r?\n/).length;
+          errors.push(`[missing-placeholder-arg] ${fileRel}:${lineNo} 调用 t('${key}') 缺少占位符参数 (${[...reqPh].map(p => `{${p}}`).join(', ')})`);
+        }
+      }
     }
   }
   attrRe.lastIndex = 0;

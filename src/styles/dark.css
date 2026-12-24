@@ -97,10 +97,21 @@ body.dark .set-sep{background:linear-gradient(90deg,transparent,rgba(255,255,255
 body.dark .setitem:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.09)}
 body.dark .setitem.on{background:linear-gradient(180deg,#1a8cff,#0070e6);color:#fff;border-color:rgba(255,255,255,.22);box-shadow:0 5px 16px rgba(0,122,255,.36),inset 0 1px 0 rgba(255,255,255,.32)}
 body.dark .setmain{background:transparent}
-body.dark .setgroup{background:linear-gradient(180deg,rgba(46,49,62,.64),rgba(33,35,45,.58));backdrop-filter:blur(22px) saturate(1.5);
- border-color:rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.26),inset 0 1px 0 rgba(255,255,255,.11)}
-body.dark .setrow+.setrow{border-top-color:rgba(255,255,255,.075)}
-body.dark .setrow.link:hover{background:rgba(255,255,255,.055)}
+body.dark .set-nav-bar.scrolled{background:rgba(24,26,34,.78);border-bottom-color:rgba(255,255,255,.09)}
+body.dark .set-nav-pill{background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.07));border-color:rgba(255,255,255,.16);box-shadow:0 4px 14px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.22)}
+body.dark .set-nav-btn{color:#f5f5f7}
+body.dark .set-nav-btn:hover:not(:disabled){background:rgba(255,255,255,.14)}
+body.dark .set-nav-btn:active:not(:disabled){background:rgba(255,255,255,.2)}
+body.dark .setgroup{background:linear-gradient(180deg,rgba(54,58,72,.78),rgba(40,43,54,.72));backdrop-filter:blur(22px) saturate(1.5);
+ border-color:rgba(255,255,255,.14);box-shadow:0 10px 28px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.14)}
+body.dark .setrow+.setrow{border-top-color:rgba(255,255,255,.085)}
+body.dark .setrow.link:hover{background:rgba(255,255,255,.065)}
+body.dark .setrow .gswitch.on{background:linear-gradient(180deg,#30d158,#28b84c);border-color:rgba(74,222,128,.36);box-shadow:inset 0 1px 2px rgba(0,0,0,.2)}
+body.dark .set-sheet-cls{background:rgba(255,255,255,.12);color:rgba(255,255,255,.75)}
+body.dark .set-sheet-cls:hover{background:rgba(255,255,255,.2);color:#fff}
+body.dark .set-sheet-body textarea{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.14);color:#f5f5f7}
+body.dark .set-sheet-body textarea:focus{background:rgba(255,255,255,.11);border-color:rgba(56,152,255,.65)}
+body.dark .ag-inline-av{border-color:rgba(255,255,255,.14)}
 body.dark .set-back{background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.09));border-color:rgba(255,255,255,.18);color:#f5f5f7;box-shadow:inset 0 1px 0 rgba(255,255,255,.16)}
 body.dark .set-back:hover{background:rgba(255,255,255,.22)}
 body.dark .setmain .set-in,body.dark .setmain .set-sel{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.15);color:#f5f5f7;box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}

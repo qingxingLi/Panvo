@@ -1,0 +1,613 @@
+'use strict';
+
+// Panvo Built-in AI Assistant — Native WebContentsView Floating Panel & Minimized Orb
+// Mirrors Muse's WebContentsView overlay architecture so both the floating AI window
+// and the minimized orb pill float cleanly above full-width live web pages with zero flicker.
+
+const path = require('node:path');
+let _electron = {};
+try { _electron = require('electron'); } catch {}
+const { WebContentsView, ipcMain, screen } = _electron;
+
+const ORB_W_MIN = 124;
+const ORB_W_MAX = 196;
+const ORB_H = 38;
+const PANEL_DEF_W = 396;
+const PANEL_DEF_H = 590;
+
+function buildRobotSvg() {
+  return `<svg class="robot-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 420">
+    <defs>
+      <linearGradient id="rf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3F4754"/><stop offset="32%" stop-color="#1E242D"/><stop offset="70%" stop-color="#13171D"/><stop offset="100%" stop-color="#2E3540"/></linearGradient>
+      <linearGradient id="rs" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#F8FAFC"/><stop offset="55%" stop-color="#E2E8F0"/><stop offset="100%" stop-color="#CBD5E1"/></linearGradient>
+      <linearGradient id="re" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0F172A"/></linearGradient>
+      <linearGradient id="rsh" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#fff" stop-opacity="0"/><stop offset="50%" stop-color="#fff" stop-opacity=".45"/><stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient>
+      <clipPath id="rc"><rect x="81" y="131" width="258" height="138" rx="31"/></clipPath>
+    </defs>
+    <g class="rh-float">
+      <rect x="72" y="122" width="276" height="156" rx="38" fill="url(#rs)" stroke="url(#rf)" stroke-width="11"/>
+      <rect x="82" y="132" width="256" height="136" rx="30" fill="none" stroke="#FFF" stroke-width="2.5" opacity=".78"/>
+      <g clip-path="url(#rc)">
+        <g class="rh-look"><g class="rh-blink">
+          <rect x="143" y="164" width="28" height="44" rx="14" fill="url(#re)"/>
+          <circle cx="152" cy="177" r="4.4" fill="#FFF" opacity=".94"/>
+          <rect x="249" y="164" width="28" height="44" rx="14" fill="url(#re)"/>
+          <circle cx="258" cy="177" r="4.4" fill="#FFF" opacity=".94"/>
+        </g></g>
+        <path d="M 181 226 Q 210 245 239 226" fill="none" stroke="#334155" stroke-width="8" stroke-linecap="round"/>
+        <rect class="rh-sheen" x="72" y="112" width="90" height="176" fill="url(#rsh)"/>
+      </g>
+    </g>
+  </svg>`;
+}
+
+function buildOrbHtml() {
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><style>
+    *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;font-family:-apple-system,"SF Pro Text","PingFang SC",sans-serif}
+    html,body{width:100%;height:100%;overflow:hidden;background:transparent}
+    .pill{position:relative;width:100%;height:100%;border-radius:19px;cursor:pointer;
+      display:flex;align-items:center;gap:7px;padding:4px 12px 4px 4px;
+      background:rgba(58,54,48,.88);border:1px solid rgba(255,255,255,.22);
+      box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:opacity .18s ease,background .15s,transform .18s cubic-bezier(.22,1,.36,1)}
+    .pill:hover{background:rgba(68,64,58,.94)}
+    .pill.dimmed{opacity:.28}
+    .pill.dimmed:hover{opacity:.96}
+    .pill.pop{animation:orb-pop .24s cubic-bezier(.22,1,.36,1)}
+    @keyframes orb-pop{0%{opacity:0;transform:scale(.76) translateY(4px)}100%{opacity:1;transform:scale(1) translateY(0)}}
+    .pill.busy{border-color:rgba(96,165,250,.7)}
+    .orb-wrap{position:relative;width:30px;height:30px;flex:none}
+    .orb{width:30px;height:30px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.14)}
+    .orb img{width:100%;height:100%;object-fit:cover;display:block}
+    .orb .robot-svg{width:30px;height:30px;display:block}
+    .rh-float{animation:bob 3.2s ease-in-out infinite;transform-origin:210px 200px}
+    .rh-blink{animation:blink 3.8s ease-in-out infinite;transform-origin:210px 186px}
+    .rh-look{animation:look 6.4s ease-in-out infinite}
+    .rh-sheen{animation:sheen 4.6s ease-in-out infinite}
+    @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+    @keyframes blink{0%,44%,49%,86%,91%,100%{transform:scaleY(1)}46.5%,88.5%{transform:scaleY(.08)}}
+    @keyframes look{0%,20%,100%{transform:translateX(0)}32%,44%{transform:translateX(10px)}62%,74%{transform:translateX(-10px)}}
+    @keyframes sheen{0%,18%{transform:translateX(-220px) skewX(-20deg);opacity:0}26%{opacity:1}48%{transform:translateX(420px) skewX(-20deg);opacity:0}100%{transform:translateX(420px) skewX(-20deg);opacity:0}}
+    .badge{position:absolute;top:-2px;right:-3px;min-width:15px;height:15px;padding:0 4px;border-radius:8px;
+      background:#ff3b30;color:#fff;font-size:10px;font-weight:700;line-height:12px;
+      display:none;align-items:center;justify-content:center;
+      border:1.5px solid rgba(58,54,48,.94);pointer-events:none;z-index:2}
+    .badge.show{display:flex}
+    .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  </style></head><body>
+    <div class="pill" id="pill">
+      <div class="orb-wrap">
+        <div class="orb" id="orb">${buildRobotSvg()}</div>
+        <span class="badge" id="badge"></span>
+      </div>
+      <span class="lbl" id="lbl">Panvo</span>
+    </div>
+    <script>
+      const pill = document.getElementById('pill');
+      const orb = document.getElementById('orb');
+      const lbl = document.getElementById('lbl');
+      const badge = document.getElementById('badge');
+      const robotHtml = ${JSON.stringify(buildRobotSvg())};
+      window.__panvoAgentOrbPop = () => {
+        pill.classList.remove('pop');
+        void pill.offsetWidth;
+        pill.classList.add('pop');
+      };
+      window.__panvoAgentOrbUpdate = (st) => {
+        if (!st) return;
+        lbl.textContent = st.name || 'Panvo';
+        pill.classList.toggle('busy', Boolean(st.busy));
+        pill.classList.toggle('dimmed', Boolean(st.dimmed));
+        const av = String(st.avatar || '');
+        if (/^data:image\\//i.test(av)) {
+          orb.innerHTML = '<img src="' + av.replace(/"/g, '&quot;') + '" alt="">';
+        } else {
+          if (!orb.querySelector('.robot-svg')) orb.innerHTML = robotHtml;
+        }
+        const n = Number(st.unreadCount) || 0;
+        if (n > 0) {
+          badge.textContent = n > 9 ? '9+' : String(n);
+          badge.classList.add('show');
+        } else {
+          badge.classList.remove('show');
+        }
+      };
+      let drag = null;
+      pill.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        drag = { id: e.pointerId, sx: e.screenX, sy: e.screenY, moved: false };
+        pill.setPointerCapture(e.pointerId);
+      });
+      pill.addEventListener('pointermove', (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const dx = e.screenX - drag.sx;
+        const dy = e.screenY - drag.sy;
+        if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+        drag.moved = true;
+        drag.sx = e.screenX;
+        drag.sy = e.screenY;
+        console.log('__AGENT_ORB_DRAG__' + dx + ',' + dy);
+      });
+      const end = (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const moved = drag.moved;
+        drag = null;
+        if (moved) console.log('__AGENT_ORB_DRAG_END__');
+        else console.log('__AGENT_ORB_CLICK__');
+      };
+      pill.addEventListener('pointerup', end);
+      pill.addEventListener('pointercancel', end);
+    </script>
+  </body></html>`);
+}
+
+function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
+  let orbView = null;
+  let orbVisible = false;
+  let orbReady = false;
+
+  let panelView = null;
+  let panelVisible = false;
+  let panelReady = false;
+  let panelTiled = false;
+  let enabled = true;
+  let unreadCount = 0;
+  let busy = false;
+  let dimmed = false;
+  let activeDragTimer = null;
+  let hidePanelTimer = null;
+  let lastOpenAt = 0;
+
+  function clearHideTimer() {
+    if (hidePanelTimer) {
+      clearTimeout(hidePanelTimer);
+      hidePanelTimer = null;
+    }
+  }
+
+  function stopDragTimer() {
+    if (activeDragTimer) {
+      clearInterval(activeDragTimer);
+      activeDragTimer = null;
+    }
+  }
+
+  function isAlive(v) {
+    try { return Boolean(v && v.webContents && !v.webContents.isDestroyed()); } catch { return false; }
+  }
+
+  function calcOrbWidth(name) {
+    const s = String(name || 'Panvo');
+    let px = 0;
+    for (const ch of s) px += ch.charCodeAt(0) > 255 ? 12.5 : 7;
+    return Math.max(ORB_W_MIN, Math.min(ORB_W_MAX, Math.round(56 + px)));
+  }
+
+  function loadSavedOrbPos() {
+    const p = ctx.store?.settings?.panvoAgent?.orbPos;
+    if (p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y))) {
+      return { x: Math.round(Number(p.x)), y: Math.round(Number(p.y)) };
+    }
+    return null;
+  }
+
+  function saveOrbPos(pos) {
+    if (!ctx.store?.settings) return;
+    if (!ctx.store.settings.panvoAgent) ctx.store.settings.panvoAgent = {};
+    ctx.store.settings.panvoAgent.orbPos = { x: Math.round(pos.x), y: Math.round(pos.y) };
+    try { ctx.saveStoreSoon?.() || ctx.saveStore?.(); } catch {}
+  }
+
+  function loadSavedPanelBounds() {
+    const b = ctx.store?.settings?.panvoAgent?.panelBounds;
+    if (b && Number.isFinite(Number(b.width)) && Number.isFinite(Number(b.height))) {
+      return {
+        x: Number.isFinite(Number(b.x)) ? Math.round(Number(b.x)) : null,
+        y: Number.isFinite(Number(b.y)) ? Math.round(Number(b.y)) : null,
+        width: Math.round(Number(b.width)),
+        height: Math.round(Number(b.height)),
+      };
+    }
+    return null;
+  }
+
+  function savePanelBounds(rect) {
+    if (!ctx.store?.settings) return;
+    if (!ctx.store.settings.panvoAgent) ctx.store.settings.panvoAgent = {};
+    ctx.store.settings.panvoAgent.panelBounds = {
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    };
+    try { ctx.saveStoreSoon?.() || ctx.saveStore?.(); } catch {}
+  }
+
+  function getOrbBounds() {
+    const cfg = getConfig?.() || {};
+    const name = cfg.assistantName || 'Panvo';
+    if (!ctx.win || ctx.win.isDestroyed()) return { x: 12, y: 120, width: ORB_W_MIN, height: ORB_H };
+    const b = ctx.win.getContentBounds();
+    const w = calcOrbWidth(name);
+    const h = ORB_H;
+    const minX = 8;
+    const maxX = Math.max(minX, b.width - w - 8);
+    const minY = 36;
+    const maxY = Math.max(minY, b.height - h - 16);
+    const saved = loadSavedOrbPos();
+    const rawX = saved ? saved.x : Math.max(12, b.width - w - 12);
+    const rawY = saved ? saved.y : Math.max(44, Math.min(maxY, Math.round(b.height * 0.34)));
+    return {
+      x: Math.max(minX, Math.min(maxX, Math.round(rawX))),
+      y: Math.max(minY, Math.min(maxY, Math.round(rawY))),
+      width: w,
+      height: h,
+    };
+  }
+
+  function getPanelBounds() {
+    if (!ctx.win || ctx.win.isDestroyed()) return { x: 12, y: 40, width: PANEL_DEF_W, height: PANEL_DEF_H };
+    const b = ctx.win.getContentBounds();
+    const maxH = Math.max(380, b.height - 134);
+    if (panelTiled) {
+      const w = Math.min(440, b.width - 24);
+      const h = maxH;
+      return { x: Math.max(12, b.width - w - 12), y: 40, width: w, height: h };
+    }
+    const saved = loadSavedPanelBounds();
+    const w = Math.max(320, Math.min(720, Math.min(saved?.width || PANEL_DEF_W, b.width - 24)));
+    const h = Math.max(380, Math.min(maxH, saved?.height || PANEL_DEF_H));
+    const maxX = Math.max(12, b.width - w - 12);
+    const maxY = Math.max(40, b.height - h - 94);
+    const x = saved?.x != null ? Math.max(12, Math.min(maxX, saved.x)) : maxX;
+    const y = saved?.y != null ? Math.max(40, Math.min(maxY, saved.y)) : Math.max(40, maxY);
+    return { x, y, width: w, height: h };
+  }
+
+  function ensureOrbView() {
+    if (orbView && orbView.webContents && !orbView.webContents.isDestroyed()) return orbView;
+    orbReady = false;
+    orbView = new WebContentsView({
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+    });
+    orbView.setBackgroundColor('#00000000');
+    orbView.webContents.on('console-message', (ev, _lvl, legacyMsg) => {
+      const msg = typeof ev?.message === 'string' ? ev.message : legacyMsg;
+      if (typeof msg !== 'string') return;
+      if (msg === '__AGENT_ORB_CLICK__') {
+        console.info('[agent-orb] orb clicked -> openPanel');
+        openPanel();
+      } else if (msg.startsWith('__AGENT_ORB_DRAG__')) {
+        const [dx, dy] = msg.slice(18).split(',').map(Number);
+        if (!Number.isFinite(dx) || !Number.isFinite(dy) || !orbView || !ctx.win || ctx.win.isDestroyed()) return;
+        const cur = orbView.getBounds();
+        const b = ctx.win.getContentBounds();
+        const nx = Math.max(8, Math.min(Math.max(8, b.width - cur.width - 8), cur.x + Math.round(dx)));
+        const ny = Math.max(36, Math.min(Math.max(36, b.height - cur.height - 16), cur.y + Math.round(dy)));
+        orbView.setBounds({ x: nx, y: ny, width: cur.width, height: cur.height });
+      } else if (msg === '__AGENT_ORB_DRAG_END__' && orbView) {
+        const cur = orbView.getBounds();
+        saveOrbPos({ x: cur.x, y: cur.y });
+      }
+    });
+    orbView.webContents.once('did-finish-load', () => {
+      orbReady = true;
+      pushOrbState();
+    });
+    orbView.webContents.loadURL(buildOrbHtml()).catch(() => {});
+    return orbView;
+  }
+
+  function ensurePanelView() {
+    if (panelView && panelView.webContents && !panelView.webContents.isDestroyed()) return panelView;
+    panelReady = false;
+    panelView = new WebContentsView({
+      webPreferences: {
+        preload: path.join(__dirname, '..', 'preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: false,
+      },
+    });
+    panelView.setBackgroundColor('#00000000');
+    try { panelView.setBorderRadius?.(20); } catch {}
+    panelView.webContents.once('did-finish-load', () => {
+      panelReady = true;
+      console.info('[agent-orb] panelView did-finish-load', { panelVisible, panelTiled });
+      if (panelVisible && isAlive(panelView)) {
+        try { panelView.webContents.send('agent-panel-sync', { open: true, tiled: panelTiled, anim: 'enter' }); } catch {}
+        try { panelView.webContents.focus(); } catch {}
+      }
+    });
+    panelView.webContents.on('blur', () => {
+      if (!panelVisible || activeDragTimer) return;
+      if (Date.now() - lastOpenAt < 280) return;
+      if (!ctx.win || ctx.win.isDestroyed() || !ctx.win.isFocused()) return;
+      try {
+        const wb = ctx.win.getContentBounds();
+        const pb = panelView.getBounds();
+        const cur = screen.getCursorScreenPoint();
+        const inside = cur.x >= wb.x + pb.x && cur.x <= wb.x + pb.x + pb.width
+          && cur.y >= wb.y + pb.y && cur.y <= wb.y + pb.y + pb.height;
+        if (!inside) {
+          console.info('[agent-orb] panelView blur outside -> minimizePanel');
+          minimizePanel();
+        }
+      } catch {}
+    });
+    panelView.webContents.on('did-fail-load', (_ev, code, desc, url) => {
+      console.error('[agent-orb] panelView did-fail-load', { code, desc, url });
+    });
+    panelView.webContents.on('render-process-gone', (_ev, details) => {
+      console.error('[agent-orb] panelView render-process-gone', details);
+      panelView = null;
+      panelReady = false;
+    });
+    panelView.webContents.on('console-message', (ev, lvl, legacyMsg) => {
+      const level = typeof ev?.level === 'number' ? ev.level : lvl;
+      const msg = typeof ev?.message === 'string' ? ev.message : legacyMsg;
+      if (level >= 2) console.warn('[agent-orb] panelView console:', msg);
+    });
+    panelView.webContents.once('destroyed', () => {
+      panelView = null;
+      panelReady = false;
+    });
+    panelView.webContents.loadFile(path.join(__dirname, '..', 'agent-panel.html')).catch((err) => {
+      console.error('[agent-orb] panelView loadFile failed:', err?.message || err);
+    });
+    return panelView;
+  }
+
+  function pushOrbState() {
+    if (!orbView || !orbReady || orbView.webContents.isDestroyed()) return;
+    const cfg = getConfig?.() || {};
+    const payload = {
+      name: cfg.assistantName || 'Panvo',
+      avatar: cfg.assistantAvatar || 'robot',
+      unreadCount,
+      busy,
+      dimmed,
+    };
+    orbView.webContents.executeJavaScript(`window.__panvoAgentOrbUpdate?.(${JSON.stringify(payload)})`).catch(() => {});
+  }
+
+  function syncViews() {
+    if (!ctx.win || ctx.win.isDestroyed()) return;
+    const showPanel = enabled && panelVisible;
+    const showOrb = enabled && !panelVisible;
+
+    if (showPanel) {
+      clearHideTimer();
+      const pv = ensurePanelView();
+      const pb = getPanelBounds();
+      console.info('[agent-orb] syncViews showPanel', { pb, panelReady });
+      try {
+        ctx.win.contentView.addChildView(pv);
+        pv.setVisible(true);
+        pv.setBounds(pb);
+        try { pv.setBorderRadius?.(20); } catch {}
+        try { pv.webContents.invalidate?.(); } catch {}
+      } catch (err) {
+        console.error('[agent-orb] showPanel failed:', err?.message || err);
+      }
+      if (panelReady && isAlive(pv)) {
+        try { pv.webContents.send('agent-panel-sync', { open: true, tiled: panelTiled, anim: 'enter' }); } catch {}
+      }
+    } else if (isAlive(panelView) && !hidePanelTimer) {
+      try { panelView.setVisible(false); } catch {}
+      try { ctx.win.contentView.removeChildView(panelView); } catch {}
+    }
+
+    if (showOrb) {
+      const ov = ensureOrbView();
+      const wasOrbVisible = orbVisible;
+      orbVisible = true;
+      try {
+        ctx.win.contentView.addChildView(ov);
+        ov.setVisible(true);
+        ov.setBounds(getOrbBounds());
+      } catch {}
+      pushOrbState();
+      if (!wasOrbVisible && orbReady && isAlive(ov)) {
+        ov.webContents.executeJavaScript('window.__panvoAgentOrbPop?.()').catch(() => {});
+      }
+    } else {
+      orbVisible = false;
+      if (isAlive(orbView)) {
+        try { orbView.setVisible(false); } catch {}
+        try { ctx.win.contentView.removeChildView(orbView); } catch {}
+      }
+    }
+
+    ctx.raiseSystemOverlays?.();
+    try { ctx.sendMain?.('agent-host-state', { enabled, open: panelVisible }); } catch {}
+  }
+
+  function openPanel() {
+    if (isKeyMissing?.()) {
+      console.info('[agent-orb] openPanel -> key missing, opening settings');
+      try { ctx.sendMain?.('agent-open-settings'); } catch {}
+      return;
+    }
+    clearHideTimer();
+    enabled = true;
+    panelVisible = true;
+    unreadCount = 0;
+    lastOpenAt = Date.now();
+    console.info('[agent-orb] openPanel', { enabled, panelVisible });
+    syncViews();
+    try { panelView?.webContents?.focus(); } catch {}
+  }
+
+  function hidePanelWithAnim(nextEnabled) {
+    const wasVisible = panelVisible;
+    enabled = nextEnabled;
+    panelVisible = false;
+    clearHideTimer();
+    if (wasVisible && panelReady && isAlive(panelView)) {
+      try { panelView.webContents.send('agent-panel-sync', { open: false, tiled: panelTiled, anim: 'exit' }); } catch {}
+      try { ctx.sendMain?.('agent-host-state', { enabled, open: false }); } catch {}
+      hidePanelTimer = setTimeout(() => {
+        hidePanelTimer = null;
+        if (panelVisible) return;
+        if (isAlive(panelView)) {
+          try { panelView.setVisible(false); } catch {}
+          try { ctx.win?.contentView?.removeChildView(panelView); } catch {}
+        }
+        syncViews();
+      }, 175);
+      return;
+    }
+    syncViews();
+  }
+
+  function minimizePanel() {
+    console.info('[agent-orb] minimizePanel');
+    hidePanelWithAnim(true);
+  }
+
+  function closeAll() {
+    console.info('[agent-orb] closeAll');
+    hidePanelWithAnim(false);
+  }
+
+  function toggleAll() {
+    if (!enabled || (!panelVisible && !orbVisible)) {
+      openPanel();
+    } else {
+      closeAll();
+    }
+  }
+
+  function onAgentEvent(ev) {
+    if (!ev || !ev.type) return;
+    if (ev.type === 'start') {
+      busy = true;
+      pushOrbState();
+    } else if (ev.type === 'done' || ev.type === 'error' || ev.type === 'stopped') {
+      busy = false;
+      if (!panelVisible && enabled && (ev.type === 'done' || ev.type === 'error')) {
+        unreadCount += 1;
+        try { ctx.sendMain?.('agent-notify-reply', { unreadCount }); } catch {}
+      }
+      pushOrbState();
+    }
+  }
+
+  function reposition() {
+    if (panelVisible && panelView && ctx.win && !ctx.win.isDestroyed()) {
+      try { panelView.setBounds(getPanelBounds()); } catch {}
+    }
+    if (orbVisible && orbView && ctx.win && !ctx.win.isDestroyed()) {
+      try { orbView.setBounds(getOrbBounds()); } catch {}
+    }
+  }
+
+  ipcMain.on('agent:panel-action', (e, action, data = {}) => {
+    const sender = e.sender;
+    const isMain = sender === ctx.win?.webContents;
+    const isPanel = sender === panelView?.webContents;
+    if (!isMain && !isPanel) return;
+
+    if (action === 'open') openPanel();
+    else if (action === 'minimize') { stopDragTimer(); minimizePanel(); }
+    else if (action === 'close') { stopDragTimer(); closeAll(); }
+    else if (action === 'toggle') toggleAll();
+    else if (action === 'tile') {
+      panelTiled = !panelTiled;
+      reposition();
+      try { panelView?.webContents?.send('agent-panel-sync', { open: panelVisible, tiled: panelTiled }); } catch {}
+    } else if (action === 'open-settings') {
+      try { ctx.sendMain?.('agent-open-settings'); } catch {}
+    } else if (action === 'drag-start' && panelView && !panelTiled && ctx.win && !ctx.win.isDestroyed()) {
+      stopDragTimer();
+      const startCursor = screen.getCursorScreenPoint();
+      const startBounds = panelView.getBounds();
+      activeDragTimer = setInterval(() => {
+        if (!panelView || !panelVisible || !ctx.win || ctx.win.isDestroyed()) { stopDragTimer(); return; }
+        const cur = screen.getCursorScreenPoint();
+        const dx = cur.x - startCursor.x;
+        const dy = cur.y - startCursor.y;
+        const b = ctx.win.getContentBounds();
+        const nx = Math.max(12, Math.min(Math.max(12, b.width - startBounds.width - 12), startBounds.x + dx));
+        const ny = Math.max(40, Math.min(Math.max(40, b.height - startBounds.height - 94), startBounds.y + dy));
+        try { panelView.setBounds({ x: Math.round(nx), y: Math.round(ny), width: startBounds.width, height: startBounds.height }); } catch {}
+      }, 16);
+    } else if (action === 'drag-end') {
+      stopDragTimer();
+      if (panelView) savePanelBounds(panelView.getBounds());
+    } else if (action === 'resize-start' && panelView && ctx.win && !ctx.win.isDestroyed()) {
+      stopDragTimer();
+      panelTiled = false;
+      const dir = String(data?.dir || '');
+      const startCursor = screen.getCursorScreenPoint();
+      const startBounds = panelView.getBounds();
+      activeDragTimer = setInterval(() => {
+        if (!panelView || !panelVisible || !ctx.win || ctx.win.isDestroyed()) { stopDragTimer(); return; }
+        const cur = screen.getCursorScreenPoint();
+        const dx = cur.x - startCursor.x;
+        const dy = cur.y - startCursor.y;
+        const b = ctx.win.getContentBounds();
+        const minW = 320, minH = 380;
+        const maxW = Math.max(minW, Math.min(720, b.width - 24));
+        const maxBottom = Math.max(40 + minH, b.height - 94);
+        const maxRight = b.width - 12;
+        let left = startBounds.x, top = startBounds.y;
+        let right = startBounds.x + startBounds.width, bottom = startBounds.y + startBounds.height;
+        if (dir.includes('w')) { left = Math.max(12, Math.min(right - minW, startBounds.x + dx)); if (right - left > maxW) left = right - maxW; }
+        if (dir.includes('e')) { right = Math.min(maxRight, Math.max(left + minW, startBounds.x + startBounds.width + dx)); if (right - left > maxW) right = left + maxW; }
+        if (dir.includes('n')) { top = Math.max(40, Math.min(bottom - minH, startBounds.y + dy)); }
+        if (dir.includes('s')) { bottom = Math.min(maxBottom, Math.max(top + minH, startBounds.y + startBounds.height + dy)); }
+        try {
+          panelView.setBounds({ x: Math.round(left), y: Math.round(top), width: Math.round(right - left), height: Math.round(bottom - top) });
+        } catch {}
+      }, 16);
+    } else if (action === 'resize-end') {
+      stopDragTimer();
+      if (panelView) savePanelBounds(panelView.getBounds());
+    } else if (action === 'refresh-config') {
+      pushOrbState();
+      try { panelView?.webContents?.send('agent-config-updated'); } catch {}
+    } else if (action === 'get-state') {
+      syncViews();
+    }
+  });
+
+  ipcMain.on('agent:sync-orb', (e, payload) => {
+    const isMain = e.sender === ctx.win?.webContents;
+    const isPanel = e.sender === panelView?.webContents;
+    if (!isMain && !isPanel) return;
+    if (payload && typeof payload.unreadCount === 'number') unreadCount = payload.unreadCount;
+    if (payload && typeof payload.busy === 'boolean') busy = payload.busy;
+    pushOrbState();
+  });
+
+  ipcMain.on('orb:sys-app-active', (e, active) => {
+    if (e.sender !== ctx.win?.webContents) return;
+    dimmed = Boolean(active);
+    pushOrbState();
+    try { ctx.setMuseOrbDimmed?.(dimmed); } catch {}
+  });
+
+  if (ctx.win && !ctx.win.isDestroyed()) {
+    ctx.win.on('resize', reposition);
+    ctx.win.on('closed', () => {
+      stopDragTimer();
+      clearHideTimer();
+      orbVisible = false;
+      panelVisible = false;
+    });
+  }
+
+  ctx.getAgentOverlayViews = () => {
+    const out = [];
+    if (orbVisible && orbView && orbView.webContents && !orbView.webContents.isDestroyed()) out.push(orbView);
+    if (panelVisible && panelView && panelView.webContents && !panelView.webContents.isDestroyed()) out.push(panelView);
+    return out;
+  };
+  ctx.getAgentPanelWebContents = () => (panelView && panelView.webContents && !panelView.webContents.isDestroyed() ? panelView.webContents : null);
+  ctx.onAgentOrbEvent = onAgentEvent;
+  ctx.syncAgentOrb = () => syncViews();
+}
+
+module.exports = { initAgentOrb };

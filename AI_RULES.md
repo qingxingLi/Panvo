@@ -1,6 +1,6 @@
 # Panvo 工程红线与强制门禁 (`AI_RULES.md`)
 
-> 本文件由 `scripts/check-standards.js` 与 `scripts/check-i18n.js` 机械执行，并接入 `.github/workflows/ci.yml` 与 `release.yml` 的 `npm run check` 门禁。任何修改触及以下红线文件时，必须通过对应不变量检查与回归测试，禁止口头承诺或绕过。
+> 本文件由 `scripts/check-standards.js` 与 `scripts/check-i18n.js` 机械执行，并接入 `.github/workflows/ci.yml` 与 `release.yml` 的 `npm run check` 门禁。任何修改触及以下红线文件时，必须通过对应不变量检查与回归测试，禁止口头承诺或绕过。涉及 UI 视觉、组件复用、动效与交互范式的新增或重构，统一遵循根目录 `DESIGN.md`（Panvo UI 设计规范 V2.0）。
 
 ## 1. 强制红线清单
 

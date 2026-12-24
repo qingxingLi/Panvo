@@ -552,7 +552,23 @@ function renderWeatherCard(card,w){
   const badge=card.querySelector('.badge');
   const wf=getWeatherFields(wi);
   const cityKey=getWeatherCity(wi)||'__auto__';
-  const d=weatherByCity.get(cityKey)||null;
+  const isPreview=String(wi?.uid||card.dataset.wuid||'').startsWith('pv_');
+  const rawD=weatherByCity.get(cityKey)||null;
+  const d=rawD||(isPreview?{
+    city:getWeatherCity(wi)||t('widgets.weather.previewCity'),
+    temp:22,desc:t('widgets.weather.previewDesc'),kind:'sun',high:25,low:16,
+    feels:21,humidity:48,wind:12,uv:4,visibility:10,
+    hourly:[
+      {hour:'12:00',kind:'sun',temp:22},{hour:'14:00',kind:'sun',temp:24},
+      {hour:'16:00',kind:'cloud',temp:23},{hour:'18:00',kind:'cloud',temp:20},
+      {hour:'20:00',kind:'cloud',temp:18},{hour:'22:00',kind:'cloud',temp:17}
+    ],
+    days:[
+      {label:t('widgets.weather.previewToday'),kind:'sun',low:16,high:25},
+      {label:t('widgets.weather.previewTomorrow'),kind:'cloud',low:15,high:23},
+      {label:t('widgets.weather.previewDay3'),kind:'sun',low:17,high:26}
+    ]
+  }:null);
   const city=d?.city||(getWeatherCity(wi)||t('widgets.weather.locating'));
   const temp=d?.temp!=null?`${d.temp}°`:'--°';
   const desc=d?.desc||t('widgets.weather.loading');
@@ -1302,7 +1318,7 @@ function renderWidgetGalleryApp(body){
         tile.innerHTML=`
           <div class="wg-tile-pv"><div class="wg-pwrap" style="width:${dims.w}px;height:${dims.h}px;--gs:${scale}"></div></div>
           <div class="wg-tile-info">
-            <div style="min-width:0"><b>${esc(def.name)}</b><small>${esc(def.sizes.map(s=>s.label).join(' / '))} · ${esc(count?t('widgets.gallery.desktopCount',{count}):t('widgets.gallery.clickDetails'))}</small></div>
+            <div style="min-width:0"><b>${esc(def.name)}</b><small>${esc(def.sizes.map(s=>s.label).join(' / '))}${count?` · ${esc(t('widgets.gallery.desktopCount',{count}))}`:''}</small></div>
             <span style="opacity:.5;flex:none">${svg('chevron-right',16)}</span>
           </div>`;
         const pcard=buildWidgetEl({uid:'pv_min_'+def.id,id:def.id,enabled:true,size:minSpan.k,city:store.settings.weatherCity||''});

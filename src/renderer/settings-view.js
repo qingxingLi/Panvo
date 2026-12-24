@@ -82,23 +82,21 @@ function eventToAccel(e){
 }
 const SET_GROUPS=[
   [
-    {id:'general',icon:'settings',bg:'#8e8e93'},
-    {id:'appearance',icon:'sun',bg:'linear-gradient(180deg,#38bdf8,#007aff)'},
-    {id:'desktop',icon:'layout-grid',bg:'linear-gradient(180deg,#6366f1,#4f46e5)'},
+    {id:'general',icon:'settings',bg:'linear-gradient(155deg,#9a9ca2 0%,#6e7076 58%,#4c4e54 100%)'},
+    {id:'appearance',icon:'sun',bg:'linear-gradient(155deg,#ffd447 0%,#f59e0b 58%,#d97706 100%)'},
   ],
   [
-    {id:'network',icon:'globe',bg:'linear-gradient(180deg,#34c759,#16a34a)'},
-    {id:'browser',icon:'monitor',bg:'linear-gradient(180deg,#0a84ff,#0051d5)'},
-    {id:'extensions',icon:'puzzle',bg:'linear-gradient(180deg,#14b8a6,#0f766e)'},
-    {id:'ai',icon:'monitor',bg:'linear-gradient(180deg,#06b6d4,#0891b2)'},
+    {id:'browser',icon:'monitor',bg:'linear-gradient(155deg,#fb923c 0%,#ff6b1a 58%,#c2410c 100%)'},
+    {id:'extensions',icon:'puzzle',bg:'linear-gradient(155deg,#34d399 0%,#10b981 58%,#047857 100%)'},
+    {id:'ai',icon:'sparkles',bg:'linear-gradient(155deg,#ff6b8b 0%,#f43f5e 58%,#be123c 100%)'},
   ],
   [
-    {id:'notifications',icon:'bell',bg:'linear-gradient(180deg,#ff453a,#e11d48)'},
-    {id:'privacy',icon:'lock',bg:'linear-gradient(180deg,#a855f7,#7c3aed)'},
-    {id:'permissions',icon:'shield',bg:'linear-gradient(180deg,#fb923c,#f97316)'},
+    {id:'notifications',icon:'bell',bg:'linear-gradient(155deg,#ff6259 0%,#ef4444 58%,#c81e1e 100%)'},
+    {id:'privacy',icon:'lock',bg:'linear-gradient(155deg,#5a5a60 0%,#3a3a40 58%,#222226 100%)'},
+    {id:'permissions',icon:'shield',bg:'linear-gradient(155deg,#fb923c 0%,#ea580c 58%,#c2410c 100%)'},
   ],
   [
-    {id:'about',icon:'info',bg:'#636366'},
+    {id:'about',icon:'info',bg:'linear-gradient(155deg,#787a82 0%,#52545c 58%,#36383e 100%)'},
   ],
 ];
 const SET_SEARCH_INDEX=[
@@ -109,16 +107,16 @@ const SET_SEARCH_INDEX=[
   {tab:'general',id:'gen-kbd'},
   {tab:'appearance',id:'app-theme'},
   {tab:'appearance',id:'app-wall'},
-  {tab:'desktop',id:'desk-dock'},
-  {tab:'desktop',id:'desk-widgets'},
-  {tab:'network',id:'net-proxy'},
-  {tab:'network',id:'net-dns'},
-  {tab:'network',id:'net-https'},
+  {tab:'appearance',id:'desk-dock'},
+  {tab:'appearance',id:'desk-widgets'},
+  {tab:'browser',id:'net-proxy'},
+  {tab:'browser',id:'net-dns'},
+  {tab:'browser',id:'net-https'},
   {tab:'browser',id:'br-sleep'},
   {tab:'browser',id:'br-sites'},
   {tab:'browser',id:'br-kernel'},
   {tab:'extensions',id:'ext-mgr'},
-  {tab:'ai',sub:'ai-agent',id:'ai-agent'},
+  {tab:'ai',id:'ai-agent'},
   {tab:'ai',sub:'ai-muse',id:'ai-muse'},
   {tab:'ai',id:'ai-mcp'},
   {tab:'notifications',id:'not-global'},
@@ -141,10 +139,35 @@ function setTabLabel(id,fallback){
   }
   return fallback||id;
 }
+function getSettingsPageTitle(){
+  if(setSearchQuery.trim())return t('settings.searchResults');
+  if(setSubPage){
+    if(setSubPage==='general-engines')return t('settings.general.customEnginesTitle');
+    if(setSubPage==='general-shortcuts')return t('settings.shortcuts.manageTitle');
+    if(setSubPage==='browser-whitelist')return t('settings.browser.whitelistTitle');
+    if(setSubPage==='browser-sites')return t('settings.browser.sitesTitle');
+    if(setSubPage==='ai-agent')return t('agent.configTitle');
+    if(setSubPage==='ai-muse')return t('settings.muse.title');
+    if(setSubPage==='ai-windows')return t('settings.ai.activeWindowsTitle');
+    if(setSubPage==='ai-clients')return t('settings.ai.clientsTitle');
+    if(setSubPage==='notify-sites')return t('settings.notifications.sitesTitle');
+    if(setSubPage==='privacy-sites')return t('settings.privacy.sitesTitle');
+    if(setSubPage==='privacy-passwords')return t('settings.privacy.passwordsTitle');
+    if(setSubPage==='privacy-profiles')return t('settings.privacy.profilesTitle');
+    if(setSubPage==='privacy-ai-audit')return t('settings.privacy.auditTitle');
+    if(setSubPage==='privacy-ai-perms'){
+      const aiProf=aiPermProfileId&&typeof findProfile==='function'?findProfile(aiPermProfileId):null;
+      return aiProf?t('settings.aiPerms.titleScoped',{name:aiProf.name}):t('settings.aiPerms.title');
+    }
+  }
+  if(setTab==='network')return setTabLabel('browser');
+  if(setTab==='appearance'||setTab==='wallpaper'||setTab==='desktop')return setTabLabel('appearance');
+  return setTabLabel(setTab);
+}
 function settingsHTML(){
   const sideHTML=SET_GROUPS.map(grp=>grp.map(it=>
-    `<div class="setitem ${setTab===it.id?'on':''}" data-tab="${it.id}">
-      <span class="set-ic" style="background:${it.bg}">${svg(it.icon,13)}</span>
+    `<div class="setitem ${(setTab===it.id||(it.id==='appearance'&&(setTab==='wallpaper'||setTab==='desktop'))||(it.id==='browser'&&setTab==='network'))?'on':''}" data-tab="${it.id}">
+      <span class="set-ic${it.light?' is-light':''}" style="background:${it.bg}${it.fg?';color:'+it.fg:''}">${svg(it.icon,13)}</span>
       <span>${esc(setTabLabel(it.id))}</span>
     </div>`
   ).join('')).join('<div class="set-sep"></div>');
@@ -154,14 +177,21 @@ function settingsHTML(){
      <div class="set-search">${svg('search',13)}<input id="set-q" value="${esc(setSearchQuery)}" placeholder="${esc(t('settings.searchPlaceholder'))}"></div>
      ${sideHTML}
    </div>
-   <div class="setmain" id="setmain"><div class="set-inner setmain-anim">${settingsPane()}</div></div>
+   <div class="setmain-col">
+     <div class="set-nav-bar" id="set-nav-bar">
+       <div class="set-nav-pill" role="group">
+         <button type="button" class="set-nav-btn" id="set-nav-back" title="${esc(t('settings.shortcuts.items.back'))}" aria-label="${esc(t('settings.shortcuts.items.back'))}" disabled>${svg('chevron-left',16)}</button>
+         <button type="button" class="set-nav-btn" id="set-nav-fwd" title="${esc(t('settings.shortcuts.items.forward'))}" aria-label="${esc(t('settings.shortcuts.items.forward'))}" disabled>${svg('chevron-right',16)}</button>
+       </div>
+       <h3 class="set-nav-title" id="set-nav-title">${esc(getSettingsPageTitle())}</h3>
+       <span class="set-nav-meta" id="set-nav-meta"></span>
+     </div>
+     <div class="setmain" id="setmain"><div class="set-inner setmain-anim">${settingsPane()}</div></div>
+   </div>
   </div>`;
 }
-function setSubHeader(parentName,title){
-  return `<div class="set-sub-hd">
-    <button type="button" class="set-back" id="set-sub-back">${svg('chevron-left',15)}<span>${esc(parentName)}</span></button>
-    <h3>${esc(title)}</h3>
-  </div>`;
+function setSubHeader(){
+  return '';
 }
 function settingsPane(){
   const s=store.settings;
@@ -173,11 +203,11 @@ function settingsPane(){
       const kw=t(`settings.searchIndex.${it.id}.kw`);
       return {...it,title,desc,kw};
     }).filter(it=>it.title.toLowerCase().includes(q)||it.desc.toLowerCase().includes(q)||it.kw.toLowerCase().includes(q));
-    return `<h3>${esc(t('settings.searchResults'))}</h3>
+    return `
       ${hits.length?`<div class="set-sres">${hits.map(it=>{
         const meta=SET_GROUPS.flat().find(g=>g.id===it.tab);
         return `<div class="set-srow" data-jump="${it.tab}"${it.sub?` data-jump-sub="${it.sub}"`:''}>
-          <span class="set-ic" style="width:26px;height:26px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:#fff;background:${meta?.bg||'#8e8e93'}">${svg(meta?.icon||'settings',14)}</span>
+          <span class="set-ic${meta?.light?' is-light':''}" style="width:26px;height:26px;border-radius:7.5px;display:flex;align-items:center;justify-content:center;color:${meta?.fg||'#fff'};background:${meta?.bg||'linear-gradient(155deg,#9a9ca2,#6e7076)'}">${svg(meta?.icon||'settings',14)}</span>
           <span class="set-lbl" style="font-weight:500">${esc(it.title)}</span>
           <span class="set-val">${esc(setTabLabel(it.tab))}</span>
           <span class="chev">${svg('chevron-right',14)}</span>
@@ -239,8 +269,7 @@ function settingsPane(){
           </div>
         </div>`;
     }
-    return `<h3>${esc(setTabLabel('general'))}</h3>
-      <div class="set-sec">${esc(t('settings.general.secSearchEngine'))}</div>
+    return `<div class="set-sec">${esc(t('settings.general.secSearchEngine'))}</div>
       <div class="setgroup">
         <div class="setrow">
           <span class="set-lbl">${esc(t('settings.general.defaultSearchEngine'))}</span><div class="sp"></div>
@@ -385,23 +414,24 @@ function settingsPane(){
       </div>
       <div class="set-sec">${esc(t('settings.general.secDataShortcuts'))}</div>
       <div class="setgroup">
-        <div class="setrow">
+        <div class="setrow link" id="set-open-lp">
           <span class="set-lbl">${esc(t('settings.general.bookmarkedSites'))}</span><div class="sp"></div>
-          <div class="set-ctl"><span class="set-val" style="font-variant-numeric:tabular-nums">${esc(t('settings.general.countItems',{count:pubCount}))}</span></div>
+          <div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div>
         </div>
         <div class="setrow link" id="set-open-hist">
           <span class="set-lbl">${esc(t('settings.general.browsingHistory'))}</span><div class="sp"></div>
-          <div class="set-ctl"><span class="set-val">${esc(t('settings.general.countRecords',{count:(store.history||[]).filter(h=>!isPrivateHistoryUrl(h?.url)).length}))}</span><span class="chev">${svg('chevron-right',15)}</span></div>
+          <div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div>
         </div>
         <div class="setrow link" data-sub="general-shortcuts">
           <span class="set-lbl">${esc(t('settings.general.customShortcuts'))}</span><div class="sp"></div>
-          <div class="set-ctl"><span class="set-val">${esc(t('settings.general.countShortcuts',{count:SHORTCUT_DEFS.length}))}</span><span class="chev">${svg('chevron-right',15)}</span></div>
+          <div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div>
         </div>
       </div>`;
   }
 
-  if(setTab==='appearance'||setTab==='wallpaper'){
+  if(setTab==='appearance'||setTab==='wallpaper'||setTab==='desktop'){
     const th=s.theme||'system';
+    const ds=Math.min(64,Math.max(36,s.dockSize||48));
     const cw=String(s.customWallpaper||'');
     const isBuiltin=cw.startsWith('builtin:');
     const curBuiltinId=isBuiltin?cw.slice(8):'';
@@ -410,24 +440,12 @@ function settingsPane(){
     const hasCustom=!!cw&&!isBuiltin;
     const thumbSrc=curBuiltin?panvoWallpaperDataUri(curBuiltin.id):(hasCustom?cw:(bingWall?.src||''));
     const curTitle=curBuiltin?curBuiltin.name:(isRemote?t('settings.appearance.customNetWallpaper'):(hasCustom?t('settings.appearance.localCustomWallpaper'):(bingWall?.title||t('settings.appearance.bingDailyWallpaper'))));
-    const isDarkNow=document.body.classList.contains('dark');
-    return `<h3>${esc(setTabLabel('appearance'))}</h3>
-      <div class="set-sec">${esc(t('settings.appearance.secDayNight'))}</div>
+    return `<div class="set-sec">${esc(t('settings.appearance.secDayNight'))}</div>
       <div class="setgroup">
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.appearance.glassThemeToggle'))}</span><div class="sp"></div>
-          <div class="set-ctl">
-            <div class="glass-theme-toggle ${isDarkNow?'is-dark':''}" id="glass-theme-toggle" role="switch" aria-checked="${isDarkNow}" title="${esc(t('settings.appearance.glassThemeToggleTitle'))}">
-              <i class="gtt-knob"></i>
-              <span class="gtt-ic gtt-sun">${svg('sun',13)}</span>
-              <span class="gtt-ic gtt-moon">${svg('moon',13)}</span>
-            </div>
-          </div>
-        </div>
-        <div class="theme-cards" id="theme-cards" style="border-top:1px solid var(--line)">
-          <div class="theme-card ${th==='light'?'on':''}" data-v="light"><div class="tc-prev tc-light"><div class="tc-win"></div></div><span>${esc(t('settings.appearance.light'))}</span></div>
-          <div class="theme-card ${th==='dark'?'on':''}" data-v="dark"><div class="tc-prev tc-dark"><div class="tc-win"></div></div><span>${esc(t('settings.appearance.dark'))}</span></div>
-          <div class="theme-card ${th==='system'?'on':''}" data-v="system"><div class="tc-prev tc-auto"><div class="tc-win"></div></div><span>${esc(t('common.followSystem'))}</span></div>
+        <div class="theme-cards" id="theme-cards">
+          <div class="theme-card ${th==='light'?'on':''}" data-v="light"><div class="tc-prev tc-light"><div class="tc-win"></div><div class="tc-dock"></div></div><span>${esc(t('settings.appearance.light'))}</span></div>
+          <div class="theme-card ${th==='dark'?'on':''}" data-v="dark"><div class="tc-prev tc-dark"><div class="tc-win"></div><div class="tc-dock"></div></div><span>${esc(t('settings.appearance.dark'))}</span></div>
+          <div class="theme-card ${th==='system'?'on':''}" data-v="system"><div class="tc-prev tc-auto"><div class="tc-win"></div><div class="tc-dock"></div></div><span>${esc(t('common.followSystem'))}</span></div>
         </div>
       </div>
       <div class="set-sec">${esc(t('settings.appearance.secCurrentWallpaper'))}</div>
@@ -458,19 +476,17 @@ function settingsPane(){
               <div class="wo-meta"><span>${esc(w.name)}</span></div>
             </div>`).join('')}
         </div>
-      </div>`;
-  }
-
-  if(setTab==='desktop'){
-    const ds=Math.min(64,Math.max(36,s.dockSize||48));
-    return `<h3>${esc(setTabLabel('desktop'))}</h3>
+      </div>
       <div class="set-sec">${esc(t('settings.desktop.secDock'))}</div>
       <div class="setgroup">
         <div class="setrow">
           <span class="set-lbl">${esc(t('settings.desktop.dockIconSize'))}</span><div class="sp"></div>
           <div class="set-ctl">
-            <input type="range" id="dock-size" min="36" max="64" value="${ds}" style="width:140px">
-            <span id="dock-size-v" class="set-val" style="width:36px;text-align:right;font-variant-numeric:tabular-nums">${ds}px</span>
+            <div class="set-range-wrap">
+              <span class="set-range-end">${esc(t('settings.desktop.sizeSmall'))}</span>
+              <input type="range" id="dock-size" min="36" max="64" value="${ds}" style="width:140px">
+              <span class="set-range-end">${esc(t('settings.desktop.sizeLarge'))}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -483,63 +499,19 @@ function settingsPane(){
         <div class="setrow">
           <span class="set-lbl">${esc(t('settings.desktop.desktopLayout'))}</span><div class="sp"></div>
           <div class="set-ctl">
-            <button class="btn sm" id="set-desk-reset">${esc(t('settings.desktop.resetDefaultLayout'))}</button>
-            <button class="btn sm danger" id="set-desk-clear">${esc(t('settings.desktop.clearDesktop'))}</button>
-          </div>
-        </div>
-      </div>`;
-  }
-
-  if(setTab==='network'){
-    const dnsMode=String(s.secureDnsMode||'system');
-    const httpsFirstOn=s.httpsFirst!==false;
-    return `<h3>${esc(t('settings.network.title'))}</h3>
-      <div class="set-sec">${esc(t('settings.network.proxySection'))}</div>
-      <div class="setgroup">
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.network.currentProxyStatus'))}</span><div class="sp"></div>
-          <div class="set-ctl">
-            <span class="set-val" id="proxy-status-txt" style="max-width:240px">${esc(t('common.checking'))}</span>
-            <button class="btn sm" id="btn-proxy-ref">${esc(t('settings.network.recheck'))}</button>
-            <button class="btn sm" id="btn-sys-net">${esc(t('settings.network.systemNetworkSettings'))}</button>
-          </div>
-        </div>
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.network.customProxyAddress'))}</span><div class="sp"></div>
-          <div class="set-ctl">
-            <input class="set-in" id="in-customproxy" value="${esc(s.customProxy||'')}" placeholder="${esc(t('settings.network.customProxyPlaceholder'))}" style="width:260px">
-          </div>
-        </div>
-      </div>
-      <div class="set-sec">${esc(t('settings.network.securitySection'))}</div>
-      <div class="setgroup">
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.network.secureDns'))}</span><div class="sp"></div>
-          <div class="set-ctl">
-            <select class="set-sel" id="set-dns-mode">
-              <option value="system"${dnsMode==='system'?' selected':''}>${esc(t('settings.network.dnsSystem'))}</option>
-              <option value="alidns"${dnsMode==='alidns'?' selected':''}>${esc(t('settings.network.dnsAli'))}</option>
-              <option value="dnspod"${dnsMode==='dnspod'?' selected':''}>${esc(t('settings.network.dnsDnspod'))}</option>
-              <option value="cloudflare"${dnsMode==='cloudflare'?' selected':''}>${esc(t('settings.network.dnsCloudflare'))}</option>
-              <option value="custom"${dnsMode==='custom'?' selected':''}>${esc(t('settings.network.dnsCustom'))}</option>
+            <select class="set-sel" id="set-desk-act" data-gs-action="1">
+              <option value="">${esc(t('settings.desktop.layoutActionPlaceholder'))}</option>
+              <option value="reset">${esc(t('settings.desktop.resetDefaultLayout'))}</option>
+              <option value="clear">${esc(t('settings.desktop.clearDesktop'))}</option>
             </select>
           </div>
         </div>
-        ${dnsMode==='custom'?`
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.network.customDohUrl'))}</span><div class="sp"></div>
-          <div class="set-ctl">
-            <input class="set-in" id="in-dns-custom" value="${esc(s.secureDnsCustomUrl||'')}" placeholder="https://dns.alidns.com/dns-query" style="width:260px">
-          </div>
-        </div>`:''}
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.network.httpsFirst'))}</span><div class="sp"></div>
-          <div class="set-ctl"><div class="gswitch ${httpsFirstOn?'on':''}" id="sw-https-first" role="switch" aria-checked="${httpsFirstOn}"><i></i></div></div>
-        </div>
       </div>`;
   }
 
-  if(setTab==='browser'){
+  if(setTab==='browser'||setTab==='network'){
+    const dnsMode=String(s.secureDnsMode||'system');
+    const httpsFirstOn=s.httpsFirst!==false;
     const spEntries=Object.entries(store.sitePrefs||{}).filter(([k,p])=>{
       if(!k||!p)return false;
       return (p.browseMode&&p.browseMode!=='desktop')||(p.proxyMode&&p.proxyMode!=='auto')||(p.zoom&&Math.abs(p.zoom-1)>=0.02)||p.muted||p.incognito||p.rememberLastUrl;
@@ -594,13 +566,14 @@ function settingsPane(){
         </div>`;
     }
     const sleepCnt=winState.filter(x=>x.sleeping).length;
-    return `<h3>${esc(setTabLabel('browser'))}</h3>
-      <div class="set-sec">${esc(t('settings.browser.secPerf'))}</div>
+    return `<div class="set-sec">${esc(t('settings.browser.secPerf'))}</div>
       <div class="setgroup">
         <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.browser.autoSleep'))}</span><div class="sp"></div>
+          <div class="set-lbl-col">
+            <span class="set-lbl">${esc(t('settings.browser.autoSleep'))}</span>
+            <span class="set-sub">${esc(t('settings.browser.sleepingSubtitle',{count:sleepCnt}))}</span>
+          </div><div class="sp"></div>
           <div class="set-ctl">
-            <span class="set-val">${esc(t('settings.browser.sleepingCount',{count:sleepCnt}))}</span>
             <div class="gswitch ${s.tabSleepEnabled!==false?'on':''}" id="sw-sleep" role="switch" aria-checked="${s.tabSleepEnabled!==false}"><i></i></div>
           </div>
         </div>
@@ -620,43 +593,78 @@ function settingsPane(){
           <div class="set-ctl"><span class="set-val">${esc(t('settings.general.countItems',{count:wlList.length}))}</span><span class="chev">${svg('chevron-right',15)}</span></div>
         </div>
         <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.browser.preconnect'))}</span><div class="sp"></div>
+          <span class="set-lbl">${esc(t('settings.browser.preloadFrequent'))}</span><div class="sp"></div>
           <div class="set-ctl"><div class="gswitch ${s.perfPreconnect!==false?'on':''}" id="sw-preconnect" role="switch" aria-checked="${s.perfPreconnect!==false}"><i></i></div></div>
         </div>
       </div>
-      <div class="set-sec">${esc(t('settings.browser.secSiteKernel'))}</div>
+      <div class="set-sec">${esc(t('settings.browser.secSiteCache'))}</div>
       <div class="setgroup">
         <div class="setrow link" data-sub="browser-sites">
           <span class="set-lbl">${esc(t('settings.browser.sitesTitle'))}</span><div class="sp"></div>
           <div class="set-ctl"><span class="set-val">${esc(t('settings.general.countItems',{count:spEntries.length}))}</span><span class="chev">${svg('chevron-right',15)}</span></div>
         </div>
         <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.browser.renderKernel'))}</span><div class="sp"></div>
-          <div class="set-ctl"><span class="set-val" id="chrome-ver">—</span></div>
-        </div>
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.browser.loginPersistence'))}</span><div class="sp"></div>
-          <div class="set-ctl"><span class="perm-st ok">${esc(t('settings.browser.enabledBadge'))}</span></div>
-        </div>
-        <div class="setrow">
           <span class="set-lbl">${esc(t('settings.browser.diskCache'))}</span><div class="sp"></div>
-          <div class="set-ctl"><button class="btn sm" id="btn-clear-cache">${esc(t('settings.browser.clearCacheBtn'))}</button></div>
+          <div class="set-ctl">
+            <span class="set-val" id="br-cache-size"></span>
+            <button class="btn sm" id="btn-clear-cache">${esc(t('settings.browser.clearCacheBtn'))}</button>
+          </div>
+        </div>
+      </div>
+      <div class="set-sec">${esc(t('settings.network.proxySection'))}</div>
+      <div class="setgroup">
+        <div class="setrow">
+          <span class="set-lbl">${esc(t('settings.network.currentProxyStatus'))}</span><div class="sp"></div>
+          <div class="set-ctl">
+            <span class="set-val" id="proxy-status-txt" style="max-width:240px">${esc(t('common.checking'))}</span>
+            <button class="btn sm" id="btn-proxy-ref">${esc(t('settings.network.recheck'))}</button>
+            <button class="btn sm" id="btn-sys-net">${esc(t('settings.network.systemNetworkSettings'))}</button>
+          </div>
+        </div>
+        <div class="setrow">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${esc(t('settings.network.customProxyAddress'))}</span>
+            <span class="set-sub">${esc(t('settings.network.customProxySubtitle'))}</span>
+          </div><div class="sp"></div>
+          <div class="set-ctl">
+            <input class="set-in" id="in-customproxy" value="${esc(s.customProxy||'')}" placeholder="${esc(t('settings.network.customProxyExample'))}" style="width:240px">
+          </div>
+        </div>
+      </div>
+      <div class="set-sec">${esc(t('settings.network.securitySection'))}</div>
+      <div class="setgroup">
+        <div class="setrow">
+          <span class="set-lbl">${esc(t('settings.network.secureDns'))}</span><div class="sp"></div>
+          <div class="set-ctl">
+            <select class="set-sel" id="set-dns-mode">
+              <option value="system"${dnsMode==='system'?' selected':''}>${esc(t('settings.network.dnsSystem'))}</option>
+              <option value="alidns"${dnsMode==='alidns'?' selected':''}>${esc(t('settings.network.dnsAli'))}</option>
+              <option value="dnspod"${dnsMode==='dnspod'?' selected':''}>${esc(t('settings.network.dnsDnspod'))}</option>
+              <option value="cloudflare"${dnsMode==='cloudflare'?' selected':''}>${esc(t('settings.network.dnsCloudflare'))}</option>
+              <option value="custom"${dnsMode==='custom'?' selected':''}>${esc(t('settings.network.dnsCustom'))}</option>
+            </select>
+          </div>
+        </div>
+        ${dnsMode==='custom'?`
+        <div class="setrow">
+          <span class="set-lbl">${esc(t('settings.network.customDohUrl'))}</span><div class="sp"></div>
+          <div class="set-ctl">
+            <input class="set-in" id="in-dns-custom" value="${esc(s.secureDnsCustomUrl||'')}" placeholder="https://dns.alidns.com/dns-query" style="width:260px">
+          </div>
+        </div>`:''}
+        <div class="setrow">
+          <span class="set-lbl">${esc(t('settings.network.httpsFirst'))}</span><div class="sp"></div>
+          <div class="set-ctl"><div class="gswitch ${httpsFirstOn?'on':''}" id="sw-https-first" role="switch" aria-checked="${httpsFirstOn}"><i></i></div></div>
         </div>
       </div>`;
   }
 
   if(setTab==='extensions'){
     if(typeof window.renderExtSettingsPane==='function')return window.renderExtSettingsPane();
-    return `<h3>${esc(setTabLabel('extensions'))}</h3><div class="setgroup"><div class="setrow" style="color:var(--muted)">${esc(t('common.loading'))}</div></div>`;
+    return `<div class="setgroup"><div class="setrow" style="color:var(--muted)">${esc(t('common.loading'))}</div></div>`;
   }
 
   if(setTab==='ai'){
-    if(setSubPage==='ai-agent'){
-      if(typeof window.renderPanvoAgentSettings==='function'){
-        return window.renderPanvoAgentSettings(s,setTabLabel,setSubHeader);
-      }
-      return `${setSubHeader(setTabLabel('ai'),t('agent.configTitle'))}<div class="setgroup"><div class="setrow" style="color:var(--muted)">${esc(t('common.loading'))}</div></div>`;
-    }
     if(setSubPage==='ai-muse'&&typeof renderMuseSettingsSubPage==='function')return renderMuseSettingsSubPage();
     if(setSubPage==='ai-windows'){
       return `${setSubHeader(setTabLabel('ai'),t('settings.ai.activeWindowsTitle'))}
@@ -678,23 +686,15 @@ function settingsPane(){
           <div style="font-size:12px;color:var(--muted)">${esc(t('common.loading'))}</div>
         </div>`;
     }
-    return `<h3>${esc(setTabLabel('ai'))}</h3>
+    return `${typeof window.renderPanvoAgentInline==='function'?window.renderPanvoAgentInline(s):''}
       <div class="set-sec">${esc(t('settings.ai.secAssistants'))}</div>
       <div class="setgroup">
-        <div class="setrow link" data-sub="ai-agent">
-          <span class="set-lbl nowrap">${esc(t('agent.configTitle'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
-            <span class="set-val" id="agent-brief-status">${esc(t('agent.configUnconfigured'))}</span>
-            <span class="chev">${svg('chevron-right',15)}</span>
-          </div>
-        </div>
-        <div class="setrow" id="muse-entry-row">
+        <div class="setrow link" id="muse-entry-row">
           <span class="set-lbl nowrap">${esc(t('settings.muse.title'))}</span><div class="sp"></div>
           <div class="set-ctl" style="gap:8px">
             <span class="set-val" id="muse-brief-status">${esc(t('settings.muse.unconfigured'))}</span>
-            <button type="button" class="btn pri sm" id="muse-entry-cta" style="display:none">${esc(t('settings.muse.installConfigure'))}</button>
             <button type="button" class="btn sm" id="muse-entry-cancel" style="display:none">${esc(t('common.cancel'))}</button>
-            <span class="chev" id="muse-entry-chev" style="display:none">${svg('chevron-right',15)}</span>
+            <span class="chev" id="muse-entry-chev">${svg('chevron-right',15)}</span>
           </div>
         </div>
       </div>
@@ -706,55 +706,22 @@ function settingsPane(){
         </div>
         <div class="setrow">
           <span class="set-lbl">${esc(t('settings.ai.serviceStatus'))}</span><div class="sp"></div>
-          <div class="set-ctl"><span class="set-val" id="mcp-status-val">${esc(t('common.loading'))}</span></div>
-        </div>
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.ai.listenPort'))}</span><div class="sp"></div>
-          <div class="set-ctl">
-            <input class="set-in" id="mcp-port" type="number" min="1024" max="65535" value="19527" style="width:104px;text-align:center">
-            <button class="btn sm" id="mcp-port-save">${esc(t('settings.ai.applyPortBtn'))}</button>
+          <div class="set-ctl" style="gap:8px">
+            <span class="set-val" id="mcp-status-val">${esc(t('common.loading'))}</span>
+            <button type="button" class="btn sm" id="mcp-btn-details">${esc(t('settings.ai.connDetailsBtn'))}</button>
+            <button type="button" class="btn sm" id="mcp-btn-adv">${esc(t('settings.ai.advancedBtn'))}</button>
           </div>
         </div>
         <div class="setrow">
           <span class="set-lbl">${esc(t('settings.ai.masterToken'))}</span><div class="sp"></div>
-          <div class="set-ctl">
-            <span class="set-val" id="mcp-token-txt" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;max-width:130px">—</span>
-            <select class="set-sel" id="mcp-token-act" data-gs-action="1">
-              <option value="">${esc(t('settings.ai.tokenActions'))}</option>
-              <option value="copy">${esc(t('settings.ai.copyToken'))}</option>
-              <option value="regen">${esc(t('settings.ai.regenToken'))}</option>
-            </select>
+          <div class="set-ctl" style="gap:8px">
+            <span class="set-val" id="mcp-token-txt">${esc(t('settings.ai.tokenGenerated'))}</span>
+            <button type="button" class="btn sm" id="mcp-btn-token">${esc(t('settings.ai.tokenManageBtn'))}</button>
           </div>
-        </div>
-      </div>
-      <div class="set-sec">${esc(t('settings.ai.secMultiToken'))}</div>
-      <div class="setgroup">
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.ai.addTokenLabel'))}</span><div class="sp"></div>
-          <div class="set-ctl"><button class="btn pri sm" id="mcp-open-add-dlg">${esc(t('settings.ai.addTokenBtn'))}</button></div>
         </div>
         <div class="setrow link" data-sub="ai-clients">
-          <span class="set-lbl">${esc(t('settings.ai.clientsTitle'))}</span><div class="sp"></div>
+          <span class="set-lbl">${esc(t('settings.ai.aiTokensRow'))}</span><div class="sp"></div>
           <div class="set-ctl"><span class="set-val" id="mcp-clients-cnt">${esc(t('settings.general.countItems',{count:0}))}</span><span class="chev">${svg('chevron-right',15)}</span></div>
-        </div>
-      </div>
-      <div class="set-sec">${esc(t('settings.ai.secExternalClient'))}</div>
-      <div class="setgroup">
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.ai.protocol'))}</span><div class="sp"></div>
-          <div class="set-ctl">
-            <select class="set-sel" id="mcp-cfg-mode">
-              <option value="stdio"${mcpCfgMode==='stdio'?' selected':''}>${esc(t('settings.ai.protocolStdio'))}</option>
-              <option value="http"${mcpCfgMode==='http'?' selected':''}>${esc(t('settings.ai.protocolHttp'))}</option>
-            </select>
-          </div>
-        </div>
-        <div style="padding:10px 15px 4px">
-          <pre class="mcp-code" id="mcp-cfg-json">${esc(t('settings.ai.generatingConfig'))}</pre>
-        </div>
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.ai.clientConfigJson'))}</span><div class="sp"></div>
-          <div class="set-ctl"><button class="btn pri sm" id="mcp-copy-cfg">${esc(t('settings.ai.copyConfigBtn'))}</button></div>
         </div>
       </div>
       <div class="set-sec">${esc(t('settings.ai.secWindowDownloadContainer'))}</div>
@@ -905,8 +872,7 @@ function settingsPane(){
         <div class="set-sec">${esc(t('settings.notifications.secSiteListCount',{count:allSites.length}))}</div>
         <div class="setgroup" id="n-site-list">${siteRowsHTML}</div>`;
     }
-    return `<h3>${esc(setTabLabel('notifications'))}</h3>
-      <div class="set-sec">${esc(t('settings.notifications.secGlobalAlert'))}</div>
+    return `<div class="set-sec">${esc(t('settings.notifications.secGlobalAlert'))}</div>
       <div class="setgroup">
         <div class="setrow">
           <span class="set-lbl">${esc(t('settings.notifications.allowWebNotify'))}</span><div class="sp"></div>
@@ -1068,7 +1034,7 @@ function settingsPane(){
       const subDesc=aiProf
         ?t('settings.aiPerms.overviewDescScoped',{name:aiProf.name})
         :t('settings.aiPerms.overviewDescGlobal');
-      return `${setSubHeader(t('settings.aiPerms.parentProfiles'),pageTitle)}
+      return `${setSubHeader([{id:'set-sub-root',label:setTabLabel('privacy')},{id:'set-sub-back',label:t('settings.aiPerms.parentProfiles')}],pageTitle)}
         <div class="setgroup">
           <div class="setrow">
             <span class="set-lbl">${esc(overviewTitle)}<small style="display:block;font-size:11.5px;color:var(--muted);font-weight:400">${esc(subDesc)}</small></span>
@@ -1083,13 +1049,13 @@ function settingsPane(){
     }
     if(setSubPage==='privacy-ai-audit'){
       return `${setSubHeader(setTabLabel('privacy'),t('settings.privacy.auditTitle'))}
-        <div class="set-sec">${esc(t('settings.privacy.secFilterClient'))}</div>
+        <div class="set-sec">${esc(t('settings.privacy.secFilterContainer'))}</div>
         <div class="setgroup">
           <div class="setrow">
-            <span class="set-lbl">${esc(t('settings.privacy.clientFilter'))}</span><div class="sp"></div>
+            <span class="set-lbl">${esc(t('settings.privacy.containerFilter'))}</span><div class="sp"></div>
             <div class="set-ctl" style="gap:8px">
               <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);cursor:pointer"><input type="checkbox" id="mcp-audit-slow-only"> ${esc(t('settings.privacy.slowOnly'))}</label>
-              <select class="set-sel" id="mcp-audit-filter"><option value="">${esc(t('settings.privacy.allAiClients'))}</option></select>
+              <select class="set-sel" id="mcp-audit-filter"><option value="">${esc(t('settings.privacy.allAiContainers'))}</option></select>
               <button class="btn sm" id="mcp-audit-refresh">${esc(t('settings.privacy.refresh'))}</button>
             </div>
           </div>
@@ -1130,19 +1096,13 @@ function settingsPane(){
         <div class="set-sec">${esc(t('agent.isolationSection'))}</div>
         <div class="setgroup">
           <div class="setrow">
-            <span class="set-lbl">${esc(t('agent.isolationContainerLabel'))}</span><div class="sp"></div>
-            <div class="set-ctl"><span class="ag-cfg-pill ok">ai_panvo_agent</span></div>
-          </div>
-          <div class="ag-tools-chips" id="priv-ag-tools-chips"></div>
-          <div class="setrow">
             <span class="set-lbl">${esc(t('agent.clearAllSessionsLabel'))}</span><div class="sp"></div>
             <div class="set-ctl"><button type="button" class="btn sm" id="priv-ag-clearsess">${esc(t('agent.sessionsClearAll'))}</button></div>
           </div>
         </div>
         <input type="file" id="prof-avatar-file" accept="image/*" style="display:none">`;
     }
-    return `<h3>${esc(setTabLabel('privacy'))}</h3>
-      <div class="set-sec">${esc(t('settings.privacy.secDataAccount'))}</div>
+    return `<div class="set-sec">${esc(t('settings.privacy.secDataAccount'))}</div>
       <div class="setgroup">
         <div class="setrow link" data-sub="privacy-sites">
           <span class="set-lbl">${esc(t('settings.privacy.sitesListRow'))}</span><div class="sp"></div>
@@ -1179,16 +1139,15 @@ function settingsPane(){
   }
 
   if(setTab==='permissions'){
-    return `<h3>${esc(setTabLabel('permissions'))}</h3>
-      <div class="set-sec">${esc(t('settings.permissions.secNetCal'))}</div>
+    return `<div class="set-sec">${esc(t('settings.permissions.secNetCal'))}</div>
       <div class="setgroup" id="perm-grp-sys">
         <div class="setrow">
-          <span class="perm-ic" style="background:linear-gradient(180deg,#38bdf8,#0284c7)">${svg('globe',15)}</span>
+          <span class="perm-ic" style="background:linear-gradient(155deg,#4ade80 0%,#22c55e 58%,#15803d 100%)">${svg('globe',15)}</span>
           <span class="set-lbl">${esc(t('settings.permissions.localNetwork'))}</span><div class="sp"></div>
           <div class="set-ctl"><span class="perm-st sys" id="pst-localNetwork">${esc(t('settings.permissions.sysManaged'))}</span><button class="btn sm" data-preq="localNetwork">${esc(t('settings.permissions.openSettings'))}</button></div>
         </div>
         <div class="setrow">
-          <span class="perm-ic" style="background:linear-gradient(180deg,#fb7185,#e11d48)">${svg('clock-3',15)}</span>
+          <span class="perm-ic" style="background:linear-gradient(155deg,#ff6b8b 0%,#f43f5e 58%,#be123c 100%)">${svg('clock-3',15)}</span>
           <span class="set-lbl">${esc(t('settings.permissions.sysCalendar'))}</span><div class="sp"></div>
           <div class="set-ctl"><span class="perm-st sys" id="pst-calendar">${esc(t('settings.permissions.sysManaged'))}</span><button class="btn sm" data-preq="calendar">${esc(t('settings.permissions.openSettings'))}</button></div>
         </div>
@@ -1196,17 +1155,17 @@ function settingsPane(){
       <div class="set-sec">${esc(t('settings.permissions.secAvScreen'))}</div>
       <div class="setgroup">
         <div class="setrow">
-          <span class="perm-ic" style="background:linear-gradient(180deg,#34d399,#059669)">${svg('monitor',15)}</span>
+          <span class="perm-ic" style="background:linear-gradient(155deg,#34d399 0%,#10b981 58%,#047857 100%)">${svg('monitor',15)}</span>
           <span class="set-lbl">${esc(t('settings.permissions.camera'))}</span><div class="sp"></div>
           <div class="set-ctl"><span class="perm-st sys" id="pst-camera">${esc(t('common.checking'))}</span><button class="btn sm" id="pbtn-camera" data-preq="camera">${esc(t('settings.permissions.authorize'))}</button></div>
         </div>
         <div class="setrow">
-          <span class="perm-ic" style="background:linear-gradient(180deg,#fb923c,#ea580c)">${svg('volume-2',15)}</span>
+          <span class="perm-ic" style="background:linear-gradient(155deg,#ff9a3c 0%,#ea580c 58%,#c2410c 100%)">${svg('volume-2',15)}</span>
           <span class="set-lbl">${esc(t('settings.permissions.microphone'))}</span><div class="sp"></div>
           <div class="set-ctl"><span class="perm-st sys" id="pst-microphone">${esc(t('common.checking'))}</span><button class="btn sm" id="pbtn-microphone" data-preq="microphone">${esc(t('settings.permissions.authorize'))}</button></div>
         </div>
         ${api?.platform!=='win32'?`<div class="setrow">
-          <span class="perm-ic" style="background:linear-gradient(180deg,#818cf8,#4f46e5)">${svg('cast',15)}</span>
+          <span class="perm-ic" style="background:linear-gradient(155deg,#ffd447 0%,#f59e0b 58%,#d97706 100%)">${svg('cast',15)}</span>
           <span class="set-lbl">${esc(t('settings.permissions.screenRecording'))}</span><div class="sp"></div>
           <div class="set-ctl"><span class="perm-st sys" id="pst-screen">${esc(t('common.checking'))}</span><button class="btn sm" data-preq="screen">${esc(t('settings.permissions.openSettings'))}</button></div>
         </div>`:''}
@@ -1214,35 +1173,34 @@ function settingsPane(){
       <div class="set-sec">${esc(api?.platform==='win32'?t('settings.permissions.secAuthFilesWin'):t('settings.permissions.secAuthFilesMac'))}</div>
       <div class="setgroup">
         ${api?.platform!=='win32'?`<div class="setrow">
-          <span class="perm-ic" style="background:linear-gradient(180deg,#c084fc,#9333ea)">${svg('shield',15)}</span>
+          <span class="perm-ic" style="background:linear-gradient(155deg,#5a5a60 0%,#3a3a40 58%,#222226 100%)">${svg('shield',15)}</span>
           <span class="set-lbl">${esc(t('settings.permissions.touchId'))}</span><div class="sp"></div>
           <div class="set-ctl"><span class="perm-st sys" id="pst-touchId">${esc(t('common.checking'))}</span><button class="btn sm" data-preq="touchId">${esc(t('settings.permissions.testVerify'))}</button></div>
         </div>`:''}
         <div class="setrow">
-          <span class="perm-ic" style="background:linear-gradient(180deg,#ff453a,#e11d48)">${svg('bell',15)}</span>
+          <span class="perm-ic" style="background:linear-gradient(155deg,#ff6259 0%,#ef4444 58%,#c81e1e 100%)">${svg('bell',15)}</span>
           <span class="set-lbl">${esc(t('settings.permissions.sysNotifications'))}</span><div class="sp"></div>
-          <div class="set-ctl"><button class="btn sm" data-preq="notifications">${esc(t('settings.permissions.openSettings'))}</button></div>
+          <div class="set-ctl"><span class="perm-st sys" id="pst-notifications">${esc(t('settings.permissions.sysManaged'))}</span><button class="btn sm" data-preq="notifications">${esc(t('settings.permissions.openSettings'))}</button></div>
         </div>
         <div class="setrow">
-          <span class="perm-ic" style="background:linear-gradient(180deg,#60a5fa,#2563eb)">${svg('download',15)}</span>
+          <span class="perm-ic" style="background:linear-gradient(155deg,#fb923c 0%,#d97706 58%,#92400e 100%)">${svg('download',15)}</span>
           <span class="set-lbl">${esc(t('settings.permissions.filesAndFolders'))}</span><div class="sp"></div>
-          <div class="set-ctl"><button class="btn sm" data-preq="files">${esc(t('settings.permissions.openSettings'))}</button></div>
+          <div class="set-ctl"><span class="perm-st sys" id="pst-files">${esc(t('settings.permissions.sysManaged'))}</span><button class="btn sm" data-preq="files">${esc(t('settings.permissions.openSettings'))}</button></div>
         </div>
       </div>`;
   }
 
   const autoUpdOn=s.autoCheckUpdates!==false;
-  return `<h3>${esc(setTabLabel('about'))}</h3>
-    <div class="setgroup">
+  return `<div class="setgroup">
       <div class="setrow">
         ${tileHTML('Panvo',null,'app-window')}
         <span class="set-lbl" style="font-size:15px;font-weight:700">Panvo</span>
         <div class="sp"></div>
-        <div class="set-ctl"><span class="set-val" style="font-weight:600;font-variant-numeric:tabular-nums" id="app-ver">V1.0</span></div>
+        <div class="set-ctl" style="gap:8px">
+          <span class="set-val" style="font-weight:600;font-variant-numeric:tabular-nums" id="app-ver">V1.0</span>
+          <button type="button" class="btn sm" id="set-sys-info-btn">${esc(t('settings.about.systemInfo'))}</button>
+        </div>
       </div>
-      <div class="setrow"><span class="set-lbl">${esc(t('settings.about.chromiumKernel'))}</span><div class="sp"></div><div class="set-ctl"><span class="set-val" id="chrome-ver">—</span></div></div>
-      <div class="setrow"><span class="set-lbl">${esc(t('settings.about.electronFramework'))}</span><div class="sp"></div><div class="set-ctl"><span class="set-val" id="electron-ver">—</span></div></div>
-      <div class="setrow"><span class="set-lbl">${esc(t('settings.about.runtimeEnv'))}</span><div class="sp"></div><div class="set-ctl"><span class="set-val" id="runtime-ver">—</span></div></div>
     </div>
     <div class="set-sec">${esc(t('settings.about.secUpdates'))}</div>
     <div class="setgroup">
@@ -1250,7 +1208,7 @@ function settingsPane(){
         <span class="set-lbl">${esc(t('settings.about.versionUpdate'))}</span>
         <div class="sp"></div>
         <div class="set-ctl" style="gap:8px">
-          <span class="set-val" id="upd-status-txt" style="max-width:200px"></span>
+          <span class="set-val" id="upd-status-txt" style="max-width:220px"></span>
           <button class="btn sm pri" id="set-download-upd" style="display:none">${esc(t('settings.about.goDownload'))}</button>
           <button class="btn sm" id="set-cur-notes">${esc(t('settings.about.currentReleaseNotes'))}</button>
           <button class="btn sm" id="set-check-upd">${esc(t('settings.about.checkUpdates'))}</button>
@@ -1275,8 +1233,8 @@ function settingsPane(){
           <button class="btn sm pri" id="set-export-logs">${esc(t('settings.about.exportLogs'))}</button>
         </div>
       </div>
-      <div class="setrow link" id="set-open-logsdir"><span class="set-lbl">${esc(t('settings.about.openLogsDir'))}</span><div class="sp"></div><div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div></div>
-      <div class="setrow link" id="set-open-datadir"><span class="set-lbl">${esc(t('settings.about.localDataDir'))}</span><div class="sp"></div><div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div></div>
+      <div class="setrow"><span class="set-lbl">${esc(t('settings.about.openLogsDir'))}</span><div class="sp"></div><div class="set-ctl"><button type="button" class="btn sm" id="set-open-logsdir">${esc(t('settings.about.openDirBtn'))}</button></div></div>
+      <div class="setrow"><span class="set-lbl">${esc(t('settings.about.localDataDir'))}</span><div class="sp"></div><div class="set-ctl"><button type="button" class="btn sm" id="set-open-datadir">${esc(t('settings.about.openDirBtn'))}</button></div></div>
     </div>
     <div class="set-sec">${esc(t('settings.about.secLicenseFeedback'))}</div>
     <div class="setgroup">
@@ -1360,8 +1318,10 @@ function upgradeGlassSelects(root){
       });
       document.body.appendChild(pop);translateDOM(pop);
       const rect=btn.getBoundingClientRect();
-      const popW=Math.max(rect.width,136);
-      pop.style.width=popW+'px';
+      pop.style.minWidth=Math.max(rect.width,148)+'px';
+      pop.style.width='max-content';
+      pop.style.maxWidth='300px';
+      const popW=pop.offsetWidth||Math.max(rect.width,148);
       const popH=pop.offsetHeight||200;
       const spaceBelow=window.innerHeight-rect.bottom-12;
       const openUp=spaceBelow<popH&&rect.top>popH+12;

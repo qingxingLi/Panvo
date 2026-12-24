@@ -260,9 +260,9 @@
     "welcomeDesc": "基于隔离容器的浏览器个人助理，帮你读页、检索与自动操作。",
     "promptsHeading": "试试这样问我",
     "prompt1Title": "总结当前页",
-    "prompt1Desc": "单次投喂当前网页，提炼核心要点",
+    "prompt1Desc": "总结这一页的核心内容",
     "prompt2Title": "打开网页检索",
-    "prompt2Desc": "在隔离容器打开网站并提取信息",
+    "prompt2Desc": "帮我打开网站并查找资料",
     "prompt3Title": "提取结构要点",
     "prompt3Desc": "将当前页信息整理为清单或对比",
     "prompt4Title": "协助填表操作",
@@ -340,12 +340,41 @@
     "memoryClearedToast": "记忆文件已清空",
     "defaultRobotAvatar": "默认动态头像",
     "uploadCustomAvatar": "上传图片",
-    "museStatusReady": "{name} 正在隔离容器中待命",
-    "museStatusRunning": "{name} 正在思考与执行中…",
+    "museStatusReady": "已就绪",
+    "museStatusRunning": "处理中…",
     "museInputPlaceholder": "发送消息、上传文件或图片…",
     "uploadFileTitle": "上传文件或图片",
     "analyzeAttachmentPrompt": "请查看并分析我附加的内容",
-    "sugOpenFill": "打开 https://"
+    "notifyReplyReady": "{name} 已回复，点击桌面头像查看",
+    "assistantDisabledToast": "已关闭内置 AI 助理",
+    "sugOpenFill": "打开 https://",
+    "statusConnected": "已连接 · {model}",
+    "statusUnconfiguredShort": "未配置",
+    "providerUnconfiguredTag": "（未配置）",
+    "personaLabel": "助理人设",
+    "personaCustom": "自定义…",
+    "editPromptBtn": "编辑提示词",
+    "promptSheetTitle": "自定义系统提示词",
+    "memorySubtitle": "助理会记住你的偏好，保存在本机",
+    "memoryRowLabel": "助理记忆",
+    "memoryEntries": "已有 {count} 条",
+    "memoryViewEdit": "查看 / 编辑",
+    "streamingLabel": "逐字显示回复",
+    "wakeShortcutLabel": "唤出快捷键",
+    "shortcutSheetTitle": "设置唤出快捷键",
+    "shortcutSheetHint": "按下新的组合键立即生效，按 Esc 取消",
+    "customBaseUrlLabel": "服务地址",
+    "editProfileBtn": "名称与头像",
+    "profileSheetTitle": "助理名称与头像",
+    "providerCustomShort": "自定义",
+    "editApiKeyBtn": "修改",
+    "resetApiKeyBtn": "重置",
+    "apiKeySheetTitle": "修改 API Key",
+    "sessionsClearConfirm": "确定要清空全部历史对话吗？此操作无法撤销。",
+    "timeJustNow": "刚刚",
+    "timeMinsAgo": "{n}分钟前",
+    "timeHoursAgo": "{n}小时前",
+    "timeDaysAgo": "{n}天前"
   },
   "settings": {
     "searchPlaceholder": "搜索设置…",
@@ -449,7 +478,9 @@
       "customDohUrl": "自定义 DoH 地址",
       "httpsFirst": "始终优先使用 HTTPS",
       "proxyManualPrefix": "手动代理 · {proxy}",
-      "proxySystemPrefix": "跟随系统 · {summary}"
+      "proxySystemPrefix": "跟随系统 · {summary}",
+      "customProxySubtitle": "留空则跟随系统代理",
+      "customProxyExample": "例如 127.0.0.1:7897"
     },
     "aiPerms": {
       "parentProfiles": "多账号隔离容器",
@@ -747,7 +778,10 @@
       "toastRoleStandard": "已设为普通插件（可读取当前页）",
       "toastSidePanelOn": "已开启扩展小窗",
       "toastSidePanelOff": "已关闭扩展小窗",
-      "toastIdCopied": "已复制扩展 ID"
+      "toastIdCopied": "已复制扩展 ID",
+      "aiContainerSubtitle": "开启后，已安装的插件也会在 AI 隔离窗口中运行",
+      "discoverTitle": "发现更多实用插件",
+      "discoverDesc": "前往 Panvo 商店浏览精选翻译、划词、效率与 AI 扩展，一键安装。"
     },
     "muse": {
       "back": "AI 协同",
@@ -1065,7 +1099,10 @@
       "manageWidgets": "管理桌面小组件",
       "desktopLayout": "桌面布局",
       "resetDefaultLayout": "恢复默认布局",
-      "clearDesktop": "清空桌面"
+      "clearDesktop": "清空桌面",
+      "sizeSmall": "小",
+      "sizeLarge": "大",
+      "layoutActionPlaceholder": "布局操作…"
     },
     "browser": {
       "badgeAuto": "自动模式",
@@ -1104,7 +1141,10 @@
       "loginPersistence": "登录状态持久化",
       "enabledBadge": "已开启",
       "diskCache": "网页磁盘缓存",
-      "clearCacheBtn": "清除缓存"
+      "clearCacheBtn": "清除缓存",
+      "sleepingSubtitle": "当前 {count} 个窗口休眠中",
+      "preloadFrequent": "预加载常用网站",
+      "secSiteCache": "站点与缓存"
     },
     "ai": {
       "activeWindowsTitle": "活跃 AI 协同窗口",
@@ -1145,7 +1185,20 @@
       "min30": "30 分钟",
       "hour1": "1 小时",
       "defaultAiContainerData": "AI 默认隔离容器数据",
-      "clearNowBtn": "立即清理"
+      "clearNowBtn": "立即清理",
+      "connDetailsBtn": "接入详情",
+      "connDetailsTitle": "本地 MCP 接入详情",
+      "advancedBtn": "高级设置",
+      "advancedTitle": "MCP 高级设置",
+      "tokenGenerated": "已生成",
+      "tokenManageBtn": "查看 / 重置",
+      "tokenSheetTitle": "主访问令牌",
+      "aiTokensRow": "AI 令牌",
+      "endpointLabel": "本地服务地址",
+      "copyEndpoint": "复制地址",
+      "endpointCopied": "已复制本地服务地址",
+      "revealToken": "显示完整令牌",
+      "hideToken": "隐藏令牌"
     },
     "notifications": {
       "styleAlert": "提醒",
@@ -1261,7 +1314,10 @@
       "setPin": "设置密码",
       "secSecurityPerms": "安全与权限控制",
       "view": "查看",
-      "secWebPerms": "网页权限策略"
+      "secWebPerms": "网页权限策略",
+      "secFilterContainer": "按 AI 隔离容器筛选",
+      "containerFilter": "隔离容器筛选",
+      "allAiContainers": "全部 AI 隔离容器"
     },
     "permissions": {
       "secNetCal": "网络与日历",
@@ -1302,7 +1358,14 @@
       "githubRepo": "GitHub 仓库",
       "issues": "问题反馈 (Issues)",
       "feedbackEmail": "问题反馈邮箱",
-      "copy": "复制"
+      "copy": "复制",
+      "systemInfo": "系统信息",
+      "systemInfoTitle": "系统与内核信息",
+      "openDirBtn": "打开",
+      "checkedJustNow": "刚刚检查",
+      "checkedMinsAgo": "{mins} 分钟前检查",
+      "checkedHoursAgo": "{hours} 小时前检查",
+      "upToDateShort": "已是最新"
     },
     "actions": {
       "engineSwitched": "默认搜索引擎已切换为 {name}",
@@ -1553,7 +1616,14 @@
     "deleteFailed": "删除失败：{error}",
     "permDeleteTitle": "永久删除",
     "permDeleteConfirm": "永久删除「{title}」？",
-    "emptyConfirmTitle": "清空回收站"
+    "emptyConfirmTitle": "清空回收站",
+    "timeJustNow": "刚刚",
+    "timeMinsAgo": "{n} 分钟前",
+    "timeHoursAgo": "{n} 小时前",
+    "timeDaysAgo": "{n} 天前",
+    "srcDesktop": "来自桌面",
+    "srcLaunchpad": "来自启动台",
+    "srcExtensions": "来自扩展"
   },
   "plural": {
     "items_other": "{count} 个项目",
@@ -2051,7 +2121,9 @@
     "toastCleanedDay": "已清理今日浏览记录",
     "confirmClearTitle": "清空浏览历史",
     "confirmClearMsg": "确认永久清空全部浏览历史记录？",
-    "toastClearedAll": "浏览历史已清空"
+    "toastClearedAll": "浏览历史已清空",
+    "accountAiOpened": "AI 打开",
+    "accountAiOpenedTip": "由 AI 助理自动打开的网页"
   },
   "downloads": {
     "etaSec": "剩余 {sec} 秒",
@@ -2100,7 +2172,8 @@
     "deleteFile": "删文件",
     "retryTitle": "重新下载",
     "retry": "重试",
-    "empty": "暂无下载记录"
+    "empty": "暂无下载记录",
+    "moreActions": "更多操作"
   },
   "desktop": {
     "widget": {
@@ -2434,7 +2507,12 @@
       "refTitle": "刷新天气",
       "refreshingToast": "正在刷新天气…",
       "citySwitched": "天气城市已切换为 {city}",
-      "cityAuto": "已切换为自动定位天气"
+      "cityAuto": "已切换为自动定位天气",
+      "previewCity": "上海",
+      "previewDesc": "晴",
+      "previewToday": "今天",
+      "previewTomorrow": "明天",
+      "previewDay3": "后天"
     },
     "media": {
       "quick": {

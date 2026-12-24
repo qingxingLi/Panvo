@@ -19,7 +19,7 @@ body.dark #at-ai-drawer.drag-over{background:rgba(34,211,238,.3);color:#67e8f9;b
 
 /* Liquid Glass Drawer Container */
 #ai-drawer{
-  position:fixed;top:40px;right:12px;bottom:86px;width:296px;max-width:calc(100vw - 24px);
+  position:fixed;top:40px;right:12px;bottom:auto;max-height:calc(100vh - 126px);width:296px;max-width:calc(100vw - 24px);
   z-index:268;display:flex;flex-direction:column;border-radius:22px;overflow:hidden;
   background:linear-gradient(155deg,rgba(255,255,255,.56) 0%,rgba(244,248,255,.42) 48%,rgba(255,255,255,.52) 100%);
   backdrop-filter:blur(36px) saturate(195%) brightness(1.04);
@@ -128,7 +128,7 @@ body.dark .aid-close-btn:hover{background:rgba(255,255,255,.2)}
 
 .aid-list{
   position:relative;z-index:1;
-  flex:1;overflow-y:auto;padding:11px;display:flex;flex-direction:column;gap:9px;
+  flex:0 1 auto;min-height:0;overflow-y:auto;padding:11px;display:flex;flex-direction:column;gap:9px;
 }
 .aid-card{
   position:relative;flex:none;height:78px;padding:11px 12px;border-radius:16px;cursor:pointer;

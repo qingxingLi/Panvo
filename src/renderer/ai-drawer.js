@@ -108,7 +108,8 @@
           const st=statusMeta(w);
           const owner=w.aiOwnerClientName||t('aiDrawer.ownerFallback');
           const color=w.aiOwnerColor||'#06b6d4';
-          const title=w.aiAlias?`${w.aiAlias} · ${w.title||t('aiDrawer.winFallback')}`:(w.title||w.url||t('aiDrawer.collabWinFallback'));
+          let hostFallback='';try{hostFallback=w.url?new URL(w.url).hostname.replace(/^www\./,''):''}catch{}
+          const title=(w.title&&w.title.trim())||hostFallback||t('aiDrawer.collabWinFallback');
           const fav=w.favicon&&/^(https?:|data:|file:)/i.test(w.favicon)
             ? `<img class="aid-fav" src="${escFn(w.favicon)}" alt="">`
             : `<span class="aid-dot" style="background:${escFn(color)}"></span>`;
@@ -144,11 +145,7 @@
           <button type="button" class="aid-close-btn" id="aid-close" title="${escFn(t('aiDrawer.closeDrawerTitle'))}">×</button>
         </div>
       </div>
-      <div class="aid-list" id="aid-list">${cardsHtml}</div>
-      <div class="aid-foot">
-        <span>${escFn(t('aiDrawer.footDesktop',{count:desktopItems.length}))}</span>
-        <span>${escFn(t('aiDrawer.footDrawer',{count:drawerItems.length}))}</span>
-      </div>`;
+      <div class="aid-list" id="aid-list">${cardsHtml}</div>`;
     if(el.dataset.lastHtml===nextHtml)return;
     el.dataset.lastHtml=nextHtml;
     el.innerHTML=nextHtml;

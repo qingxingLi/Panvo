@@ -349,7 +349,7 @@ async function renderWinPop(W){
   } else if(W.popMode==='prefs'){
     const bm=(pref.browseMode&&pref.browseMode!=='incognito')?pref.browseMode:'desktop';
     const isIncog=!!pref.incognito;
-    h=520;
+    h=540;
     const pm=pref.proxyMode||'auto';
     const focusShortcut=api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F';
     html=`
@@ -409,7 +409,8 @@ async function renderWinPop(W){
       <div class="div"></div>
       <a class="row act" href="perch-pop://cmd?id=${wid}&k=find"><span class="rl">${ic('search')}<span>${esc(t('winPop.prefs.find'))}</span></span><span style="opacity:.5;font-size:11.5px">${api?.platform==='win32'?'Ctrl+F':'⌘F'}</span></a>
       <a class="row act" href="perch-pop://cmd?id=${wid}&k=devtools"><span class="rl">${ic('code-2')}<span>${esc(t('winPop.prefs.devtools'))}</span></span></a>
-      <a class="row act danger" href="perch-pop://cmd?id=${wid}&k=reset"><span class="rl">${ic('rotate-ccw')}<span>${esc(t('winPop.prefs.reset'))}</span></span></a>`;
+      <div class="div" style="margin:8px 2px 6px"></div>
+      <a class="row act danger" style="margin-top:2px" href="perch-pop://cmd?id=${wid}&k=reset"><span class="rl">${ic('rotate-ccw')}<span>${esc(t('winPop.prefs.reset'))}</span></span></a>`;
   }
   const r=W.el.getBoundingClientRect();
   const w=W.popMode==='prefs'?324:304;

@@ -248,4 +248,20 @@ test('Provider presets include DeepSeek, OpenAI, Anthropic, Gemini, Ollama, Cust
   }
   assert.equal(classifyProviderError(401, 'unauthorized').errorCode, 'auth');
   assert.equal(classifyProviderError(429, 'rate_limit').errorCode, 'quota');
+
+  const normalized = normalizeAgentConfig({
+    provider: 'openai',
+    personaPreset: 'coder',
+    customSystemPrompt: 'Always explain edge cases.',
+    memoryEnabled: false,
+    streamingEffect: false,
+    autoAttachPage: true,
+    assistantAvatar: 'robot',
+  });
+  assert.equal(normalized.personaPreset, 'coder');
+  assert.equal(normalized.customSystemPrompt, 'Always explain edge cases.');
+  assert.equal(normalized.memoryEnabled, false);
+  assert.equal(normalized.streamingEffect, false);
+  assert.equal(normalized.autoAttachPage, true);
+  assert.equal(normalized.assistantAvatar, 'robot');
 });

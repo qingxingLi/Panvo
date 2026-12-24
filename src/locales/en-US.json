@@ -260,9 +260,9 @@
     "welcomeDesc": "Your isolated-container browser assistant for reading, browsing, and tasks.",
     "promptsHeading": "Try asking",
     "prompt1Title": "Summarize Page",
-    "prompt1Desc": "Feed current tab once and extract key points",
+    "prompt1Desc": "Summarize the key points of this page",
     "prompt2Title": "Browse & Research",
-    "prompt2Desc": "Open sites in isolated container & gather info",
+    "prompt2Desc": "Open a site and look up information",
     "prompt3Title": "Extract Takeaways",
     "prompt3Desc": "Turn page content into a clean checklist",
     "prompt4Title": "Form Assistant",
@@ -340,12 +340,41 @@
     "memoryClearedToast": "Memory file cleared",
     "defaultRobotAvatar": "Default Animated",
     "uploadCustomAvatar": "Upload Image",
-    "museStatusReady": "{name} is ready in isolated container",
-    "museStatusRunning": "{name} is thinking and working…",
+    "museStatusReady": "Ready",
+    "museStatusRunning": "Working…",
     "museInputPlaceholder": "Send a message, or upload files & images…",
     "uploadFileTitle": "Upload files or images",
     "analyzeAttachmentPrompt": "Please inspect and analyze the attached content",
-    "sugOpenFill": "Open https://"
+    "notifyReplyReady": "{name} replied — click the desktop avatar to view",
+    "assistantDisabledToast": "Built-in AI Assistant turned off",
+    "sugOpenFill": "Open https://",
+    "statusConnected": "Connected · {model}",
+    "statusUnconfiguredShort": "Not configured",
+    "providerUnconfiguredTag": " (Not configured)",
+    "personaLabel": "Assistant Persona",
+    "personaCustom": "Custom…",
+    "editPromptBtn": "Edit Prompt",
+    "promptSheetTitle": "Custom System Prompt",
+    "memorySubtitle": "Remembers your preferences locally on this device",
+    "memoryRowLabel": "Assistant Memory",
+    "memoryEntries": "{count} items",
+    "memoryViewEdit": "View / Edit",
+    "streamingLabel": "Stream Replies Word by Word",
+    "wakeShortcutLabel": "Summon Shortcut",
+    "shortcutSheetTitle": "Set Summon Shortcut",
+    "shortcutSheetHint": "Press a new key combination to save, or Esc to cancel",
+    "customBaseUrlLabel": "Endpoint URL",
+    "editProfileBtn": "Name & Avatar",
+    "profileSheetTitle": "Assistant Name & Avatar",
+    "providerCustomShort": "Custom",
+    "editApiKeyBtn": "Edit",
+    "resetApiKeyBtn": "Reset",
+    "apiKeySheetTitle": "Update API Key",
+    "sessionsClearConfirm": "Clear all chat history? This cannot be undone.",
+    "timeJustNow": "Just now",
+    "timeMinsAgo": "{n}m ago",
+    "timeHoursAgo": "{n}h ago",
+    "timeDaysAgo": "{n}d ago"
   },
   "settings": {
     "searchPlaceholder": "Search settings…",
@@ -449,7 +478,9 @@
       "customDohUrl": "Custom DoH URL",
       "httpsFirst": "Always Use HTTPS First",
       "proxyManualPrefix": "Manual Proxy · {proxy}",
-      "proxySystemPrefix": "System · {summary}"
+      "proxySystemPrefix": "System · {summary}",
+      "customProxySubtitle": "Leave blank to follow system proxy",
+      "customProxyExample": "e.g. 127.0.0.1:7897"
     },
     "aiPerms": {
       "parentProfiles": "Multi-Account Containers",
@@ -747,7 +778,10 @@
       "toastRoleStandard": "Set as Standard Extension (reads current page)",
       "toastSidePanelOn": "Side panel enabled",
       "toastSidePanelOff": "Side panel disabled",
-      "toastIdCopied": "Extension ID copied"
+      "toastIdCopied": "Extension ID copied",
+      "aiContainerSubtitle": "When enabled, installed extensions also run inside AI isolated windows",
+      "discoverTitle": "Discover More Extensions",
+      "discoverDesc": "Browse curated translation, productivity, and AI extensions in Panvo Store."
     },
     "muse": {
       "back": "AI Collab",
@@ -1065,7 +1099,10 @@
       "manageWidgets": "Manage Desktop Widgets",
       "desktopLayout": "Desktop Layout",
       "resetDefaultLayout": "Reset Default Layout",
-      "clearDesktop": "Clear Desktop"
+      "clearDesktop": "Clear Desktop",
+      "sizeSmall": "Small",
+      "sizeLarge": "Large",
+      "layoutActionPlaceholder": "Layout…"
     },
     "browser": {
       "badgeAuto": "Auto",
@@ -1104,7 +1141,10 @@
       "loginPersistence": "Persistent Sign-In Sessions",
       "enabledBadge": "Enabled",
       "diskCache": "Web Disk Cache",
-      "clearCacheBtn": "Clear Cache"
+      "clearCacheBtn": "Clear Cache",
+      "sleepingSubtitle": "{count} windows currently sleeping",
+      "preloadFrequent": "Preload Frequent Sites",
+      "secSiteCache": "Sites & Cache"
     },
     "ai": {
       "activeWindowsTitle": "Active AI Collab Windows",
@@ -1145,7 +1185,20 @@
       "min30": "30 minutes",
       "hour1": "1 hour",
       "defaultAiContainerData": "Default AI Container Data",
-      "clearNowBtn": "Clear Now"
+      "clearNowBtn": "Clear Now",
+      "connDetailsBtn": "Connection Details",
+      "connDetailsTitle": "Local MCP Connection Details",
+      "advancedBtn": "Advanced",
+      "advancedTitle": "MCP Advanced Settings",
+      "tokenGenerated": "Generated",
+      "tokenManageBtn": "View / Reset",
+      "tokenSheetTitle": "Master Access Token",
+      "aiTokensRow": "AI Tokens",
+      "endpointLabel": "Local Endpoint",
+      "copyEndpoint": "Copy URL",
+      "endpointCopied": "Local endpoint URL copied",
+      "revealToken": "Show Full Token",
+      "hideToken": "Hide Token"
     },
     "notifications": {
       "styleAlert": "Alerts",
@@ -1261,7 +1314,10 @@
       "setPin": "Set PIN",
       "secSecurityPerms": "Security & Controls",
       "view": "View",
-      "secWebPerms": "Web Permission Policies"
+      "secWebPerms": "Web Permission Policies",
+      "secFilterContainer": "Filter by AI Container",
+      "containerFilter": "Container Filter",
+      "allAiContainers": "All AI Containers"
     },
     "permissions": {
       "secNetCal": "Network & Calendar",
@@ -1302,7 +1358,14 @@
       "githubRepo": "GitHub Repository",
       "issues": "Feedback (Issues)",
       "feedbackEmail": "Feedback Email",
-      "copy": "Copy"
+      "copy": "Copy",
+      "systemInfo": "System Info",
+      "systemInfoTitle": "System & Engine Info",
+      "openDirBtn": "Open",
+      "checkedJustNow": "Checked just now",
+      "checkedMinsAgo": "Checked {mins}m ago",
+      "checkedHoursAgo": "Checked {hours}h ago",
+      "upToDateShort": "Up to date"
     },
     "actions": {
       "engineSwitched": "Default search engine switched to {name}",
@@ -1553,7 +1616,14 @@
     "deleteFailed": "Delete failed: {error}",
     "permDeleteTitle": "Delete Permanently",
     "permDeleteConfirm": "Permanently delete \"{title}\"?",
-    "emptyConfirmTitle": "Empty Trash"
+    "emptyConfirmTitle": "Empty Trash",
+    "timeJustNow": "Just now",
+    "timeMinsAgo": "{n}m ago",
+    "timeHoursAgo": "{n}h ago",
+    "timeDaysAgo": "{n}d ago",
+    "srcDesktop": "From Desktop",
+    "srcLaunchpad": "From Launchpad",
+    "srcExtensions": "From Extensions"
   },
   "plural": {
     "items_one": "{count} item",
@@ -2055,7 +2125,9 @@
     "toastCleanedDay": "Cleared today's history",
     "confirmClearTitle": "Clear Browsing History",
     "confirmClearMsg": "Permanently clear all browsing history?",
-    "toastClearedAll": "Browsing history cleared"
+    "toastClearedAll": "Browsing history cleared",
+    "accountAiOpened": "Opened by AI",
+    "accountAiOpenedTip": "Page opened automatically by AI assistant"
   },
   "downloads": {
     "etaSec": "{sec}s left",
@@ -2104,7 +2176,8 @@
     "deleteFile": "Delete File",
     "retryTitle": "Retry download",
     "retry": "Retry",
-    "empty": "No downloads yet"
+    "empty": "No downloads yet",
+    "moreActions": "More actions"
   },
   "desktop": {
     "widget": {
@@ -2438,7 +2511,12 @@
       "refTitle": "Refresh Weather",
       "refreshingToast": "Refreshing weather…",
       "citySwitched": "Weather city set to {city}",
-      "cityAuto": "Switched to automatic weather location"
+      "cityAuto": "Switched to automatic weather location",
+      "previewCity": "San Francisco",
+      "previewDesc": "Sunny",
+      "previewToday": "Today",
+      "previewTomorrow": "Tomorrow",
+      "previewDay3": "Day 3"
     },
     "media": {
       "quick": {

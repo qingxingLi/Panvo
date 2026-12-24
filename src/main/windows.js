@@ -1749,7 +1749,7 @@ function initWindows(ctx) {
 
   function raiseSystemOverlays() {
     if (!ctx.win || ctx.win.isDestroyed()) return;
-    const overlays = [ctx.edgeView, ctx.linkPreviewView, ctx.findView, ctx.popView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ctx.switcherView, ctx.dockTipView, ctx.toastView, ctx.museAlertView, ctx.themeSweepView].filter(Boolean);
+    const overlays = [ctx.edgeView, ctx.linkPreviewView, ctx.findView, ctx.popView, ctx.pwdPromptView, ...(ctx.getAgentOverlayViews?.() || []), ...(ctx.getMuseOverlayViews?.() || []), ctx.switcherView, ctx.dockTipView, ctx.toastView, ctx.museAlertView, ctx.themeSweepView].filter(Boolean);
     if (!overlays.length) return;
     const overlaySet = new Set(overlays);
     const children = ctx.win.contentView.children || [];
@@ -1834,9 +1834,9 @@ function initWindows(ctx) {
         background:${dark ? 'linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.11))' : 'linear-gradient(180deg,rgba(120,128,144,.26),rgba(120,128,144,.18))'};
         border:1px solid ${dark ? 'rgba(255,255,255,.14)' : 'rgba(0,0,0,.08)'};
         box-shadow:inset 0 1.5px 3px rgba(0,0,0,${dark ? '.32' : '.12'});transition:background .22s,border-color .22s,box-shadow .22s}
-      .sw.on{background:${dark ? 'linear-gradient(180deg,rgba(48,209,88,.92),rgba(34,197,94,.96))' : 'linear-gradient(180deg,rgba(52,211,102,.96),rgba(38,192,86,.98))'};
-        border-color:${dark ? 'rgba(74,222,128,.4)' : 'rgba(34,197,94,.45)'};
-        box-shadow:inset 0 1.5px 3px rgba(0,0,0,.14),0 3px 10px rgba(48,209,88,.34)}
+      .sw.on{background:${dark ? 'linear-gradient(180deg,rgba(48,184,88,.86),rgba(36,162,74,.92))' : 'linear-gradient(180deg,rgba(52,186,92,.9),rgba(40,167,76,.94))'};
+        border-color:${dark ? 'rgba(64,196,104,.32)' : 'rgba(40,167,76,.35)'};
+        box-shadow:inset 0 1.5px 3px rgba(0,0,0,.12),0 2px 8px rgba(40,167,76,.22)}
       .sw i{position:absolute;top:2px;left:2px;width:24px;height:18px;border-radius:999px;
         background:linear-gradient(180deg,#ffffff 0%,#f5f7fb 100%);
         box-shadow:0 2px 5px rgba(0,0,0,.22),inset 0 1px 0 #fff;transition:transform .24s cubic-bezier(.22,1.28,.36,1)}

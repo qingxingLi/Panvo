@@ -58,6 +58,7 @@ html[dir="rtl"] .setside {
 
 html[dir="rtl"] .setrow,
 html[dir="rtl"] .set-srow,
+html[dir="rtl"] .set-nav-bar,
 html[dir="rtl"] .set-sub-hd,
 html[dir="rtl"] .setitem,
 html[dir="rtl"] .set-search,
@@ -79,9 +80,14 @@ html[dir="rtl"] .setrow > .set-ctl {
 
 /* Flip directional chevrons and back/forward arrows in RTL */
 html[dir="rtl"] .chev svg,
+html[dir="rtl"] .set-nav-btn svg,
 html[dir="rtl"] .set-back svg,
 html[dir="rtl"] .ai-perm-chev svg {
   transform: scaleX(-1);
+}
+
+html[dir="rtl"] .setrow.link:hover .chev {
+  transform: translateX(-1.5px);
 }
 
 html[dir="rtl"] .set-sub-hd .set-back {
