@@ -12,10 +12,11 @@
 | **R-I18N-01** | **i18n 键名优先与四项基线**：新 UI 文案一律走 `t('key')` 或 `data-i18n*` 并写入 `src/locales/*.json`（禁止依赖 DOM 正则兜底）；支持 `'system'` 跟随系统语言与无重启即时刷新；复数/日期/数字走 `Intl`；样式兼容长词与 `dir="rtl"` 镜像。 | `src/locales/*.json`<br>`src/shared/i18n-core.js`<br>`src/renderer/i18n.js`<br>`src/styles/i18n-layout.css` | `scripts/check-i18n.js`<br>`tests/i18n-core.test.js` |
 | **R-BRAND-01** | **品牌命名清洁**：源码、脚本与测试中禁止出现已废弃的历史助理代称。 | `src/**`, `scripts/**`, `tests/**` | `scripts/check-standards.js` |
 | **R-SYNTAX-01** | **全量语法覆盖**：`src/` 下新增的任何 `.js` 文件必须同步加入 `package.json` 的 `lint:syntax`，杜绝漏检。 | `src/**/*.js`, `package.json` | `scripts/check-standards.js`<br>`npm run lint:syntax` |
+| **R-TEST-01** | **Node 20 异步超时测试事件循环保活**：任何调用 `withCmdTimeout`、`capturePageSnapshot`、`captureAxSnapshot` 或使用 `new Promise(() => {})` 等待 `.unref()` 定时器的测试文件，必须引入并使用 `tests/_test-helpers.js` 的 `withNodeKeepAlive()`，避免 Node 20 事件循环提前排空导致用例被 `cancelled`。 | `tests/_test-helpers.js`<br>`tests/**/*.test.js` | `scripts/check-standards.js`<br>`npm test` |
 
 ## 2. 发布前必过门禁（不可跳过）
 
-1. **静态与规范门禁**：`npm run check`（依次执行 `lint:syntax`、`check-standards.js`、`check-i18n.js`），CI 与 Release 工作流红灯直接阻断合入与打包。
+1. **静态与规范门禁**：`npm run check`（依次执行 `lint:syntax`、`check-standards.js`、`check-i18n.js`），CI（Linux + Windows 双平台矩阵）与 Release 工作流红灯直接阻断合入与打包。
 2. **单元测试全绿**：`npm test` 必须 100% 通过。
 3. **视觉冒烟与像素 Diff 留痕**：涉及 UI、窗口外壳、设置页或语言布局改动时，运行 `npm run smoke:visual`，在 `artifacts/smoke-runs/<timestamp>/` 留下截图、像素 Diff 图与圆角检测报告（确认改动符合预期后，通过 `npm run smoke:visual:update` 更新基线）。
 4. **验证先行**：未实际运行命令并核对输出前，禁止宣称修复完成、测试通过或门禁通过；未经用户明确确认，禁止执行 `codesign`、`git push`、`git tag` 或发版。

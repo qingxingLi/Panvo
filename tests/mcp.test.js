@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { installElectronMock } = require('./_electron-mock');
+const { withNodeKeepAlive } = require('./_test-helpers');
 installElectronMock();
 
 const { validateAiUrl } = require('../src/main/utils');
@@ -848,10 +849,7 @@ test('MCP P1/P2 security & engineering hardening: restore admin gate, master-tok
   }
 });
 
-test('MCP synchronous wait takeover & eval permission: completed, cancelled, timeout (return/keep), annotations, waiting_for_user lock, and wait=false legacy', async () => {
-  // Keep Node 20 event loop alive while awaiting unref'd takeover/approval timeout timers
-  const keepAlive = setInterval(() => {}, 25);
-  try {
+test('MCP synchronous wait takeover & eval permission: completed, cancelled, timeout (return/keep), annotations, waiting_for_user lock, and wait=false legacy', () => withNodeKeepAlive(async () => {
   const fakeStore = {
     settings: {
       mcp: { enabled: true, port: 19527, token: 'panvo_master_sync_wait_1234567890', allowEval: false },
@@ -1025,10 +1023,7 @@ test('MCP synchronous wait takeover & eval permission: completed, cancelled, tim
   assert.equal(evalAsyncData.status, 'pending');
   assert.ok(evalAsyncData.taskId && evalAsyncData.approvalId);
   await mcp.resolveApproval(evalAsyncData.approvalId, 'deny');
-  } finally {
-    clearInterval(keepAlive);
-  }
-});
+}));
 
 test('MCP QA report 1 & 2 fixes: eval sync/async duration, pre-load CDP network, rename history dedupe, 45s sync timeout, open audit winId, AI cancel reason, restore alias vs URL, wait selector fallback, Electron 45 console-message', async () => {
   const vm = require('node:vm');
@@ -1486,8 +1481,7 @@ test('mcp: error page uses logical URL in savedAiWindows/snapshot/screenshot and
   assert.equal(savedRec.url, HTTPS + 'offline.example/dashboard', 'savedAiWindows must store logical URL, not data:text/html');
 });
 
-test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), resetToolPermissions, and allowEval sync', async () => {
-  const keepAlive = setInterval(() => {}, 25);
+test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), resetToolPermissions, and allowEval sync', () => withNodeKeepAlive(async () => {
   let mcp = null;
   try {
     const fakeStore = {
@@ -1637,10 +1631,9 @@ test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), re
     assert.equal(stReset.toolPermissions.browser_close, 'ask');
     assert.equal(stReset.toolPermissions.browser_list_windows, 'allow');
   } finally {
-    clearInterval(keepAlive);
     await mcp?.stop?.().catch?.(() => {});
   }
-});
+}));
 
 test('MCP P0 SPA optimizations: scoped/modal snapshot, partial ref merge, diff skips innerText, AX timeout fallback, browser_batch & pageChanges', async () => {
   const { captureAxSnapshot } = require('../src/main/mcp-ax');
@@ -1860,14 +1853,11 @@ test('MCP P0 SPA optimizations: scoped/modal snapshot, partial ref merge, diff s
 
   // 6. captureAxSnapshot races Accessibility.getFullAXTree against axTimeoutMs and falls back to DOM cleanly
   modalVisible = false;
-  const keepAlive = setInterval(() => {}, 25);
-  try {
+  await withNodeKeepAlive(async () => {
     const timedOut = await captureAxSnapshot(wc, () => new Promise(() => {}), { axTimeoutMs: 500, focusModal: false });
     assert.equal(timedOut.source, 'dom-fallback');
     assert.ok(timedOut.elements.length > 0);
-  } finally {
-    clearInterval(keepAlive);
-  }
+  });
 });
 
 test('MCP P1 SPA optimizations: DOM epoch cache, fast query search, toast/domChanged pageChanges, and semantic stale-ref auto-heal', async () => {
@@ -2154,9 +2144,7 @@ test('MCP P2 SPA optimizations: AX noise/repetition pruning, Shadow DOM traversa
   assert.ok(Array.isArray(auditRes.metrics.topSlowTools) && auditRes.metrics.topSlowTools.length >= 1);
 });
 
-test('MCP browser_batch enforces ask tool permissions and mid-batch PRIVACY_LOCKED without fallback bypass', async () => {
-  const keepAlive = setInterval(() => {}, 25);
-  try {
+test('MCP browser_batch enforces ask tool permissions and mid-batch PRIVACY_LOCKED without fallback bypass', () => withNodeKeepAlive(async () => {
     const fakeStore = {
       settings: {
         mcp: {
@@ -2295,14 +2283,9 @@ test('MCP browser_batch enforces ask tool permissions and mid-batch PRIVACY_LOCK
     assert.match(lockRes.error, /PRIVACY_LOCKED/);
     assert.equal(lockRes.url, '');
     assert.equal(lockRes.snapshot, undefined);
-  } finally {
-    clearInterval(keepAlive);
-  }
-});
+}));
 
-test('MCP audit hardening: pre-ask validation, screenshot fallback, snapshot cache/diff, click occlusion, restore cap/drawer, list onlyMine', async () => {
-  const keepAlive = setInterval(() => {}, 1000);
-  try {
+test('MCP audit hardening: pre-ask validation, screenshot fallback, snapshot cache/diff, click occlusion, restore cap/drawer, list onlyMine', () => withNodeKeepAlive(async () => {
     const now = Date.now();
     const fakeStore = {
       settings: {
@@ -2588,10 +2571,7 @@ test('MCP audit hardening: pre-ask validation, screenshot fallback, snapshot cac
     assert.equal(restoreRes.windows[0].location, 'desktop');
     assert.equal(restoreRes.windows[3].location, 'drawer');
     assert.equal(restoreRes.windows[3].rendering, false);
-  } finally {
-    clearInterval(keepAlive);
-  }
-});
+}));
 
 test('MCP L1 action cache: key normalization, persistence, drift eviction, browser_batch exposure & reuse', async () => {
   const os = require('os');
