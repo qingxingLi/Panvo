@@ -1231,12 +1231,18 @@ test('Round 4 Item 4: CWS top-bar install button runtime state transitions (read
   let installResult = { ok: true, name: 'Demo Ext', version: '1.0.0' };
   const installedList = [];
 
+  const i18nCore = require('../src/shared/i18n-core');
+  const zhCatalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'locales', 'zh-CN.json'), 'utf8'));
+  const rt = i18nCore.createI18n({ catalogs: { 'zh-CN': zhCatalog }, preference: 'zh-CN' });
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const sandbox = {
     Map,
     Array,
     String,
     URL,
     Boolean,
+    t: (k, vars) => rt.t(k, vars),
+    esc,
     hostKeyOf: () => cwsHost,
     toast: (m) => toasts.push(m),
     openWinPop: (W, mode) => popped.push({ W, mode }),
@@ -1478,7 +1484,7 @@ test('Round 5 Red Line 2: Panvo Store removes GitHub source/uninstall buttons an
   // launchpad.js filters out github items, has no in-store uninstall, shows 已安装 + 去管理, prefers iconDataUrl/local icon
   assert.match(lpSrc, /x\.source!==['"]github['"]/);
   assert.ok(!lpSrc.includes('data-ext-rm='), 'launchpad store must not render in-store uninstall buttons');
-  assert.match(lpSrc, /<span class="act added"[^>]*>已安装<\/span><button class="act" data-ext-manage="1">去管理<\/button>/);
+  assert.match(lpSrc, /<span class="act added"[^>]*>\$\{esc\(t\('store\.ext\.installed'\)\)\}<\/span><button class="act" data-ext-manage="1">\$\{esc\(t\('store\.ext\.manage'\)\)\}<\/button>/);
   assert.match(lpSrc, /setTab='extensions';\s*setSubPage='';\s*openSystem\('settings'\)/);
   assert.match(lpSrc, /x\.iconDataUrl\|\|x\.iconUrl\|\|installedIconMap\.get/);
 });
@@ -1508,7 +1514,7 @@ test('Round 5 Red Line 3: Main broadcasts ext:changed on all mutations and rende
   assert.match(popSrc, /syncCwsInstallBtn\(W,W\.url\)/);
 
   // Settings extensions pane registers live refresh hook (extracted to settings-ext.js)
-  assert.match(seSrc, /window\._refreshExtSettings\s*=\s*\(\)\s*=>\s*\{\s*if\s*\(root\.isConnected\s*&&\s*setTab\s*===\s*'extensions'\)\s*reload\(\);\s*\}/);
+  assert.match(seSrc, /window\._refreshExtSettings\s*=\s*\(\)\s*=>\s*\{[\s\S]{0,160}setTab\s*!==\s*'extensions'[\s\S]{0,120}reload\(\);\s*\}/);
 });
 
 test('Round 5 Red Line 4: Extension locale adaptation & Settings/Trash tri-lingual i18n wiring', async () => {

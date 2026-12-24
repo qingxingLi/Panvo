@@ -1,23 +1,23 @@
 // Desktop widgets & command palette
-const STD_SIZES=[{k:'S',label:'小',w:2,h:2},{k:'M',label:'中',w:4,h:2},{k:'L',label:'大',w:4,h:4}];
+const STD_SIZES=[{k:'S',get label(){return t('widgets.size.S')},w:2,h:2},{k:'M',get label(){return t('widgets.size.M')},w:4,h:2},{k:'L',get label(){return t('widgets.size.L')},w:4,h:4}];
 const WIDGET_DEFS=[
-  {id:'search',name:'搜索胶囊',desc:'直达网址、多引擎下拉与自定义搜索及 ⌘K',defSize:'W',sizes:[{k:'M',label:'中',w:6,h:1},{k:'W',label:'宽',w:8,h:1},{k:'XL',label:'超大',w:10,h:1}]},
-  {id:'clock',name:'时钟日程',desc:'实时时钟 + macOS 系统日历今日日程 + 轻待办',defSize:'M',sizes:STD_SIZES},
-  {id:'weather',name:'实时天气',desc:'当前温度、逐小时/3天预报，支持切换城市与自定义显示项',defSize:'S',sizes:STD_SIZES},
-  {id:'media',name:'媒体播放',desc:'联动 13 家音乐/视频平台，桌面直接切歌控播与滚词',defSize:'M',sizes:STD_SIZES},
-  {id:'sysmon',name:'系统监控',desc:'实时 CPU、内存与电池环形仪表盘（借鉴 Widgeto / macnewtab）',defSize:'M',sizes:STD_SIZES},
-  {id:'pomodoro',name:'番茄专注钟',desc:'液态玻璃环形专注倒计时，支持专注/短休/长休与完成计数',defSize:'S',sizes:STD_SIZES},
-  {id:'notes',name:'灵感便签',desc:'多色磨砂桌面便签，随手记录自动保存，支持多张并存',defSize:'S',sizes:STD_SIZES},
-  {id:'workspace',name:'工作区快启',desc:'把一组常用网站打包为场景套件，一键同时开启多窗口',defSize:'M',sizes:STD_SIZES},
-  {id:'recent',name:'最近访问',desc:'常访网站多宫格快启入口',defSize:'S',sizes:STD_SIZES},
+  {id:'search',get name(){return t('widgets.defs.search.name')},get desc(){return t('widgets.defs.search.desc')},defSize:'W',sizes:[{k:'M',get label(){return t('widgets.size.M')},w:6,h:1},{k:'W',get label(){return t('widgets.size.W')},w:8,h:1},{k:'XL',get label(){return t('widgets.size.XL')},w:10,h:1}]},
+  {id:'clock',get name(){return t('widgets.defs.clock.name')},get desc(){return t('widgets.defs.clock.desc')},defSize:'M',sizes:STD_SIZES},
+  {id:'weather',get name(){return t('widgets.defs.weather.name')},get desc(){return t('widgets.defs.weather.desc')},defSize:'S',sizes:STD_SIZES},
+  {id:'media',get name(){return t('widgets.defs.media.name')},get desc(){return t('widgets.defs.media.desc')},defSize:'M',sizes:STD_SIZES},
+  {id:'sysmon',get name(){return t('widgets.defs.sysmon.name')},get desc(){return t('widgets.defs.sysmon.desc')},defSize:'M',sizes:STD_SIZES},
+  {id:'pomodoro',get name(){return t('widgets.defs.pomodoro.name')},get desc(){return t('widgets.defs.pomodoro.desc')},defSize:'S',sizes:STD_SIZES},
+  {id:'notes',get name(){return t('widgets.defs.notes.name')},get desc(){return t('widgets.defs.notes.desc')},defSize:'S',sizes:STD_SIZES},
+  {id:'workspace',get name(){return t('widgets.defs.workspace.name')},get desc(){return t('widgets.defs.workspace.desc')},defSize:'M',sizes:STD_SIZES},
+  {id:'recent',get name(){return t('widgets.defs.recent.name')},get desc(){return t('widgets.defs.recent.desc')},defSize:'S',sizes:STD_SIZES},
 ];
 const WEATHER_FIELD_DEFS=[
-  {k:'hiLo',label:'最高 / 最低温'},
-  {k:'feels',label:'体感温度'},
-  {k:'humidity',label:'空气湿度'},
-  {k:'wind',label:'风速'},
-  {k:'uv',label:'紫外线指数'},
-  {k:'visibility',label:'能见度'},
+  {k:'hiLo',get label(){return t('widgets.weather.field.hiLo')}},
+  {k:'feels',get label(){return t('widgets.weather.field.feels')}},
+  {k:'humidity',get label(){return t('widgets.weather.field.humidity')}},
+  {k:'wind',get label(){return t('widgets.weather.field.wind')}},
+  {k:'uv',get label(){return t('widgets.weather.field.uv')}},
+  {k:'visibility',get label(){return t('widgets.weather.field.visibility')}},
 ];
 const weatherByCity=new Map();
 let activeWeatherWidget=null;
@@ -63,7 +63,7 @@ function addWidgetInstance(type,clientX,clientY,opts){
   const occ=gridState.occ||new Map();
   const freePos=findNearestFreeSlot(occ,GRID_COLS,GRID_ROWS,pref.col,pref.row,span.w,span.h,false);
   if(!freePos){
-    toast(`桌面空间不足，无法添加「${def.name} (${span.w}×${span.h})」，请先腾出空位或改用更小尺寸`);
+    toast(t('widgets.toast.noSpace',{name:def.name,w:span.w,h:span.h}));
     return;
   }
   if(type==='weather'){
@@ -82,7 +82,7 @@ function addWidgetInstance(type,clientX,clientY,opts){
   save();renderDesktop();
   if(type==='weather')refreshWeatherFor(w,false);
   if(windows.has('sys:widgets'))fillSystem('widgets');
-  toast(`已新增「${def.name}」小组件`);
+  toast(t('widgets.toast.added',{name:def.name}));
 }
 function removeWidgetInstance(w){
   if(w?.id==='search'){closeSearchHistory(true);closeEngineDropdown()}
@@ -90,20 +90,20 @@ function removeWidgetInstance(w){
   delete store.gridLayout['w:'+w.uid];
   save();renderDesktop();
   if(windows.has('sys:widgets'))fillSystem('widgets');
-  toast('小组件已移出桌面');
+  toast(t('widgets.toast.removed'));
 }
 const BUILTIN_ENGINES=[
-  {id:'bing',name:'必应',url:'https://cn.bing.com/search?q={q}'},
+  {id:'bing',get name(){return t('widgets.engines.bing')},url:'https://cn.bing.com/search?q={q}'},
   {id:'google',name:'Google',url:'https://www.google.com/search?q={q}'},
-  {id:'baidu',name:'百度',url:'https://www.baidu.com/s?wd={q}'},
-  {id:'sogou',name:'搜狗',url:'https://www.sogou.com/web?query={q}'},
-  {id:'zhihu',name:'知乎',url:'https://www.zhihu.com/search?type=content&q={q}'},
-  {id:'bili',name:'B站',url:'https://search.bilibili.com/all?keyword={q}'},
+  {id:'baidu',get name(){return t('widgets.engines.baidu')},url:'https://www.baidu.com/s?wd={q}'},
+  {id:'sogou',get name(){return t('widgets.engines.sogou')},url:'https://www.sogou.com/web?query={q}'},
+  {id:'zhihu',get name(){return t('widgets.engines.zhihu')},url:'https://www.zhihu.com/search?type=content&q={q}'},
+  {id:'bili',get name(){return t('widgets.engines.bili')},url:'https://search.bilibili.com/all?keyword={q}'},
   {id:'github',name:'GitHub',url:'https://github.com/search?q={q}'},
-  {id:'xhs',name:'小红书',url:'https://www.xiaohongshu.com/search_result?keyword={q}'},
+  {id:'xhs',get name(){return t('widgets.engines.xhs')},url:'https://www.xiaohongshu.com/search_result?keyword={q}'},
   {id:'ddg',name:'DuckDuckGo',url:'https://duckduckgo.com/?q={q}'},
   {id:'perplexity',name:'Perplexity AI',url:'https://www.perplexity.ai/search?q={q}'},
-  {id:'metaso',name:'秘塔 AI 搜索',url:'https://metaso.cn/?q={q}'},
+  {id:'metaso',get name(){return t('widgets.engines.metaso')},url:'https://metaso.cn/?q={q}'},
 ];
 function getAllEngines(){
   return [...BUILTIN_ENGINES,...(Array.isArray(store?.settings?.customEngines)?store.settings.customEngines:[])];
@@ -143,7 +143,7 @@ function getNewWindowTarget(){
     if(sJson.length>3200)sJson=JSON.stringify(rawSites.slice(0,14));
     qp.set('sites',sJson);
   }catch{}
-  const title=lang==='en-US'?'New Tab':lang==='zh-TW'?'新分頁':'新标签页';
+  const title=t('widgets.newTab');
   return {url:`${base}?${qp.toString()}`,title};
 }
 function closeEngineDropdown(){
@@ -158,7 +158,7 @@ function openEngineDropdown(anchor){
       ${tileHTML(en.name,engineOriginOf(en.url),null,'ed-ic')}
       <span>${esc(en.name)}</span>
       ${en.id===curId?`<span class="ed-chk">${svg('check',14)}</span>`:''}
-    </div>`).join('')+`<div class="ed-div"></div><div class="ed-row" data-eadd="1"><span style="width:20px;display:inline-flex;justify-content:center">${svg('plus',14)}</span><span>自定义搜索引擎…</span></div>`;
+    </div>`).join('')+`<div class="ed-div"></div><div class="ed-row" data-eadd="1"><span style="width:20px;display:inline-flex;justify-content:center">${svg('plus',14)}</span><span>${esc(t('widgets.search.customEngineMenu'))}</span></div>`;
   hydrateIcons(drop);
   const r=anchor.getBoundingClientRect();
   drop.style.left=Math.max(8,Math.min(innerWidth-224,r.left))+'px';
@@ -172,12 +172,12 @@ function openEngineDropdown(anchor){
     document.querySelectorAll('#desktop .w-search').forEach(sc=>{
       const btn=sc.querySelector('.ws-eng'),inp=sc.querySelector('input');
       if(btn){
-        btn.title=`${curEng.name} · 下拉切换或自定义搜索引擎`;
+        btn.title=t('desktop.search.engTitle',{name:curEng.name});
         btn.setAttribute('aria-label',curEng.name);
         btn.innerHTML=`${tileHTML(curEng.name,engOrigin,null,'ed-ic')}`;
         hydrateIcons(btn);
       }
-      if(inp)inp.placeholder='搜索内容或输入网址';
+      if(inp)inp.placeholder=t('desktop.search.placeholder');
     });
     if(windows.has('sys:settings')&&setTab==='general')fillSystem('settings');
   });
@@ -239,7 +239,7 @@ function recordSearchHistory(raw){
   const isUrl=/^https?:\/\//i.test(q)||(/^[^\s]+\.[a-z]{2,}(\/|$)/i.test(q)&&!q.includes(' '));
   const curEng=getActiveEngine();
   const filtered=list.filter(it=>String(it.q||'').toLowerCase()!==low);
-  filtered.unshift({q,tag:isUrl?'网址':curEng.name,at:Date.now()});
+  filtered.unshift({q,tag:isUrl?t('widgets.search.urlTag'):curEng.name,at:Date.now()});
   store.searchHistory=filtered.slice(0,30);
   save();
 }
@@ -261,18 +261,18 @@ function openSearchHistory(card,inp){
   drop.style.top=Math.min(innerHeight-280,r.bottom+8)+'px';
   drop.style.width=w+'px';
   if(!items.length){
-    drop.innerHTML=`<div class="sh-empty">暂无搜索历史，输入关键词回车后自动记录</div><button class="sh-more" id="sh-more">打开历史档案</button>`;
+    drop.innerHTML=`<div class="sh-empty">${esc(t('widgets.search.emptyHistory'))}</div><button class="sh-more" id="sh-more">${esc(t('widgets.search.openHistoryArchive'))}</button>`;
   }else{
     drop.innerHTML=`
-      <div class="sh-hd"><span>${kw?'匹配的历史搜索':'最近搜索'}</span><button class="sh-clr" id="sh-clr">清空</button></div>
+      <div class="sh-hd"><span>${esc(kw?t('widgets.search.matchedHistory'):t('widgets.search.recentSearch'))}</span><button class="sh-clr" id="sh-clr">${esc(t('common.clear'))}</button></div>
       <div class="sh-list">${items.map(it=>`
         <div class="sh-row" data-q="${esc(it.q)}">
           <span class="sh-ic">${svg('history',13)}</span>
           <span class="sh-q">${esc(it.q)}</span>
           ${it.tag?`<span class="sh-tag">${esc(it.tag)}</span>`:''}
-          <button class="sh-del" data-dq="${esc(it.q)}" title="删除此条记录">×</button>
+          <button class="sh-del" data-dq="${esc(it.q)}" title="${esc(t('widgets.search.delRecordTitle'))}">×</button>
         </div>`).join('')}</div>
-      <button class="sh-more" id="sh-more">查看全部历史档案</button>`;
+      <button class="sh-more" id="sh-more">${esc(t('widgets.search.viewAllHistory'))}</button>`;
   }
   drop.classList.add('show');
   layoutViews();
@@ -285,7 +285,7 @@ function openSearchHistory(card,inp){
   drop.querySelector('#sh-clr')?.addEventListener('click',e=>{
     e.stopPropagation();
     store.searchHistory=[];save();closeSearchHistory();
-    toast('已清空搜索历史');
+    toast(t('widgets.search.clearedHistoryToast'));
   });
   drop.querySelectorAll('.sh-del').forEach(btn=>btn.onclick=e=>{
     e.stopPropagation();
@@ -323,8 +323,8 @@ function openEngineManager(){
     $('#eng-list').innerHTML=custom.length?custom.map(en=>`
       <div class="eng-row">
         <div style="min-width:0;flex:1"><b>${esc(en.name)}</b><div style="font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(en.url)}</div></div>
-        <button class="btn ghost" data-de="${esc(en.id)}" style="padding:4px 10px;font-size:11.5px">删除</button>
-      </div>`).join(''):'<div style="font-size:12.5px;color:var(--muted);padding:6px 2px">暂无自定义引擎，在下方添加后即可在搜索框下拉选择</div>';
+        <button class="btn ghost" data-de="${esc(en.id)}" style="padding:4px 10px;font-size:11.5px">${esc(t('common.delete'))}</button>
+      </div>`).join(''):`<div style="font-size:12.5px;color:var(--muted);padding:6px 2px">${esc(t('widgets.search.noCustomEngines'))}</div>`;
     $('#eng-list').querySelectorAll('[data-de]').forEach(btn=>btn.onclick=()=>{
       store.settings.customEngines=custom.filter(x=>x.id!==btn.dataset.de);
       if(store.settings.search===btn.dataset.de)store.settings.search='bing';
@@ -339,7 +339,7 @@ function openEngineManager(){
 $('#eng-close').onclick=()=>closeModal('#engmodal');
 $('#eng-add').onclick=()=>{
   const name=$('#eng-name').value.trim(),raw=$('#eng-url').value.trim();
-  if(!name||!raw){toast('请填写名称和搜索链接');return}
+  if(!name||!raw){toast(t('widgets.search.fillNameUrl'));return}
   let url=/^https?:\/\//i.test(raw)?raw:'https://'+raw;
   if(!url.includes('{q}'))url+=(url.includes('?')?'&q={q}':'?q={q}');
   store.settings.customEngines=Array.isArray(store.settings.customEngines)?store.settings.customEngines:[];
@@ -347,7 +347,7 @@ $('#eng-add').onclick=()=>{
   store.settings.customEngines.push({id,name,url});
   store.settings.search=id;
   save();renderDesktop();openEngineManager();
-  toast('已添加并切换为 '+name);
+  toast(t('widgets.search.addedAndSwitched',{name}));
 };
 $('#engmodal').addEventListener('click',e=>{if(e.target.id==='engmodal')closeModal('#engmodal')});
 function resolveInputToUrl(raw){
@@ -365,16 +365,17 @@ function weatherIconName(ic){
   return 'cloud';
 }
 const TODO_COLORS=['#007aff','#ff5e3a','#34c759','#af52de','#ff9f0a'];
+const CLOCK_WEEKDAYS=[()=>t('widgets.clock.wk0'),()=>t('widgets.clock.wk1'),()=>t('widgets.clock.wk2'),()=>t('widgets.clock.wk3'),()=>t('widgets.clock.wk4'),()=>t('widgets.clock.wk5'),()=>t('widgets.clock.wk6')];
 function updateClockWidget(){
   const d=new Date();
   const hh=String(d.getHours()).padStart(2,'0'),mm=String(d.getMinutes()).padStart(2,'0');
-  const wk=['日','一','二','三','四','五','六'][d.getDay()];
+  const wkStr=CLOCK_WEEKDAYS[d.getDay()]();
   document.querySelectorAll('#desktop .w-clock').forEach(card=>{
     const wkEl=card.querySelector('.wc-wk'),dayEl=card.querySelector('.wc-day'),tEl=card.querySelector('.wc-time'),wEl=card.querySelector('.wc-wall');
-    if(wkEl)wkEl.textContent=`星期${wk}`;
+    if(wkEl)wkEl.textContent=wkStr;
     if(dayEl)dayEl.textContent=String(d.getDate());
     if(tEl)tEl.textContent=`${hh}:${mm}`;
-    if(wEl)wEl.textContent=bingWall?.title?`${d.getMonth()+1}月 · ${bingWall.title}`:`${d.getMonth()+1}月${d.getDate()}日`;
+    if(wEl)wEl.textContent=bingWall?.title?t('widgets.clock.monthWall',{m:d.getMonth()+1,title:bingWall.title}):t('widgets.clock.monthDay',{m:d.getMonth()+1,day:d.getDate()});
   });
 }
 let clockAddingS=false;
@@ -384,9 +385,9 @@ function renderClockCard(card){
   const sz=card.dataset.size||'M';
   const d=new Date();
   const hh=String(d.getHours()).padStart(2,'0'),mm=String(d.getMinutes()).padStart(2,'0');
-  const wk=['日','一','二','三','四','五','六'][d.getDay()];
+  const wkStr=CLOCK_WEEKDAYS[d.getDay()]();
   store.todos=Array.isArray(store.todos)?store.todos:[];
-  const wallTxt=bingWall?.title?`${d.getMonth()+1}月 · ${bingWall.title}`:`${d.getMonth()+1}月${d.getDate()}日`;
+  const wallTxt=bingWall?.title?t('widgets.clock.monthWall',{m:d.getMonth()+1,title:bingWall.title}):t('widgets.clock.monthDay',{m:d.getMonth()+1,day:d.getDate()});
   const submitTodo=inp=>{
     const v=(inp?.value||'').trim();if(!v)return;
     store.todos.unshift({id:'t'+Date.now(),text:v,done:false});
@@ -396,11 +397,11 @@ function renderClockCard(card){
     if(sz!=='S')card.querySelector('.wt-in')?.focus();
   };
   if(sz==='S'){
-    const nextTodo=store.todos.find(t=>!t.done);
+    const nextTodo=store.todos.find(td=>!td.done);
     const nextEv=calEvents[0];
     let botHTML=`<div class="wc-wall">${esc(wallTxt)}</div>`;
     if(clockAddingS){
-      botHTML=`<div class="wt-addrow"><input class="wt-in" placeholder="输入待办按回车…"><button class="wt-addbtn" title="添加">${svg('check',11)}</button></div>`;
+      botHTML=`<div class="wt-addrow"><input class="wt-in" placeholder="${esc(t('widgets.clock.todoPlaceholderS'))}"><button class="wt-addbtn" title="${esc(t('common.add'))}">${svg('check',11)}</button></div>`;
     }else if(nextEv){
       botHTML=`<div class="wc-peek"><span class="wt-bar" style="background:#007aff;height:calc(12px * var(--gs))"></span><span style="overflow:hidden;text-overflow:ellipsis">${esc(nextEv.time+' · '+nextEv.title)}</span></div>`;
     }else if(nextTodo){
@@ -408,10 +409,10 @@ function renderClockCard(card){
     }
     card.innerHTML=`
       <div class="wc-top">
-        <div class="wc-datehd"><span class="wc-wk">星期${wk}</span><span class="wc-day">${d.getDate()}</span></div>
+        <div class="wc-datehd"><span class="wc-wk">${esc(wkStr)}</span><span class="wc-day">${d.getDate()}</span></div>
         <div class="wc-acts">
-          <button class="w-ibtn wc-plus" title="新增待办">${svg('plus',11)}</button>
-          <button class="w-ibtn wc-sync" title="同步 macOS 日历">${svg('rotate-cw',10)}</button>
+          <button class="w-ibtn wc-plus" title="${esc(t('widgets.clock.addTodoTitle'))}">${svg('plus',11)}</button>
+          <button class="w-ibtn wc-sync" title="${esc(t('widgets.clock.syncCalTitle'))}">${svg('rotate-cw',10)}</button>
         </div>
       </div>
       <div class="wc-time">${hh}:${mm}</div>
@@ -424,7 +425,7 @@ function renderClockCard(card){
     });
     card.querySelector('.wc-sync')?.addEventListener('click',e=>{
       if(document.body.classList.contains('jiggle'))return;
-      e.stopPropagation();refreshCalendar(true);toast('正在同步 macOS 日历…');
+      e.stopPropagation();refreshCalendar(true);toast(t('widgets.clock.syncingCalToast'));
     });
     const inpS=card.querySelector('.wt-in');
     if(inpS){
@@ -444,32 +445,32 @@ function renderClockCard(card){
       <span class="wt-bar" style="background:${TODO_COLORS[i%TODO_COLORS.length]}"></span>
       <div class="wt-main"><div class="wt-txt">${esc(ev.title)}</div><div class="wt-sub">${esc(ev.time)}${ev.calendar?' · '+esc(ev.calendar):''}</div></div>
     </div>`).join('');
-  const todoHTML=store.todos.map((t,i)=>`
-    <div class="wt-item ${t.done?'done':''}" data-tid="${esc(t.id)}">
+  const todoHTML=store.todos.map((td,i)=>`
+    <div class="wt-item ${td.done?'done':''}" data-tid="${esc(td.id)}">
       <span class="wt-bar" style="background:${TODO_COLORS[(i+calEvents.length)%TODO_COLORS.length]}"></span>
-      <span class="wt-chk">${t.done?svg('check',10):''}</span>
-      <div class="wt-main"><div class="wt-txt" title="${esc(t.text)}">${esc(t.text)}</div></div>
-      <button class="wt-del" title="删除">×</button>
+      <span class="wt-chk">${td.done?svg('check',10):''}</span>
+      <div class="wt-main"><div class="wt-txt" title="${esc(td.text)}">${esc(td.text)}</div></div>
+      <button class="wt-del" title="${esc(t('common.delete'))}">×</button>
     </div>`).join('');
-  const emptyHint=!calHTML&&!todoHTML?'<div style="font-size:calc(11.5px * var(--gs));color:#86868b;padding:6px 2px">今日暂无日程，下方可新增待办</div>':'';
-  const pending=calEvents.length+store.todos.filter(t=>!t.done).length;
+  const emptyHint=!calHTML&&!todoHTML?`<div style="font-size:calc(11.5px * var(--gs));color:#86868b;padding:6px 2px">${esc(t('widgets.clock.emptyHint'))}</div>`:'';
+  const pending=calEvents.length+store.todos.filter(td=>!td.done).length;
   card.innerHTML=`
     <div class="wc-split">
       <div class="wc-left">
-        <div class="wc-top"><span class="wc-wk">星期${wk}</span><span class="wc-day">${d.getDate()}</span></div>
+        <div class="wc-top"><span class="wc-wk">${esc(wkStr)}</span><span class="wc-day">${d.getDate()}</span></div>
         <div class="wc-time">${hh}:${mm}</div>
         ${sz==='M'?`<div class="wc-wall">${esc(wallTxt)}</div>`:''}
       </div>
       <div class="wc-right">
         <div class="w-hd" style="margin-bottom:calc(5px * var(--gs))">
-          <span>今日日程 · ${pending}</span>
+          <span>${esc(t('widgets.clock.todayAgenda',{count:pending}))}</span>
           <div class="wc-acts">
-            <button class="w-ibtn wc-plus" title="新增待办">${svg('plus',11)}</button>
-            <button class="w-ibtn wc-sync" title="同步 macOS 系统日历">${svg('rotate-cw',11)}</button>
+            <button class="w-ibtn wc-plus" title="${esc(t('widgets.clock.addTodoTitle'))}">${svg('plus',11)}</button>
+            <button class="w-ibtn wc-sync" title="${esc(t('widgets.clock.syncSysCalTitle'))}">${svg('rotate-cw',11)}</button>
           </div>
         </div>
         <div class="wt-list">${calHTML}${todoHTML}${emptyHint}</div>
-        <div class="wt-addrow"><input class="wt-in" placeholder="添加待办，回车保存…"><button class="wt-addbtn" title="添加待办">${svg('plus',12)}</button></div>
+        <div class="wt-addrow"><input class="wt-in" placeholder="${esc(t('widgets.clock.todoPlaceholder'))}"><button class="wt-addbtn" title="${esc(t('widgets.clock.addTodoBtnTitle'))}">${svg('plus',12)}</button></div>
       </div>
     </div>`;
   if(badge)card.appendChild(badge);
@@ -480,7 +481,7 @@ function renderClockCard(card){
   });
   card.querySelector('.wc-sync')?.addEventListener('click',e=>{
     if(document.body.classList.contains('jiggle'))return;
-    e.stopPropagation();refreshCalendar(true);toast('正在同步 macOS 日历…');
+    e.stopPropagation();refreshCalendar(true);toast(t('widgets.clock.syncingCalToast'));
   });
   card.querySelector('.wt-addbtn')?.addEventListener('click',e=>{e.stopPropagation();submitTodo(inp)});
   card.querySelectorAll('.wt-chk').forEach(el=>el.onclick=e=>{
@@ -519,7 +520,7 @@ function openWeatherSettings(w){
   $('#city-in').value=getWeatherCity(activeWeatherWidget);
   const wf=getWeatherFields(activeWeatherWidget);
   const list=$('#wf-list');
-  list.innerHTML='<div style="font-size:12px;color:var(--muted);margin:4px 0 6px;font-weight:600">显示的天气信息</div>'+
+  list.innerHTML=`<div style="font-size:12px;color:var(--muted);margin:4px 0 6px;font-weight:600">${esc(t('widgets.weather.fieldsTitle'))}</div>`+
     WEATHER_FIELD_DEFS.map(f=>`<div class="wf-row"><span>${f.label}</span>
       <div class="gswitch ${wf[f.k]?'on':''}" data-wf="${f.k}" role="switch" aria-checked="${!!wf[f.k]}"><i></i></div></div>`).join('');
   list.querySelectorAll('.gswitch').forEach(sw=>sw.onclick=()=>{
@@ -552,14 +553,14 @@ function renderWeatherCard(card,w){
   const wf=getWeatherFields(wi);
   const cityKey=getWeatherCity(wi)||'__auto__';
   const d=weatherByCity.get(cityKey)||null;
-  const city=d?.city||(getWeatherCity(wi)||'定位中…');
+  const city=d?.city||(getWeatherCity(wi)||t('widgets.weather.locating'));
   const temp=d?.temp!=null?`${d.temp}°`:'--°';
-  const desc=d?.desc||'获取天气中…';
+  const desc=d?.desc||t('widgets.weather.loading');
   const kind=d?.kind||'cloud';
   const ic=weatherIconName(kind);
   card.dataset.kind=kind;
   const sz=card.dataset.size||'S';
-  const hiLoHTML=(wf.hiLo&&d?.high!=null&&d?.low!=null)?`<div class="ww-hilo">最高 <span class="ww-hi">${d.high}°</span> · 最低 <span class="ww-lo">${d.low}°</span></div>`:'';
+  const hiLoHTML=(wf.hiLo&&d?.high!=null&&d?.low!=null)?`<div class="ww-hilo">${esc(t('widgets.weather.hi'))} <span class="ww-hi">${d.high}°</span> · ${esc(t('widgets.weather.lo'))} <span class="ww-lo">${d.low}°</span></div>`:'';
   let hourlyHTML='';
   if((sz==='M'||sz==='L')&&Array.isArray(d?.hourly)&&d.hourly.length){
     const hrs=d.hourly.slice(0,6);
@@ -576,17 +577,17 @@ function renderWeatherCard(card,w){
     }).join('')}</div>`;
   }
   const cells=[];
-  if(wf.feels)cells.push(['体感',d?.feels!=null&&d.feels!=='--'?`${d.feels}°`:'—']);
-  if(wf.humidity)cells.push(['湿度',d?.humidity!=null&&d.humidity!=='--'?`${d.humidity}%`:'—']);
-  if(wf.wind)cells.push(['风速',d?.wind!=null&&d.wind!=='--'?`${d.wind}km/h`:'—']);
-  if(wf.uv)cells.push(['紫外线',d?.uv!=null&&d.uv!=='--'?`${d.uv}`:'—']);
-  if(wf.visibility)cells.push(['能见度',d?.visibility!=null&&d.visibility!=='--'?`${d.visibility}km`:'—']);
+  if(wf.feels)cells.push([t('widgets.weather.cellFeels'),d?.feels!=null&&d.feels!=='--'?`${d.feels}°`:'—']);
+  if(wf.humidity)cells.push([t('widgets.weather.cellHumidity'),d?.humidity!=null&&d.humidity!=='--'?`${d.humidity}%`:'—']);
+  if(wf.wind)cells.push([t('widgets.weather.cellWind'),d?.wind!=null&&d.wind!=='--'?`${d.wind}km/h`:'—']);
+  if(wf.uv)cells.push([t('widgets.weather.cellUv'),d?.uv!=null&&d.uv!=='--'?`${d.uv}`:'—']);
+  if(wf.visibility)cells.push([t('widgets.weather.cellVisibility'),d?.visibility!=null&&d.visibility!=='--'?`${d.visibility}km`:'—']);
   card.innerHTML=`
     <div class="ww-hd">
-      <span class="ww-city" title="点击修改城市与显示项">${esc(city)}</span>
+      <span class="ww-city" title="${esc(t('widgets.weather.cityTitle'))}">${esc(city)}</span>
       <div class="ww-acts">
-        <button class="w-ibtn ww-cfg" title="天气设置（城市与显示项）">${svg('sliders-horizontal',11)}</button>
-        <button class="w-ibtn ww-ref" title="刷新天气">${svg('rotate-cw',11)}</button>
+        <button class="w-ibtn ww-cfg" title="${esc(t('widgets.weather.cfgTitle'))}">${svg('sliders-horizontal',11)}</button>
+        <button class="w-ibtn ww-ref" title="${esc(t('widgets.weather.refTitle'))}">${svg('rotate-cw',11)}</button>
       </div>
     </div>
     <div class="ww-hero">
@@ -610,7 +611,7 @@ function renderWeatherCard(card,w){
   };
   card.querySelector('.ww-ref').onclick=e=>{
     if(document.body.classList.contains('jiggle'))return;
-    e.stopPropagation();refreshWeatherFor(wi,true);toast('正在刷新天气…');
+    e.stopPropagation();refreshWeatherFor(wi,true);toast(t('widgets.weather.refreshingToast'));
   };
 }
 async function refreshWeatherFor(w,force){
@@ -638,10 +639,10 @@ async function refreshAllWeathers(force){
 }
 let mediaState={active:false};
 const MEDIA_QUICKS=[
-  ['网易云音乐','https://music.163.com'],
-  ['QQ音乐','https://y.qq.com'],
-  ['B站','https://www.bilibili.com'],
-  ['YouTube Music','https://music.youtube.com'],
+  [()=>t('widgets.media.quick.netease'),'https://music.163.com'],
+  [()=>t('widgets.media.quick.qqmusic'),'https://y.qq.com'],
+  [()=>t('widgets.media.quick.bili'),'https://www.bilibili.com'],
+  [()=>'YouTube Music','https://music.youtube.com'],
 ];
 function fmtSec(s){
   const n=Math.max(0,Math.floor(Number(s)||0));
@@ -655,15 +656,15 @@ function renderMediaCard(card){
   if(!m||!m.active){
     const qList=sz==='S'?MEDIA_QUICKS.slice(0,2):MEDIA_QUICKS;
     card.innerHTML=`
-      <div class="w-hd"><span>媒体播放</span><span style="opacity:.7">联动网页</span></div>
+      <div class="w-hd"><span>${esc(t('widgets.media.title'))}</span><span style="opacity:.7">${esc(t('widgets.media.linkedWeb'))}</span></div>
       <div class="wm-row">
         <div class="wm-art">${svg('music',sz==='L'?38:22)}</div>
         <div class="wm-info">
-          <div class="wm-title">暂无正在播放</div>
-          <div class="wm-artist">打开音乐或视频网页即可控播</div>
+          <div class="wm-title">${esc(t('widgets.media.idleTitle'))}</div>
+          <div class="wm-artist">${esc(t('widgets.media.idleSub'))}</div>
         </div>
       </div>
-      <div class="wm-quicks">${qList.map(([n,u])=>`<button class="wm-quick" data-mu="${esc(u)}" data-mn="${esc(n)}">${esc(n)}</button>`).join('')}</div>`;
+      <div class="wm-quicks">${qList.map(([nf,u])=>{const n=nf();return `<button class="wm-quick" data-mu="${esc(u)}" data-mn="${esc(n)}">${esc(n)}</button>`}).join('')}</div>`;
     if(badge)card.appendChild(badge);
     card.querySelectorAll('.wm-quick').forEach(b=>b.onclick=e=>{
       if(document.body.classList.contains('jiggle'))return;
@@ -677,20 +678,20 @@ function renderMediaCard(card){
   const progHTML=m.duration>0?`
     <div class="wm-prog-wrap">
       <span class="wm-tm">${fmtSec(m.currentTime)}</span>
-      <div class="wm-prog" title="点击跳转进度"><i style="width:${pct.toFixed(1)}%"></i></div>
+      <div class="wm-prog" title="${esc(t('widgets.media.seekTitle'))}"><i style="width:${pct.toFixed(1)}%"></i></div>
       <span class="wm-tm">${fmtSec(m.duration)}</span>
     </div>`:'';
   const ctlsHTML=`
     <div class="wm-ctls">
-      <button class="wm-btn wm-prev" title="上一首">${svg('skip-back',13)}</button>
-      <button class="wm-btn wm-play" title="${m.playing?'暂停':'播放'}">${svg(m.playing?'pause':'play',15)}</button>
-      <button class="wm-btn wm-next" title="下一首">${svg('skip-forward',13)}</button>
-      ${sz!=='S'?`<button class="wm-btn wm-mute" title="${m.muted?'取消静音':'静音'}">${svg(m.muted?'volume-x':'volume-2',13)}</button>`:''}
+      <button class="wm-btn wm-prev" title="${esc(t('widgets.media.prevTitle'))}">${svg('skip-back',13)}</button>
+      <button class="wm-btn wm-play" title="${esc(m.playing?t('widgets.media.pauseTitle'):t('widgets.media.playTitle'))}">${svg(m.playing?'pause':'play',15)}</button>
+      <button class="wm-btn wm-next" title="${esc(t('widgets.media.nextTitle'))}">${svg('skip-forward',13)}</button>
+      ${sz!=='S'?`<button class="wm-btn wm-mute" title="${esc(m.muted?t('widgets.media.unmuteTitle'):t('widgets.media.muteTitle'))}">${svg(m.muted?'volume-x':'volume-2',13)}</button>`:''}
     </div>`;
   if(sz==='M'){
     const mLyric=lrc.cur
       ?`${lrc.prev?`<div class="wl-dim">${esc(lrc.prev)}</div>`:''}<div class="wl-cur">${esc(lrc.cur)}</div>${lrc.next?`<div class="wl-dim">${esc(lrc.next)}</div>`:''}`
-      :`<div class="wl-dim">♪ 正在同步歌词…</div>`;
+      :`<div class="wl-dim">${esc(t('widgets.media.syncingLyric'))}</div>`;
     card.innerHTML=`
       <div class="wm-msplit">
         <div class="wm-mleft">
@@ -699,7 +700,7 @@ function renderMediaCard(card){
             <div class="wm-info">
               <div class="wm-title" title="${esc(m.title)}">${esc(m.title)}</div>
               <div class="wm-artist" title="${esc(m.artist)}">${esc(m.artist)}</div>
-              <button class="wm-src" title="切换到播放窗口">${esc(m.site||'网页媒体')}</button>
+              <button class="wm-src" title="${esc(t('widgets.media.switchWinTitle'))}">${esc(m.site||t('widgets.media.webMediaFallback'))}</button>
             </div>
           </div>
           <div>${progHTML}${ctlsHTML}</div>
@@ -709,14 +710,14 @@ function renderMediaCard(card){
   }else if(sz==='L'){
     const lLyric=lrc.cur
       ?`${lrc.prev?`<div class="wl-dim">${esc(lrc.prev)}</div>`:''}<div class="wl-cur">${esc(lrc.cur)}</div>${lrc.next?`<div class="wl-dim">${esc(lrc.next)}</div>`:''}${lrc.next2?`<div class="wl-dim">${esc(lrc.next2)}</div>`:''}`
-      :`<div class="wl-dim" style="text-align:center">♪ 正在同步歌词…</div>`;
+      :`<div class="wl-dim" style="text-align:center">${esc(t('widgets.media.syncingLyric'))}</div>`;
     card.innerHTML=`
       <div class="wm-row">
         <div class="wm-art">${artHTML}</div>
         <div class="wm-info">
           <div class="wm-title" title="${esc(m.title)}">${esc(m.title)}</div>
           <div class="wm-artist" title="${esc(m.artist)}">${esc(m.artist)}</div>
-          <button class="wm-src" title="切换到播放窗口">${esc(m.site||'网页媒体')}</button>
+          <button class="wm-src" title="${esc(t('widgets.media.switchWinTitle'))}">${esc(m.site||t('widgets.media.webMediaFallback'))}</button>
         </div>
       </div>
       <div class="wm-lyric-l">${lLyric}</div>
@@ -807,39 +808,39 @@ function renderSysmonCard(card){
   const bp=s.battPct!=null?s.battPct:100;
   const items=[
     {lbl:'CPU',pct:s.cpu||0,val:`${s.cpu||0}%`,col:'#0a84ff'},
-    {lbl:'内存',pct:s.memPct||0,val:`${s.memPct||0}%`,col:'#af52de'},
+    {lbl:t('widgets.sysmon.mem'),pct:s.memPct||0,val:`${s.memPct||0}%`,col:'#af52de'},
   ];
   if(sz!=='S'){
-    items.push({lbl:'磁盘',pct:diskPct,val:`${diskPct}%`,col:diskPct>85?'#ff3b30':'#ff9500'});
-    items.push({lbl:s.charging?'充电中':'电量',pct:bp,val:s.battPct!=null?`${s.battPct}%`:'AC',col:bp<20?'#ff3b30':'#34c759'});
+    items.push({lbl:t('widgets.sysmon.disk'),pct:diskPct,val:`${diskPct}%`,col:diskPct>85?'#ff3b30':'#ff9500'});
+    items.push({lbl:s.charging?t('widgets.sysmon.charging'):t('widgets.sysmon.battery'),pct:bp,val:s.battPct!=null?`${s.battPct}%`:'AC',col:bp<20?'#ff3b30':'#34c759'});
   }
   const upH=Math.floor((s.uptimeMin||0)/60),upM=(s.uptimeMin||0)%60;
   const netStr=`↓${fmtNetSpeed(s.netRxKB)} ↑${fmtNetSpeed(s.netTxKB)}`;
   let pillsHtml='';
   if(sz==='S'){
     pillsHtml=`<div class="sm-pills">
-      <div class="sm-pill"><span class="k">磁盘</span><span class="v">${diskPct}%</span></div>
-      <div class="sm-pill"><span class="k">${s.charging?'充电':'电量'}</span><span class="v">${s.battPct!=null?s.battPct+'%':'AC'}</span></div>
+      <div class="sm-pill"><span class="k">${esc(t('widgets.sysmon.disk'))}</span><span class="v">${diskPct}%</span></div>
+      <div class="sm-pill"><span class="k">${esc(s.charging?t('widgets.sysmon.chargingShort'):t('widgets.sysmon.battery'))}</span><span class="v">${s.battPct!=null?s.battPct+'%':'AC'}</span></div>
     </div>`;
   }else if(sz==='M'){
     pillsHtml=`<div class="sm-pills">
-      <div class="sm-pill"><span class="k">内存</span><span class="v">${s.memUsedGB||0}/${s.memTotalGB||16} GB</span></div>
-      <div class="sm-pill"><span class="k">磁盘</span><span class="v">剩 ${s.diskFreeGB||0} GB</span></div>
-      <div class="sm-pill"><span class="k">网速</span><span class="v">${netStr}</span></div>
-      <div class="sm-pill"><span class="k">运行</span><span class="v">${upH}h ${upM}m · 负载 ${s.load1??0}</span></div>
+      <div class="sm-pill"><span class="k">${esc(t('widgets.sysmon.mem'))}</span><span class="v">${s.memUsedGB||0}/${s.memTotalGB||16} GB</span></div>
+      <div class="sm-pill"><span class="k">${esc(t('widgets.sysmon.disk'))}</span><span class="v">${esc(t('widgets.sysmon.diskFree',{gb:s.diskFreeGB||0}))}</span></div>
+      <div class="sm-pill"><span class="k">${esc(t('widgets.sysmon.netSpeed'))}</span><span class="v">${netStr}</span></div>
+      <div class="sm-pill"><span class="k">${esc(t('widgets.sysmon.uptime'))}</span><span class="v">${esc(t('widgets.sysmon.uptimeLoad',{h:upH,m:upM,load:s.load1??0}))}</span></div>
     </div>`;
   }else{
     pillsHtml=`<div class="sm-pills">
-      <div class="sm-pill"><span class="k">内存详情</span><span class="v">${s.memUsedGB||0} / ${s.memTotalGB||16} GB</span><span class="sub">文件缓存 ${s.memCachedGB||0} GB</span></div>
-      <div class="sm-pill"><span class="k">磁盘空间</span><span class="v">可用 ${s.diskFreeGB||0} GB</span><span class="sub">已用 ${s.diskUsedGB||0} / ${s.diskTotalGB||0} GB</span></div>
-      <div class="sm-pill"><span class="k">实时网速</span><span class="v">${netStr}/s</span><span class="sub">局域网 ${esc(s.localIp||'127.0.0.1')}</span></div>
-      <div class="sm-pill"><span class="k">系统负载</span><span class="v">${s.load1??0} · ${s.load5??0} · ${s.load15??0}</span><span class="sub">1 / 5 / 15 分钟均值</span></div>
-      <div class="sm-pill"><span class="k">处理器</span><span class="v">${esc(s.chip||s.arch||'arm64')}</span><span class="sub">${s.cores||8} 核心 · ${esc(s.arch||'arm64')}</span></div>
-      <div class="sm-pill"><span class="k">运行与电源</span><span class="v">${upH}h ${upM}m</span><span class="sub">${s.charging?'已接通电源充电':'电池供电'}${s.battPct!=null?' · '+s.battPct+'%':''}</span></div>
+      <div class="sm-pill"><span class="k">${esc(t('widgets.sysmon.memDetail'))}</span><span class="v">${s.memUsedGB||0} / ${s.memTotalGB||16} GB</span><span class="sub">${esc(t('widgets.sysmon.fileCache',{gb:s.memCachedGB||0}))}</span></div>
+      <div class="sm-pill"><span class="k">${esc(t('widgets.sysmon.diskSpace'))}</span><span class="v">${esc(t('widgets.sysmon.diskAvail',{gb:s.diskFreeGB||0}))}</span><span class="sub">${esc(t('widgets.sysmon.diskUsed',{used:s.diskUsedGB||0,total:s.diskTotalGB||0}))}</span></div>
+      <div class="sm-pill"><span class="k">${esc(t('widgets.sysmon.liveNet'))}</span><span class="v">${netStr}/s</span><span class="sub">${esc(t('widgets.sysmon.lanIp',{ip:s.localIp||'127.0.0.1'}))}</span></div>
+      <div class="sm-pill"><span class="k">${esc(t('widgets.sysmon.sysLoad'))}</span><span class="v">${s.load1??0} · ${s.load5??0} · ${s.load15??0}</span><span class="sub">${esc(t('widgets.sysmon.loadAvgSub'))}</span></div>
+      <div class="sm-pill"><span class="k">${esc(t('widgets.sysmon.cpu'))}</span><span class="v">${esc(s.chip||s.arch||'arm64')}</span><span class="sub">${esc(t('widgets.sysmon.coresSub',{cores:s.cores||8,arch:s.arch||'arm64'}))}</span></div>
+      <div class="sm-pill"><span class="k">${esc(t('widgets.sysmon.uptimePower'))}</span><span class="v">${upH}h ${upM}m</span><span class="sub">${esc(s.charging?t('widgets.sysmon.pluggedCharging'):t('widgets.sysmon.onBattery'))}${s.battPct!=null?' · '+s.battPct+'%':''}</span></div>
     </div>`;
   }
   card.innerHTML=`
-    <div class="w-hd"><span>系统状态</span><span>${esc(sz==='S'?`${s.cores||8} 核`:`${s.chip||s.arch||'arm64'} · ${s.cores||8} 核`)}</span></div>
+    <div class="w-hd"><span>${esc(t('widgets.sysmon.title'))}</span><span>${esc(sz==='S'?t('widgets.sysmon.coresShort',{cores:s.cores||8}):t('widgets.sysmon.chipCores',{chip:s.chip||s.arch||'arm64',cores:s.cores||8}))}</span></div>
     <div class="sm-rings">${items.map(it=>`
       <div class="sm-ring">
         <div class="sm-svg">${ringSVG(it.pct,it.col)}<div class="sm-val">${esc(it.val)}</div></div>
@@ -857,7 +858,7 @@ async function pollSysStats(){
   }catch{}
 }
 
-const POMO_MODES=[{k:'focus',label:'专注',sec:25*60},{k:'short',label:'短休',sec:5*60},{k:'long',label:'长休',sec:15*60}];
+const POMO_MODES=[{k:'focus',get label(){return t('widgets.pomo.mode.focus')},sec:25*60},{k:'short',get label(){return t('widgets.pomo.mode.short')},sec:5*60},{k:'long',get label(){return t('widgets.pomo.mode.long')},sec:15*60}];
 const pomoState={mode:'focus',left:25*60,total:25*60,running:false,doneCount:0};
 let _pomoAudioCtx=null;
 function beepChime(){
@@ -881,22 +882,22 @@ function renderPomodoroCard(card){
   const mm=String(Math.floor(p.left/60)).padStart(2,'0'),ss=String(p.left%60).padStart(2,'0');
   const curM=POMO_MODES.find(m=>m.k===p.mode)||POMO_MODES[0];
   const r=44,c=2*Math.PI*r,off=c*(1-pct/100);
-  const subTxt=`${curM.label}${p.doneCount?` · ${p.doneCount}轮`:''}`;
+  const subTxt=`${curM.label}${p.doneCount?t('widgets.pomo.rounds',{count:p.doneCount}):''}`;
   if(card._pmBuilt===sz){
-    const hdSt=card.querySelector('.w-hd span:last-child');if(hdSt)hdSt.textContent=p.running?'专注中':'已就绪';
+    const hdSt=card.querySelector('.w-hd span:last-child');if(hdSt)hdSt.textContent=p.running?t('widgets.pomo.running'):t('widgets.pomo.ready');
     const arc=card.querySelector('.pm-ring svg circle:not(.bg)');if(arc)arc.setAttribute('stroke-dashoffset',off.toFixed(1));
     const tmB=card.querySelector('.pm-time b');if(tmB)tmB.textContent=`${mm}:${ss}`;
     const tmS=card.querySelector('.pm-time small');if(tmS)tmS.textContent=subTxt;
-    const btn=card.querySelector('.pm-btn');if(btn)btn.textContent=p.running?'暂停':'开始';
+    const btn=card.querySelector('.pm-btn');if(btn)btn.textContent=p.running?t('widgets.pomo.pause'):t('widgets.pomo.start');
     card.querySelectorAll('.pm-m').forEach(m=>m.classList.toggle('on',m.dataset.pm===p.mode));
     return;
   }
   const badge=card.querySelector('.badge');
-  const ringHTML=`<div class="pm-ring"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="${r}"/><circle cx="50" cy="50" r="${r}" stroke="#ff5e3a" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}"/></svg><div class="pm-time"><b>${mm}:${ss}</b><small>${subTxt}</small></div></div>`;
-  const modesHTML=sz!=='S'?`<div class="pm-modes">${POMO_MODES.map(m=>`<button class="pm-m ${m.k===p.mode?'on':''}" data-pm="${m.k}">${m.label}</button>`).join('')}</div>`:'';
-  const ctlsHTML=`<div class="pm-ctls"><button class="pm-btn">${p.running?'暂停':'开始'}</button><button class="pm-rst" title="重置">${svg('rotate-ccw',12)}</button></div>`;
+  const ringHTML=`<div class="pm-ring"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="${r}"/><circle cx="50" cy="50" r="${r}" stroke="#ff5e3a" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}"/></svg><div class="pm-time"><b>${mm}:${ss}</b><small>${esc(subTxt)}</small></div></div>`;
+  const modesHTML=sz!=='S'?`<div class="pm-modes">${POMO_MODES.map(m=>`<button class="pm-m ${m.k===p.mode?'on':''}" data-pm="${m.k}">${esc(m.label)}</button>`).join('')}</div>`:'';
+  const ctlsHTML=`<div class="pm-ctls"><button class="pm-btn">${esc(p.running?t('widgets.pomo.pause'):t('widgets.pomo.start'))}</button><button class="pm-rst" title="${esc(t('widgets.pomo.resetTitle'))}">${svg('rotate-ccw',12)}</button></div>`;
   card.innerHTML=`
-    <div class="w-hd"><span>番茄专注钟</span><span>${p.running?'专注中':'已就绪'}</span></div>
+    <div class="w-hd"><span>${esc(t('widgets.pomo.title'))}</span><span>${esc(p.running?t('widgets.pomo.running'):t('widgets.pomo.ready'))}</span></div>
     <div class="pm-wrap">${ringHTML}<div class="pm-side">${modesHTML}${ctlsHTML}</div></div>`;
   card._pmBuilt=sz;
   if(badge)card.appendChild(badge);
@@ -924,7 +925,7 @@ setInterval(()=>{
   if(pomoState.left===0){
     pomoState.running=false;
     if(pomoState.mode==='focus')pomoState.doneCount++;
-    beepChime();toast(pomoState.mode==='focus'?'番茄专注完成！休息一下吧':'休息结束，准备开始下一轮');
+    beepChime();toast(pomoState.mode==='focus'?t('widgets.pomo.focusDoneToast'):t('widgets.pomo.breakDoneToast'));
   }
   document.querySelectorAll('#desktop .w-pomodoro').forEach(c=>renderPomodoroCard(c));
 },1000);
@@ -937,8 +938,8 @@ function renderNotesCard(card,w){
   const isPreview=String(wi.uid||'').startsWith('pv_');
   card.dataset.tone=wi.tone||'yellow';
   card.innerHTML=`
-    <div class="w-hd"><span>灵感便签</span><div class="wn-dots">${NOTE_TONES.map(([k,c])=>`<span class="wn-dot" data-nt="${k}" style="background:${c}" title="切换便签颜色"></span>`).join('')}</div></div>
-    <textarea placeholder="随手记点灵感、备忘或链接…">${esc(wi.noteText||(isPreview?'• 下午 3 点产品评审\n• 整理 Panvo 新版小组件\n• 记得同步日历':''))}</textarea>`;
+    <div class="w-hd"><span>${esc(t('widgets.notes.title'))}</span><div class="wn-dots">${NOTE_TONES.map(([k,c])=>`<span class="wn-dot" data-nt="${k}" style="background:${c}" title="${esc(t('widgets.notes.toneTitle'))}"></span>`).join('')}</div></div>
+    <textarea placeholder="${esc(t('widgets.notes.placeholder'))}">${esc(wi.noteText||(isPreview?t('widgets.notes.previewSample'):''))}</textarea>`;
   if(badge)card.appendChild(badge);
   if(isPreview)return;
   card.querySelectorAll('.wn-dot').forEach(d=>d.onclick=e=>{
@@ -952,39 +953,39 @@ function renderNotesCard(card,w){
   };
 }
 
-const DEFAULT_WS_GROUPS=[
-  {id:'work',name:'办公套件',sites:[
+function buildDefaultWsGroups(){return [
+  {id:'work',name:t('widgets.ws.defaultGroup.work'),sites:[
     ['DeepSeek','https://chat.deepseek.com'],
     ['GitHub','https://github.com'],
-    ['知乎','https://www.zhihu.com'],
-    ['必应','https://cn.bing.com'],
-    ['飞书文档','https://www.feishu.cn'],
-    ['腾讯文档','https://docs.qq.com'],
+    [t('widgets.ws.defaultSite.zhihu'),'https://www.zhihu.com'],
+    [t('widgets.ws.defaultSite.bing'),'https://cn.bing.com'],
+    [t('widgets.ws.defaultSite.feishu'),'https://www.feishu.cn'],
+    [t('widgets.ws.defaultSite.qqdocs'),'https://docs.qq.com'],
   ]},
-  {id:'chill',name:'影音娱乐',sites:[
-    ['哔哩哔哩','https://www.bilibili.com'],
-    ['网易云音乐','https://music.163.com'],
-    ['QQ音乐','https://y.qq.com'],
-    ['小红书','https://www.xiaohongshu.com'],
-    ['爱奇艺','https://www.iqiyi.com'],
-    ['抖音','https://www.douyin.com'],
+  {id:'chill',name:t('widgets.ws.defaultGroup.chill'),sites:[
+    [t('widgets.ws.defaultSite.bili'),'https://www.bilibili.com'],
+    [t('widgets.ws.defaultSite.netease'),'https://music.163.com'],
+    [t('widgets.ws.defaultSite.qqmusic'),'https://y.qq.com'],
+    [t('widgets.ws.defaultSite.xhs'),'https://www.xiaohongshu.com'],
+    [t('widgets.ws.defaultSite.iqiyi'),'https://www.iqiyi.com'],
+    [t('widgets.ws.defaultSite.douyin'),'https://www.douyin.com'],
   ]},
-  {id:'shop',name:'日常购物',sites:[
-    ['淘宝','https://www.taobao.com'],
-    ['京东','https://www.jd.com'],
-    ['小红书','https://www.xiaohongshu.com'],
-    ['什么值得买','https://www.smzdm.com'],
-    ['拼多多','https://www.pinduoduo.com'],
-    ['唯品会','https://www.vip.com'],
+  {id:'shop',name:t('widgets.ws.defaultGroup.shop'),sites:[
+    [t('widgets.ws.defaultSite.taobao'),'https://www.taobao.com'],
+    [t('widgets.ws.defaultSite.jd'),'https://www.jd.com'],
+    [t('widgets.ws.defaultSite.xhs'),'https://www.xiaohongshu.com'],
+    [t('widgets.ws.defaultSite.smzdm'),'https://www.smzdm.com'],
+    [t('widgets.ws.defaultSite.pdd'),'https://www.pinduoduo.com'],
+    [t('widgets.ws.defaultSite.vip'),'https://www.vip.com'],
   ]},
-];
+];}
 let wsEditingUid=null;
 let wsModalWidget=null;
 let wsModalGroupId=null;
 function getWorkspaceGroups(){
-  if(!store)return DEFAULT_WS_GROUPS;
+  if(!store)return buildDefaultWsGroups();
   if(!Array.isArray(store.workspaceGroups)||!store.workspaceGroups.length){
-    store.workspaceGroups=DEFAULT_WS_GROUPS.map(g=>({id:g.id,name:g.name,sites:g.sites.map(s=>[...s])}));
+    store.workspaceGroups=buildDefaultWsGroups();
   }
   return store.workspaceGroups;
 }
@@ -1013,19 +1014,19 @@ function renderWorkspaceCard(card,w){
     ?`<div class="ws-tabs">${groups.map(g=>`<button class="ws-tab${g.id===preset.id?' on':''}" data-pk="${esc(g.id)}">${esc(g.name)}</button>`).join('')}</div>`
     :'';
   const hdRight=editing
-    ?`<div style="display:flex;gap:calc(4px * var(--gs));align-items:center"><button class="w-ibtn ws-addbtn" title="添加网站">${svg('plus',11)}</button><button class="ws-done">完成</button></div>`
-    :`<div style="display:flex;gap:calc(4px * var(--gs));align-items:center">${sz==='L'?'':`<button class="w-ibtn ws-sw" title="切换分组">${svg('layers',11)}</button>`}<button class="w-ibtn ws-cfg" title="自定义分组与网站">${svg('sliders-horizontal',11)}</button></div>`;
+    ?`<div style="display:flex;gap:calc(4px * var(--gs));align-items:center"><button class="w-ibtn ws-addbtn" title="${esc(t('widgets.ws.addSiteTitle'))}">${svg('plus',11)}</button><button class="ws-done">${esc(t('common.done'))}</button></div>`
+    :`<div style="display:flex;gap:calc(4px * var(--gs));align-items:center">${sz==='L'?'':`<button class="w-ibtn ws-sw" title="${esc(t('widgets.ws.switchGroupTitle'))}">${svg('layers',11)}</button>`}<button class="w-ibtn ws-cfg" title="${esc(t('widgets.ws.cfgTitle'))}">${svg('sliders-horizontal',11)}</button></div>`;
   const showAddTile=(editing||sites.length===0)&&sites.length<limit;
   const addTileHtml=showAddTile
-    ?`<div class="ws-add-tile" title="添加网站到此分组"><div class="ws-plus">＋</div><span>添加网站</span></div>`
+    ?`<div class="ws-add-tile" title="${esc(t('widgets.ws.addSiteToGroupTitle'))}"><div class="ws-plus">＋</div><span>${esc(t('widgets.ws.addSiteTitle'))}</span></div>`
     :'';
   const goBtnHtml=sites.length
-    ?`<button class="ws-go">${sz==='S'?`一键打开 (${sites.length})`:`一键打开全部 (${sites.length})`}</button>`
-    :`<button class="ws-go ws-go-empty" style="opacity:.7">添加网站到「${esc(preset.name)}」</button>`;
+    ?`<button class="ws-go">${esc(sz==='S'?t('widgets.ws.openShort',{count:sites.length}):t('widgets.ws.openAll',{count:sites.length}))}</button>`
+    :`<button class="ws-go ws-go-empty" style="opacity:.7">${esc(t('widgets.ws.addSiteToNamed',{name:preset.name}))}</button>`;
   card.innerHTML=`
-    <div class="w-hd"><span>${esc(sz==='L'?'工作区快启':preset.name)}</span>${hdRight}</div>
+    <div class="w-hd"><span>${esc(sz==='L'?t('widgets.ws.title'):preset.name)}</span>${hdRight}</div>
     ${tabsHtml}
-    <div class="ws-list">${sites.map(([n,u],idx)=>`<div class="ws-site" data-idx="${idx}" data-u="${esc(u)}" data-t="${esc(n)}"><button class="ws-sdel" data-didx="${idx}" title="移出此分组">×</button>${tileHTML(n,u)}<span>${esc(n)}</span>${sz==='L'?`<small>${esc(hostOf(u))}</small>`:''}</div>`).join('')}${addTileHtml}</div>
+    <div class="ws-list">${sites.map(([n,u],idx)=>`<div class="ws-site" data-idx="${idx}" data-u="${esc(u)}" data-t="${esc(n)}"><button class="ws-sdel" data-didx="${idx}" title="${esc(t('widgets.ws.removeFromGroupTitle'))}">×</button>${tileHTML(n,u)}<span>${esc(n)}</span>${sz==='L'?`<small>${esc(hostOf(u))}</small>`:''}</div>`).join('')}${addTileHtml}</div>
     ${goBtnHtml}`;
   if(badge)card.appendChild(badge);
   hydrateIcons(card);
@@ -1075,7 +1076,7 @@ function renderWorkspaceCard(card,w){
         didLP=true;lpTimer=null;
         wsEditingUid=wi.uid;
         refreshAllWorkspaceCards();
-        toast('已进入套件编辑模式：点 × 删除，点 ＋ 添加网站');
+        toast(t('widgets.ws.editModeToast'));
       },420);
       addEventListener('pointermove',mv);addEventListener('pointerup',cancel);addEventListener('pointercancel',cancel);
     });
@@ -1091,7 +1092,7 @@ function renderWorkspaceCard(card,w){
     e.stopPropagation();
     if(!sites.length){openWorkspaceManager(wi,true);return}
     for(const [n,u] of sites)await openWeb(u,n,false,card);
-    toast(`已一键启动「${preset.name}」${sites.length} 个应用`);
+    toast(t('widgets.ws.launchedToast',{name:preset.name,count:sites.length}));
   });
 }
 function openWorkspaceManager(w,focusAdd){
@@ -1107,7 +1108,7 @@ function renderWorkspaceModal(){
   let cur=groups.find(g=>g.id===wsModalGroupId)||groups[0];
   wsModalGroupId=cur.id;
   const gEl=$('#wsm-groups');
-  gEl.innerHTML=groups.map(g=>`<button class="wsm-pill${g.id===cur.id?' on':''}" data-gid="${esc(g.id)}">${esc(g.name)} (${g.sites.length})</button>`).join('')+`<button class="wsm-pill add" id="wsm-gnew">＋ 新建分组</button>`;
+  gEl.innerHTML=groups.map(g=>`<button class="wsm-pill${g.id===cur.id?' on':''}" data-gid="${esc(g.id)}">${esc(g.name)} (${g.sites.length})</button>`).join('')+`<button class="wsm-pill add" id="wsm-gnew">${esc(t('widgets.ws.newGroupBtn'))}</button>`;
   gEl.querySelectorAll('[data-gid]').forEach(b=>b.onclick=()=>{
     wsModalGroupId=b.dataset.gid;
     if(wsModalWidget){wsModalWidget.wsPreset=wsModalGroupId;save();refreshAllWorkspaceCards()}
@@ -1115,7 +1116,7 @@ function renderWorkspaceModal(){
   });
   gEl.querySelector('#wsm-gnew').onclick=()=>{
     const id='grp_'+Date.now().toString(36);
-    const name=`自定义分组 ${groups.length+1}`;
+    const name=t('widgets.ws.customGroupName',{num:groups.length+1});
     groups.push({id,name,sites:[]});
     wsModalGroupId=id;
     if(wsModalWidget)wsModalWidget.wsPreset=id;
@@ -1141,12 +1142,12 @@ function renderWorkspaceModal(){
     wsModalGroupId=groups[0].id;
     store.widgets.forEach(x=>{if(x.id==='workspace'&&x.wsPreset===cur.id)x.wsPreset=wsModalGroupId});
     save();refreshAllWorkspaceCards();renderWorkspaceModal();
-    toast(`已删除分组「${cur.name}」`);
+    toast(t('widgets.ws.deletedGroupToast',{name:cur.name}));
   };
   const sl=$('#wsm-slist');
   sl.innerHTML=cur.sites.length?cur.sites.map(([n,u],idx)=>`
-    <div class="wsm-row">${tileHTML(n,u)}<span class="wsm-n">${esc(n)}</span><span class="wsm-u">${esc(u)}</span><button class="btn danger" data-ridx="${idx}" style="padding:3px 9px;font-size:11px">删除</button></div>`).join('')
-    :'<div style="font-size:12px;color:var(--muted);padding:10px 4px">暂无网站，可从下方桌面应用快选或手动添加</div>';
+    <div class="wsm-row">${tileHTML(n,u)}<span class="wsm-n">${esc(n)}</span><span class="wsm-u">${esc(u)}</span><button class="btn danger" data-ridx="${idx}" style="padding:3px 9px;font-size:11px">${esc(t('common.delete'))}</button></div>`).join('')
+    :`<div style="font-size:12px;color:var(--muted);padding:10px 4px">${esc(t('widgets.ws.emptySites'))}</div>`;
   hydrateIcons(sl);
   sl.querySelectorAll('[data-ridx]').forEach(b=>b.onclick=()=>{
     cur.sites.splice(+b.dataset.ridx,1);
@@ -1156,7 +1157,7 @@ function renderWorkspaceModal(){
   const quickPool=(store.bookmarks||[]).filter(b=>!b.private&&b.url&&!existUrls.has(b.url)).slice(0,16);
   const qEl=$('#wsm-quick');
   qEl.innerHTML=quickPool.length?quickPool.map(b=>`<button class="wsm-qchip" data-qt="${esc(b.title)}" data-qu="${esc(b.url)}">＋ ${esc(b.title)}</button>`).join('')
-    :'<span style="font-size:11.5px;color:var(--muted)">桌面应用均已加入当前分组</span>';
+    :`<span style="font-size:11.5px;color:var(--muted)">${esc(t('widgets.ws.allDesktopAdded'))}</span>`;
   qEl.querySelectorAll('.wsm-qchip').forEach(b=>b.onclick=()=>{
     cur.sites.push([b.dataset.qt,b.dataset.qu]);
     save();refreshAllWorkspaceCards();renderWorkspaceModal();
@@ -1167,13 +1168,13 @@ $('#wsm-sadd').onclick=()=>{
   const cur=groups.find(g=>g.id===wsModalGroupId)||groups[0];
   const name=$('#wsm-sname').value.trim();
   let url=$('#wsm-surl').value.trim();
-  if(!url){toast('请输入网址');return}
+  if(!url){toast(t('widgets.ws.enterUrlToast'));return}
   if(!/^https?:\/\//i.test(url))url='https://'+url;
   const finalName=name||(()=>{try{return new URL(url).hostname.replace(/^www\./,'')}catch{return url}})();
   cur.sites.push([finalName,url]);
   $('#wsm-sname').value='';$('#wsm-surl').value='';
   save();refreshAllWorkspaceCards();renderWorkspaceModal();
-  toast(`已添加「${finalName}」到「${cur.name}」`);
+  toast(t('widgets.ws.addedSiteToast',{site:finalName,group:cur.name}));
 };
 $('#wsm-surl').onkeydown=e=>{if(e.key==='Enter')$('#wsm-sadd').click()};
 $('#wsm-done').onclick=()=>closeModal('#wsmodal');
@@ -1196,7 +1197,7 @@ function renderRecentCard(card){
   (store.history||[]).forEach(h=>{if(items.length<limit&&!privNormSet.has(normalizeBookmarkUrl(h.url)))pushSite(h.title,h.url)});
   (store.bookmarks||[]).forEach(b=>{if(items.length<limit&&!b.private)pushSite(b.title,b.url)});
   card.innerHTML=`
-    <div class="w-hd"><span>最近访问</span><span style="opacity:.7">快启</span></div>
+    <div class="w-hd"><span>${esc(t('widgets.recent.title'))}</span><span style="opacity:.7">${esc(t('widgets.recent.sub'))}</span></div>
     <div class="wr-grid">${items.map(it=>`
       <div class="wr-it" data-u="${esc(it.url)}" data-t="${esc(it.title)}" title="${esc(it.title)}">
         ${tileHTML(it.title,it.url)}
@@ -1212,15 +1213,15 @@ function renderRecentCard(card){
 let wgAppTab='all',wgAppQ='';
 const wgPreviewSizes={search:'M',clock:'S',weather:'S',media:'S',sysmon:'M',pomodoro:'S',notes:'S',workspace:'M',recent:'S'};
 const WIDGET_SIZE_TIPS={
-  search:{M:'标准搜索胶囊（4×1），支持下拉切换 8 家内置及自定义引擎与 ⌘K',W:'宽幅搜索胶囊（6×1），输入长网址与关键词更舒展'},
-  clock:{S:'紧凑时钟卡（2×2），显示星期日期、实时时钟与快速新增待办',M:'时钟日程双栏卡（4×2），右侧同步 macOS 系统日历今日日程与待办',L:'大号日程看板（4×4），完整展示今日全部系统日程与待办列表'},
-  weather:{S:'紧凑天气卡（2×2），展示当前温度、天气状态、高低温与自定义指标',M:'中号预报卡（4×2），增加今日 6 时段逐小时温度预报',L:'大号全览卡（4×4），展示逐小时预报 + 未来 3 天温差条 + 完整指标'},
-  media:{S:'紧凑播放卡（2×2），展示专辑封面、歌名与播放/切歌按钮',M:'中号播放卡（4×2），左侧封面控播 + 右侧多行滚动歌词',L:'大号歌词播放卡（4×4），沉浸式多行同步歌词舞台 + 完整进度条'},
-  sysmon:{S:'双环仪表盘（2×2），实时监测 CPU 与内存占用',M:'三环全览仪（4×2），实时监测 CPU、内存、电池电量与运行时长',L:'大号监控面板（4×4），清晰大环形表盘与详细硬件状态'},
-  pomodoro:{S:'紧凑专注环（2×2），25 分钟专注倒计时与一键启停',M:'双栏专注钟（4×2），支持专注/短休/长休三模式切换与轮次计数',L:'大号沉浸专注钟（4×4），大环形倒计时与完成统计'},
-  notes:{S:'紧凑便签（2×2），4 色磨砂随手记，自动持久化',M:'横幅便签（4×2），适合记录多行灵感或清单',L:'大号笔记卡（4×4），充足空间记录完整备忘'},
-  workspace:{S:'迷你工作区（2×2），展示并一键打开 2 个核心站点',M:'横排工作区（4×2），展示并一键打开 4 个常用站点',L:'大号工作区（4×4），顶部切换办公/影音/购物套件，3×2 卡片展示并一键打开 6 个站点'},
-  recent:{S:'四宫格快启（2×2），展示最近常访的 4 个网站',M:'八宫格快启（4×2），展示最近常访的 8 个网站',L:'十二宫格快启（4×4），大图标展示最近常访的 12 个网站'},
+  search:{get M(){return t('widgets.gallery.tips.search.M')},get W(){return t('widgets.gallery.tips.search.W')}},
+  clock:{get S(){return t('widgets.gallery.tips.clock.S')},get M(){return t('widgets.gallery.tips.clock.M')},get L(){return t('widgets.gallery.tips.clock.L')}},
+  weather:{get S(){return t('widgets.gallery.tips.weather.S')},get M(){return t('widgets.gallery.tips.weather.M')},get L(){return t('widgets.gallery.tips.weather.L')}},
+  media:{get S(){return t('widgets.gallery.tips.media.S')},get M(){return t('widgets.gallery.tips.media.M')},get L(){return t('widgets.gallery.tips.media.L')}},
+  sysmon:{get S(){return t('widgets.gallery.tips.sysmon.S')},get M(){return t('widgets.gallery.tips.sysmon.M')},get L(){return t('widgets.gallery.tips.sysmon.L')}},
+  pomodoro:{get S(){return t('widgets.gallery.tips.pomodoro.S')},get M(){return t('widgets.gallery.tips.pomodoro.M')},get L(){return t('widgets.gallery.tips.pomodoro.L')}},
+  notes:{get S(){return t('widgets.gallery.tips.notes.S')},get M(){return t('widgets.gallery.tips.notes.M')},get L(){return t('widgets.gallery.tips.notes.L')}},
+  workspace:{get S(){return t('widgets.gallery.tips.workspace.S')},get M(){return t('widgets.gallery.tips.workspace.M')},get L(){return t('widgets.gallery.tips.workspace.L')}},
+  recent:{get S(){return t('widgets.gallery.tips.recent.S')},get M(){return t('widgets.gallery.tips.recent.M')},get L(){return t('widgets.gallery.tips.recent.L')}},
 };
 function buildPreviewDims(span,scale){
   return {w:Math.round((span.w*GRID_CELL_W+(span.w-1)*GRID_GAP)*scale),h:Math.round((span.h*GRID_CELL_H+(span.h-1)*GRID_GAP)*scale)};
@@ -1228,22 +1229,22 @@ function buildPreviewDims(span,scale){
 function renderWidgetGalleryApp(body){
   ensureWidgets();
   const navItems=[
-    ['all','全部小组件','layout-panel-left',WIDGET_DEFS.length],
-    ['search','搜索胶囊','search',store.widgets.filter(x=>x.id==='search').length],
-    ['clock','时钟日程','clock-3',store.widgets.filter(x=>x.id==='clock').length],
-    ['weather','实时天气','cloud',store.widgets.filter(x=>x.id==='weather').length],
-    ['media','媒体播放','music',store.widgets.filter(x=>x.id==='media').length],
-    ['sysmon','系统监控','cpu',store.widgets.filter(x=>x.id==='sysmon').length],
-    ['pomodoro','番茄专注钟','timer',store.widgets.filter(x=>x.id==='pomodoro').length],
-    ['notes','灵感便签','sticky-note',store.widgets.filter(x=>x.id==='notes').length],
-    ['workspace','工作区快启','layers',store.widgets.filter(x=>x.id==='workspace').length],
-    ['recent','最近访问','layout-grid',store.widgets.filter(x=>x.id==='recent').length],
-    ['installed','桌面上已有','check',store.widgets.length],
+    ['all',t('widgets.gallery.navAll'),'layout-panel-left',WIDGET_DEFS.length],
+    ['search',t('widgets.defs.search.name'),'search',store.widgets.filter(x=>x.id==='search').length],
+    ['clock',t('widgets.defs.clock.name'),'clock-3',store.widgets.filter(x=>x.id==='clock').length],
+    ['weather',t('widgets.defs.weather.name'),'cloud',store.widgets.filter(x=>x.id==='weather').length],
+    ['media',t('widgets.defs.media.name'),'music',store.widgets.filter(x=>x.id==='media').length],
+    ['sysmon',t('widgets.defs.sysmon.name'),'cpu',store.widgets.filter(x=>x.id==='sysmon').length],
+    ['pomodoro',t('widgets.defs.pomodoro.name'),'timer',store.widgets.filter(x=>x.id==='pomodoro').length],
+    ['notes',t('widgets.defs.notes.name'),'sticky-note',store.widgets.filter(x=>x.id==='notes').length],
+    ['workspace',t('widgets.defs.workspace.name'),'layers',store.widgets.filter(x=>x.id==='workspace').length],
+    ['recent',t('widgets.defs.recent.name'),'layout-grid',store.widgets.filter(x=>x.id==='recent').length],
+    ['installed',t('widgets.gallery.navInstalled'),'check',store.widgets.length],
   ];
   body.innerHTML=`
     <div class="wg-app">
       <div class="wg-side">
-        <input id="wga-q" placeholder="搜索小组件…" value="${esc(wgAppQ)}">
+        <input id="wga-q" placeholder="${esc(t('widgets.gallery.searchPlaceholder'))}" value="${esc(wgAppQ)}">
         ${navItems.map(([k,n,ic,c])=>`<div class="wg-nav ${wgAppTab===k?'on':''}" data-wgt="${k}">${svg(ic,15)}<span>${n}</span>${c?`<span class="cnt">${c}</span>`:''}</div>`).join('')}
       </div>
       <div class="wg-main" id="wga-main"></div>
@@ -1256,23 +1257,23 @@ function renderWidgetGalleryApp(body){
     if(wgAppTab==='installed'){
       main.innerHTML=`
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
-          <div><b style="font-size:17px">桌面上已添加的小组件</b><div style="font-size:12px;color:var(--muted);margin-top:2px">共 ${store.widgets.length} 个实例，可独立调整尺寸或移除</div></div>
-          <button class="btn ghost" id="wga-reset" style="padding:7px 14px;font-size:12.5px">重置桌面布局</button>
+          <div><b style="font-size:17px">${esc(t('widgets.gallery.installedTitle'))}</b><div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(t('widgets.gallery.installedSub',{count:store.widgets.length}))}</div></div>
+          <button class="btn ghost" id="wga-reset" style="padding:7px 14px;font-size:12.5px">${esc(t('widgets.gallery.resetLayoutBtn'))}</button>
         </div>
         <div class="setgroup">${store.widgets.length?store.widgets.map(w=>{
           const def=WIDGET_DEFS.find(d=>d.id===w.id);
           const curSz=w.size||def?.defSize||'S';
-          const szBtns=(def?.sizes||[]).map(s=>`<button class="${s.k===curSz?'on':''}" data-iu="${esc(w.uid)}" data-sz="${s.k}">${s.label}</button>`).join('');
-          const sub=w.id==='weather'?`城市：${getWeatherCity(w)||'自动定位'}`:(def?.desc||'');
+          const szBtns=(def?.sizes||[]).map(s=>`<button class="${s.k===curSz?'on':''}" data-iu="${esc(w.uid)}" data-sz="${s.k}">${esc(s.label)}</button>`).join('');
+          const sub=w.id==='weather'?t('widgets.gallery.weatherCitySub',{city:getWeatherCity(w)||t('widgets.gallery.autoLocate')}):(def?.desc||'');
           return `<div class="setrow" style="gap:10px">
             <div style="min-width:0;flex:1"><b>${esc(def?.name||w.id)}</b><small>${esc(sub)}</small></div>
             <div class="wg-sz">${szBtns}</div>
-            ${w.id==='weather'?`<button class="btn ghost" data-icfg="${esc(w.uid)}" style="padding:5px 11px;font-size:11.5px">设置</button>`:''}
-            <button class="btn danger" data-idel="${esc(w.uid)}" style="padding:5px 11px;font-size:11.5px">移除</button>
+            ${w.id==='weather'?`<button class="btn ghost" data-icfg="${esc(w.uid)}" style="padding:5px 11px;font-size:11.5px">${esc(t('widgets.gallery.settingsBtn'))}</button>`:''}
+            <button class="btn danger" data-idel="${esc(w.uid)}" style="padding:5px 11px;font-size:11.5px">${esc(t('widgets.gallery.removeBtn'))}</button>
           </div>`;
-        }).join(''):'<div style="padding:20px;color:var(--muted);font-size:13px">桌面暂无小组件，点击左侧「全部小组件」挑选并添加</div>'}</div>`;
+        }).join(''):`<div style="padding:20px;color:var(--muted);font-size:13px">${esc(t('widgets.gallery.emptyInstalled'))}</div>`}</div>`;
       main.querySelector('#wga-reset')?.addEventListener('click',()=>{
-        store.gridLayout={};store.widgets=defaultWidgets();save();renderDesktop();refreshAllWeathers(false);renderWidgetGalleryApp(body);toast('桌面网格布局已重置');
+        store.gridLayout={};store.widgets=defaultWidgets();save();renderDesktop();refreshAllWeathers(false);renderWidgetGalleryApp(body);toast(t('desktop.widget.toastGridReset'));
       });
       main.querySelectorAll('.wg-sz button').forEach(b=>b.onclick=()=>{
         const w=store.widgets.find(x=>x.uid===b.dataset.iu);if(!w)return;
@@ -1288,8 +1289,8 @@ function renderWidgetGalleryApp(body){
       return;
     }
     if(wgAppTab==='all'){
-      const defs=WIDGET_DEFS.filter(d=>!wgAppQ||d.name.includes(wgAppQ)||d.desc.toLowerCase().includes(wgAppQ));
-      main.innerHTML=`<div style="margin-bottom:14px"><b style="font-size:17px">全部小组件</b><div style="font-size:12px;color:var(--muted);margin-top:2px">点击任意小组件查看不同尺寸支持的内容并添加到桌面</div></div><div class="wg-grid" id="wga-grid"></div>`;
+      const defs=WIDGET_DEFS.filter(d=>!wgAppQ||d.name.toLowerCase().includes(wgAppQ)||d.desc.toLowerCase().includes(wgAppQ));
+      main.innerHTML=`<div style="margin-bottom:14px"><b style="font-size:17px">${esc(t('widgets.gallery.allTitle'))}</b><div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(t('widgets.gallery.allSub'))}</div></div><div class="wg-grid" id="wga-grid"></div>`;
       const grid=main.querySelector('#wga-grid');
       defs.forEach(def=>{
         const minSpan=def.sizes[0];
@@ -1301,7 +1302,7 @@ function renderWidgetGalleryApp(body){
         tile.innerHTML=`
           <div class="wg-tile-pv"><div class="wg-pwrap" style="width:${dims.w}px;height:${dims.h}px;--gs:${scale}"></div></div>
           <div class="wg-tile-info">
-            <div style="min-width:0"><b>${esc(def.name)}</b><small>${esc(def.sizes.map(s=>s.label).join(' / '))} · ${count?`桌面已有 ${count} 个`:'点击查看详情'}</small></div>
+            <div style="min-width:0"><b>${esc(def.name)}</b><small>${esc(def.sizes.map(s=>s.label).join(' / '))} · ${esc(count?t('widgets.gallery.desktopCount',{count}):t('widgets.gallery.clickDetails'))}</small></div>
             <span style="opacity:.5;flex:none">${svg('chevron-right',16)}</span>
           </div>`;
         const pcard=buildWidgetEl({uid:'pv_min_'+def.id,id:def.id,enabled:true,size:minSpan.k,city:store.settings.weatherCity||''});
@@ -1321,24 +1322,24 @@ function renderWidgetGalleryApp(body){
     const szBtns=def.sizes.map(s=>`<button class="${s.k===curSz?'on':''}" data-psz="${s.k}">${s.label} (${s.w}×${s.h})</button>`).join('');
     const tip=WIDGET_SIZE_TIPS[def.id]?.[curSz]||def.desc;
     const extraCtl=def.id==='weather'
-      ?`<input class="wg-city-in" placeholder="城市(可选，留空自动)"><button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">自定义显示项</button>`
-      :def.id==='search'?`<button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">自定义搜索引擎</button>`
-      :def.id==='workspace'?`<button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">管理分组与网站</button>`
-      :def.id==='clock'?`<button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">同步 macOS 日历</button>`:'';
+      ?`<input class="wg-city-in" placeholder="${esc(t('widgets.gallery.cityInputPlaceholder'))}"><button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">${esc(t('widgets.gallery.customFieldsBtn'))}</button>`
+      :def.id==='search'?`<button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">${esc(t('widgets.gallery.customEnginesBtn'))}</button>`
+      :def.id==='workspace'?`<button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">${esc(t('widgets.gallery.manageWsBtn'))}</button>`
+      :def.id==='clock'?`<button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">${esc(t('widgets.gallery.syncCalBtn'))}</button>`:'';
     main.innerHTML=`
       <div class="wg-detail">
-        <button class="wg-back" id="wga-back">${svg('chevron-left',14)}全部小组件</button>
+        <button class="wg-back" id="wga-back">${svg('chevron-left',14)}${esc(t('widgets.gallery.navAll'))}</button>
         <div class="wg-stage">
           <div class="wg-pwrap" style="width:${dims.w}px;height:${dims.h}px;--gs:${scale}"></div>
         </div>
         <div class="wg-dfoot">
           <div class="wg-drow">
-            <div class="wg-meta"><b>${esc(def.name)}${count?` <span style="font-size:12px;font-weight:500;color:var(--muted)">· 桌面已有 ${count} 个</span>`:''}</b><small>${esc(tip)}</small></div>
+            <div class="wg-meta"><b>${esc(def.name)}${count?` <span style="font-size:12px;font-weight:500;color:var(--muted)">· ${esc(t('widgets.gallery.desktopCount',{count}))}</span>`:''}</b><small>${esc(tip)}</small></div>
             <div class="wg-sz">${szBtns}</div>
           </div>
           <div class="wg-drow">
             <div class="wg-ops">${extraCtl}</div>
-            <button class="btn wg-add" style="padding:8px 20px;font-size:13px">＋ 添加「${esc(span.label)}」到桌面</button>
+            <button class="btn wg-add" style="padding:8px 20px;font-size:13px">${esc(t('widgets.gallery.addSizeBtn',{label:span.label}))}</button>
           </div>
         </div>
       </div>`;
@@ -1351,7 +1352,7 @@ function renderWidgetGalleryApp(body){
       if(def.id==='weather')openWeatherSettings(store.widgets.find(x=>x.id==='weather'));
       else if(def.id==='search')openEngineManager();
       else if(def.id==='workspace')openWorkspaceManager(store.widgets.find(x=>x.id==='workspace'),false);
-      else if(def.id==='clock'){refreshCalendar(true);toast('正在同步 macOS 日历…')}
+      else if(def.id==='clock'){refreshCalendar(true);toast(t('widgets.clock.syncingCalToast'))}
     });
     main.querySelector('.wg-add').onclick=()=>{
       const cityVal=main.querySelector('.wg-city-in')?.value.trim();
@@ -1362,7 +1363,7 @@ function renderWidgetGalleryApp(body){
 }
 function openWidgetManager(){openSystem('widgets')}
 $('#wg-done').onclick=()=>closeModal('#widgetmodal');
-$('#wg-reset').onclick=()=>{store.gridLayout={};store.widgets=defaultWidgets();save();renderDesktop();refreshAllWeathers(false);openWidgetManager();toast('桌面网格布局已重置')};
+$('#wg-reset').onclick=()=>{store.gridLayout={};store.widgets=defaultWidgets();save();renderDesktop();refreshAllWeathers(false);openWidgetManager();toast(t('desktop.widget.toastGridReset'))};
 $('#widgetmodal').addEventListener('click',e=>{if(e.target.id==='widgetmodal')closeModal('#widgetmodal')});
 
 $('#city-cancel').onclick=()=>closeModal('#citymodal');
@@ -1372,7 +1373,7 @@ $('#city-save').onclick=async()=>{
   store.settings.weatherCity=city;
   await save();closeModal('#citymodal');
   await refreshWeatherFor(activeWeatherWidget,true);
-  toast(city?`天气城市已切换为 ${city}`:'已切换为自动定位天气');
+  toast(city?t('widgets.weather.citySwitched',{city}):t('widgets.weather.cityAuto'));
 };
 $('#city-in').onkeydown=e=>{if(e.key==='Enter')$('#city-save').click()};
 $('#citymodal').addEventListener('click',e=>{if(e.target.id==='citymodal')closeModal('#citymodal')});
@@ -1382,23 +1383,24 @@ function buildCmdList(q){
   const ql=q.trim().toLowerCase(),out=[];
   windows.forEach((W,key)=>{
     if(W.closing)return;
-    const title=W.kind==='web'?(winState.find(x=>x.id===W.id)?.title||W.title||'网页窗口'):(W.el.querySelector('.tb-sys-title')?.textContent||'系统窗口');
+    const title=W.kind==='web'?(winState.find(x=>x.id===W.id)?.title||W.title||t('widgets.cmd.webWinFallback')):(W.el.querySelector('.tb-sys-title')?.textContent||t('widgets.cmd.sysWinFallback'));
     const url=W.kind==='web'?(winState.find(x=>x.id===W.id)?.url||W.url||''):'';
     if(!ql||title.toLowerCase().includes(ql)||url.toLowerCase().includes(ql)){
-      out.push({title,sub:url||'系统应用',tag:'已打开',icon:W.kind==='web'?null:'app-window',url,fn:()=>showWindow(key)});
+      out.push({title,sub:url||t('widgets.cmd.sysApp'),tag:t('widgets.cmd.tagOpen'),tagCls:'t-open',icon:W.kind==='web'?null:'app-window',url,fn:()=>showWindow(key)});
     }
   });
+  const tagCmd=t('widgets.cmd.tagCmd');
   const quickCmds=[
-    {title:'新建浏览器页面',sub:'按设置打开新窗口主页',tag:'快捷命令',tagCls:'t-act',icon:'plus',kw:'new tab xinjian 新建 页面',fn:()=>{const nw=getNewWindowTarget();openWeb(nw.url,nw.title,true,null,null,false,{newWindow:true})}},
-    {title:'切换浅色 / 深色外观',sub:'立即切换界面主题模式',tag:'快捷命令',tagCls:'t-act',icon:'moon',kw:'dark light theme 深色 浅色 暗黑 外观',fn:()=>{const next=document.body.classList.contains('dark')?'light':'dark';store.settings.theme=next;applyThemeWithSweep(next==='dark',null,false,()=>save());toast(next==='dark'?'已切换为深色外观':'已切换为浅色外观')}},
-    {title:'换一张必应每日壁纸',sub:'立即刷新桌面高清壁纸',tag:'快捷命令',tagCls:'t-act',icon:'image',kw:'wallpaper bing 壁纸 必应',fn:()=>nextBingWallpaper()},
-    {title:'打开小组件库',sub:'浏览、预览并添加桌面液态玻璃小组件',tag:'快捷命令',tagCls:'t-act',icon:'layout-panel-left',kw:'widget 小组件 组件库',fn:()=>openSystem('widgets')},
-    {title:'打开历史记录档案',sub:'按时间轴/网站聚合管理浏览与搜索档案',tag:'快捷命令',tagCls:'t-act',icon:'history',kw:'history 历史 档案',fn:()=>openSystem('history')},
-    {title:'打开下载管理',sub:'查看已下载与进行中的文件',tag:'快捷命令',tagCls:'t-act',icon:'download',kw:'download 下载',fn:()=>openSystem('downloads')},
-    {title:'打开 Panvo 商店',sub:'浏览并添加 700+ 精选网站到桌面',tag:'快捷命令',tagCls:'t-act',icon:'store',kw:'store 商店 网页 应用 panvo',fn:()=>openSystem('store')},
-    {title:'编辑桌面布局',sub:'长按抖动模式，自由调整图标与小组件位置',tag:'快捷命令',tagCls:'t-act',icon:'layout-grid',kw:'edit layout 编辑 布局 桌面',fn:()=>{setJiggle(true);toast('已进入桌面编辑模式，点空白处退出')}},
-    {title:'关闭所有窗口',sub:`一键关闭全部已打开的网页与系统窗口 (${api?.platform==='win32'?'Ctrl+Shift+W':'⇧⌘W'})`,tag:'快捷命令',tagCls:'t-act',icon:'x',kw:'close all 关闭 所有 全部 窗口',fn:()=>closeAllWindows()},
-    {title:'打开系统设置',sub:'外观、搜索引擎与浏览器偏好设置',tag:'快捷命令',tagCls:'t-act',icon:'settings',kw:'settings 设置',fn:()=>openSystem('settings')},
+    {title:t('widgets.cmd.newPage.title'),sub:t('widgets.cmd.newPage.sub'),tag:tagCmd,tagCls:'t-act',icon:'plus',kw:t('widgets.cmd.newPage.kw'),fn:()=>{const nw=getNewWindowTarget();openWeb(nw.url,nw.title,true,null,null,false,{newWindow:true})}},
+    {title:t('widgets.cmd.toggleTheme.title'),sub:t('widgets.cmd.toggleTheme.sub'),tag:tagCmd,tagCls:'t-act',icon:'moon',kw:t('widgets.cmd.toggleTheme.kw'),fn:()=>{const next=document.body.classList.contains('dark')?'light':'dark';store.settings.theme=next;applyThemeWithSweep(next==='dark',null,false,()=>save());toast(t('theme.mode.switched',{mode:next==='dark'?t('theme.mode.dark'):t('theme.mode.light')}))}},
+    {title:t('widgets.cmd.nextBing.title'),sub:t('widgets.cmd.nextBing.sub'),tag:tagCmd,tagCls:'t-act',icon:'image',kw:t('widgets.cmd.nextBing.kw'),fn:()=>nextBingWallpaper()},
+    {title:t('widgets.cmd.openWidgets.title'),sub:t('widgets.cmd.openWidgets.sub'),tag:tagCmd,tagCls:'t-act',icon:'layout-panel-left',kw:t('widgets.cmd.openWidgets.kw'),fn:()=>openSystem('widgets')},
+    {title:t('widgets.cmd.openHistory.title'),sub:t('widgets.cmd.openHistory.sub'),tag:tagCmd,tagCls:'t-act',icon:'history',kw:t('widgets.cmd.openHistory.kw'),fn:()=>openSystem('history')},
+    {title:t('widgets.cmd.openDownloads.title'),sub:t('widgets.cmd.openDownloads.sub'),tag:tagCmd,tagCls:'t-act',icon:'download',kw:t('widgets.cmd.openDownloads.kw'),fn:()=>openSystem('downloads')},
+    {title:t('widgets.cmd.openStore.title'),sub:t('widgets.cmd.openStore.sub'),tag:tagCmd,tagCls:'t-act',icon:'store',kw:t('widgets.cmd.openStore.kw'),fn:()=>openSystem('store')},
+    {title:t('widgets.cmd.editLayout.title'),sub:t('widgets.cmd.editLayout.sub'),tag:tagCmd,tagCls:'t-act',icon:'layout-grid',kw:t('widgets.cmd.editLayout.kw'),fn:()=>{setJiggle(true);toast(t('widgets.cmd.editLayoutToast'))}},
+    {title:t('widgets.cmd.closeAll.title'),sub:t('widgets.cmd.closeAll.sub',{key:api?.platform==='win32'?'Ctrl+Shift+W':'⇧⌘W'}),tag:tagCmd,tagCls:'t-act',icon:'x',kw:t('widgets.cmd.closeAll.kw'),fn:()=>closeAllWindows()},
+    {title:t('widgets.cmd.openSettings.title'),sub:t('widgets.cmd.openSettings.sub'),tag:tagCmd,tagCls:'t-act',icon:'settings',kw:t('widgets.cmd.openSettings.kw'),fn:()=>openSystem('settings')},
   ];
   const pushQuickCmds=(maxLen)=>{
     quickCmds.forEach(c=>{
@@ -1411,7 +1413,7 @@ function buildCmdList(q){
       if(out.length>=maxLen||!sh.q)return;
       if(!ql||String(sh.q).toLowerCase().includes(ql)){
         out.push({
-          title:sh.q,sub:sh.tag?`${sh.tag} · 最近搜索`:'最近搜索',tag:'最近搜索',tagCls:'t-sh',icon:'history',
+          title:sh.q,sub:sh.tag?t('widgets.cmd.recentSubWithTag',{tag:sh.tag}):t('widgets.cmd.tagRecent'),tag:t('widgets.cmd.tagRecent'),tagCls:'t-sh',icon:'history',
           fn:()=>{const u=resolveInputToUrl(sh.q);if(!u)return;recordSearchHistory(sh.q);openWeb(u,null,false,null,null,true)}
         });
       }
@@ -1421,11 +1423,10 @@ function buildCmdList(q){
     (store.bookmarks||[]).forEach(b=>{
       if(b.private||out.length>=maxLen)return;
       if(!ql||b.title.toLowerCase().includes(ql)||b.url.toLowerCase().includes(ql)){
-        out.push({title:b.title,sub:b.url,tag:'书签',url:b.url,fn:()=>openWeb(b.url,b.title)});
+        out.push({title:b.title,sub:b.url,tag:t('widgets.cmd.tagBm'),url:b.url,fn:()=>openWeb(b.url,b.title)});
       }
     });
   };
-  out.forEach(x=>{if(x.tag==='已打开')x.tagCls='t-open'});
   if(cmdTab==='open'){
   }else if(cmdTab==='bm'){
     out.length=0;pushBookmarks(24);
@@ -1441,14 +1442,14 @@ function buildCmdList(q){
     const isUrl=/^https?:\/\//i.test(q.trim())||/^[a-z0-9-]+(\.[a-z0-9-]+)+/i.test(q.trim());
     const eng=getActiveEngine().name;
     out.unshift({
-      title:isUrl?`打开网址：${q.trim()}`:`使用 ${eng} 搜索「${q.trim()}」`,
-      sub:targetUrl,tag:'回车直达',tagCls:'t-go',icon:'search',fn:()=>{recordSearchHistory(q.trim());openWeb(targetUrl,null,false,null,null,true)}
+      title:isUrl?t('widgets.cmd.openUrl',{q:q.trim()}):t('widgets.cmd.searchWith',{eng,q:q.trim()}),
+      sub:targetUrl,tag:t('widgets.cmd.tagGo'),tagCls:'t-go',icon:'search',fn:()=>{recordSearchHistory(q.trim());openWeb(targetUrl,null,false,null,null,true)}
     });
   }
   cmdItems=out.slice(0,18);cmdIdx=0;
   const list=$('#cmd-list');
   const cntEl=$('#cmd-cnt');
-  if(cntEl)cntEl.textContent=cmdItems.length?`${cmdItems.length} 项结果`:'';
+  if(cntEl)cntEl.textContent=cmdItems.length?t('widgets.cmd.resultsCount',{count:cmdItems.length}):'';
   list.innerHTML=cmdItems.map((it,i)=>{
     const icHtml=it.url?tileHTML(it.title,it.url):`<span class="cmd-ic">${svg(it.icon||'globe',15)}</span>`;
     return `<div class="cmd-row ${i===0?'on':''}" data-ci="${i}">
@@ -1459,7 +1460,7 @@ function buildCmdList(q){
       </div>
       <span class="cmd-tag ${it.tagCls||''}">${esc(it.tag)}</span>
     </div>`;
-  }).join('')||'<div style="color:var(--muted);font-size:13px;padding:24px 10px;text-align:center">暂无匹配内容，输入网址或关键词直接搜索…</div>';
+  }).join('')||`<div style="color:var(--muted);font-size:13px;padding:24px 10px;text-align:center">${esc(t('widgets.cmd.empty'))}</div>`;
   hydrateIcons(list);
   list.querySelectorAll('.cmd-row').forEach(r=>{
     r.onmouseenter=()=>{cmdIdx=+r.dataset.ci;syncCmdActive()};

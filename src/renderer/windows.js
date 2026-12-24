@@ -18,48 +18,48 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
    <div class="titlebar">
      <div class="tb-left">
        <div class="lights">
-         <div class="light r" title="关闭"><svg viewBox="0 0 12 12"><path d="M3.4 3.4L8.6 8.6M8.6 3.4L3.4 8.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>
-         <div class="light y" title="最小化"><svg viewBox="0 0 12 12"><path d="M2.6 6H9.4" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/></svg></div>
-         <div class="light g" title="进入全屏幕（按住 ${api?.platform==='win32'?'Alt':'⌥'} 填充，悬停平铺）"><svg class="g-fs" viewBox="0 0 12 12"><path d="M2.8 9.2V4.9L7.1 9.2H2.8ZM9.2 2.8V7.1L4.9 2.8H9.2Z" fill="currentColor"/></svg><svg class="g-plus" viewBox="0 0 12 12"><path d="M6 2.6V9.4M2.6 6H9.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>
+         <div class="light r" title="${esc(t('win.tb.close'))}"><svg viewBox="0 0 12 12"><path d="M3.4 3.4L8.6 8.6M8.6 3.4L3.4 8.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>
+         <div class="light y" title="${esc(t('win.tb.minimize'))}"><svg viewBox="0 0 12 12"><path d="M2.6 6H9.4" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/></svg></div>
+         <div class="light g" title="${esc(t('win.tb.fullscreenHint',{key:api?.platform==='win32'?'Alt':'⌥'}))}"><svg class="g-fs" viewBox="0 0 12 12"><path d="M2.8 9.2V4.9L7.1 9.2H2.8ZM9.2 2.8V7.1L4.9 2.8H9.2Z" fill="currentColor"/></svg><svg class="g-plus" viewBox="0 0 12 12"><path d="M6 2.6V9.4M2.6 6H9.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>
        </div>
        ${kind==='web'?`<div class="tab-scroll-wrap empty">
-         <button class="ts-nav prev off" title="向左滚动标签">${svg('chevron-left',14)}</button>
+         <button class="ts-nav prev off" title="${esc(t('win.tb.scrollTabsLeft'))}">${svg('chevron-left',14)}</button>
          <div class="tab-strip"></div>
-         <button class="ts-nav next off" title="向右滚动标签">${svg('chevron-right',14)}</button>
+         <button class="ts-nav next off" title="${esc(t('win.tb.scrollTabsRight'))}">${svg('chevron-right',14)}</button>
        </div>`:''}
      </div>
      ${kind==='web'?`
      <div class="sitepill">
-       <div class="pill-compact" title="点击查看或修改网址"><div class="spin"></div><span class="pill-name">${esc(title)}</span></div>
+       <div class="pill-compact" title="${esc(t('win.tb.pillHint'))}"><div class="spin"></div><span class="pill-name">${esc(title)}</span></div>
        <div class="pill-expand">
-         <button class="dyn-btn dyn-back" title="收起">${svg('chevron-left',15)}</button>
-         <input class="addr" placeholder="输入网址或搜索" spellcheck="false">
-         <button class="dyn-btn b-copy" title="复制链接">${svg('copy',14)}</button>
-         <button class="dyn-btn b-go" title="前往">${svg('arrow-right',14)}</button>
+         <button class="dyn-btn dyn-back" title="${esc(t('win.tb.collapse'))}">${svg('chevron-left',15)}</button>
+         <input class="addr" placeholder="${esc(t('win.tb.addrPlaceholder'))}" spellcheck="false">
+         <button class="dyn-btn b-copy" title="${esc(t('win.tb.copyLink'))}">${svg('copy',14)}</button>
+         <button class="dyn-btn b-go" title="${esc(t('win.tb.go'))}">${svg('arrow-right',14)}</button>
        </div>
      </div>
      <div class="win-tools">
-       <button class="tbtn wt-ai-pip" title="隐私接管中（AI 无法读取或截屏）；点击收起小窗并交还 AI"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>交还 AI</span></button>
-       <button class="tbtn zbtn wt-zoom" title="页面缩放与自适应"><span class="zval">100%</span></button>
-       <button class="tbtn wt-focus" title="退出专注模式 (${api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F'})">${svg('eye-off',15)}</button>
-       <button class="tbtn wt-pin" title="取消置顶窗口">${svg('pin',15)}</button>
-       <button class="tbtn wt-cws-install" title="从 Chrome 应用商店直接安装此扩展到 Panvo"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>安装到 Panvo</span></button>
+       <button class="tbtn wt-ai-pip" title="${esc(t('win.tb.aiHandbackTitle'))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>${esc(t('win.tb.aiHandback'))}</span></button>
+       <button class="tbtn zbtn wt-zoom" title="${esc(t('win.tb.zoomTitle'))}"><span class="zval">100%</span></button>
+       <button class="tbtn wt-focus" title="${esc(t('win.tb.exitFocusTitle',{key:api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F'}))}">${svg('eye-off',15)}</button>
+       <button class="tbtn wt-pin" title="${esc(t('win.tb.unpinTitle'))}">${svg('pin',15)}</button>
+       <button class="tbtn wt-cws-install" title="${esc(t('win.tb.cwsInstallTitle'))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>${esc(t('win.tb.cwsInstall'))}</span></button>
        <div class="wt-ext-pins"></div>
-       <button class="tbtn wt-ext" title="拓展程序">${svg('blocks',15)}</button>
+       <button class="tbtn wt-ext" title="${esc(t('win.tb.extensions'))}">${svg('blocks',15)}</button>
        <div class="tsep"></div>
-       <button class="tbtn wt-star" title="收藏网页到桌面 (${api?.platform==='win32'?'Ctrl+D':'⌘D'})">${svg('star',15)}</button>
-       <button class="tbtn wt-reload" title="刷新 (${api?.platform==='win32'?'Ctrl+R':'⌘R'})">${svg('rotate-cw',15)}</button>
-       <button class="tbtn wt-prefs" title="网页设置">${svg('tune',15)}</button>
+       <button class="tbtn wt-star" title="${esc(t('win.tb.starTitle',{key:api?.platform==='win32'?'Ctrl+D':'⌘D'}))}">${svg('star',15)}</button>
+       <button class="tbtn wt-reload" title="${esc(t('win.tb.reloadTitle',{key:api?.platform==='win32'?'Ctrl+R':'⌘R'}))}">${svg('rotate-cw',15)}</button>
+       <button class="tbtn wt-prefs" title="${esc(t('win.tb.sitePrefs'))}">${svg('tune',15)}</button>
        <div class="tsep"></div>
-       <button class="tbtn wt-back off" title="后退 (${api?.platform==='win32'?'Alt+←':'⌘['})">${svg('chevron-left',16)}</button>
-       <button class="tbtn wt-fwd off" title="前进 (${api?.platform==='win32'?'Alt+→':'⌘]'})">${svg('chevron-right',16)}</button>
+       <button class="tbtn wt-back off" title="${esc(t('win.tb.backTitle',{key:api?.platform==='win32'?'Alt+←':'⌘['}))}">${svg('chevron-left',16)}</button>
+       <button class="tbtn wt-fwd off" title="${esc(t('win.tb.fwdTitle',{key:api?.platform==='win32'?'Alt+→':'⌘]'}))}">${svg('chevron-right',16)}</button>
      </div>`
      :`<div class="tb-sys-title">${esc(title)}</div>`}
    </div>
    ${kind==='web'?'<div class="wpop"></div>':''}
    <div class="progress"><i></i></div>
    <div class="winbody ${kind==='dom'?'dom':''}"></div>
-   ${kind==='web'?'<div class="ai-pip-hud" title="拖动移动小窗或拖入抽屉，点击展开大窗"><span class="ai-hud-dot"></span><span class="ai-hud-txt">AI 协同运行中</span><button type="button" class="ai-hud-drawer-btn" title="收入抽屉">收入抽屉</button></div>':''}
+   ${kind==='web'?`<div class="ai-pip-hud" title="${esc(t('win.ai.pipHudTitle'))}"><span class="ai-hud-dot"></span><span class="ai-hud-txt">${esc(t('win.ai.pipHudRunning'))}</span><button type="button" class="ai-hud-drawer-btn" title="${esc(t('win.ai.dockToDrawer'))}">${esc(t('win.ai.dockToDrawer'))}</button></div>`:''}
    <div class="rsz n"></div><div class="rsz s"></div><div class="rsz e"></div><div class="rsz w"></div>
    <div class="rsz nw"></div><div class="rsz ne"></div><div class="rsz sw"></div><div class="rsz se"></div>`;
   $('#winlayer').appendChild(el);
@@ -182,7 +182,7 @@ function togglePinWindow(key,keepPop=false){
   }else{
     focusWindow(key);
   }
-  toast(W.pinned?'窗口已置顶':'已取消置顶');
+  toast(t(W.pinned?'win.toast.pinned':'win.toast.unpinned'));
 }
 function dockTargetEl(key){
   const W=windows.get(key);
@@ -571,14 +571,14 @@ async function toggleFullScreen(key){
       W.el.style.width=W.prev.width;W.el.style.height=W.prev.height;
     }
     W.el.classList.toggle('maxed',W.maxed);
-    toast('已退出全屏幕');
+    toast(t('win.toast.exitedFullscreen'));
   }else{
     W._wasMaxedBeforeFs=!!W.maxed;
     if(!W.fullscreen&&!W.maxed)W.prev={left:W.el.style.left,top:W.el.style.top,width:W.el.style.width,height:W.el.style.height};
     W.maxed=false;W.el.classList.remove('maxed');
     W.fullscreen=true;
     W.el.classList.add('win-fs');
-    toast('已进入全屏幕（鼠标移至顶边停留片刻显示标题栏，Esc 或点绿灯退出）');
+    toast(t('win.toast.enteredFullscreen'));
   }
   W.el.classList.toggle('win-fs',W.fullscreen);
   void W.el.offsetWidth;
@@ -629,24 +629,24 @@ function openGreenPop(key,anchor){
   const W=windows.get(key),pop=$('#green-pop');if(!W||!pop||!anchor)return;
   const tileBtn=(mode,tip,fillStyle)=>`<button class="gp-tile" data-gp="${mode}" title="${tip}"><span class="gp-scr"><span class="gp-fill" style="${fillStyle}"></span></span></button>`;
   pop.innerHTML=`
-    <div class="gp-hd">移动并调整大小</div>
+    <div class="gp-hd">${esc(t('win.tile.title'))}</div>
     <div class="gp-grid">
-      ${tileBtn('left','左半屏','left:2px;top:2px;bottom:2px;width:calc(50% - 3px)')}
-      ${tileBtn('right','右半屏','right:2px;top:2px;bottom:2px;width:calc(50% - 3px)')}
-      ${tileBtn('top','上半屏','left:2px;right:2px;top:2px;height:calc(50% - 3px)')}
-      ${tileBtn('bottom','下半屏','left:2px;right:2px;bottom:2px;height:calc(50% - 3px)')}
+      ${tileBtn('left',esc(t('win.tile.left')),'left:2px;top:2px;bottom:2px;width:calc(50% - 3px)')}
+      ${tileBtn('right',esc(t('win.tile.right')),'right:2px;top:2px;bottom:2px;width:calc(50% - 3px)')}
+      ${tileBtn('top',esc(t('win.tile.top')),'left:2px;right:2px;top:2px;height:calc(50% - 3px)')}
+      ${tileBtn('bottom',esc(t('win.tile.bottom')),'left:2px;right:2px;bottom:2px;height:calc(50% - 3px)')}
     </div>
     <div class="gp-grid">
-      ${tileBtn('tl','左上四分屏','left:2px;top:2px;width:calc(50% - 3px);height:calc(50% - 3px)')}
-      ${tileBtn('tr','右上四分屏','right:2px;top:2px;width:calc(50% - 3px);height:calc(50% - 3px)')}
-      ${tileBtn('bl','左下四分屏','left:2px;bottom:2px;width:calc(50% - 3px);height:calc(50% - 3px)')}
-      ${tileBtn('br','右下四分屏','right:2px;bottom:2px;width:calc(50% - 3px);height:calc(50% - 3px)')}
+      ${tileBtn('tl',esc(t('win.tile.tl')),'left:2px;top:2px;width:calc(50% - 3px);height:calc(50% - 3px)')}
+      ${tileBtn('tr',esc(t('win.tile.tr')),'right:2px;top:2px;width:calc(50% - 3px);height:calc(50% - 3px)')}
+      ${tileBtn('bl',esc(t('win.tile.bl')),'left:2px;bottom:2px;width:calc(50% - 3px);height:calc(50% - 3px)')}
+      ${tileBtn('br',esc(t('win.tile.br')),'right:2px;bottom:2px;width:calc(50% - 3px);height:calc(50% - 3px)')}
     </div>
     <div class="gp-div"></div>
-    <button class="gp-act" data-gp="fill"><span>填充</span><span class="gp-k">${api?.platform==='win32'?'Alt+点击':'⌥点击'}</span></button>
-    <button class="gp-act" data-gp="center"><span>居中</span></button>
+    <button class="gp-act" data-gp="fill"><span>${esc(t('win.tile.fill'))}</span><span class="gp-k">${esc(t(api?.platform==='win32'?'win.tile.fillKeyWin':'win.tile.fillKeyMac'))}</span></button>
+    <button class="gp-act" data-gp="center"><span>${esc(t('win.tile.center'))}</span></button>
     <div class="gp-div"></div>
-    <button class="gp-act" data-gp="fullscreen"><span>${W.fullscreen?'退出全屏幕':'进入全屏幕'}</span><span class="gp-k">点击绿灯</span></button>`;
+    <button class="gp-act" data-gp="fullscreen"><span>${esc(t(W.fullscreen?'win.tile.exitFullscreen':'win.tile.enterFullscreen'))}</span><span class="gp-k">${esc(t('win.tile.clickGreen'))}</span></button>`;
   const r=anchor.getBoundingClientRect();
   pop.style.left=Math.max(8,Math.min(innerWidth-236,r.left-10))+'px';
   pop.style.top=Math.min(innerHeight-240,r.bottom+8)+'px';
@@ -683,7 +683,7 @@ async function toggleFocusMode(W){
   W.el.classList.toggle('focus-mode',W.focusMode);
   if(!W.focusMode)W.el.classList.remove('focus-reveal');
   W.el.querySelector('.wt-focus')?.classList.toggle('on',W.focusMode);
-  toast(W.focusMode?`已开启专注模式（移至顶边悬浮显示，${api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F'} 退出）`:'已退出专注模式');
+  toast(W.focusMode?t('win.toast.focusOn',{key:api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F'}):t('win.toast.focusOff'));
   clearTimeout(W._fmt);
   W._fmt=setTimeout(()=>{
     W.animating=false;
@@ -1091,6 +1091,7 @@ function _layoutViewsNow(){
     ...document.querySelectorAll('#panvo-alerts .panvo-alert'),
   ].map(el=>el.getBoundingClientRect());
   const drawerAvoid=window.panvoAiDrawer?.getAvoidRect?.();
+  const agentAvoid=window.panvoAgentSidebar?.getAvoidRect?.();
   const dockEl=$('#dock');
   const dockTop=dockEl?dockEl.getBoundingClientRect().top:innerHeight-DOCK_SAFE;
   const sorted=[...windows.entries()].filter(([,w])=>!w.minimized&&!w.closing&&!w._closingPrep&&!(w.aiManaged&&w.aiLocation==='drawer'))
@@ -1121,7 +1122,11 @@ function _layoutViewsNow(){
     if(covered){freezeWin(W,true);return}
     let liveW=r.width;
     if(drawerAvoid&&rectsOverlap(drawerAvoid,r)){
-      liveW=Math.min(r.width,Math.max(0,Math.floor(drawerAvoid.left-r.left)));
+      liveW=Math.min(liveW,Math.max(0,Math.floor(drawerAvoid.left-r.left)));
+      if(liveW<120){freezeWin(W,true);return}
+    }
+    if(agentAvoid&&rectsOverlap(agentAvoid,r)){
+      liveW=Math.min(liveW,Math.max(0,Math.floor(agentAvoid.left-r.left)));
       if(liveW<120){freezeWin(W,true);return}
     }
     unfreezeWin(W,{x:r.left,y:r.top,width:liveW,height:safeH});
@@ -1466,7 +1471,7 @@ function setAiPipMode(W,isPip,fromUser=true,opts=null){
     W.aiPip=false;W.pinned=false;
     W.el.classList.remove('ai-pip','pinned');
     const pipLbl=W.el.querySelector('.wt-ai-pip span');
-    if(pipLbl&&!W.aiWaitingUser)pipLbl.textContent=t('收起小窗');
+    if(pipLbl&&!W.aiWaitingUser)pipLbl.textContent=t('win.ai.collapsePip');
     bumpWinZ(W);
     windows.forEach(w=>w.el.classList.toggle('focused',w===W));
     dismissAiAlertsForWin(W.id);
@@ -1548,29 +1553,29 @@ function renderWinTabs(W,force=false){
   const maxW=n<=2?136:n===3?118:n===4?104:90;
   strip.style.setProperty('--tab-max',maxW+'px');
   const idsSig=all.map(t=>t.id).join(',');
-  const buildInner=(t,st,isAct)=>{
-    const fullTitle=st?.title||t.title||'新标签';
+  const buildInner=(tab,st,isAct)=>{
+    const fullTitle=st?.title||tab.title||t('win.tab.newTab');
     const shortTitle=isAct?fullTitle:(fullTitle.replace(/\s*[-_|–—].*$/,'').trim()||fullTitle);
-    let host='';try{host=new URL(st?.url||t.url||'').hostname.replace(/^www\./,'')}catch{}
-    const fav=st?.favicon||t.favicon||'';
+    let host='';try{host=new URL(st?.url||tab.url||'').hostname.replace(/^www\./,'')}catch{}
+    const fav=st?.favicon||tab.favicon||'';
     const showAud=st?.audible||st?.muted;
-    const audBtn=showAud?`<button class="tab-audio ${st?.muted?'muted':'playing'}" data-mute-tid="${t.id}" title="${st?.muted?'取消静音':'静音此标签'}">${svg(st?.muted?'volume-x':'volume-2',11)}</button>`:'';
-    return `<span class="bt-spin"></span>${fav?`<img class="bt-ic" src="${esc(fav)}">`:`<span class="bt-ic" style="display:flex;align-items:center;justify-content:center;opacity:.6">${svg('globe',13)}</span>`}${!isAct&&t.unread?'<i class="bt-dot" title="页面有更新"></i>':''}<span class="bt-t">${esc(shortTitle)}</span>${audBtn}<button class="bt-x" data-close-tid="${t.id}" title="关闭标签">×</button>`;
+    const audBtn=showAud?`<button class="tab-audio ${st?.muted?'muted':'playing'}" data-mute-tid="${tab.id}" title="${esc(t(st?.muted?'win.tab.unmute':'win.tab.muteTab'))}">${svg(st?.muted?'volume-x':'volume-2',11)}</button>`:'';
+    return `<span class="bt-spin"></span>${fav?`<img class="bt-ic" src="${esc(fav)}">`:`<span class="bt-ic" style="display:flex;align-items:center;justify-content:center;opacity:.6">${svg('globe',13)}</span>`}${!isAct&&tab.unread?`<i class="bt-dot" title="${esc(t('win.tab.updated'))}"></i>`:''}<span class="bt-t">${esc(shortTitle)}</span>${audBtn}<button class="bt-x" data-close-tid="${tab.id}" title="${esc(t('win.tab.closeTab'))}">×</button>`;
   };
   if(strip.dataset.ids===idsSig){
     const nodes=strip.querySelectorAll('.bg-tab[data-tid]');
     if(nodes.length===all.length){
-      all.forEach((t,i)=>{
-        const el=nodes[i],st=winState.find(x=>x.id===t.id),isAct=t.id===W.id;
-        const fullTitle=st?.title||t.title||'新标签';
-        let host='';try{host=new URL(st?.url||t.url||'').hostname.replace(/^www\./,'')}catch{}
+      all.forEach((tab,i)=>{
+        const el=nodes[i],st=winState.find(x=>x.id===tab.id),isAct=tab.id===W.id;
+        const fullTitle=st?.title||tab.title||t('win.tab.newTab');
+        let host='';try{host=new URL(st?.url||tab.url||'').hostname.replace(/^www\./,'')}catch{}
         el.classList.toggle('active',isAct);
         el.classList.toggle('loading',!!st?.loading);
-        el.title=isAct?`${fullTitle}（点击查看或修改网址）`:`${fullTitle}${host?' · '+host:''}`;
-        const cSig=`${isAct?1:0}|${st?.title||t.title||''}|${st?.favicon||t.favicon||''}|${st?.audible?1:0}|${st?.muted?1:0}|${t.unread?1:0}`;
+        el.title=isAct?t('win.tab.activeTitle',{title:fullTitle}):`${fullTitle}${host?' · '+host:''}`;
+        const cSig=`${isAct?1:0}|${st?.title||tab.title||''}|${st?.favicon||tab.favicon||''}|${st?.audible?1:0}|${st?.muted?1:0}|${tab.unread?1:0}`;
         if(el.dataset.csig!==cSig){
           el.dataset.csig=cSig;
-          el.innerHTML=buildInner(t,st,isAct);
+          el.innerHTML=buildInner(tab,st,isAct);
           el.querySelectorAll('img.bt-ic').forEach(img=>img.addEventListener('error',()=>{img.style.display='none'}));
         }
       });
@@ -1579,12 +1584,12 @@ function renderWinTabs(W,force=false){
     }
   }
   strip.dataset.ids=idsSig;
-  strip.innerHTML=all.map(t=>{
-    const st=winState.find(x=>x.id===t.id),isAct=t.id===W.id;
-    const fullTitle=st?.title||t.title||'新标签';
-    let host='';try{host=new URL(st?.url||t.url||'').hostname.replace(/^www\./,'')}catch{}
-    const cSig=`${isAct?1:0}|${st?.title||t.title||''}|${st?.favicon||t.favicon||''}|${st?.audible?1:0}|${st?.muted?1:0}|${t.unread?1:0}`;
-    return `<div class="bg-tab${isAct?' active':''}${st?.loading?' loading':''}" data-tid="${t.id}" data-csig="${esc(cSig)}" title="${esc(isAct?`${fullTitle}（点击查看或修改网址）`:`${fullTitle}${host?' · '+host:''}`)}">${buildInner(t,st,isAct)}</div>`;
+  strip.innerHTML=all.map(tab=>{
+    const st=winState.find(x=>x.id===tab.id),isAct=tab.id===W.id;
+    const fullTitle=st?.title||tab.title||t('win.tab.newTab');
+    let host='';try{host=new URL(st?.url||tab.url||'').hostname.replace(/^www\./,'')}catch{}
+    const cSig=`${isAct?1:0}|${st?.title||tab.title||''}|${st?.favicon||tab.favicon||''}|${st?.audible?1:0}|${st?.muted?1:0}|${tab.unread?1:0}`;
+    return `<div class="bg-tab${isAct?' active':''}${st?.loading?' loading':''}" data-tid="${tab.id}" data-csig="${esc(cSig)}" title="${esc(isAct?t('win.tab.activeTitle',{title:fullTitle}):`${fullTitle}${host?' · '+host:''}`)}">${buildInner(tab,st,isAct)}</div>`;
   }).join('');
   strip.querySelectorAll('img.bt-ic').forEach(img=>img.addEventListener('error',()=>{img.style.display='none'}));
   requestAnimationFrame(()=>updateTabScrollState(W));
@@ -1635,13 +1640,13 @@ async function reopenClosedTab(){
   if(rec){
     const gi=closedTabStack.lastIndexOf(rec);if(gi>=0)closedTabStack.splice(gi,1);
     await addTabToWindow(fw,rec.url,rec.title);
-    toast('已恢复标签 · '+(rec.title||rec.url).slice(0,22));
+    toast(t('win.toast.reopenedTab',{title:(rec.title||rec.url).slice(0,22)}));
     return;
   }
   rec=closedTabStack.pop();
-  if(!rec){toast('暂无可恢复的关闭标签');return}
+  if(!rec){toast(t('win.toast.noClosedTab'));return}
   await openWeb(rec.url,rec.title,true);
-  toast('已恢复标签 · '+(rec.title||rec.url).slice(0,22));
+  toast(t('win.toast.reopenedTab',{title:(rec.title||rec.url).slice(0,22)}));
 }
 function detachTabToWindow(W,tabId){
   if(!W||(W.tabs||[]).length<=1)return;
@@ -1661,7 +1666,7 @@ function detachTabToWindow(W,tabId){
   wireWebWindow(newKey,W2);
   api.focusWin(W2.id);
   syncWebWindows();layoutViews();renderDock();
-  toast('已拆分为独立窗口');
+  toast(t('win.toast.detachedTab'));
 }
 function closeOtherTabs(W,keepTabId){
   if(!W)return;
@@ -1717,7 +1722,7 @@ function isRootAppUrl(raw){
 }
 function getProfiles(){
   if(!Array.isArray(store.profiles)||!store.profiles.length){
-    store.profiles=[{id:'work',name:'工作号',color:'#007aff'},{id:'personal',name:'个人号',color:'#34c759'}];
+    store.profiles=[{id:'work',name:t('win.profile.work'),color:'#007aff'},{id:'personal',name:t('win.profile.personal'),color:'#34c759'}];
   }
   return store.profiles;
 }
@@ -1725,10 +1730,10 @@ function findProfile(id){return id?getProfiles().find(p=>p.id===id)||null:null}
 function buildProfileMenuItems(url,title){
   const profs=getProfiles();
   return [
-    ['默认主会话',()=>openWeb(url,title,false,null,null,false,{profileId:''}),'globe'],
+    [t('win.profile.defaultSession'),()=>openWeb(url,title,false,null,null,false,{profileId:''}),'globe'],
     ...profs.map(p=>[p.name,()=>openWeb(url,title,false,null,null,false,{profileId:p.id}),'users']),
     '-',
-    ['新建账号容器…',()=>openCatModal('新建账号容器','输入容器名称（如：测试号 / 小号）',name=>{
+    [t('win.profile.newContainerMenu'),()=>openCatModal(t('win.profile.newContainerTitle'),t('win.profile.newContainerPlaceholder'),name=>{
       const nm=String(name||'').trim();if(!nm)return;
       const list=getProfiles();
       let prof=list.find(x=>x.name===nm);
@@ -1738,7 +1743,7 @@ function buildProfileMenuItems(url,title){
         list.push(prof);store.profiles=list;save();
       }
       openWeb(url,title,false,null,null,false,{profileId:prof.id});
-      toast(`已在「${prof.name}」容器中打开`);
+      toast(t('win.profile.toastOpened',{name:prof.name}));
     }),'plus'],
   ];
 }
@@ -1820,14 +1825,14 @@ function wireWebWindow(key,W){
       const url=st?.url||tab?.url||'';
       const isAct=tid===W.id;
       ctxMenu(e,[
-        isAct?['刷新',()=>api.reload(tid)]:['切换到此标签',()=>switchWinTab(W,tid)],
-        [st?.muted?'取消静音':'静音此标签',()=>api.muteTab(tid)],
-        ['复制链接',()=>{url&&api.copyText(url);toast('链接已复制')}],
-        ...(isAct?[['收藏到桌面',()=>starWindow(tid)]]:[]),
+        isAct?[t('win.menu.reload'),()=>api.reload(tid)]:[t('win.menu.switchTab'),()=>switchWinTab(W,tid)],
+        [t(st?.muted?'win.tab.unmute':'win.tab.muteTab'),()=>api.muteTab(tid)],
+        [t('win.menu.copyLink'),()=>{url&&api.copyText(url);toast(t('win.toast.linkCopied'))}],
+        ...(isAct?[[t('win.menu.starToDesktop'),()=>starWindow(tid)]]:[]),
         '-',
-        ['拆分为独立窗口',()=>detachTabToWindow(W,tid)],
-        ['关闭其他标签',()=>closeOtherTabs(W,tid)],
-        ['关闭此标签',()=>closeWinTab(W,tid)],
+        [t('win.menu.detachWindow'),()=>detachTabToWindow(W,tid)],
+        [t('win.menu.closeOtherTabs'),()=>closeOtherTabs(W,tid)],
+        [t('win.menu.closeThisTab'),()=>closeWinTab(W,tid)],
       ]);
     };
     strip.addEventListener('pointerdown',e=>{
@@ -1886,13 +1891,13 @@ function wireWebWindow(key,W){
     e.stopPropagation();if(W.popMode)closeWinPop(W);expandAddr(W,true,false);
   };
   pill.oncontextmenu=e=>{e.preventDefault();const st=winState.find(x=>x.id===W.id);
-    const items=[['刷新',()=>api.reload(W.id)],['复制链接',()=>{st&&api.copyText(st.url);toast('链接已复制')}],
-      ['收藏到桌面',()=>starWindow(W.id)],'-'];
+    const items=[[t('win.menu.reload'),()=>api.reload(W.id)],[t('win.menu.copyLink'),()=>{st&&api.copyText(st.url);toast(t('win.toast.linkCopied'))}],
+      [t('win.menu.starToDesktop'),()=>starWindow(W.id)],'-'];
     if((W.tabs||[]).length>1){
-      items.push(['拆分为独立窗口',()=>detachTabToWindow(W,W.id)]);
-      items.push(['关闭当前标签',()=>closeWinTab(W,W.id)]);
+      items.push([t('win.menu.detachWindow'),()=>detachTabToWindow(W,W.id)]);
+      items.push([t('win.menu.closeCurrentTab'),()=>closeWinTab(W,W.id)]);
     }
-    items.push(['关闭窗口',()=>closeWindow(key)]);
+    items.push([t('win.menu.closeWindow'),()=>closeWindow(key)]);
     ctxMenu(e,items)};
   pill.querySelector('.dyn-back').onclick=e=>{e.stopPropagation();expandAddr(W,false)};
   const go=()=>{api.navigate(W.id,addr.value);expandAddr(W,false)};
@@ -1900,7 +1905,7 @@ function wireWebWindow(key,W){
     if(e.key==='Enter')go();
     if(e.key==='Escape')expandAddr(W,false)});
   pill.querySelector('.b-go').onclick=e=>{e.stopPropagation();go()};
-  pill.querySelector('.b-copy').onclick=e=>{e.stopPropagation();api.copyText(addr.value);toast('链接已复制')};
+  pill.querySelector('.b-copy').onclick=e=>{e.stopPropagation();api.copyText(addr.value);toast(t('win.toast.linkCopied'))};
   el.querySelector('.wt-back').onclick=e=>{e.stopPropagation();api.back(W.id)};
   el.querySelector('.wt-fwd').onclick=e=>{e.stopPropagation();api.fwd(W.id)};
   el.querySelector('.wt-reload').onclick=e=>{e.stopPropagation();const st=winState.find(x=>x.id===W.id);st?.loading?api.stop(W.id):api.reload(W.id)};
@@ -1942,7 +1947,7 @@ function syncWebWindows(){
     const el=W.el,addr=el.querySelector('.addr'),pill=el.querySelector('.sitepill'),compact=pill.querySelector('.pill-compact');
     if(document.activeElement!==addr)addr.value=st.url.startsWith('about:')?'':st.url;
     let host='';try{host=new URL(st.url).hostname.replace(/^www\./,'')}catch{}
-    const name=st.url.startsWith('about:')?'新窗口':(st.title&&st.title!==st.url?st.title:host||st.title);
+    const name=st.url.startsWith('about:')?t('win.newWindow'):(st.title&&st.title!==st.url?st.title:host||st.title);
     pill.classList.toggle('loading',!!st.loading);
     const bm=(st.pref?.browseMode&&st.pref.browseMode!=='incognito')?st.pref.browseMode:'desktop';
     const am=st.autoMode||'desktop';
@@ -1969,18 +1974,18 @@ function syncWebWindows(){
         :(useLiveFav?`<img class="raw-fav" src="${esc(st.favicon)}">`
           :(host?tileHTML(name,st.url,null,'pill-ic'):`<span class="globe">${svg('globe',16)}</span>`));
       const profColor=prof?.color||'#007aff';
-      const profBadge=prof?`<span class="mode-badge mb-prof" style="background:${esc(profColor)}18;color:${esc(profColor)}" title="独立账号容器：${esc(prof.name)}">${svg('user',11)}</span>`:'';
-      const aiLabel=(aiOwner||'AI 协同')+(aiAlias?' · '+aiAlias:'');
-      const aiBadge=aiManaged?`<span class="mode-badge mb-ai" title="AI 隔离容器协同窗口（${esc(aiLabel)}）"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg><span class="mb-txt">${esc(aiLabel)}</span></span>`:'';
-      const waitBadge=W.aiWaitingUser?`<span class="mode-badge mb-wait" title="AI 正在等待你完成操作"><span class="mb-txt">AI 等待你操作</span></span>`:'';
-      const recBadge=W.aiRecording?`<span class="mode-badge mb-rec" title="正在录制操作步骤"><span class="mb-txt">● 录制中</span></span>`:'';
-      const modeBadges=(incog?`<span class="mode-badge mb-incog" title="当前处于无痕模式">${svg('shield',11)}<span class="mb-txt">无痕</span></span>`:'')
+      const profBadge=prof?`<span class="mode-badge mb-prof" style="background:${esc(profColor)}18;color:${esc(profColor)}" title="${esc(t('win.badge.profileTitle',{name:prof.name}))}">${svg('user',11)}</span>`:'';
+      const aiLabel=(aiOwner||t('win.badge.aiDefault'))+(aiAlias?' · '+aiAlias:'');
+      const aiBadge=aiManaged?`<span class="mode-badge mb-ai" title="${esc(t('win.badge.aiTitle',{label:aiLabel}))}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg><span class="mb-txt">${esc(aiLabel)}</span></span>`:'';
+      const waitBadge=W.aiWaitingUser?`<span class="mode-badge mb-wait" title="${esc(t('win.badge.aiWaitTitle'))}"><span class="mb-txt">${esc(t('win.badge.aiWait'))}</span></span>`:'';
+      const recBadge=W.aiRecording?`<span class="mode-badge mb-rec" title="${esc(t('win.badge.recTitle'))}"><span class="mb-txt">${esc(t('win.badge.rec'))}</span></span>`:'';
+      const modeBadges=(incog?`<span class="mode-badge mb-incog" title="${esc(t('win.badge.incogTitle'))}">${svg('shield',11)}<span class="mb-txt">${esc(t('win.badge.incog'))}</span></span>`:'')
         +aiBadge+waitBadge+recBadge+profBadge
-        +(bm==='auto'?`<span class="mode-badge mb-auto" title="自动模式：窄窗自动切手机版，宽窗自动切电脑版">${svg(am==='mobile'?'smartphone':'monitor',11)}<span class="mb-txt">${am==='mobile'?'自动·手机':'自动'}</span></span>`:'')
-        +(bm==='mobile'?`<span class="mode-badge mb-mobile" title="当前处于手机浏览模式">${svg('smartphone',11)}<span class="mb-txt">手机</span></span>`:'')
-        +(bm==='reader'?`<span class="mode-badge mb-reader" title="当前处于阅读模式">${svg('book-open',11)}<span class="mb-txt">阅读</span></span>`:'');
-      const audHTML=(st.audible||st.muted)?`<button class="tab-audio ${st.muted?'muted':'playing'}" data-mute-tid="${W.id}" title="${st.muted?'取消静音':'静音当前标签'}">${svg(st.muted?'volume-x':'volume-2',11)}</button>`:'';
-      const closeHTML=hasMulti?`<button class="pill-x" data-close-tid="${W.id}" title="关闭当前标签 (${api?.platform==='win32'?'Ctrl+W':'⌘W'})">×</button>`:'';
+        +(bm==='auto'?`<span class="mode-badge mb-auto" title="${esc(t('win.badge.autoTitle'))}">${svg(am==='mobile'?'smartphone':'monitor',11)}<span class="mb-txt">${esc(t(am==='mobile'?'win.badge.autoMobile':'win.badge.auto'))}</span></span>`:'')
+        +(bm==='mobile'?`<span class="mode-badge mb-mobile" title="${esc(t('win.badge.mobileTitle'))}">${svg('smartphone',11)}<span class="mb-txt">${esc(t('win.badge.mobile'))}</span></span>`:'')
+        +(bm==='reader'?`<span class="mode-badge mb-reader" title="${esc(t('win.badge.readerTitle'))}">${svg('book-open',11)}<span class="mb-txt">${esc(t('win.badge.reader'))}</span></span>`:'');
+      const audHTML=(st.audible||st.muted)?`<button class="tab-audio ${st.muted?'muted':'playing'}" data-mute-tid="${W.id}" title="${esc(t(st.muted?'win.tab.unmute':'win.tab.muteCurrent'))}">${svg(st.muted?'volume-x':'volume-2',11)}</button>`:'';
+      const closeHTML=hasMulti?`<button class="pill-x" data-close-tid="${W.id}" title="${esc(t('win.tab.closeCurrentTitle',{key:api?.platform==='win32'?'Ctrl+W':'⌘W'}))}">×</button>`:'';
       compact.innerHTML=`<div class="spin"></div>${icHTML}<span class="pill-name">${esc(name)}</span>${modeBadges}${audHTML}${closeHTML}`;
       compact.querySelectorAll('img.raw-fav').forEach(img=>img.addEventListener('error',()=>{
         if(host){
@@ -2054,14 +2059,14 @@ function renderCwsBtnState(btn,state){
   btn.classList.toggle('installed',state==='installed');
   btn.disabled=state==='installing';
   if(state==='installing'){
-    btn.title='从 Chrome 应用商店直接安装此扩展到 Panvo';
-    btn.innerHTML=`${CWS_INSTALL_ICON}<span>安装中…</span>`;
+    btn.title=t('win.tb.cwsInstallTitle');
+    btn.innerHTML=`${CWS_INSTALL_ICON}<span>${esc(t('win.cws.installing'))}</span>`;
   }else if(state==='installed'){
-    btn.title='已安装此扩展；点击管理';
-    btn.innerHTML=`${CWS_INSTALLED_ICON}<span>已安装</span>`;
+    btn.title=t('win.cws.installedTitle');
+    btn.innerHTML=`${CWS_INSTALLED_ICON}<span>${esc(t('win.cws.installed'))}</span>`;
   }else{
-    btn.title='从 Chrome 应用商店直接安装此扩展到 Panvo';
-    btn.innerHTML=`${CWS_INSTALL_ICON}<span>安装到 Panvo</span>`;
+    btn.title=t('win.tb.cwsInstallTitle');
+    btn.innerHTML=`${CWS_INSTALL_ICON}<span>${esc(t('win.tb.cwsInstall'))}</span>`;
   }
   if(typeof translateDOM==='function')translateDOM(btn);
 }
@@ -2113,11 +2118,11 @@ async function handleCwsToolbarInstall(W){
   if(!W.el?.isConnected||btn.dataset.cwsId!==cwsId)return;
   if(r?.ok){
     renderCwsBtnState(btn,'installed');
-    toast(`已安装插件：${r.name}${r.version?' v'+r.version:''}`);
+    toast(t('win.cws.toastInstalled',{name:r.name,ver:r.version?' v'+r.version:''}));
     if(typeof syncAllExtUiState==='function')syncAllExtUiState();
     else refreshAllPinnedExtBars();
   }else{
     renderCwsBtnState(btn,'ready');
-    toast('安装失败：'+(r?.error||'请检查网络或代理设置'));
+    toast(t('win.cws.toastInstallFailed',{error:r?.error||t('win.cws.defaultError')}));
   }
 }

@@ -76,7 +76,7 @@ function setWidgetSize(w,szKey){
       : (oldItem?{col:oldItem.col,row:oldItem.row}:defaultWidgetSlot(w.id,nextSpan.w));
     const pos=findNearestFreeSlot(occ,GRID_COLS,GRID_ROWS,pref.col,pref.row,nextSpan.w,nextSpan.h,false);
     if(!pos){
-      toast(`桌面空间不足，无法切换为「${nextSpan.label||szKey} (${nextSpan.w}×${nextSpan.h})」，请先腾出空位`);
+      toast(t('desktop.widget.noSpace',{label:nextSpan.label||szKey,w:nextSpan.w,h:nextSpan.h}));
       return false;
     }
     w.size=szKey;
@@ -112,15 +112,15 @@ function buildWidgetEl(w){
     const engOrigin=engineOriginOf(curEng.url);
     card.innerHTML=`
       <div class="ws-bar">
-        <button class="ws-eng" title="${esc(curEng.name)} · 下拉切换或自定义搜索引擎" aria-label="${esc(curEng.name)}">${tileHTML(curEng.name,engOrigin,null,'ed-ic')}</button>
-        <input placeholder="搜索内容或输入网址">
-        <span class="ws-kbd" title="打开全局命令面板">${api?.platform==='win32'?'Ctrl+K':'⌘K'}</span>
+        <button class="ws-eng" title="${esc(t('desktop.search.engTitle',{name:curEng.name}))}" aria-label="${esc(curEng.name)}">${tileHTML(curEng.name,engOrigin,null,'ed-ic')}</button>
+        <input placeholder="${esc(t('desktop.search.placeholder'))}">
+        <span class="ws-kbd" title="${esc(t('desktop.search.cmdTitle'))}">${api?.platform==='win32'?'Ctrl+K':'⌘K'}</span>
       </div>
       <div class="ws-orbs">
-        <button class="ws-orb" data-sact="new" title="新建页面">${svg('plus',18)}</button>
-        <button class="ws-orb" data-sact="history" title="历史记录">${svg('history',17)}</button>
-        <button class="ws-orb" data-sact="downloads" data-wonly="1" title="下载管理">${svg('download',17)}</button>
-        <button class="ws-orb" data-sact="store" data-wonly="1" title="Panvo 商店">${svg('store',17)}</button>
+        <button class="ws-orb" data-sact="new" title="${esc(t('desktop.search.newPage'))}">${svg('plus',18)}</button>
+        <button class="ws-orb" data-sact="history" title="${esc(t('desktop.search.history'))}">${svg('history',17)}</button>
+        <button class="ws-orb" data-sact="downloads" data-wonly="1" title="${esc(t('desktop.search.downloads'))}">${svg('download',17)}</button>
+        <button class="ws-orb" data-sact="store" data-wonly="1" title="${esc(t('desktop.search.store'))}">${svg('store',17)}</button>
       </div>`;
     hydrateIcons(card);
     const bar=card.querySelector('.ws-bar'),engBtn=card.querySelector('.ws-eng'),inp=card.querySelector('input');
@@ -211,7 +211,7 @@ function buildWidgetEl(w){
     renderWorkspaceCard(card,w);
   }
   const badge=document.createElement('div');
-  badge.className='badge';badge.title='移出桌面';badge.innerHTML=svg('minus',13);
+  badge.className='badge';badge.title=t('desktop.widget.removeFromDesktop');badge.innerHTML=svg('minus',13);
   badge.onclick=e=>{e.stopPropagation();removeWidgetInstance(w)};
   card.appendChild(badge);
   card.oncontextmenu=e=>{
@@ -220,23 +220,23 @@ function buildWidgetEl(w){
     const def=WIDGET_DEFS.find(x=>x.id===w.id);
     const curSpan=getWidgetSpan(w);
     const szItems=(def?.sizes||[]).map(s=>[
-      `${s.k===curSpan.k?'✓ ':'   '}尺寸：${s.label} (${s.w}×${s.h})`,
+      `${s.k===curSpan.k?'✓ ':'   '}${t('desktop.widget.sizeOption',{label:s.label,w:s.w,h:s.h})}`,
       ()=>setWidgetSize(w,s.k)
     ]);
     const extra=[];
-    if(w.id==='weather')extra.push(['编辑城市与显示项…',()=>openWeatherSettings(w)]);
-    if(w.id==='clock')extra.push(['同步 macOS 系统日历',()=>refreshCalendar(true)]);
-    if(w.id==='workspace')extra.push(['编辑分组与网站…',()=>openWorkspaceManager(w)]);
+    if(w.id==='weather')extra.push([t('desktop.widget.editWeather'),()=>openWeatherSettings(w)]);
+    if(w.id==='clock')extra.push([t('desktop.widget.syncCalendar'),()=>refreshCalendar(true)]);
+    if(w.id==='workspace')extra.push([t('desktop.widget.editWorkspace'),()=>openWorkspaceManager(w)]);
     ctxMenu(e,[
       ...szItems,
       ...(extra.length?['-',...extra]:[]),
       '-',
-      ['新增小组件',WIDGET_DEFS.map(d=>[d.name,()=>addWidgetInstance(d.id)])],
-      ['编辑桌面布局（移动位置）',()=>{setJiggle(true);toast('已进入编辑模式，点桌面空白处退出')}],
-      ['移出桌面',()=>removeWidgetInstance(w)],
-      ['重置桌面网格布局',()=>{store.gridLayout={};store.widgets=defaultWidgets();save();renderDesktop();refreshAllWeathers(false);toast('桌面网格布局已重置')}],
+      [t('desktop.widget.addWidget'),WIDGET_DEFS.map(d=>[d.name,()=>addWidgetInstance(d.id)])],
+      [t('desktop.widget.editLayout'),()=>{setJiggle(true);toast(t('desktop.widget.toastEditMode'))}],
+      [t('desktop.widget.removeFromDesktop'),()=>removeWidgetInstance(w)],
+      [t('desktop.widget.resetGrid'),()=>{store.gridLayout={};store.widgets=defaultWidgets();save();renderDesktop();refreshAllWeathers(false);toast(t('desktop.widget.toastGridReset'))}],
       '-',
-      ['管理小组件…',()=>openWidgetManager()],
+      [t('desktop.widget.manageWidgets'),()=>openWidgetManager()],
     ]);
   };
   return card;
@@ -257,7 +257,7 @@ function ensureDesktopFolders(){
       seen.add(id);return true;
     });
     if(!items.length){delete store.gridLayout?.['f:'+f.id];return;}
-    f.name=(f.name||'文件夹').trim()||'文件夹';
+    f.name=(f.name||t('desktop.folder.defaultName')).trim()||t('desktop.folder.defaultName');
     f.items=items;
     kept.push(f);
   });
@@ -369,7 +369,7 @@ function createDesktopFolder(ids,slot,name){
     if(b)b.onDesktop=true;
     delete store.gridLayout['b:'+id];
   });
-  const folder={id:'f'+Date.now().toString(36),name:name||'新建文件夹',items:uniq};
+  const folder={id:'f'+Date.now().toString(36),name:name||t('desktop.folder.newName'),items:uniq};
   store.desktopFolders.push(folder);
   if(slot)saveGridSlot('f:'+folder.id,slot.col,slot.row);
   selectedDeskIds.clear();
@@ -431,7 +431,7 @@ function dissolveDesktopFolder(fid){
   delete store.gridLayout['f:'+fid];
   if(openFolderId===fid)closeFolderPop();
   reflowDesktopIcons();
-  save();renderDesktop(true);toast(`已解散文件夹「${folder.name}」`);
+  save();renderDesktop(true);toast(t('desktop.folder.toastDissolved',{name:folder.name}));
 }
 function commitOpenFolderName(){
   if(!openFolderId)return;
@@ -439,7 +439,7 @@ function commitOpenFolderName(){
   const inp=pop?.querySelector('.fp-title');
   const live=(store?.desktopFolders||[]).find(f=>f.id===openFolderId);
   if(!inp||!live)return;
-  const v=(inp.value||'').trim()||'文件夹';
+  const v=(inp.value||'').trim()||t('desktop.folder.defaultName');
   if(v!==live.name){
     live.name=v;
     const lbl=$(`#desktop .icon.is-folder[data-fid="${live.id}"] > span`);
@@ -465,14 +465,14 @@ function renderFolderPopBody(folderOrId,focusName){
   const bms=folder.items.map(id=>store.bookmarks.find(b=>b.id===id&&!b.private)).filter(Boolean);
   pop.innerHTML=`
     <div class="fp-head">
-      <input class="fp-title" value="${esc(folder.name)}" maxlength="24" aria-label="文件夹名称">
-      <span class="fp-cnt">${bms.length} 项</span>
-      <button type="button" class="fp-act" id="fp-dissolve" title="解散文件夹">${svg('folder-open',14)}</button>
-      <button type="button" class="fp-act" id="fp-close" title="关闭">${svg('x',14)}</button>
+      <input class="fp-title" value="${esc(folder.name)}" maxlength="24" aria-label="${esc(t('desktop.folder.nameLabel'))}">
+      <span class="fp-cnt">${esc(t('desktop.folder.itemCount',{count:bms.length}))}</span>
+      <button type="button" class="fp-act" id="fp-dissolve" title="${esc(t('desktop.folder.dissolve'))}">${svg('folder-open',14)}</button>
+      <button type="button" class="fp-act" id="fp-close" title="${esc(t('desktop.folder.close'))}">${svg('x',14)}</button>
     </div>
     <div class="fp-grid">${bms.map(b=>`
       <div class="fp-item" data-bid="${esc(b.id)}">
-        <button type="button" class="fp-out" title="移出文件夹到桌面">${svg('external-link',11)}</button>
+        <button type="button" class="fp-out" title="${esc(t('desktop.folder.moveOut'))}">${svg('external-link',11)}</button>
         <div class="fp-tile">${tileHTML(b.title,b.url)}</div>
         <span>${esc(b.title)}</span>
       </div>`).join('')}</div>`;
@@ -493,12 +493,12 @@ function renderFolderPopBody(folderOrId,focusName){
   pop.querySelector('#fp-dissolve').onclick=()=>{
     const live=(store?.desktopFolders||[]).find(f=>f.id===fid);
     if(!live)return;
-    confirmDlg('解散文件夹',`解散「${live.name}」并将里面的 ${bms.length} 个图标放回桌面？`,()=>dissolveDesktopFolder(fid));
+    confirmDlg(t('desktop.folder.dissolve'),t('desktop.folder.dissolveConfirm',{name:live.name,count:bms.length}),()=>dissolveDesktopFolder(fid));
   };
   pop.querySelector('#fp-close').onclick=()=>closeFolderPop();
   pop.querySelectorAll('.fp-item').forEach(it=>{
     const b=bms.find(x=>x.id===it.dataset.bid);if(!b)return;
-    it.querySelector('.fp-out').onclick=e=>{e.stopPropagation();removeItemFromFolder(fid,b.id);toast(`已将「${b.title}」移出文件夹`);};
+    it.querySelector('.fp-out').onclick=e=>{e.stopPropagation();removeItemFromFolder(fid,b.id);toast(t('desktop.folder.toastMovedOut',{title:b.title}));};
     it.onclick=()=>{
       closeFolderPop();
       openWeb(b.url,b.title,false,it);
@@ -506,11 +506,11 @@ function renderFolderPopBody(folderOrId,focusName){
     it.oncontextmenu=e=>{
       e.preventDefault();e.stopPropagation();
       ctxMenu(e,[
-        ['打开',()=>{closeFolderPop();openWeb(b.url,b.title)}],
-        ['在新窗口打开',()=>{closeFolderPop();openWeb(b.url,b.title,true,null,null,false,{newWindow:true})}],
+        [t('desktop.menu.open'),()=>{closeFolderPop();openWeb(b.url,b.title)}],
+        [t('desktop.menu.openNewWindow'),()=>{closeFolderPop();openWeb(b.url,b.title,true,null,null,false,{newWindow:true})}],
         '-',
-        ['移出文件夹到桌面',()=>{removeItemFromFolder(fid,b.id);toast(`已将「${b.title}」移出文件夹`)},'external-link'],
-        ['移入回收站',()=>{confirmDlg('移入回收站',`把「${b.title}」移入回收站？`,()=>{removeItemFromFolder(fid,b.id);store.trash.unshift(b);store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);delete store.gridLayout['b:'+b.id];reflowDesktopIcons();save();renderDesktop(true);renderDock();toast(b.title+' · 已移入回收站');})},'trash-2'],
+        [t('desktop.folder.moveOut'),()=>{removeItemFromFolder(fid,b.id);toast(t('desktop.folder.toastMovedOut',{title:b.title}))},'external-link'],
+        [t('desktop.menu.moveToTrash'),()=>{confirmDlg(t('desktop.menu.moveToTrash'),t('desktop.menu.trashConfirm',{title:b.title}),()=>{removeItemFromFolder(fid,b.id);store.trash.unshift(b);store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);delete store.gridLayout['b:'+b.id];reflowDesktopIcons();save();renderDesktop(true);renderDock();toast(t('desktop.menu.toastTrashed',{title:b.title}));})},'trash-2'],
       ]);
     };
   });
@@ -553,9 +553,9 @@ function updateDeskEditBar(){
   const deskIcons=(store?.bookmarks||[]).filter(b=>b.onDesktop&&!b.private&&!inFolder.has(b.id));
   [...selectedDeskIds].forEach(id=>{if(!deskIcons.some(b=>b.id===id))selectedDeskIds.delete(id)});
   const cnt=selectedDeskIds.size;
-  const cEl=$('#deb-count');if(cEl)cEl.textContent=`已选 ${cnt} 项`;
+  const cEl=$('#deb-count');if(cEl)cEl.textContent=t('desktop.editBar.selectedCount',{count:cnt});
   const allBtn=$('#deb-sel-all');
-  if(allBtn)allBtn.textContent=deskIcons.length&&cnt===deskIcons.length?'取消全选':'全选';
+  if(allBtn)allBtn.textContent=deskIcons.length&&cnt===deskIcons.length?t('desktop.editBar.deselectAll'):t('desktop.editBar.selectAll');
   const mBtn=$('#deb-merge');if(mBtn)mBtn.disabled=cnt<2;
   const rBtn=$('#deb-remove');if(rBtn)rBtn.disabled=cnt<1;
   document.querySelectorAll('#desktop .icon[data-bid]').forEach(el=>{
@@ -583,8 +583,8 @@ function wireDeskEditBar(){
     if(selectedDeskIds.size<2)return;
     const ids=[...selectedDeskIds];
     const firstSlot=store.gridLayout['b:'+ids[0]]||null;
-    const f=createDesktopFolder(ids,firstSlot,'新建文件夹');
-    if(f)toast(`已将 ${ids.length} 个图标合并为文件夹「${f.name}」`);
+    const f=createDesktopFolder(ids,firstSlot,t('desktop.folder.newName'));
+    if(f)toast(t('desktop.editBar.toastMerged',{count:ids.length,name:f.name}));
   });
   $('#deb-remove')?.addEventListener('click',()=>{
     if(!selectedDeskIds.size)return;
@@ -597,7 +597,7 @@ function wireDeskEditBar(){
     selectedDeskIds.clear();
     reflowDesktopIcons();
     save();renderDesktop(true);updateDeskEditBar();
-    toast(`已将 ${ids.length} 个图标移出桌面（书签仍保留在启动台）`);
+    toast(t('desktop.editBar.toastRemoved',{count:ids.length}));
   });
   $('#deb-done')?.addEventListener('click',()=>setJiggle(false));
 }
@@ -612,7 +612,7 @@ function resetDesktopLayout(){
   closeFolderPop();
   setJiggle(false);
   save();renderDesktop();refreshAllWeathers(false);
-  toast('桌面已恢复默认布局');
+  toast(t('desktop.toastLayoutReset'));
 }
 function clearDesktop(){
   (store.bookmarks||[]).forEach(b=>{b.onDesktop=false});
@@ -623,7 +623,7 @@ function clearDesktop(){
   closeFolderPop();
   setJiggle(false);
   save();renderDesktop();
-  toast('桌面已清空（书签仍保留在启动台中）');
+  toast(t('desktop.toastCleared'));
 }
 function renderDesktop(animate){
   if(!store)return;
@@ -678,7 +678,7 @@ function renderDesktop(animate){
     el.dataset.gkey=key;
     el.style.gridColumn=`${pos.col+1} / span 1`;
     el.style.gridRow=`${pos.row+1} / span 1`;
-    el.innerHTML=`<div class="badge" title="解散文件夹">${svg('minus',13)}</div><div class="tile-wrap gf-wrap">${buildGlassFolderHTML(folder,bms)}</div><span>${esc(folder.name)}</span>`;
+    el.innerHTML=`<div class="badge" title="${esc(t('desktop.folder.dissolve'))}">${svg('minus',13)}</div><div class="tile-wrap gf-wrap">${buildGlassFolderHTML(folder,bms)}</div><span>${esc(folder.name)}</span>`;
     const fid=folder.id;
     el.onclick=()=>{
       if(dragMoved)return;
@@ -689,19 +689,19 @@ function renderDesktop(animate){
       e.stopPropagation();
       const live=(store?.desktopFolders||[]).find(f=>f.id===fid);
       if(!live)return;
-      confirmDlg('解散文件夹',`解散「${live.name}」并将里面的 ${live.items.length} 个图标放回桌面？`,()=>dissolveDesktopFolder(fid));
+      confirmDlg(t('desktop.folder.dissolve'),t('desktop.folder.dissolveConfirm',{name:live.name,count:live.items.length}),()=>dissolveDesktopFolder(fid));
     };
     el.oncontextmenu=e=>{
       e.preventDefault();e.stopPropagation();
       const live=(store?.desktopFolders||[]).find(f=>f.id===fid);
       if(!live)return;
       ctxMenu(e,[
-        ['打开文件夹',()=>openFolderPop(fid,el,false),'folder-open'],
-        ['重命名文件夹',()=>openFolderPop(fid,el,true),'pencil'],
+        [t('desktop.folder.open'),()=>openFolderPop(fid,el,false),'folder-open'],
+        [t('desktop.folder.rename'),()=>openFolderPop(fid,el,true),'pencil'],
         '-',
-        ['编辑桌面布局',()=>{setJiggle(true);toast('已进入编辑模式，可多选图标或拖动对齐网格')},'move'],
+        [t('desktop.menu.editLayout'),()=>{setJiggle(true);toast(t('desktop.menu.toastEditFolder'))},'move'],
         '-',
-        ['解散文件夹',()=>confirmDlg('解散文件夹',`解散「${live.name}」并将里面的 ${live.items.length} 个图标放回桌面？`,()=>dissolveDesktopFolder(fid)),'trash-2'],
+        [t('desktop.folder.dissolve'),()=>confirmDlg(t('desktop.folder.dissolve'),t('desktop.folder.dissolveConfirm',{name:live.name,count:live.items.length}),()=>dissolveDesktopFolder(fid)),'trash-2'],
       ]);
     };
     d.appendChild(el);
@@ -729,22 +729,22 @@ function renderDesktop(animate){
     };
     attachGridItemDrag(el,item);
     el.querySelector('.badge').onclick=e=>{e.stopPropagation();
-      confirmDlg('移入回收站',`把「${b.title}」移入回收站？`,()=>{
+      confirmDlg(t('desktop.menu.moveToTrash'),t('desktop.menu.trashConfirm',{title:b.title}),()=>{
         store.trash.unshift(b);store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);
         delete store.gridLayout[key];selectedDeskIds.delete(b.id);reflowDesktopIcons();
-        save();renderDesktop(true);renderDock();updateDeskEditBar();toast(b.title+' · 已移入回收站');});};
+        save();renderDesktop(true);renderDock();updateDeskEditBar();toast(t('desktop.menu.toastTrashed',{title:b.title}));});};
     el.oncontextmenu=e=>{e.preventDefault();
       const sk=siteKeyOf(b.url),bgOn=!!(sk&&badgeBgSites[sk]);
       ctxMenu(e,[
-      ['打开',()=>openWeb(b.url,b.title)],['在新窗口打开',()=>openWeb(b.url,b.title,true,null,null,false,{newWindow:true})],
-      ['多开账号容器',buildProfileMenuItems(b.url,b.title),'users'],
-      ['固定到程序坞',()=>{if(!store.dockPins.includes(b.id))store.dockPins.push(b.id);save();renderDock()}],
-      [bgOn?'✓ 后台消息提醒（已开启）':'开启后台消息提醒',()=>toggleBgBadgeFor(b.url,b.title)],'-',
-      ['编辑',()=>editBookmark(b)],
-      ['更换图标…',()=>openIconPicker(b)],
-      ['编辑桌面布局',()=>{setJiggle(true);toast('已进入编辑模式，可多选图标合并文件夹或拖动位置')}],'-',
-      ['从桌面移除',()=>{b.onDesktop=false;delete store.gridLayout[key];reflowDesktopIcons();save();renderDesktop(true)}],
-      ['移入回收站',()=>{store.trash.unshift(b);store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);delete store.gridLayout[key];reflowDesktopIcons();save();renderDesktop(true);renderDock()}],
+      [t('desktop.menu.open'),()=>openWeb(b.url,b.title)],[t('desktop.menu.openNewWindow'),()=>openWeb(b.url,b.title,true,null,null,false,{newWindow:true})],
+      [t('desktop.menu.multiAccount'),buildProfileMenuItems(b.url,b.title),'users'],
+      [t('desktop.menu.pinToDock'),()=>{if(!store.dockPins.includes(b.id))store.dockPins.push(b.id);save();renderDock()}],
+      [bgOn?t('desktop.menu.bgBadgeOn'):t('desktop.menu.bgBadgeOff'),()=>toggleBgBadgeFor(b.url,b.title)],'-',
+      [t('desktop.menu.edit'),()=>editBookmark(b)],
+      [t('desktop.menu.changeIcon'),()=>openIconPicker(b)],
+      [t('desktop.menu.editLayout'),()=>{setJiggle(true);toast(t('desktop.menu.toastEditIcon'))}],'-',
+      [t('desktop.menu.removeFromDesktop'),()=>{b.onDesktop=false;delete store.gridLayout[key];reflowDesktopIcons();save();renderDesktop(true)}],
+      [t('desktop.menu.moveToTrash'),()=>{store.trash.unshift(b);store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);delete store.gridLayout[key];reflowDesktopIcons();save();renderDesktop(true);renderDock()}],
     ])};
     d.appendChild(el);
   });
@@ -799,7 +799,7 @@ function attachGridItemDrag(el,item){
     const pressT=inEdit?null:setTimeout(()=>{
       canDrag=true;dragMoved=true;
       setJiggle(true);
-      toast('已进入桌面编辑模式，可多选图标合并文件夹或拖动对齐网格');
+      toast(t('desktop.menu.toastEditLongPress'));
       setTimeout(()=>{if(!active)dragMoved=false},260);
     },460);
     const startDrag=ev=>{
@@ -889,7 +889,7 @@ function attachGridItemDrag(el,item){
       setTimeout(()=>dragMoved=false,80);
       if(!lastTarget)return;
       if(lastTarget.dock&&item.kind==='icon'){
-        if(!store.dockPins.includes(item.bookmark.id)){store.dockPins.push(item.bookmark.id);toast(item.bookmark.title+' 已固定到程序坞')}
+        if(!store.dockPins.includes(item.bookmark.id)){store.dockPins.push(item.bookmark.id);toast(t('desktop.dock.toastPinned',{title:item.bookmark.title}))}
         save();renderDesktop();renderDock();return;
       }
       if(lastTarget.toTrash&&item.kind==='icon'){
@@ -897,20 +897,20 @@ function attachGridItemDrag(el,item){
         store.trash.unshift(b);store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);
         delete store.gridLayout[item.key];
         reflowDesktopIcons();
-        save();renderDesktop(true);renderDock();toast(b.title+' · 已移入回收站');return;
+        save();renderDesktop(true);renderDock();toast(t('desktop.menu.toastTrashed',{title:b.title}));return;
       }
       if(lastTarget.intoFolder&&item.kind==='icon'){
         const dragIds=(selectedDeskIds.has(item.bookmark.id)&&selectedDeskIds.size>1)?[...selectedDeskIds]:[item.bookmark.id];
         if(addItemsToFolder(lastTarget.intoFolder.id,dragIds)){
-          toast(`已将 ${dragIds.length} 个图标放入「${lastTarget.intoFolder.name}」`);
+          toast(t('desktop.folder.toastAdded',{count:dragIds.length,name:lastTarget.intoFolder.name}));
         }
         return;
       }
       if(lastTarget.mergeIcon&&item.kind==='icon'){
         const dragIds=(selectedDeskIds.has(item.bookmark.id)&&selectedDeskIds.size>1)?[...selectedDeskIds]:[item.bookmark.id];
         const ids=[lastTarget.mergeIcon.bookmark.id,...dragIds.filter(id=>id!==lastTarget.mergeIcon.bookmark.id)];
-        const f=createDesktopFolder(ids,{col:lastTarget.mergeIcon.col,row:lastTarget.mergeIcon.row},'新建文件夹');
-        if(f)toast(`已合并为文件夹「${f.name}」`);
+        const f=createDesktopFolder(ids,{col:lastTarget.mergeIcon.col,row:lastTarget.mergeIcon.row},t('desktop.folder.newName'));
+        if(f)toast(t('desktop.folder.toastMerged',{name:f.name}));
         return;
       }
       if(lastTarget.valid){
@@ -924,14 +924,14 @@ function attachGridItemDrag(el,item){
 }
 
 const SYS_LEFT=[
- {id:'launchpad',title:'启动台',icon:'layout-grid',fn:()=>showOverlay($('#launchpad')?.classList.contains('open')?null:'launchpad')},
- {id:'store',title:'Panvo 商店',icon:'store',fn:el=>openSystem('store',el)},
- {id:'history',title:'历史',icon:'history',fn:el=>openSystem('history',el)},
- {id:'settings',title:'设置',icon:'settings',fn:el=>openSystem('settings',el)},
+ {id:'launchpad',get title(){return t('desktop.dock.launchpad')},icon:'layout-grid',fn:()=>showOverlay($('#launchpad')?.classList.contains('open')?null:'launchpad')},
+ {id:'store',get title(){return t('desktop.dock.store')},icon:'store',fn:el=>openSystem('store',el)},
+ {id:'history',get title(){return t('desktop.dock.history')},icon:'history',fn:el=>openSystem('history',el)},
+ {id:'settings',get title(){return t('desktop.dock.settings')},icon:'settings',fn:el=>openSystem('settings',el)},
 ];
 const SYS_RIGHT=[
- {id:'downloads',title:'下载',icon:'download',fn:el=>openSystem('downloads',el)},
- {id:'trash',title:'回收站',icon:'trash-2',fn:el=>openSystem('trash',el)},
+ {id:'downloads',get title(){return t('desktop.dock.downloads')},icon:'download',fn:el=>openSystem('downloads',el)},
+ {id:'trash',get title(){return t('desktop.dock.trash')},icon:'trash-2',fn:el=>openSystem('trash',el)},
 ];
 const knownSubdomainAppsFe=new Set();
 const multiProductRootsFe=new Set();
@@ -1038,7 +1038,7 @@ async function toggleBgBadgeFor(url,title){
   if(!r?.ok)return;
   siteBadges=r.badges||{};badgeBgSites=r.bgSites||{};
   syncDesktopBadges();renderDock();
-  toast((title||r.siteKey)+(r.enabled?' · 已开启后台消息提醒（关窗后仍实时更新角标）':' · 已关闭后台消息提醒'));
+  toast(t(r.enabled?'desktop.badge.enabled':'desktop.badge.disabled',{name:title||r.siteKey}));
 }
 function dockItems(){
   const sysLeft=SYS_LEFT.map(s=>({...s,key:'sysbtn:'+s.id,running:windows.has('sys:'+s.id),badge:0}));
@@ -1049,11 +1049,11 @@ function dockItems(){
       badge:badgeTextForKey(bk),
       running:!!matchEntry,
       fn:el=>matchEntry?toggleWindow(matchEntry[0]):focusOrOpen(b.url,b.title,el),
-      menu:[['打开',()=>focusOrOpen(b.url,b.title)],...(matchEntry?[['最小化',()=>minimizeWindow(matchEntry[0])],['关闭窗口',()=>closeWindow(matchEntry[0])]]:[]),
-            ['在新窗口打开',()=>openWeb(b.url,b.title,true,null,null,false,{newWindow:true})],
-            ['多开账号容器',buildProfileMenuItems(b.url,b.title),'users'],
-            [bgOn?'✓ 后台消息提醒（已开启）':'开启后台消息提醒',()=>toggleBgBadgeFor(b.url,b.title)],'-',
-            ['从程序坞移除',()=>{store.dockPins=store.dockPins.filter(x=>x!==b.id);save();renderDock()}]]}});
+      menu:[[t('desktop.menu.open'),()=>focusOrOpen(b.url,b.title)],...(matchEntry?[[t('desktop.dock.minimize'),()=>minimizeWindow(matchEntry[0])],[t('desktop.dock.closeWindow'),()=>closeWindow(matchEntry[0])]]:[]),
+            [t('desktop.menu.openNewWindow'),()=>openWeb(b.url,b.title,true,null,null,false,{newWindow:true})],
+            [t('desktop.menu.multiAccount'),buildProfileMenuItems(b.url,b.title),'users'],
+            [bgOn?t('desktop.menu.bgBadgeOn'):t('desktop.menu.bgBadgeOff'),()=>toggleBgBadgeFor(b.url,b.title)],'-',
+            [t('desktop.dock.unpin'),()=>{store.dockPins=store.dockPins.filter(x=>x!==b.id);save();renderDock()}]]}});
   const running=[...windows.entries()].filter(([k,w])=>{
       if(w.kind!=='web'||w.closing)return false;
       if(w.profileId||w.aiManaged)return true;
@@ -1076,31 +1076,31 @@ function dockItems(){
             else{setAiPipMode(w,true,true);}
           },
           menu:[
-            w.aiPip?['展开为正常窗口',()=>{if(w.minimized)showWindow(k);setAiPipMode(w,false,true);focusWindow(k)}]:['收起为 AI 小窗',()=>setAiPipMode(w,true,true)],
-            ['最小化',()=>minimizeWindow(k)],'-',
-            ['关闭 AI 窗口',()=>closeWindow(k)]
+            w.aiPip?[t('desktop.dock.expandNormal'),()=>{if(w.minimized)showWindow(k);setAiPipMode(w,false,true);focusWindow(k)}]:[t('desktop.dock.collapseAiPip'),()=>setAiPipMode(w,true,true)],
+            [t('desktop.dock.minimize'),()=>minimizeWindow(k)],'-',
+            [t('desktop.dock.closeAiWindow'),()=>closeWindow(k)]
           ]};
       }
       return {key:k,title:prof?`${baseTitle} · ${prof.name}`:baseTitle,url:iconUrl,siteKey:appKey,badge:badgeTextForKey(appKey),running:true,canPin:true,
         fn:()=>toggleWindow(k),
-        menu:[['显示窗口',()=>showWindow(k)],['最小化',()=>minimizeWindow(k)],
-              ['在新窗口打开',()=>openWeb(iconUrl,bm?.title||st?.title||w.title,true,null,null,false,{newWindow:true})],'-',
-              ['固定到程序坞',()=>pinSiteToDock(iconUrl,bm?.title||st?.title||w.title)],
-              [bgOn?'✓ 后台消息提醒（已开启）':'开启后台消息提醒',()=>toggleBgBadgeFor(iconUrl,bm?.title||st?.title||w.title)],'-',
-              ['关闭窗口',()=>closeWindow(k)]]};});
+        menu:[[t('desktop.dock.showWindow'),()=>showWindow(k)],[t('desktop.dock.minimize'),()=>minimizeWindow(k)],
+              [t('desktop.menu.openNewWindow'),()=>openWeb(iconUrl,bm?.title||st?.title||w.title,true,null,null,false,{newWindow:true})],'-',
+              [t('desktop.menu.pinToDock'),()=>pinSiteToDock(iconUrl,bm?.title||st?.title||w.title)],
+              [bgOn?t('desktop.menu.bgBadgeOn'):t('desktop.menu.bgBadgeOff'),()=>toggleBgBadgeFor(iconUrl,bm?.title||st?.title||w.title)],'-',
+              [t('desktop.dock.closeWindow'),()=>closeWindow(k)]]};});
   const dockedSysIds=new Set([...SYS_LEFT,...SYS_RIGHT].map(s=>s.id));
   const runningSys=[...windows.entries()].filter(([k,w])=>k.startsWith('sys:')&&!w.closing&&!dockedSysIds.has(k.slice(4))&&SYSTEM[k.slice(4)])
     .map(([k])=>{const sid=k.slice(4),s=SYSTEM[sid];return {
       key:'sysbtn:'+sid,title:s.title,icon:s.icon,badge:0,running:true,canPin:false,
       fn:()=>toggleWindow(k),
-      menu:[['显示窗口',()=>showWindow(k)],['最小化',()=>minimizeWindow(k)],'-',['关闭窗口',()=>closeWindow(k)]]
+      menu:[[t('desktop.dock.showWindow'),()=>showWindow(k)],[t('desktop.dock.minimize'),()=>minimizeWindow(k)],'-',[t('desktop.dock.closeWindow'),()=>closeWindow(k)]]
     };});
   const runningAll=[...runningSys,...running];
   const dlActive=(store.downloads||[]).filter(d=>d.state==='progressing').length;
   const trashCnt=(store.trash||[]).length;
   const sysRight=SYS_RIGHT.map(s=>({...s,key:'sysbtn:'+s.id,running:windows.has('sys:'+s.id),
     badge:s.id==='downloads'?(dlActive||0):0,
-    menu:s.id==='trash'&&trashCnt?[['打开回收站',()=>openSystem('trash')],['清空回收站',()=>confirmDlg('清空回收站',`永久删除 ${trashCnt} 个项目？`,()=>{store.trash=[];save();renderDock();if(windows.has('sys:trash'))fillSystem('trash');toast('回收站已清空')})]]:null}));
+    menu:s.id==='trash'&&trashCnt?[[t('desktop.dock.openTrash'),()=>openSystem('trash')],[t('desktop.dock.emptyTrash'),()=>confirmDlg(t('desktop.dock.emptyTrash'),t('desktop.dock.emptyTrashConfirm',{count:trashCnt}),()=>{store.trash=[];save();renderDock();if(windows.has('sys:trash'))fillSystem('trash');toast(t('desktop.dock.toastTrashEmptied'))})]]:null}));
   const out=[...sysLeft,...pinned];
   if(runningAll.length)out.push({sep:'sep:1'},...runningAll);
   out.push({sep:'sep:2'},...sysRight);
@@ -1119,7 +1119,7 @@ function pinSiteToDock(url,title,insertIdx){
   }else{
     store.dockPins.push(bm.id);
   }
-  save();renderDock();toast((bm.title||title)+' · 已固定到程序坞');
+  save();renderDock();toast(t('desktop.dock.toastPinned',{title:bm.title||title}));
 }
 function wireDockPinDrag(el,it){
   if(el._pinDragWired)return;
@@ -1189,7 +1189,7 @@ function renderDock(){
   list.forEach(it=>{
     if(it&&it.sep){
       let sepEl=existing.get(it.sep);
-      if(!sepEl){sepEl=document.createElement('div');sepEl.className='sep';sepEl.dataset.key=it.sep;sepEl.title='上下拖动调整程序坞大小';wireDockSep(sepEl);}
+      if(!sepEl){sepEl=document.createElement('div');sepEl.className='sep';sepEl.dataset.key=it.sep;sepEl.title=t('desktop.dock.resizeTip');wireDockSep(sepEl);}
       nextNodes.push(sepEl);
       return;
     }

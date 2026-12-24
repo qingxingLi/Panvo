@@ -325,13 +325,13 @@ function initAppTopbar(){
       const kReopen=isWin?'Ctrl+Shift+T':'⇧⌘T';
       const kCmd=isWin?'Ctrl+K':'⌘K';
       ctxMenu({clientX:r.left,clientY:r.bottom+6},[
-        ['全部最小化（显示桌面）',()=>minimizeAllWindows(),'minus',{enabled:visibleWinCount>0}],
-        [`关闭所有窗口 (${kCloseAll})`,()=>closeAllWindows(),'x',{enabled:totalWinCount>0,danger:true}],
+        [t('theme.topbar.minimizeAll'),()=>minimizeAllWindows(),'minus',{enabled:visibleWinCount>0}],
+        [t('theme.topbar.closeAll',{shortcut:kCloseAll}),()=>closeAllWindows(),'x',{enabled:totalWinCount>0,danger:true}],
         '-',
-        [`恢复刚关闭的标签页 (${kReopen})`,()=>reopenClosedTab(),'history',{enabled:hasClosedTabs}],
-        ['新建无痕窗口',()=>{const nw=getNewWindowTarget();openWeb(nw.url,'无痕窗口',true,wmb,null,false,{incognito:true});toast('已打开无痕窗口（内存隔离，不记录历史与 Cookie）')},'shield'],
+        [t('theme.topbar.reopenClosed',{shortcut:kReopen}),()=>reopenClosedTab(),'history',{enabled:hasClosedTabs}],
+        [t('theme.topbar.newIncognito'),()=>{const nw=getNewWindowTarget();openWeb(nw.url,t('theme.topbar.incognitoTitle'),true,wmb,null,false,{incognito:true});toast(t('theme.topbar.incognitoOpened'))},'shield'],
         '-',
-        [`全局搜索与命令 (${kCmd})`,()=>openCmdPalette(),'search'],
+        [t('theme.topbar.cmdPalette',{shortcut:kCmd}),()=>openCmdPalette(),'search'],
       ],false);
       setTimeout(()=>{wmb._menuOpen=false},200);
     };
@@ -362,7 +362,7 @@ function initAppTopbar(){
   const tick=()=>{
     const d=new Date();
     const m=d.getMonth()+1,day=d.getDate(),h=String(d.getHours()).padStart(2,'0'),min=String(d.getMinutes()).padStart(2,'0');
-    const c=$('#at-clock');if(c)c.textContent=`${m}月${day}日 ${h}:${min}`;
+    const c=$('#at-clock');if(c)c.textContent=t('theme.topbar.clockFmt',{m,day,h,min});
     updateClockWidget();
   };
   tick();setInterval(tick,15000);
@@ -396,10 +396,10 @@ function applyStoredWallpaper(opts={}){
     }else if(/^https?:\/\//i.test(cw)){
       let host='';
       try{host=new URL(cw).hostname;}catch{}
-      applyWallpaperSrc(cw,'自定义网络壁纸',host||cw,opts.notifyError?()=>toast('自定义壁纸加载失败，请检查图片链接是否可直接访问'):null);
+      applyWallpaperSrc(cw,t('theme.wallpaper.customWeb'),host||cw,opts.notifyError?()=>toast(t('theme.wallpaper.customWebFail')):null);
       return;
     }else{
-      applyWallpaperSrc(cw,'自定义本地壁纸','本地图片');
+      applyWallpaperSrc(cw,t('theme.wallpaper.customLocal'),t('theme.wallpaper.localImage'));
       return;
     }
   }
@@ -409,7 +409,7 @@ async function loadBingWallpaper(idx,force){
   const res=await api.bingWallpaper(idx??store?.settings?.bingIdx??0,!!force).catch(()=>null);
   if(!res||!res.src)return;
   bingWall=res;
-  applyWallpaperSrc(res.src,res.title||'必应每日壁纸',res.copyright||'跟随必应每日自动更新');
+  applyWallpaperSrc(res.src,res.title||t('theme.wallpaper.bingTitle'),res.copyright||t('theme.wallpaper.bingCopy'));
 }
 async function nextBingWallpaper(){
   store.settings.customWallpaper='';
@@ -417,17 +417,17 @@ async function nextBingWallpaper(){
   store.settings.bingIdx=((store.settings.bingIdx||0)+1)%total;
   save();
   await loadBingWallpaper(store.settings.bingIdx,false);
-  if(bingWall?.title)toast('壁纸 · '+bingWall.title);
+  if(bingWall?.title)toast(t('theme.wallpaper.switched',{title:bingWall.title}));
 }
 async function pickLocalWallpaper(){
   const res=await api.pickLocalWallpaper();
   if(res?.ok&&res.src){
     store.settings.customWallpaper=res.src;
     await save();
-    applyWallpaperSrc(res.src,'自定义本地壁纸',res.name||'本地图片');
-    toast('已更换本地壁纸 · '+(res.name||''));
+    applyWallpaperSrc(res.src,t('theme.wallpaper.customLocal'),res.name||t('theme.wallpaper.localImage'));
+    toast(t('theme.wallpaper.localChanged',{name:res.name||''}));
   }else if(res&&!res.canceled){
-    toast('设置本地壁纸失败：'+(res.error||'未知错误'));
+    toast(t('theme.wallpaper.localFail',{error:res.error||t('theme.wallpaper.unknownError')}));
   }
 }
 async function setAppThemeMode(mode){
@@ -435,14 +435,14 @@ async function setAppThemeMode(mode){
   await save();
   const th=await api.getTheme();applyTheme(th.dark);
   if(windows.has('sys:settings')&&setTab==='appearance')fillSystem('settings');
-  const labels={light:'浅色外观',dark:'深色外观',system:'跟随系统外观'};
-  toast('已切换为'+(labels[mode]||mode));
+  const labels={light:t('theme.mode.light'),dark:t('theme.mode.dark'),system:t('theme.mode.system')};
+  toast(t('theme.mode.switched',{mode:labels[mode]||mode}));
 }
 const PANVO_WALLPAPERS=[
-  {id:'cayo-day',name:'晴空珊瑚海湾',sub:'皮皮岛碧海珊瑚湾 · 4K',file:'wallpapers/cayo-day.webp'},
-  {id:'cayo-sunset',name:'热带海滨日落',sub:'椰林晚霞与金色海平线 · 4K',file:'wallpapers/cayo-sunset.webp'},
-  {id:'cayo-night',name:'银河璀璨星夜',sub:'拉西拉天文台深空银河 · 4K',file:'wallpapers/cayo-night.webp'},
-  {id:'cayo-mist',name:'晨雾山谷云海',sub:'阿尔卑斯清晨云海日出 · 4K',file:'wallpapers/cayo-mist.webp'}
+  {id:'cayo-day',get name(){return t('theme.wallpapers.cayoDay.name');},get sub(){return t('theme.wallpapers.cayoDay.sub');},file:'wallpapers/cayo-day.webp'},
+  {id:'cayo-sunset',get name(){return t('theme.wallpapers.cayoSunset.name');},get sub(){return t('theme.wallpapers.cayoSunset.sub');},file:'wallpapers/cayo-sunset.webp'},
+  {id:'cayo-night',get name(){return t('theme.wallpapers.cayoNight.name');},get sub(){return t('theme.wallpapers.cayoNight.sub');},file:'wallpapers/cayo-night.webp'},
+  {id:'cayo-mist',get name(){return t('theme.wallpapers.cayoMist.name');},get sub(){return t('theme.wallpapers.cayoMist.sub');},file:'wallpapers/cayo-mist.webp'}
 ];
 function findPanvoWallpaper(id){
   if(!id)return null;
@@ -459,7 +459,7 @@ function applyBuiltinWallpaper(id){
   store.settings.customWallpaper='builtin:'+id;
   save();
   applyWallpaperSrc(src,w.name,w.sub);
-  toast('已切换壁纸 · '+w.name);
+  toast(t('theme.wallpaper.builtinSwitched',{name:w.name}));
 }
 function applySettings(){
   document.body.classList.toggle('icons-clean',store.settings.iconStyle==='clean');
