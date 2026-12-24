@@ -478,8 +478,8 @@ test('initAiAssistantDock binds active tabId and reloads prewarmed panel once a 
 
 test('settings network tab omits <small> helper notes and extension tabs fallback is wired', () => {
   const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'settings-view.js'), 'utf8');
-  const netStart = settingsSrc.indexOf("if(setTab==='network'){");
-  const netEnd = settingsSrc.indexOf("if(setTab==='browser'){", netStart);
+  const netStart = settingsSrc.indexOf("if(setTab==='browser'||setTab==='network'){");
+  const netEnd = settingsSrc.indexOf("if(setTab==='extensions'){", netStart);
   assert.ok(netStart > 0 && netEnd > netStart, 'network settings section must exist');
   const netBlock = settingsSrc.slice(netStart, netEnd);
   assert.ok(!netBlock.includes('<small'), 'network settings rows must stay single-line without <small> helper notes');

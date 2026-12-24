@@ -21,6 +21,7 @@ const {
   selectFeedableWindow,
   createAgentOrchestrator,
 } = require('../src/main/panvo-agent');
+const { withNodeKeepAlive } = require('./_test-helpers');
 
 test('R-SEC-01: API key encryption uses safeStorage, refuses plaintext fallback, and scrubs secrets', () => {
   const fakeSafeStorage = {
@@ -179,22 +180,31 @@ test('Agent orchestrator: Planner/Navigator MCP tool-call loop (browser_open + b
   assert.ok(events.some(e => e.type === 'done'));
 });
 
-test('Agent orchestrator: honest max-steps stop, tool failure reporting, and user abort', async () => {
-  // 1. Max steps reached
-  const orchMax = createAgentOrchestrator({
+test('Agent orchestrator: unlimited steps (ignores legacy maxSteps), tool failure reporting, and user abort', async () => {
+  // 1. Legacy maxSteps is ignored and does not stop multi-step runs prematurely
+  assert.equal(normalizeAgentConfig({ maxSteps: 17 }).maxSteps, 0);
+  let multiStepTurn = 0;
+  const orchUnlimited = createAgentOrchestrator({
     getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat', maxSteps: 2 }),
     getApiKey: () => 'sk-max-steps-key-1111',
     getToolDefinitions: () => [{ name: 'browser_list_windows', description: 'List', inputSchema: { type: 'object' } }],
     callMcpTool: async () => ({ content: [{ type: 'text', text: '[]' }] }),
-    streamImpl: async () => ({
-      content: '',
-      toolCalls: [{ id: 'tc_loop', name: 'browser_list_windows', args: {} }],
-    }),
+    streamImpl: async ({ onDelta }) => {
+      multiStepTurn += 1;
+      if (multiStepTurn <= 3) {
+        return {
+          content: '',
+          toolCalls: [{ id: `tc_loop_${multiStepTurn}`, name: 'browser_list_windows', args: {} }],
+        };
+      }
+      onDelta('已完成 4 步任务。');
+      return { content: '已完成 4 步任务。', toolCalls: [] };
+    },
   });
-  const maxRes = await orchMax.runTurn({ sessionId: 's2', runId: 'r2', userMessage: 'loop' });
-  assert.equal(maxRes.ok, false);
-  assert.equal(maxRes.errorCode, 'max_steps_reached');
-  assert.equal(maxRes.step, 2);
+  const unlimRes = await orchUnlimited.runTurn({ sessionId: 's2', runId: 'r2', userMessage: 'multi-step' });
+  assert.equal(unlimRes.ok, true);
+  assert.equal(unlimRes.step, 4);
+  assert.equal(unlimRes.errorCode, undefined);
 
   // 2. Forbidden tool call blocked + tool failure surfaced honestly
   let stepN = 0;
@@ -420,4 +430,245 @@ test('Mini-window chat scrolling: upward wheel locks scroll, streaming updates i
   assert.equal(/\.ag-msg\{[^}]*contain\s*:/s.test(cssSrc), false, '.ag-msg should not set CSS contain');
   assert.ok(/\.ag-msg\{[^}]*flex-shrink\s*:\s*0/s.test(cssSrc), '.ag-msg must set flex-shrink: 0');
   assert.ok(/\.ag-messages\{[^}]*overflow-anchor\s*:\s*none/s.test(cssSrc), '.ag-messages should set overflow-anchor: none');
+});
+
+test('HUD & AX snapshot hardening: skips sleeping drawer, guards non-HTML/CSP, blocks concurrent HUD during hidden snapshot, and always filters HUD from AX tree', async () => {
+  const { showMuseHud, withMuseHudHidden, HUD_ID } = require('../src/main/muse-hud');
+  const { captureAxSnapshot } = require('../src/main/mcp-ax');
+
+  const injectedScripts = [];
+  const makeFakeWc = () => ({
+    isDestroyed: () => false,
+    getTitle: () => 'API Response',
+    getURL: () => 'https://example.com/api/jobs',
+    executeJavaScriptInIsolatedWorld: async (_worldId, arr) => {
+      const code = arr?.[0]?.code || '';
+      injectedScripts.push(code);
+      return true;
+    },
+    executeJavaScript: async (code) => {
+      injectedScripts.push(String(code || ''));
+      return '';
+    },
+  });
+
+  // 1. Sleeping drawer window must NOT inject HUD DOM
+  const drawerWc = makeFakeWc();
+  const drawerTab = {
+    aiManaged: true,
+    aiOwnerClientId: 'panvo_agent',
+    aiOwnerClientName: 'Panvo',
+    aiLocation: 'drawer',
+    aiRendering: false,
+    view: { webContents: drawerWc },
+  };
+  showMuseHud({ store: { settings: { language: 'zh-CN' } } }, drawerTab, 'snapshot', '读取页面结构');
+  assert.equal(injectedScripts.length, 0, 'sleeping drawer window must not inject HUD');
+
+  // 2. Desktop window injects hardened HUD script (non-HTML guard, adoptedStyleSheets, img error fallback, CSP self-removal)
+  const desktopWc = makeFakeWc();
+  const desktopTab = {
+    aiManaged: true,
+    aiOwnerClientId: 'panvo_agent',
+    aiOwnerClientName: 'Panvo',
+    aiLocation: 'desktop',
+    aiRendering: true,
+    view: { webContents: desktopWc },
+  };
+  showMuseHud({ store: { settings: { language: 'zh-CN' } } }, desktopTab, 'snapshot', '读取页面结构');
+  const hudScript = injectedScripts.find(s => s.includes(HUD_ID));
+  assert.ok(hudScript, 'desktop window should inject HUD script');
+  assert.ok(hudScript.includes('document.contentType'), 'HUD script must skip non-HTML documents');
+  assert.ok(hudScript.includes('adoptedStyleSheets'), 'HUD script must prefer adoptedStyleSheets for strict CSP');
+  assert.ok(hudScript.includes("img.addEventListener('error'"), 'HUD script must fall back on blocked img-src');
+  assert.ok(hudScript.includes("cs.position !== 'fixed'"), 'HUD script must self-remove if CSS is blocked');
+
+  // 3. withMuseHudHidden sets hidden attr + blocks concurrent showMuseHud until finished
+  injectedScripts.length = 0;
+  await withMuseHudHidden(desktopTab, async () => {
+    const before = injectedScripts.length;
+    showMuseHud({ store: { settings: { language: 'zh-CN' } } }, desktopTab, 'snapshot', '并发读取');
+    assert.equal(injectedScripts.length, before, 'showMuseHud must be suppressed while withMuseHudHidden is active');
+  });
+  assert.ok(injectedScripts.some(s => s.includes("el.setAttribute('hidden', '')")), 'withMuseHudHidden must set hidden attribute');
+  assert.ok(injectedScripts.some(s => s.includes("el.removeAttribute('hidden')")), 'withMuseHudHidden must restore hidden attribute');
+
+  // 4. captureAxSnapshot must ALWAYS collect & exclude #__panvo_muse_hud nodes even if hudAlreadyHidden: true is passed
+  let domQueried = false;
+  const cdpSend = async (method, params) => {
+    if (method === 'DOM.getDocument') return { root: { nodeId: 1 } };
+    if (method === 'DOM.querySelectorAll') {
+      domQueried = true;
+      return { nodeIds: [90] };
+    }
+    if (method === 'DOM.describeNode' && params?.nodeId === 90) {
+      return {
+        node: {
+          backendNodeId: 900,
+          shadowRoots: [
+            {
+              backendNodeId: 901,
+              children: [
+                { backendNodeId: 902 }, // HUD status text
+                { backendNodeId: 903 }, // HUD takeover button
+              ],
+            },
+          ],
+        },
+      };
+    }
+    if (method === 'Accessibility.getFullAXTree') {
+      return {
+        nodes: [
+          { nodeId: '0', role: { value: 'RootWebArea' }, childIds: ['1', '2', '3'] },
+          { nodeId: '1', backendDOMNodeId: 101, role: { value: 'button' }, name: { value: 'Refresh Jobs' } },
+          { nodeId: '2', backendDOMNodeId: 902, role: { value: 'status' }, name: { value: 'Panvo正在读取页面结构' } },
+          { nodeId: '3', backendDOMNodeId: 903, role: { value: 'button' }, name: { value: '接管' } },
+        ],
+      };
+    }
+    return {};
+  };
+
+  const snap = await withNodeKeepAlive(() => captureAxSnapshot(desktopWc, cdpSend, { hudAlreadyHidden: true, includeText: false }));
+  assert.equal(domQueried, true, 'captureAxSnapshot must always query DOM for HUD backendNodeIds');
+  assert.equal(snap.elements.length, 1);
+  assert.equal(snap.elements[0].name, 'Refresh Jobs');
+  assert.equal(snap.treeText.includes('接管'), false, 'AX snapshot must never include HUD takeover button');
+  assert.equal(snap.treeText.includes('正在读取页面结构'), false, 'AX snapshot must never include HUD status text');
+});
+
+test('Built-in AI assistant (panvo_agent) opens and reuses windows silently in background drawer', async () => {
+  const { installElectronMock } = require('./_electron-mock');
+  installElectronMock();
+  const { createMcpManager } = require('../src/main/mcp');
+  const { DEFAULT_LOGICAL_BOUNDS } = require('../src/main/window-surface');
+
+  const fakeStore = {
+    settings: {
+      mcp: {
+        enabled: true,
+        port: 19529,
+        token: 'panvo_builtin_drawer_test_token_1234',
+        allowEval: false,
+        defaultWindowLocation: 'desktop',
+        savedAiWindows: [],
+        activeAiWindows: [],
+      },
+    },
+  };
+  const wins = new Map();
+  let nextWinId = 900;
+  const rendererEvents = [];
+  const fakeMainWin = {
+    isDestroyed: () => false,
+    isFocused: () => true,
+    isMinimized: () => false,
+    getContentBounds: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+    contentView: { addChildView: () => {}, removeChildView: () => {} },
+    webContents: {
+      isDestroyed: () => false,
+      send: (_ch, payload) => rendererEvents.push(payload),
+      focus: () => {},
+    },
+  };
+
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.10' },
+    wins,
+    getMainWin: () => fakeMainWin,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    raiseSystemOverlays: () => {},
+    createWin: (url, _a, _b, _c, _d, opts = {}) => {
+      const id = nextWinId++;
+      let curUrl = url;
+      let curBounds = { ...DEFAULT_LOGICAL_BOUNDS };
+      let visible = true;
+      const wc = {
+        id,
+        isDestroyed: () => !wins.has(id),
+        getURL: () => curUrl,
+        getTitle: () => 'Example API',
+        getZoomFactor: () => 1,
+        setZoomFactor: () => {},
+        setBackgroundThrottling: () => {},
+        loadURL: async (u) => { curUrl = u; },
+        executeJavaScript: async () => ({ ok: true }),
+        on: () => {},
+        once: () => {},
+        removeListener: () => {},
+      };
+      const view = {
+        webContents: wc,
+        setBounds: (b) => { curBounds = { ...b }; },
+        getBounds: () => ({ ...curBounds }),
+        setVisible: (v) => { visible = !!v; },
+        _inspect: () => ({ visible, curBounds }),
+      };
+      wins.set(id, {
+        id,
+        aiManaged: true,
+        aiPip: true,
+        humanTakeover: false,
+        url,
+        title: 'Example API',
+        bounds: { ...DEFAULT_LOGICAL_BOUNDS },
+        aiPartition: opts.partition,
+        view,
+      });
+      return id;
+    },
+    closeWin: (id) => wins.delete(id),
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+
+  const builtinClient = {
+    clientId: 'panvo_agent',
+    name: 'Panvo',
+    scopes: ['read', 'interact'],
+    partition: 'persist:cayo_prof_ai_panvo_agent',
+  };
+
+  // 1. New window opened by built-in panvo_agent defaults to background drawer even when defaultWindowLocation='desktop'
+  const open1 = await mcp.handleJsonRpc({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: 'https://example.com/api/jobs', alias: 'ci-check', waitForLoad: false } },
+  }, builtinClient);
+  assert.ok(!open1.result.isError, open1.result.content?.[0]?.text);
+  const d1 = JSON.parse(open1.result.content[0].text);
+  assert.equal(d1.location, 'drawer');
+  assert.equal(d1.rendering, false);
+  const t = wins.get(d1.winId);
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiRendering, false);
+  assert.equal(t.view._inspect().visible, false);
+
+  const ev1 = rendererEvents.find(e => e.type === 'ai-window-opened' && e.winId === d1.winId);
+  assert.equal(ev1?.location, 'drawer');
+  assert.equal(ev1?.rendering, false);
+
+  // 2. Reusing the same alias must preserve location:'drawer' in both response and ai-window-opened event
+  rendererEvents.length = 0;
+  const open2 = await mcp.handleJsonRpc({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: 'https://example.com/api/runs', alias: 'ci-check', waitForLoad: false } },
+  }, builtinClient);
+  assert.ok(!open2.result.isError, open2.result.content?.[0]?.text);
+  const d2 = JSON.parse(open2.result.content[0].text);
+  assert.equal(d2.winId, d1.winId);
+  assert.equal(d2.reused, true);
+  assert.equal(d2.location, 'drawer');
+  assert.equal(d2.rendering, false);
+  assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiRendering, false);
+
+  const ev2 = rendererEvents.find(e => e.type === 'ai-window-opened' && e.winId === d1.winId);
+  assert.equal(ev2?.location, 'drawer', 'reused ai-window-opened event must carry location=drawer so renderer does not pop window to desktop');
+  assert.equal(ev2?.rendering, false);
 });

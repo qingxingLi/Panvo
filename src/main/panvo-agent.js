@@ -193,7 +193,7 @@ function createAgentOrchestrator({
     emitEvent({ type: 'start', sessionId, runId, model: cfg.model, provider: cfg.provider });
 
     try {
-      while (!cfg.maxSteps || step < cfg.maxSteps) {
+      while (true) {
         if (ac.signal.aborted) {
           emitEvent({ type: 'stopped', sessionId, runId, step });
           return { ok: false, stopped: true, step, content: fullAssistantText, steps: stepsTrace };
@@ -307,10 +307,7 @@ function createAgentOrchestrator({
         }
       }
 
-      // Max steps reached honestly without pretending completion
-      const limitMsg = `已达到最大步数上限（${cfg.maxSteps} 步），任务在第 ${step} 步停止，尚未完成。你可以提高最大步数或继续补充指令。`;
-      emitEvent({ type: 'error', sessionId, runId, step, errorCode: 'max_steps_reached', error: limitMsg, steps: stepsTrace });
-      return { ok: false, errorCode: 'max_steps_reached', error: limitMsg, step, content: fullAssistantText, steps: stepsTrace };
+
     } catch (err) {
       if (ac.signal.aborted || err?.errorCode === 'aborted' || err?.name === 'AbortError') {
         emitEvent({ type: 'stopped', sessionId, runId, step, steps: stepsTrace });
@@ -539,7 +536,6 @@ function initPanvoAgent(ctx) {
     if (typeof patch.baseUrl === 'string') next.baseUrl = patch.baseUrl;
     if (typeof patch.model === 'string') next.model = patch.model;
     if (patch.temperature !== undefined) next.temperature = patch.temperature;
-    if (patch.maxSteps !== undefined) next.maxSteps = patch.maxSteps;
     if (typeof patch.shortcut === 'string') next.shortcut = patch.shortcut;
     if (typeof patch.assistantName === 'string') next.assistantName = patch.assistantName;
     if (typeof patch.assistantAvatar === 'string') next.assistantAvatar = patch.assistantAvatar;
