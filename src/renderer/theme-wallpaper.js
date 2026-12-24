@@ -359,13 +359,13 @@ function initAppTopbar(){
       document.querySelectorAll('#theme-cards .theme-card').forEach(c=>c.classList.toggle('on',c.dataset.v===store.settings.theme));
     }
   };
-  const tick=()=>{
-    const d=new Date();
-    const m=d.getMonth()+1,day=d.getDate(),h=String(d.getHours()).padStart(2,'0'),min=String(d.getMinutes()).padStart(2,'0');
-    const c=$('#at-clock');if(c)c.textContent=t('theme.topbar.clockFmt',{m,day,h,min});
-    updateClockWidget();
-  };
-  tick();setInterval(tick,15000);
+  updateTopbarClock();setInterval(updateTopbarClock,15000);
+}
+function updateTopbarClock(){
+  const d=new Date();
+  const m=d.getMonth()+1,day=d.getDate(),h=String(d.getHours()).padStart(2,'0'),min=String(d.getMinutes()).padStart(2,'0');
+  const c=$('#at-clock');if(c)c.textContent=t('theme.topbar.clockFmt',{m,day,h,min});
+  updateClockWidget();
 }
 function applyWallpaperSrc(src,titleText,copyText,onError){
   if(!src)return;

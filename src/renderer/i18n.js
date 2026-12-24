@@ -706,12 +706,19 @@ const UI_DICT_TW={
   '已开启 AI 容器拓展插件':'已開啟 AI 容器擴充功能','已关闭 AI 容器拓展插件':'已關閉 AI 容器擴充功能',
 };
 function translateStr(raw,lang){
-  if(!raw||lang==='zh-CN')return raw;
+  if(!raw)return raw;
+  if(!lang||lang==='system'){
+    lang=typeof getEffectiveUILanguage==='function'?getEffectiveUILanguage():'zh-CN';
+  }else if(lang!=='zh-CN'&&lang!=='zh-TW'&&lang!=='en-US'&&_panvoI18nCore&&typeof _panvoI18nCore.matchSupportedLocale==='function'){
+    lang=_panvoI18nCore.matchSupportedLocale(lang)||'zh-CN';
+  }
+  if(lang==='zh-CN')return raw;
   const trimmed=raw.trim();
   if(!trimmed)return raw;
   const lead=raw.slice(0,raw.indexOf(trimmed));
   const tail=raw.slice(raw.indexOf(trimmed)+trimmed.length);
-  const dict=lang==='en-US'?UI_DICT_EN:UI_DICT_TW;
+  const dict=lang==='en-US'?UI_DICT_EN:(lang==='zh-TW'?UI_DICT_TW:null);
+  if(!dict)return raw;
   if(dict[trimmed])return lead+dict[trimmed]+tail;
   if(lang==='en-US'){
     let m;
@@ -1086,6 +1093,7 @@ function applyUILanguage(scope){
     }
   }
   if(typeof renderDock==='function')try{renderDock();}catch{}
+  if(typeof updateTopbarClock==='function')try{updateTopbarClock();}catch{}
   if(typeof activePopWin!=='undefined'&&activePopWin){
     if(typeof renderWinPop==='function'&&activePopWin.popMode)renderWinPop(activePopWin);
     else if(typeof closeWinPop==='function')closeWinPop(activePopWin);

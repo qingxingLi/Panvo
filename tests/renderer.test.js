@@ -10,7 +10,7 @@ installElectronMock();
 const HTTPS = 'https' + '://';
 
 test('i18n translateStr translates Settings About & AI Collab strings to English and Traditional Chinese', () => {
-  const { translateStr } = require('../src/renderer/i18n');
+  const { translateStr, getEffectiveUILanguage } = require('../src/renderer/i18n');
   assert.equal(translateStr('版本更新状态', 'en-US'), 'Update Status');
   assert.equal(translateStr('启动后自动检测 GitHub 新版本并弹出提示', 'en-US'), 'Automatically check GitHub for new releases on launch');
   assert.equal(translateStr('版本 1.0.0 · 个人与非商业免费', 'en-US'), 'Version 1.0.0 · Non-Commercial');
@@ -25,6 +25,13 @@ test('i18n translateStr translates Settings About & AI Collab strings to English
   assert.equal(translateStr('闲置自动关闭', 'zh-TW'), '閒置自動關閉');
   assert.equal(translateStr('主令牌 · 待命', 'en-US'), 'Master Token · Standby');
   assert.equal(translateStr('主令牌 · 待命', 'zh-TW'), '主權杖 · 待命');
+  assert.equal(translateStr('新建网页窗口', 'system'), translateStr('新建网页窗口', getEffectiveUILanguage()));
+  assert.equal(translateStr('新建网页窗口', 'zh-CN'), '新建网页窗口');
+  assert.equal(translateStr('新建网页窗口', 'zh-TW'), '新增網頁視窗');
+  assert.equal(translateStr('新建网页窗口', 'zh-Hant'), '新增網頁視窗');
+  assert.equal(translateStr('新建网页窗口', 'en-US'), 'New Web Window');
+  assert.equal(translateStr('新建网页窗口', 'en-GB'), 'New Web Window');
+  assert.equal(translateStr('新建网页窗口', 'unknown-xx'), '新建网页窗口');
 });
 
 test('AI PiP layout computeAiPipGrid produces uniform sizes, dynamic per-column count, and zero Dock/edge clipping', () => {
@@ -132,6 +139,23 @@ test('app: parseCtxItem parses both macOS symbols and Windows mixed-case shortcu
   const macItem = ctx.parseCtxItem(['关闭所有窗口 (⇧⌘W)', () => {}]);
   assert.equal(macItem.label, '关闭所有窗口');
   assert.equal(macItem.kbd, '⇧⌘W');
+
+  const { translateStr } = require('../src/renderer/i18n');
+  const sysZhCtx = vm.createContext({
+    store: { settings: { language: 'system' } },
+    getEffectiveUILanguage: () => 'zh-CN',
+    translateStr,
+  });
+  vm.runInContext(src.slice(start, end), sysZhCtx);
+  assert.equal(sysZhCtx.parseCtxItem(['新建网页窗口', () => {}]).label, '新建网页窗口');
+
+  const sysEnCtx = vm.createContext({
+    store: { settings: { language: 'system' } },
+    getEffectiveUILanguage: () => 'en-US',
+    translateStr,
+  });
+  vm.runInContext(src.slice(start, end), sysEnCtx);
+  assert.equal(sysEnCtx.parseCtxItem(['新建网页窗口', () => {}]).label, 'New Web Window');
 });
 
 test('UA sanitization strips Electron and Panvo tokens and Windows disables enable-zero-copy', () => {

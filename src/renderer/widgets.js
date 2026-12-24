@@ -118,7 +118,7 @@ function engineOriginOf(u){
 function getNewWindowTarget(){
   const mode=store?.settings?.newWindowBehavior||'newtab';
   const en=getActiveEngine();
-  const lang=store?.settings?.language||'zh-CN';
+  const lang=typeof getEffectiveUILanguage==='function'?getEffectiveUILanguage():(store?.settings?.language||'zh-CN');
   if(mode==='custom'){
     const raw=(store?.settings?.newWindowUrl||'').trim();
     if(raw){
