@@ -410,7 +410,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
       } catch {}
       if (!fromRect) fromRect = getOrbRect(slot, b);
     }
-    const synced = bindActiveTabUrl(slot.url, slot.extId);
+    const synced = bindActiveTabUrl(slot.url, slot.extId, { allowProvision: true });
     if (synced.tabId >= 0 && synced.tabId !== slot.boundTabId && slot.contentView && !slot.contentView.webContents.isDestroyed()) {
       slot.boundTabId = synced.tabId;
       slot.contentView.webContents.loadURL(synced.url).catch(() => {});
@@ -502,8 +502,8 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     return true;
   }
 
-  function bindActiveTabUrl(rawUrl, extId = '') {
-    const syncRes = morphHooks?.syncActiveTabForExt?.(null, extId) || null;
+  function bindActiveTabUrl(rawUrl, extId = '', opts = {}) {
+    const syncRes = morphHooks?.syncActiveTabForExt?.(null, extId, opts) || null;
     const tabId = (syncRes && typeof syncRes.tabId === 'number') ? syncRes.tabId : -1;
     let url = String(rawUrl || '');
     if (tabId >= 0 && url) {
@@ -528,7 +528,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     const targetUrl = ext.sidePanelUrl || ext.popupUrl || '';
     if (!targetUrl) return { ok: false, error: '该扩展未提供侧边栏或弹窗页面' };
     try { const { startLocalCmdServer } = require('./local-cmd'); startLocalCmdServer(ctx).catch(() => {}); } catch {}
-    const boundInit = bindActiveTabUrl(targetUrl, ext.id);
+    const boundInit = bindActiveTabUrl(targetUrl, ext.id, { allowProvision: !opts.prewarm });
     const profObj = cfgEntry.profileId ? (ctx.store?.profiles || []).find(p => p && p.id === cfgEntry.profileId) : null;
     const slot = {
       extId: ext.id,
@@ -592,7 +592,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
       } else if (target.startsWith('panvo-ext://reload')) {
         ev.preventDefault();
         if (slot.contentView && !slot.contentView.webContents.isDestroyed()) {
-          const rebound = bindActiveTabUrl(slot.url, slot.extId);
+          const rebound = bindActiveTabUrl(slot.url, slot.extId, { allowProvision: true });
           if (rebound.tabId >= 0) {
             slot.boundTabId = rebound.tabId;
             slot.contentView.webContents.loadURL(rebound.url).catch(() => {});

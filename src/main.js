@@ -372,7 +372,7 @@ app.whenReady().then(async () => {
     const profId = tabAlloc?.profId || undefined;
     const isAiTab = Boolean(tabAlloc?.isAiTab && profId);
     const aiPart = isAiTab ? tabAlloc.aiPart : undefined;
-    const deferMuseBlankReveal = fromMuse && (!u || u === 'about:blank');
+    const deferMuseBlankReveal = (fromMuse || isAiTab) && (!u || u === 'about:blank');
     const newId = ctx.createWin(u, undefined, undefined, undefined, profId, {
       aiManaged: isAiTab,
       partition: aiPart,
@@ -445,6 +445,42 @@ app.whenReady().then(async () => {
       active: opts.active !== false,
       windowId: win?.id ?? 1,
     };
+  };
+  ctx.ensureIsolatedAiBlankTab = (extId) => {
+    const id = String(extId || '').trim();
+    if (!id || !ctx.win || ctx.win.isDestroyed()) return null;
+    const tabAlloc = ctx.resolveExtensionTabContainer?.({ url: 'about:blank', extensionId: id }) || null;
+    if (!tabAlloc?.isAiTab || !tabAlloc.profId) return null;
+    const wantPid = String(tabAlloc.profId || '').trim();
+    const wantOwner = String(tabAlloc.ownerClientId || '').trim().toLowerCase();
+    for (const [winId, entry] of wins.entries()) {
+      if (!entry || entry.sleeping || !entry.aiManaged) continue;
+      const wc = entry.view?.webContents;
+      if (!wc || wc.isDestroyed()) continue;
+      const matchPid = wantPid && entry.profileId === wantPid;
+      const matchOwner = wantOwner && String(entry.aiOwnerClientId || '').toLowerCase() === wantOwner;
+      if (matchPid || matchOwner) return { winId, entry, wc };
+    }
+    const newId = ctx.createWin('about:blank', undefined, undefined, undefined, tabAlloc.profId, {
+      aiManaged: true,
+      partition: tabAlloc.aiPart,
+      extBackground: true,
+      musePendingBlank: true,
+      museWantReveal: true,
+      museWantAiWindow: true,
+    });
+    const nt = wins.get(newId);
+    const nwc = nt?.view?.webContents;
+    if (!nt || !nwc || nwc.isDestroyed()) return null;
+    nt.aiOwnerClientId = tabAlloc.ownerClientId || ('ext_' + id.toLowerCase().slice(0, 12));
+    nt.aiOwnerClientName = tabAlloc.ownerClientName || 'AI 助理';
+    nt.aiOwnerColor = tabAlloc.ownerColor || '#af52de';
+    if (ctx.chromeExts) {
+      try {
+        if (!ctx.chromeExts.ctx?.store?.getTabById?.(nwc.id)) ctx.chromeExts.addTab(nwc, ctx.win);
+      } catch {}
+    }
+    return { winId: newId, entry: nt, wc: nwc };
   };
   if (ElectronChromeExtensions) {
     try {

@@ -1049,7 +1049,11 @@ function registerExtensionsIpc(ctx) {
     const q = queryInfo && typeof queryInfo === 'object' ? queryInfo : {};
     const callerExtId = resolveCallerExtId(_e, q.extId);
     const isIsolatedAi = Boolean(callerExtId && typeof ctx.isIsolatedAiExtension === 'function' && ctx.isIsolatedAiExtension(callerExtId));
-    const entries = getUsableHttpWebEntries(isIsolatedAi ? { isolatedAiExtId: callerExtId } : {});
+    let entries = getUsableHttpWebEntries(isIsolatedAi ? { isolatedAiExtId: callerExtId } : {});
+    if (!entries.length && isIsolatedAi && q.active !== false && typeof ctx.ensureIsolatedAiBlankTab === 'function') {
+      ctx.ensureIsolatedAiBlankTab(callerExtId);
+      entries = getUsableHttpWebEntries({ isolatedAiExtId: callerExtId });
+    }
     if (!entries.length) {
       if (isIsolatedAi) return [];
       if (q.active === false || q.highlighted === false || q.audible === true) return [];
