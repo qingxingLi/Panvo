@@ -50,11 +50,51 @@ function registerSystemIpc(ctx) {
     }
     return '';
   }
+  let _cachedI18nBundle = null;
+  function loadLocaleCatalogs() {
+    if (_cachedI18nBundle) return _cachedI18nBundle;
+    const localesDir = path.join(__dirname, '../locales');
+    const catalogs = {};
+    try {
+      const files = fs.readdirSync(localesDir).filter(f => f.endsWith('.json'));
+      for (const file of files) {
+        const code = file.replace(/\.json$/i, '');
+        try {
+          catalogs[code] = JSON.parse(fs.readFileSync(path.join(localesDir, file), 'utf8'));
+        } catch {}
+      }
+    } catch {}
+    _cachedI18nBundle = catalogs;
+    return catalogs;
+  }
+  function getSystemLocales() {
+    const out = [];
+    try {
+      if (typeof app.getPreferredSystemLanguages === 'function') {
+        const prefs = app.getPreferredSystemLanguages();
+        if (Array.isArray(prefs)) out.push(...prefs);
+      }
+    } catch {}
+    try {
+      const loc = typeof app.getLocale === 'function' ? app.getLocale() : '';
+      if (loc) out.push(loc);
+    } catch {}
+    const envLoc = String(process.env.LC_ALL || process.env.LANG || '').split('.')[0].replace('_', '-');
+    if (envLoc) out.push(envLoc);
+    return [...new Set(out.filter(Boolean))];
+  }
+  ipcMain.on('i18n:get-bundle-sync', (e) => {
+    e.returnValue = {
+      catalogs: loadLocaleCatalogs(),
+      osLocales: getSystemLocales(),
+    };
+  });
   ipcMain.handle('app-info', () => {
     const version = app.getVersion() || ctx.pkgMeta.version || '1.0.0';
     const defaultRepo = parseGitHubRepo(ctx.pkgMeta.repository);
     const repo = ctx.appUpdater ? ctx.appUpdater.getEffectiveRepo() : (parseGitHubRepo(ctx.store?.settings?.updateRepo) || defaultRepo);
-    const lang = ctx.store?.settings?.language || 'zh-CN';
+    const lang = ctx.store?.settings?.language || 'system';
+    const osLocales = getSystemLocales();
     return {
       electron: process.versions.electron,
       chrome: process.versions.chrome,
@@ -64,9 +104,11 @@ function registerSystemIpc(ctx) {
       platform: process.platform,
       arch: process.arch,
       osRelease: os.release(),
+      osLocale: osLocales[0] || '',
+      osLocales,
       defaultRepo,
       repo,
-      currentReleaseNotes: readCurrentReleaseNotes(version, lang),
+      currentReleaseNotes: readCurrentReleaseNotes(version, lang === 'system' ? (osLocales[0] || 'zh-CN') : lang),
     };
   });
   ipcMain.handle('app:check-update', async (e, opts) => {

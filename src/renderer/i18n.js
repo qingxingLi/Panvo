@@ -1,8 +1,8 @@
-// Renderer i18n dictionaries, string translator & live DOM observer
+// Renderer i18n engine: key-based catalogs (src/locales/*.json) + Intl formatting/plurals + legacy fallback
 const SET_TAB_I18N={
-  'zh-CN':{general:'通用',appearance:'外观与壁纸',desktop:'桌面与程序坞',network:'网络与代理',browser:'浏览器',extensions:'拓展插件',ai:'AI 协同',notifications:'通知与提醒',privacy:'隐私与安全',permissions:'系统权限',about:'关于'},
-  'zh-TW':{general:'一般',appearance:'外觀與桌布',desktop:'桌面與 Dock',network:'網路與代理',browser:'瀏覽器',extensions:'擴充功能',ai:'AI 協同',notifications:'通知與提醒',privacy:'隱私權與安全性',permissions:'系統權限',about:'關於'},
-  'en-US':{general:'General',appearance:'Appearance',desktop:'Desktop & Dock',network:'Network & Proxy',browser:'Browser',extensions:'Extensions',ai:'AI Collab',notifications:'Notifications',privacy:'Privacy & Security',permissions:'Permissions',about:'About'},
+  'zh-CN':{general:'通用',appearance:'外观与壁纸',desktop:'桌面与程序坞',network:'网络与连接',browser:'浏览器',extensions:'拓展插件',ai:'AI 协同',notifications:'通知与提醒',privacy:'隐私与安全',permissions:'系统权限',about:'关于'},
+  'zh-TW':{general:'一般',appearance:'外觀與桌布',desktop:'桌面與 Dock',network:'網路與連線',browser:'瀏覽器',extensions:'擴充功能',ai:'AI 協同',notifications:'通知與提醒',privacy:'隱私權與安全性',permissions:'系統權限',about:'關於'},
+  'en-US':{general:'General',appearance:'Appearance',desktop:'Desktop & Dock',network:'Network & Connection',browser:'Browser',extensions:'Extensions',ai:'AI Collab',notifications:'Notifications',privacy:'Privacy & Security',permissions:'Permissions',about:'About'},
 };
 const UI_DICT_EN={
   '通用':'General','外观与壁纸':'Appearance','桌面与程序坞':'Desktop & Dock','网络与代理':'Network & Proxy',
@@ -941,15 +941,78 @@ function translateStr(raw,lang){
   }
   return raw;
 }
-function t(raw){return translateStr(raw,store?.settings?.language||'zh-CN');}
+const _panvoI18nCore=(typeof PanvoI18n!=='undefined'&&PanvoI18n)
+  ||(typeof require==='function'?(()=>{try{return require('../shared/i18n-core');}catch{return null;}})():null);
+const _i18nRuntime=(()=>{
+  if(!_panvoI18nCore)return null;
+  let bundle=null;
+  try{if(typeof api!=='undefined'&&typeof api.getI18nBundleSync==='function')bundle=api.getI18nBundleSync();}catch{}
+  const navLangs=(typeof navigator!=='undefined'&&Array.isArray(navigator.languages)&&navigator.languages.length)
+    ?navigator.languages
+    :((typeof navigator!=='undefined'&&navigator.language)?[navigator.language]:[]);
+  const osLocales=(bundle&&Array.isArray(bundle.osLocales)&&bundle.osLocales.length)?bundle.osLocales:navLangs;
+  const inst=_panvoI18nCore.createI18n({
+    preference:(typeof store!=='undefined'&&store?.settings?.language)||'system',
+    systemLocales:osLocales,
+    catalogs:(bundle&&bundle.catalogs)||{},
+  });
+  return inst;
+})();
+function getEffectiveUILanguage(){
+  const pref=(typeof store!=='undefined'&&store?.settings?.language)||'system';
+  if(_i18nRuntime){
+    _i18nRuntime.setPreference(pref);
+    return _i18nRuntime.getLocale();
+  }
+  return pref==='system'?'zh-CN':pref;
+}
+function t(keyOrRaw,params){
+  const lang=getEffectiveUILanguage();
+  if(_i18nRuntime&&typeof keyOrRaw==='string'&&_i18nRuntime.hasKey(keyOrRaw,lang)){
+    return _i18nRuntime.t(keyOrRaw,params,lang);
+  }
+  return translateStr(keyOrRaw,lang);
+}
+function formatDate(v,opts){return _i18nRuntime?_i18nRuntime.formatDate(v,opts,getEffectiveUILanguage()):String(v||'');}
+function formatTime(v,opts){return _i18nRuntime?_i18nRuntime.formatTime(v,opts,getEffectiveUILanguage()):String(v||'');}
+function formatDateTime(v,opts){return _i18nRuntime?_i18nRuntime.formatDateTime(v,opts,getEffectiveUILanguage()):String(v||'');}
+function formatNumber(v,opts){return _i18nRuntime?_i18nRuntime.formatNumber(v,opts,getEffectiveUILanguage()):String(v??'');}
+function formatCurrency(v,currency,opts){return _i18nRuntime?_i18nRuntime.formatCurrency(v,currency,opts,getEffectiveUILanguage()):String(v??'');}
+function formatRelativeTime(v,unit,opts){return _i18nRuntime?_i18nRuntime.formatRelativeTime(v,unit,opts,getEffectiveUILanguage()):String(v??'');}
+function formatBytes(v){return _i18nRuntime?_i18nRuntime.formatBytes(v,getEffectiveUILanguage()):String(v??'');}
 const _i18nOrigText=new WeakMap();
 const _i18nOrigAttr=new WeakMap();
 let _i18nBusy=false;
+function translateKeyedAttrs(root,lang){
+  if(!root||!root.querySelectorAll||!_i18nRuntime)return;
+  root.querySelectorAll('[data-i18n]').forEach(el=>{
+    const key=el.getAttribute('data-i18n');
+    if(key&&_i18nRuntime.hasKey(key,lang)){
+      const next=_i18nRuntime.t(key,undefined,lang);
+      if(el.textContent!==next)el.textContent=next;
+    }
+  });
+  const attrMap=[
+    ['data-i18n-title','title'],
+    ['data-i18n-placeholder','placeholder'],
+    ['data-i18n-aria','aria-label'],
+  ];
+  for(const [dataAttr,targetAttr] of attrMap){
+    root.querySelectorAll('['+dataAttr+']').forEach(el=>{
+      const key=el.getAttribute(dataAttr);
+      if(key&&_i18nRuntime.hasKey(key,lang)){
+        const next=_i18nRuntime.t(key,undefined,lang);
+        if(el.getAttribute(targetAttr)!==next)el.setAttribute(targetAttr,next);
+      }
+    });
+  }
+}
 function translateDOM(root){
   if(!root||_i18nBusy)return;
-  const lang=store?.settings?.language||'zh-CN';
+  const lang=getEffectiveUILanguage();
   _i18nBusy=true;
   try{
+    translateKeyedAttrs(root,lang);
     const walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null);
     let node;
     while((node=walk.nextNode())){
@@ -957,7 +1020,7 @@ function translateDOM(root){
       if(!p)continue;
       const tag=p.tagName;
       if(tag==='SCRIPT'||tag==='STYLE'||tag==='PRE'||tag==='CODE'||tag==='KBD')continue;
-      if(p.closest('.mcp-code'))continue;
+      if(p.closest('.mcp-code')||p.hasAttribute('data-i18n'))continue;
       let orig=_i18nOrigText.get(node);
       if(orig===undefined){
         if(!/[\u4e00-\u9fff]/.test(node.nodeValue||''))continue;
@@ -972,6 +1035,7 @@ function translateDOM(root){
       let map=_i18nOrigAttr.get(el);
       if(!map){map={};_i18nOrigAttr.set(el,map);}
       ['placeholder','title'].forEach(attr=>{
+        if(el.hasAttribute('data-i18n-'+attr))return;
         const cur=el.getAttribute(attr);
         if(cur===null)return;
         if(map[attr]===undefined){
@@ -991,7 +1055,7 @@ let _i18nObs=null,_i18nRaf=0,_i18nPending=new Set();
 function ensureI18nObserver(){
   if(_i18nObs||!document.body)return;
   _i18nObs=new MutationObserver(muts=>{
-    if(_i18nBusy||(store?.settings?.language||'zh-CN')==='zh-CN')return;
+    if(_i18nBusy||getEffectiveUILanguage()==='zh-CN')return;
     for(const m of muts){
       if(m.type==='characterData'){if(m.target?.parentElement)_i18nPending.add(m.target.parentElement);}
       else{m.addedNodes?.forEach(n=>{if(n.nodeType===1)_i18nPending.add(n);else if(n.parentElement)_i18nPending.add(n.parentElement);});}
@@ -1006,11 +1070,26 @@ function ensureI18nObserver(){
   _i18nObs.observe(document.body,{childList:true,subtree:true,characterData:true});
 }
 function applyUILanguage(scope){
-  const lang=store?.settings?.language||'zh-CN';
+  const lang=getEffectiveUILanguage();
+  const dir=_i18nRuntime?_i18nRuntime.getDir(lang):'ltr';
   document.documentElement.lang=lang;
+  document.documentElement.dir=dir;
   ensureI18nObserver();
   translateDOM(scope||document.body);
   if(scope&&scope!==document.body)translateDOM(document.body);
+  // Instant live refresh of open system windows without restart
+  if(typeof windows!=='undefined'&&windows instanceof Map&&typeof fillSystem==='function'){
+    for(const sysId of ['settings','store','widgets','history','downloads','trash']){
+      if(windows.has('sys:'+sysId)){
+        if(sysId==='settings'&&scope&&scope.closest?.('[data-wid="sys:settings"]')){
+          fillSystem('settings');
+        }else if(sysId!=='settings'||!scope){
+          fillSystem(sysId,true);
+        }
+      }
+    }
+  }
+  if(typeof renderDock==='function')try{renderDock();}catch{}
   if(typeof activePopWin!=='undefined'&&activePopWin){
     if(typeof renderWinPop==='function'&&activePopWin.popMode)renderWinPop(activePopWin);
     else if(typeof closeWinPop==='function')closeWinPop(activePopWin);
@@ -1020,4 +1099,4 @@ function applyUILanguage(scope){
   }
 }
 
-if(typeof module!=='undefined'&&module.exports){module.exports={SET_TAB_I18N,UI_DICT_EN,UI_DICT_TW,translateStr,t};}
+if(typeof module!=='undefined'&&module.exports){module.exports={SET_TAB_I18N,UI_DICT_EN,UI_DICT_TW,translateStr,t,getEffectiveUILanguage,formatDate,formatTime,formatDateTime,formatNumber,formatCurrency,formatRelativeTime,formatBytes};}

@@ -1,0 +1,109 @@
+{
+  "app": {
+    "subtitle": "Desktop Web OS",
+    "aboutPanvo": "About Panvo"
+  },
+  "common": {
+    "ok": "OK",
+    "cancel": "Cancel",
+    "save": "Save",
+    "done": "Done",
+    "add": "Add",
+    "delete": "Delete",
+    "restore": "Restore",
+    "close": "Close",
+    "minimize": "Minimize",
+    "maximizeRestore": "Maximize / Restore",
+    "clear": "Clear",
+    "checking": "Checking…",
+    "loading": "Loading…",
+    "selectAll": "Select All",
+    "followSystem": "Follow System"
+  },
+  "topbar": {
+    "newWindow": "New Window",
+    "windowManager": "Window Manager",
+    "aiDrawer": "AI Drawer",
+    "store": "Panvo Store",
+    "downloads": "Downloads",
+    "settings": "Settings",
+    "widgets": "Manage Desktop Widgets",
+    "wallpaper": "Next Bing Wallpaper",
+    "theme": "Toggle Light / Dark",
+    "windowControls": "Window Controls"
+  },
+  "settings": {
+    "searchPlaceholder": "Search settings…",
+    "searchResults": "Search Results",
+    "noSearchMatch": "No settings matching \"{query}\"",
+    "tabs": {
+      "general": "General",
+      "appearance": "Appearance",
+      "desktop": "Desktop & Dock",
+      "network": "Network & Connection",
+      "browser": "Browser",
+      "extensions": "Extensions",
+      "ai": "AI Collab",
+      "notifications": "Notifications",
+      "privacy": "Privacy & Security",
+      "permissions": "Permissions",
+      "about": "About"
+    },
+    "general": {
+      "languageAndFonts": "Language & Fonts",
+      "interfaceLanguage": "Interface & Language",
+      "langSystem": "Follow System",
+      "langZhCN": "简体中文",
+      "langZhTW": "繁體中文",
+      "langEnUS": "English (US)",
+      "langLiveApplied": "Interface language updated live. Restart only if third-party extension popups need a reload.",
+      "langSwitchedToast": "Interface language updated",
+      "restartNow": "Restart Now",
+      "defaultWebFont": "Default Web Font",
+      "defaultFontSize": "Default Font Size",
+      "fontSystem": "System Default",
+      "fontSans": "PingFang Sans",
+      "fontSerif": "Songti Serif",
+      "fontMono": "SF Mono"
+    },
+    "network": {
+      "title": "Network & Connection",
+      "proxySection": "Proxy",
+      "currentProxyStatus": "Current Proxy Status",
+      "recheck": "Re-check",
+      "systemNetworkSettings": "System Network Settings",
+      "customProxyAddress": "Custom Proxy Address",
+      "customProxyPlaceholder": "Empty to follow system proxy, e.g. 127.0.0.1:7897",
+      "securitySection": "Security & Connection",
+      "secureDns": "Secure DNS (DoH)",
+      "dnsSystem": "Follow System",
+      "dnsAli": "AliDNS",
+      "dnsDnspod": "Tencent DNSPod",
+      "dnsCloudflare": "Cloudflare",
+      "dnsCustom": "Custom DoH",
+      "customDohUrl": "Custom DoH URL",
+      "httpsFirst": "Always Use HTTPS First",
+      "proxyManualPrefix": "Manual Proxy · {proxy}",
+      "proxySystemPrefix": "System · {summary}"
+    }
+  },
+  "trash": {
+    "title": "Trash",
+    "emptyAction": "Empty Trash",
+    "emptyState": "Trash is empty",
+    "extensionSub": "Browser Extension",
+    "untitledExtension": "Untitled Extension",
+    "confirmEmptyAll": "Permanently delete all items?",
+    "confirmEmptyWithExt": "Permanently delete all items? Trashed extensions will have all files and data removed."
+  },
+  "plural": {
+    "items_one": "{count} item",
+    "items_other": "{count} items",
+    "files_one": "{count} file",
+    "files_other": "{count} files",
+    "sites_one": "{count} site",
+    "sites_other": "{count} sites",
+    "selected_one": "{count} selected",
+    "selected_other": "{count} selected"
+  }
+}
