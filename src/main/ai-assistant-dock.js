@@ -120,6 +120,7 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
 function initAiAssistantDock(ctx, morphHooks = null) {
   const { WebContentsView, session, screen, nativeTheme } = require('electron');
   const slots = new Map();
+  let lastActiveExtId = '';
 
   async function captureSlotSnapshotQuick(slot, timeoutMs = 45) {
     try {
@@ -207,7 +208,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     const w = getOrbWidth(slot);
     const h = ORB_H;
     const idx = getSlotOrderIndex(slot.extId);
-    const museSlotOffset = ctx.isMuseAssistantEnabled?.() ? 1 : 0;
+    const museSlotOffset = (ctx.isMuseAssistantEnabled?.() || Boolean(ctx.extPopupMeta?.isMuse)) ? 1 : 0;
     const saved = slot.orbPos;
     const defX = Math.max(12, b.width - w - 12);
     const defY = Math.max(44, Math.min(b.height - h - 16, Math.round(b.height * 0.42) + ((idx + museSlotOffset) * (ORB_H + 8))));
@@ -415,6 +416,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     }
     slot.minimized = false;
     slot.unreadCount = 0;
+    lastActiveExtId = slot.extId;
     if (slot.avatarView && !slot.avatarView.webContents.isDestroyed()) {
       slot.avatarView.webContents.executeJavaScript('window.__setOrbUnread?.(0)').catch(() => {});
       try { slot.avatarView.setVisible(false); } catch {}
@@ -516,6 +518,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     const existing = slots.get(ext.id);
     if (existing && existing.contentView && !existing.contentView.webContents.isDestroyed()) {
       if (opts.prewarm) return { ok: true, prewarmed: true };
+      if (opts.toggle && !existing.minimized) return minimizeSlot(existing);
       return restoreSlot(existing);
     }
     const targetUrl = ext.sidePanelUrl || ext.popupUrl || '';
@@ -630,6 +633,18 @@ function initAiAssistantDock(ctx, morphHooks = null) {
       cwc.insertCSS(SIDE_PANEL_FULLBLEED_CSS + SCROLLBAR_CSS + BOTTOM_ROUND_CSS).catch(() => {});
       cwc.executeJavaScript(SIDE_PANEL_DE_INERT_JS).catch(() => {});
     };
+    cwc.on('will-navigate', (ev, navUrl) => {
+      const target = String(navUrl || '');
+      if (target.startsWith('panvo-ext://close')) {
+        ev.preventDefault();
+        const liveEntry = getAssistantEntry(slot.extId);
+        if (!liveEntry || liveEntry.keepAlive !== false) minimizeSlot(slot);
+        else closeAssistant(slot.extId, { animate: true });
+      } else if (target.startsWith('panvo-ext://minimize')) {
+        ev.preventDefault();
+        minimizeSlot(slot);
+      }
+    });
     cwc.on('dom-ready', applyContentStyle);
     cwc.on('did-finish-load', applyContentStyle);
     cwc.loadURL(boundInit.url).catch(() => {});
@@ -716,6 +731,22 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     return false;
   }
 
+  function getActiveSlotExtId() {
+    for (const slot of slots.values()) {
+      if (slot.contentView && !slot.contentView.webContents.isDestroyed() && slot.contentView.webContents.isFocused()) {
+        return slot.extId;
+      }
+    }
+    if (lastActiveExtId) {
+      const s = slots.get(lastActiveExtId);
+      if (s && !s.minimized && s.contentView && !s.contentView.webContents.isDestroyed()) return s.extId;
+    }
+    for (const slot of slots.values()) {
+      if (!slot.minimized && slot.contentView && !slot.contentView.webContents.isDestroyed()) return slot.extId;
+    }
+    return '';
+  }
+
   function repositionAll() {
     for (const slot of slots.values()) layoutSlot(slot);
   }
@@ -759,6 +790,7 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     onExtensionNotification,
     getOverlayViews,
     hasFocused,
+    getActiveSlotExtId,
     repositionAll,
     syncTheme,
     resetOnMainClosed,

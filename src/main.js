@@ -365,42 +365,29 @@ app.whenReady().then(async () => {
       }
     }
     const isBg = details?.active === false;
-    const isExtPage = String(u).startsWith('chrome-extension://');
-    const museExt = ctx.findMuseExtension?.();
-    const museId = String(museExt?.id || '').toLowerCase();
-    let openerUrl = '';
-    try {
-      const openerWc = details?.openerTab;
-      const senderWc = details?.sender;
-      openerUrl = String(
-        (openerWc && !openerWc.isDestroyed?.() ? openerWc.getURL?.() : '')
-        || (senderWc && !senderWc.isDestroyed?.() ? senderWc.getURL?.() : '')
-        || ''
-      ).toLowerCase();
-    } catch {}
-    const fromMuse = !!museId && (
-      openerUrl.startsWith(`chrome-extension://${museId}/`)
-      || (ctx.extPopupView && !ctx.extPopupView.webContents.isDestroyed() && String(ctx.extPopupView.webContents.getURL() || '').toLowerCase().startsWith(`chrome-extension://${museId}/`))
-    );
-    const isMuseLoginUrl = /(?:^|\.)(?:muse\.ai|museai\.com|ecto1\.ai|meta\.com|facebook\.com|instagram\.com)$/i;
-    let targetHost = '';
-    try { targetHost = new URL(u).hostname.toLowerCase(); } catch {}
-    const isMuseAuthOrHome = !!targetHost && isMuseLoginUrl.test(targetHost);
-    const profId = (isExtPage || !fromMuse || isMuseAuthOrHome) ? undefined : (ctx.getMuseProfileId?.() || undefined);
-    const isMuseAiTab = Boolean(fromMuse && profId && !isExtPage && !isMuseAuthOrHome);
-    const profObj = isMuseAiTab ? ((ctx.store?.profiles || []).find(p => p && p.id === profId) || null) : null;
-    const aiPart = isMuseAiTab ? (profObj?.partition || ('persist:cayo_prof_' + profId)) : undefined;
+    const tabAlloc = ctx.resolveExtensionTabContainer
+      ? ctx.resolveExtensionTabContainer(details)
+      : null;
+    const fromMuse = Boolean(tabAlloc?.isMuse);
+    const profId = tabAlloc?.profId || undefined;
+    const isAiTab = Boolean(tabAlloc?.isAiTab && profId);
+    const aiPart = isAiTab ? tabAlloc.aiPart : undefined;
     const deferMuseBlankReveal = fromMuse && (!u || u === 'about:blank');
     const newId = ctx.createWin(u, undefined, undefined, undefined, profId, {
-      aiManaged: isMuseAiTab,
+      aiManaged: isAiTab,
       partition: aiPart,
       extBackground: isBg || deferMuseBlankReveal,
       musePendingBlank: deferMuseBlankReveal,
       museWantReveal: deferMuseBlankReveal && !isBg,
-      museWantAiWindow: isMuseAiTab,
+      museWantAiWindow: isAiTab,
     });
     const nt = wins.get(newId);
-    if (isMuseAiTab && !deferMuseBlankReveal) {
+    if (isAiTab && nt) {
+      nt.aiOwnerClientId = tabAlloc.ownerClientId || (fromMuse ? 'muse' : '');
+      nt.aiOwnerClientName = tabAlloc.ownerClientName || (fromMuse ? 'Muse' : 'AI 助理');
+      nt.aiOwnerColor = tabAlloc.ownerColor || '#af52de';
+    }
+    if (isAiTab && !deferMuseBlankReveal) {
       ctx.promoteMuseAiWindow?.(newId, u);
     } else if (!isBg && !deferMuseBlankReveal && nt?.view?.webContents) {
       setTimeout(() => { ctx.closeUnpinnedExtPopup?.(); }, 40);
@@ -417,9 +404,9 @@ app.whenReady().then(async () => {
     t.aiManaged = true;
     t.aiPip = true;
     t.humanTakeover = false;
-    t.aiOwnerClientId = 'muse';
-    t.aiOwnerClientName = profObj?.name || 'Muse';
-    t.aiOwnerColor = profObj?.color || '#af52de';
+    t.aiOwnerClientId = t.aiOwnerClientId || profObj?.ownerClientId || (profId === 'muse' ? 'muse' : profId);
+    t.aiOwnerClientName = t.aiOwnerClientName || profObj?.name || (profId === 'muse' ? 'Muse' : 'AI 助理');
+    t.aiOwnerColor = t.aiOwnerColor || profObj?.color || '#af52de';
     t.aiPartition = part;
     try { ctx.mcpManager?.windowSurface?.initAiWindowSurface?.(t); } catch {}
     const loc = ctx.store?.settings?.mcp?.defaultWindowLocation === 'drawer' ? 'drawer' : 'desktop';

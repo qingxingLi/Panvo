@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
 
@@ -44,7 +45,7 @@ const origLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === 'electron') {
     return {
-      app: { getPath: () => '/tmp' },
+      app: { getPath: () => os.tmpdir() },
       BrowserWindow: class {},
       ipcMain: { handle: () => {} },
       session: { fromPartition: () => ({ extensions: { getAllExtensions: () => mockLoadedExtensions } }) },
@@ -489,5 +490,128 @@ test('settings network tab omits <small> helper notes and extension tabs fallbac
   const mv3Src = fs.readFileSync(path.join(__dirname, '..', 'src', 'mv3-compat-preload.js'), 'utf8');
   assert.ok(mv3Src.includes('isExtPageTab'), 'mv3-compat-preload must filter out extension pages from native tabs fallback');
   assert.ok(mv3Src.includes('!wantsNonHttp && !isMuseExt()'), 'mv3-compat-preload must prefer host tabs-query for non-Muse extensions');
+});
+
+test('Bug 1: resolveExtensionTabContainer routes any installed non-Muse extension to AI isolated container', () => {
+  const extId = 'abcdefghijkl1234567890';
+  mockLoadedExtensions = [{
+    id: extId,
+    name: 'Nanobrowser',
+    version: '0.3.0',
+    path: os.tmpdir(),
+    manifest: { name: 'Nanobrowser', version: '0.3.0', permissions: ['sidePanel'] },
+  }];
+  try {
+    const profiles = [];
+    const ctx = {
+      PARTITION: 'persist:test',
+      store: { settings: { museAssistant: { enabled: true, configured: true, assistants: [] } }, profiles },
+      saveStore: () => {},
+      sendMain: () => {},
+      findMuseExtension: () => null,
+      getActiveAiSlotExtId: () => extId,
+    };
+    initMuseAssistant(ctx);
+
+    // 1. Blank page opened by non-Muse extension via details.extension.id -> isolated AI container
+    const blankRes = ctx.resolveExtensionTabContainer({ url: 'about:blank', extension: { id: extId } });
+    assert.equal(blankRes.fromExtension, true);
+    assert.equal(blankRes.isAiTab, true);
+    assert.equal(blankRes.extensionId, extId);
+    assert.equal(blankRes.ownerClientId, 'ext_' + extId.slice(0, 12));
+    assert.ok(blankRes.profId && blankRes.profId.startsWith('ai_'), 'must allocate isolated ai_ profile');
+    assert.ok(blankRes.aiPart && blankRes.aiPart.startsWith('persist:'), 'must resolve isolated partition');
+
+    // 2. Normal webpage opened via openerTab chrome-extension:// URL -> isolated AI container
+    const openerRes = ctx.resolveExtensionTabContainer({
+      url: 'https://example.com',
+      openerTab: { getURL: () => `chrome-extension://${extId}/sidepanel.html` },
+    });
+    assert.equal(openerRes.isAiTab, true);
+    assert.equal(openerRes.profId, blankRes.profId);
+
+    // 3. Fallback via active AI dock slot when details omit extension/opener
+    const activeSlotRes = ctx.resolveExtensionTabContainer({ url: 'https://example.org' });
+    assert.equal(activeSlotRes.isAiTab, true);
+    assert.equal(activeSlotRes.extensionId, extId);
+
+    // 4. Extension own page & login-exempt domains stay out of AI isolated container
+    const ownPage = ctx.resolveExtensionTabContainer({ url: `chrome-extension://${extId}/options.html`, extension: { id: extId } });
+    assert.equal(ownPage.fromExtension, true);
+    assert.equal(ownPage.isAiTab, false);
+    assert.equal(ownPage.profId, undefined);
+
+    const loginPage = ctx.resolveExtensionTabContainer({ url: 'https://' + ['muse', 'ai'].join('.') + '/login', extension: { id: extId } });
+    assert.equal(loginPage.fromExtension, true);
+    assert.equal(loginPage.isAiTab, false);
+    assert.equal(loginPage.profId, undefined);
+
+    // 5. Uninstalled extension is rejected
+    const unknownExt = ctx.resolveExtensionTabContainer({ url: 'about:blank', extension: { id: 'uninstalled_ext_999' } });
+    assert.equal(unknownExt.fromExtension, false);
+    assert.equal(unknownExt.isAiTab, false);
+
+    // 6. Source contract: main.js delegates openExtensionTab container selection to resolveExtensionTabContainer
+    const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes('ctx.resolveExtensionTabContainer'), 'main.js openExtensionTab must call ctx.resolveExtensionTabContainer');
+    assert.ok(mainSrc.includes('nt.aiOwnerClientId'), 'main.js openExtensionTab must stamp aiOwnerClientId');
+  } finally {
+    mockLoadedExtensions = [];
+  }
+});
+
+test('Bug 2: closing two simultaneously open AI side panels minimizes both into staggered orbs', () => {
+  const children = [];
+  const extA = { id: 'ext_nano_a', name: 'Nanobrowser', sidePanelUrl: 'chrome-extension://ext_nano_a/sidepanel.html', isMuse: false };
+  const extB = { id: 'ext_sider_b', name: 'Sider', sidePanelUrl: 'chrome-extension://ext_sider_b/sidepanel.html', isMuse: false };
+  const ctx = {
+    PARTITION: 'persist:test',
+    store: { settings: { language: 'zh-CN' }, profiles: [] },
+    win: {
+      isDestroyed: () => false,
+      getContentBounds: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      contentView: {
+        addChildView: (v) => { if (!children.includes(v)) children.push(v); },
+        removeChildView: (v) => { const i = children.indexOf(v); if (i >= 0) children.splice(i, 1); },
+      },
+    },
+    getMuseConfig: () => ({
+      enabled: true,
+      configured: true,
+      assistants: [
+        { extensionId: 'ext_nano_a', name: 'Nanobrowser', enabled: true, keepAlive: true },
+        { extensionId: 'ext_sider_b', name: 'Sider', enabled: true, keepAlive: true },
+      ],
+    }),
+    isMuseAssistantEnabled: () => false,
+    resolveAssistantExtension: (id) => (id === 'ext_nano_a' ? extA : id === 'ext_sider_b' ? extB : null),
+  };
+
+  const dock = initAiAssistantDock(ctx);
+  dock.openAssistant(extA);
+  assert.equal(dock.getActiveSlotExtId(), 'ext_nano_a');
+  dock.openAssistant(extB);
+  assert.equal(dock.getActiveSlotExtId(), 'ext_sider_b');
+
+  // Trigger panvo-ext://close on both content views (simulating extension self-close)
+  const viewsA = children.filter(v => v._loadedUrls.some(u => u.includes('ext_nano_a')));
+  const viewsB = children.filter(v => v._loadedUrls.some(u => u.includes('ext_sider_b')));
+  assert.equal(viewsA.length, 1);
+  assert.equal(viewsB.length, 1);
+
+  viewsA[0].webContents.emit('will-navigate', { preventDefault: () => {} }, 'panvo-ext://close');
+  viewsB[0].webContents.emit('will-navigate', { preventDefault: () => {} }, 'panvo-ext://close');
+
+  // Both slots must remain alive and minimize into 2 distinct staggered visible orbs
+  const visibleOrbs = dock.getOverlayViews().filter(v => v._visible);
+  assert.equal(visibleOrbs.length, 2, 'Both AI side panels must minimize independently into visible orbs');
+  const ys = visibleOrbs.map(o => o.getBounds().y);
+  assert.notEqual(ys[0], ys[1], 'Minimized orbs must be staggered vertically');
+  assert.equal(viewsA[0]._destroyed, false, 'extA contentView must stay alive');
+  assert.equal(viewsB[0]._destroyed, false, 'extB contentView must stay alive');
+
+  // Source contract: ext-side-panel.js routes non-Muse side panels to openAiAssistantSlot
+  const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ext-side-panel.js'), 'utf8');
+  assert.ok(panelSrc.includes('ctx.openAiAssistantSlot(liveExt, asstEntry'), 'ext-side-panel.js must route non-Muse side panels to multi-instance dock');
 });
 

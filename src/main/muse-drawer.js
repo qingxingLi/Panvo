@@ -158,6 +158,7 @@ function initMuseDrawer(ctx) {
     isMuseHostUrl: museOrb.isMuseHostUrl,
     getMuseOverlayViews: () => [...sidePanel.getMuseOverlayViews(), ...aiDock.getOverlayViews()],
     hasFocusedExtPopup: () => sidePanel.hasFocusedExtPopup() || aiDock.hasFocused(),
+    getActiveAiSlotExtId: aiDock.getActiveSlotExtId,
     focusExtPopupIfAlive: sidePanel.focusExtPopupIfAlive,
     ensureMuseGatewayAttachedIfOpen: cmdChannel.ensureMuseGatewayAttachedIfOpen,
     repositionMuseViews: () => { sidePanel.repositionMuseViews(); aiDock.repositionAll(); },
