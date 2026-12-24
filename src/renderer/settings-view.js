@@ -21,6 +21,7 @@ const SHORTCUT_DEFS=[
   ['star-current','收藏到桌面','CmdOrCtrl+D'],
   ['reopen-tab','恢复关闭标签','Shift+CmdOrCtrl+T'],
   ['find','页内查找','CmdOrCtrl+F'],
+  ['toggle-ai-agent','打开 / 关闭 AI 助理侧边栏','Shift+CmdOrCtrl+A'],
 ];
 function formatAccelDisplay(accel){
   if(!accel)return '未设置';
@@ -117,6 +118,7 @@ const SET_SEARCH_INDEX=[
   {tab:'browser',title:'已定制站点管理',desc:'集中查看与重置所有独立配置过的网站',kw:'站点 管理 独立 设置 重置 缩放 代理'},
   {tab:'browser',title:'Chromium 内核与登录态',desc:'查看内核版本与本地 Cookie 存储',kw:'浏览器 内核 chrome chromium cookie 登录'},
   {tab:'extensions',title:'拓展插件管理',desc:'已安装 Chrome 扩展列表、网站权限、顶栏固定与快捷键管理',kw:'插件 扩展 拓展 chrome extension 权限 固定 快捷键'},
+  {tab:'ai',sub:'ai-agent',title:'内置 AI 助理',desc:'绑定自己的 API Key（DeepSeek / OpenAI / Claude / Gemini / Ollama 及中转站）、温度、最大步数与侧边栏快捷键',kw:'ai 助理 内置 agent deepseek openai claude gemini ollama api key base url 模型 快捷键 侧边栏'},
   {tab:'ai',sub:'ai-muse',title:'AI 插件助理',desc:'选择已安装的 AI 扩展插件、专属 AI 隔离容器、快捷键与窗口尺寸',kw:'ai 插件 助理 扩展 隔离容器 gateway 快捷键 抽屉 状态栏'},
   {tab:'ai',title:'AI 协同与本地 MCP 服务',desc:'内置本地 MCP 连接器、AI 独立隔离容器、Cursor / Claude 接入配置与人工接管',kw:'ai mcp 协同 agent 隔离容器 cursor claude gemini 自动化 人工接管 token 端口'},
   {tab:'notifications',title:'网页实时通知与提醒方式',desc:'横幅 / 提醒 / 无、提示音、消息预览、勿扰模式与角标控制',kw:'通知 提醒 横幅 声音 角标 勿扰 预览 实时 消息 notification alert'},
@@ -644,6 +646,86 @@ function settingsPane(){
   }
 
   if(setTab==='ai'){
+    if(setSubPage==='ai-agent'){
+      const scVal=(s.shortcuts&&s.shortcuts['toggle-ai-agent'])||'Shift+CmdOrCtrl+A';
+      return `${setSubHeader(setTabLabel('ai','AI 协同'),t('agent.configTitle'))}
+        <div class="set-sec">${esc(t('agent.configSection'))}</div>
+        <div class="setgroup">
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('agent.providerLabel'))}</span><div class="sp"></div>
+            <div class="set-ctl">
+              <select class="set-sel" id="ag-cfg-provider">
+                <option value="deepseek">DeepSeek</option>
+                <option value="openai">OpenAI</option>
+                <option value="anthropic">Anthropic (Claude)</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="ollama">Ollama (Local)</option>
+                <option value="custom">Custom (OpenAI Compatible)</option>
+              </select>
+            </div>
+          </div>
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('agent.baseUrlLabel'))}</span><div class="sp"></div>
+            <div class="set-ctl"><input class="set-in" id="ag-cfg-baseurl" placeholder="${esc(t('agent.baseUrlPlaceholder'))}" style="width:250px"></div>
+          </div>
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('agent.modelLabel'))}</span><div class="sp"></div>
+            <div class="set-ctl"><input class="set-in" id="ag-cfg-model" placeholder="${esc(t('agent.modelPlaceholder'))}" style="width:220px"></div>
+          </div>
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('agent.apiKeyLabel'))}</span><div class="sp"></div>
+            <div class="set-ctl" style="gap:6px">
+              <span class="set-val" id="ag-cfg-keyhint"></span>
+              <input class="set-in" id="ag-cfg-apikey" type="password" autocomplete="off" placeholder="${esc(t('agent.apiKeyPlaceholder'))}" style="width:180px">
+              <button type="button" class="btn pri sm" id="ag-cfg-savekey">${esc(t('agent.apiKeySave'))}</button>
+              <button type="button" class="btn sm" id="ag-cfg-clearkey" style="display:none">${esc(t('agent.apiKeyClear'))}</button>
+            </div>
+          </div>
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('agent.testConnection'))}</span><div class="sp"></div>
+            <div class="set-ctl" style="gap:8px">
+              <span class="set-val" id="ag-cfg-testres" style="max-width:260px"></span>
+              <button type="button" class="btn sm" id="ag-cfg-testbtn">${esc(t('agent.testConnection'))}</button>
+            </div>
+          </div>
+        </div>
+        <div class="set-sec">${esc(t('agent.configBehaviorSection'))}</div>
+        <div class="setgroup">
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('agent.temperatureLabel'))}</span><div class="sp"></div>
+            <div class="set-ctl">
+              <input type="range" id="ag-cfg-temp" min="0" max="1.5" step="0.1" value="0.2" style="width:130px">
+              <span class="set-val" id="ag-cfg-temp-v" style="width:36px;text-align:right;font-variant-numeric:tabular-nums">0.2</span>
+            </div>
+          </div>
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('agent.maxStepsLabel'))}</span><div class="sp"></div>
+            <div class="set-ctl"><input class="set-in" id="ag-cfg-maxsteps" type="number" min="1" max="40" value="12" style="width:88px;text-align:center"></div>
+          </div>
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('agent.assistantNameLabel'))}</span><div class="sp"></div>
+            <div class="set-ctl"><input class="set-in" id="ag-cfg-name" maxlength="24" value="Panvo AI" style="width:180px"></div>
+          </div>
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('agent.assistantAvatarLabel'))}</span><div class="sp"></div>
+            <div class="set-ctl">
+              <select class="set-sel" id="ag-cfg-avatar">
+                <option value="spark">${esc(t('agent.avatarSpark'))}</option>
+                <option value="orbit">${esc(t('agent.avatarOrbit'))}</option>
+                <option value="bot">${esc(t('agent.avatarBot'))}</option>
+                <option value="leaf">${esc(t('agent.avatarLeaf'))}</option>
+              </select>
+            </div>
+          </div>
+          <div class="setrow link" id="ag-cfg-sc-row">
+            <span class="set-lbl">${esc(t('agent.shortcutLabel'))}</span><div class="sp"></div>
+            <div class="set-ctl"><kbd>${esc(formatAccelDisplay(scVal))}</kbd><span class="chev">${svg('chevron-right',15)}</span></div>
+          </div>
+          <div class="setrow">
+            <span class="set-lbl" style="font-size:12px;color:var(--muted)">${esc(t('agent.isolationNotice'))}</span>
+          </div>
+        </div>`;
+    }
     if(setSubPage==='ai-muse'&&typeof renderMuseSettingsSubPage==='function')return renderMuseSettingsSubPage();
     if(setSubPage==='ai-windows'){
       return `${setSubHeader('AI 协同','活跃 AI 协同窗口')}
@@ -668,6 +750,13 @@ function settingsPane(){
     return `<h3>AI 协同</h3>
       <div class="set-sec">AI 助理</div>
       <div class="setgroup">
+        <div class="setrow link" data-sub="ai-agent">
+          <span class="set-lbl nowrap">${esc(t('agent.configTitle'))}</span><div class="sp"></div>
+          <div class="set-ctl" style="gap:8px">
+            <span class="set-val" id="agent-brief-status">${esc(t('agent.configUnconfigured'))}</span>
+            <span class="chev">${svg('chevron-right',15)}</span>
+          </div>
+        </div>
         <div class="setrow" id="muse-entry-row">
           <span class="set-lbl nowrap">AI 插件助理</span><div class="sp"></div>
           <div class="set-ctl" style="gap:8px">

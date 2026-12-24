@@ -198,6 +198,12 @@ for (const fileRel of ['src/main/ipc-extensions.js', 'src/main.js']) {
   }
 }
 
+// 6d. .gitattributes must exist and enforce *.js text eol=lf
+const gitattributes = readText('.gitattributes');
+if (!gitattributes || !/^\*\.js\s+text\s+eol=lf\b/m.test(gitattributes)) {
+  errors.push('[CI-EOL] 仓库根目录必须存在 .gitattributes 且锁定 `*.js text eol=lf`，防止 Windows 检出 CRLF 破坏正则测试');
+}
+
 // 7. Git-diff awareness: detect modified protected files and report active rule obligations
 function getChangedFiles() {
   const files = new Set();

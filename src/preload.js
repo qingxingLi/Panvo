@@ -187,6 +187,22 @@ contextBridge.exposeInMainWorld('api', {
   },
   focusDesktop: () => ipcRenderer.send('desktop:focus'),
   onMcpEvent: fn => ipcRenderer.on('mcp-event', (e, d) => fn(d)),
+  agentGetConfig: () => ipcRenderer.invoke('agent:get-config'),
+  agentSaveConfig: patch => ipcRenderer.invoke('agent:save-config', patch),
+  agentClearKey: () => ipcRenderer.invoke('agent:clear-key'),
+  agentTestConnection: override => ipcRenderer.invoke('agent:test-connection', override),
+  agentListSessions: () => ipcRenderer.invoke('agent:list-sessions'),
+  agentGetSession: sessionId => ipcRenderer.invoke('agent:get-session', sessionId),
+  agentCreateSession: title => ipcRenderer.invoke('agent:create-session', title),
+  agentDeleteSession: sessionId => ipcRenderer.invoke('agent:delete-session', sessionId),
+  agentFeedCurrentPage: () => ipcRenderer.invoke('agent:feed-current-page'),
+  agentSendMessage: payload => ipcRenderer.invoke('agent:send-message', payload),
+  agentStop: runId => ipcRenderer.invoke('agent:stop', runId),
+  onAgentEvent: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('agent-event', h);
+    return () => ipcRenderer.removeListener('agent-event', h);
+  },
   checkUpdate: opts => ipcRenderer.invoke('app:check-update', opts),
   getUpdateState: () => ipcRenderer.invoke('app:update-state'),
   skipUpdateVersion: ver => ipcRenderer.invoke('app:skip-update', ver),

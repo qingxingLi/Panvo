@@ -217,6 +217,7 @@ const { initSessions } = require('./main/sessions');
 const { initWindows } = require('./main/windows');
 const { initWinTray } = require('./main/win-tray');
 const { initMuseAssistant } = require('./main/muse-assistant');
+const { initPanvoAgent } = require('./main/panvo-agent');
 const { initIpc } = require('./main/ipc');
 
 const ctx = {
@@ -282,6 +283,7 @@ initSessions(ctx);
 initWindows(ctx);
 initWinTray(ctx);
 initMuseAssistant(ctx);
+initPanvoAgent(ctx);
 initIpc(ctx);
 
 app.whenReady().then(async () => {
@@ -771,6 +773,7 @@ app.whenReady().then(async () => {
   }, 25000).unref?.();
   app.on('before-quit', () => {
     ctx.isQuitting = true;
+    try { ctx.panvoAgent?.stopAll?.(); } catch {}
     try { ctx.unregisterExtGlobalShortcuts?.(); } catch {}
     try { ctx.destroyWinTray?.(); } catch {}
     try { ctx.teardownCmdChannelView?.(); } catch {}

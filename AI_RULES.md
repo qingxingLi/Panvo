@@ -14,6 +14,8 @@
 | **R-SYNTAX-01** | **全量语法覆盖**：`src/` 下新增的任何 `.js` 文件必须同步加入 `package.json` 的 `lint:syntax`，杜绝漏检。 | `src/**/*.js`, `package.json` | `scripts/check-standards.js`<br>`npm run lint:syntax` |
 | **R-TEST-01** | **Node 20 异步超时测试事件循环保活**：任何调用 `withCmdTimeout`、`capturePageSnapshot`、`captureAxSnapshot` 或使用 `new Promise(() => {})` 等待 `.unref()` 定时器的测试文件，必须引入并使用 `tests/_test-helpers.js` 的 `withNodeKeepAlive()`，避免 Node 20 事件循环提前排空导致用例被 `cancelled`。 | `tests/_test-helpers.js`<br>`tests/**/*.test.js` | `scripts/check-standards.js`<br>`npm test` |
 | **R-ID-01** | **禁止返回伪造 `tabId` / `winId` 伪装成功**：扩展与窗口创建/查询接口严禁使用 `Date.now()`、`Math.random()` 或 `-1` 伪造 `tab.id` / `winId` 返回 `{ ok: true }`；无法拿到真实 `webContents.id` 时必须明确返回 `{ ok: false, error }`。 | `src/main.js`<br>`src/main/ipc-extensions.js` | `scripts/check-standards.js`<br>`tests/muse-multi-assistant.test.js` |
+| **R-SEC-01** | **API Key 零明文与零日志泄露**：内置 AI 助理的 API Key 必须通过 Electron `safeStorage` 加密存储，禁止明文写入磁盘、禁止进入控制台/文件日志、禁止出现在审计日志或截图上下文中，返回给渲染层时仅允许脱敏状态（`hasKey` / `keyHint`）。 | `src/main/agent-providers.js`<br>`src/main/panvo-agent.js` | `scripts/check-standards.js`<br>`tests/panvo-agent.test.js` |
+| **R-AGENT-01** | **内置 AI 助理工具权限不可绕过**：内置 AI 助理所有浏览器工具调用必须经由 `mcpManager.handleToolCall`，严格复用 `allow`/`ask`/`off` 三态权限分级与确认弹窗，禁止直接调用 `chrome.debugger`、禁止注入个人窗口脚本、禁止绕过 `eval` 确认弹窗。 | `src/main/panvo-agent.js` | `scripts/check-standards.js`<br>`tests/panvo-agent.test.js` |
 
 ## 2. 发布前必过门禁（不可跳过）
 
