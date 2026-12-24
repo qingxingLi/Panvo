@@ -326,7 +326,7 @@ async function run() {
       };
     });
 
-    // 5. Restore LTR + zh-CN and dark theme
+    // 5. Restore LTR + zh-CN and switch to dark theme via real theme API
     await cdp.eval(() => {
       document.documentElement.dir = 'ltr';
       const sel = document.getElementById('set-lang');
@@ -334,9 +334,19 @@ async function run() {
         sel.value = 'zh-CN';
         sel.dispatchEvent(new Event('change', { bubbles: true }));
       }
-      document.body.classList.add('dark');
     });
-    await sleep(400);
+    await sleep(350);
+    await cdp.eval(async () => {
+      if (typeof setAppThemeMode === 'function') {
+        await setAppThemeMode('dark');
+      } else if (typeof applyTheme === 'function') {
+        applyTheme(true);
+      } else {
+        document.body.classList.add('dark');
+      }
+    });
+    await cdp.waitFor(() => document.body.classList.contains('dark'), 5000);
+    await sleep(300);
 
     await captureAndVerify('05-settings-dark', async () => {
       const isDark = await cdp.eval(() => document.body.classList.contains('dark'));

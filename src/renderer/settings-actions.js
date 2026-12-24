@@ -355,8 +355,9 @@ function wireSettingsPane(body){
   if(langRelaunchBtn)langRelaunchBtn.onclick=()=>{api.relaunchApp?.();};
   if(langSel)langSel.onchange=async()=>{
     store.settings.language=langSel.value;
-    if(langRestartRow)langRestartRow.style.display='';
     applyUILanguage(body);
+    const nextRestartRow=body.querySelector('#set-lang-restart-row');
+    if(nextRestartRow)nextRestartRow.style.display='';
     await save();
     toast(t('settings.general.langSwitchedToast'));
   };
