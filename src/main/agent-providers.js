@@ -107,6 +107,36 @@ function normalizeBaseUrl(rawUrl, fallbackUrl = '') {
   return s;
 }
 
+function normalizeProviderKeys(rawKeys = {}, fallbackProvider = '', fallbackEncrypted = '', fallbackHint = '') {
+  const out = {};
+  if (rawKeys && typeof rawKeys === 'object') {
+    for (const [pid, val] of Object.entries(rawKeys)) {
+      if (!PROVIDER_PRESETS[pid] || !val || typeof val !== 'object') continue;
+      const enc = typeof val.encryptedApiKey === 'string' && val.encryptedApiKey.startsWith('enc:v1:')
+        ? val.encryptedApiKey
+        : '';
+      if (enc) {
+        out[pid] = {
+          encryptedApiKey: enc,
+          keyHint: String(val.keyHint || '').slice(0, 24),
+        };
+      }
+    }
+  }
+  if (fallbackProvider && PROVIDER_PRESETS[fallbackProvider] && !out[fallbackProvider]) {
+    const enc = typeof fallbackEncrypted === 'string' && fallbackEncrypted.startsWith('enc:v1:')
+      ? fallbackEncrypted
+      : '';
+    if (enc) {
+      out[fallbackProvider] = {
+        encryptedApiKey: enc,
+        keyHint: String(fallbackHint || '').slice(0, 24),
+      };
+    }
+  }
+  return out;
+}
+
 function normalizeAgentConfig(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const provider = PROVIDER_PRESETS[src.provider] ? src.provider : DEFAULT_AGENT_CONFIG.provider;
@@ -132,10 +162,10 @@ function normalizeAgentConfig(raw = {}) {
   const memoryEnabled = src.memoryEnabled !== undefined ? Boolean(src.memoryEnabled) : DEFAULT_AGENT_CONFIG.memoryEnabled;
   const streamingEffect = src.streamingEffect !== undefined ? Boolean(src.streamingEffect) : DEFAULT_AGENT_CONFIG.streamingEffect;
   const autoAttachPage = src.autoAttachPage !== undefined ? Boolean(src.autoAttachPage) : DEFAULT_AGENT_CONFIG.autoAttachPage;
-  const encryptedApiKey = typeof src.encryptedApiKey === 'string' && src.encryptedApiKey.startsWith('enc:v1:')
-    ? src.encryptedApiKey
-    : '';
-  const keyHint = encryptedApiKey ? String(src.keyHint || '').slice(0, 24) : '';
+  const providerKeys = normalizeProviderKeys(src.providerKeys, provider, src.encryptedApiKey, src.keyHint);
+  const activeKeyObj = providerKeys[provider] || null;
+  const encryptedApiKey = activeKeyObj ? activeKeyObj.encryptedApiKey : '';
+  const keyHint = activeKeyObj ? activeKeyObj.keyHint : '';
   return {
     provider,
     baseUrl,
@@ -152,6 +182,7 @@ function normalizeAgentConfig(raw = {}) {
     autoAttachPage,
     encryptedApiKey,
     keyHint,
+    providerKeys,
   };
 }
 
@@ -272,6 +303,42 @@ function safeParseArgs(jsonStr) {
   }
 }
 
+function convertUserContentToAnthropic(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return String(content || '');
+  const blocks = [];
+  for (const part of content) {
+    if (!part) continue;
+    if (part.type === 'text') {
+      const txt = String(part.text || '');
+      if (txt) blocks.push({ type: 'text', text: txt });
+    } else if (part.type === 'image_url' && typeof part.image_url?.url === 'string') {
+      const m = part.image_url.url.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/i);
+      if (m) {
+        blocks.push({
+          type: 'image',
+          source: { type: 'base64', media_type: m[1].toLowerCase(), data: m[2] },
+        });
+      }
+    }
+  }
+  return blocks.length ? blocks : '';
+}
+
+function pushMergedAnthropicUser(out, blocksOrText) {
+  const toBlocks = (val) => {
+    if (Array.isArray(val)) return val;
+    const s = String(val || '');
+    return s ? [{ type: 'text', text: s }] : [];
+  };
+  const prev = out[out.length - 1];
+  if (prev && prev.role === 'user') {
+    prev.content = [...toBlocks(prev.content), ...toBlocks(blocksOrText)];
+    return;
+  }
+  out.push({ role: 'user', content: blocksOrText });
+}
+
 function convertMessagesToAnthropic(messages = []) {
   let system = '';
   const out = [];
@@ -282,7 +349,7 @@ function convertMessagesToAnthropic(messages = []) {
       continue;
     }
     if (m.role === 'user') {
-      out.push({ role: 'user', content: String(m.content || '') });
+      pushMergedAnthropicUser(out, convertUserContentToAnthropic(m.content));
       continue;
     }
     if (m.role === 'assistant') {
@@ -302,14 +369,11 @@ function convertMessagesToAnthropic(messages = []) {
       continue;
     }
     if (m.role === 'tool') {
-      out.push({
-        role: 'user',
-        content: [{
-          type: 'tool_result',
-          tool_use_id: m.tool_call_id,
-          content: String(m.content || ''),
-        }],
-      });
+      pushMergedAnthropicUser(out, [{
+        type: 'tool_result',
+        tool_use_id: m.tool_call_id,
+        content: String(m.content || ''),
+      }]);
     }
   }
   return { system, messages: out };
@@ -693,6 +757,7 @@ module.exports = {
   decryptApiKey,
   scrubSecretFromText,
   classifyProviderError,
+  convertMessagesToAnthropic,
   streamChatCompletion,
   testProviderConnection,
   fetchProviderModels,

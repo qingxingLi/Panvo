@@ -177,7 +177,7 @@ function createAgentOrchestrator({
         }
       }
     }
-    if (imageParts.length && cfg.provider !== 'anthropic') {
+    if (imageParts.length) {
       messages.push({
         role: 'user',
         content: [{ type: 'text', text: finalUserContent }, ...imageParts],
@@ -342,6 +342,33 @@ function createAgentOrchestrator({
   return { runTurn, stopRun, hasActiveRuns: () => activeRuns.size > 0 };
 }
 
+function selectFeedableWindow(wins, { focusedId = null, lastWinOrderKey = '' } = {}) {
+  if (!wins || typeof wins.get !== 'function') return null;
+  const orderedIds = String(lastWinOrderKey || '')
+    .split(',')
+    .map(s => Number(s.trim()))
+    .filter(n => Number.isFinite(n) && n > 0)
+    .reverse();
+  const allIds = [...(wins.keys?.() || [])].reverse();
+  const candidates = [];
+  if (focusedId) candidates.push(focusedId);
+  for (const id of orderedIds) {
+    if (!candidates.includes(id)) candidates.push(id);
+  }
+  for (const id of allIds) {
+    if (!candidates.includes(id)) candidates.push(id);
+  }
+  for (const id of candidates) {
+    const entry = wins.get(id);
+    if (!entry || entry.aiManaged || entry.incognito || entry.hiddenGateway || entry._musePendingBlank) continue;
+    const wc = entry.view?.webContents;
+    if (!wc || wc.isDestroyed?.()) continue;
+    const u = String(wc.getURL?.() || entry.url || '');
+    if (/^https?:\/\//i.test(u)) return entry;
+  }
+  return null;
+}
+
 function initPanvoAgent(ctx) {
   function getRawAgentConfig() {
     return normalizeAgentConfig(ctx.store?.settings?.panvoAgent || {});
@@ -352,8 +379,10 @@ function initPanvoAgent(ctx) {
       ctx.store.settings = {};
     }
     const prevOrbPos = ctx.store.settings.panvoAgent?.orbPos;
+    const prevPanelBounds = ctx.store.settings.panvoAgent?.panelBounds;
     ctx.store.settings.panvoAgent = normalizeAgentConfig(nextCfg);
     if (prevOrbPos) ctx.store.settings.panvoAgent.orbPos = prevOrbPos;
+    if (prevPanelBounds) ctx.store.settings.panvoAgent.panelBounds = prevPanelBounds;
     try { ctx.saveStore?.(); } catch {}
     return ctx.store.settings.panvoAgent;
   }
@@ -481,7 +510,7 @@ function initPanvoAgent(ctx) {
     return {
       ok: true,
       theme: ctx.store?.settings?.theme || 'auto',
-      lang: ctx.store?.settings?.lang || 'system',
+      lang: ctx.store?.settings?.language || ctx.store?.settings?.lang || 'system',
     };
   });
 
@@ -499,8 +528,14 @@ function initPanvoAgent(ctx) {
   ipcMain.handle('agent:save-config', (e, patch = {}) => {
     assertAgentSender(e);
     const cur = getRawAgentConfig();
-    const next = { ...cur };
-    if (typeof patch.provider === 'string') next.provider = patch.provider;
+    const next = { ...cur, providerKeys: { ...(cur.providerKeys || {}) } };
+    if (typeof patch.provider === 'string' && patch.provider !== cur.provider) {
+      next.provider = patch.provider;
+      next.encryptedApiKey = '';
+      next.keyHint = '';
+    } else if (typeof patch.provider === 'string') {
+      next.provider = patch.provider;
+    }
     if (typeof patch.baseUrl === 'string') next.baseUrl = patch.baseUrl;
     if (typeof patch.model === 'string') next.model = patch.model;
     if (patch.temperature !== undefined) next.temperature = patch.temperature;
@@ -516,6 +551,8 @@ function initPanvoAgent(ctx) {
     if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
       const enc = encryptApiKey(patch.apiKey.trim(), safeStorage);
       if (!enc.ok) return { ok: false, errorCode: enc.errorCode, error: enc.error };
+      const targetProvider = PROVIDER_PRESETS[next.provider] ? next.provider : cur.provider;
+      next.providerKeys[targetProvider] = { encryptedApiKey: enc.encrypted, keyHint: enc.keyHint };
       next.encryptedApiKey = enc.encrypted;
       next.keyHint = enc.keyHint;
     }
@@ -527,7 +564,9 @@ function initPanvoAgent(ctx) {
   ipcMain.handle('agent:clear-key', (e) => {
     assertAgentSender(e);
     const cur = getRawAgentConfig();
-    const saved = saveRawAgentConfig({ ...cur, encryptedApiKey: '', keyHint: '' });
+    const nextKeys = { ...(cur.providerKeys || {}) };
+    delete nextKeys[cur.provider];
+    const saved = saveRawAgentConfig({ ...cur, providerKeys: nextKeys, encryptedApiKey: '', keyHint: '' });
     try { ctx.syncAgentOrb?.(); } catch {}
     return { ok: true, config: toPublicAgentConfig(saved) };
   });
@@ -536,11 +575,12 @@ function initPanvoAgent(ctx) {
     assertAgentSender(e);
     const cur = getRawAgentConfig();
     const cfg = override && typeof override === 'object'
-      ? normalizeAgentConfig({ ...cur, ...override })
+      ? normalizeAgentConfig({ ...cur, ...override, encryptedApiKey: '', keyHint: '' })
       : cur;
+    const savedEnc = cur.providerKeys?.[cfg.provider]?.encryptedApiKey || (cfg.provider === cur.provider ? cur.encryptedApiKey : '');
     const rawKey = (override && typeof override.apiKey === 'string' && override.apiKey.trim())
       ? override.apiKey.trim()
-      : decryptApiKey(cur.encryptedApiKey, safeStorage);
+      : decryptApiKey(savedEnc, safeStorage);
     return await testProviderConnection({ config: cfg, apiKey: rawKey });
   });
 
@@ -548,11 +588,12 @@ function initPanvoAgent(ctx) {
     assertAgentSender(e);
     const cur = getRawAgentConfig();
     const cfg = override && typeof override === 'object'
-      ? normalizeAgentConfig({ ...cur, ...override })
+      ? normalizeAgentConfig({ ...cur, ...override, encryptedApiKey: '', keyHint: '' })
       : cur;
+    const savedEnc = cur.providerKeys?.[cfg.provider]?.encryptedApiKey || (cfg.provider === cur.provider ? cur.encryptedApiKey : '');
     const rawKey = (override && typeof override.apiKey === 'string' && override.apiKey.trim())
       ? override.apiKey.trim()
-      : decryptApiKey(cur.encryptedApiKey, safeStorage);
+      : decryptApiKey(savedEnc, safeStorage);
     return await fetchProviderModels({ config: cfg, apiKey: rawKey });
   });
 
@@ -640,32 +681,10 @@ function initPanvoAgent(ctx) {
 
   ipcMain.handle('agent:feed-current-page', async (e) => {
     assertAgentSender(e);
-    const orderedIds = String(ctx.lastWinOrderKey || '')
-      .split(',')
-      .map(s => Number(s.trim()))
-      .filter(n => Number.isFinite(n) && n > 0)
-      .reverse();
-    const allIds = [...(ctx.wins?.keys?.() || [])].reverse();
-    const candidates = [];
-    if (ctx.focusedId) candidates.push(ctx.focusedId);
-    for (const id of orderedIds) {
-      if (!candidates.includes(id)) candidates.push(id);
-    }
-    for (const id of allIds) {
-      if (!candidates.includes(id)) candidates.push(id);
-    }
-
-    let targetEntry = null;
-    for (const id of candidates) {
-      const entry = ctx.wins?.get?.(id);
-      const wc = entry?.view?.webContents;
-      if (!wc || wc.isDestroyed()) continue;
-      const u = String(wc.getURL?.() || entry.url || '');
-      if (/^https?:\/\//i.test(u)) {
-        targetEntry = entry;
-        break;
-      }
-    }
+    const targetEntry = selectFeedableWindow(ctx.wins, {
+      focusedId: ctx.focusedId,
+      lastWinOrderKey: ctx.lastWinOrderKey,
+    });
 
     if (!targetEntry) {
       if (typeof ctx.runMuseAction === 'function') {
@@ -777,6 +796,7 @@ module.exports = {
   ALLOWED_AGENT_TOOLS,
   PERSONA_INSTRUCTIONS,
   buildOpenAiToolsFromMcp,
+  selectFeedableWindow,
   createAgentOrchestrator,
   initPanvoAgent,
 };

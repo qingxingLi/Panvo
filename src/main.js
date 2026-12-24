@@ -305,6 +305,7 @@ app.whenReady().then(async () => {
     ctx.syncDockIcon(dark);
     ctx.syncViewsBackground(dark);
     ctx.syncMuseTheme?.(dark);
+    ctx.syncAgentUiPrefs?.();
     if (ctx._lastSyncedThemeDark !== dark) {
       ctx._lastSyncedThemeDark = dark;
       ctx.syncAllTabsTheme(dark);

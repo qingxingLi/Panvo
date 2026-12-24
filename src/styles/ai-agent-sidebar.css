@@ -1,8 +1,10 @@
 /* Panvo Built-in AI Personal Assistant — Ant Design X (RICH Paradigm) + Traffic-Light Liquid Glass */
 #at-ai-agent{position:relative}
 #at-ai-agent .ag-robot-svg,#at-ai-agent .ag-custom-av-img{width:18px;height:18px;border-radius:5px}
-#at-ai-agent.active{background:rgba(0,122,255,.15);color:var(--acc,#007aff)}
-body.dark #at-ai-agent.active{background:rgba(10,132,255,.22);color:#5eb0ff}
+#app-topbar #at-ai-agent.active{background:rgba(255,255,255,.94);color:var(--acc,#007aff);box-shadow:0 2px 6px rgba(0,0,0,.18),inset 0 1px 0 #fff}
+#app-topbar #at-ai-agent.active:hover{background:#fff}
+body.dark #app-topbar #at-ai-agent.active{background:rgba(255,255,255,.92);color:#007aff;box-shadow:0 2px 8px rgba(0,0,0,.35),inset 0 1px 0 #fff}
+body.dark #app-topbar #at-ai-agent.active:hover{background:#fff}
 
 /* Standalone Native WebContentsView Panel Document */
 html:has(body.ag-panel-doc),body.ag-panel-doc{
@@ -39,11 +41,11 @@ html:has(body.ag-panel-doc),body.ag-panel-doc{
 }
 .ag-panel-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 
-/* Desktop Floating Avatar Pill (Exact Muse Orb Size: 124x38, z-index 291) */
+/* Desktop Floating Avatar Pill (Hug Contents: 78–156x38, z-index 291) */
 .ag-desktop-pill{
   position:fixed;right:12px;bottom:98px;z-index:291;
-  min-width:124px;height:38px;box-sizing:border-box;
-  display:none;align-items:center;gap:7px;padding:4px 12px 4px 4px;border-radius:19px;
+  min-width:78px;max-width:156px;height:38px;box-sizing:border-box;
+  display:none;align-items:center;gap:6px;padding:4px 11px 4px 4px;border-radius:19px;
   background:rgba(58,54,48,.86);border:1px solid rgba(255,255,255,.22);
   box-shadow:0 8px 24px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.16);
   color:#fff;cursor:pointer;user-select:none;
@@ -308,22 +310,27 @@ body.dark .ag-sess-item.active{background:rgba(22,119,255,.22);color:#7cc0ff}
 }
 .ag-sess-op:hover{background:rgba(15,23,42,.08);color:var(--ink,#0f172a)}
 .ag-sess-op.del:hover{background:rgba(239,68,68,.15);color:#dc2626}
+.ag-sess-item.renaming .ag-sess-time,.ag-sess-item.renaming .ag-sess-ops{display:none!important}
+.ag-sess-rename-in{flex:1;min-width:0;height:24px;padding:0 7px;border-radius:6px;border:1px solid #1677ff;background:#fff;color:var(--ink,#0f172a);font:inherit;font-size:12px;outline:0}
+body.dark .ag-sess-rename-in{background:#1e222c;color:#f1f5f9;border-color:#60a5fa}
+#ag-btn-clear-all.confirming{background:rgba(239,68,68,.16);color:#dc2626}
+body.dark #ag-btn-clear-all.confirming{background:rgba(239,68,68,.26);color:#f87171}
 
 /* ==========================================================================
    3. Awakening (Welcome + Prompts) & Dynamic Message Stream
    ========================================================================== */
 .ag-messages{
-  flex:1;min-height:0;overflow-y:auto;padding:10px 14px 16px;
+  flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:10px 14px 16px;
   display:flex;flex-direction:column;gap:12px;
   overflow-wrap:anywhere;word-break:break-word;
   overscroll-behavior:contain;
+  overflow-anchor:none;
   -webkit-overflow-scrolling:touch;
-  contain:layout style;
 }
 .ag-messages::-webkit-scrollbar{width:5px}
 .ag-messages::-webkit-scrollbar-thumb{background:rgba(120,105,85,.18);border-radius:999px}
 body.dark .ag-messages::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16)}
-.ag-awakening{margin:auto 0 8px;display:flex;flex-direction:column;gap:10px}
+.ag-awakening{margin:auto 0 8px;display:flex;flex-direction:column;gap:10px;flex-shrink:0}
 
 .ag-welcome{
   position:relative;overflow:hidden;display:flex;flex-direction:column;gap:10px;
@@ -401,7 +408,7 @@ body.dark .ag-prompt-ico.emerald{background:rgba(52,211,153,.2);color:#6ee7b7}
 
 /* Bubbles + Think + Actions */
 @keyframes agBubbleIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
-.ag-msg{display:flex;gap:8px;max-width:100%;opacity:1;contain:layout style}
+.ag-msg{display:flex;gap:8px;max-width:100%;opacity:1;flex-shrink:0}
 .ag-msg-av .ag-robot-svg *{animation:none!important}
 .ag-msg.live{animation:none}
 .ag-msg.user{flex-direction:column;align-items:flex-end;gap:4px}
@@ -481,6 +488,14 @@ body.dark .ag-act-btn:hover{background:rgba(255,255,255,.1);color:#fff}
 body.dark .ag-bubble blockquote{background:rgba(22,119,255,.12);color:#cbd5e1}
 .ag-bubble .ag-md-hr{border:0;height:1px;background:rgba(15,23,42,.1);margin:8px 0}
 body.dark .ag-bubble .ag-md-hr{background:rgba(255,255,255,.12)}
+.ag-md-table-wrap{margin:7px 0;overflow-x:auto;border-radius:9px;border:1px solid rgba(15,23,42,.09)}
+body.dark .ag-md-table-wrap{border-color:rgba(255,255,255,.12)}
+.ag-md-table{width:100%;border-collapse:collapse;font-size:11.8px;line-height:1.45}
+.ag-md-table th,.ag-md-table td{padding:5px 8px;text-align:start;border-bottom:1px solid rgba(15,23,42,.07)}
+.ag-md-table th{font-weight:600;background:rgba(15,23,42,.04)}
+.ag-md-table tr:last-child td{border-bottom:0}
+body.dark .ag-md-table th{background:rgba(255,255,255,.06)}
+body.dark .ag-md-table th,body.dark .ag-md-table td{border-bottom-color:rgba(255,255,255,.08)}
 .ag-bubble ul,.ag-bubble ol{margin:4px 0 7px;padding-inline-start:18px}
 .ag-bubble li{margin:2px 0}
 .ag-bubble code{

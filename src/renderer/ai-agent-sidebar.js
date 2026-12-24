@@ -232,46 +232,19 @@
 
     const modelSel = host.querySelector('#ag-model-sel');
     if (modelSel) {
-      const curProv = cfg.provider || 'deepseek';
-      const curModel = cfg.model || '';
-      const presets = Array.isArray(state.presets) ? state.presets : [];
-      let totalOpts = 0;
-      if (presets.length > 1) {
-        const groupsHtml = presets.map(p => {
-          const isCur = p.id === curProv;
-          const rawModels = (isCur && Array.isArray(state.liveModels) && state.liveModels.length)
-            ? state.liveModels
-            : (Array.isArray(p.models) ? p.models : []);
-          const models = isCur && curModel && !rawModels.includes(curModel) ? [curModel, ...rawModels] : rawModels;
-          if (!models.length) return '';
-          totalOpts += models.length;
-          return `<optgroup label="${escHtml(p.name || p.id)}">${models.map(m => `<option value="${escHtml(p.id + '::' + m)}">${escHtml(m)}</option>`).join('')}</optgroup>`;
-        }).filter(Boolean).join('');
-        if (totalOpts > 0) {
-          modelSel.innerHTML = groupsHtml;
-          const targetVal = curModel ? `${curProv}::${curModel}` : '';
-          if (targetVal && modelSel.querySelector(`option[value="${CSS.escape(targetVal)}"]`)) {
-            modelSel.value = targetVal;
-          }
-          modelSel.disabled = totalOpts <= 1;
-        } else {
-          modelSel.innerHTML = `<option value="">${escHtml(tr('agent.subtitle'))}</option>`;
-          modelSel.disabled = true;
-        }
+      const preset = (state.presets || []).find(p => p.id === (cfg.provider || 'deepseek'));
+      const baseList = (Array.isArray(state.liveModels) && state.liveModels.length)
+        ? state.liveModels
+        : (Array.isArray(preset?.models) ? preset.models : []);
+      const cur = cfg.model || '';
+      const opts = baseList.length ? (baseList.includes(cur) ? baseList : (cur ? [cur, ...baseList] : baseList)) : (cur ? [cur] : []);
+      if (opts.length) {
+        modelSel.innerHTML = opts.map(m => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join('');
+        modelSel.value = cur || opts[0];
+        modelSel.disabled = opts.length <= 1;
       } else {
-        const preset = presets.find(p => p.id === curProv);
-        const baseList = (Array.isArray(state.liveModels) && state.liveModels.length)
-          ? state.liveModels
-          : (Array.isArray(preset?.models) ? preset.models : []);
-        const opts = baseList.length ? (baseList.includes(curModel) ? baseList : (curModel ? [curModel, ...baseList] : baseList)) : (curModel ? [curModel] : []);
-        if (opts.length) {
-          modelSel.innerHTML = opts.map(m => `<option value="${escHtml(curProv + '::' + m)}">${escHtml(m)}</option>`).join('');
-          modelSel.value = `${curProv}::${curModel || opts[0]}`;
-          modelSel.disabled = opts.length <= 1;
-        } else {
-          modelSel.innerHTML = `<option value="">${escHtml(tr('agent.subtitle'))}</option>`;
-          modelSel.disabled = true;
-        }
+        modelSel.innerHTML = `<option value="">${escHtml(tr('agent.subtitle'))}</option>`;
+        modelSel.disabled = true;
       }
     }
   }
@@ -295,10 +268,93 @@
     );
   }
 
+  let autoScrollRaf = 0;
+  let streamRenderRaf = 0;
+
+  function cancelAutoScroll() {
+    if (autoScrollRaf) {
+      cancelAnimationFrame(autoScrollRaf);
+      autoScrollRaf = 0;
+    }
+  }
+
+  function scrollMessagesToBottom(msgBox) {
+    if (!msgBox || state.userScrolledUp) return;
+    msgBox.scrollTop = msgBox.scrollHeight;
+    cancelAutoScroll();
+    autoScrollRaf = requestAnimationFrame(() => {
+      autoScrollRaf = 0;
+      if (!state.userScrolledUp) msgBox.scrollTop = msgBox.scrollHeight;
+      updateScrollFab();
+    });
+  }
+
+  function bindCopyCodeButtons(root) {
+    root?.querySelectorAll('[data-ag-copy-code]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const codeEl = btn.closest('.ag-code-wrap, .ag-mermaid-card')?.querySelector('pre code');
+        const txt = codeEl?.textContent || '';
+        if (!txt) return;
+        try { await navigator.clipboard.writeText(txt); } catch {}
+        btn.textContent = tr('agent.actionCopied');
+        btn.classList.add('done');
+        setTimeout(() => {
+          btn.textContent = tr('agent.actionCopyCode');
+          btn.classList.remove('done');
+        }, 1500);
+      });
+    });
+  }
+
+  function updateStreamingBubble() {
+    if (streamRenderRaf) {
+      cancelAnimationFrame(streamRenderRaf);
+      streamRenderRaf = 0;
+    }
+    const host = getHost();
+    const msgBox = host?.querySelector('.ag-messages');
+    if (!msgBox || !state.running) return;
+    const liveEl = msgBox.querySelector('.ag-msg.assistant.live');
+    if (!liveEl) {
+      renderMessagesArea();
+      return;
+    }
+    const cfg = state.config || {};
+    const tpl = document.createElement('template');
+    tpl.innerHTML = ui().renderStreamingBubble(state, cfg, tr, escHtml);
+    const nextCol = tpl.content.querySelector('.ag-msg-col');
+    const curCol = liveEl.querySelector('.ag-msg-col');
+    if (nextCol && curCol) {
+      curCol.innerHTML = nextCol.innerHTML;
+      bindCopyCodeButtons(curCol);
+    } else if (tpl.content.firstElementChild) {
+      liveEl.replaceWith(tpl.content.firstElementChild);
+      bindCopyCodeButtons(msgBox.querySelector('.ag-msg.assistant.live'));
+    }
+    if (!state.userScrolledUp) {
+      scrollMessagesToBottom(msgBox);
+    } else {
+      updateScrollFab();
+    }
+  }
+
+  function scheduleStreamingUpdate() {
+    if (streamRenderRaf) return;
+    streamRenderRaf = requestAnimationFrame(() => {
+      streamRenderRaf = 0;
+      updateStreamingBubble();
+    });
+  }
+
   function renderMessagesArea() {
+    if (streamRenderRaf) {
+      cancelAnimationFrame(streamRenderRaf);
+      streamRenderRaf = 0;
+    }
     const host = getHost();
     const msgBox = host?.querySelector('.ag-messages');
     if (!msgBox) return;
+    const prevScrollTop = msgBox.scrollTop;
     const cfg = state.config || {};
     const chunks = [];
 
@@ -316,12 +372,11 @@
     }
 
     msgBox.innerHTML = chunks.join('');
-    if (!state.userScrolledUp) {
-      msgBox.scrollTop = msgBox.scrollHeight;
-      requestAnimationFrame(() => {
-        if (!state.userScrolledUp) msgBox.scrollTop = msgBox.scrollHeight;
-        updateScrollFab();
-      });
+    if (state.userScrolledUp) {
+      const maxTop = Math.max(0, msgBox.scrollHeight - msgBox.clientHeight);
+      msgBox.scrollTop = Math.min(prevScrollTop, maxTop);
+    } else {
+      scrollMessagesToBottom(msgBox);
     }
     updateScrollFab();
 
@@ -343,20 +398,7 @@
       });
     });
 
-    msgBox.querySelectorAll('[data-ag-copy-code]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const codeEl = btn.closest('.ag-code-wrap, .ag-mermaid-card')?.querySelector('pre code');
-        const txt = codeEl?.textContent || '';
-        if (!txt) return;
-        try { await navigator.clipboard.writeText(txt); } catch {}
-        btn.textContent = tr('agent.actionCopied');
-        btn.classList.add('done');
-        setTimeout(() => {
-          btn.textContent = tr('agent.actionCopyCode');
-          btn.classList.remove('done');
-        }, 1500);
-      });
-    });
+    bindCopyCodeButtons(msgBox);
 
     msgBox.querySelectorAll('[data-ag-copy]').forEach(btn => {
       btn.addEventListener('click', async () => {
@@ -382,7 +424,7 @@
         }
         if (!lastUser) return;
         const input = host.querySelector('#ag-input');
-    if (input) { input.value = lastUser; handleSendOrStop(); }
+        if (input) { input.value = lastUser; handleSendOrStop(); }
       });
     });
 
@@ -407,7 +449,7 @@
       if (!msgBox) return;
       dist = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight;
     }
-    const shouldShow = dist > 64;
+    const shouldShow = dist > 48;
     if (shouldShow !== lastFabShown) {
       lastFabShown = shouldShow;
       fab.classList.toggle('show', shouldShow);
@@ -625,7 +667,7 @@
       renderSenderArea();
     } else if (ev.type === 'delta') {
       state.liveText += String(ev.text || '');
-      renderMessagesArea();
+      scheduleStreamingUpdate();
     } else if (ev.type === 'tool_start') {
       state.liveSteps.push({
         toolCallId: ev.toolCallId,
@@ -633,7 +675,7 @@
         winId: ev.winId ?? null,
         running: true,
       });
-      renderMessagesArea();
+      updateStreamingBubble();
     } else if (ev.type === 'tool_end') {
       const hit = state.liveSteps.find(x => x.toolCallId === ev.toolCallId);
       if (hit) {
@@ -644,7 +686,7 @@
         hit.error = ev.error || '';
         hit.durationMs = ev.durationMs;
       }
-      renderMessagesArea();
+      updateStreamingBubble();
     } else if ((ev.type === 'done' || ev.type === 'error') && !state.open && state.enabled) {
       state.running = false;
       state.unreadCount += 1;
@@ -774,14 +816,40 @@
       if (renBtn) {
         ev.stopPropagation();
         const sid = renBtn.dataset.agRename;
+        const row = renBtn.closest('.ag-sess-item');
+        const titleEl = row?.querySelector('.ag-sess-title');
+        if (!row || !titleEl) return;
         const cur = state.sessions.find(x => x.id === sid)?.title || '';
-        const next = window.prompt(tr('agent.sessionRenamePrompt'), cur);
-        if (!next || !next.trim() || next.trim() === cur) return;
-        await api.agentRenameSession?.(sid, next.trim()).catch(() => null);
-        await refreshSessions();
-        renderConversationsDrawer();
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'ag-sess-rename-in';
+        inp.value = cur;
+        inp.maxLength = 60;
+        inp.setAttribute('aria-label', tr('agent.sessionRename'));
+        let done = false;
+        const finish = async (commit) => {
+          if (done) return;
+          done = true;
+          const next = String(inp.value || '').trim();
+          if (commit && next && next !== cur) {
+            await api.agentRenameSession?.(sid, next).catch(() => null);
+            await refreshSessions();
+          }
+          renderConversationsDrawer();
+        };
+        inp.addEventListener('click', (e) => e.stopPropagation());
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+          else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        });
+        inp.addEventListener('blur', () => finish(true));
+        row.classList.add('renaming');
+        titleEl.replaceWith(inp);
+        inp.focus();
+        inp.select();
         return;
       }
+      if (ev.target?.closest?.('.ag-sess-rename-in')) return;
       const row = ev.target?.closest?.('[data-ag-sess]');
       if (!row) return;
       const sid = row.dataset.agSess;
@@ -806,9 +874,21 @@
       renderConversationsDrawer();
     });
 
-    host.querySelector('#ag-btn-clear-all')?.addEventListener('click', async () => {
+    let clearConfirmTimer = null;
+    const clearAllBtn = host.querySelector('#ag-btn-clear-all');
+    clearAllBtn?.addEventListener('click', async () => {
       if (!state.sessions.length) return;
-      if (!window.confirm(tr('agent.sessionsClearConfirm'))) return;
+      if (!clearAllBtn.classList.contains('confirming')) {
+        clearAllBtn.classList.add('confirming');
+        if (typeof toast === 'function') toast(tr('agent.sessionsClearConfirm'));
+        clearTimeout(clearConfirmTimer);
+        clearConfirmTimer = setTimeout(() => {
+          clearAllBtn.classList.remove('confirming');
+        }, 4000);
+        return;
+      }
+      clearTimeout(clearConfirmTimer);
+      clearAllBtn.classList.remove('confirming');
       await api.agentClearSessions?.().catch(() => null);
       state.sessions = [];
       state.currentSessionId = '';
@@ -823,13 +903,10 @@
     });
 
     host.querySelector('#ag-model-sel')?.addEventListener('change', async (ev) => {
-      const raw = String(ev.target?.value || '').trim();
-      if (!raw) return;
-      const sep = raw.indexOf('::');
-      const patch = sep > 0 ? { provider: raw.slice(0, sep), model: raw.slice(sep + 2) } : { model: raw };
-      await api.agentSaveConfig?.(patch).catch(() => null);
+      const m = String(ev.target?.value || '').trim();
+      if (!m) return;
+      await api.agentSaveConfig?.({ model: m }).catch(() => null);
       await refreshConfig();
-      refreshModels().catch(() => {});
     });
 
     host.querySelector('#ag-btn-settings')?.addEventListener('click', () => {
@@ -848,12 +925,37 @@
 
     const msgBox = host.querySelector('.ag-messages');
     let scrollRaf = 0;
+    let lastTouchY = null;
+    msgBox?.addEventListener('wheel', (ev) => {
+      if (ev.deltaY < 0) {
+        state.userScrolledUp = true;
+        cancelAutoScroll();
+        updateScrollFab();
+      }
+    }, { passive: true });
+    msgBox?.addEventListener('touchstart', (ev) => {
+      lastTouchY = ev.touches?.[0]?.clientY ?? null;
+    }, { passive: true });
+    msgBox?.addEventListener('touchmove', (ev) => {
+      const curY = ev.touches?.[0]?.clientY;
+      if (typeof curY === 'number' && typeof lastTouchY === 'number' && curY > lastTouchY) {
+        state.userScrolledUp = true;
+        cancelAutoScroll();
+        updateScrollFab();
+      }
+      if (typeof curY === 'number') lastTouchY = curY;
+    }, { passive: true });
     msgBox?.addEventListener('scroll', () => {
       if (scrollRaf) return;
       scrollRaf = requestAnimationFrame(() => {
         scrollRaf = 0;
         const dist = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight;
-        state.userScrolledUp = dist > 64;
+        if (dist <= 24) {
+          state.userScrolledUp = false;
+        } else {
+          state.userScrolledUp = true;
+          cancelAutoScroll();
+        }
         updateScrollFab(dist);
       });
     }, { passive: true });
@@ -865,6 +967,7 @@
     });
     host.querySelector('#ag-scroll-fab')?.addEventListener('click', () => {
       state.userScrolledUp = false;
+      cancelAutoScroll();
       if (msgBox) msgBox.scrollTo({ top: msgBox.scrollHeight, behavior: 'smooth' });
     });
 

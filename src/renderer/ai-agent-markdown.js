@@ -81,8 +81,11 @@
         listMode = '';
       }
     };
+    const isTableSep = (s) => /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?$/.test(s.trim());
+    const splitCells = (s) => s.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
 
-    for (const raw of lines) {
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i];
       const tLine = raw.trim();
       if (!tLine) { closeList(); continue; }
       const bMatch = tLine.match(/^\u0000BLOCK_(\d+)\u0000$/);
@@ -90,6 +93,24 @@
       if (/^---+$/.test(tLine) || /^\*\*\*+$/.test(tLine)) {
         closeList();
         out.push('<hr class="ag-md-hr">');
+        continue;
+      }
+      if (tLine.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        closeList();
+        const headers = splitCells(tLine);
+        const rows = [];
+        i += 1;
+        while (i + 1 < lines.length) {
+          const nextLine = lines[i + 1].trim();
+          if (!nextLine || !nextLine.includes('|') || /^\u0000BLOCK_\d+\u0000$/.test(nextLine)) break;
+          rows.push(splitCells(nextLine));
+          i += 1;
+        }
+        const thead = `<thead><tr>${headers.map(h => `<th>${inline(h)}</th>`).join('')}</tr></thead>`;
+        const tbody = rows.length
+          ? `<tbody>${rows.map(r => `<tr>${headers.map((_, ci) => `<td>${inline(r[ci] || '')}</td>`).join('')}</tr>`).join('')}</tbody>`
+          : '';
+        out.push(`<div class="ag-md-table-wrap"><table class="ag-md-table">${thead}${tbody}</table></div>`);
         continue;
       }
       const bqM = raw.match(/^\s*>\s?(.*)$/);
@@ -111,10 +132,10 @@
         continue;
       }
       closeList();
-      const hM = raw.match(/^(#{1,3})\s+(.*)$/);
+      const hM = raw.match(/^(#{1,4})\s+(.*)$/);
       if (hM) {
-        const lvl = hM[1].length;
-        out.push(`<h${lvl + 2} class="ag-md-h">${inline(hM[2])}</h${lvl + 2}>`);
+        const lvl = Math.min(6, hM[1].length + 2);
+        out.push(`<h${lvl} class="ag-md-h">${inline(hM[2])}</h${lvl}>`);
       } else {
         out.push(`<p>${inline(raw)}</p>`);
       }

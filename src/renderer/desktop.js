@@ -1217,7 +1217,14 @@ function renderDock(){
       }else if(cb)cb.remove();
     }
     el.onclick=()=>{if(el._dragged)return;
-      if(!it.running){el.classList.remove('bounce');requestAnimationFrame(()=>el.classList.add('bounce'))}
+      if(!it.running){
+        clearTimeout(el._bounceT);clearTimeout(el._recvT);
+        el.classList.remove('bounce','recv');
+        requestAnimationFrame(()=>{
+          el.classList.add('bounce');
+          el._bounceT=setTimeout(()=>el.classList.remove('bounce'),900);
+        });
+      }
       const sysId=it.key.startsWith('sysbtn:')?it.key.slice(7):null;
       if(sysId!=='launchpad'&&$('#launchpad')?.classList.contains('open'))showOverlay(null);
       if(sysId&&windows.has('sys:'+sysId))toggleWindow('sys:'+sysId);else it.fn(el)};

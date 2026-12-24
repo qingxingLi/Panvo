@@ -1,9 +1,11 @@
 /* Panvo — AI PiP Side Drawer (Liquid Glass) & Element Transfer Styles */
 #at-ai-drawer{position:relative}
-#at-ai-drawer.active{background:rgba(6,182,212,.16);color:#0891b2}
-#at-ai-drawer.drag-over{background:rgba(6,182,212,.26);color:#0891b2;box-shadow:0 0 0 2px rgba(6,182,212,.55)}
-body.dark #at-ai-drawer.active{background:rgba(34,211,238,.2);color:#67e8f9}
-body.dark #at-ai-drawer.drag-over{background:rgba(34,211,238,.3);color:#67e8f9;box-shadow:0 0 0 2px rgba(34,211,238,.6)}
+#app-topbar #at-ai-drawer.active{background:rgba(255,255,255,.94);color:#0891b2;box-shadow:0 2px 6px rgba(0,0,0,.18),inset 0 1px 0 #fff}
+#app-topbar #at-ai-drawer.active:hover{background:#fff}
+#app-topbar #at-ai-drawer.drag-over{background:rgba(255,255,255,.96);color:#0891b2;box-shadow:0 0 0 2px rgba(6,182,212,.75),0 2px 8px rgba(0,0,0,.2)}
+body.dark #app-topbar #at-ai-drawer.active{background:rgba(255,255,255,.92);color:#0891b2;box-shadow:0 2px 8px rgba(0,0,0,.35),inset 0 1px 0 #fff}
+body.dark #app-topbar #at-ai-drawer.active:hover{background:#fff}
+body.dark #app-topbar #at-ai-drawer.drag-over{background:rgba(255,255,255,.96);color:#0891b2;box-shadow:0 0 0 2px rgba(34,211,238,.8),0 2px 8px rgba(0,0,0,.35)}
 .at-ai-badge{
   position:absolute;top:-3px;right:-4px;min-width:14px;height:14px;padding:0 3px;
   border-radius:999px;font-size:9.5px;font-weight:700;line-height:14px;text-align:center;
@@ -84,8 +86,8 @@ body.dark .aid-head{
   box-shadow:inset 0 1px 0 rgba(255,255,255,.65);
 }
 body.dark .aid-count{
-  background:rgba(34,211,238,.18);color:#67e8f9;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.18);
+  background:rgba(34,211,238,.24);color:#a5f3fc;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22);
 }
 .aid-head-acts{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .aid-batch-btn{
@@ -191,7 +193,14 @@ body.dark .aid-card-ic{
   background:rgba(6,182,212,.14);color:var(--ai-c,#0891b2);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.45);
 }
+body.dark .aid-owner{
+  background:color-mix(in srgb,var(--ai-c,#38bdf8) 28%,rgba(15,23,42,.56));
+  color:color-mix(in srgb,var(--ai-c,#67e8f9) 24%,#ffffff);
+  border:1px solid color-mix(in srgb,var(--ai-c,#67e8f9) 42%,rgba(255,255,255,.2));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16);
+}
 .aid-status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.72}
+body.dark .aid-status{opacity:.88;color:#e2e8f0}
 .aid-status.working{color:#0891b2;opacity:1;font-weight:600}
 .aid-status.waiting{color:#dc2626;opacity:1;font-weight:700}
 body.dark .aid-status.working{color:#67e8f9}
