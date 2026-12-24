@@ -131,17 +131,25 @@ const SET_SEARCH_INDEX=[
   {tab:'permissions',title:'日历 / 摄像头 / 麦克风 / 录屏 / Touch ID',desc:'集中检测并跳转授权 macOS 系统权限',kw:'系统 权限 日历 摄像头 麦克风 录屏 屏幕录制 touchid 通知 文件'},
   {tab:'about',title:'关于 Panvo',desc:'正式版本号 V1.0、GitHub 检查更新、导出日志数据、问题反馈邮箱与内核信息',kw:'关于 版本 v1.0 更新 检查更新 自动更新 github 日志 导出日志 诊断 反馈 邮箱 email electron 数据目录 about panvo update log'},
 ];
+function setTabLabel(id,fallback){
+  const k='settings.tabs.'+id;
+  if(typeof t==='function'){
+    const v=t(k);
+    if(v&&v!==k)return v;
+  }
+  return fallback||id;
+}
 function settingsHTML(){
   const sideHTML=SET_GROUPS.map(grp=>grp.map(it=>
     `<div class="setitem ${setTab===it.id?'on':''}" data-tab="${it.id}">
       <span class="set-ic" style="background:${it.bg}">${svg(it.icon,13)}</span>
-      <span>${it.name}</span>
+      <span>${esc(setTabLabel(it.id,it.name))}</span>
     </div>`
   ).join('')).join('<div class="set-sep"></div>');
   return `<div class="settings">
    <div class="setside">
-     <div class="me" id="set-me" title="关于 Panvo">${tileHTML('Panvo',null,'app-window')}<div><b>Panvo</b><small>桌面级浏览器</small></div></div>
-     <div class="set-search">${svg('search',13)}<input id="set-q" value="${esc(setSearchQuery)}" placeholder="搜索设置…"></div>
+     <div class="me" id="set-me" title="${esc(t('app.aboutPanvo'))}">${tileHTML('Panvo',null,'app-window')}<div><b>Panvo</b><small>${esc(t('app.subtitle'))}</small></div></div>
+     <div class="set-search">${svg('search',13)}<input id="set-q" value="${esc(setSearchQuery)}" placeholder="${esc(t('settings.searchPlaceholder'))}"></div>
      ${sideHTML}
    </div>
    <div class="setmain" id="setmain"><div class="set-inner setmain-anim">${settingsPane()}</div></div>
@@ -332,35 +340,36 @@ function settingsPane(){
           <div class="set-ctl"><div class="gswitch ${s.downloadAsk?'on':''}" id="sw-dl-ask" role="switch" aria-checked="${!!s.downloadAsk}"><i></i></div></div>
         </div>
       </div>
-      <div class="set-sec">语言与字体</div>
+      <div class="set-sec">${esc(t('settings.general.languageAndFonts'))}</div>
       <div class="setgroup">
         <div class="setrow">
-          <span class="set-lbl">界面与首选语言</span><div class="sp"></div>
+          <span class="set-lbl">${esc(t('settings.general.interfaceLanguage'))}</span><div class="sp"></div>
           <div class="set-ctl">
             <select class="set-sel" id="set-lang">
-              <option value="zh-CN"${(s.language||'zh-CN')==='zh-CN'?' selected':''}>简体中文</option>
-              <option value="zh-TW"${s.language==='zh-TW'?' selected':''}>繁體中文</option>
-              <option value="en-US"${s.language==='en-US'?' selected':''}>English (US)</option>
+              <option value="system"${(!s.language||s.language==='system')?' selected':''}>${esc(t('settings.general.langSystem'))}</option>
+              <option value="zh-CN"${s.language==='zh-CN'?' selected':''}>${esc(t('settings.general.langZhCN'))}</option>
+              <option value="zh-TW"${s.language==='zh-TW'?' selected':''}>${esc(t('settings.general.langZhTW'))}</option>
+              <option value="en-US"${s.language==='en-US'?' selected':''}>${esc(t('settings.general.langEnUS'))}</option>
             </select>
           </div>
         </div>
         <div class="setrow" id="set-lang-restart-row" style="display:none;background:rgba(0,122,255,.06)">
-          <span class="set-lbl" style="font-size:12px;color:var(--muted)">语言已切换，新打开的扩展弹窗已生效；部分扩展与页面需重启以完全应用</span><div class="sp"></div>
-          <div class="set-ctl"><button class="btn sm" id="set-lang-relaunch" style="white-space:nowrap">立即重启</button></div>
+          <span class="set-lbl" style="font-size:12px;color:var(--muted)">${esc(t('settings.general.langLiveApplied'))}</span><div class="sp"></div>
+          <div class="set-ctl"><button class="btn sm" id="set-lang-relaunch">${esc(t('settings.general.restartNow'))}</button></div>
         </div>
         <div class="setrow">
-          <span class="set-lbl">网页默认字体</span><div class="sp"></div>
+          <span class="set-lbl">${esc(t('settings.general.defaultWebFont'))}</span><div class="sp"></div>
           <div class="set-ctl">
             <select class="set-sel" id="set-font-family">
-              <option value="system"${(!s.fontFamily||s.fontFamily==='system')?' selected':''}>系统默认</option>
-              <option value="-apple-system, 'PingFang SC', sans-serif"${s.fontFamily==="-apple-system, 'PingFang SC', sans-serif"?' selected':''}>苹方无衬线</option>
-              <option value="'Songti SC', Georgia, serif"${s.fontFamily==="'Songti SC', Georgia, serif"?' selected':''}>宋体衬线</option>
-              <option value="'SF Mono', Menlo, monospace"${s.fontFamily==="'SF Mono', Menlo, monospace"?' selected':''}>等宽字体</option>
+              <option value="system"${(!s.fontFamily||s.fontFamily==='system')?' selected':''}>${esc(t('settings.general.fontSystem'))}</option>
+              <option value="-apple-system, 'PingFang SC', sans-serif"${s.fontFamily==="-apple-system, 'PingFang SC', sans-serif"?' selected':''}>${esc(t('settings.general.fontSans'))}</option>
+              <option value="'Songti SC', Georgia, serif"${s.fontFamily==="'Songti SC', Georgia, serif"?' selected':''}>${esc(t('settings.general.fontSerif'))}</option>
+              <option value="'SF Mono', Menlo, monospace"${s.fontFamily==="'SF Mono', Menlo, monospace"?' selected':''}>${esc(t('settings.general.fontMono'))}</option>
             </select>
           </div>
         </div>
         <div class="setrow">
-          <span class="set-lbl">网页默认字号</span><div class="sp"></div>
+          <span class="set-lbl">${esc(t('settings.general.defaultFontSize'))}</span><div class="sp"></div>
           <div class="set-ctl">
             <input type="range" id="set-font-size" min="13" max="22" value="${s.fontSize||16}" style="width:130px">
             <span id="set-font-size-v" class="set-val" style="width:36px;text-align:right;font-variant-numeric:tabular-nums">${s.fontSize||16}px</span>
@@ -477,47 +486,47 @@ function settingsPane(){
   if(setTab==='network'){
     const dnsMode=String(s.secureDnsMode||'system');
     const httpsFirstOn=s.httpsFirst!==false;
-    return `<h3>网络与连接</h3>
-      <div class="set-sec">代理设置</div>
+    return `<h3>${esc(t('settings.network.title'))}</h3>
+      <div class="set-sec">${esc(t('settings.network.proxySection'))}</div>
       <div class="setgroup">
         <div class="setrow">
-          <span class="set-lbl">当前代理状态</span><div class="sp"></div>
+          <span class="set-lbl">${esc(t('settings.network.currentProxyStatus'))}</span><div class="sp"></div>
           <div class="set-ctl">
-            <span class="set-val" id="proxy-status-txt" style="max-width:240px">检测中…</span>
-            <button class="btn sm" id="btn-proxy-ref">重新检测</button>
-            <button class="btn sm" id="btn-sys-net">系统网络设置</button>
+            <span class="set-val" id="proxy-status-txt" style="max-width:240px">${esc(t('common.checking'))}</span>
+            <button class="btn sm" id="btn-proxy-ref">${esc(t('settings.network.recheck'))}</button>
+            <button class="btn sm" id="btn-sys-net">${esc(t('settings.network.systemNetworkSettings'))}</button>
           </div>
         </div>
         <div class="setrow">
-          <span class="set-lbl">自定义代理地址</span><div class="sp"></div>
+          <span class="set-lbl">${esc(t('settings.network.customProxyAddress'))}</span><div class="sp"></div>
           <div class="set-ctl">
-            <input class="set-in" id="in-customproxy" value="${esc(s.customProxy||'')}" placeholder="留空跟随系统代理，如 127.0.0.1:7897" style="width:260px">
+            <input class="set-in" id="in-customproxy" value="${esc(s.customProxy||'')}" placeholder="${esc(t('settings.network.customProxyPlaceholder'))}" style="width:260px">
           </div>
         </div>
       </div>
-      <div class="set-sec">安全与连接</div>
+      <div class="set-sec">${esc(t('settings.network.securitySection'))}</div>
       <div class="setgroup">
         <div class="setrow">
-          <span class="set-lbl">安全 DNS (DoH)</span><div class="sp"></div>
+          <span class="set-lbl">${esc(t('settings.network.secureDns'))}</span><div class="sp"></div>
           <div class="set-ctl">
             <select class="set-sel" id="set-dns-mode">
-              <option value="system"${dnsMode==='system'?' selected':''}>跟随系统</option>
-              <option value="alidns"${dnsMode==='alidns'?' selected':''}>阿里 DNS</option>
-              <option value="dnspod"${dnsMode==='dnspod'?' selected':''}>腾讯 DNSPod</option>
-              <option value="cloudflare"${dnsMode==='cloudflare'?' selected':''}>Cloudflare</option>
-              <option value="custom"${dnsMode==='custom'?' selected':''}>自定义 DoH</option>
+              <option value="system"${dnsMode==='system'?' selected':''}>${esc(t('settings.network.dnsSystem'))}</option>
+              <option value="alidns"${dnsMode==='alidns'?' selected':''}>${esc(t('settings.network.dnsAli'))}</option>
+              <option value="dnspod"${dnsMode==='dnspod'?' selected':''}>${esc(t('settings.network.dnsDnspod'))}</option>
+              <option value="cloudflare"${dnsMode==='cloudflare'?' selected':''}>${esc(t('settings.network.dnsCloudflare'))}</option>
+              <option value="custom"${dnsMode==='custom'?' selected':''}>${esc(t('settings.network.dnsCustom'))}</option>
             </select>
           </div>
         </div>
         ${dnsMode==='custom'?`
         <div class="setrow">
-          <span class="set-lbl">自定义 DoH 地址</span><div class="sp"></div>
+          <span class="set-lbl">${esc(t('settings.network.customDohUrl'))}</span><div class="sp"></div>
           <div class="set-ctl">
             <input class="set-in" id="in-dns-custom" value="${esc(s.secureDnsCustomUrl||'')}" placeholder="https://dns.alidns.com/dns-query" style="width:260px">
           </div>
         </div>`:''}
         <div class="setrow">
-          <span class="set-lbl">始终优先使用 HTTPS</span><div class="sp"></div>
+          <span class="set-lbl">${esc(t('settings.network.httpsFirst'))}</span><div class="sp"></div>
           <div class="set-ctl"><div class="gswitch ${httpsFirstOn?'on':''}" id="sw-https-first" role="switch" aria-checked="${httpsFirstOn}"><i></i></div></div>
         </div>
       </div>`;

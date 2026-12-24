@@ -1,0 +1,112 @@
+/* i18n layout adaptation: long-word overflow guards (e.g., German) & RTL mirroring (e.g., Arabic) */
+
+/* 1. Flexible wrapping & overflow protection for long localized labels */
+.setrow {
+  gap: 10px 14px;
+  flex-wrap: wrap;
+}
+
+.setrow > .set-lbl {
+  min-width: 0;
+  flex: 1 1 160px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.setrow > .set-ctl {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.setrow > .set-ctl .set-val {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.setitem > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn,
+.lp-eb-btn,
+.deb-btn {
+  width: auto;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+/* 2. RTL mirroring via html[dir="rtl"] */
+html[dir="rtl"] body {
+  direction: rtl;
+  text-align: start;
+}
+
+html[dir="rtl"] .settings {
+  flex-direction: row-reverse;
+}
+
+html[dir="rtl"] .setside {
+  border-right: 0;
+  border-left: 1px solid var(--line);
+}
+
+html[dir="rtl"] .setrow,
+html[dir="rtl"] .set-srow,
+html[dir="rtl"] .set-sub-hd,
+html[dir="rtl"] .setitem,
+html[dir="rtl"] .set-search,
+html[dir="rtl"] .lp-top,
+html[dir="rtl"] .lp-editbar,
+html[dir="rtl"] .lp-privbar,
+html[dir="rtl"] .lp-diagbar,
+html[dir="rtl"] .cmd-head,
+html[dir="rtl"] .cmd-foot,
+html[dir="rtl"] .winhead,
+html[dir="rtl"] #app-topbar,
+html[dir="rtl"] #app-topbar .at-right {
+  direction: rtl;
+}
+
+html[dir="rtl"] .setrow > .set-ctl {
+  justify-content: flex-start;
+}
+
+/* Flip directional chevrons and back/forward arrows in RTL */
+html[dir="rtl"] .chev svg,
+html[dir="rtl"] .set-back svg,
+html[dir="rtl"] .ai-perm-chev svg {
+  transform: scaleX(-1);
+}
+
+html[dir="rtl"] .set-sub-hd .set-back {
+  flex-direction: row-reverse;
+}
+
+html[dir="rtl"] .modal .box h3,
+html[dir="rtl"] .modal .box p,
+html[dir="rtl"] .modal .box input {
+  text-align: start;
+}
+
+html[dir="rtl"] .gselect-btn {
+  flex-direction: row-reverse;
+}
+
+/* Keep technical values (URLs, ports, IPs, tokens, code) LTR even inside RTL UI */
+html[dir="rtl"] code,
+html[dir="rtl"] pre,
+html[dir="rtl"] .mcp-code,
+html[dir="rtl"] input[type="url"],
+html[dir="rtl"] #in-customproxy,
+html[dir="rtl"] #in-dns-custom,
+html[dir="rtl"] #mcp-port,
+html[dir="rtl"] #mcp-token-txt {
+  direction: ltr;
+  unicode-bidi: isolate;
+}

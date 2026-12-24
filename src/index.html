@@ -5,6 +5,7 @@
 <link rel="stylesheet" href="styles/dark.css">
 <link rel="stylesheet" href="styles/ai-drawer.css">
 <link rel="stylesheet" href="styles/settings-ext.css">
+<link rel="stylesheet" href="styles/i18n-layout.css">
 </head><body>
 <svg width="0" height="0" style="position:absolute"><defs>
 <filter id="perch-refract" x="-4%" y="-4%" width="108%" height="108%">
@@ -15,21 +16,21 @@
 <div id="app-topbar">
   <div class="at-left"></div>
   <div class="at-right">
-    <button class="at-btn" id="at-new" title="新建窗口"></button>
-    <button class="at-btn" id="at-winmgr" title="窗口管理"></button>
-    <button class="at-btn" id="at-ai-drawer" title="AI 抽屉"></button>
-    <button class="at-btn" id="at-store" title="Panvo 商店"></button>
-    <button class="at-btn" id="at-downloads" title="下载管理"></button>
-    <button class="at-btn" id="at-settings" title="设置"></button>
+    <button class="at-btn" id="at-new" title="新建窗口" data-i18n-title="topbar.newWindow"></button>
+    <button class="at-btn" id="at-winmgr" title="窗口管理" data-i18n-title="topbar.windowManager"></button>
+    <button class="at-btn" id="at-ai-drawer" title="AI 抽屉" data-i18n-title="topbar.aiDrawer"></button>
+    <button class="at-btn" id="at-store" title="Panvo 商店" data-i18n-title="topbar.store"></button>
+    <button class="at-btn" id="at-downloads" title="下载管理" data-i18n-title="topbar.downloads"></button>
+    <button class="at-btn" id="at-settings" title="设置" data-i18n-title="topbar.settings"></button>
     <span class="at-sep"></span>
-    <button class="at-btn" id="at-widgets" title="管理桌面小组件"></button>
-    <button class="at-btn" id="at-wall" title="切换必应壁纸"></button>
-    <button class="at-btn" id="at-theme" title="切换白天/黑夜模式"></button>
+    <button class="at-btn" id="at-widgets" title="管理桌面小组件" data-i18n-title="topbar.widgets"></button>
+    <button class="at-btn" id="at-wall" title="切换必应壁纸" data-i18n-title="topbar.wallpaper"></button>
+    <button class="at-btn" id="at-theme" title="切换白天/黑夜模式" data-i18n-title="topbar.theme"></button>
     <span class="at-clock" id="at-clock"></span>
-    <div class="at-win-ctls" id="at-win-ctls" aria-label="窗口控制">
-      <button class="at-wbtn" id="at-win-min" title="最小化"></button>
-      <button class="at-wbtn" id="at-win-max" title="最大化 / 还原"></button>
-      <button class="at-wbtn close" id="at-win-close" title="关闭"></button>
+    <div class="at-win-ctls" id="at-win-ctls" aria-label="窗口控制" data-i18n-aria="topbar.windowControls">
+      <button class="at-wbtn" id="at-win-min" title="最小化" data-i18n-title="common.minimize"></button>
+      <button class="at-wbtn" id="at-win-max" title="最大化 / 还原" data-i18n-title="common.maximizeRestore"></button>
+      <button class="at-wbtn close" id="at-win-close" title="关闭" data-i18n-title="common.close"></button>
     </div>
   </div>
 </div>
@@ -232,6 +233,7 @@
 <div id="toast"></div>
 <div id="panvo-alerts" aria-live="polite"></div>
 <script src="shared/site-key.js"></script>
+<script src="shared/i18n-core.js"></script>
 <script src="renderer/core.js"></script>
 <script src="renderer/desktop.js"></script>
 <script src="renderer/windows.js"></script>

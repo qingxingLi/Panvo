@@ -1,0 +1,105 @@
+{
+  "app": {
+    "subtitle": "桌面級瀏覽器",
+    "aboutPanvo": "關於 Panvo"
+  },
+  "common": {
+    "ok": "確定",
+    "cancel": "取消",
+    "save": "儲存",
+    "done": "完成",
+    "add": "新增",
+    "delete": "刪除",
+    "restore": "還原",
+    "close": "關閉",
+    "minimize": "最小化",
+    "maximizeRestore": "最大化 / 還原",
+    "clear": "清除",
+    "checking": "偵測中…",
+    "loading": "正在載入…",
+    "selectAll": "全選",
+    "followSystem": "跟隨系統"
+  },
+  "topbar": {
+    "newWindow": "新增視窗",
+    "windowManager": "視窗管理",
+    "aiDrawer": "AI 抽屜",
+    "store": "Panvo 商店",
+    "downloads": "下載管理",
+    "settings": "設定",
+    "widgets": "管理桌面小工具",
+    "wallpaper": "切換 Bing 桌布",
+    "theme": "切換日間/夜間模式",
+    "windowControls": "視窗控制"
+  },
+  "settings": {
+    "searchPlaceholder": "搜尋設定…",
+    "searchResults": "搜尋結果",
+    "noSearchMatch": "找不到符合「{query}」的設定項目",
+    "tabs": {
+      "general": "一般",
+      "appearance": "外觀與桌布",
+      "desktop": "桌面與 Dock",
+      "network": "網路與連線",
+      "browser": "瀏覽器",
+      "extensions": "擴充功能",
+      "ai": "AI 協同",
+      "notifications": "通知與提醒",
+      "privacy": "隱私權與安全性",
+      "permissions": "系統權限",
+      "about": "關於"
+    },
+    "general": {
+      "languageAndFonts": "語言與字體",
+      "interfaceLanguage": "介面與偏好語言",
+      "langSystem": "跟隨系統",
+      "langZhCN": "简体中文",
+      "langZhTW": "繁體中文",
+      "langEnUS": "English (US)",
+      "langLiveApplied": "介面語言已即時切換生效；部分第三方擴充彈窗如需同步可點擊重啟",
+      "langSwitchedToast": "介面語言已即時更新",
+      "restartNow": "立即重啟",
+      "defaultWebFont": "網頁預設字體",
+      "defaultFontSize": "網頁預設字號",
+      "fontSystem": "系統預設",
+      "fontSans": "蘋方無襯線",
+      "fontSerif": "宋體襯線",
+      "fontMono": "等寬字體"
+    },
+    "network": {
+      "title": "網路與連線",
+      "proxySection": "代理設定",
+      "currentProxyStatus": "目前代理狀態",
+      "recheck": "重新偵測",
+      "systemNetworkSettings": "系統網路設定",
+      "customProxyAddress": "自訂代理位址",
+      "customProxyPlaceholder": "留空跟隨系統代理，例如 127.0.0.1:7897",
+      "securitySection": "安全與連線",
+      "secureDns": "安全 DNS (DoH)",
+      "dnsSystem": "跟隨系統",
+      "dnsAli": "阿里 DNS",
+      "dnsDnspod": "騰訊 DNSPod",
+      "dnsCloudflare": "Cloudflare",
+      "dnsCustom": "自訂 DoH",
+      "customDohUrl": "自訂 DoH 位址",
+      "httpsFirst": "始終優先使用 HTTPS",
+      "proxyManualPrefix": "手動代理 · {proxy}",
+      "proxySystemPrefix": "跟隨系統 · {summary}"
+    }
+  },
+  "trash": {
+    "title": "垃圾桶",
+    "emptyAction": "清空垃圾桶",
+    "emptyState": "垃圾桶是空的",
+    "extensionSub": "瀏覽器擴充功能",
+    "untitledExtension": "未命名擴充",
+    "confirmEmptyAll": "永久刪除全部項目？",
+    "confirmEmptyWithExt": "永久刪除全部項目？已移入垃圾桶的擴充將被徹底清除檔案與資料。"
+  },
+  "plural": {
+    "items_other": "{count} 個項目",
+    "files_other": "{count} 個檔案",
+    "sites_other": "{count} 個網站",
+    "selected_other": "已選 {count} 項"
+  }
+}

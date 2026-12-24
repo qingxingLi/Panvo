@@ -38,32 +38,32 @@ function fillSystem(id,skipSync=false){
   if(id==='trash'){
     const renderTrashBody=()=>{
       const list=Array.isArray(store.trash)?store.trash:[];
-      const btnRestSt='width:60px;height:28px;padding:0 10px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;flex:none';
-      const btnDelSt='width:60px;height:28px;padding:0 10px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;flex:none';
+      const btnRestSt='min-width:60px;height:28px;padding:0 10px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;flex:none';
+      const btnDelSt='min-width:60px;height:28px;padding:0 10px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;flex:none';
       body.innerHTML=`<div style="height:100%;display:flex;flex-direction:column;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:18px 18px 14px;flex:none">
-      <b>${list.length} 个项目</b><button class="btn danger sm" id="trash-empty" style="height:28px;padding:0 12px;font-size:12px">清空回收站</button></div>
+      <b>${esc(t('plural.items',{count:list.length}))}</b><button class="btn danger sm" id="trash-empty" style="height:28px;padding:0 12px;font-size:12px">${esc(t('trash.emptyAction'))}</button></div>
       <div class="list" style="flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:0 10px 18px 18px">${list.map((b,i)=>{
         if(b?.type==='extension'){
-          const name=b.name||b.title||'未命名扩展';
+          const name=b.name||b.title||t('trash.untitledExtension');
           const ic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(b.icon||''))?esc(b.icon):'';
           const iconTile=`<div class="tile" style="width:38px;height:38px;flex:none;background:linear-gradient(180deg,#6366f1,#4f46e5);color:#fff;position:relative;overflow:hidden;border-radius:10px;display:flex;align-items:center;justify-content:center"><span class="ext-ic-fb" style="display:flex;width:100%;height:100%;align-items:center;justify-content:center">${svg('puzzle',18)}</span>${ic?`<img class="ext-ic-img" src="${ic}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</div>`;
-          const sub=`浏览器插件${b.version?' · v'+b.version:''}`;
+          const sub=`${t('trash.extensionSub')}${b.version?' · v'+b.version:''}`;
           return `<div class="row" style="align-items:center;gap:12px;padding:10px 12px">${iconTile}
             <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;overflow:hidden">
               <b style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(name)}">${esc(name)}</b>
               <span class="u" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">${esc(sub)}</span>
             </div>
-            <span style="margin-left:12px;display:flex;align-items:center;gap:6px;flex:none"><button class="btn ghost sm" style="${btnRestSt}" data-restore="${i}">恢复</button>
-            <button class="btn danger sm" style="${btnDelSt}" data-del="${i}">删除</button></span></div>`;
+            <span style="margin-inline-start:12px;display:flex;align-items:center;gap:6px;flex:none"><button class="btn ghost sm" style="${btnRestSt}" data-restore="${i}">${esc(t('common.restore'))}</button>
+            <button class="btn danger sm" style="${btnDelSt}" data-del="${i}">${esc(t('common.delete'))}</button></span></div>`;
         }
         return `<div class="row" style="align-items:center;gap:12px;padding:10px 12px">${tileHTML(b.title,b.url)}
         <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;overflow:hidden">
           <b style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(b.title)}">${esc(b.title)}</b>
           <span class="u" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(b.url)}">${esc(b.url)}</span>
         </div>
-        <span style="margin-left:12px;display:flex;align-items:center;gap:6px;flex:none"><button class="btn ghost sm" style="${btnRestSt}" data-restore="${i}">恢复</button>
-        <button class="btn danger sm" style="${btnDelSt}" data-del="${i}">删除</button></span></div>`;
-      }).join('')||'<p style="color:var(--muted)">回收站是空的</p>'}</div></div>`;
+        <span style="margin-inline-start:12px;display:flex;align-items:center;gap:6px;flex:none"><button class="btn ghost sm" style="${btnRestSt}" data-restore="${i}">${esc(t('common.restore'))}</button>
+        <button class="btn danger sm" style="${btnDelSt}" data-del="${i}">${esc(t('common.delete'))}</button></span></div>`;
+      }).join('')||`<p style="color:var(--muted)">${esc(t('trash.emptyState'))}</p>`}</div></div>`;
       hydrateIcons(body);body.querySelectorAll('.row .tile').forEach(t=>{t.style.width='38px';t.style.height='38px';t.style.fontSize='16px';t.style.flex='none'});
       body.querySelectorAll('img.ext-ic-img').forEach(img=>{
         const show=()=>{if(img.naturalWidth>0){img.style.display='block';img.style.opacity='1';img.style.transform='none';img.classList.add('ready');const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
@@ -358,7 +358,7 @@ function wireSettingsPane(body){
     if(langRestartRow)langRestartRow.style.display='';
     applyUILanguage(body);
     await save();
-    toast(langSel.value==='en-US'?'Language updated; extensions hot-reloaded':(langSel.value==='zh-TW'?'語言偏好已更新，擴充已熱重載生效':'语言偏好已更新，扩展已热重载生效'));
+    toast(t('settings.general.langSwitchedToast'));
   };
   const ffSel=main.querySelector('#set-font-family');
   if(ffSel)ffSel.onchange=()=>{store.settings.fontFamily=ffSel.value;save();toast('网页默认字体已更新')};

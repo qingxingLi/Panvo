@@ -11,6 +11,7 @@ src/main/build-meta.json
 *.log
 logs/
 test-results/
+artifacts/
 
 # OS & Editor Files
 .DS_Store

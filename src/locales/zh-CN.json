@@ -1,0 +1,105 @@
+{
+  "app": {
+    "subtitle": "桌面级浏览器",
+    "aboutPanvo": "关于 Panvo"
+  },
+  "common": {
+    "ok": "确定",
+    "cancel": "取消",
+    "save": "保存",
+    "done": "完成",
+    "add": "添加",
+    "delete": "删除",
+    "restore": "恢复",
+    "close": "关闭",
+    "minimize": "最小化",
+    "maximizeRestore": "最大化 / 还原",
+    "clear": "清除",
+    "checking": "检测中…",
+    "loading": "正在加载…",
+    "selectAll": "全选",
+    "followSystem": "跟随系统"
+  },
+  "topbar": {
+    "newWindow": "新建窗口",
+    "windowManager": "窗口管理",
+    "aiDrawer": "AI 抽屉",
+    "store": "Panvo 商店",
+    "downloads": "下载管理",
+    "settings": "设置",
+    "widgets": "管理桌面小组件",
+    "wallpaper": "切换必应壁纸",
+    "theme": "切换白天/黑夜模式",
+    "windowControls": "窗口控制"
+  },
+  "settings": {
+    "searchPlaceholder": "搜索设置…",
+    "searchResults": "搜索结果",
+    "noSearchMatch": "未找到匹配「{query}」的设置项",
+    "tabs": {
+      "general": "通用",
+      "appearance": "外观与壁纸",
+      "desktop": "桌面与程序坞",
+      "network": "网络与连接",
+      "browser": "浏览器",
+      "extensions": "拓展插件",
+      "ai": "AI 协同",
+      "notifications": "通知与提醒",
+      "privacy": "隐私与安全",
+      "permissions": "系统权限",
+      "about": "关于"
+    },
+    "general": {
+      "languageAndFonts": "语言与字体",
+      "interfaceLanguage": "界面与首选语言",
+      "langSystem": "跟随系统",
+      "langZhCN": "简体中文",
+      "langZhTW": "繁體中文",
+      "langEnUS": "English (US)",
+      "langLiveApplied": "界面语言已即时切换生效；部分第三方扩展弹窗如需同步可点击重启",
+      "langSwitchedToast": "界面语言已即时更新",
+      "restartNow": "立即重启",
+      "defaultWebFont": "网页默认字体",
+      "defaultFontSize": "网页默认字号",
+      "fontSystem": "系统默认",
+      "fontSans": "苹方无衬线",
+      "fontSerif": "宋体衬线",
+      "fontMono": "等宽字体"
+    },
+    "network": {
+      "title": "网络与连接",
+      "proxySection": "代理设置",
+      "currentProxyStatus": "当前代理状态",
+      "recheck": "重新检测",
+      "systemNetworkSettings": "系统网络设置",
+      "customProxyAddress": "自定义代理地址",
+      "customProxyPlaceholder": "留空跟随系统代理，如 127.0.0.1:7897",
+      "securitySection": "安全与连接",
+      "secureDns": "安全 DNS (DoH)",
+      "dnsSystem": "跟随系统",
+      "dnsAli": "阿里 DNS",
+      "dnsDnspod": "腾讯 DNSPod",
+      "dnsCloudflare": "Cloudflare",
+      "dnsCustom": "自定义 DoH",
+      "customDohUrl": "自定义 DoH 地址",
+      "httpsFirst": "始终优先使用 HTTPS",
+      "proxyManualPrefix": "手动代理 · {proxy}",
+      "proxySystemPrefix": "跟随系统 · {summary}"
+    }
+  },
+  "trash": {
+    "title": "回收站",
+    "emptyAction": "清空回收站",
+    "emptyState": "回收站是空的",
+    "extensionSub": "浏览器插件",
+    "untitledExtension": "未命名扩展",
+    "confirmEmptyAll": "永久删除全部项目？",
+    "confirmEmptyWithExt": "永久删除全部项目？已移入回收站的插件将被彻底清除文件与数据。"
+  },
+  "plural": {
+    "items_other": "{count} 个项目",
+    "files_other": "{count} 个文件",
+    "sites_other": "{count} 个网站",
+    "selected_other": "已选 {count} 项"
+  }
+}

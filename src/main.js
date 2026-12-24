@@ -71,7 +71,15 @@ function handleExternalUrl(raw) {
     ctx.pendingExternalUrls.push(u);
   }
 }
-const gotSingleLock = app.requestSingleInstanceLock();
+const _isSmokeIsolated = process.env.PANVO_SMOKE_VISUAL === '1' || process.env.PANVO_E2E === '1';
+const _udArg = process.argv.find(a => typeof a === 'string' && a.startsWith('--user-data-dir='));
+if (_udArg) {
+  const _udPath = _udArg.slice('--user-data-dir='.length).trim();
+  if (_udPath) {
+    try { app.setPath('userData', _udPath); } catch {}
+  }
+}
+const gotSingleLock = _isSmokeIsolated ? true : app.requestSingleInstanceLock();
 if (!gotSingleLock) {
   app.quit();
 } else {

@@ -29,8 +29,8 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: npm ci
 
-      - name: Run syntax checks
-        run: npm run lint:syntax
+      - name: Run standards, syntax & i18n checks
+        run: npm run check
 
       - name: Run unit tests
         timeout-minutes: 5

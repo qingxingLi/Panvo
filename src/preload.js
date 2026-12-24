@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   platform: process.platform,
+  getI18nBundleSync: () => ipcRenderer.sendSync('i18n:get-bundle-sync'),
   getStore: () => ipcRenderer.invoke('store:get'),
   setStore: p => ipcRenderer.invoke('store:set', p),
   getTheme: () => ipcRenderer.invoke('theme:get'),
