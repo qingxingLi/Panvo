@@ -279,6 +279,12 @@ function buildInjectScript(payload) {
   return `(() => {
     const ID = ${JSON.stringify(HUD_ID)};
     const D = ${dataJson};
+    const ct = String(document.contentType || '').toLowerCase();
+    if (ct && !ct.includes('html') && !ct.includes('xhtml')) {
+      const stale = document.getElementById(ID);
+      if (stale) try { stale.remove(); } catch {}
+      return;
+    }
     const rootEl = document.documentElement || document.body;
     if (!rootEl) return;
     const store = window.__panvoHudStore || (window.__panvoHudStore = new WeakMap());
@@ -522,9 +528,20 @@ function buildInjectScript(payload) {
 
     let root = shadow.querySelector('.root');
     if (!root) {
-      const style = document.createElement('style');
-      style.textContent = css;
-      shadow.appendChild(style);
+      let styled = false;
+      if (typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in shadow) {
+        try {
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(css);
+          shadow.adoptedStyleSheets = [sheet];
+          styled = true;
+        } catch {}
+      }
+      if (!styled) {
+        const style = document.createElement('style');
+        style.textContent = css;
+        shadow.appendChild(style);
+      }
 
       root = document.createElement('div');
       root.className = 'root';
@@ -574,6 +591,12 @@ function buildInjectScript(payload) {
       const fb = document.createElement('div');
       fb.className = 'avatar-fallback';
       wrap.appendChild(fb);
+
+      img.addEventListener('error', () => {
+        img.style.display = 'none';
+        fb.textContent = (img.alt || 'A').slice(0, 1);
+        fb.style.display = 'flex';
+      });
 
       const title = document.createElement('span');
       title.className = 'title';
@@ -661,8 +684,17 @@ function buildInjectScript(payload) {
     if (chk) chk.style.display = D.mode === 'takeover' ? 'inline-block' : 'none';
     const btnTxt = root.querySelector('.btn-txt');
     if (btnTxt) btnTxt.textContent = D.btnText || '';
+    try {
+      const cs = getComputedStyle(root);
+      if (cs && cs.position && cs.position !== 'fixed') {
+        host.remove();
+        return;
+      }
+    } catch {}
   })();`;
 }
+
+const hudHiddenDepth = new WeakMap();
 
 function getWebContents(t) {
   const wc = t?.view?.webContents || (t && typeof t.executeJavaScript === 'function' ? t : null);
@@ -725,6 +757,9 @@ function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
   if (meta.isMuseAgent) {
     try { ctx?.setMuseOrbActivity?.(detail || baseAction, holdMs > 0 ? holdMs : 7000); } catch {}
   }
+
+  if ((hudHiddenDepth.get(wc) || 0) > 0) return;
+  if (t && t.aiLocation === 'drawer' && t.aiRendering === false) return;
 
   const script = buildInjectScript({
     mode: 'operating',
@@ -1002,8 +1037,6 @@ function refreshAllMuseHuds(ctx, langOverride) {
   }
 }
 
-const hudHiddenDepth = new WeakMap();
-
 async function withMuseHudHidden(wcOrTab, fn) {
   const wc = wcOrTab?.view?.webContents || wcOrTab;
   const canToggle = wc && typeof wc.executeJavaScript === 'function' && !wc.isDestroyed();
@@ -1013,7 +1046,7 @@ async function withMuseHudHidden(wcOrTab, fn) {
     if (prev === 0) {
       let t = null;
       await Promise.race([
-        execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) el.style.display = 'none'; })();`),
+        execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) { el.hidden = true; el.setAttribute('hidden', ''); el.style.display = 'none'; } })();`),
         new Promise(r => { t = setTimeout(r, 250); if (t.unref) t.unref(); }),
       ]).finally(() => { if (t) clearTimeout(t); });
     }
@@ -1026,7 +1059,7 @@ async function withMuseHudHidden(wcOrTab, fn) {
       if (next === 0) {
         hudHiddenDepth.delete(wc);
         if (!wc.isDestroyed()) {
-          Promise.resolve(execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) el.style.display = ''; })();`)).catch(() => {});
+          Promise.resolve(execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) { el.hidden = false; el.removeAttribute('hidden'); el.style.display = ''; } })();`)).catch(() => {});
         }
       } else {
         hudHiddenDepth.set(wc, next);

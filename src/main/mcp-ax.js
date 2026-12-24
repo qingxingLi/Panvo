@@ -633,7 +633,7 @@ async function captureAxSnapshot(wc, cdpSend, options = {}) {
         await cdpSend('Accessibility.enable').catch(() => {});
         return Promise.all([
           cdpSend('Accessibility.getFullAXTree'),
-          options.hudAlreadyHidden ? Promise.resolve(new Set()) : collectHudBackendNodeIds(cdpSend),
+          collectHudBackendNodeIds(cdpSend),
         ]);
       })();
       const timed = await withSoftTimeout(axPromise, axTimeoutMs, null);

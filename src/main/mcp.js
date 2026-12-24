@@ -1647,7 +1647,6 @@ function createMcpManager(deps) {
       interactiveOnly: snapArgs.interactiveOnly === true,
       focusModal: snapArgs.focusModal !== false,
       startRefIndex: prevMaxRef,
-      hudAlreadyHidden: true,
     }));
     perf.axMs = (perf.axMs || 0) + (Date.now() - tAx);
     perf.source = snap.source;
@@ -2070,7 +2069,8 @@ function createMcpManager(deps) {
           const { ac, waitPromise, getLoadError } = startBoundedLoadURL(wc, targetUrl, args.timeoutMs || 15000, winId, args.waitForLoad !== false);
           if (isWinDestroyed(winId, wc)) { ac.abort(); throw new Error(`Window #${winId} closed while loading.`); }
           if (args.mode === 'normal' || args.mode === 'pip') setAiWindowMode(winId, args.mode, false, null, client);
-          emitToRenderer({ type: 'ai-window-opened', winId, url: targetUrl, title: t.title || targetUrl, reused: true, alias: t.aiAlias || null, ownerClientName: client.name, ownerColor: client.color });
+          const reusedLocation = windowSurface.normalizeLocation(t.aiLocation, 'desktop');
+          emitToRenderer({ type: 'ai-window-opened', winId, url: targetUrl, title: t.title || targetUrl, reused: true, location: reusedLocation, rendering: !!t.aiRendering, alias: t.aiAlias || null, ownerClientName: client.name, ownerColor: client.color });
           if (args.waitForLoad !== false) {
             const loadRes = await waitPromise;
             perf.loadMs = Date.now() - tLoad;
@@ -2086,6 +2086,8 @@ function createMcpManager(deps) {
                 winId, alias: t.aiAlias || null, reused: true,
                 ownerClientName: t.aiOwnerClientName || client.name,
                 mode: t.aiPip ? 'pip' : 'normal',
+                location: reusedLocation,
+                rendering: !!t.aiRendering,
                 url: isWinDestroyed(winId, wc) ? targetUrl : (wc.getURL() || targetUrl),
                 title: isWinDestroyed(winId, wc) ? '' : (wc.getTitle() || ''),
                 partition: t.aiPartition || client.partition,
@@ -2104,7 +2106,7 @@ function createMcpManager(deps) {
         t.aiPartition = client.partition;
         if (client.profileId) t.profileId = client.profileId;
         if (wantAlias) t.aiAlias = wantAlias;
-        const initLocation = windowSurface.initAiWindowSurface(t);
+        const initLocation = windowSurface.initAiWindowSurface(t, client.clientId === 'panvo_agent' ? { location: 'drawer' } : {});
         touchAiWin(t);
         const initZoom = t.aiPip ? calcPipZoom(t, t.bounds?.width) : (t.aiNormalZoom || 1);
         t.zoom = initZoom; t.effectiveZoom = initZoom;

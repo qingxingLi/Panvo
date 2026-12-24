@@ -211,7 +211,7 @@ test('windows: Windows animation optimizations (WAAPI open & FLIP rect, capture 
 
   // 3. Capture timeout raised on win32 + fresh thumb reuse in minimize/fullscreen/focus/freeze
   assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?220:110"), 'minimizeWindow raises win32 capture timeout');
-  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?(fast?90:180):(fast?45:100)"), 'freezeWin raises win32 capture timeout');
+  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?(fast?180:280):(fast?240:320)"), 'freezeWin raises win32 capture timeout');
 
   // 4. platform-win class & Windows backdrop-filter relief during animating/dragging/resizing
   assert.ok(appSrc.includes("if(api?.platform==='win32')document.body.classList.add('platform-win')"), 'app.js adds platform-win body class');
@@ -232,7 +232,7 @@ test('settings-actions: renderReleaseNotesMd renders GitHub release Markdown saf
   const vm = require('node:vm');
   const src = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-actions.js'), 'utf8');
   const start = src.indexOf('function renderReleaseNotesMd(');
-  const end = src.indexOf('\nfunction refreshSettingsMain(', start);
+  const end = src.indexOf('\nlet setNavStack=', start);
   assert.ok(start > 0 && end > start, 'renderReleaseNotesMd found');
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ctx = vm.createContext({ esc });

@@ -147,8 +147,8 @@ function normalizeAgentConfig(raw = {}) {
   const model = String(src.model || '').trim() || preset.defaultModel;
   const tempNum = Number(src.temperature);
   const temperature = Number.isFinite(tempNum) ? Math.min(2, Math.max(0, Math.round(tempNum * 100) / 100)) : DEFAULT_AGENT_CONFIG.temperature;
-  const stepsNum = parseInt(src.maxSteps, 10);
-  const maxSteps = Number.isFinite(stepsNum) && stepsNum > 0 ? Math.min(200, stepsNum) : 0;
+  // Step limit is permanently disabled (unlimited); ignore any legacy saved maxSteps value.
+  const maxSteps = 0;
   const shortcut = String(src.shortcut || DEFAULT_AGENT_CONFIG.shortcut).trim() || DEFAULT_AGENT_CONFIG.shortcut;
   const assistantName = String(src.assistantName || DEFAULT_AGENT_CONFIG.assistantName).trim().slice(0, 32) || DEFAULT_AGENT_CONFIG.assistantName;
   const rawAv = String(src.assistantAvatar || DEFAULT_AGENT_CONFIG.assistantAvatar).trim();
