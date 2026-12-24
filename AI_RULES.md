@@ -13,6 +13,7 @@
 | **R-BRAND-01** | **品牌命名清洁**：源码、脚本与测试中禁止出现已废弃的历史助理代称。 | `src/**`, `scripts/**`, `tests/**` | `scripts/check-standards.js` |
 | **R-SYNTAX-01** | **全量语法覆盖**：`src/` 下新增的任何 `.js` 文件必须同步加入 `package.json` 的 `lint:syntax`，杜绝漏检。 | `src/**/*.js`, `package.json` | `scripts/check-standards.js`<br>`npm run lint:syntax` |
 | **R-TEST-01** | **Node 20 异步超时测试事件循环保活**：任何调用 `withCmdTimeout`、`capturePageSnapshot`、`captureAxSnapshot` 或使用 `new Promise(() => {})` 等待 `.unref()` 定时器的测试文件，必须引入并使用 `tests/_test-helpers.js` 的 `withNodeKeepAlive()`，避免 Node 20 事件循环提前排空导致用例被 `cancelled`。 | `tests/_test-helpers.js`<br>`tests/**/*.test.js` | `scripts/check-standards.js`<br>`npm test` |
+| **R-ID-01** | **禁止返回伪造 `tabId` / `winId` 伪装成功**：扩展与窗口创建/查询接口严禁使用 `Date.now()`、`Math.random()` 或 `-1` 伪造 `tab.id` / `winId` 返回 `{ ok: true }`；无法拿到真实 `webContents.id` 时必须明确返回 `{ ok: false, error }`。 | `src/main.js`<br>`src/main/ipc-extensions.js` | `scripts/check-standards.js`<br>`tests/muse-multi-assistant.test.js` |
 
 ## 2. 发布前必过门禁（不可跳过）
 

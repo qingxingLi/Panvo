@@ -530,10 +530,11 @@ function initMuseAssistant(ctx) {
       };
     }
     const isMuse = Boolean(installedExt.isMuse || (museId && String(installedExt.id || '').toLowerCase() === museId));
+    const isIsolatedAi = isMuse || (typeof ctx.isIsolatedAiExtension === 'function' ? Boolean(ctx.isIsolatedAiExtension(installedExt.id)) : true);
     let targetHost = '';
     try { targetHost = new URL(u).hostname.toLowerCase(); } catch {}
     const isLoginExempt = Boolean(targetHost && AI_LOGIN_EXEMPT_RE.test(targetHost));
-    if (isExtPage || isLoginExempt) {
+    if (isExtPage || isLoginExempt || !isIsolatedAi) {
       return {
         fromExtension: true,
         extensionId: installedExt.id,
@@ -1325,6 +1326,30 @@ function initMuseAssistant(ctx) {
       } catch (e) {
         return { ok: false, error: String(e?.message || e) };
       }
+    }
+    if (act === 'feedCurrentPage') {
+      const targetId = String(payload?.extensionId || '').trim();
+      const focusEntry = ctx.focusedId ? ctx.wins?.get?.(ctx.focusedId) : null;
+      const fwc = focusEntry?.view?.webContents;
+      if (!fwc || fwc.isDestroyed()) {
+        return { ok: false, error: '当前没有可分享的活动网页' };
+      }
+      const pageUrl = String(fwc.getURL?.() || focusEntry.url || '');
+      if (!/^https?:\/\//i.test(pageUrl)) {
+        return { ok: false, error: '仅支持将 http/https 网页内容单次分享给 AI 助理' };
+      }
+      const pageTitle = String(fwc.getTitle?.() || focusEntry.title || pageUrl);
+      let pageText = '';
+      try {
+        pageText = String(await fwc.executeJavaScript('String(document.body?.innerText || "").slice(0, 12000)', true) || '');
+      } catch {}
+      const snapshot = { url: pageUrl, title: pageTitle, text: pageText, singleShot: true };
+      const ext = resolveAssistantExtension(targetId);
+      if (ext?.isMuse && typeof ctx.sendContextToMuse === 'function') {
+        ctx.sendContextToMuse(snapshot);
+      }
+      ctx.sendMain?.('ai-assistant-page-fed', { extensionId: ext?.id || targetId, ...snapshot });
+      return { ok: true, snapshot };
     }
     if (act === 'resetPermissions') {
       const pid = String(payload?.profileId || '').trim();

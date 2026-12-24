@@ -2751,7 +2751,29 @@ function initExtSidePanel(ctx, state) {
     }
   }
 
-  function syncActiveTabForExt(winId = null) {
+  function syncActiveTabForExt(winId = null, extId = '') {
+    const id = String(extId || '').trim();
+    if (id && typeof ctx.isIsolatedAiExtension === 'function' && ctx.isIsolatedAiExtension(id)) {
+      const asstCtx = ctx.resolveAssistantContext?.(id) || null;
+      const wantPid = String(asstCtx?.profileId || '').trim();
+      const wantOwner = String(asstCtx?.ownerClientId || '').trim().toLowerCase();
+      let best = null;
+      for (const [, entry] of (ctx.wins?.entries?.() || [])) {
+        if (!entry || entry.sleeping || !entry.aiManaged) continue;
+        const wc = entry.view?.webContents;
+        if (!wc || wc.isDestroyed()) continue;
+        const matchPid = wantPid && entry.profileId === wantPid;
+        const matchOwner = wantOwner && String(entry.aiOwnerClientId || '').toLowerCase() === wantOwner;
+        if (!matchPid && !matchOwner) continue;
+        if (!best || (Number(entry.lastActiveAt) || 0) > (Number(best.lastActiveAt) || 0)) {
+          best = entry;
+        }
+      }
+      const bwc = best?.view?.webContents;
+      if (!bwc || bwc.isDestroyed()) return { tabId: -1, wc: null, entry: null };
+      syncChromeExtsActiveTab(bwc, best, false);
+      return { tabId: bwc.id, wc: bwc, entry: best };
+    }
     const targetHit = resolveNormalPopupTarget(winId);
     const entry = targetHit?.entry || null;
     const wc = entry?.view?.webContents;

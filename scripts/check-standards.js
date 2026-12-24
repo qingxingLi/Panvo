@@ -189,6 +189,15 @@ for (const testRel of allTestJs) {
   }
 }
 
+// 6c. R-ID-01: Forbid fabricated tabId/winId (Date.now(), Math.random(), -1) masked as ok:true
+for (const fileRel of ['src/main/ipc-extensions.js', 'src/main.js']) {
+  const content = readText(fileRel);
+  if (!content) continue;
+  if (/tab\s*:\s*\{\s*id\s*:\s*(?:Date\.now\s*\(|Math\.random\s*\(|-1\b)/.test(content)) {
+    errors.push(`[R-ID-01] ${fileRel} 禁止返回伪造 tabId（Date.now()/Math.random()/-1）伪装成功，无法拿到真实 webContents.id 时必须明确报错`);
+  }
+}
+
 // 7. Git-diff awareness: detect modified protected files and report active rule obligations
 function getChangedFiles() {
   const files = new Set();

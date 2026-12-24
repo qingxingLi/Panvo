@@ -110,6 +110,20 @@ function resolveExtCommands(manifestCommands, policy) {
   });
 }
 
+function guessExtRoleFromManifest(manifest, meta = {}) {
+  if (meta && meta.isMuse) return 'ai_isolated';
+  const m = manifest && typeof manifest === 'object' ? manifest : {};
+  const perms = new Set([
+    ...(Array.isArray(m.permissions) ? m.permissions : []),
+    ...(Array.isArray(m.optional_permissions) ? m.optional_permissions : []),
+  ].map(p => String(p || '').trim()));
+  const hasDebugger = perms.has('debugger');
+  const hasSidePanel = Boolean(m.side_panel?.default_path || m.sidebar_action?.default_panel || perms.has('sidePanel') || meta?.hasSidePanel);
+  if (hasDebugger) return 'ai_isolated';
+  if (hasSidePanel && perms.has('scripting') && perms.has('tabs')) return 'ai_isolated';
+  return 'standard';
+}
+
 function normalizeExtPolicy(raw, fallbackMeta = {}) {
   const src = (raw && typeof raw === 'object') ? raw : {};
   const meta = (fallbackMeta && typeof fallbackMeta === 'object') ? fallbackMeta : {};
@@ -117,12 +131,14 @@ function normalizeExtPolicy(raw, fallbackMeta = {}) {
   const pinMode = (src.pinMode === 'global' || src.pinMode === 'sites' || src.pinMode === 'none')
     ? src.pinMode
     : 'none';
+  const role = (src.role === 'ai_isolated' || src.role === 'standard') ? src.role : 'auto';
   const shortcutScope = src.shortcutScope === 'global' ? 'global' : 'in_app';
   const manifestCommands = Array.isArray(meta.manifestCommands)
     ? meta.manifestCommands
     : (Array.isArray(src.manifestCommands) ? src.manifestCommands : []);
   return {
     enabled: src.enabled !== false,
+    role,
     permMode,
     permSites: normalizeSiteList(src.permSites),
     pinMode,
@@ -566,12 +582,42 @@ function initExtPolicy(ctx) {
     return false;
   }
 
+  function resolveExtRole(extId, manifestOverride = null) {
+    const id = String(extId || '').trim();
+    if (!id) return 'standard';
+    const pol = getExtPolicy(id);
+    if (pol.role === 'ai_isolated' || pol.role === 'standard') return pol.role;
+    const museId = String(ctx.findMuseExtension?.()?.id || '').trim();
+    if (museId && museId.toLowerCase() === id.toLowerCase()) return 'ai_isolated';
+    const mCfg = ctx.getMuseConfig?.() || ctx.store?.settings?.museAssistant || {};
+    const assts = Array.isArray(mCfg.assistants) ? mCfg.assistants : [];
+    const hitAsst = assts.find(a => a && String(a.extensionId || '').toLowerCase() === id.toLowerCase());
+    if (hitAsst && hitAsst.enabled !== false) return 'ai_isolated';
+    let manifest = manifestOverride;
+    if (!manifest) {
+      try {
+        const ext = typeof ctx.findInstalledExtensionById === 'function'
+          ? ctx.findInstalledExtensionById(id)
+          : null;
+        if (ext?.manifest) manifest = ext.manifest;
+      } catch {}
+    }
+    return guessExtRoleFromManifest(manifest, { hasSidePanel: pol.hasSidePanel });
+  }
+
+  function isIsolatedAiExtension(extId, manifestOverride = null) {
+    return resolveExtRole(extId, manifestOverride) === 'ai_isolated';
+  }
+
   Object.assign(ctx, {
     getExtPolicy,
     updateExtPolicy,
     toggleExtPinForSite,
     setExtEnabled,
     resolveExtCommands,
+    guessExtRoleFromManifest,
+    resolveExtRole,
+    isIsolatedAiExtension,
     isExtActiveOnSite: (extId, siteKey, opts) => isExtActiveOnSite(getExtPolicy(extId), siteKey, opts),
     isExtPinnedOnSite: (extId, siteKey, opts) => isExtPinnedOnSite(getExtPolicy(extId), siteKey, opts),
     isDisabledExtPath: (dirPath) => isDisabledExtPath(ctx.store, dirPath),
@@ -590,6 +636,7 @@ module.exports = {
   normalizeShortcutString,
   normalizeCommandsOverrides,
   resolveExtCommands,
+  guessExtRoleFromManifest,
   normalizeExtPolicy,
   siteMatchesList,
   isExtActiveOnSite,
