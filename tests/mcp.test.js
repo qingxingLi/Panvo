@@ -3356,6 +3356,416 @@ test('ext-mcp-bridge: generic MV3 extension (Frame & Service Worker) shares unif
   }
 });
 
+test('panvo_agent call chain: drawer zoom=1 guard, sleeping drawer click/scroll fallback, scroll progress/hint, actionSummary & permission isolation', () => withNodeKeepAlive(async () => {
+  const fakeStore = {
+    settings: {
+      mcp: {
+        enabled: true,
+        token: 'master-agent-test-token',
+        clients: [
+          { id: 'other-bot', name: 'OtherBot', token: 'tok-other-bot', scopes: ['read', 'interact'], enabled: true },
+        ],
+        toolPermissions: {
+          browser_close: 'deny',
+        },
+      },
+    },
+  };
+  const wins = new Map();
+  const fakeMainWin = {
+    isDestroyed: () => false,
+    isFocused: () => true,
+    webContents: { isDestroyed: () => false, send: () => {} },
+  };
+
+  let curUrl = HTTPS + 'agent-demo.local/list';
+  let curTitle = 'Agent Demo List';
+  let curZoom = 1;
+  let domEpoch = 10;
+  let domClickFallbackCount = 0;
+  let mouseWheelCalls = 0;
+  let containerScrollY = 0;
+  const containerMaxY = 600;
+  const wcListeners = new Map();
+
+  const makeAgentWc = () => ({
+    isDestroyed: () => false,
+    getURL: () => curUrl,
+    getTitle: () => curTitle,
+    getZoomFactor: () => curZoom,
+    setZoomFactor: (z) => { curZoom = z; },
+    isLoadingMainFrame: () => false,
+    loadURL: async (u) => { curUrl = u; },
+    on: (ev, fn) => {
+      if (!wcListeners.has(ev)) wcListeners.set(ev, new Set());
+      wcListeners.get(ev).add(fn);
+    },
+    once: () => {},
+    removeListener: (ev, fn) => { wcListeners.get(ev)?.delete(fn); },
+    emit: (ev, ...args) => { for (const fn of (wcListeners.get(ev) || [])) fn(...args); },
+    executeJavaScript: async (code) => {
+      const s = String(code || '');
+      if (s.includes('__panvoEpochProbe')) {
+        return { __panvoEpochProbe: true, epoch: domEpoch, scrollY: containerScrollY, modalSig: '' };
+      }
+      if (s.includes('__panvoProbe') || s.includes('hasModal')) {
+        return { __panvoProbe: true, hasModal: false, toasts: [], epoch: domEpoch };
+      }
+      return null;
+    },
+    debugger: {
+      isAttached: () => true,
+      attach: () => {},
+      on: () => {},
+      sendCommand: async (method, params) => {
+        if (method === 'Input.dispatchMouseEvent') {
+          if (params?.type === 'mouseWheel') mouseWheelCalls++;
+          // Simulate sleeping drawer silently dropping mousePressed/mouseReleased (no URL/DOM mutation)
+          return {};
+        }
+        if (method === 'Input.insertText' || method === 'Input.dispatchKeyEvent') {
+          return {};
+        }
+        if (method === 'Runtime.evaluate') {
+          const expr = String(params?.expression || '');
+          // 1. Selector resolution for click
+          if (expr.includes('document.querySelectorAll("#go-detail")')) {
+            return {
+              result: {
+                value: {
+                  x: 240,
+                  y: 180,
+                  rect: { x: 200, y: 164, width: 80, height: 32 },
+                  meta: { role: 'link', tag: 'a', name: '查看详情', selector: '#go-detail' },
+                },
+              },
+            };
+          }
+          // 2. Occlusion check & blank-link check
+          if (expr.includes('document.elementsFromPoint')) {
+            return { result: { value: { occluded: false } } };
+          }
+          if (expr.includes('closest(\'a[href]\')') || expr.includes('target === \'_blank\'')) {
+            return { result: { value: null } };
+          }
+          // 3. DOM click fallback (el.click())
+          if (expr.includes('el.click()') && expr.includes('#go-detail')) {
+            domClickFallbackCount++;
+            domEpoch += 1;
+            curUrl = HTTPS + 'agent-demo.local/detail/42';
+            curTitle = '详情页 42';
+            return { result: { value: { ok: true, method: 'selector' } } };
+          }
+          // 4. scrollWindowOrContainerFallback (simulate fixed window + inner scrollable container)
+          if (expr.includes('querySelectorAll(\'main, section, article, div\')')) {
+            const dyMatch = expr.match(/const dy = (-?\d+);/);
+            const toMatch = expr.match(/const to = ("[^"]*");/);
+            const dy = dyMatch ? Number(dyMatch[1]) : 0;
+            const to = toMatch ? JSON.parse(toMatch[1]) : '';
+            const beforeY = containerScrollY;
+            if (to === 'top') containerScrollY = 0;
+            else if (to === 'bottom') containerScrollY = containerMaxY;
+            else containerScrollY = Math.max(0, Math.min(containerMaxY, containerScrollY + dy));
+            const moved = containerScrollY !== beforeY;
+            if (moved) domEpoch += 1;
+            return {
+              result: {
+                value: {
+                  x: 0,
+                  y: containerScrollY,
+                  beforeX: 0,
+                  beforeY,
+                  width: 1280,
+                  height: 800,
+                  scrollHeight: 1400,
+                  maxY: containerMaxY,
+                  atTop: containerScrollY <= 2,
+                  atBottom: containerScrollY >= containerMaxY - 2,
+                  progressPct: Math.round((containerScrollY / containerMaxY) * 100),
+                  moved,
+                  container: 'div#feed-scroll',
+                },
+              },
+            };
+          }
+          // 5. readScrollState
+          if (expr.includes('document.scrollingElement')) {
+            return {
+              result: {
+                value: {
+                  x: 0,
+                  y: 0,
+                  width: 1280,
+                  height: 800,
+                  scrollWidth: 1280,
+                  scrollHeight: 800,
+                  maxY: 0,
+                  atTop: true,
+                  atBottom: true,
+                  progressPct: 100,
+                },
+              },
+            };
+          }
+          return { result: { value: null } };
+        }
+        return {};
+      },
+    },
+  });
+
+  let nextId = 700;
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.11' },
+    wins,
+    getMainWin: () => fakeMainWin,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: (url, _a, _b, _c, _d, opts = {}) => {
+      const id = nextId++;
+      const wc = makeAgentWc();
+      const tab = {
+        id,
+        title: curTitle,
+        url,
+        aiManaged: true,
+        aiOwnerClientId: opts.clientId,
+        aiOwnerClientName: opts.clientName,
+        aiPartition: opts.partition,
+        aiPip: false,
+        aiLocation: 'desktop',
+        aiRendering: true,
+        zoom: 1,
+        effectiveZoom: 1,
+        bounds: { x: 0, y: 0, width: 1280, height: 800 },
+        view: {
+          webContents: wc,
+          setVisible: () => {},
+          setBounds: (b) => { tab.bounds = b; },
+        },
+      };
+      wins.set(id, tab);
+      return id;
+    },
+    closeWin: (id) => { wins.delete(id); },
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+
+  const agentCtx = {
+    clientId: 'panvo_agent',
+    name: 'Panvo 助手',
+    partition: 'persist:ai_panvo_agent',
+    scopes: ['read', 'interact'],
+  };
+
+  // 1. panvo_agent opens a window -> defaults to sleeping drawer, MUST keep zoomFactor = 1 (never 0.36)
+  const openRes = await mcp.handleToolCall('browser_open', { url: curUrl, waitForLoad: false }, agentCtx);
+  const opened = JSON.parse(openRes.content[0].text);
+  assert.equal(opened.location, 'drawer');
+  assert.equal(opened.rendering, false);
+  const tab = wins.get(opened.winId);
+  assert.equal(tab.aiLocation, 'drawer');
+  assert.equal(curZoom, 1, 'drawer window must keep 1x zoom instead of shrinking to 0.36 PiP zoom');
+  assert.ok(opened.actionSummary && !opened.actionSummary.includes('browser_open'), 'actionSummary should be human-readable');
+
+  // Emitting dom-ready and did-finish-load on drawer window must also preserve zoomFactor = 1
+  tab.view.webContents.emit('dom-ready');
+  tab.view.webContents.emit('did-finish-load');
+  assert.equal(curZoom, 1, 'dom-ready / did-finish-load must not shrink drawer window zoom');
+
+  // 2. Sleeping drawer browser_click: resets abnormal zoom (0.36 -> 1) and triggers dom-click fallback
+  curZoom = 0.36;
+  const clickRes = await mcp.handleToolCall('browser_click', { winId: opened.winId, selector: '#go-detail' }, agentCtx);
+  const clicked = JSON.parse(clickRes.content[0].text);
+  assert.equal(curZoom, 1, 'browser_click must reset abnormal drawer zoom before interacting');
+  assert.equal(domClickFallbackCount, 1, 'sleeping drawer click with no CDP effect must trigger dom-click fallback');
+  assert.equal(clicked.clickFallback, 'dom-click');
+  assert.equal(clicked.pageChanges.urlChanged, true);
+  assert.ok(clicked.pageChanges.summary && clicked.pageChanges.summary.includes('详情页 42'));
+  assert.ok(clicked.actionSummary && clicked.actionSummary.includes('查看详情'));
+
+  // 3. Sleeping drawer browser_scroll: skips unreliable mouseWheel, scrolls inner container, reports progress & bottom hint
+  const scroll1Res = await mcp.handleToolCall('browser_scroll', { winId: opened.winId, deltaY: 400 }, agentCtx);
+  const scroll1 = JSON.parse(scroll1Res.content[0].text);
+  assert.equal(mouseWheelCalls, 0, 'sleeping drawer should bypass unreliable mouseWheel');
+  assert.equal(scroll1.moved, true);
+  assert.equal(scroll1.scrollFallback, 'drawer-dom-scroll');
+  assert.equal(scroll1.scrollContainer, 'div#feed-scroll');
+  assert.equal(scroll1.position.y, 400);
+  assert.equal(scroll1.delta.y, 400);
+  assert.equal(scroll1.atBottom, false);
+  assert.ok(scroll1.actionSummary && scroll1.actionSummary.includes('向下滚动'));
+
+  // Scroll again to hit bottom
+  const scroll2Res = await mcp.handleToolCall('browser_scroll', { winId: opened.winId, deltaY: 400 }, agentCtx);
+  const scroll2 = JSON.parse(scroll2Res.content[0].text);
+  assert.equal(scroll2.moved, true);
+  assert.equal(scroll2.atBottom, true);
+  assert.equal(scroll2.progressPct, 100);
+
+  // Scroll past bottom -> moved: false + explicit hint telling agent to stop scrolling
+  const scroll3Res = await mcp.handleToolCall('browser_scroll', { winId: opened.winId, deltaY: 400 }, agentCtx);
+  const scroll3 = JSON.parse(scroll3Res.content[0].text);
+  assert.equal(scroll3.moved, false);
+  assert.equal(scroll3.scrolled, false);
+  assert.equal(scroll3.atBottom, true);
+  assert.ok(scroll3.hint && scroll3.hint.includes('底部'), 'must return explicit bottom hint to stop infinite scroll loops');
+
+  // 4. browser_type actionSummary must not leak sensitive input text
+  const typeRes = await mcp.handleToolCall('browser_type', { winId: opened.winId, text: 'SecretPass123!' }, agentCtx);
+  const typed = JSON.parse(typeRes.content[0].text);
+  assert.ok(typed.actionSummary && typed.actionSummary.includes('14'));
+  assert.ok(!typed.actionSummary.includes('SecretPass123!'), 'actionSummary must never leak typed text');
+
+  // 5. 3-state permission deny & container isolation remain intact for panvo_agent
+  await assert.rejects(
+    () => mcp.handleToolCall('browser_close', { winId: opened.winId }, agentCtx),
+    /TOOL_DISABLED/
+  );
+  const otherWin = {
+    id: 999,
+    title: 'Other AI Win',
+    url: HTTPS + 'other.local',
+    aiManaged: true,
+    aiOwnerClientId: 'other-bot',
+    aiOwnerClientName: 'OtherBot',
+    aiPartition: 'persist:ai_other_bot',
+    view: { webContents: makeAgentWc(), setVisible: () => {}, setBounds: () => {} },
+  };
+  wins.set(999, otherWin);
+  await assert.rejects(
+    () => mcp.handleToolCall('browser_scroll', { winId: 999, deltaY: 400 }, agentCtx),
+    /WINDOW_OWNED_BY_OTHER/
+  );
+}));
+
+test('Desktop -> Drawer bug fixes: PiP bounds/zoom restore, takeover auto-resolve, silent wake guard, screenshot retry', () => withNodeKeepAlive(async () => {
+  const fakeStore = {
+    settings: {
+      mcp: {
+        enabled: true,
+        token: 'master-drawer-bug-token',
+        toolPermissions: { ...LEGACY_ALLOW_PERMS },
+      },
+    },
+  };
+  const wins = new Map();
+  const fakeMainWin = {
+    isDestroyed: () => false,
+    isFocused: () => true,
+    webContents: { isDestroyed: () => false, send: () => {} },
+  };
+
+  let curZoom = 0.32;
+  let shotAttempts = 0;
+  let wakeCountDuringShot = 0;
+  let viewBounds = { x: 120, y: 120, width: 340, height: 240 };
+  const wc = {
+    isDestroyed: () => false,
+    getURL: () => HTTPS + 'drawer-bug.local/app',
+    getTitle: () => 'Drawer Bug Test',
+    getZoomFactor: () => curZoom,
+    setZoomFactor: (z) => { curZoom = z; },
+    isLoadingMainFrame: () => false,
+    loadURL: async () => {},
+    on: () => {},
+    once: () => {},
+    removeListener: () => {},
+    capturePage: async () => ({
+      toPNG: () => Buffer.from('FALLBACK_PNG'),
+      toJPEG: () => Buffer.from('FALLBACK_JPG'),
+    }),
+    executeJavaScript: async (code) => {
+      const s = String(code || '');
+      if (s.includes('requestAnimationFrame')) return true;
+      if (s.includes('window.innerWidth')) return { width: 1280, height: 800, devicePixelRatio: 1 };
+      return { ok: true };
+    },
+    debugger: {
+      isAttached: () => true,
+      attach: () => {},
+      on: () => {},
+      sendCommand: async (method) => {
+        if (method === 'Page.captureScreenshot') {
+          shotAttempts += 1;
+          wakeCountDuringShot = mcp.windowSurface.getWakeCount(777);
+          if (shotAttempts === 1) throw new Error('transient blank frame');
+          return { data: Buffer.from('RETRY_OK_JPG').toString('base64') };
+        }
+        if (method === 'Runtime.evaluate') {
+          return { result: { value: { width: 1280, height: 800, devicePixelRatio: 1 } } };
+        }
+        return {};
+      },
+    },
+  };
+
+  const tab = {
+    id: 777,
+    title: 'Drawer Bug Test',
+    url: HTTPS + 'drawer-bug.local/app',
+    aiManaged: true,
+    aiOwnerClientId: 'panvo_agent',
+    aiOwnerClientName: 'Panvo 助手',
+    aiPartition: 'persist:ai_panvo_agent',
+    aiPip: true,
+    aiLocation: 'desktop',
+    aiRendering: true,
+    aiNormalZoom: 1,
+    aiDesktopBounds: { x: 120, y: 120, width: 340, height: 240 },
+    zoom: 0.32,
+    effectiveZoom: 0.32,
+    bounds: { x: 120, y: 120, width: 340, height: 240 },
+    view: {
+      webContents: wc,
+      setVisible: () => {},
+      setBounds: (b) => { viewBounds = { ...b }; },
+      getBounds: () => ({ ...viewBounds }),
+    },
+  };
+  wins.set(777, tab);
+
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.11' },
+    wins,
+    getMainWin: () => fakeMainWin,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: () => 777,
+    closeWin: (id) => { wins.delete(id); },
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+
+  const agentCtx = {
+    clientId: 'panvo_agent',
+    name: 'Panvo 助手',
+    partition: 'persist:ai_panvo_agent',
+    scopes: ['read', 'interact'],
+  };
+
+  // 1. Moving desktop PiP window (340x240, zoom=0.32) with manual humanTakeover to drawer restores 1280x800 + zoom=1, clears manual lock, and preserves aiDesktopBounds
+  tab.humanTakeover = true;
+  const moveRes = mcp.windowSurface.setLocation(777, 'drawer');
+  assert.equal(moveRes.ok, true);
+  assert.equal(tab.aiLocation, 'drawer');
+  assert.equal(tab.humanTakeover, false, 'returning to drawer without pending takeover must unlock humanTakeover');
+  assert.deepEqual(tab.aiDesktopBounds, { x: 120, y: 120, width: 340, height: 240 }, 'desktop PiP bounds must be preserved for next popup');
+  assert.equal(tab.bounds.width, 1280, 'drawer logical width must restore to 1280');
+  assert.equal(tab.bounds.height, 800, 'drawer logical height must restore to 800');
+  assert.equal(curZoom, 1, 'drawer zoom must restore to aiNormalZoom (1)');
+
+  // 2. browser_screenshot on sleeping drawer wakes silently (getWakeCount > 0) and retries once on transient CDP error
+  const shotRes = await mcp.handleToolCall('browser_screenshot', { winId: 777, format: 'jpeg' }, agentCtx);
+  assert.equal(shotAttempts, 2, 'Page.captureScreenshot should retry once on transient failure');
+  assert.ok(wakeCountDuringShot > 0, 'withSilentWake must keep getWakeCount > 0 during screenshot');
+  assert.equal(mcp.windowSurface.getWakeCount(777), 0, 'wakeCount must return to 0 after screenshot');
+  assert.equal(Buffer.from(shotRes.content[0].data, 'base64').toString(), 'RETRY_OK_JPG');
+  assert.equal(JSON.parse(shotRes.content[1].text).fallback, undefined);
+}));
+
+
 
 
 

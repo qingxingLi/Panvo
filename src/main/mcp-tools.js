@@ -334,6 +334,7 @@ const TOOL_DEFINITIONS = [
     name: 'browser_scroll',
     description:
       'Scroll the viewport or a specific scrollable container (`ref`/`selector`). ' +
+      'Returns `moved`, `position`, `delta`, `atTop`, `atBottom`, `progressPct`, `hint`, and lightweight `pageChanges` so you know immediately whether scrolling moved or reached the boundary without blind repeated `browser_snapshot` calls. ' +
       'Example: `{"winId": "docs", "deltaY": 600}` or `{"winId": "docs", "to": "bottom"}`.',
     inputSchema: {
       type: 'object',
@@ -815,6 +816,88 @@ const DEFAULT_TOOL_PERMISSIONS = Object.freeze(
   }, {})
 );
 
+function formatActionResultSummary(toolName, args = {}, parsed = null, refMeta = null) {
+  const data = (parsed && typeof parsed === 'object') ? parsed : {};
+  const label = data.target?.name || refMeta?.name || refMeta?.text || args.ref || args.selector || '';
+  switch (toolName) {
+    case 'browser_open': {
+      const host = hostOf(data.url || args.url || 'about:blank');
+      const title = shortText(data.title || '', 18);
+      return title ? `打开了 ${host}（${title}）` : `打开了 ${host}`;
+    }
+    case 'browser_navigate': {
+      if (args.action === 'back') return '返回了上一页';
+      if (args.action === 'forward') return '前进了下一页';
+      if (args.action === 'reload') return '刷新了当前页面';
+      const host = hostOf(data.url || args.url || '');
+      const title = shortText(data.title || '', 18);
+      return title ? `跳转到 ${host}（${title}）` : `跳转到 ${host || '目标页面'}`;
+    }
+    case 'browser_snapshot': {
+      if (data.unchanged) return '比对页面变化（无变化）';
+      if (args.query) {
+        const cnt = Number(data.elementCount) || 0;
+        return `查找「${shortText(args.query, 14)}」（命中 ${cnt} 个元素）`;
+      }
+      if (args.diff) return `比对页面变化（${shortText(data.diff?.summary || '已更新', 24)}）`;
+      const cnt = Number(data.elementCount) || 0;
+      return `读取了页面结构（${cnt} 个元素）`;
+    }
+    case 'browser_screenshot':
+      return '截取了当前页面画面';
+    case 'browser_click': {
+      const base = label ? `点击了「${shortText(label, 18)}」` : '点击了页面元素';
+      const pc = data.pageChanges || {};
+      if (pc.urlChanged || data.navigatedSameWindow) return `${base}（页面已跳转）`;
+      if (pc.modalOpen) return `${base}（打开了弹窗${pc.modalLabel ? `「${shortText(pc.modalLabel, 12)}」` : ''}）`;
+      if (pc.domChanged) return `${base}（页面内容已更新）`;
+      if (data.requiresConfirmation) return `等待确认点击「${shortText(data.label || label, 16)}」`;
+      return base;
+    }
+    case 'browser_type': {
+      const len = Number(data.length ?? String(args.text ?? '').length) || 0;
+      return data.submitted ? `输入了文本（${len}字）并提交` : `输入了文本（${len}字）`;
+    }
+    case 'browser_paste': {
+      const len = Number(data.length ?? String(args.text ?? '').length) || 0;
+      return `粘贴了文本（${len}字）`;
+    }
+    case 'browser_key':
+      return `按下了 ${args.key || data.pressed || '按键'}`;
+    case 'browser_scroll': {
+      if (data.scrolledTo) {
+        const targetName = typeof data.scrolledTo === 'string' ? data.scrolledTo : (data.scrolledTo.name || '');
+        return targetName ? `滚动定位到「${shortText(targetName, 16)}」` : '滚动定位到目标元素';
+      }
+      const dir = data.direction || args.to || args.direction || (Number(args.deltaY) < 0 ? 'up' : 'down');
+      const dirLabel = dir === 'top' ? '顶部' : dir === 'bottom' ? '底部' : dir === 'up' ? '向上' : dir === 'left' ? '向左' : dir === 'right' ? '向右' : '向下';
+      if (data.moved === false) return `滚动页面（未产生位移${data.atBottom ? '，已到底部' : data.atTop ? '，已到顶部' : ''}）`;
+      if (data.atBottom) return `${dirLabel}滚动页面（已到底部）`;
+      if (data.atTop) return `${dirLabel}滚动页面（已到顶部）`;
+      if (typeof data.progressPct === 'number') return `${dirLabel}滚动页面（进度 ${data.progressPct}%）`;
+      return `${dirLabel}滚动了页面`;
+    }
+    case 'browser_batch': {
+      const done = Number(data.completedCount) || 0;
+      const total = Number(data.totalSteps) || (Array.isArray(args.steps) ? args.steps.length : 0);
+      if (data.requiresConfirmation) return `批量操作在第 ${(data.pausedAtStepIndex ?? done) + 1} 步等待确认`;
+      return `批量执行了 ${done}/${total} 步操作`;
+    }
+    case 'browser_wait':
+      return args.text ? `等待「${shortText(args.text, 14)}」就绪` : '等待页面条件就绪';
+    case 'browser_list_windows': {
+      const cnt = Array.isArray(data.windows) ? data.windows.length : 0;
+      return `查看了 ${cnt} 个 AI 窗口`;
+    }
+    case 'browser_close':
+      return '关闭了 AI 窗口';
+    case 'browser_request_takeover':
+      return '请求人工接管页面';
+    default:
+      return formatHudAction(toolName, args, refMeta).replace(/^正在/, '已');
+  }
+}
+
 module.exports = {
   TOOL_DEFINITIONS,
   TOOL_SCOPES,
@@ -824,4 +907,5 @@ module.exports = {
   TOOL_PERMISSION_GROUPS,
   DEFAULT_TOOL_PERMISSIONS,
   formatHudAction,
+  formatActionResultSummary,
 };

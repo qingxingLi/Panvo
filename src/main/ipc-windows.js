@@ -320,6 +320,7 @@ function registerWindowsIpc(ctx) {
       return;
     }
     if (t.aiManaged && t.aiLocation === 'drawer') {
+      if (ctx.mcpManager?.windowSurface?.getWakeCount(id) > 0) return;
       if (ctx.linkPreviewOwnerId === id) ctx.hideLinkPreview?.(true, id);
       if (t.visible) {
         try { t.view.setVisible(false); } catch {}

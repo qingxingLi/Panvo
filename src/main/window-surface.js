@@ -29,6 +29,10 @@ function isValidBounds(b) {
   );
 }
 
+function isNormalLogicalBounds(b) {
+  return !!(isValidBounds(b) && Number(b.width) >= 600 && Number(b.height) >= 400);
+}
+
 function clampDesktopBounds(bounds, viewport) {
   if (!bounds || typeof bounds !== 'object') return null;
   const vpW = Math.max(400, Math.round(Number(viewport?.width) || 1440));
@@ -68,10 +72,12 @@ function createWindowSurface(deps) {
     hasFocusedExtPopup,
     sendState,
     hasPendingTakeover,
+    resolveTakeoverByWinId,
     logger,
   } = deps;
 
   const wakeLocks = new Map(); // winId -> active silent wake ref-count
+  const resolvingTakeover = new Set();
 
   function getViewportSize() {
     try {
@@ -90,6 +96,38 @@ function createWindowSurface(deps) {
 
   function ensureLogicalBounds(t) {
     if (!t || !t.view) return;
+    if (t.aiLocation === 'drawer') {
+      if (isNormalLogicalBounds(t.bounds)) {
+        t.aiLogicalBounds = {
+          x: Math.round(t.bounds.x || 0),
+          y: Math.round(t.bounds.y || 0),
+          width: Math.round(t.bounds.width),
+          height: Math.round(t.bounds.height),
+        };
+      } else {
+        const fallback = isNormalLogicalBounds(t.aiLogicalBounds)
+          ? t.aiLogicalBounds
+          : { ...DEFAULT_LOGICAL_BOUNDS };
+        t.aiLogicalBounds = { ...fallback };
+        t.bounds = { ...fallback };
+        try {
+          if (typeof t.view.setBounds === 'function') t.view.setBounds(fallback);
+        } catch {}
+      }
+      const wc = t.view.webContents;
+      if (wc && !wc.isDestroyed()) {
+        const expectedZoom = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+        t.zoom = expectedZoom;
+        t.effectiveZoom = expectedZoom;
+        try {
+          const curZoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
+          if (Math.abs(curZoom - expectedZoom) >= 0.01 && typeof wc.setZoomFactor === 'function') {
+            wc.setZoomFactor(expectedZoom);
+          }
+        } catch {}
+      }
+      return;
+    }
     if (isValidBounds(t.bounds)) {
       t.aiLogicalBounds = {
         x: Math.round(t.bounds.x || 0),
@@ -215,7 +253,9 @@ function createWindowSurface(deps) {
     let clampedBounds = null;
     if (loc === 'drawer') {
       t.aiPip = true;
-      if (!hasPendingTakeover?.(id)) t.humanTakeover = false;
+      if (!hasPendingTakeover?.(id)) {
+        t.humanTakeover = false;
+      }
       // Only sleep immediately if no silent wake lock (e.g. screenshot) is active.
       if (getWakeCount(id) === 0) {
         applySleep(t);
@@ -284,7 +324,7 @@ function createWindowSurface(deps) {
         if (wc && !wc.isDestroyed() && typeof wc.executeJavaScript === 'function') {
           await Promise.race([
             wc.executeJavaScript('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))', true).catch(() => {}),
-            new Promise(r => setTimeout(r, 60)),
+            new Promise(r => setTimeout(r, 160)),
           ]);
         }
       }

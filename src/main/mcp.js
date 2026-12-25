@@ -12,7 +12,7 @@ const os = require('os');
 const logger = require('./logger');
 const { validateAiUrl: _validateAiUrl } = require('./utils');
 const { app, session, Notification, nativeImage } = require('electron');
-const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, TOOL_PERMISSION_STATES, TOOL_PERMISSION_GROUPS, DEFAULT_TOOL_PERMISSIONS, formatHudAction } = require('./mcp-tools');
+const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, TOOL_PERMISSION_STATES, TOOL_PERMISSION_GROUPS, DEFAULT_TOOL_PERMISSIONS, formatHudAction, formatActionResultSummary } = require('./mcp-tools');
 const { captureAxSnapshot, detectVisibleModal, getDomEpoch, probePageState, diffSnapshots, resolveRefPoint, focusRefNode, isDangerousAction } = require('./mcp-ax');
 const { buildMutationObserverScript } = require('./mcp-recorder');
 const { showMuseHud, showMuseTakeoverHud, hideMuseHud, syncAiPipWheelGuard, withAiCdpInputBypass, withMuseHudHidden } = require('./muse-hud');
@@ -210,6 +210,7 @@ function createMcpManager(deps) {
     hasFocusedExtPopup,
     sendState,
     hasPendingTakeover: id => hasPendingTakeover(id),
+    resolveTakeoverByWinId: (id, note, status) => resolveTakeoverByWinId(id, note, status),
     logger,
   });
 
@@ -583,12 +584,32 @@ function createMcpManager(deps) {
   }
 
   function calcPipZoom(t, availW) {
+    if (t && t.aiLocation === 'drawer') {
+      return Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+    }
     const w = Math.max(120, Number(availW || t?.bounds?.width || 240));
     const base = Math.max(0.24, Math.min(0.36, +(w / 760).toFixed(3)));
     if (t && t.pipContentW && t.pipContentW > 300 && t.pipContentW * base > w + 8) {
       return Math.max(0.18, Math.min(base, +((w - 2) / t.pipContentW).toFixed(3)));
     }
     return base;
+  }
+  function ensureDrawerInteractionReady(t, wc) {
+    if (!t || !wc || wc.isDestroyed() || t.aiLocation !== 'drawer') return false;
+    const expectedZoom = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+    let curZoom = 1;
+    try {
+      curZoom = typeof wc.getZoomFactor === 'function' ? (Number(wc.getZoomFactor()) || 1) : 1;
+    } catch { /* webContents destroyed */ }
+    if (Math.abs(curZoom - expectedZoom) >= 0.05) {
+      t.zoom = expectedZoom;
+      t.effectiveZoom = expectedZoom;
+      try {
+        if (typeof wc.setZoomFactor === 'function') wc.setZoomFactor(expectedZoom);
+      } catch { /* webContents destroyed */ }
+      return true;
+    }
+    return false;
   }
   function releaseAiViewFocus(wc, force = false) {
     try {
@@ -686,7 +707,7 @@ function createMcpManager(deps) {
       emitToRenderer({ type: 'ai-window-mode', winId: id, mode: isPip ? 'pip' : 'normal' });
       t._aiZoomFallbackTimer = setTimeout(() => {
         if (wc.isDestroyed()) return;
-        if (t.aiPip) {
+        if (t.aiPip && t.aiLocation !== 'drawer') {
           const pz = calcPipZoom(t, t.bounds?.width);
           try {
             if ((wc.getZoomFactor() || 1) > 0.45) {
@@ -847,7 +868,7 @@ function createMcpManager(deps) {
       const t = wins.get(id);
       if (t && t.aiManaged) {
         syncAiPipWheelGuard(t);
-        if (t.aiPip) {
+        if (t.aiPip && t.aiLocation !== 'drawer') {
           const pz = calcPipZoom(t, t.bounds?.width);
           try {
             if ((wc.getZoomFactor() || 1) > 0.45) {
@@ -869,7 +890,7 @@ function createMcpManager(deps) {
       publishPageEvent(id, 'load', { url, title });
       const t = wins.get(id);
       if (t && t.aiManaged) {
-        if (t.aiPip) {
+        if (t.aiPip && t.aiLocation !== 'drawer') {
           const pz = calcPipZoom(t, t.bounds?.width);
           try {
             if ((wc.getZoomFactor() || 1) > 0.45) {
@@ -1472,6 +1493,14 @@ function createMcpManager(deps) {
     return { ok: true, status: finalStatus, returnedToDrawer: !!returnToDrawer };
   }
 
+  function resolveTakeoverByWinId(winId, note = 'User completed manual action.', status = 'completed') {
+    const numId = Number(winId);
+    for (const [tid, item] of pendingTakeovers.entries()) {
+      if (item && Number(item.winId) === numId) return resolveTakeover(tid, note, status);
+    }
+    return { ok: false };
+  }
+
   const toolSchemaMap = new Map(TOOL_DEFINITIONS.map(t => [t.name, t.inputSchema]));
   const LEGACY_ALLOWED_ARGS = {
     browser_set_window_mode: ['winId', 'mode'],
@@ -1555,6 +1584,10 @@ function createMcpManager(deps) {
     const urlChanged = !!(beforeUrl && afterUrl && beforeUrl !== afterUrl);
     const state = (wc && !wc.isDestroyed()) ? await probePageState(wc, 150) : { hasModal: false, toasts: [], epoch: null };
     const out = { urlChanged };
+    if (urlChanged && wc && !wc.isDestroyed() && typeof wc.getTitle === 'function') {
+      const title = String(wc.getTitle() || '').trim().slice(0, 80);
+      if (title) out.title = title;
+    }
     if (typeof beforeEpoch === 'number' && typeof state.epoch === 'number') {
       out.domChanged = state.epoch !== beforeEpoch;
     }
@@ -1565,7 +1598,160 @@ function createMcpManager(deps) {
     if (Array.isArray(state?.toasts) && state.toasts.length) {
       out.toasts = state.toasts;
     }
+    if (out.urlChanged) {
+      out.summary = out.title ? `页面已跳转至「${out.title}」` : '页面已跳转';
+    } else if (out.modalOpen) {
+      out.summary = out.modalLabel ? `打开了弹窗「${out.modalLabel}」` : '打开了弹窗';
+    } else if (Array.isArray(out.toasts) && out.toasts.length) {
+      out.summary = `页面提示：${String(out.toasts[0]).slice(0, 40)}`;
+    } else if (out.domChanged === true) {
+      out.summary = '页面内容已更新';
+    } else if (out.domChanged === false) {
+      out.summary = '页面无明显变化';
+    }
     return out;
+  }
+
+  async function triggerDomClickFallback(wc, id, targetMeta, selector) {
+    if (!wc || wc.isDestroyed()) return { ok: false };
+    const domRefId = targetMeta?.domRefId;
+    const backendNodeId = targetMeta?.backendDOMNodeId;
+    const sel = selector || targetMeta?.selector || '';
+    if (domRefId) {
+      const res = await cdpEval(wc, `(() => {
+        const el = document.querySelector('[data-panvo-ref=' + ${JSON.stringify(JSON.stringify(String(domRefId)))} + ']');
+        if (!el) return { ok: false };
+        try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
+        if (typeof el.click === 'function') { el.click(); return { ok: true, method: 'dom-ref' }; }
+        return { ok: false };
+      })()`, false, id, 2000).catch(() => null);
+      if (res?.ok) return res;
+    }
+    if (backendNodeId) {
+      try {
+        const dbg = await ensureDebugger(wc, id);
+        const resolved = await sendCdpWithTimeout(dbg, 'DOM.resolveNode', { backendNodeId }, 2000);
+        const objectId = resolved?.object?.objectId;
+        if (objectId) {
+          const called = await sendCdpWithTimeout(dbg, 'Runtime.callFunctionOn', {
+            objectId,
+            functionDeclaration: 'function() { try { this.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch {} if (typeof this.click === "function") { this.click(); return true; } return false; }',
+            returnByValue: true,
+          }, 2000);
+          if (called?.result?.value === true) return { ok: true, method: 'backend-node' };
+        }
+      } catch { /* fallback to selector */ }
+    }
+    if (sel) {
+      const res = await cdpEval(wc, `(() => {
+        const el = document.querySelector(${JSON.stringify(sel)});
+        if (!el) return { ok: false };
+        try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
+        if (typeof el.click === 'function') { el.click(); return { ok: true, method: 'selector' }; }
+        return { ok: false };
+      })()`, false, id, 2000).catch(() => null);
+      if (res?.ok) return res;
+    }
+    return { ok: false };
+  }
+
+  async function readScrollState(wc, id) {
+    const fallback = { x: 0, y: 0, width: 1280, height: 800, scrollWidth: 1280, scrollHeight: 800, maxY: 0, atTop: true, atBottom: true, progressPct: 100 };
+    if (!wc || wc.isDestroyed()) return fallback;
+    const res = await cdpEval(wc, `(() => {
+      const se = document.scrollingElement || document.documentElement || document.body;
+      const x = Math.round(window.scrollX || (se ? se.scrollLeft : 0) || 0);
+      const y = Math.round(window.scrollY || (se ? se.scrollTop : 0) || 0);
+      const width = Math.round(window.innerWidth || (se ? se.clientWidth : 1280) || 1280);
+      const height = Math.round(window.innerHeight || (se ? se.clientHeight : 800) || 800);
+      const scrollWidth = Math.round((se ? se.scrollWidth : width) || width);
+      const scrollHeight = Math.round((se ? se.scrollHeight : height) || height);
+      const maxY = Math.max(0, scrollHeight - height);
+      const atTop = y <= 2;
+      const atBottom = maxY <= 2 || y >= maxY - 2;
+      const progressPct = maxY > 0 ? Math.min(100, Math.max(0, Math.round((y / maxY) * 100))) : 100;
+      return { x, y, width, height, scrollWidth, scrollHeight, maxY, atTop, atBottom, progressPct };
+    })()`, false, id, 3000).catch(() => null);
+    return (res && typeof res.y === 'number') ? res : fallback;
+  }
+
+  async function scrollWindowOrContainerFallback(wc, id, dx, dy, to) {
+    if (!wc || wc.isDestroyed()) return null;
+    const res = await cdpEval(wc, `(() => {
+      const to = ${JSON.stringify(to || '')};
+      const dx = ${Math.round(Number(dx) || 0)};
+      const dy = ${Math.round(Number(dy) || 0)};
+      const se = document.scrollingElement || document.documentElement || document.body;
+      const readWin = () => {
+        const x = Math.round(window.scrollX || (se ? se.scrollLeft : 0) || 0);
+        const y = Math.round(window.scrollY || (se ? se.scrollTop : 0) || 0);
+        const width = Math.round(window.innerWidth || (se ? se.clientWidth : 1280) || 1280);
+        const height = Math.round(window.innerHeight || (se ? se.clientHeight : 800) || 800);
+        const scrollHeight = Math.round((se ? se.scrollHeight : height) || height);
+        const maxY = Math.max(0, scrollHeight - height);
+        return { x, y, width, height, scrollHeight, maxY, atTop: y <= 2, atBottom: maxY <= 2 || y >= maxY - 2, progressPct: maxY > 0 ? Math.min(100, Math.max(0, Math.round((y / maxY) * 100))) : 100 };
+      };
+      const bWin = readWin();
+      if (to === 'top') {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      } else if (to === 'bottom') {
+        window.scrollTo({ top: bWin.scrollHeight, behavior: 'instant' });
+      } else {
+        window.scrollBy({ left: dx, top: dy, behavior: 'instant' });
+      }
+      const aWin = readWin();
+      if (aWin.x !== bWin.x || aWin.y !== bWin.y) {
+        return { ...aWin, beforeX: bWin.x, beforeY: bWin.y, moved: true, container: null };
+      }
+      // Window did not move: try largest visible scrollable inner container (common in SPAs)
+      let best = null;
+      let bestArea = 0;
+      const nodes = document.querySelectorAll('main, section, article, div');
+      const limit = Math.min(nodes.length, 400);
+      for (let i = 0; i < limit; i++) {
+        const el = nodes[i];
+        if (!el || el === se || el === document.body || el === document.documentElement) continue;
+        const canY = el.scrollHeight > el.clientHeight + 20;
+        const canX = el.scrollWidth > el.clientWidth + 20;
+        if (!canY && !canX) continue;
+        const st = window.getComputedStyle(el);
+        const oy = st.overflowY || '';
+        const ox = st.overflowX || '';
+        const scrollableY = canY && (oy === 'auto' || oy === 'scroll' || oy === 'overlay');
+        const scrollableX = canX && (ox === 'auto' || ox === 'scroll' || ox === 'overlay');
+        if (!scrollableY && !scrollableX) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 120 || r.height < 120) continue;
+        const area = r.width * r.height;
+        if (area > bestArea) { bestArea = area; best = el; }
+      }
+      if (best) {
+        const bx = Math.round(best.scrollLeft || 0);
+        const by = Math.round(best.scrollTop || 0);
+        if (to === 'top') best.scrollTop = 0;
+        else if (to === 'bottom') best.scrollTop = best.scrollHeight;
+        else { best.scrollLeft += dx; best.scrollTop += dy; }
+        const ax = Math.round(best.scrollLeft || 0);
+        const ay = Math.round(best.scrollTop || 0);
+        const maxY = Math.max(0, Math.round(best.scrollHeight - best.clientHeight));
+        const tag = best.tagName.toLowerCase();
+        const cid = best.id ? '#' + best.id : '';
+        return {
+          x: ax, y: ay, beforeX: bx, beforeY: by,
+          width: Math.round(best.clientWidth || bWin.width),
+          height: Math.round(best.clientHeight || bWin.height),
+          scrollHeight: Math.round(best.scrollHeight || bWin.scrollHeight),
+          maxY,
+          atTop: ay <= 2,
+          atBottom: maxY <= 2 || ay >= maxY - 2,
+          progressPct: maxY > 0 ? Math.min(100, Math.max(0, Math.round((ay / maxY) * 100))) : 100,
+          moved: ax !== bx || ay !== by,
+          container: tag + cid,
+        };
+      }
+      return { ...aWin, beforeX: bWin.x, beforeY: bWin.y, moved: false, container: null };
+    })()`, false, id, 4000).catch(() => null);
+    return res;
   }
 
   async function captureWindowSnapshot(winIdArg, snapArgs = {}, perf = {}) {
@@ -1954,12 +2140,24 @@ function createMcpManager(deps) {
       const result = await executeToolInner(name, args, client, isLegacyTakeover, perf);
       let auditWinId = targetWinId;
       let auditAlias = targetWinId != null ? (wins.get(targetWinId)?.aiAlias || null) : (args.alias || null);
-      if (auditWinId == null && result?.content?.[0]?.text) {
+      let actionSummary = '';
+      const jsonBlock = (name === 'browser_screenshot' && result?.content?.[1]?.type === 'text')
+        ? result.content[1]
+        : (result?.content?.[0]?.type === 'text' ? result.content[0] : null);
+      if (jsonBlock?.text) {
         try {
-          const parsed = JSON.parse(result.content[0].text);
-          if (typeof parsed?.winId === 'number' && Number.isFinite(parsed.winId)) {
-            auditWinId = parsed.winId;
-            if (!auditAlias && parsed.alias) auditAlias = parsed.alias;
+          const parsed = JSON.parse(jsonBlock.text);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            if (auditWinId == null && typeof parsed.winId === 'number' && Number.isFinite(parsed.winId)) {
+              auditWinId = parsed.winId;
+              if (!auditAlias && parsed.alias) auditAlias = parsed.alias;
+            }
+            const refMeta = (args.ref && auditWinId != null) ? (lastSnapshots.get(auditWinId)?.refMap?.get(args.ref) || null) : null;
+            actionSummary = parsed.actionSummary || formatActionResultSummary(name, args, parsed, refMeta);
+            if (actionSummary && !parsed.actionSummary) {
+              parsed.actionSummary = actionSummary;
+              jsonBlock.text = JSON.stringify(parsed);
+            }
           }
         } catch { /* non-JSON tool output */ }
       }
@@ -1976,6 +2174,7 @@ function createMcpManager(deps) {
         alias: auditAlias,
         tool: name,
         summary: auditSummary,
+        ...(actionSummary ? { actionSummary } : {}),
         status: 'ok',
         durationMs: execMs + approvalMs,
         execMs,
@@ -2469,7 +2668,8 @@ function createMcpManager(deps) {
       }
 
       case 'browser_click': {
-        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        const { id, t, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        if (ensureDrawerInteractionReady(t, wc)) perf.drawerZoomReset = true;
         const beforeUrl = wc.isDestroyed() ? '' : (wc.getURL() || '');
         const beforeEpoch = (await getDomEpoch(wc, 80))?.epoch ?? null;
         let x, y, targetMeta = null, rect = null, resolvedVia = 'coords';
@@ -2484,14 +2684,18 @@ function createMcpManager(deps) {
         }
 
         const doClick = async () => {
-          const occlusion = (args.ref || args.selector)
-            ? await checkClickOcclusion(wc, x, y, args.selector || targetMeta?.selector || '', targetMeta, id).catch(() => null)
-            : null;
-          const blankLink = ((args.button || 'left') === 'left' && (args.clickCount || 1) === 1)
-            ? await inspectBlankLinkAtPoint(wc, x, y, id)
-            : null;
+          const [occlusion, blankLink] = await Promise.all([
+            (args.ref || args.selector)
+              ? checkClickOcclusion(wc, x, y, args.selector || targetMeta?.selector || '', targetMeta, id).catch(() => null)
+              : Promise.resolve(null),
+            ((args.button || 'left') === 'left' && (args.clickCount || 1) === 1)
+              ? inspectBlankLinkAtPoint(wc, x, y, id).catch(() => null)
+              : Promise.resolve(null),
+          ]);
           highlightRectBriefly(wc, rect).catch(() => {});
           let navigatedSameWindow = false;
+          let clickStillNavigating = false;
+          let clickFallback = null;
           if (blankLink?.href) {
             const targetUrl = validateAiUrl(blankLink.href);
             const bounded = startBoundedLoadURL(wc, targetUrl, 10000, id, true);
@@ -2503,7 +2707,7 @@ function createMcpManager(deps) {
             if (typeof wc.on === 'function') wc.on('did-start-navigation', onNavStart);
             try {
               await dispatchMouseClick(wc, x, y, args.button || 'left', args.clickCount || 1, id);
-              // Wait briefly for navigation commit or main-frame load start so urlChanged/navigating is accurate
+              // Wait briefly for navigation commit or main-frame load start; short-circuit early if SPA DOM already mutated
               const settleStart = Date.now();
               while (Date.now() - settleStart < 320) {
                 await sleep(45);
@@ -2521,6 +2725,10 @@ function createMcpManager(deps) {
                   }
                   break;
                 }
+                if (beforeEpoch !== null && Date.now() - settleStart >= 90) {
+                  const curEpoch = (await getDomEpoch(wc, 40))?.epoch ?? null;
+                  if (curEpoch !== null && curEpoch !== beforeEpoch) break;
+                }
               }
             } finally {
               if (typeof wc.removeListener === 'function') wc.removeListener('did-start-navigation', onNavStart);
@@ -2528,17 +2736,39 @@ function createMcpManager(deps) {
             if (navStarted) {
               const curUrlAfter = wc.isDestroyed() ? '' : (wc.getURL() || '');
               if (!beforeUrl || curUrlAfter === beforeUrl) {
-                var clickStillNavigating = true;
+                clickStillNavigating = true;
               }
             }
           }
-          const pageChanges = await probePageChanges(wc, beforeUrl, beforeEpoch);
-          if (typeof clickStillNavigating !== 'undefined' && clickStillNavigating && !pageChanges.urlChanged) {
+          let pageChanges = await probePageChanges(wc, beforeUrl, beforeEpoch);
+          if (clickStillNavigating && !pageChanges.urlChanged) {
             pageChanges.navigating = true;
+          }
+          // 抽屉休眠窗口中隐藏 WebContentsView 可能静默吞掉鼠标事件，无遮挡且无任何页面变化时触发一次 DOM click 兜底
+          if (
+            t?.aiLocation === 'drawer' &&
+            !t.aiRendering &&
+            !navigatedSameWindow &&
+            !occlusion?.occluded &&
+            (args.button || 'left') === 'left' &&
+            (args.clickCount || 1) === 1 &&
+            !pageChanges.urlChanged &&
+            !pageChanges.navigating &&
+            pageChanges.domChanged === false &&
+            (args.ref || args.selector)
+          ) {
+            const fb = await triggerDomClickFallback(wc, id, targetMeta, args.selector || targetMeta?.selector || '');
+            if (fb?.ok) {
+              clickFallback = 'dom-click';
+              perf.clickFallback = 'dom-click';
+              await sleep(80);
+              pageChanges = await probePageChanges(wc, beforeUrl, beforeEpoch);
+            }
           }
           return {
             clicked: true, winId: id, x, y, resolvedVia,
             ...(navigatedSameWindow ? { navigatedSameWindow: true, blankHref: blankLink.href } : {}),
+            ...(clickFallback ? { clickFallback } : {}),
             target: targetMeta ? { ref: targetMeta.ref || null, role: targetMeta.role, name: targetMeta.name } : null,
             url: wc.isDestroyed() ? '' : wc.getURL(),
             ...(occlusion?.occluded ? {
@@ -2695,38 +2925,85 @@ function createMcpManager(deps) {
       }
 
       case 'browser_scroll': {
-        const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        const { id, t, wc } = getAiWin(args.winId, { requireWrite: true, client });
+        if (ensureDrawerInteractionReady(t, wc)) perf.drawerZoomReset = true;
         if ((args.ref || args.selector) && !args.deltaY && !args.deltaX && !args.to) {
           const info = await resolveTargetByRefOrSelector(id, wc, args.ref, args.selector);
           highlightRectBriefly(wc, info.rect).catch(() => {});
-          return { content: [{ type: 'text', text: JSON.stringify({ scrolledTo: info.meta || { x: info.x, y: info.y } }) }] };
+          return { content: [{ type: 'text', text: JSON.stringify({ winId: id, scrolled: true, moved: true, scrolledTo: info.meta || { x: info.x, y: info.y } }) }] };
         }
-        const to = args.to || args.direction;
-        if (to === 'top') {
-          await cdpEval(wc, 'window.scrollTo({ top: 0, behavior: "instant" }); window.scrollY;', false, id, 6000);
-        } else if (to === 'bottom') {
-          await cdpEval(wc, 'window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }); window.scrollY;', false, id, 6000);
-        } else {
-          const dbg = await ensureDebugger(wc, id);
-          const vp = await cdpEval(wc, '({ w: window.innerWidth || 800, h: window.innerHeight || 600 })', false, id, 4000).catch(() => ({ w: 800, h: 600 }));
-          const amt = Math.min(5000, Math.max(50, Number(args.amount) || 500));
-          const dx = args.deltaX !== undefined ? Number(args.deltaX) : (to === 'right' ? amt : to === 'left' ? -amt : 0);
-          const dy = args.deltaY !== undefined ? Number(args.deltaY) : (to === 'up' ? -amt : to === 'left' || to === 'right' ? 0 : amt);
-          try {
-            await withAiCdpInputBypass(wc, () => sendCdpWithTimeout(dbg, 'Input.dispatchMouseEvent', {
+        const beforeUrl = wc.isDestroyed() ? '' : (wc.getURL() || ''), beforeEpoch = (await getDomEpoch(wc, 60))?.epoch ?? null, beforeState = await readScrollState(wc, id);
+        const to = args.to, dx = +(args.deltaX ?? 0), dy = +(args.deltaY ?? 500), domScroll = (x, y, e) => scrollWindowOrContainerFallback(wc, id, x, y, e);
+        let scrollFallback = null, afterState = null;
+        if (to === 'top' || to === 'bottom') afterState = await domScroll(0, 0, to);
+        else if (t?.aiLocation === 'drawer' && !t.aiRendering) { scrollFallback = perf.scrollFallback = 'drawer-dom-scroll'; afterState = await domScroll(dx, dy, null); }
+        else { const dbg = await ensureDebugger(wc, id); let wheelFailed = false; try { await withAiCdpInputBypass(wc, () => sendCdpWithTimeout(dbg, 'Input.dispatchMouseEvent', {
               type: 'mouseWheel',
-              x: Math.max(10, Math.round((vp?.w || 800) / 2)),
-              y: Math.max(10, Math.round((vp?.h || 600) / 2)),
+              x: Math.max(10, Math.round((beforeState.width || 800) / 2)),
+              y: Math.max(10, Math.round((beforeState.height || 600) / 2)),
               deltaX: dx,
               deltaY: dy,
             }, 5000), { allowWheel: true });
           } catch {
-            await cdpEval(wc, `window.scrollBy({ left: ${Math.round(dx)}, top: ${Math.round(dy)}, behavior: "instant" });`, false, id, 5000);
+            wheelFailed = true;
+          }
+          await sleep(40);
+          const probed = wheelFailed ? null : await readScrollState(wc, id);
+          if (!probed || (probed.x === beforeState.x && probed.y === beforeState.y)) {
+            scrollFallback = wheelFailed ? 'wheel-error-dom-scroll' : 'dom-scroll';
+            perf.scrollFallback = scrollFallback;
+            afterState = await scrollWindowOrContainerFallback(wc, id, dx, dy, null);
+          } else {
+            afterState = { ...probed, beforeX: beforeState.x, beforeY: beforeState.y, moved: true, container: null };
           }
         }
-        await sleep(40);
-        const pos = await cdpEval(wc, '({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) })', false, id, 4000).catch(() => ({ x: 0, y: 0 }));
-        return { content: [{ type: 'text', text: JSON.stringify({ scrolled: true, position: pos }) }] };
+        if (!afterState) {
+          const probed = await readScrollState(wc, id);
+          afterState = { ...probed, beforeX: beforeState.x, beforeY: beforeState.y, moved: probed.x !== beforeState.x || probed.y !== beforeState.y, container: null };
+        }
+        const beforePos = {
+          x: typeof afterState.beforeX === 'number' ? afterState.beforeX : beforeState.x,
+          y: typeof afterState.beforeY === 'number' ? afterState.beforeY : beforeState.y,
+        };
+        const pos = { x: Math.round(afterState.x || 0), y: Math.round(afterState.y || 0) };
+        const delta = { x: pos.x - beforePos.x, y: pos.y - beforePos.y };
+        const moved = typeof afterState.moved === 'boolean' ? afterState.moved : (delta.x !== 0 || delta.y !== 0);
+        const atTop = !!afterState.atTop;
+        const atBottom = !!afterState.atBottom;
+        const progressPct = typeof afterState.progressPct === 'number' ? afterState.progressPct : (atBottom ? 100 : 0);
+        const direction = to || (dy < 0 ? 'up' : dy > 0 ? 'down' : dx < 0 ? 'left' : dx > 0 ? 'right' : 'down');
+        let hint = '';
+        if (!moved && atBottom && (to === 'bottom' || dy > 0)) {
+          hint = '已到达页面底部，无需继续向下滚动。';
+        } else if (!moved && atTop && (to === 'top' || dy < 0)) {
+          hint = '已到达页面顶部，无需继续向上滚动。';
+        } else if (!moved) {
+          hint = '滚动位置未发生变化，该区域可能不支持继续滚动，请改用 browser_snapshot 或切换目标容器。';
+        }
+        const pageChanges = await probePageChanges(wc, beforeUrl, beforeEpoch);
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              scrolled: moved,
+              moved,
+              winId: id,
+              direction,
+              before: beforePos,
+              position: pos,
+              delta,
+              atTop,
+              atBottom,
+              progressPct,
+              viewport: { width: afterState.width || beforeState.width, height: afterState.height || beforeState.height },
+              scrollHeight: afterState.scrollHeight || beforeState.scrollHeight,
+              ...(afterState.container ? { scrollContainer: afterState.container } : {}),
+              ...(scrollFallback ? { scrollFallback } : {}),
+              ...(hint ? { hint } : {}),
+              pageChanges,
+            }),
+          }],
+        };
       }
 
       case 'browser_batch': {
@@ -3008,6 +3285,7 @@ function createMcpManager(deps) {
             return { index: idx, action, ok: true, key: step.key };
           }
           if (action === 'scroll') {
+            ensureDrawerInteractionReady(t, wc);
             if ((step.ref || step.selector || step.query) && !step.deltaY && !step.deltaX && !step.to) {
               const info = step.query
                 ? await resolveTargetByQuery(step.query)
@@ -3016,20 +3294,36 @@ function createMcpManager(deps) {
               return { index: idx, action, ok: true, scrolledTo: info.meta?.name || step.ref || step.selector || step.query };
             }
             const to = step.to || step.direction;
-            if (to === 'top') {
-              await cdpEval(wc, 'window.scrollTo({ top: 0, behavior: "instant" }); window.scrollY;', false, id);
-            } else if (to === 'bottom') {
-              await cdpEval(wc, 'window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }); window.scrollY;', false, id);
+            const amt = Math.min(5000, Math.max(50, Number(step.amount) || 500));
+            const dx = step.deltaX !== undefined ? Number(step.deltaX) : (to === 'right' ? amt : to === 'left' ? -amt : 0);
+            const dy = step.deltaY !== undefined ? Number(step.deltaY) : (to === 'up' ? -amt : to === 'left' || to === 'right' ? 0 : amt);
+            let scrollRes = null;
+            if (to === 'top' || to === 'bottom' || (t?.aiLocation === 'drawer' && !t.aiRendering)) {
+              scrollRes = await scrollWindowOrContainerFallback(wc, id, dx, dy, to === 'top' || to === 'bottom' ? to : null);
             } else {
+              const beforeState = await readScrollState(wc, id);
               const dbg = await ensureDebugger(wc, id);
-              const amt = Math.min(5000, Math.max(50, Number(step.amount) || 500));
-              const dx = step.deltaX !== undefined ? Number(step.deltaX) : (to === 'right' ? amt : to === 'left' ? -amt : 0);
-              const dy = step.deltaY !== undefined ? Number(step.deltaY) : (to === 'up' ? -amt : to === 'left' || to === 'right' ? 0 : amt);
-              await withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.dispatchMouseEvent', {
-                type: 'mouseWheel', x: 400, y: 300, deltaX: dx, deltaY: dy,
-              }), { allowWheel: true });
+              try {
+                await withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.dispatchMouseEvent', {
+                  type: 'mouseWheel',
+                  x: Math.max(10, Math.round((beforeState.width || 800) / 2)),
+                  y: Math.max(10, Math.round((beforeState.height || 600) / 2)),
+                  deltaX: dx,
+                  deltaY: dy,
+                }), { allowWheel: true });
+              } catch { /* fallback below */ }
+              await sleep(30);
+              const afterState = await readScrollState(wc, id);
+              if (afterState.x === beforeState.x && afterState.y === beforeState.y) {
+                scrollRes = await scrollWindowOrContainerFallback(wc, id, dx, dy, null);
+              } else {
+                scrollRes = { ...afterState, moved: true };
+              }
             }
-            return { index: idx, action, ok: true };
+            return {
+              index: idx, action, ok: true,
+              ...(scrollRes ? { moved: !!scrollRes.moved, position: { x: scrollRes.x, y: scrollRes.y }, atTop: !!scrollRes.atTop, atBottom: !!scrollRes.atBottom } : {}),
+            };
           }
           if (action === 'wait') {
             if (step.waitForChange === true || step.waitForUrlChange === true) {
@@ -3331,19 +3625,31 @@ function createMcpManager(deps) {
           if (args.fullPage) params.captureBeyondViewport = true;
           let fallback = null;
           const captureShot = async () => {
-            try {
-              return await withMuseHudHidden(wc, () => sendCdpWithTimeout(dbg, 'Page.captureScreenshot', params, 2800));
-            } catch (err) {
-              if (!wc.isDestroyed() && typeof wc.capturePage === 'function') {
-                logger.warn('mcp', 'Page.captureScreenshot timed out or failed, falling back to capturePage', { winId: id, error: String(err?.message || err) });
-                const img = await withMuseHudHidden(wc, () => wc.capturePage());
-                const buf = format === 'png' ? img.toPNG() : img.toJPEG(quality);
-                fallback = 'capturePage';
-                perf.shotFallback = 'capturePage';
-                return { data: buf.toString('base64') };
+            const tryCdp = () => withMuseHudHidden(wc, () => sendCdpWithTimeout(dbg, 'Page.captureScreenshot', params, 2800));
+            let lastErr = null;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try {
+                const res = await tryCdp();
+                if (res && res.data) return res;
+                lastErr = new Error('Empty screenshot data from Page.captureScreenshot');
+              } catch (err) {
+                lastErr = err;
               }
-              throw err;
+              if (attempt === 0 && !wc.isDestroyed()) {
+                await new Promise(r => setTimeout(r, 120));
+              } else {
+                break;
+              }
             }
+            if (!wc.isDestroyed() && typeof wc.capturePage === 'function') {
+              logger.warn('mcp', 'Page.captureScreenshot timed out or failed after retry, falling back to capturePage', { winId: id, error: String(lastErr?.message || lastErr) });
+              const img = await withMuseHudHidden(wc, () => wc.capturePage());
+              const buf = format === 'png' ? img.toPNG() : img.toJPEG(quality);
+              fallback = 'capturePage';
+              perf.shotFallback = 'capturePage';
+              return { data: buf.toString('base64') };
+            }
+            throw lastErr;
           };
           const [vp, shot] = await Promise.all([
             cdpEval(wc, '({ width: window.innerWidth || 0, height: window.innerHeight || 0, devicePixelRatio: window.devicePixelRatio || 1 })', false, id)
@@ -4600,13 +4906,7 @@ function createMcpManager(deps) {
     deleteClient: auth.deleteClient,
     releaseWindowOwnership,
     resolveTakeover,
-    resolveTakeoverByWinId: (winId, note = 'User completed manual action.', status = 'completed') => {
-      const numId = Number(winId);
-      for (const [tid, item] of pendingTakeovers.entries()) {
-        if (item && Number(item.winId) === numId) return resolveTakeover(tid, note, status);
-      }
-      return { ok: false };
-    },
+    resolveTakeoverByWinId,
     cancelTakeover: (id, note) => resolveTakeover(id, note || 'User cancelled takeover.', 'cancelled'),
     resolveApproval,
     handleAiDownload,
