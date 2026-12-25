@@ -1282,7 +1282,10 @@ function upgradeGlassSelects(root){
     btn.type='button';
     btn.className='gselect-btn';
     const lbl=document.createElement('span');
-    lbl.className='gselect-lbl';
+    lbl.className='gselect-lbl pill-clip';
+    const lblTxt=document.createElement('span');
+    lblTxt.className='pill-txt';
+    lbl.appendChild(lblTxt);
     const chev=document.createElement('span');
     chev.className='gselect-chev';
     chev.innerHTML='<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
@@ -1290,7 +1293,8 @@ function upgradeGlassSelects(root){
     wrap.appendChild(btn);
     const syncLabel=()=>{
       const opt=sel.options[sel.selectedIndex]||sel.options[0];
-      lbl.textContent=opt?opt.textContent:'';
+      lblTxt.textContent=opt?opt.textContent:'';
+      syncPillOverflow(btn);
     };
     syncLabel();
     sel._gsSync=syncLabel;
@@ -1342,4 +1346,192 @@ function upgradeGlassSelects(root){
       _activeGSelect={wrap,pop,onDoc,onKey,onScr};
     };
   });
+}
+
+function ensurePillMarquee(el){
+  if(!el||el.matches?.('[data-pick-av]'))return null;
+  let clip=el.querySelector(':scope > .pill-clip');
+  let txt=clip?.querySelector(':scope > .pill-txt');
+  if(clip&&txt)return {clip,txt};
+  if(el.classList.contains('gselect-btn')){
+    clip=el.querySelector(':scope > .gselect-lbl');
+    if(!clip)return null;
+    clip.classList.add('pill-clip');
+    txt=clip.querySelector(':scope > .pill-txt');
+    if(!txt){
+      const raw=clip.textContent||'';
+      clip.textContent='';
+      txt=document.createElement('span');
+      txt.className='pill-txt';
+      txt.textContent=raw;
+      clip.appendChild(txt);
+    }
+    return {clip,txt};
+  }
+  if(el.children.length>0)return null;
+  const raw=el.textContent||'';
+  el.textContent='';
+  clip=document.createElement('span');
+  clip.className='pill-clip';
+  txt=document.createElement('span');
+  txt.className='pill-txt';
+  txt.textContent=raw;
+  clip.appendChild(txt);
+  el.appendChild(clip);
+  return {clip,txt};
+}
+
+function syncPillOverflow(el){
+  if(!el||!el.isConnected)return;
+  const parts=ensurePillMarquee(el);
+  if(!parts)return;
+  const {clip,txt}=parts;
+  const cw=clip.clientWidth;
+  if(!cw)return;
+  const diff=Math.ceil(clip.scrollWidth-cw);
+  if(diff>2){
+    const shift=diff+6;
+    const dur=Math.max(2.6,Math.min(8,shift/36+1.8));
+    el.classList.add('is-pill-overflow');
+    el.style.setProperty('--pill-shift',`-${shift}px`);
+    el.style.setProperty('--pill-dur',`${dur.toFixed(2)}s`);
+    const full=(txt.textContent||'').trim();
+    if(full){
+      el.title=full;
+      el.dataset.pillAutoTitle='1';
+    }
+  }else{
+    el.classList.remove('is-pill-overflow');
+    el.style.removeProperty('--pill-shift');
+    el.style.removeProperty('--pill-dur');
+    if(el.dataset.pillAutoTitle==='1'){
+      el.removeAttribute('title');
+      delete el.dataset.pillAutoTitle;
+    }
+  }
+}
+
+function upgradeSettingsInputPills(root){
+  if(!root)return;
+  const inSetMain=root.id==='setmain'||!!root.closest?.('#setmain');
+  if(!inSetMain)return;
+  root.querySelectorAll('input.set-in').forEach(inp=>{
+    if(inp.dataset.pillUpgraded==='1'||inp.closest('.set-sheet-modal'))return;
+    const tp=(inp.type||'text').toLowerCase();
+    if(['hidden','checkbox','radio','file','range','button','submit'].includes(tp))return;
+    inp.dataset.pillUpgraded='1';
+    const wrap=document.createElement('span');
+    wrap.className='set-in-wrap';
+    if(inp.style.display)wrap.style.display=inp.style.display;
+    if(inp.hidden)wrap.hidden=true;
+    inp.parentNode.insertBefore(wrap,inp);
+    inp.classList.add('set-in-native');
+    inp.tabIndex=-1;
+    inp.setAttribute('aria-hidden','true');
+    wrap.appendChild(inp);
+
+    const pill=document.createElement('button');
+    pill.type='button';
+    pill.className='set-in-pill';
+    pill.disabled=!!inp.disabled;
+    const clip=document.createElement('span');
+    clip.className='pill-clip';
+    const txt=document.createElement('span');
+    txt.className='pill-txt';
+    clip.appendChild(txt);
+    pill.appendChild(clip);
+    wrap.appendChild(pill);
+
+    const syncPill=()=>{
+      const val=String(inp.value||'');
+      const hasVal=val.length>0;
+      const displayVal=hasVal?(tp==='password'?'\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022':val):(inp.placeholder||'');
+      txt.textContent=displayVal;
+      pill.classList.toggle('is-empty',!hasVal);
+      pill.disabled=!!inp.disabled;
+      wrap.style.display=inp.style.display||'';
+      wrap.hidden=!!inp.hidden;
+      syncPillOverflow(pill);
+    };
+
+    const protoDesc=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
+    if(protoDesc&&protoDesc.get&&protoDesc.set){
+      Object.defineProperty(inp,'value',{
+        configurable:true,
+        get(){return protoDesc.get.call(this);},
+        set(v){protoDesc.set.call(this,v);syncPill();},
+      });
+    }
+
+    if(typeof MutationObserver==='function'){
+      const mo=new MutationObserver(()=>syncPill());
+      mo.observe(inp,{attributes:true,attributeFilter:['style','hidden','disabled','placeholder']});
+    }
+
+    inp.addEventListener('input',syncPill);
+    inp.addEventListener('change',syncPill);
+    syncPill();
+
+    pill.onclick=(ev)=>{
+      ev.stopPropagation();
+      if(inp.disabled||typeof window.openSettingsSheet!=='function')return;
+      const row=wrap.closest('.setrow');
+      const lblEl=row?.querySelector('.set-lbl');
+      const subEl=row?.querySelector('.set-sub');
+      const lblTxt=lblEl?(lblEl.textContent||'').trim():'';
+      const subTxt=subEl?(subEl.textContent||'').trim():'';
+      const title=lblTxt||inp.placeholder||'';
+      const showSub=subTxt&&subTxt!==title;
+      const inputType=(tp==='password'||tp==='number'||tp==='url'||tp==='email')?tp:'text';
+      window.openSettingsSheet({
+        title,
+        bodyHtml:`${showSub?`<div class="set-sheet-sub">${esc(subTxt)}</div>`:''}<input class="set-sheet-in" id="set-sheet-in" type="${inputType}" placeholder="${esc(inp.placeholder||'')}" autocomplete="off" spellcheck="false">`,
+        footHtml:`<button type="button" class="btn" id="set-sheet-clear">${esc(t('common.clear'))}</button><button type="button" class="btn pri" id="set-sheet-save">${esc(t('common.save'))}</button>`,
+        onMount:(modal,close)=>{
+          const sheetIn=modal.querySelector('#set-sheet-in');
+          if(!sheetIn)return;
+          sheetIn.value=inp.value;
+          const commit=()=>{
+            inp.value=sheetIn.value;
+            inp.dispatchEvent(new Event('input',{bubbles:true}));
+            inp.dispatchEvent(new Event('change',{bubbles:true}));
+            close();
+          };
+          modal.querySelector('#set-sheet-clear')?.addEventListener('click',()=>{
+            sheetIn.value='';
+            sheetIn.focus();
+          });
+          modal.querySelector('#set-sheet-save')?.addEventListener('click',commit);
+          sheetIn.addEventListener('keydown',e=>{
+            if(e.key==='Enter'){e.preventDefault();commit();}
+          });
+          setTimeout(()=>{sheetIn.focus();sheetIn.select?.();},40);
+        },
+      });
+    };
+  });
+}
+
+function upgradeSettingsPills(root){
+  if(!root)return;
+  upgradeSettingsInputPills(root);
+  const inSetMain=root.id==='setmain'||!!root.closest?.('#setmain');
+  if(!inSetMain)return;
+  const targets=root.querySelectorAll('.btn.sm:not([data-pick-av]), .gselect-btn, .set-in-pill');
+  targets.forEach(el=>{
+    ensurePillMarquee(el);
+    syncPillOverflow(el);
+  });
+  const mainEl=root.id==='setmain'?root:root.closest('#setmain');
+  if(mainEl&&mainEl.dataset.pillHoverWired!=='1'){
+    mainEl.dataset.pillHoverWired='1';
+    mainEl.addEventListener('pointerenter',ev=>{
+      const el=ev.target?.closest?.('.btn.sm:not([data-pick-av]), .gselect-btn, .set-in-pill');
+      if(el&&mainEl.contains(el))syncPillOverflow(el);
+    },true);
+    mainEl.addEventListener('focusin',ev=>{
+      const el=ev.target?.closest?.('.btn.sm:not([data-pick-av]), .gselect-btn, .set-in-pill');
+      if(el&&mainEl.contains(el))syncPillOverflow(el);
+    });
+  }
 }

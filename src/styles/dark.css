@@ -116,6 +116,9 @@ body.dark .set-back{background:linear-gradient(180deg,rgba(255,255,255,.16),rgba
 body.dark .set-back:hover{background:rgba(255,255,255,.22)}
 body.dark .setmain .set-in,body.dark .setmain .set-sel{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.15);color:#f5f5f7;box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
 body.dark .setmain .set-in:focus,body.dark .setmain .set-sel:focus{background:rgba(255,255,255,.13);border-color:rgba(56,152,255,.65);box-shadow:0 0 0 3px rgba(10,132,255,.24)}
+body.dark .setmain .set-in-pill{background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.08));border-color:rgba(255,255,255,.16);color:#f5f5f7;box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
+body.dark .setmain .set-in-pill:hover{background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.12))}
+body.dark .setmain .set-in-pill.is-empty{color:var(--muted)}
 body.dark .gselect-btn{background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.08));border-color:rgba(255,255,255,.16);color:#f5f5f7;box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
 body.dark .gselect-btn:hover{background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.12))}
 body.dark .gselect.open .gselect-btn{border-color:rgba(56,152,255,.65);box-shadow:0 0 0 3px rgba(10,132,255,.24)}
