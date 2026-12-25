@@ -20,6 +20,7 @@
     currentSessionId: '',
     messages: [],
     attachedPage: null,
+    attachedPages: [],
     attachedFiles: [],
     running: false,
     stopping: false,
@@ -29,8 +30,11 @@
     liveSteps: [],
     liveStepsOpen: false,
     liveThinkOpen: undefined,
+    liveTakeover: null,
     liveText: '',
     liveError: '',
+    editingMsgIdx: -1,
+    editingDraft: '',
     unreadCount: 0,
     copiedMsgIdx: -1,
     feedbackMap: {},
@@ -434,11 +438,17 @@
       return;
     }
     const chainSlot = liveEl.querySelector('.ag-live-chain-slot');
+    const takeoverSlot = liveEl.querySelector('.ag-live-takeover-slot');
     const thinkSlot = liveEl.querySelector('.ag-live-think-slot');
     const bodySlot = liveEl.querySelector('.ag-live-body-slot');
     if (chainSlot && thinkSlot && bodySlot && typeof ui().renderStreamingParts === 'function') {
       const parts = ui().renderStreamingParts(state, tr, escHtml);
-      if (stepsChanged) patchThoughtChainInPlace(chainSlot, parts.chainHtml);
+      if (stepsChanged) {
+        patchThoughtChainInPlace(chainSlot, parts.chainHtml);
+        if (takeoverSlot && takeoverSlot.innerHTML !== (parts.takeoverHtml || '')) {
+          takeoverSlot.innerHTML = parts.takeoverHtml || '';
+        }
+      }
       if (textChanged) {
         patchThinkSlotInPlace(thinkSlot, parts.thinkHtml);
         bodySlot.innerHTML = parts.liveBubble;
@@ -531,8 +541,13 @@
     }
     const input = host?.querySelector('#ag-input');
     const hasText = Boolean(String(input?.value || '').trim());
-    const hasAttachment = Boolean(state.attachedPage || state.attachedFiles.length);
+    const hasAttachment = Boolean(state.attachedPages.length || state.attachedPage || state.attachedFiles.length);
     sendBtn.disabled = !hasText && !hasAttachment;
+  }
+
+  function syncAttachedPages(pages) {
+    state.attachedPages = Array.isArray(pages) ? pages.slice(0, 6) : [];
+    state.attachedPage = state.attachedPages[0] || null;
   }
 
   function renderSenderArea() {
@@ -540,13 +555,18 @@
     if (!host) return;
     const attHead = host.querySelector('.ag-sender-header');
     if (attHead) {
-      const html = ui().renderAttachmentsList(state.attachedPage, state.attachedFiles, tr, escHtml);
+      const pages = state.attachedPages.length ? state.attachedPages : (state.attachedPage ? [state.attachedPage] : []);
+      const html = ui().renderAttachmentsList(pages, state.attachedFiles, tr, escHtml);
       if (html) {
         attHead.classList.add('show');
         attHead.innerHTML = html;
-        attHead.querySelector('#ag-rm-att')?.addEventListener('click', () => {
-          state.attachedPage = null;
-          renderSenderArea();
+        attHead.querySelectorAll('[data-ag-rm-page]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const idx = Number(btn.dataset.agRmPage);
+            const next = pages.filter((_, i) => i !== idx);
+            syncAttachedPages(next);
+            renderSenderArea();
+          });
         });
         attHead.querySelectorAll('[data-ag-rm-file]').forEach(btn => {
           btn.addEventListener('click', () => {
@@ -562,7 +582,7 @@
     }
 
     const feedBtn = host.querySelector('#ag-feed-btn');
-    if (feedBtn) feedBtn.classList.toggle('active', Boolean(state.attachedPage));
+    if (feedBtn) feedBtn.classList.toggle('active', state.attachedPages.length > 0 || Boolean(state.attachedPage));
 
     const sendBtn = host.querySelector('#ag-send-btn');
     if (sendBtn) {
@@ -617,43 +637,63 @@
     const res = await api.agentFeedCurrentPage?.().catch(() => null);
     const page = res?.page || res?.snapshot;
     if (res?.ok && page?.url) {
-      state.attachedPage = page;
+      const next = state.attachedPages.filter(p => p.url !== page.url && (page.winId == null || p.winId !== page.winId));
+      next.unshift(page);
+      syncAttachedPages(next);
       renderSenderArea();
     } else if (!silent && typeof toast === 'function') {
       toast(res?.error || tr('agent.feedPageEmpty'));
     }
   }
 
-  function handleFilesSelected(fileList) {
+  function addAttachedFiles(items) {
+    if (!Array.isArray(items) || !items.length) return;
+    for (const item of items) {
+      if (state.attachedFiles.length >= 6) break;
+      if (item && item.name) state.attachedFiles.push(item);
+    }
+    renderSenderArea();
+  }
+
+  async function handleFilesSelected(fileList) {
+    if (window.PanvoAgentInputs?.readFilesAsAttachments) {
+      const added = await window.PanvoAgentInputs.readFilesAsAttachments(fileList, state.attachedFiles.length);
+      addAttachedFiles(added);
+      return;
+    }
     const files = Array.from(fileList || []).slice(0, 6);
-    if (!files.length) return;
     for (const file of files) {
       if (state.attachedFiles.length >= 6) break;
       const isImg = /^image\//i.test(file.type || '');
       const reader = new FileReader();
-      if (isImg) {
-        reader.onload = () => {
-          state.attachedFiles.push({
-            name: file.name,
-            kind: 'image',
-            size: file.size || 0,
-            dataUrl: String(reader.result || ''),
-          });
-          renderSenderArea();
-        };
-        reader.readAsDataURL(file);
-      } else {
-        reader.onload = () => {
-          state.attachedFiles.push({
-            name: file.name,
-            kind: 'file',
-            size: file.size || 0,
-            text: String(reader.result || '').slice(0, 8000),
-          });
-          renderSenderArea();
-        };
-        reader.readAsText(file);
-      }
+      reader.onload = () => {
+        addAttachedFiles([isImg
+          ? { name: file.name, kind: 'image', size: file.size || 0, dataUrl: String(reader.result || '') }
+          : { name: file.name, kind: 'file', size: file.size || 0, text: String(reader.result || '').slice(0, 8000) }]);
+      };
+      if (isImg) reader.readAsDataURL(file); else reader.readAsText(file);
+    }
+  }
+
+  async function handleExportMarkdown() {
+    if (!state.messages.length) {
+      if (typeof toast === 'function') toast(tr('agent.exportMdEmpty'));
+      return;
+    }
+    const curSess = state.sessions.find(s => s.id === state.currentSessionId);
+    const title = curSess?.title || state.config?.assistantName || tr('agent.title');
+    const markdown = window.PanvoAgentInputs?.buildConversationMarkdown({
+      title,
+      messages: state.messages,
+      model: state.config?.model || '',
+      assistantName: state.config?.assistantName || tr('agent.title'),
+    });
+    if (!markdown) return;
+    const res = await api.agentExportMarkdown?.({ title, markdown }).catch(err => ({ ok: false, error: err?.message }));
+    if (res?.ok && typeof toast === 'function') {
+      toast(tr('agent.exportMdSuccess'));
+    } else if (res && !res.canceled && typeof toast === 'function') {
+      toast(res.error || tr('agent.exportMdFailed'));
     }
   }
 
@@ -672,6 +712,7 @@
     state.running = false;
     state.stopping = false;
     state.activeRunId = '';
+    state.liveTakeover = null;
     if (state.turnFinalizedSeq !== state.turnSeq) {
       state.turnFinalizedSeq = state.turnSeq;
       state.messages.push({
@@ -685,7 +726,7 @@
     renderBody();
   }
 
-  async function handleSendOrStop() {
+  async function handleSendOrStop(opts = {}) {
     if (state.running) {
       api.agentStop?.(state.activeRunId || '').catch(() => null);
       if (!state.stopping) {
@@ -700,8 +741,10 @@
     }
     const host = getHost();
     const input = host?.querySelector('#ag-input');
-    const text = String(input?.value || '').trim();
-    if (!text && !state.attachedFiles.length && !state.attachedPage) return;
+    const isEditResend = Number.isInteger(opts?.editFromIndex) && opts.editFromIndex >= 0 && opts.editFromIndex < state.messages.length;
+    const text = isEditResend ? String(opts.overrideText || '').trim() : String(input?.value || '').trim();
+    const curPages = state.attachedPages.length ? state.attachedPages : (state.attachedPage ? [state.attachedPage] : []);
+    if (!text && !state.attachedFiles.length && !curPages.length) return;
     if (isKeyMissing()) {
       close();
       openAgentSettings();
@@ -710,21 +753,32 @@
     const promptText = text || tr('agent.analyzeAttachmentPrompt');
     state.userScrolledUp = false;
     userScrollLockUntil = 0;
+    state.editingMsgIdx = -1;
+    state.editingDraft = '';
     if (state.compact) {
       state.compact = false;
       applyWindowBounds();
     }
-    const attached = state.attachedPage ? { ...state.attachedPage } : null;
-    const files = state.attachedFiles.map(f => ({ ...f }));
-    state.attachedPage = null;
-    state.attachedFiles = [];
-    input.value = '';
-    input.style.height = 'auto';
+    let pages = [];
+    let files = [];
+    if (isEditResend) {
+      state.messages = state.messages.slice(0, opts.editFromIndex);
+    } else {
+      pages = curPages.map(p => ({ ...p }));
+      files = state.attachedFiles.map(f => ({ ...f }));
+      syncAttachedPages([]);
+      state.attachedFiles = [];
+      if (input) {
+        input.value = '';
+        input.style.height = 'auto';
+      }
+    }
 
     state.messages.push({
       role: 'user',
       content: promptText,
-      attachedPage: attached ? { title: attached.title, url: attached.url } : null,
+      attachedPage: pages[0] ? { winId: pages[0].winId ?? null, title: pages[0].title, url: pages[0].url } : null,
+      attachedPages: pages.map(p => ({ winId: p.winId ?? null, title: p.title, url: p.url })),
       attachedFiles: files.map(f => ({ name: f.name, kind: f.kind, size: f.size })),
       ts: Date.now(),
     });
@@ -735,6 +789,7 @@
     state.liveSteps = [];
     state.liveStepsOpen = false;
     state.liveThinkOpen = undefined;
+    state.liveTakeover = null;
     state.liveText = '';
     state.liveError = '';
     renderHeaderAndStatus();
@@ -743,8 +798,10 @@
 
     const res = await api.agentSendMessage?.({
       sessionId: state.currentSessionId || undefined,
+      editFromIndex: isEditResend ? opts.editFromIndex : undefined,
       text: promptText,
-      attachedPage: attached,
+      attachedPage: pages[0] || null,
+      attachedPages: pages,
       attachedFiles: files,
     }).catch(err => ({ ok: false, error: err?.message || 'Unknown error' }));
 
@@ -821,11 +878,26 @@
         hit.durationMs = ev.durationMs;
       }
       updateStreamingBubble({ stepsChanged: true, textChanged: false });
+    } else if (ev.type === 'takeover_requested' || ev.type === 'takeover_pending') {
+      if (!state.running || state.stopping) return;
+      state.liveTakeover = {
+        winId: ev.winId ?? null,
+        takeoverId: ev.takeoverId || '',
+        reason: ev.reason || '',
+        resolving: false,
+      };
+      updateStreamingBubble({ stepsChanged: true, textChanged: false });
+    } else if (ev.type === 'takeover_resolved') {
+      state.liveTakeover = null;
+      if (state.running && !state.stopping) {
+        updateStreamingBubble({ stepsChanged: true, textChanged: false });
+      }
     } else if (ev.type === 'stopped') {
       forceFinalizeStoppedTurn(state.turnSeq);
     } else if ((ev.type === 'done' || ev.type === 'error') && !state.open && state.enabled) {
       state.running = false;
       state.stopping = false;
+      state.liveTakeover = null;
       state.unreadCount += 1;
       renderDesktopPill();
       const name = state.config?.assistantName || tr('agent.title');
@@ -837,8 +909,11 @@
     if (state.running) return;
     state.currentSessionId = '';
     state.messages = [];
-    state.attachedPage = null;
+    syncAttachedPages([]);
     state.attachedFiles = [];
+    state.liveTakeover = null;
+    state.editingMsgIdx = -1;
+    state.editingDraft = '';
     state.historyOpen = false;
     state.compact = false;
     state.userScrolledUp = false;
@@ -878,7 +953,10 @@
           <span class="ag-head-title">${escHtml(tr('agent.title'))}</span>
           <span class="ag-head-status is-hidden"><span class="ag-muse-dot ready"></span><span class="ag-muse-status-txt"></span></span>
         </div>
-        <button type="button" class="ag-icon-btn ag-head-set" id="ag-btn-settings" title="${escHtml(tr('agent.settings'))}">${U.uiIcon('settings')}</button>
+        <div style="display:flex;align-items:center;gap:2px;">
+          <button type="button" class="ag-icon-btn" id="ag-btn-export" title="${escHtml(tr('agent.exportMdTitle'))}">${U.uiIcon('export')}</button>
+          <button type="button" class="ag-icon-btn ag-head-set" id="ag-btn-settings" title="${escHtml(tr('agent.settings'))}">${U.uiIcon('settings')}</button>
+        </div>
       </div>
       <div class="ag-body">
         <div class="ag-muse-hero-strip">
@@ -909,7 +987,8 @@
         <button type="button" class="ag-scroll-fab" id="ag-scroll-fab" title="${escHtml(tr('agent.scrollToBottom'))}">${U.uiIcon('down')}</button>
       </div>
       <div class="ag-foot">
-        <div class="ag-sender">
+        <div class="ag-sender" style="position:relative;">
+          <div class="ag-suggestion-pop" id="ag-slash-pop"></div>
           <div class="ag-sender-header"></div>
           <textarea class="ag-input" id="ag-input" rows="1" placeholder="${escHtml(tr('agent.museInputPlaceholder'))}"></textarea>
           <div class="ag-sender-bar">
@@ -923,7 +1002,11 @@
                 <input type="file" id="ag-image-input" multiple accept="image/*" style="display:none">
                 <input type="file" id="ag-file-input" multiple accept=".txt,.md,.json,.csv,.js,.ts,.py,.html,.css,.log,.pdf,.xml,.yaml,.yml" style="display:none">
               </div>
-              <button type="button" class="ag-tool-btn" id="ag-feed-btn" title="${escHtml(tr('agent.feedPageTitle'))}">${U.uiIcon('page')}<span>${escHtml(tr('agent.feedPage'))}</span></button>
+              <div class="ag-page-picker-wrap" style="position:relative;">
+                <button type="button" class="ag-tool-btn" id="ag-feed-btn" title="${escHtml(tr('agent.feedPageTitle'))}">${U.uiIcon('page')}<span>${escHtml(tr('agent.feedPage'))}</span></button>
+                <div class="ag-upload-pop" id="ag-page-picker-pop" style="width:260px;left:0;right:auto;padding:6px;"></div>
+              </div>
+              <button type="button" class="ag-tool-btn" id="ag-slash-btn" title="${escHtml(tr('agent.slashBtnTitle'))}">${U.uiIcon('slash')}</button>
               <select class="ag-sender-model-sel" id="ag-model-sel" title="${escHtml(tr('agent.sidebarModelTitle'))}"></select>
             </div>
             <button type="button" class="ag-send-btn" id="ag-send-btn" title="${escHtml(tr('agent.send'))}" disabled>${U.uiIcon('send')}</button>
@@ -1114,16 +1197,81 @@
       await refreshConfig();
     });
 
+    host.querySelector('#ag-btn-export')?.addEventListener('click', handleExportMarkdown);
     host.querySelector('#ag-btn-settings')?.addEventListener('click', () => {
       api.agentPanelAction?.('open-settings');
     });
 
+    const input = host.querySelector('#ag-input');
     const uploadPop = host.querySelector('#ag-upload-pop');
     const imageIn = host.querySelector('#ag-image-input');
     const fileIn = host.querySelector('#ag-file-input');
     const closeUploadPop = () => uploadPop?.classList.remove('open');
+
+    const pagePicker = window.PanvoAgentInputs?.createPagePicker({
+      popEl: host.querySelector('#ag-page-picker-pop'),
+      api,
+      tr,
+      escHtml,
+      getAttachedPages: () => state.attachedPages,
+      onConfirm: (pages) => {
+        syncAttachedPages(pages);
+        renderSenderArea();
+      },
+      onToast: (msg) => { if (typeof toast === 'function') toast(msg); },
+    });
+
+    const slashCtrl = window.PanvoAgentSlash?.createSlashController({
+      input,
+      menuEl: host.querySelector('#ag-slash-pop'),
+      ui,
+      tr,
+      escHtml,
+      callbacks: {
+        onClear: startNewChat,
+        onExport: handleExportMarkdown,
+        onPrompt: async (item) => {
+          if (item.feed === 'current' && !state.attachedPages.length) {
+            await handleFeedCurrentPage(true);
+          }
+          if (input) {
+            input.value = item.prompt || '';
+            syncSendButtonState();
+          }
+          handleSendOrStop();
+        },
+        onCompare: async (promptText) => {
+          if (state.attachedPages.length >= 2) {
+            if (input) input.value = promptText;
+            handleSendOrStop();
+            return;
+          }
+          if (pagePicker) {
+            await pagePicker.toggle({
+              forceOpen: true,
+              selectAll: true,
+              afterConfirm: () => {
+                if (input) input.value = promptText;
+                handleSendOrStop();
+              },
+            });
+          }
+        },
+      },
+    });
+
+    window.PanvoAgentInputs?.bindPasteAndDrop({
+      host,
+      input,
+      getAttachedCount: () => state.attachedFiles.length,
+      onFilesAdded: addAttachedFiles,
+      tr,
+      escHtml,
+    });
+
     host.querySelector('#ag-upload-btn')?.addEventListener('click', (ev) => {
       ev.stopPropagation();
+      pagePicker?.close();
       uploadPop?.classList.toggle('open');
     });
     uploadPop?.addEventListener('click', (ev) => {
@@ -1145,23 +1293,100 @@
 
     document.addEventListener('click', (ev) => {
       if (!ev.target?.closest?.('.ag-upload-wrap')) closeUploadPop();
+      if (!ev.target?.closest?.('.ag-page-picker-wrap')) pagePicker?.close();
+      if (!ev.target?.closest?.('#ag-slash-pop') && !ev.target?.closest?.('#ag-slash-btn') && ev.target !== input) slashCtrl?.close();
       if (!ev.target?.closest?.('#ag-sess-ctx')) hideSessCtx();
     });
     document.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') {
         closeUploadPop();
+        pagePicker?.close();
+        slashCtrl?.close();
         hideSessCtx();
         closeClearConfirm();
       }
     });
 
-    host.querySelector('#ag-feed-btn')?.addEventListener('click', () => handleFeedCurrentPage(false));
-    host.querySelector('#ag-send-btn')?.addEventListener('click', handleSendOrStop);
+    host.querySelector('#ag-feed-btn')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      closeUploadPop();
+      if (pagePicker) pagePicker.toggle();
+      else handleFeedCurrentPage(false);
+    });
+    host.querySelector('#ag-slash-btn')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      slashCtrl?.openPicker();
+    });
+    host.querySelector('#ag-send-btn')?.addEventListener('click', () => handleSendOrStop());
 
     const msgBox = host.querySelector('.ag-messages');
     let scrollRaf = 0;
     let lastTouchY = null;
     msgBox?.addEventListener('click', async (ev) => {
+      const focusWinBtn = ev.target?.closest?.('[data-ag-focus-win]');
+      if (focusWinBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const wid = Number(focusWinBtn.dataset.agFocusWin);
+        const res = await api.agentFocusWindow?.(wid).catch(() => null);
+        if (!res?.ok && typeof toast === 'function') toast(res?.error || tr('agent.focusWinFailed'));
+        return;
+      }
+
+      const takeoverActBtn = ev.target?.closest?.('[data-ag-takeover-act]');
+      if (takeoverActBtn && state.liveTakeover) {
+        ev.preventDefault();
+        const status = takeoverActBtn.dataset.agTakeoverAct === 'cancelled' ? 'cancelled' : 'completed';
+        state.liveTakeover.resolving = true;
+        updateStreamingBubble({ stepsChanged: true, textChanged: false });
+        const res = await api.agentResolveTakeover?.({
+          winId: state.liveTakeover.winId,
+          takeoverId: state.liveTakeover.takeoverId,
+          status,
+        }).catch(() => null);
+        if (res?.ok) {
+          state.liveTakeover = null;
+          updateStreamingBubble({ stepsChanged: true, textChanged: false });
+        } else {
+          if (state.liveTakeover) state.liveTakeover.resolving = false;
+          updateStreamingBubble({ stepsChanged: true, textChanged: false });
+          if (typeof toast === 'function') toast(tr('agent.takeoverResolveFailed'));
+        }
+        return;
+      }
+
+      const editBtn = ev.target?.closest?.('[data-ag-edit-msg]');
+      if (editBtn) {
+        if (state.running) return;
+        const idx = Number(editBtn.dataset.agEditMsg);
+        if (!state.messages[idx] || state.messages[idx].role !== 'user') return;
+        state.editingMsgIdx = idx;
+        state.editingDraft = state.messages[idx].content || '';
+        renderMessagesArea();
+        const ta = msgBox.querySelector(`[data-ag-edit-ta="${idx}"]`);
+        if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+        return;
+      }
+
+      const editCancelBtn = ev.target?.closest?.('[data-ag-edit-cancel]');
+      if (editCancelBtn) {
+        state.editingMsgIdx = -1;
+        state.editingDraft = '';
+        renderMessagesArea();
+        return;
+      }
+
+      const editSubmitBtn = ev.target?.closest?.('[data-ag-edit-submit]');
+      if (editSubmitBtn) {
+        if (state.running) return;
+        const idx = Number(editSubmitBtn.dataset.agEditSubmit);
+        const ta = msgBox.querySelector(`[data-ag-edit-ta="${idx}"]`);
+        const nextText = String(ta?.value || '').trim();
+        if (!nextText) return;
+        handleSendOrStop({ editFromIndex: idx, overrideText: nextText });
+        return;
+      }
+
       const promptBtn = ev.target?.closest?.('[data-ag-prompt]');
       if (promptBtn) {
         const promptSpecs = [
@@ -1326,14 +1551,15 @@
 
     wireDragAndResize(host);
 
-    const input = host.querySelector('#ag-input');
     if (input) {
       input.addEventListener('input', () => {
         input.style.height = 'auto';
         input.style.height = Math.min(108, input.scrollHeight) + 'px';
+        slashCtrl?.updateFromInput();
         syncSendButtonState();
       });
       input.addEventListener('keydown', (ev) => {
+        if (slashCtrl?.handleKeydown(ev)) return;
         if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
           ev.preventDefault();
           if (state.running) return;
