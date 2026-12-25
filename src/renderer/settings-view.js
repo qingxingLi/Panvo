@@ -614,9 +614,11 @@ function settingsPane(){
       <div class="set-sec">${esc(t('settings.network.proxySection'))}</div>
       <div class="setgroup">
         <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.network.currentProxyStatus'))}</span><div class="sp"></div>
+          <div class="set-lbl-col" style="flex:1 1 180px;min-width:0">
+            <span class="set-lbl">${esc(t('settings.network.currentProxyStatus'))}</span>
+            <span class="set-sub" id="proxy-status-txt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t('common.checking'))}</span>
+          </div><div class="sp"></div>
           <div class="set-ctl">
-            <span class="set-val" id="proxy-status-txt" style="max-width:240px">${esc(t('common.checking'))}</span>
             <button class="btn sm" id="btn-proxy-ref">${esc(t('settings.network.recheck'))}</button>
             <button class="btn sm" id="btn-sys-net">${esc(t('settings.network.systemNetworkSettings'))}</button>
           </div>
