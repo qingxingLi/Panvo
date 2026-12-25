@@ -113,7 +113,38 @@ html[dir="rtl"] input[type="url"],
 html[dir="rtl"] #in-customproxy,
 html[dir="rtl"] #in-dns-custom,
 html[dir="rtl"] #mcp-port,
-html[dir="rtl"] #mcp-token-txt {
+html[dir="rtl"] #mcp-token-txt,
+html[dir="rtl"] .ag-model-opt-name,
+html[dir="rtl"] .ag-tc-dur,
+html[dir="rtl"] .ag-source-pill span {
   direction: ltr;
   unicode-bidi: isolate;
 }
+
+/* AI Assistant i18n overflow & RTL guards */
+.ag-model-trigger,
+.ag-tc-row,
+.ag-msg-edit-acts {
+  min-width: 0;
+}
+
+.ag-model-opt-name,
+.ag-source-pill span,
+.ag-tc-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[dir="rtl"] .ag-model-pop {
+  transform-origin: bottom right;
+}
+
+html[dir="rtl"] .ag-tc-chev svg,
+html[dir="rtl"] .ag-tc-win svg {
+  transform: scaleX(-1);
+}
+
+html[dir="rtl"] .ag-thought-chain[open] .ag-tc-chev {
+  transform: rotate(-90deg);
+}
+

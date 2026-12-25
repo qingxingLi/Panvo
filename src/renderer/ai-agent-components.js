@@ -34,6 +34,8 @@
       shield: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3l6 2.5v4.3c0 3.6-2.5 6.4-6 7.4-3.5-1-6-3.8-6-7.4V5.5L10 3z"/></svg>',
       back: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L7 10l5.5 5.5"/></svg>',
       chevronRight: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4.8L12.7 10l-5.2 5.2"/></svg>',
+      chevronDown: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 7.8L10 12.6l4.8-4.8"/></svg>',
+      externalLink: '<svg viewBox="0 0 20 20" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 4.5h4v4M15.5 4.5l-6.5 6.5M14.5 11.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>',
     };
     return map[name] || '';
   }
@@ -257,6 +259,110 @@
     return label;
   }
 
+  function normalizeModelGroups(options, tr) {
+    const list = Array.isArray(options) ? options : [];
+    const groupMap = new Map();
+    const fallbackGroup = tr('agent.modelLabel');
+    const pushItem = (groupName, raw) => {
+      const item = typeof raw === 'string'
+        ? { id: raw, label: raw }
+        : {
+            id: String(raw?.id ?? raw?.value ?? raw?.model ?? '').trim(),
+            label: String(raw?.label ?? raw?.name ?? raw?.id ?? raw?.value ?? '').trim(),
+            badge: raw?.badge ? String(raw.badge) : '',
+          };
+      if (!item.id) return;
+      const gKey = String(groupName || fallbackGroup).trim() || fallbackGroup;
+      if (!groupMap.has(gKey)) groupMap.set(gKey, []);
+      groupMap.get(gKey).push(item);
+    };
+    for (const entry of list) {
+      if (entry && Array.isArray(entry.items)) {
+        const gLabel = entry.label || entry.group || entry.provider || fallbackGroup;
+        for (const sub of entry.items) pushItem(gLabel, sub);
+      } else if (entry && typeof entry === 'object') {
+        pushItem(entry.group || entry.provider || fallbackGroup, entry);
+      } else if (typeof entry === 'string') {
+        pushItem(fallbackGroup, entry);
+      }
+    }
+    return [...groupMap.entries()].map(([label, items]) => ({ label, items }));
+  }
+
+  function renderModelPickerList(groups, currentValue, query, tr, escHtml) {
+    const normalized = normalizeModelGroups(groups, tr);
+    const q = String(query || '').trim().toLowerCase();
+    const cur = String(currentValue || '');
+    const filtered = normalized
+      .map(g => ({
+        label: g.label,
+        items: q
+          ? g.items.filter(it =>
+              it.label.toLowerCase().includes(q) ||
+              it.id.toLowerCase().includes(q) ||
+              g.label.toLowerCase().includes(q) ||
+              (it.badge && it.badge.toLowerCase().includes(q))
+            )
+          : g.items,
+      }))
+      .filter(g => g.items.length > 0);
+    if (!filtered.length) {
+      const emptyText = q
+        ? tr('settings.noSearchMatch', { query: String(query || '').trim() })
+        : tr('agent.statusUnconfiguredShort');
+      return `<div class="ag-model-empty">${escHtml(emptyText)}</div>`;
+    }
+    return filtered.map(g => `
+      <div class="ag-model-group" data-ag-model-group="${escHtml(g.label)}">
+        <div class="ag-model-group-hd">${escHtml(g.label)}</div>
+        <div class="ag-model-group-items">
+          ${g.items.map(it => {
+            const active = it.id === cur;
+            return `<button type="button" class="ag-model-opt${active ? ' active' : ''}" role="option" aria-selected="${active ? 'true' : 'false'}" data-ag-model-value="${escHtml(it.id)}" data-ag-model-group="${escHtml(g.label)}">
+              <span class="ag-model-opt-main">
+                <span class="ag-model-opt-name" title="${escHtml(it.label)}">${escHtml(it.label)}</span>
+                ${it.badge ? `<span class="ag-model-opt-badge">${escHtml(it.badge)}</span>` : ''}
+              </span>
+              <span class="ag-model-opt-check">${uiIcon('check')}</span>
+            </button>`;
+          }).join('')}
+        </div>
+      </div>`).join('');
+  }
+
+  function renderModelPicker(opts, tr, escHtml) {
+    const cfg = opts && typeof opts === 'object' ? opts : {};
+    const currentValue = String(cfg.value || '');
+    const query = String(cfg.query || '');
+    const isOpen = Boolean(cfg.open);
+    const isDisabled = Boolean(cfg.disabled);
+    const groups = normalizeModelGroups(cfg.groups || cfg.options || [], tr);
+    let selectedLabel = String(cfg.label || '');
+    if (!selectedLabel && currentValue) {
+      for (const g of groups) {
+        const hit = g.items.find(it => it.id === currentValue);
+        if (hit) { selectedLabel = hit.label; break; }
+      }
+    }
+    const displayLabel = selectedLabel || currentValue || tr('agent.statusUnconfiguredShort');
+    const pickerTitle = tr('agent.sidebarModelTitle');
+    return `<div class="ag-model-picker${isOpen ? ' open' : ''}${isDisabled ? ' is-disabled' : ''}" data-ag-model-picker="1" data-ag-model-current="${escHtml(currentValue)}">
+      <button type="button" class="ag-model-trigger" data-ag-model-trigger="1" aria-haspopup="listbox" aria-expanded="${isOpen ? 'true' : 'false'}" title="${escHtml(pickerTitle)}"${isDisabled ? ' disabled' : ''}>
+        <span class="ag-model-trigger-dot"></span>
+        <span class="ag-model-trigger-label">${escHtml(displayLabel)}</span>
+        <span class="ag-model-trigger-chev">${uiIcon('chevronDown')}</span>
+      </button>
+      <div class="ag-model-pop" data-ag-model-pop="1" role="dialog" aria-label="${escHtml(pickerTitle)}">
+        <div class="ag-model-search">
+          ${uiIcon('search')}
+          <input type="search" class="ag-model-search-in" data-ag-model-search="1" value="${escHtml(query)}" placeholder="${escHtml(tr('agent.modelPlaceholder'))}" autocomplete="off" spellcheck="false">
+          <button type="button" class="ag-model-search-clr${query ? '' : ' is-hidden'}" data-ag-model-search-clear="1" title="${escHtml(tr('common.clear'))}">${uiIcon('close')}</button>
+        </div>
+        <div class="ag-model-list" data-ag-model-list="1" role="listbox">${renderModelPickerList(groups, currentValue, query, tr, escHtml)}</div>
+      </div>
+    </div>`;
+  }
+
   function renderThoughtChain(steps, openByDefault, isRunning, tr, escHtml) {
     if (!Array.isArray(steps) || !steps.length) return '';
     const hasErr = steps.some(s => s.ok === false);
@@ -268,7 +374,9 @@
       const nodeIcon = st.running
         ? '<span class="ag-tc-spinner"></span>'
         : (st.ok === false ? uiIcon('err') : uiIcon('check'));
-      const winBadge = st.winId != null ? `<span class="ag-tc-win">${escHtml(tr('agent.stepWindow', { winId: st.winId }))}</span>` : '';
+      const winBadge = st.winId != null
+        ? `<button type="button" class="ag-tc-win" data-ag-focus-win="${escHtml(String(st.winId))}" title="${escHtml(tr('app.ai.btnViewWin'))}"><span>${escHtml(tr('agent.stepWindow', { winId: st.winId }))}</span>${uiIcon('externalLink')}</button>`
+        : '';
       const brief = st.running
         ? tr('agent.stepRunning')
         : (st.ok === false ? (st.error || tr('agent.stepFailed')) : (st.brief || tr('agent.stepDone')));
@@ -287,12 +395,22 @@
     }).join('');
     return `<details class="ag-thought-chain ${headState}"${openByDefault ? ' open' : ''}>
       <summary>
-        ${hasRun ? '<span class="ag-tc-spinner"></span>' : ''}
+        ${hasRun ? '<span class="ag-tc-spinner"></span>' : '<span class="ag-tc-status-dot"></span>'}
         <span class="ag-tc-title">${escHtml(title)}</span>
         <span class="ag-tc-chev">${uiIcon('chevronRight')}</span>
       </summary>
       <div class="ag-tc-list">${nodes}</div>
     </details>`;
+  }
+
+  function renderMessageEditor(idx, draftContent, tr, escHtml) {
+    return `<div class="ag-msg-edit-box" data-ag-edit-box="${idx}">
+      <textarea class="ag-msg-edit-input" data-ag-edit-input="${idx}" rows="2">${escHtml(draftContent || '')}</textarea>
+      <div class="ag-msg-edit-acts">
+        <button type="button" class="ag-edit-btn" data-ag-edit-cancel="${idx}">${escHtml(tr('common.cancel'))}</button>
+        <button type="button" class="ag-edit-btn primary" data-ag-edit-save="${idx}">${escHtml(tr('common.save'))}</button>
+      </div>
+    </div>`;
   }
 
   function renderMessageBubble(m, idx, cfg, state, tr, escHtml) {
@@ -308,7 +426,12 @@
         }
       }
       const att = attParts.length ? `<div class="ag-msg-att-row">${attParts.join('')}</div>` : '';
-      return `<div class="ag-msg user">${att}<div class="ag-bubble">${escHtml(m.content || '')}</div></div>`;
+      const isEditing = state?.editingMsgIdx === idx;
+      if (isEditing) {
+        const draft = state?.editingText !== undefined ? state.editingText : (m.content || '');
+        return `<div class="ag-msg user is-editing" data-ag-msg-idx="${idx}">${att}${renderMessageEditor(idx, draft, tr, escHtml)}</div>`;
+      }
+      return `<div class="ag-msg user" data-ag-msg-idx="${idx}">${att}<div class="ag-bubble">${escHtml(m.content || '')}</div><div class="ag-user-actions"><button type="button" class="ag-act-btn" data-ag-edit="${idx}" title="${escHtml(tr('launchpad.toolbar.edit'))}">${uiIcon('edit')}</button></div></div>`;
     }
     const split = md ? md.splitThinkBlocks(m.content || '') : { thinkText: '', thinkingOpen: false, bodyText: m.content || '' };
     const thinkHtml = renderThinkBlock(split.thinkText, false, tr, escHtml);
@@ -432,8 +555,11 @@
     renderPrompts,
     renderEmptyState,
     renderConversations,
+    renderModelPicker,
+    renderModelPickerList,
     renderThinkBlock,
     renderThoughtChain,
+    renderMessageEditor,
     renderMessageBubble,
     renderStreamingParts,
     renderStreamingBubble,
