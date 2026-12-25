@@ -78,10 +78,13 @@
             <input class="set-in" id="ag-cfg-model" placeholder="${escHtml(tr('agent.modelPlaceholder'))}" style="display:none;width:168px">
           </div>
         </div>
-        <div class="setrow">
-          <span class="set-lbl">${escHtml(tr('agent.testConnection'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
-            <span class="set-val" id="ag-cfg-testres" style="max-width:260px"></span>
+        <div class="setrow" id="ag-cfg-test-row">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${escHtml(tr('agent.testConnection'))}</span>
+            <span class="set-sub ag-test-res" id="ag-cfg-testres"></span>
+          </div>
+          <div class="sp"></div>
+          <div class="set-ctl">
             <button type="button" class="btn sm" id="ag-cfg-testbtn">${escHtml(tr('agent.testConnection'))}</button>
           </div>
         </div>

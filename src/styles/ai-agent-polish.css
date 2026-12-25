@@ -560,3 +560,13 @@ html[dir="rtl"] .ag-tc-win svg{transform:scaleX(-1)}
   .ag-source-pill,
   .ag-edit-btn{transition:none!important}
 }
+
+/* Settings: Keep "Test Connection" row aligned and prevent wrapping */
+#ag-cfg-test-row{flex-wrap:nowrap}
+#ag-cfg-test-row .set-lbl-col{min-width:0;flex:1 1 auto}
+#ag-cfg-test-row .set-ctl{flex:none}
+#ag-cfg-testres:empty{display:none}
+#ag-cfg-testres{
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  line-height:1.35;margin-top:1px;
+}
