@@ -5,19 +5,27 @@ All notable changes to **Panvo** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [1.0.10] - 2026-12-22
+## [1.0.10] - 2026-12-25
 
 ### Added
-- **Anti-Bot & Login Compatibility (Phase 1 & Phase 2)**: Added a unified rule module (`src/main/anti-bot.js`) covering Cloudflare Turnstile, DataDome, AWS WAF, PerimeterX, GeeTest, Tencent Captcha, hCaptcha, reCAPTCHA, Arkose/FunCaptcha, high-risk login pages (Google, Apple, Microsoft, OpenAI, GitHub, Reddit, X, Claude), and major OAuth/SSO hosts; added HTTPS-scoped Chrome `Sec-CH-UA*` Client Hints (`sessions.js`), cross-platform `navigator.userAgentData` alignment (`web-preload.js`), and full CDP attach guards (`ANTI_BOT_CDP_BLOCKED`) across `local-cmd`, MCP, and extension bridge.
-- **Muse Cross-Container Permission Policy**: Enforced read-only access when Muse inspects other AI containers, mandatory user confirmation popups for cross-container write/control actions, and strict blocking on personal/incognito windows.
+- **Built-in Panvo AI Personal Assistant**: Ready-to-use Liquid Glass floating mini-window and desktop capsule launcher with BYO API keys (encrypted via OS `safeStorage` with per-provider key isolation), presets for DeepSeek, OpenAI, Anthropic, Gemini, Ollama, and custom OpenAI-compatible relays, live `/models` discovery, streaming thought chains, single-shot current-page citation, custom persona/name/avatar, unlimited execution steps, and silent background-drawer MCP orchestration.
+- **One-Click Chrome Web Store Install & Rebuilt Panvo Store**: Native top-bar **Install to Panvo** button on Chrome Web Store detail pages supporting CRX3/CRX2 direct install while preserving official extension IDs; rebuilt Launchpad **Panvo Store** and Settings extension center with category filtering, official HD icon caching, true uninstall with Trash restore, and live cross-window sync.
+- **Universal MV3 Compatibility Layer & Multi-Assistant Dock**: Removed the bundled forked extension in favor of stock store installs powered by a generic MV3 preload and dedicated Service Worker IPC bridge (`action.onClicked`, dynamic `setPopup`, real `chrome.downloads`, `contextMenus`, toolbar badges, isolated-world `chrome.scripting`, and cross-context `storage.session`); added a multi-assistant side-panel dock so multiple third-party AI extensions (Muse, Sider, Nanobrowser, etc.) run and minimize into independent orbs concurrently.
+- **Network Privacy Controls (DoH & HTTPS-First)**: Added DNS over HTTPS (DoH) and HTTPS-First upgrade settings under **Settings → Browser & Network**.
+- **Full Tri-Lingual i18n & System Locale Sync**: Migrated all renderer modules and `index.html` to a key-first tri-lingual architecture (`zh-CN` / `zh-TW` / `en-US`) with live system-locale switching and a zero-hardcoded-CJK CI gate.
+- **Anti-Bot & Login Compatibility (Phase 1 & Phase 2)**: Added `src/main/anti-bot.js` covering major challenge and high-risk login/OAuth hosts, HTTPS-scoped Chrome `Sec-CH-UA*` Client Hints, cross-platform `navigator.userAgentData` alignment, and full CDP attach guards (`ANTI_BOT_CDP_BLOCKED`) across `local-cmd`, MCP, and the extension bridge.
+- **AI Extension Role Isolation & Cross-Container Policy**: Automatically routes AI-role extensions into isolated containers, forbids fabricated `tabId`s (`R-ID-01`), supports single-shot explicit page snapshots, and enforces read-only cross-AI inspection with mandatory confirmation popups for writes while blocking personal/incognito access.
 
 ### Changed
-- **OAuth Popups in AI-Managed Windows**: Allowed OAuth/SSO and feature-configured `about:blank` popups inside AI-managed windows to open as real popups (preserving `window.opener` and `postMessage`), loaded `web-preload.js` with `Accept-Language` in popups, and auto-detached CDP on challenge/high-risk login navigation.
-- **Gateway Snapshot/Read Slimming & Timeout Fast-Fallback**: Slimmed `/page/snapshot` and `/page/read` by filtering footer/ICP/SEO noise and defaulting to interactive viewport nodes, eliminated unexpected Gateway foreground popups, and added timeout fast-fallback on `/page/snapshot`, `/page/read`, and `/page/screenshot`.
-- **CHANGELOG-First GitHub Release Notes**: Updated `scripts/gen-release-notes.js` to prefer matching version sections from `CHANGELOG.zh-CN.md` and `CHANGELOG.md` before falling back to commit logs.
+- **UI Craft Pass Across 11 Built-in Apps**: Polished built-in apps, extension panels, fixed-size floating orbs (hover marquee scrolling & auto-dimming), top-bar AI button contrast, Dock animations, extension menu convergence, and standard extension popup frames.
+- **OAuth Popups & Silent Background Drawer Execution**: Allowed OAuth/SSO popups in AI-managed windows to preserve `window.opener` and `postMessage`; defaulted built-in AI assistant windows to silent background drawer mode on both open and reuse, and hardened HUD overlays (skipping non-HTML/sleeping drawers, CSP `adoptedStyleSheets`, and always excluding HUD nodes from AX snapshots).
+- **Gateway Snapshot/Read Slimming & Timeout Fast-Fallback**: Slimmed `/page/snapshot` and `/page/read` by filtering footer/ICP/SEO noise and defaulting to interactive viewport nodes, with fast timeout fallback on snapshots and screenshots.
+- **Engineering Gates & Cross-Platform CI**: Added `AI_RULES` standards checks, visual pixel-diff baselines, `withNodeKeepAlive` (`R-TEST-01`) enforcement, and `windows-latest` CI matrix; updated `scripts/gen-release-notes.js` to prefer matching bilingual `CHANGELOG` sections.
 
 ### Fixed
-- **HUD "Takeover" Button**: Fixed the AI window HUD takeover action via the `__PANVO_HUD_ACT__` console-message bridge (`muse-hud.js`, `windows.js`, `mcp.js`) and re-synced PiP wheel guards so overlays never block clicks.
+- **Built-in AI Mini-Window & Sheet Interactions**: Fixed settings sheet button jitter, upward chat scroll fighting streaming deltas, orb dragging, and concurrent multi-slot side-panel close morph animations swallowing `onCommit`.
+- **Extension Compatibility & Popup Stability**: Fixed MV3 extension click blanking, side-panel loading-veil stuck state, popup follow-window resize/zoom races, router destroy races, live locale drift, and CSP `frame-ancestors` blocking extension subframes.
+- **HUD "Takeover" Button & Cross-Platform Unit Tests**: Fixed the `__PANVO_HUD_ACT__` console-message bridge with PiP wheel guard sync, and fixed cross-platform CI test assertions on Windows and Ubuntu.
 
 ## [1.0.9] - 2026-12-22
 

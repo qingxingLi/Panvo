@@ -2,19 +2,27 @@
 
 本文件记录 **Panvo** 的所有重要变更。
 
-## [1.0.10] - 2026-12-22
+## [1.0.10] - 2026-12-25
 
 ### 新增
-- **反自动化与登录兼容性（一期 + 二期）**：新增统一规则模块 `src/main/anti-bot.js`，覆盖 Cloudflare Turnstile、DataDome、AWS WAF、PerimeterX、GeeTest、腾讯验证码、hCaptcha、reCAPTCHA、Arkose/FunCaptcha 及高风险登录页（Google、Apple、Microsoft、OpenAI、GitHub、Reddit、X、Claude）与主流 OAuth/SSO 域名；实现仅 HTTPS 注入标准 Chrome `Sec-CH-UA*` 请求头（`sessions.js`）、跨平台 `navigator.userAgentData` 对齐（`web-preload.js`），并在 `local-cmd`、MCP、扩展桥接全链路增加 `ANTI_BOT_CDP_BLOCKED` 保护。
-- **Muse 跨容器隔离权限策略**：访问其他 AI 容器时默认只读，执行跨容器写/控制操作强制弹窗确认，严禁访问个人与无痕窗口。
+- **Panvo 内置 AI 个人助理**：开箱即用的液态玻璃悬浮小窗与桌面胶囊入口，支持自带 API Key（系统级 `safeStorage` 加密存储，各服务商密钥独立隔离），内置 DeepSeek、OpenAI、Anthropic、Gemini、Ollama 与自定义中转站预设，支持实时拉取 `/models` 模型列表、思考链流式展示、单次引用当前网页、自定义系统提示词与头像名称、后台静默抽屉 MCP 编排，且不设步数上限。
+- **Chrome 应用商店一键直装与 Panvo 商店重构**：浏览 Chrome 应用商店扩展详情页时，顶部栏自动显示「安装到 Panvo」按钮，支持 CRX3/CRX2 直装并保留官方扩展 ID；重构启动台「Panvo 商店」与设置内扩展管理中心，支持扩展分类检索、官方高清图标缓存、真删与回收站恢复、全链路状态实时同步。
+- **通用 MV3 扩展兼容层与多 AI 助理停靠栏**：剥离内置定制扩展，全面升级通用 MV3 兼容预加载与独立 Service Worker IPC 桥接（覆盖 `action.onClicked`、动态 `setPopup`、真实 `chrome.downloads`、右键菜单、动态角标、`chrome.scripting` 隔离世界与跨上下文 `storage.session`）；新增多 AI 侧边栏停靠栏，支持多个第三方 AI 扩展（如 Muse、Sider、Nanobrowser 等）独立小窗与悬浮球并发驻留。
+- **网络隐私增强（DoH 与 HTTPS-First）**：在 **设置 → 浏览器与网络** 新增安全 DNS（DNS over HTTPS）与优先使用 HTTPS 升级策略。
+- **全量三语国际化与跟随系统语言**：将全部渲染模块与 `index.html` 迁移至 Key-First 三语架构（简体中文 / 繁体中文 / English），支持跟随系统语言热切换，并在 CI 中加入零硬编码中文守卫。
+- **反自动化与登录兼容性（一期 + 二期）**：新增统一规则模块 `src/main/anti-bot.js`，覆盖主流验证码与高风险登录/OAuth 站点；仅在 HTTPS 下注入标准 Chrome `Sec-CH-UA*` 请求头并对齐 `navigator.userAgentData`，在 `local-cmd`、MCP、扩展桥接全链路增加 `ANTI_BOT_CDP_BLOCKED` 保护。
+- **AI 扩展角色隔离与跨容器权限策略**：按扩展 manifest 角色自动隔离 AI 类扩展至专属容器，禁止伪造 `tabId`（`R-ID-01`），支持单次显式喂送当前网页快照；Muse 与 AI 扩展访问其他 AI 容器默认只读、跨容器写/控制强制弹窗确认、严禁访问个人与无痕窗口。
 
 ### 改进
-- **AI 托管窗口 OAuth 弹窗兼容**：允许 AI 托管窗口内的 OAuth/SSO 与带特性参数的 `about:blank` 登录弹窗以真实弹窗打开（保留 `window.opener` 与 `postMessage`），弹窗同步加载 `web-preload.js`、透传 `Accept-Language`，并在跳转验证/高风险登录页时自动断开 CDP。
-- **Gateway 快照瘦身与防超时**：精简 `/page/snapshot` 与 `/page/read` 输出（过滤页脚/ICP/SEO 噪声、默认聚焦视口交互节点），消除 Gateway 意外弹出前景窗口，并为 `/page/snapshot`、`/page/read`、`/page/screenshot` 增加超时快速降级返回。
-- **双语 Release Notes 优先读取 CHANGELOG**：优化 `scripts/gen-release-notes.js`，优先提取 `CHANGELOG.zh-CN.md` 与 `CHANGELOG.md` 对应版本章节，避免英文提交标题混入中文发布说明。
+- **11 个内置应用与全局 UI 精修**：统一内置应用、扩展小窗、悬浮胶囊（固定尺寸 + 超长文字悬停滚动与自动降噪）、顶部栏 AI 按钮对比度与 Dock 动画质感，收敛拓展程序下拉菜单并补齐普通扩展弹窗外壳。
+- **AI 托管窗口 OAuth 弹窗与后台抽屉静默执行**：允许 AI 托管窗口内的 OAuth/SSO 弹窗保留 `window.opener` 与 `postMessage` 正常打开；内置 AI 助理新建与复用网页默认在后台抽屉静默执行，不再弹出前景窗口，并全面加固 HUD 浮层（跳过非 HTML 与休眠抽屉、CSP `adoptedStyleSheets` 兼容、始终从无障碍树快照中排除 HUD 节点）。
+- **Gateway 快照瘦身与防超时**：精简 `/page/snapshot` 与 `/page/read` 输出（过滤页脚/ICP/SEO 噪声、默认聚焦视口交互节点），并为快照与截图增加超时快速降级返回。
+- **工程质量与跨平台 CI 守卫**：新增 `AI_RULES` 代码规范检查、可视化像素比对基线测试、`withNodeKeepAlive`（`R-TEST-01`）守卫，以及 `windows-latest` CI 矩阵；`scripts/gen-release-notes.js` 优先读取双语 `CHANGELOG`。
 
 ### 修复
-- **AI 窗口 HUD「接管」按钮失效**：修复 `__PANVO_HUD_ACT__` 控制台消息桥接并同步 PiP 滚轮遮罩状态（`muse-hud.js`、`windows.js`、`mcp.js`），确保接管按钮点击稳定生效。
+- **内置 AI 小窗与弹窗交互**：修复设置子弹窗点击按钮抖动、小窗聊天向上滚动被流式输出拉回、悬浮球无法拖拽与多 AI 侧边栏并发关闭时动画状态互相吞并的问题。
+- **扩展兼容与弹窗稳定性**：修复 MV3 扩展点击白屏、侧边栏被加载遮罩卡住、弹窗随窗口移动缩放竞态、扩展路由销毁竞态、语言热重载漂移与部分站点 CSP 拦截扩展子帧问题。
+- **AI 窗口 HUD「接管」按钮与跨平台单测**：修复 `__PANVO_HUD_ACT__` 控制台消息桥接与 PiP 滚轮遮罩同步；修复 Windows 与 Ubuntu CI 单测断言问题。
 
 ## [1.0.9] - 2026-12-22
 
