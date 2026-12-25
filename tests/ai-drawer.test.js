@@ -854,3 +854,19 @@ test('Regression 12: ai-drawer renders clickable Muse unread alert card in #panv
   assert.ok(sysCss.includes('.panvo-alert.panvo-muse-alert'), 'system-apps.css must define scoped .panvo-alert.panvo-muse-alert styles');
   assert.ok(sysCss.includes('.panvo-alert.panvo-muse-alert .panvo-muse-pill'), 'system-apps.css must style the Muse unread capsule badge');
 });
+
+test('Regression 13: drawer windows clear stale PiP timers and never re-apply PiP zoom via win-fit or ipc-windows', () => {
+  const wsSrc = fs.readFileSync(path.join(__dirname, '../src/main/window-surface.js'), 'utf8');
+  for (const timer of ['t._aiPipZoomTimer', 't._aiZoomFallbackTimer', 't.fitTimer', 't.fitTimer2', 't.autoModeTimer']) {
+    assert.ok(wsSrc.includes(`clearTimeout(${timer});`), `window-surface.js applySleep must clear ${timer}`);
+  }
+
+  const wfSrc = fs.readFileSync(path.join(__dirname, '../src/main/win-fit.js'), 'utf8');
+  const pipGuardMatches = wfSrc.match(/t\.aiManaged && t\.aiPip && t\.aiLocation !== 'drawer'/g) || [];
+  assert.ok(pipGuardMatches.length >= 3, `win-fit.js must guard PiP checks against drawer location (found ${pipGuardMatches.length})`);
+  assert.ok(wfSrc.includes("if (t._closed || !t.aiPip || t.aiLocation === 'drawer' || wc.isDestroyed()) return;"), 'win-fit.js applyAutoFit mid-flight guard must exclude drawer');
+
+  const ipcSrc = fs.readFileSync(path.join(__dirname, '../src/main/ipc-windows.js'), 'utf8');
+  assert.ok(ipcSrc.includes("clearTimeout(t.fitTimer2);\n      if (t.aiLocation === 'drawer') return;"), 'ipc-windows.js win:pre-adapt must clear fitTimer2 and return early for drawer windows');
+  assert.ok(ipcSrc.includes("if (!t._closed && t.aiPip && t.aiLocation !== 'drawer' && t.view && !t.view.webContents.isDestroyed()) {"), 'ipc-windows.js _aiPipZoomTimer must exclude drawer windows');
+});

@@ -152,6 +152,11 @@ function createWindowSurface(deps) {
   // so CDP getBoundingClientRect, browser_click, browser_scroll, and browser_wait stay reliable.
   function applySleep(t) {
     if (!t || t._closed || !t.view) return;
+    clearTimeout(t._aiPipZoomTimer);
+    clearTimeout(t._aiZoomFallbackTimer);
+    clearTimeout(t.fitTimer);
+    clearTimeout(t.fitTimer2);
+    clearTimeout(t.autoModeTimer);
     ensureLogicalBounds(t);
     const wc = t.view.webContents;
     const wasFocused = !!(wc && !wc.isDestroyed() && typeof wc.isFocused === 'function' && wc.isFocused());

@@ -250,6 +250,8 @@ function registerWindowsIpc(ctx) {
       clearTimeout(t._aiPipZoomTimer);
       clearTimeout(t.autoModeTimer);
       clearTimeout(t.fitTimer);
+      clearTimeout(t.fitTimer2);
+      if (t.aiLocation === 'drawer') return;
       try { t.view.webContents.setBackgroundThrottling(false); } catch {}
       const widthChanged = !ob || ob.width !== nb.width;
       if (!t.aiPip && widthChanged) ctx.applyInstantFit(t, nb.width);
@@ -374,7 +376,7 @@ function registerWindowsIpc(ctx) {
         if (wasHidden || widthChanged) {
           clearTimeout(t._aiPipZoomTimer);
           t._aiPipZoomTimer = setTimeout(() => {
-            if (!t._closed && t.aiPip && t.view && !t.view.webContents.isDestroyed()) {
+            if (!t._closed && t.aiPip && t.aiLocation !== 'drawer' && t.view && !t.view.webContents.isDestroyed()) {
               const z2 = ctx.calcAiPipZoom(t, t.bounds?.width || nb.width);
               t.zoom = z2;
               t.effectiveZoom = z2;

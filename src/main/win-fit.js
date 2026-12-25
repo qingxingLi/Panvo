@@ -17,7 +17,8 @@ function initWinFit(ctx) {
   }
   function applyInstantFit(t, availW) {
     if (!t || !t.view || t.view.webContents.isDestroyed()) return;
-    if (t.aiManaged && t.aiPip) {
+    const isAiPip = !!(t.aiManaged && t.aiPip && t.aiLocation !== 'drawer');
+    if (isAiPip) {
       if (availW < 80) return;
       const targetZoom = calcAiPipZoom(t, availW);
       t.zoom = targetZoom;
@@ -30,7 +31,7 @@ function initWinFit(ctx) {
       return;
     }
     if (availW < 200) return;
-    const isAiExpanded = !!(t.aiManaged && !t.aiPip);
+    const isAiExpanded = !!(t.aiManaged && !isAiPip);
     const pref = isAiExpanded ? { autoFit: t.aiAutoFit !== false, zoom: t.aiNormalZoom || 1, browseMode: 'desktop' } : ctx.getSitePref(t.siteKey);
     const autoFit = isAiExpanded ? (t.aiAutoFit !== false) : (t.autoFit !== false);
     if (!autoFit) return;
@@ -128,7 +129,8 @@ function initWinFit(ctx) {
     t._autoFitPending = false;
     const wc = t.view.webContents;
     try {
-      if (t.aiManaged && t.aiPip) {
+      const isAiPip = !!(t.aiManaged && t.aiPip && t.aiLocation !== 'drawer');
+      if (isAiPip) {
         const availW = t.bounds?.width || 0;
         if (availW < 80) {
           const z = calcAiPipZoom(t, 240);
@@ -145,7 +147,7 @@ function initWinFit(ctx) {
             wc.setZoomFactor(initZ);
           }
           const m = await wc.executeJavaScript(MEASURE_CONTENT_W_JS).catch(() => null);
-          if (t._closed || !t.aiPip || wc.isDestroyed()) return;
+          if (t._closed || !t.aiPip || t.aiLocation === 'drawer' || wc.isDestroyed()) return;
           if (m && m.vw > 120) {
             if (m.sw > m.vw + 12) t.pipContentW = Math.ceil(m.sw);
             else if (t.pipContentW && m.vw >= t.pipContentW && curZoom >= calcAiPipZoom({ pipContentW: 0 }, availW) - 0.01) t.pipContentW = 0;
@@ -160,7 +162,7 @@ function initWinFit(ctx) {
         } catch {}
         return;
       }
-      const isAiExpanded = !!(t.aiManaged && !t.aiPip);
+      const isAiExpanded = !!(t.aiManaged && !isAiPip);
       const pref = isAiExpanded ? { autoFit: t.aiAutoFit !== false, zoom: t.aiNormalZoom || 1, browseMode: 'desktop' } : ctx.getSitePref(t.siteKey);
       const autoFit = isAiExpanded ? (t.aiAutoFit !== false) : (t.autoFit !== false);
       const baseZoom = Math.min(2.5, Math.max(0.5, Number(isAiExpanded ? (t.aiNormalZoom || 1) : (t.zoom || 1)) || 1));
@@ -180,7 +182,7 @@ function initWinFit(ctx) {
         }
         const mobileModeActive = !isAiExpanded && isMobileActive(t, pref);
         const m = await wc.executeJavaScript(mobileModeActive ? MEASURE_CONTENT_W_MOBILE_JS : MEASURE_CONTENT_W_JS).catch(() => null);
-        if (t._closed || (t.aiManaged && t.aiPip) || wc.isDestroyed()) return;
+        if (t._closed || (t.aiManaged && t.aiPip && t.aiLocation !== 'drawer') || wc.isDestroyed()) return;
         if (m && m.vw > 200) {
           t.isMobileViewport = !!m.hasMobileVp;
           if (mobileModeActive && m.hasMobileVp) {
