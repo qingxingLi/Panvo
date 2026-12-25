@@ -1259,6 +1259,7 @@ function renderDock(){
   });
   dockMagnify();hydrateIcons(dock);
   if(dockAmp>0){dockLastT=performance.now();dockFrame(dockLastT)}
+  else syncDockFit(dock);
 }
 function wireDockSep(sep){
   sep.addEventListener('pointerdown',e=>{
@@ -1269,7 +1270,7 @@ function wireDockSep(sep){
       if(next!==store.settings.dockSize){
         store.settings.dockSize=next;
         document.documentElement.style.setProperty('--dock-base',next+'px');
-        if(dockAmp===0){$('#dock').querySelectorAll('.tile').forEach(t=>{t.style.width=next+'px';t.style.height=next+'px'})}
+        if(dockAmp===0)syncDockFit($('#dock'));
         else dockKick();
       }
     };
@@ -1279,6 +1280,54 @@ function wireDockSep(sep){
   });
 }
 const DOCK_MAX_SCALE=1.22,DOCK_FALLOFF=3.6;
+function dockFitMetrics(items,userBase,viewportW){
+  const n=items.length;
+  let iconCount=0,sepCount=0;
+  for(const el of items){
+    if(el.classList?.contains?.('sep')||el.magnifiable===false)sepCount++;
+    else iconCount++;
+  }
+  const gap0=10,padX0=14,sepW=11;
+  const maxDockW=Math.max(320,(viewportW||innerWidth)-32);
+  const magHeadroom=userBase*(DOCK_MAX_SCALE-1)*3.0;
+  const naturalW=padX0*2+iconCount*userBase+sepCount*sepW+Math.max(0,n-1)*gap0;
+  if(iconCount===0||naturalW+magHeadroom<=maxDockW){
+    return{base:userBase,gap:gap0,padX:padX0,fitted:false};
+  }
+  const fixedW=sepCount*sepW;
+  const scalableW=Math.max(1,(naturalW-fixedW)+magHeadroom);
+  const ratio=Math.max(0.45,Math.min(1,(maxDockW-fixedW)/scalableW));
+  const base=Math.max(24,Math.round(userBase*ratio*20)/20);
+  const gap=Math.max(4,Math.round(gap0*ratio*10)/10);
+  const padX=Math.max(8,Math.round(padX0*ratio));
+  return{base,gap,padX,fitted:true};
+}
+function applyDockContainerMetrics(dock,m){
+  if(!dock)return;
+  if(m.fitted){
+    dock.style.gap=m.gap+'px';
+    dock.style.paddingLeft=m.padX+'px';
+    dock.style.paddingRight=m.padX+'px';
+    dock.style.height=(Math.round(m.base)+22)+'px';
+  }else{
+    dock.style.gap='';
+    dock.style.paddingLeft='';
+    dock.style.paddingRight='';
+    dock.style.height='';
+  }
+}
+function syncDockFit(dock){
+  dock=dock||$('#dock');if(!dock)return;
+  const userBase=Math.min(64,Math.max(36,store?.settings?.dockSize||48));
+  const items=[...dock.children].filter(el=>!el.classList.contains('dock-drop-gap')&&!el.classList.contains('leaving'));
+  const m=dockFitMetrics(items,userBase,innerWidth);
+  applyDockContainerMetrics(dock,m);
+  items.forEach(el=>{
+    const t=el.querySelector('.tile');
+    if(t){t._lastSz=m.base;t.style.width=m.base+'px';t.style.height=m.base+'px';}
+  });
+  dockRectCache=null;
+}
 function dockLayout(slots,base,gap,padX,centerX,mouseX,amp){
   const n=slots.length,widths=slots.map(x=>x.baseWidth);
   const radius=base*DOCK_FALLOFF;
@@ -1316,7 +1365,7 @@ function _getDockRect(dock){
   if(r.width>0&&r.height>0)dockRectCache=r;
   return r;
 }
-if(!window._dockRectInvalidator){window._dockRectInvalidator=true;window.addEventListener('resize',()=>{dockRectCache=null;});}
+if(!window._dockRectInvalidator){window._dockRectInvalidator=true;window.addEventListener('resize',()=>{dockRectCache=null;if(dockAmp===0)syncDockFit($('#dock'));else dockKick();});}
 function _emitDockTip(payload){
   const cx=Math.round(payload.cx),bottomY=Math.round(payload.bottomY),dark=!!payload.dark;
   const sig=`${payload.text}|${cx}|${bottomY}|${dark?1:0}`;
@@ -1393,22 +1442,25 @@ function dockFrame(now){
   const dt=dockLastT?Math.min(.04,Math.max(0,(now-dockLastT)/1000)):0;dockLastT=now;
   dockAmp+=(dockAmpTarget-dockAmp)*(1-Math.exp(-dt/.06));
   if(Math.abs(dockAmpTarget-dockAmp)<.002)dockAmp=dockAmpTarget;
-  const base=Math.min(64,Math.max(36,store?.settings?.dockSize||48));
+  const userBase=Math.min(64,Math.max(36,store?.settings?.dockSize||48));
   const items=[...dock.children].filter(el=>!el.classList.contains('dock-drop-gap')&&!el.classList.contains('leaving'));
+  const m=dockFitMetrics(items,userBase,innerWidth);
+  applyDockContainerMetrics(dock,m);
+  const base=m.base;
   const slots=items.map(el=>el.classList.contains('sep')
     ?{baseWidth:11,magnifiable:false}:{baseWidth:base,magnifiable:true});
-  const lay=dockLayout(slots,base,10,14,innerWidth/2,dockAmp>0?dockMouseX:null,dockAmp);
+  const lay=dockLayout(slots,base,m.gap,m.padX,innerWidth/2,dockAmp>0?dockMouseX:null,dockAmp);
   let hoverIdx=-1;
   items.forEach((el,i)=>{
     if(el===dockHoverEl)hoverIdx=i;
     const tile=el.querySelector('.tile');if(!tile)return;
-    const sz=Math.round(lay.widths[i]);
+    const sz=Math.round(lay.widths[i]*20)/20;
     if(tile._lastSz!==sz){tile._lastSz=sz;tile.style.width=sz+'px';tile.style.height=sz+'px';}
   });
   if(dockHoverEl){
     if(hoverIdx>=0){
       const dr=_getDockRect(dock);
-      const sz=Math.round(lay.widths[hoverIdx]);
+      const sz=Math.round(lay.widths[hoverIdx]*20)/20;
       const bottomY=(dr.bottom||innerHeight-10)-12-sz-4;
       syncDockTip(dockHoverEl,lay.centers[hoverIdx],bottomY);
     }else syncDockTip(dockHoverEl);
