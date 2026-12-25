@@ -13,6 +13,8 @@ const ORB_W = 108;
 const ORB_H = 38;
 const PANEL_DEF_W = 396;
 const PANEL_DEF_H = 590;
+const PANEL_TOP_MIN = 36;
+const PANEL_BOTTOM_MARGIN = 8;
 
 function buildRobotSvg() {
   return `<svg class="robot-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 420">
@@ -305,21 +307,21 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
   }
 
   function getPanelBounds() {
-    if (!ctx.win || ctx.win.isDestroyed()) return { x: 12, y: 40, width: PANEL_DEF_W, height: PANEL_DEF_H };
+    if (!ctx.win || ctx.win.isDestroyed()) return { x: 12, y: PANEL_TOP_MIN, width: PANEL_DEF_W, height: PANEL_DEF_H };
     const b = ctx.win.getContentBounds();
-    const maxH = Math.max(380, b.height - 134);
+    const maxH = Math.max(380, b.height - PANEL_TOP_MIN - PANEL_BOTTOM_MARGIN);
     if (panelTiled) {
       const w = Math.min(440, b.width - 24);
       const h = maxH;
-      return { x: Math.max(12, b.width - w - 12), y: 40, width: w, height: h };
+      return { x: Math.max(12, b.width - w - 12), y: PANEL_TOP_MIN, width: w, height: h };
     }
     const saved = loadSavedPanelBounds();
     const w = Math.max(320, Math.min(720, Math.min(saved?.width || PANEL_DEF_W, b.width - 24)));
     const h = Math.max(380, Math.min(maxH, saved?.height || PANEL_DEF_H));
     const maxX = Math.max(12, b.width - w - 12);
-    const maxY = Math.max(40, b.height - h - 94);
+    const maxY = Math.max(PANEL_TOP_MIN, b.height - h - PANEL_BOTTOM_MARGIN);
     const x = saved?.x != null ? Math.max(12, Math.min(maxX, saved.x)) : maxX;
-    const y = saved?.y != null ? Math.max(40, Math.min(maxY, saved.y)) : Math.max(40, maxY);
+    const y = saved?.y != null ? Math.max(PANEL_TOP_MIN, Math.min(maxY, saved.y)) : Math.max(PANEL_TOP_MIN, maxY);
     return { x, y, width: w, height: h };
   }
 
@@ -594,7 +596,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
         const dy = cur.y - startCursor.y;
         const b = ctx.win.getContentBounds();
         const nx = Math.max(12, Math.min(Math.max(12, b.width - startBounds.width - 12), startBounds.x + dx));
-        const ny = Math.max(40, Math.min(Math.max(40, b.height - startBounds.height - 94), startBounds.y + dy));
+        const ny = Math.max(PANEL_TOP_MIN, Math.min(Math.max(PANEL_TOP_MIN, b.height - startBounds.height - PANEL_BOTTOM_MARGIN), startBounds.y + dy));
         try { panelView.setBounds({ x: Math.round(nx), y: Math.round(ny), width: startBounds.width, height: startBounds.height }); } catch {}
       }, 16);
     } else if (action === 'drag-end') {
@@ -614,13 +616,13 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
         const b = ctx.win.getContentBounds();
         const minW = 320, minH = 380;
         const maxW = Math.max(minW, Math.min(720, b.width - 24));
-        const maxBottom = Math.max(40 + minH, b.height - 94);
+        const maxBottom = Math.max(PANEL_TOP_MIN + minH, b.height - PANEL_BOTTOM_MARGIN);
         const maxRight = b.width - 12;
         let left = startBounds.x, top = startBounds.y;
         let right = startBounds.x + startBounds.width, bottom = startBounds.y + startBounds.height;
         if (dir.includes('w')) { left = Math.max(12, Math.min(right - minW, startBounds.x + dx)); if (right - left > maxW) left = right - maxW; }
         if (dir.includes('e')) { right = Math.min(maxRight, Math.max(left + minW, startBounds.x + startBounds.width + dx)); if (right - left > maxW) right = left + maxW; }
-        if (dir.includes('n')) { top = Math.max(40, Math.min(bottom - minH, startBounds.y + dy)); }
+        if (dir.includes('n')) { top = Math.max(PANEL_TOP_MIN, Math.min(bottom - minH, startBounds.y + dy)); }
         if (dir.includes('s')) { bottom = Math.min(maxBottom, Math.max(top + minH, startBounds.y + startBounds.height + dy)); }
         try {
           panelView.setBounds({ x: Math.round(left), y: Math.round(top), width: Math.round(right - left), height: Math.round(bottom - top) });

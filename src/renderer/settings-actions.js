@@ -25,6 +25,8 @@ function openSystem(id,fromEl){
   });
   if(isLight)fillSystem(id);
 }
+let trashSelectMode=false,trashSelected=new Set();
+const trashItemKey=(b,i)=>b?.type==='extension'?'ext:'+(b.trashId||b.id):'bm:'+(b?.id||'')+'|'+(b?.url||'')+'|'+(b?.trashedAt||i);
 function fillSystem(id,skipSync=false){
   const W=windows.get('sys:'+id);if(!W)return;
   const body=W.el.querySelector('.winbody');
@@ -38,8 +40,12 @@ function fillSystem(id,skipSync=false){
   if(id==='trash'){
     const renderTrashBody=()=>{
       const list=Array.isArray(store.trash)?store.trash:[];
-      const btnRestSt='min-width:60px;height:28px;padding:0 10px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;flex:none';
-      const btnDelSt='min-width:60px;height:28px;padding:0 10px;font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;flex:none';
+      const keys=list.map((b,i)=>trashItemKey(b,i));
+      const keySet=new Set(keys);
+      for(const k of [...trashSelected]){if(!keySet.has(k))trashSelected.delete(k);}
+      if(!list.length){trashSelectMode=false;trashSelected.clear();}
+      const selCount=trashSelected.size;
+      const allSel=list.length>0&&selCount===list.length;
       const fmtTrashMeta=b=>{
         const parts=[];
         if(b?.trashedAt){
@@ -54,33 +60,30 @@ function fillSystem(id,skipSync=false){
         else if(b?.type==='extension')parts.push(t('trash.srcExtensions'));
         return parts.join(' · ');
       };
-      body.innerHTML=`<div style="height:100%;display:flex;flex-direction:column;overflow:hidden"><div style="display:flex;justify-content:space-between;align-items:center;padding:18px 18px 14px;flex:none">
-      <b>${esc(t('plural.items',{count:list.length}))}</b><button class="btn danger sm" id="trash-empty" style="height:28px;padding:0 12px;font-size:12px">${esc(t('trash.emptyAction'))}</button></div>
-      <div class="list" style="flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:0 10px 18px 18px">${list.map((b,i)=>{
-        const meta=fmtTrashMeta(b);
-        if(b?.type==='extension'){
-          const name=b.name||b.title||t('trash.untitledExtension');
-          const ic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(b.icon||''))?esc(b.icon):'';
-          const iconTile=`<div class="tile" style="width:38px;height:38px;flex:none;background:linear-gradient(180deg,#6366f1,#4f46e5);color:#fff;position:relative;overflow:hidden;border-radius:10px;display:flex;align-items:center;justify-content:center"><span class="ext-ic-fb" style="display:flex;width:100%;height:100%;align-items:center;justify-content:center">${svg('puzzle',18)}</span>${ic?`<img class="ext-ic-img" src="${ic}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</div>`;
-          const sub=`${t('trash.extensionSub')}${b.version?' · v'+b.version:''}${meta?' · '+meta:''}`;
-          return `<div class="row" style="align-items:center;gap:12px;padding:10px 12px">${iconTile}
-            <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;overflow:hidden">
-              <b style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(name)}">${esc(name)}</b>
-              <span class="u" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(sub)}">${esc(sub)}</span>
-            </div>
-            <span style="margin-inline-start:12px;display:flex;align-items:center;gap:6px;flex:none"><button class="btn ghost sm" style="${btnRestSt}" data-restore="${i}">${esc(t('common.restore'))}</button>
-            <button class="btn ghost sm" style="${btnDelSt}" data-del="${i}">${esc(t('common.delete'))}</button></span></div>`;
-        }
-        const sub=meta?`${b.url||''} · ${meta}`:(b.url||'');
-        return `<div class="row" style="align-items:center;gap:12px;padding:10px 12px">${tileHTML(b.title,b.url)}
-        <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;overflow:hidden">
-          <b style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(b.title)}">${esc(b.title)}</b>
-          <span class="u" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block" title="${esc(sub)}">${esc(sub)}</span>
-        </div>
-        <span style="margin-inline-start:12px;display:flex;align-items:center;gap:6px;flex:none"><button class="btn ghost sm" style="${btnRestSt}" data-restore="${i}">${esc(t('common.restore'))}</button>
-        <button class="btn ghost sm" style="${btnDelSt}" data-del="${i}">${esc(t('common.delete'))}</button></span></div>`;
-      }).join('')||`<p style="color:var(--muted)">${esc(t('trash.emptyState'))}</p>`}</div></div>`;
-      hydrateIcons(body);body.querySelectorAll('.row .tile').forEach(t=>{t.style.width='38px';t.style.height='38px';t.style.fontSize='16px';t.style.flex='none'});
+      const hdActs=trashSelectMode
+        ?`<button class="dl-btn" id="trash-sel-all">${esc(allSel?t('trash.deselectAll'):t('common.selectAll'))}</button>
+          <button class="dl-btn primary" id="trash-brestore"${selCount?'':' disabled'}>${esc(t('trash.restoreSelected',{count:selCount}))}</button>
+          <button class="dl-btn danger" id="trash-bdel"${selCount?'':' disabled'}>${esc(t('trash.deleteSelected',{count:selCount}))}</button>
+          <button class="dl-btn" id="trash-bsel">${esc(t('trash.exitBatch'))}</button>`
+        :`${list.length?`<button class="dl-btn" id="trash-bsel">${esc(t('trash.batchManage'))}</button>`:''}
+          <button class="dl-btn danger" id="trash-empty"${list.length?'':' disabled'}>${esc(t('trash.emptyAction'))}</button>`;
+      body.innerHTML=`<div class="tr-wrap"><div class="tr-hd"><b>${esc(t('plural.items',{count:list.length}))}</b><div class="tr-acts">${hdActs}</div></div>
+      <div class="tr-list">${list.map((b,i)=>{
+        const k=keys[i],isSel=trashSelectMode&&trashSelected.has(k),meta=fmtTrashMeta(b),isExt=b?.type==='extension';
+        const title=isExt?(b.name||b.title||t('trash.untitledExtension')):(b.title||'');
+        const sub=isExt?`${t('trash.extensionSub')}${b.version?' · v'+b.version:''}${meta?' · '+meta:''}`:(meta?`${b.url||''} · ${meta}`:(b.url||''));
+        const ic=isExt&&/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(b.icon||''))?esc(b.icon):'';
+        const iconTile=isExt
+          ?`<div class="tile" style="background:linear-gradient(180deg,#6366f1,#4f46e5);color:#fff;position:relative;overflow:hidden;border-radius:10px;display:flex;align-items:center;justify-content:center"><span class="ext-ic-fb" style="display:flex;width:100%;height:100%;align-items:center;justify-content:center">${svg('puzzle',18)}</span>${ic?`<img class="ext-ic-img" src="${ic}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:var(--card)">`:''}</div>`
+          :tileHTML(b.title,b.url);
+        return `<div class="tr-row${trashSelectMode?' selectable':''}${isSel?' sel':''}" data-tkey="${esc(k)}">
+          ${trashSelectMode?`<input type="checkbox" class="ha-chk" data-tchk="${esc(k)}"${isSel?' checked':''}>`:''}
+          ${iconTile}
+          <div class="tr-meta"><b title="${esc(title)}">${esc(title)}</b><span class="u" title="${esc(sub)}">${esc(sub)}</span></div>
+          ${trashSelectMode?'':`<span class="tr-row-acts"><button class="dl-btn" data-restore="${i}">${esc(t('common.restore'))}</button><button class="dl-btn danger" data-del="${i}">${esc(t('common.delete'))}</button></span>`}
+        </div>`;
+      }).join('')||`<p style="color:var(--muted);padding:24px 14px;text-align:center;font-size:13.5px">${esc(t('trash.emptyState'))}</p>`}</div></div>`;
+      hydrateIcons(body);
       body.querySelectorAll('img.ext-ic-img').forEach(img=>{
         const show=()=>{if(img.naturalWidth>0){img.style.display='block';img.style.opacity='1';img.style.transform='none';img.classList.add('ready');const fb=img.parentElement?.querySelector('.ext-ic-fb');if(fb)fb.style.display='none';}else img.remove();};
         const fail=()=>{img.remove();};
@@ -88,44 +91,78 @@ function fillSystem(id,skipSync=false){
         img.addEventListener('error',fail,{once:true});
         if(img.complete){if(img.naturalWidth>0)show();else fail();}
       });
+      body.querySelector('#trash-bsel')?.addEventListener('click',()=>{trashSelectMode=!trashSelectMode;if(!trashSelectMode)trashSelected.clear();renderTrashBody();});
+      body.querySelector('#trash-sel-all')?.addEventListener('click',()=>{if(allSel)trashSelected.clear();else keys.forEach(k=>trashSelected.add(k));renderTrashBody();});
+      body.querySelectorAll('[data-tchk]').forEach(chk=>chk.onclick=e=>{e.stopPropagation();const k=chk.dataset.tchk;if(chk.checked)trashSelected.add(k);else trashSelected.delete(k);renderTrashBody();});
+      if(trashSelectMode){
+        body.querySelectorAll('.tr-row').forEach(row=>row.onclick=()=>{const k=row.dataset.tkey;if(trashSelected.has(k))trashSelected.delete(k);else trashSelected.add(k);renderTrashBody();});
+      }
+      body.querySelector('#trash-brestore')?.addEventListener('click',async()=>{
+        const targets=list.map((b,i)=>({b,k:keys[i]})).filter(x=>trashSelected.has(x.k));
+        if(!targets.length)return;
+        let restored=0,bmChanged=false,extChanged=false;
+        const doneKeys=new Set();
+        for(const {b,k} of targets){
+          if(b?.type==='extension'){
+            const r=await api.restoreTrashedExt?.(b.trashId||b.id).catch(()=>null);
+            if(r?.ok){restored++;extChanged=true;doneKeys.add(k);}
+          }else if(b){
+            b.onDesktop=!!b.onDesktop;store.bookmarks.push(b);restored++;bmChanged=true;doneKeys.add(k);
+          }
+        }
+        store.trash=(Array.isArray(store.trash)?store.trash:[]).filter((b,i)=>!doneKeys.has(trashItemKey(b,i)));
+        trashSelected.clear();trashSelectMode=false;
+        if(bmChanged){await save();renderDesktop();renderDock();renderLaunchpad($('#lp-search')?.value.trim()||'',true);}
+        if(extChanged){if(typeof syncAllExtUiState==='function')syncAllExtUiState();else refreshAllPinnedExtBars();}
+        if(restored)toast(t('trash.restoredSelectedToast',{count:restored}));
+        fillSystem('trash',true);
+      });
+      body.querySelector('#trash-bdel')?.addEventListener('click',()=>{
+        const targets=list.map((b,i)=>({b,k:keys[i]})).filter(x=>trashSelected.has(x.k));
+        if(!targets.length)return;
+        const hasExt=targets.some(x=>x.b?.type==='extension');
+        confirmDlg(t('trash.confirmDeleteSelectedTitle'),t(hasExt?'trash.confirmDeleteSelectedWithExt':'trash.confirmDeleteSelected',{count:targets.length}),async()=>{
+          const doneKeys=new Set();let deleted=0,extChanged=false;
+          for(const {b,k} of targets){
+            if(b?.type==='extension'){
+              const r=await api.purgeTrashedExt?.(b.trashId||b.id).catch(()=>null);
+              if(r?.ok){deleted++;extChanged=true;doneKeys.add(k);}
+            }else{deleted++;doneKeys.add(k);}
+          }
+          store.trash=(Array.isArray(store.trash)?store.trash:[]).filter((b,i)=>!doneKeys.has(trashItemKey(b,i)));
+          trashSelected.clear();trashSelectMode=false;
+          await save();renderDesktop();renderDock();
+          if(extChanged&&typeof syncAllExtUiState==='function')syncAllExtUiState();
+          if(deleted)toast(t('trash.deletedSelectedToast',{count:deleted}));
+          fillSystem('trash',true);
+        });
+      });
       body.querySelectorAll('[data-restore]').forEach(btn=>btn.onclick=async()=>{
-        const idx=+btn.dataset.restore;
-        const b=store.trash[idx];if(!b)return;
+        const idx=+btn.dataset.restore,b=store.trash[idx];if(!b)return;
         if(b.type==='extension'){
-          const name=b.name||b.title||t('trash.untitledExtension');
-          const tid=b.trashId||b.id;
+          const name=b.name||b.title||t('trash.untitledExtension'),tid=b.trashId||b.id;
           btn.disabled=true;
           const r=await api.restoreTrashedExt?.(tid).catch(()=>null);
           if(r?.ok){
-            if(Array.isArray(r.trash))store.trash=r.trash;
-            else store.trash=store.trash.filter(x=>(x.trashId||x.id)!==tid);
+            store.trash=Array.isArray(r.trash)?r.trash:store.trash.filter(x=>(x.trashId||x.id)!==tid);
             toast(t('trash.restoredExt',{name:r.name||name}));
-            if(typeof syncAllExtUiState==='function')syncAllExtUiState();
-            else refreshAllPinnedExtBars();
+            if(typeof syncAllExtUiState==='function')syncAllExtUiState();else refreshAllPinnedExtBars();
             fillSystem('trash',true);
-          }else{
-            btn.disabled=false;
-            toast(t('trash.restoreFailed',{error:r?.error||''}));
-          }
+          }else{btn.disabled=false;toast(t('trash.restoreFailed',{error:r?.error||''}));}
           return;
         }
-        store.trash.splice(idx,1);
-        b.onDesktop=!!b.onDesktop;
-        store.bookmarks.push(b);
+        store.trash.splice(idx,1);b.onDesktop=!!b.onDesktop;store.bookmarks.push(b);
         save();renderDesktop();renderDock();renderLaunchpad($('#lp-search')?.value.trim()||'',true);fillSystem('trash',true);
         toast(t(b.onDesktop?'trash.restoredToDesktopAndLp':'trash.restoredToLp',{title:b.title}));
       });
       body.querySelectorAll('[data-del]').forEach(btn=>btn.onclick=()=>{
-        const idx=+btn.dataset.del;
-        const b=store.trash[idx];if(!b)return;
+        const idx=+btn.dataset.del,b=store.trash[idx];if(!b)return;
         if(b.type==='extension'){
-          const name=b.name||b.title||t('trash.untitledExtension');
-          const tid=b.trashId||b.id;
+          const name=b.name||b.title||t('trash.untitledExtension'),tid=b.trashId||b.id;
           confirmDlg(t('trash.purgeExtTitle'),t('trash.purgeExtConfirm',{name}),async()=>{
             const r=await api.purgeTrashedExt?.(tid).catch(()=>null);
             if(r?.ok){
-              if(Array.isArray(r.trash))store.trash=r.trash;
-              else store.trash=store.trash.filter(x=>(x.trashId||x.id)!==tid);
+              store.trash=Array.isArray(r.trash)?r.trash:store.trash.filter(x=>(x.trashId||x.id)!==tid);
               toast(t('trash.purgedExt'));
               if(typeof syncAllExtUiState==='function')syncAllExtUiState();
               fillSystem('trash',true);
@@ -135,17 +172,16 @@ function fillSystem(id,skipSync=false){
         }
         confirmDlg(t('trash.permDeleteTitle'),t('trash.permDeleteConfirm',{title:b.title}),()=>{store.trash.splice(idx,1);save();renderDesktop();renderDock();fillSystem('trash',true)});
       });
-      body.querySelector('#trash-empty').onclick=()=>{
-        const cur=Array.isArray(store.trash)?store.trash:[];
-        if(!cur.length)return;
+      body.querySelector('#trash-empty')?.addEventListener('click',()=>{
+        const cur=Array.isArray(store.trash)?store.trash:[];if(!cur.length)return;
         const extItems=cur.filter(x=>x?.type==='extension');
         confirmDlg(t('trash.emptyConfirmTitle'),extItems.length?t('trash.confirmEmptyWithExt'):t('trash.confirmEmptyAll'),async()=>{
           for(const it of extItems){await api.purgeTrashedExt?.(it.trashId||it.id).catch(()=>null);}
-          store.trash=[];await save();renderDesktop();renderDock();
+          store.trash=[];trashSelected.clear();trashSelectMode=false;await save();renderDesktop();renderDock();
           if(typeof syncAllExtUiState==='function')syncAllExtUiState();
           fillSystem('trash',true);
         });
-      };
+      });
       if(typeof translateDOM==='function')translateDOM(body);
     };
     renderTrashBody();

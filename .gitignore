@@ -30,7 +30,8 @@ __pycache__/
 promo-assets/
 video/
 docs/
-src/icons/
+src/icons/*
+!src/icons/sys/
 build/*.png
 build/*.mp4
 build/AI协同.gif

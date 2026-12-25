@@ -18,6 +18,7 @@ const {
 } = require('../src/main/agent-providers');
 const {
   ALLOWED_AGENT_TOOLS,
+  compactMessagesForLlm,
   selectFeedableWindow,
   createAgentOrchestrator,
 } = require('../src/main/panvo-agent');
@@ -671,4 +672,94 @@ test('Built-in AI assistant (panvo_agent) opens and reuses windows silently in b
   const ev2 = rendererEvents.find(e => e.type === 'ai-window-opened' && e.winId === d1.winId);
   assert.equal(ev2?.location, 'drawer', 'reused ai-window-opened event must carry location=drawer so renderer does not pop window to desktop');
   assert.equal(ev2?.rendering, false);
+});
+
+test('Long-run stability: Enter guard while running, tool abort/timeout, old tool compaction, and unexpected AbortError classification', async () => {
+  // 1. Pressing Enter in sidebar input while running must NOT call handleSendOrStop / agentStop
+  const sidebarSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-sidebar.js'), 'utf8');
+  assert.ok(
+    /ev\.key === 'Enter' && !ev\.shiftKey && !ev\.isComposing[\s\S]{0,120}if \(state\.running\) return;[\s\S]{0,60}handleSendOrStop\(\)/.test(sidebarSrc),
+    'Enter key while running must return early instead of triggering agentStop'
+  );
+
+  // 2. stopRun immediately aborts an in-flight hung tool call without waiting
+  let orchHung;
+  orchHung = createAgentOrchestrator({
+    getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat' }),
+    getApiKey: () => 'sk-hung-key-1111',
+    getToolDefinitions: () => [{ name: 'browser_batch', description: 'Batch', inputSchema: { type: 'object' } }],
+    callMcpTool: () => new Promise(() => {}), // hangs forever
+    streamImpl: async () => ({
+      content: '',
+      toolCalls: [{ id: 'tc_hung', name: 'browser_batch', args: { winId: 1, steps: [] } }],
+    }),
+    batchToolTimeoutMs: 5000,
+  });
+  const tAbort0 = Date.now();
+  const abortTimer = setTimeout(() => orchHung.stopRun('r_hung'), 40);
+  const hungRes = await orchHung.runTurn({ sessionId: 's_hung', runId: 'r_hung', userMessage: 'run' });
+  clearTimeout(abortTimer);
+  assert.equal(hungRes.ok, false);
+  assert.equal(hungRes.stopped, true);
+  assert.ok(Date.now() - tAbort0 < 1000, 'stopRun must abort pending tool immediately');
+
+  // 3. Slow tool times out cleanly and feeds timeout error back to LLM for recovery
+  let timeoutTurn = 0;
+  const orchTimeout = createAgentOrchestrator({
+    getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat' }),
+    getApiKey: () => 'sk-timeout-key-2222',
+    getToolDefinitions: () => [{ name: 'browser_batch', description: 'Batch', inputSchema: { type: 'object' } }],
+    callMcpTool: () => new Promise(() => {}),
+    streamImpl: async ({ messages, onDelta }) => {
+      timeoutTurn += 1;
+      if (timeoutTurn === 1) {
+        return { content: '', toolCalls: [{ id: 'tc_to', name: 'browser_batch', args: { winId: 1, steps: [] } }] };
+      }
+      const toolMsg = messages.find(m => m.role === 'tool' && m.tool_call_id === 'tc_to');
+      assert.ok(toolMsg?.content.includes('timed out'));
+      onDelta('工具超时，已跳过继续完成。');
+      return { content: '工具超时，已跳过继续完成。', toolCalls: [] };
+    },
+    batchToolTimeoutMs: 60,
+  });
+  const toRes = await orchTimeout.runTurn({ sessionId: 's_to', runId: 'r_to', userMessage: 'batch' });
+  assert.equal(toRes.ok, true);
+  assert.equal(toRes.steps[0].ok, false);
+  assert.ok(toRes.steps[0].error.includes('timed out'));
+
+  // 4. compactMessagesForLlm compacts older large tool results while keeping recent ones intact
+  const big = 'X'.repeat(4000);
+  const rawMsgs = [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'hi' },
+  ];
+  for (let i = 1; i <= 10; i++) {
+    rawMsgs.push({ role: 'assistant', content: null, tool_calls: [{ id: `tc_${i}`, type: 'function', function: { name: 'browser_snapshot', arguments: '{}' } }] });
+    rawMsgs.push({ role: 'tool', tool_call_id: `tc_${i}`, content: `step-${i}:` + big });
+  }
+  const compacted = compactMessagesForLlm(rawMsgs, { keepRecentToolResults: 4, oldToolMaxChars: 300 });
+  const toolResults = compacted.filter(m => m.role === 'tool');
+  assert.equal(toolResults.length, 10);
+  assert.ok(toolResults[0].content.includes('earlier tool output compacted: 4007 chars total'));
+  assert.ok(toolResults[5].content.includes('earlier tool output compacted'));
+  assert.equal(toolResults[6].content.length, 4007, 'recent tool results must remain uncompacted');
+  assert.equal(toolResults[9].content.length, 4008, 'latest tool result must remain uncompacted');
+
+  // 5. Unexpected AbortError (without stopRun) must surface as network error, NOT user stopped
+  const orchUnexpectedAbort = createAgentOrchestrator({
+    getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat' }),
+    getApiKey: () => 'sk-unexp-key-3333',
+    getToolDefinitions: () => [],
+    callMcpTool: async () => ({}),
+    streamImpl: async () => {
+      const err = new Error('The operation was aborted');
+      err.name = 'AbortError';
+      throw err;
+    },
+  });
+  const unexpRes = await orchUnexpectedAbort.runTurn({ sessionId: 's_u', runId: 'r_u', userMessage: 'hi' });
+  assert.equal(unexpRes.ok, false);
+  assert.equal(Boolean(unexpRes.stopped), false);
+  assert.equal(unexpRes.errorCode, 'network');
+  assert.ok(unexpRes.error.includes('中断或超时'));
 });

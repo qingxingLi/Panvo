@@ -194,16 +194,16 @@ function renderHistoryApp(body){
       if(!list.length){mainBody.innerHTML=`<div style="padding:36px 0;text-align:center;color:var(--muted);font-size:13px">${esc(t('history.emptySites'))}</div>`;return}
       mainBody.innerHTML=(histAppTab==='top'?list.slice(0,15):list).map((g,rank)=>`
         <div class="ha-site-card" data-u="${esc(g.sampleUrl)}" data-t="${esc(g.sampleTitle)}">
-          ${histAppTab==='top'?`<span style="width:20px;font-size:12px;font-weight:700;color:${rank<3?'#0a84ff':'var(--muted)'};text-align:center">${rank+1}</span>`:''}
+          ${histAppTab==='top'?`<span class="ha-rank${rank<3?' top':''}">${rank+1}</span>`:''}
           ${tileHTML(g.sampleTitle,g.sampleUrl)}
           <div style="flex:1;min-width:0">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
               <b style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(g.host)}</b>
-              <span style="font-size:11.5px;color:var(--muted);flex:none">${esc(t('history.visitCount',{count:g.count}))}</span>
+              <span class="ha-vcnt">${esc(t('history.visitCount',{count:g.count}))}</span>
             </div>
             ${histAppTab==='top'?`<div class="ha-bar"><i style="width:${Math.max(8,Math.round(g.count/maxC*100))}%"></i></div>`:`<div class="ha-u" style="margin-top:2px">${esc(g.sampleTitle)}</div>`}
           </div>
-          ${histAppTab==='sites'?`<button class="btn danger" data-delhost="${esc(g.host)}" style="padding:4px 10px;font-size:11px;flex:none">${esc(t('history.deleteSite'))}</button>`:''}
+          ${histAppTab==='sites'?`<button class="ha-del-site" data-delhost="${esc(g.host)}">${esc(t('history.deleteSite'))}</button>`:''}
         </div>`).join('');
       hydrateIcons(mainBody);
       mainBody.querySelectorAll('[data-delhost]').forEach(b=>b.onclick=async e=>{
@@ -294,7 +294,7 @@ function renderDownloadsApp(body){
       </div>
       <div style="display:flex;align-items:center;gap:6px">
         <button class="dl-btn" id="dl-open-dir" title="${esc(t('downloads.openDirTitle'))}">${svg('folder-open',13)}<span>${esc(t('downloads.openDir'))}</span></button>
-        <button class="dl-btn" id="dl-clear-done" title="${esc(t('downloads.clearDoneTitle'))}">${svg('trash-2',13)}<span>${esc(t('downloads.clearDone'))}</span></button>
+        <button class="dl-btn danger" id="dl-clear-done" title="${esc(t('downloads.clearDoneTitle'))}">${svg('trash-2',13)}<span>${esc(t('downloads.clearDone'))}</span></button>
       </div>
     </div>
     <div style="padding:12px 16px 20px" id="dl-list">${downloadsHTML(filtered)}</div>`;
@@ -340,18 +340,18 @@ function renderDownloadsApp(body){
     const items=[];
     if(isProg){
       items.push([t('downloads.pause'),()=>runDlAction('pause',d.id),'pause']);
-      items.push([t('downloads.cancel'),()=>runDlAction('cancel',d.id),'x']);
+      items.push([t('downloads.cancel'),()=>runDlAction('cancel',d.id),'x',{danger:true}]);
     }else if(isPaused){
       items.push([t('downloads.resume'),()=>runDlAction('resume',d.id),'play']);
-      items.push([t('downloads.cancel'),()=>runDlAction('cancel',d.id),'x']);
+      items.push([t('downloads.cancel'),()=>runDlAction('cancel',d.id),'x',{danger:true}]);
     }else if(isDone){
       if(d.path){
         items.push([t('downloads.openFile'),()=>runDlAction('open',d.id,d.path),'external-link']);
         items.push([api?.platform==='win32'?t('downloads.showWin'):t('downloads.showMac'),()=>runDlAction('show',d.id,d.path),'folder-open']);
       }
-      items.push(null);
+      if(items.length)items.push('-');
       items.push([t('downloads.removeRecord'),()=>runDlAction('remove',d.id),'x']);
-      if(d.path)items.push([t('downloads.deleteFile'),()=>runDlAction('delete-file',d.id,d.path),'trash-2']);
+      if(d.path)items.push([t('downloads.deleteFile'),()=>runDlAction('delete-file',d.id,d.path),'trash-2',{danger:true}]);
     }else{
       if(d.url)items.push([t('downloads.retry'),()=>runDlAction('resume',d.id),'rotate-cw']);
       items.push([t('downloads.removeRecord'),()=>runDlAction('remove',d.id),'x']);
@@ -408,7 +408,7 @@ function downloadsHTML(list){
     const pctStr=hasTotal?pct+'%':'';
     const tagText=isProg?t('downloads.stateDownloading',{pct:pctStr}).trim():isPaused?t('downloads.statePaused',{pct:pctStr}).trim():isDone?'':isCancelled?t('downloads.stateCancelled'):isInterrupted?t('downloads.stateInterrupted'):esc(d.state);
     const barCls=isPaused?' paused':(isCancelled||isInterrupted)?' err':'';
-    const moreBtn=`<button class="dl-btn dl-more" data-dl-more="${esc(d.id)}" title="${esc(t('downloads.moreActions'))}">${svg('more-horizontal',14)}</button>`;
+    const moreBtn=`<button class="dl-btn ic-only dl-more" data-dl-more="${esc(d.id)}" title="${esc(t('downloads.moreActions'))}">${svg('more-horizontal',14)}</button>`;
     let acts='';
     if(isProg){
       acts=`<button class="dl-btn warn" data-dl-act="pause" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.pauseTitle'))}">${svg('pause',13)}<span>${esc(t('downloads.pause'))}</span></button>${moreBtn}`;

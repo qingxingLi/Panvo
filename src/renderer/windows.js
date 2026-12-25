@@ -1,16 +1,16 @@
 // Window manager & multi-tab web windows
 const DOCK_SAFE=88;
+const WIN_TOP_MIN=36;
 function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=null,noFocus=false,onOpenDone=null}){
   const el=document.createElement('div');el.className='win';el.dataset.key=key;
   cascade=(cascade+1)%6;
-  const TOP_BAR=32;
   const maxW=Math.max(480,innerWidth-24);
-  const maxH=Math.max(360,innerHeight-TOP_BAR-DOCK_SAFE-12);
+  const maxH=Math.max(360,innerHeight-WIN_TOP_MIN-DOCK_SAFE-8);
   const w=Math.round(Math.min(width,maxW)),h=Math.round(Math.min(height,maxH));
   const rawLeft=Math.round((innerWidth-w)/2+cascade*24-48);
   const left=Math.round(Math.max(12,Math.min(innerWidth-w-12,rawLeft)));
   const rawTop=Math.round((innerHeight-DOCK_SAFE-h)/2+cascade*18-32);
-  const top=Math.round(Math.max(TOP_BAR+6,Math.min(innerHeight-DOCK_SAFE-h,rawTop)));
+  const top=Math.round(Math.max(WIN_TOP_MIN,Math.min(innerHeight-DOCK_SAFE-h,rawTop)));
   const initZ=noFocus?Math.max(25,zTop-1):++zTop;
   Object.assign(el.style,{width:w+'px',height:h+'px',left:left+'px',top:top+'px',zIndex:initZ});
   el.innerHTML=`
@@ -368,7 +368,7 @@ async function closeWindow(key){
   api.closeExtPopup?.();
   if(W.aiManaged&&W.aiPip)reflowAiPipWindows();
   W._freezeGen=(W._freezeGen||0)+1;W.freezing=null;
-  persistWinSize(W,W.fullscreen?innerWidth:W.el.offsetWidth,W.fullscreen?(innerHeight-34-DOCK_SAFE):W.el.offsetHeight);
+  persistWinSize(W,W.fullscreen?innerWidth:W.el.offsetWidth,W.fullscreen?(innerHeight-WIN_TOP_MIN-DOCK_SAFE):W.el.offsetHeight);
   W.anim?.cancel();
   const finishClose=()=>{
     if(W.popMode)closeWinPop(W);
@@ -543,7 +543,7 @@ function toggleMax(key){
     animateRect(W,to)}
   else{W.prev={left:W.el.style.left,top:W.el.style.top,width:W.el.style.width,height:W.el.style.height};
     W.maxed=true;W.el.classList.add('maxed');
-    const to={l:6,t:34,w:innerWidth-12,h:innerHeight-34-DOCK_SAFE};
+    const to={l:6,t:WIN_TOP_MIN,w:innerWidth-12,h:innerHeight-WIN_TOP_MIN-DOCK_SAFE};
     persistWinSize(W,to.w,to.h);
     animateRect(W,to)}
   focusWindow(key);
@@ -570,9 +570,9 @@ async function toggleFullScreen(key){
     W.el.classList.remove('win-fs','focus-reveal');
     W.maxed=!!W._wasMaxedBeforeFs;
     if(W.maxed){
-      W.el.style.left='6px';W.el.style.top='34px';
+      W.el.style.left='6px';W.el.style.top=WIN_TOP_MIN+'px';
       W.el.style.width=(innerWidth-12)+'px';
-      W.el.style.height=(innerHeight-34-DOCK_SAFE)+'px';
+      W.el.style.height=(innerHeight-WIN_TOP_MIN-DOCK_SAFE)+'px';
     }else if(W.prev){
       W.el.style.left=W.prev.left;W.el.style.top=W.prev.top;
       W.el.style.width=W.prev.width;W.el.style.height=W.prev.height;
@@ -603,9 +603,9 @@ function tileWin(key,mode){
   closeGreenPop();
   if(W.fullscreen){W.fullscreen=false;W.el.classList.remove('win-fs','focus-reveal')}
   if(!W.maxed)W.prev={left:W.el.style.left,top:W.el.style.top,width:W.el.style.width,height:W.el.style.height};
-  const topY=32,tileH=innerHeight-topY-DOCK_SAFE,hw=Math.floor(innerWidth/2),hh=Math.floor(tileH/2);
+  const topY=WIN_TOP_MIN,tileH=innerHeight-topY-DOCK_SAFE,hw=Math.floor(innerWidth/2),hh=Math.floor(tileH/2);
   let to;
-  if(mode==='fill')to={l:6,t:34,w:innerWidth-12,h:innerHeight-34-DOCK_SAFE};
+  if(mode==='fill')to={l:6,t:WIN_TOP_MIN,w:innerWidth-12,h:innerHeight-WIN_TOP_MIN-DOCK_SAFE};
   else if(mode==='center'){
     const cw=Math.round(Math.min(innerWidth-48,Math.max(820,innerWidth*0.78)));
     const ch=Math.round(Math.min(tileH-24,Math.max(520,tileH*0.86)));
@@ -774,7 +774,7 @@ function dragWindow(key){
     let curX=ox,curY=oy,rafId=0;
     let winW=W.el.offsetWidth,winH=W.el.offsetHeight;
     const vw=innerWidth,vh=innerHeight;
-    let maxTop=Math.max(32,vh-DOCK_SAFE-winH);
+    let maxTop=Math.max(WIN_TOP_MIN,vh-DOCK_SAFE-winH);
     const bodyEl=W.el.querySelector('.winbody');
     const wr0=W.el.getBoundingClientRect(),br0=bodyEl?bodyEl.getBoundingClientRect():wr0;
     const dockEl=$('#dock');
@@ -811,9 +811,9 @@ function dragWindow(key){
           const pw=Math.round(parseFloat(W.prev?.width)||1160),ph=Math.round(parseFloat(W.prev?.height)||720);
           const ratio=Math.max(0.15,Math.min(0.85,sx/Math.max(1,vw)));
           ox=Math.round(ev.clientX-pw*ratio);
-          oy=Math.max(32,Math.round(ev.clientY-22));
+          oy=Math.max(WIN_TOP_MIN,Math.round(ev.clientY-22));
           Object.assign(W.el.style,{width:pw+'px',height:ph+'px',left:ox+'px',top:oy+'px'});
-          winW=pw;winH=ph;maxTop=Math.max(32,vh-DOCK_SAFE-winH);
+          winW=pw;winH=ph;maxTop=Math.max(WIN_TOP_MIN,vh-DOCK_SAFE-winH);
           bW=Math.max(0,pw-12);bH=Math.max(0,ph-bOffY-6);
         }
         if(W.kind==='web'&&W.id){
@@ -837,7 +837,7 @@ function dragWindow(key){
       }
       if(!moved)return;
       curX=Math.round(Math.min(vw-120,Math.max(-winW+140,ox+ev.clientX-sx)));
-      curY=Math.round(Math.max(32,Math.min(maxTop,oy+ev.clientY-sy)));
+      curY=Math.round(Math.max(WIN_TOP_MIN,Math.min(maxTop,oy+ev.clientY-sy)));
       if(W.aiManaged){
         window.panvoWinElements?.setDrawerDropHighlight?.(ev.clientX,ev.clientY);
       }
@@ -908,7 +908,7 @@ function wireAiPipHud(key){
     const ox=W.el.offsetLeft,oy=W.el.offsetTop;
     const winW=W.el.offsetWidth,winH=W.el.offsetHeight;
     const vw=innerWidth,vh=innerHeight;
-    const maxTop=Math.max(32,vh-DOCK_SAFE-winH);
+    const maxTop=Math.max(WIN_TOP_MIN,vh-DOCK_SAFE-winH);
     let curX=ox,curY=oy,rafId=0,moved=false,done=false;
     let snapP=(W.kind==='web'&&W.id&&!W.frozen)?api.capture(W.id,true).catch(()=>''):null;
     const flushFrame=()=>{
@@ -947,7 +947,7 @@ function wireAiPipHud(key){
       }
       if(!moved)return;
       curX=Math.round(Math.min(vw-60,Math.max(-winW+60,ox+ev.clientX-sx)));
-      curY=Math.round(Math.max(32,Math.min(maxTop,oy+ev.clientY-sy)));
+      curY=Math.round(Math.max(WIN_TOP_MIN,Math.min(maxTop,oy+ev.clientY-sy)));
       window.panvoWinElements?.setDrawerDropHighlight?.(ev.clientX,ev.clientY);
       if(!rafId)rafId=requestAnimationFrame(flushFrame);
     };
@@ -977,7 +977,7 @@ function wireAiPipHud(key){
       const dr=window.panvoAiDrawer?.getAvoidRect?.();
       const rightLim=dr?Math.max(240,Math.round(dr.left)-12):(vw-12);
       const finalX=Math.max(12,Math.min(Math.max(12,rightLim-winW),curX));
-      const finalY=Math.max(38,Math.min(maxTop,curY));
+      const finalY=Math.max(WIN_TOP_MIN,Math.min(maxTop,curY));
       W.el.style.transform='';
       W.el.style.left=finalX+'px';
       W.el.style.top=finalY+'px';
@@ -1022,7 +1022,7 @@ function resizeWindow(key){
         if(hasW){curW=Math.round(Math.max(480,ow-(ev.clientX-sx)));curL=ox+ow-curW;W.el.style.width=curW+'px';W.el.style.left=curL+'px';}
         if(hasS){const maxH=Math.max(340,innerHeight-DOCK_SAFE-oy);curH=Math.round(Math.min(maxH,Math.max(340,oh+ev.clientY-sy)));W.el.style.height=curH+'px';}
         if(hasN){
-          const maxH=oy+oh-32;
+          const maxH=oy+oh-WIN_TOP_MIN;
           curH=Math.round(Math.min(maxH,Math.max(340,oh-(ev.clientY-sy))));curT=oy+oh-curH;
           W.el.style.height=curH+'px';W.el.style.top=curT+'px';
         }
@@ -1507,22 +1507,22 @@ let prevVW=innerWidth,prevVH=innerHeight,appResizing=false;
 function adaptWindowsOnViewportResize(){
   if(appResizing)return;
   const vw=innerWidth,vh=innerHeight;
-  const maxAvailH=Math.max(340,vh-32-DOCK_SAFE);
+  const maxAvailH=Math.max(340,vh-WIN_TOP_MIN-DOCK_SAFE);
   const sx=prevVW>0?vw/prevVW:1,sy=prevVH>0?vh/prevVH:1;
   windows.forEach(W=>{
     if(W.closing)return;
     if(W.aiManaged&&W.aiPip)return;
     if(W.maxed&&W.el.classList.contains('maxed')){
-      Object.assign(W.el.style,{left:'0px',top:'32px',width:vw+'px',height:maxAvailH+'px'});
+      Object.assign(W.el.style,{left:'0px',top:WIN_TOP_MIN+'px',width:vw+'px',height:maxAvailH+'px'});
       return;
     }
-    const ol=parseFloat(W.el.style.left)||0,ot=parseFloat(W.el.style.top)||32;
+    const ol=parseFloat(W.el.style.left)||0,ot=parseFloat(W.el.style.top)||WIN_TOP_MIN;
     const ow=parseFloat(W.el.style.width)||W.el.offsetWidth||960;
     const oh=parseFloat(W.el.style.height)||W.el.offsetHeight||640;
     const nw=Math.round(Math.max(480,Math.min(vw-24,ow*sx)));
     const nh=Math.round(Math.max(340,Math.min(maxAvailH,oh*sy)));
     const nl=Math.round(Math.max(0,Math.min(vw-nw,ol*sx)));
-    const nt=Math.round(Math.max(32,Math.min(vh-DOCK_SAFE-nh,ot*sy)));
+    const nt=Math.round(Math.max(WIN_TOP_MIN,Math.min(vh-DOCK_SAFE-nh,ot*sy)));
     Object.assign(W.el.style,{left:nl+'px',top:nt+'px',width:nw+'px',height:nh+'px'});
   });
   prevVW=vw;prevVH=vh;

@@ -1635,7 +1635,17 @@
     "timeDaysAgo": "{n} 天前",
     "srcDesktop": "來自桌面",
     "srcLaunchpad": "來自啟動台",
-    "srcExtensions": "來自擴充功能"
+    "srcExtensions": "來自擴充功能",
+    "batchManage": "批次管理",
+    "exitBatch": "完成",
+    "deselectAll": "取消全選",
+    "restoreSelected": "還原所選 ({count})",
+    "deleteSelected": "刪除所選 ({count})",
+    "confirmDeleteSelectedTitle": "永久刪除所選項目",
+    "confirmDeleteSelected": "永久刪除選取的 {count} 個項目？此操作無法復原。",
+    "confirmDeleteSelectedWithExt": "永久刪除選取的 {count} 個項目？其中包含的瀏覽器擴充功能將被徹底清除檔案與資料。",
+    "restoredSelectedToast": "已還原 {count} 個項目",
+    "deletedSelectedToast": "已永久刪除 {count} 個項目"
   },
   "plural": {
     "items_other": "{count} 個項目",

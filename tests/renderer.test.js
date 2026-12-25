@@ -648,3 +648,26 @@ test('app: pushSwitcherView / resolveSwitcherWebIcon prioritizes Desktop/Dock re
   assert.equal(stateIt.bg, '#fff');
 });
 
+test('downloads, icons, built-in window clip-path, trash multi-select, and draft-first release regressions', () => {
+  const hdSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/history-downloads.js'), 'utf8');
+  assert.ok(!hdSrc.includes('items.push(null)'), 'buildDlMenuItems never pushes null separators');
+  assert.ok(hdSrc.includes("if(items.length)items.push('-')"), 'buildDlMenuItems uses string dash separator');
+  assert.ok(hdSrc.includes('class="ha-del-site"'), 'history site cards use semantic .ha-del-site button');
+
+  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  assert.ok(appSrc.includes("if(!it||it==='-')"), 'buildCtxList guards against null/falsy separator items');
+
+  const giSrc = fs.readFileSync(path.join(__dirname, '../.gitignore'), 'utf8');
+  assert.ok(giSrc.includes('!src/icons/sys/'), '.gitignore keeps built-in system app icons tracked');
+
+  const wdCss = fs.readFileSync(path.join(__dirname, '../src/styles/windows-dock.css'), 'utf8');
+  assert.ok(wdCss.includes('.winbody.dom{') && wdCss.includes('isolation:isolate;clip-path:inset(0 round 12px)'), '.winbody.dom clips backdrop-filter corners');
+  assert.ok(wdCss.includes('.win.win-fs .winbody{margin:0;border-radius:0;box-shadow:none;clip-path:none}'), 'fullscreen window disables clip-path');
+
+  const saSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-actions.js'), 'utf8');
+  assert.ok(saSrc.includes('id="trash-bsel"') && saSrc.includes('id="trash-brestore"') && saSrc.includes('id="trash-bdel"'), 'Trash supports multi-select, batch restore, and batch delete');
+
+  const relYml = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8');
+  assert.match(relYml, /uses:\s*softprops\/action-gh-release@v2[\s\S]*?draft:\s*true/, 'release workflow publishes as Draft first');
+});
+

@@ -122,6 +122,88 @@ function summarizeToolResult(toolName, rawRes) {
   return { text: contentStr, winId, brief };
 }
 
+const DEFAULT_TOOL_TIMEOUT_MS = 60000;
+const BATCH_TOOL_TIMEOUT_MS = 90000;
+const DEFAULT_KEEP_RECENT_TOOL_RESULTS = 8;
+const DEFAULT_OLD_TOOL_MAX_CHARS = 600;
+
+function compactMessagesForLlm(messages = [], opts = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  const keepRecent = Math.max(1, Number(opts.keepRecentToolResults) || DEFAULT_KEEP_RECENT_TOOL_RESULTS);
+  const oldMaxChars = Math.max(120, Number(opts.oldToolMaxChars) || DEFAULT_OLD_TOOL_MAX_CHARS);
+  const toolIndices = [];
+  for (let i = 0; i < list.length; i++) {
+    if (list[i]?.role === 'tool') toolIndices.push(i);
+  }
+  if (toolIndices.length <= keepRecent) return list;
+  const compactCut = toolIndices.length - keepRecent;
+  const compactSet = new Set(toolIndices.slice(0, compactCut));
+  return list.map((m, idx) => {
+    if (!compactSet.has(idx) || typeof m?.content !== 'string' || m.content.length <= oldMaxChars) {
+      return m;
+    }
+    const origLen = m.content.length;
+    return {
+      ...m,
+      content: `${m.content.slice(0, oldMaxChars)}\n...[earlier tool output compacted: ${origLen} chars total]`,
+    };
+  });
+}
+
+function runToolWithAbortAndTimeout(runFn, signal, timeoutMs, toolName) {
+  if (signal?.aborted) {
+    const err = new Error('aborted');
+    err.name = 'AbortError';
+    err.errorCode = 'aborted';
+    return Promise.reject(err);
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer = null;
+    const cleanup = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      err.errorCode = 'aborted';
+      reject(err);
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        const err = new Error(`Tool "${toolName}" timed out after ${Math.round(timeoutMs / 1000)}s`);
+        err.errorCode = 'tool_timeout';
+        reject(err);
+      }, timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+    }
+    Promise.resolve()
+      .then(() => runFn())
+      .then(
+        (val) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(val);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err);
+        }
+      );
+  });
+}
+
 function createAgentOrchestrator({
   getConfig,
   getApiKey,
@@ -130,6 +212,10 @@ function createAgentOrchestrator({
   callMcpTool,
   emitEvent = () => {},
   streamImpl = streamChatCompletion,
+  toolTimeoutMs = DEFAULT_TOOL_TIMEOUT_MS,
+  batchToolTimeoutMs = BATCH_TOOL_TIMEOUT_MS,
+  keepRecentToolResults = DEFAULT_KEEP_RECENT_TOOL_RESULTS,
+  oldToolMaxChars = DEFAULT_OLD_TOOL_MAX_CHARS,
 }) {
   const activeRuns = new Map();
 
@@ -200,10 +286,11 @@ function createAgentOrchestrator({
         }
         step += 1;
         let stepText = '';
+        const llmMessages = compactMessagesForLlm(messages, { keepRecentToolResults, oldToolMaxChars });
         const res = await streamImpl({
           config: cfg,
           apiKey,
-          messages,
+          messages: llmMessages,
           tools,
           signal: ac.signal,
           onDelta: (chunk) => {
@@ -264,7 +351,15 @@ function createAgentOrchestrator({
             toolText = JSON.stringify({ error: toolError });
           } else {
             try {
-              const raw = await callMcpTool(tc.name, tc.args || {});
+              const effectiveTimeout = tc.name === 'browser_request_takeover'
+                ? 0
+                : (tc.name === 'browser_batch' ? batchToolTimeoutMs : toolTimeoutMs);
+              const raw = await runToolWithAbortAndTimeout(
+                () => callMcpTool(tc.name, tc.args || {}),
+                ac.signal,
+                effectiveTimeout,
+                tc.name
+              );
               const summarized = summarizeToolResult(tc.name, raw);
               toolText = scrubSecretFromText(summarized.text, apiKey);
               resolvedWinId = summarized.winId ?? resolvedWinId;
@@ -274,6 +369,7 @@ function createAgentOrchestrator({
                 toolError = brief || toolText.slice(0, 200);
               }
             } catch (err) {
+              if (ac.signal.aborted) throw err;
               toolOk = false;
               toolError = scrubSecretFromText(err?.message || String(err), apiKey);
               toolText = JSON.stringify({ error: toolError });
@@ -309,12 +405,15 @@ function createAgentOrchestrator({
 
 
     } catch (err) {
-      if (ac.signal.aborted || err?.errorCode === 'aborted' || err?.name === 'AbortError') {
+      if (ac.signal.aborted) {
         emitEvent({ type: 'stopped', sessionId, runId, step, steps: stepsTrace });
         return { ok: false, stopped: true, step, content: fullAssistantText, steps: stepsTrace };
       }
-      const errMsg = scrubSecretFromText(err?.message || '模型调用失败', apiKey);
-      const errCode = err?.errorCode || 'api_error';
+      const isUnexpectedAbort = err?.errorCode === 'aborted' || err?.name === 'AbortError';
+      const errMsg = isUnexpectedAbort
+        ? '模型请求意外中断或超时，请重试'
+        : scrubSecretFromText(err?.message || '模型调用失败', apiKey);
+      const errCode = isUnexpectedAbort ? 'network' : (err?.errorCode || 'api_error');
       emitEvent({ type: 'error', sessionId, runId, step, errorCode: errCode, error: errMsg, steps: stepsTrace });
       return { ok: false, errorCode: errCode, error: errMsg, step, content: fullAssistantText, steps: stepsTrace };
     } finally {
@@ -792,6 +891,7 @@ module.exports = {
   ALLOWED_AGENT_TOOLS,
   PERSONA_INSTRUCTIONS,
   buildOpenAiToolsFromMcp,
+  compactMessagesForLlm,
   selectFeedableWindow,
   createAgentOrchestrator,
   initPanvoAgent,
