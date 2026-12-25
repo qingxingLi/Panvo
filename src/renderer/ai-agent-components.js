@@ -308,7 +308,7 @@
       .filter(g => g.items.length > 0);
     if (!filtered.length) {
       const emptyText = q
-        ? tr('settings.noSearchMatch', { query: String(query || '').trim() })
+        ? tr('agent.modelNoMatch', { query: String(query || '').trim() })
         : tr('agent.statusUnconfiguredShort');
       return `<div class="ag-model-empty">${escHtml(emptyText)}</div>`;
     }
@@ -355,7 +355,7 @@
       <div class="ag-model-pop" data-ag-model-pop="1" role="dialog" aria-label="${escHtml(pickerTitle)}">
         <div class="ag-model-search">
           ${uiIcon('search')}
-          <input type="search" class="ag-model-search-in" data-ag-model-search="1" value="${escHtml(query)}" placeholder="${escHtml(tr('agent.modelPlaceholder'))}" autocomplete="off" spellcheck="false">
+          <input type="search" class="ag-model-search-in" data-ag-model-search="1" value="${escHtml(query)}" placeholder="${escHtml(tr('agent.modelSearchPlaceholder'))}" autocomplete="off" spellcheck="false">
           <button type="button" class="ag-model-search-clr${query ? '' : ' is-hidden'}" data-ag-model-search-clear="1" title="${escHtml(tr('common.clear'))}">${uiIcon('close')}</button>
         </div>
         <div class="ag-model-list" data-ag-model-list="1" role="listbox">${renderModelPickerList(groups, currentValue, query, tr, escHtml)}</div>

@@ -220,6 +220,8 @@
     "baseUrlPlaceholder": "例如 https://api.deepseek.com/v1",
     "modelLabel": "模型名稱",
     "modelPlaceholder": "例如 deepseek-chat",
+    "modelSearchPlaceholder": "搜尋模型...",
+    "modelNoMatch": "找不到符合「{query}」的模型",
     "apiKeyLabel": "API Key（本地加密儲存）",
     "apiKeyPlaceholder": "貼上 API Key（不會明文儲存或寫入日誌）",
     "apiKeySavedHint": "已加密儲存 ({hint})",
