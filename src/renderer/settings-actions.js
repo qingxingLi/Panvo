@@ -695,6 +695,7 @@ function wireSettingsPane(body){
             </div>
           </div>`).join(''):`<div class="setrow" style="color:var(--muted)">${esc(t('settings.actions.noActiveAiWindows'))}</div>`;
         upgradeGlassSelects(winsEl);
+        upgradeSettingsPills(winsEl);
         winsEl.querySelectorAll('[data-ai-act]').forEach(sel=>sel.onchange=async()=>{
           const wid=Number(sel.dataset.aiAct);
           if(sel.value==='focus'){
@@ -959,6 +960,7 @@ function wireSettingsPane(body){
         </div>`).join(''):`<div class="setrow" style="color:var(--muted)">${esc(t('settings.actions.noSavedPasswords'))}</div>`;
       if(typeof hydrateIcons==='function')hydrateIcons(box);
       upgradeGlassSelects(box);
+      upgradeSettingsPills(box);
       box.querySelectorAll('[data-pw-act]').forEach(sel=>sel.onchange=async()=>{
         const id=sel.dataset.pwAct,act=sel.value;
         const meta=pwdMetaMap.get(String(id));
@@ -1109,6 +1111,7 @@ function wireSettingsPane(body){
       boxA.innerHTML=ais.length?ais.map(renderRow).join(''):`<div class="setrow" style="color:var(--muted)">${esc(t('settings.actions.noAiContainers'))}</div>`;
       [boxH,boxA].forEach(box=>{
         upgradeGlassSelects(box);
+        upgradeSettingsPills(box);
         box.querySelectorAll('[data-prof-av]').forEach(el=>el.onclick=()=>{
           const pid=el.dataset.profAv;
           editingAvatarPid=editingAvatarPid===pid?'':pid;
@@ -1366,6 +1369,7 @@ function wireSettingsPane(body){
         </div>
       </div>`;
       upgradeGlassSelects(box);
+      upgradeSettingsPills(box);
       box.querySelector('[data-pgrp-toggle="muse_assistant"]')?.addEventListener('click',ev=>{
         if(ev.target.closest('.gselect,.ai-perm-batch'))return;
         const grpEl=box.querySelector('.ai-perm-group[data-pgrp="muse_assistant"]');
@@ -1458,6 +1462,7 @@ function wireSettingsPane(body){
         </div>`;
       }).join('');
       upgradeGlassSelects(box);
+      upgradeSettingsPills(box);
       box.querySelectorAll('[data-pgrp-toggle]').forEach(hd=>hd.onclick=(ev)=>{
         if(ev.target.closest('.gselect,.ai-perm-batch'))return;
         const grpEl=hd.closest('.ai-perm-group');
@@ -1854,6 +1859,7 @@ function wireSettingsPane(body){
   }
   hydrateIcons(main);
   translateDOM(main);
+  upgradeSettingsPills(main);
 }
 function renderReleaseNotesMd(md){
   const inline=s=>{
