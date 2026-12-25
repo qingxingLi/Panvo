@@ -722,7 +722,7 @@ test('Long-run stability: Enter guard while running, tool abort/timeout, old too
     },
     batchToolTimeoutMs: 60,
   });
-  const toRes = await orchTimeout.runTurn({ sessionId: 's_to', runId: 'r_to', userMessage: 'batch' });
+  const toRes = await withNodeKeepAlive(() => orchTimeout.runTurn({ sessionId: 's_to', runId: 'r_to', userMessage: 'batch' }));
   assert.equal(toRes.ok, true);
   assert.equal(toRes.steps[0].ok, false);
   assert.ok(toRes.steps[0].error.includes('timed out'));
