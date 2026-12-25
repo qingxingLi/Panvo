@@ -22,8 +22,13 @@
     attachedPage: null,
     attachedFiles: [],
     running: false,
+    stopping: false,
+    turnSeq: 0,
+    turnFinalizedSeq: 0,
     activeRunId: '',
     liveSteps: [],
+    liveStepsOpen: false,
+    liveThinkOpen: undefined,
     liveText: '',
     liveError: '',
     unreadCount: 0,
@@ -32,6 +37,36 @@
     userScrolledUp: false,
     unsubEvent: null,
   };
+
+  async function copyToClipboard(text) {
+    const val = String(text ?? '');
+    if (!val) return false;
+    if (typeof api?.copyText === 'function') {
+      try {
+        api.copyText(val);
+        return true;
+      } catch {}
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(val);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
 
   function tr(key, vars) {
     if (typeof t === 'function') return t(key, vars);
@@ -280,6 +315,14 @@
 
   let autoScrollRaf = 0;
   let streamRenderRaf = 0;
+  let streamRenderTimer = 0;
+  let pendingStreamText = false;
+  let pendingStreamSteps = false;
+  let programmaticScroll = false;
+  let userScrollLockUntil = 0;
+  let lastScrollTop = 0;
+  let stopFallbackTimer = 0;
+  let copiedResetTimer = 0;
 
   function cancelAutoScroll() {
     if (autoScrollRaf) {
@@ -288,39 +331,100 @@
     }
   }
 
-  function scrollMessagesToBottom(msgBox) {
-    if (!msgBox || state.userScrolledUp) return;
-    msgBox.scrollTop = msgBox.scrollHeight;
-    cancelAutoScroll();
-    autoScrollRaf = requestAnimationFrame(() => {
-      autoScrollRaf = 0;
-      if (!state.userScrolledUp) msgBox.scrollTop = msgBox.scrollHeight;
-      updateScrollFab();
-    });
-  }
-
-  function bindCopyCodeButtons(root) {
-    root?.querySelectorAll('[data-ag-copy-code]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const codeEl = btn.closest('.ag-code-wrap, .ag-mermaid-card')?.querySelector('pre code');
-        const txt = codeEl?.textContent || '';
-        if (!txt) return;
-        try { await navigator.clipboard.writeText(txt); } catch {}
-        btn.textContent = tr('agent.actionCopied');
-        btn.classList.add('done');
-        setTimeout(() => {
-          btn.textContent = tr('agent.actionCopyCode');
-          btn.classList.remove('done');
-        }, 1500);
-      });
-    });
-  }
-
-  function updateStreamingBubble() {
+  function clearStreamingSchedulers() {
     if (streamRenderRaf) {
       cancelAnimationFrame(streamRenderRaf);
       streamRenderRaf = 0;
     }
+    if (streamRenderTimer) {
+      clearTimeout(streamRenderTimer);
+      streamRenderTimer = 0;
+    }
+    pendingStreamText = false;
+    pendingStreamSteps = false;
+  }
+
+  function scrollMessagesToBottom(msgBox) {
+    if (!msgBox || state.userScrolledUp || Date.now() < userScrollLockUntil) return;
+    programmaticScroll = true;
+    msgBox.scrollTop = msgBox.scrollHeight;
+    lastScrollTop = msgBox.scrollTop;
+    programmaticScroll = false;
+    cancelAutoScroll();
+    autoScrollRaf = requestAnimationFrame(() => {
+      autoScrollRaf = 0;
+      if (!state.userScrolledUp && Date.now() >= userScrollLockUntil) {
+        programmaticScroll = true;
+        msgBox.scrollTop = msgBox.scrollHeight;
+        lastScrollTop = msgBox.scrollTop;
+        programmaticScroll = false;
+      }
+      updateScrollFab();
+    });
+  }
+
+  function patchThoughtChainInPlace(chainSlot, chainHtml) {
+    if (!chainSlot) return;
+    if (!chainHtml) {
+      if (chainSlot.innerHTML) chainSlot.innerHTML = '';
+      return;
+    }
+    const tpl = document.createElement('template');
+    tpl.innerHTML = chainHtml;
+    const nextDetails = tpl.content.querySelector('details.ag-thought-chain');
+    const curDetails = chainSlot.querySelector('details.ag-thought-chain');
+    if (curDetails && nextDetails) {
+      curDetails.className = nextDetails.className;
+      const curSum = curDetails.querySelector('summary');
+      const nextSum = nextDetails.querySelector('summary');
+      if (curSum && nextSum && curSum.innerHTML !== nextSum.innerHTML) {
+        curSum.innerHTML = nextSum.innerHTML;
+      }
+      const curList = curDetails.querySelector('.ag-tc-list');
+      const nextList = nextDetails.querySelector('.ag-tc-list');
+      if (curList && nextList && curList.innerHTML !== nextList.innerHTML) {
+        curList.innerHTML = nextList.innerHTML;
+      }
+      curDetails.open = Boolean(state.liveStepsOpen);
+      return;
+    }
+    chainSlot.innerHTML = chainHtml;
+  }
+
+  function patchThinkSlotInPlace(thinkSlot, thinkHtml) {
+    if (!thinkSlot) return;
+    if (!thinkHtml) {
+      if (thinkSlot.innerHTML) thinkSlot.innerHTML = '';
+      return;
+    }
+    const tpl = document.createElement('template');
+    tpl.innerHTML = thinkHtml;
+    const nextDetails = tpl.content.querySelector('details.ag-think');
+    const curDetails = thinkSlot.querySelector('details.ag-think');
+    if (curDetails && nextDetails) {
+      curDetails.className = nextDetails.className;
+      const curSum = curDetails.querySelector('summary');
+      const nextSum = nextDetails.querySelector('summary');
+      if (curSum && nextSum && curSum.innerHTML !== nextSum.innerHTML) {
+        curSum.innerHTML = nextSum.innerHTML;
+      }
+      const curBody = curDetails.querySelector('.ag-think-body');
+      const nextBody = nextDetails.querySelector('.ag-think-body');
+      if (curBody && nextBody && curBody.textContent !== nextBody.textContent) {
+        curBody.textContent = nextBody.textContent;
+      }
+      if (state.liveThinkOpen !== undefined) {
+        curDetails.open = Boolean(state.liveThinkOpen);
+      }
+      return;
+    }
+    thinkSlot.innerHTML = thinkHtml;
+  }
+
+  function updateStreamingBubble(opts = {}) {
+    const stepsChanged = opts.stepsChanged !== undefined ? Boolean(opts.stepsChanged) : true;
+    const textChanged = opts.textChanged !== undefined ? Boolean(opts.textChanged) : true;
+    clearStreamingSchedulers();
     const host = getHost();
     const msgBox = host?.querySelector('.ag-messages');
     if (!msgBox || !state.running) return;
@@ -329,19 +433,23 @@
       renderMessagesArea();
       return;
     }
-    const cfg = state.config || {};
-    const tpl = document.createElement('template');
-    tpl.innerHTML = ui().renderStreamingBubble(state, cfg, tr, escHtml);
-    const nextCol = tpl.content.querySelector('.ag-msg-col');
-    const curCol = liveEl.querySelector('.ag-msg-col');
-    if (nextCol && curCol) {
-      curCol.innerHTML = nextCol.innerHTML;
-      bindCopyCodeButtons(curCol);
-    } else if (tpl.content.firstElementChild) {
-      liveEl.replaceWith(tpl.content.firstElementChild);
-      bindCopyCodeButtons(msgBox.querySelector('.ag-msg.assistant.live'));
+    const chainSlot = liveEl.querySelector('.ag-live-chain-slot');
+    const thinkSlot = liveEl.querySelector('.ag-live-think-slot');
+    const bodySlot = liveEl.querySelector('.ag-live-body-slot');
+    if (chainSlot && thinkSlot && bodySlot && typeof ui().renderStreamingParts === 'function') {
+      const parts = ui().renderStreamingParts(state, tr, escHtml);
+      if (stepsChanged) patchThoughtChainInPlace(chainSlot, parts.chainHtml);
+      if (textChanged) {
+        patchThinkSlotInPlace(thinkSlot, parts.thinkHtml);
+        bodySlot.innerHTML = parts.liveBubble;
+      }
+    } else {
+      const cfg = state.config || {};
+      const tpl = document.createElement('template');
+      tpl.innerHTML = ui().renderStreamingBubble(state, cfg, tr, escHtml);
+      if (tpl.content.firstElementChild) liveEl.replaceWith(tpl.content.firstElementChild);
     }
-    if (!state.userScrolledUp) {
+    if (!state.userScrolledUp && Date.now() >= userScrollLockUntil) {
       scrollMessagesToBottom(msgBox);
     } else {
       updateScrollFab();
@@ -349,18 +457,21 @@
   }
 
   function scheduleStreamingUpdate() {
-    if (streamRenderRaf) return;
-    streamRenderRaf = requestAnimationFrame(() => {
-      streamRenderRaf = 0;
-      updateStreamingBubble();
-    });
+    pendingStreamText = true;
+    if (streamRenderTimer || streamRenderRaf) return;
+    streamRenderTimer = setTimeout(() => {
+      streamRenderTimer = 0;
+      streamRenderRaf = requestAnimationFrame(() => {
+        streamRenderRaf = 0;
+        const sc = pendingStreamSteps;
+        const tc = pendingStreamText;
+        updateStreamingBubble({ stepsChanged: sc, textChanged: tc });
+      });
+    }, 48);
   }
 
   function renderMessagesArea() {
-    if (streamRenderRaf) {
-      cancelAnimationFrame(streamRenderRaf);
-      streamRenderRaf = 0;
-    }
+    clearStreamingSchedulers();
     const host = getHost();
     const msgBox = host?.querySelector('.ag-messages');
     if (!msgBox) return;
@@ -380,70 +491,16 @@
     }
 
     msgBox.innerHTML = chunks.join('');
-    if (state.userScrolledUp) {
+    if (state.userScrolledUp || Date.now() < userScrollLockUntil) {
       const maxTop = Math.max(0, msgBox.scrollHeight - msgBox.clientHeight);
+      programmaticScroll = true;
       msgBox.scrollTop = Math.min(prevScrollTop, maxTop);
+      lastScrollTop = msgBox.scrollTop;
+      programmaticScroll = false;
     } else {
       scrollMessagesToBottom(msgBox);
     }
     updateScrollFab();
-
-    const promptSpecs = [
-      { feed: true, text: tr('agent.quickPrompt1') },
-      { feed: false, text: tr('agent.quickPrompt2') },
-      { feed: true, text: tr('agent.quickPrompt3') },
-      { feed: true, text: tr('agent.sugFillDesc') },
-    ];
-    msgBox.querySelectorAll('[data-ag-prompt]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const spec = promptSpecs[Number(btn.dataset.agPrompt)];
-        if (!spec) return;
-        if (spec.feed && !state.attachedPage) await handleFeedCurrentPage(true);
-        const input = host.querySelector('#ag-input');
-        if (!input) return;
-        input.value = spec.text;
-        handleSendOrStop();
-      });
-    });
-
-    bindCopyCodeButtons(msgBox);
-
-    msgBox.querySelectorAll('[data-ag-copy]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const idx = Number(btn.dataset.agCopy);
-        const text = state.messages[idx]?.content || '';
-        if (!text) return;
-        try { await navigator.clipboard.writeText(text); } catch {}
-        state.copiedMsgIdx = idx;
-        renderMessagesArea();
-        setTimeout(() => {
-          if (state.copiedMsgIdx === idx) { state.copiedMsgIdx = -1; renderMessagesArea(); }
-        }, 1600);
-      });
-    });
-
-    msgBox.querySelectorAll('[data-ag-retry]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (state.running) return;
-        const idx = Number(btn.dataset.agRetry);
-        let lastUser = '';
-        for (let i = idx - 1; i >= 0; i--) {
-          if (state.messages[i]?.role === 'user') { lastUser = state.messages[i].content; break; }
-        }
-        if (!lastUser) return;
-        const input = host.querySelector('#ag-input');
-        if (input) { input.value = lastUser; handleSendOrStop(); }
-      });
-    });
-
-    msgBox.querySelectorAll('[data-ag-fb]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const [kind, idxStr] = String(btn.dataset.agFb || '').split(':');
-        const idx = Number(idxStr);
-        state.feedbackMap[idx] = state.feedbackMap[idx] === kind ? '' : kind;
-        renderMessagesArea();
-      });
-    });
   }
 
   let lastFabShown = false;
@@ -600,9 +657,45 @@
     }
   }
 
+  function clearStopFallbackTimer() {
+    if (stopFallbackTimer) {
+      clearTimeout(stopFallbackTimer);
+      stopFallbackTimer = 0;
+    }
+  }
+
+  function forceFinalizeStoppedTurn(expectedTurn) {
+    clearStopFallbackTimer();
+    clearStreamingSchedulers();
+    if (!state.running) return;
+    if (expectedTurn && expectedTurn !== state.turnSeq) return;
+    state.running = false;
+    state.stopping = false;
+    state.activeRunId = '';
+    if (state.turnFinalizedSeq !== state.turnSeq) {
+      state.turnFinalizedSeq = state.turnSeq;
+      state.messages.push({
+        role: 'assistant',
+        content: state.liveText || '',
+        steps: state.liveSteps.map(s => ({ ...s, running: false })),
+        stopped: true,
+        ts: Date.now(),
+      });
+    }
+    renderBody();
+  }
+
   async function handleSendOrStop() {
     if (state.running) {
-      await api.agentStop?.(state.activeRunId).catch(() => null);
+      api.agentStop?.(state.activeRunId || '').catch(() => null);
+      if (!state.stopping) {
+        state.stopping = true;
+        const stopTurn = state.turnSeq;
+        renderHeaderAndStatus();
+        renderSenderArea();
+        clearStopFallbackTimer();
+        stopFallbackTimer = setTimeout(() => forceFinalizeStoppedTurn(stopTurn), 650);
+      }
       return;
     }
     const host = getHost();
@@ -616,6 +709,7 @@
     }
     const promptText = text || tr('agent.analyzeAttachmentPrompt');
     state.userScrolledUp = false;
+    userScrollLockUntil = 0;
     if (state.compact) {
       state.compact = false;
       applyWindowBounds();
@@ -634,8 +728,13 @@
       attachedFiles: files.map(f => ({ name: f.name, kind: f.kind, size: f.size })),
       ts: Date.now(),
     });
+    clearStopFallbackTimer();
+    const myTurn = ++state.turnSeq;
     state.running = true;
+    state.stopping = false;
     state.liveSteps = [];
+    state.liveStepsOpen = false;
+    state.liveThinkOpen = undefined;
     state.liveText = '';
     state.liveError = '';
     renderHeaderAndStatus();
@@ -649,7 +748,12 @@
       attachedFiles: files,
     }).catch(err => ({ ok: false, error: err?.message || 'Unknown error' }));
 
+    clearStopFallbackTimer();
+    if (myTurn !== state.turnSeq) return;
+
+    const alreadyFinalized = state.turnFinalizedSeq === myTurn;
     state.running = false;
+    state.stopping = false;
     state.activeRunId = '';
     if (res?.sessionId) state.currentSessionId = res.sessionId;
 
@@ -657,7 +761,8 @@
       const sRes = await api.agentGetSession?.(res.sessionId).catch(() => null);
       if (sRes?.ok && sRes.session && Array.isArray(sRes.session.messages)) {
         state.messages = sRes.session.messages;
-      } else {
+      } else if (!alreadyFinalized) {
+        state.turnFinalizedSeq = myTurn;
         state.messages.push({
           role: 'assistant',
           content: res.content || state.liveText || '',
@@ -667,7 +772,8 @@
           ts: Date.now(),
         });
       }
-    } else {
+    } else if (!alreadyFinalized) {
+      state.turnFinalizedSeq = myTurn;
       state.messages.push({
         role: 'assistant',
         content: state.liveText || '',
@@ -684,22 +790,27 @@
     if (!ev || !ev.type) return;
     if (ev.type === 'start') {
       state.activeRunId = ev.runId || '';
-      state.running = true;
-      renderHeaderAndStatus();
-      renderMessagesArea();
-      renderSenderArea();
+      if (!state.stopping) {
+        state.running = true;
+        renderHeaderAndStatus();
+        renderMessagesArea();
+        renderSenderArea();
+      }
     } else if (ev.type === 'delta') {
+      if (!state.running || state.stopping) return;
       state.liveText += String(ev.text || '');
       scheduleStreamingUpdate();
     } else if (ev.type === 'tool_start') {
+      if (!state.running || state.stopping) return;
       state.liveSteps.push({
         toolCallId: ev.toolCallId,
         name: ev.name,
         winId: ev.winId ?? null,
         running: true,
       });
-      updateStreamingBubble();
+      updateStreamingBubble({ stepsChanged: true, textChanged: false });
     } else if (ev.type === 'tool_end') {
+      if (!state.running || state.stopping) return;
       const hit = state.liveSteps.find(x => x.toolCallId === ev.toolCallId);
       if (hit) {
         hit.running = false;
@@ -709,9 +820,12 @@
         hit.error = ev.error || '';
         hit.durationMs = ev.durationMs;
       }
-      updateStreamingBubble();
+      updateStreamingBubble({ stepsChanged: true, textChanged: false });
+    } else if (ev.type === 'stopped') {
+      forceFinalizeStoppedTurn(state.turnSeq);
     } else if ((ev.type === 'done' || ev.type === 'error') && !state.open && state.enabled) {
       state.running = false;
+      state.stopping = false;
       state.unreadCount += 1;
       renderDesktopPill();
       const name = state.config?.assistantName || tr('agent.title');
@@ -1047,9 +1161,113 @@
     const msgBox = host.querySelector('.ag-messages');
     let scrollRaf = 0;
     let lastTouchY = null;
+    msgBox?.addEventListener('click', async (ev) => {
+      const promptBtn = ev.target?.closest?.('[data-ag-prompt]');
+      if (promptBtn) {
+        const promptSpecs = [
+          { feed: true, text: tr('agent.quickPrompt1') },
+          { feed: false, text: tr('agent.quickPrompt2') },
+          { feed: true, text: tr('agent.quickPrompt3') },
+          { feed: true, text: tr('agent.sugFillDesc') },
+        ];
+        const spec = promptSpecs[Number(promptBtn.dataset.agPrompt)];
+        if (!spec) return;
+        if (spec.feed && !state.attachedPage) await handleFeedCurrentPage(true);
+        const inp = host.querySelector('#ag-input');
+        if (!inp) return;
+        inp.value = spec.text;
+        handleSendOrStop();
+        return;
+      }
+
+      const copyCodeBtn = ev.target?.closest?.('[data-ag-copy-code]');
+      if (copyCodeBtn) {
+        const codeEl = copyCodeBtn.closest('.ag-code-wrap, .ag-mermaid-card')?.querySelector('pre code');
+        const txt = codeEl?.textContent || '';
+        if (!txt) return;
+        await copyToClipboard(txt);
+        copyCodeBtn.textContent = tr('agent.actionCopied');
+        copyCodeBtn.classList.add('done');
+        setTimeout(() => {
+          copyCodeBtn.textContent = tr('agent.actionCopyCode');
+          copyCodeBtn.classList.remove('done');
+        }, 1500);
+        return;
+      }
+
+      const copyBtn = ev.target?.closest?.('[data-ag-copy]');
+      if (copyBtn) {
+        const idx = Number(copyBtn.dataset.agCopy);
+        const text = state.messages[idx]?.content || '';
+        if (!text) return;
+        const ok = await copyToClipboard(text);
+        state.copiedMsgIdx = idx;
+        if (copiedResetTimer) clearTimeout(copiedResetTimer);
+        msgBox.querySelectorAll('[data-ag-copy]').forEach((b) => {
+          const isCur = Number(b.dataset.agCopy) === idx;
+          b.classList.toggle('done', isCur);
+          b.innerHTML = ui().uiIcon(isCur ? 'check' : 'copy');
+          b.title = tr(isCur ? 'agent.actionCopied' : 'agent.actionCopy');
+        });
+        if (ok && typeof toast === 'function') toast(tr('agent.actionCopied'));
+        copiedResetTimer = setTimeout(() => {
+          copiedResetTimer = 0;
+          if (state.copiedMsgIdx !== idx) return;
+          state.copiedMsgIdx = -1;
+          const curBtn = msgBox.querySelector(`[data-ag-copy="${idx}"]`);
+          if (curBtn) {
+            curBtn.classList.remove('done');
+            curBtn.innerHTML = ui().uiIcon('copy');
+            curBtn.title = tr('agent.actionCopy');
+          }
+        }, 1600);
+        return;
+      }
+
+      const retryBtn = ev.target?.closest?.('[data-ag-retry]');
+      if (retryBtn) {
+        if (state.running) return;
+        const idx = Number(retryBtn.dataset.agRetry);
+        let lastUser = '';
+        for (let i = idx - 1; i >= 0; i--) {
+          if (state.messages[i]?.role === 'user') { lastUser = state.messages[i].content; break; }
+        }
+        if (!lastUser) return;
+        const inp = host.querySelector('#ag-input');
+        if (inp) {
+          inp.value = lastUser;
+          handleSendOrStop();
+        }
+        return;
+      }
+
+      const fbBtn = ev.target?.closest?.('[data-ag-fb]');
+      if (fbBtn) {
+        const [kind, idxStr] = String(fbBtn.dataset.agFb || '').split(':');
+        const idx = Number(idxStr);
+        const nextKind = state.feedbackMap[idx] === kind ? '' : kind;
+        state.feedbackMap[idx] = nextKind;
+        const actBar = fbBtn.closest('.ag-bubble-actions');
+        if (actBar) {
+          actBar.querySelector(`[data-ag-fb="up:${idx}"]`)?.classList.toggle('liked', nextKind === 'up');
+          actBar.querySelector(`[data-ag-fb="down:${idx}"]`)?.classList.toggle('disliked', nextKind === 'down');
+        }
+      }
+    });
+    msgBox?.addEventListener('toggle', (ev) => {
+      const target = ev.target;
+      if (!target || target.tagName !== 'DETAILS') return;
+      if (!target.closest?.('.ag-msg.assistant.live')) return;
+      if (target.classList.contains('ag-thought-chain')) {
+        state.liveStepsOpen = Boolean(target.open);
+      } else if (target.classList.contains('ag-think')) {
+        state.liveThinkOpen = Boolean(target.open);
+      }
+    }, true);
     msgBox?.addEventListener('wheel', (ev) => {
       if (ev.deltaY < 0) {
         state.userScrolledUp = true;
+        userScrollLockUntil = Date.now() + 450;
         cancelAutoScroll();
         updateScrollFab();
       }
@@ -1061,26 +1279,39 @@
       const curY = ev.touches?.[0]?.clientY;
       if (typeof curY === 'number' && typeof lastTouchY === 'number' && curY > lastTouchY) {
         state.userScrolledUp = true;
+        userScrollLockUntil = Date.now() + 450;
         cancelAutoScroll();
         updateScrollFab();
       }
       if (typeof curY === 'number') lastTouchY = curY;
     }, { passive: true });
     msgBox?.addEventListener('scroll', () => {
+      if (programmaticScroll) return;
+      const curTop = msgBox.scrollTop;
+      const delta = curTop - lastScrollTop;
+      lastScrollTop = curTop;
+      if (delta < -1) {
+        state.userScrolledUp = true;
+        userScrollLockUntil = Math.max(userScrollLockUntil, Date.now() + 350);
+        cancelAutoScroll();
+      }
       if (scrollRaf) return;
       scrollRaf = requestAnimationFrame(() => {
         scrollRaf = 0;
         const dist = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight;
-        if (dist <= 24) {
+        if (dist <= 8 && delta >= 0 && Date.now() >= userScrollLockUntil) {
           state.userScrolledUp = false;
-        } else {
+        } else if (dist > 8) {
           state.userScrolledUp = true;
           cancelAutoScroll();
         }
         updateScrollFab(dist);
       });
     }, { passive: true });
-    msgBox?.addEventListener('pointerdown', () => {
+    msgBox?.addEventListener('pointerdown', (ev) => {
+      if (ev.offsetX >= msgBox.clientWidth - 18) {
+        userScrollLockUntil = Date.now() + 600;
+      }
       if (state.historyOpen) {
         state.historyOpen = false;
         renderConversationsDrawer();
@@ -1088,6 +1319,7 @@
     });
     host.querySelector('#ag-scroll-fab')?.addEventListener('click', () => {
       state.userScrolledUp = false;
+      userScrollLockUntil = 0;
       cancelAutoScroll();
       if (msgBox) msgBox.scrollTo({ top: msgBox.scrollHeight, behavior: 'smooth' });
     });

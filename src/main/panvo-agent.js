@@ -422,10 +422,9 @@ function createAgentOrchestrator({
   }
 
   function stopRun(runId) {
-    if (runId) {
-      const ac = activeRuns.get(runId);
-      if (ac) { ac.abort(); return true; }
-      return false;
+    if (runId && activeRuns.has(runId)) {
+      activeRuns.get(runId).abort();
+      return true;
     }
     let stoppedAny = false;
     for (const ac of activeRuns.values()) {

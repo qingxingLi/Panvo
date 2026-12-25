@@ -349,18 +349,32 @@
     </div>`;
   }
 
-  function renderStreamingBubble(state, cfg, tr, escHtml) {
+  function renderStreamingParts(state, tr, escHtml) {
     const md = window.PanvoAgentMarkdown;
-    const chainHtml = renderThoughtChain(state.liveSteps, false, true, tr, escHtml);
+    const chainHtml = renderThoughtChain(state.liveSteps, Boolean(state.liveStepsOpen), true, tr, escHtml);
     const split = md ? md.splitThinkBlocks(state.liveText || '') : { thinkText: '', thinkingOpen: false, bodyText: state.liveText || '' };
-    const thinkHtml = renderThinkBlock(split.thinkText, split.thinkingOpen, tr, escHtml);
+    const thinkOpen = state.liveThinkOpen !== undefined ? Boolean(state.liveThinkOpen) : split.thinkingOpen;
+    const thinkHtml = split.thinkText
+      ? `<details class="ag-think${split.thinkingOpen ? ' live' : ''}"${thinkOpen ? ' open' : ''}>
+      <summary>
+        <span class="ag-think-ico">${uiIcon('brain')}</span>
+        <span>${escHtml(split.thinkingOpen ? tr('agent.thinkingLabel') : tr('agent.thoughtLabel'))}</span>
+      </summary>
+      <div class="ag-think-body">${escHtml(split.thinkText)}</div>
+    </details>`
+      : '';
     const cursorHtml = state.config?.streamingEffect !== false ? '<span class="ag-stream-cursor"></span>' : '';
     const liveBubble = split.bodyText
       ? `<div class="ag-bubble streaming">${md ? md.renderMarkdown(split.bodyText, tr('agent.actionCopyCode')) : escHtml(split.bodyText)}${cursorHtml}</div>`
       : (!thinkHtml ? `<div class="ag-bubble ag-thinking"><span></span><span></span><span></span></div>` : '');
+    return { chainHtml, thinkHtml, liveBubble };
+  }
+
+  function renderStreamingBubble(state, cfg, tr, escHtml) {
+    const { chainHtml, thinkHtml, liveBubble } = renderStreamingParts(state, tr, escHtml);
     return `<div class="ag-msg assistant live">
       <div class="ag-msg-av pulse">${avatarSvg(cfg?.assistantAvatar)}</div>
-      <div class="ag-msg-col">${chainHtml}${thinkHtml}${liveBubble}</div>
+      <div class="ag-msg-col"><div class="ag-live-chain-slot">${chainHtml}</div><div class="ag-live-think-slot">${thinkHtml}</div><div class="ag-live-body-slot">${liveBubble}</div></div>
     </div>`;
   }
 
@@ -421,6 +435,7 @@
     renderThinkBlock,
     renderThoughtChain,
     renderMessageBubble,
+    renderStreamingParts,
     renderStreamingBubble,
     renderAttachmentsList,
     renderSlashMenu,
