@@ -34,6 +34,7 @@
       shield: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3l6 2.5v4.3c0 3.6-2.5 6.4-6 7.4-3.5-1-6-3.8-6-7.4V5.5L10 3z"/></svg>',
       back: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L7 10l5.5 5.5"/></svg>',
       chevronRight: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4.8L12.7 10l-5.2 5.2"/></svg>',
+      export: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5v8.5M6.8 6.8L10 3.5l3.2 3.3"/><path d="M4.5 12.5v2.8a1.2 1.2 0 0 0 1.2 1.2h8.6a1.2 1.2 0 0 0 1.2-1.2v-2.8"/></svg>',
     };
     return map[name] || '';
   }
@@ -268,7 +269,9 @@
       const nodeIcon = st.running
         ? '<span class="ag-tc-spinner"></span>'
         : (st.ok === false ? uiIcon('err') : uiIcon('check'));
-      const winBadge = st.winId != null ? `<span class="ag-tc-win">${escHtml(tr('agent.stepWindow', { winId: st.winId }))}</span>` : '';
+      const winBadge = st.winId != null
+        ? `<button type="button" class="ag-tc-win" data-ag-focus-win="${escHtml(st.winId)}" title="${escHtml(tr('agent.focusWinTitle', { winId: st.winId }))}" style="border:none;cursor:pointer;font:inherit;">${escHtml(tr('agent.stepWindow', { winId: st.winId }))}</button>`
+        : '';
       const brief = st.running
         ? tr('agent.stepRunning')
         : (st.ok === false ? (st.error || tr('agent.stepFailed')) : (st.brief || tr('agent.stepDone')));
@@ -295,12 +298,38 @@
     </details>`;
   }
 
+  function renderTakeoverCard(takeover, tr, escHtml) {
+    if (!takeover) return '';
+    const winId = takeover.winId;
+    const reason = String(takeover.reason || tr('agent.takeoverDefaultReason'));
+    const disabled = takeover.resolving ? ' disabled' : '';
+    const winPill = winId != null
+      ? `<button type="button" class="ag-tc-win" data-ag-focus-win="${escHtml(winId)}" title="${escHtml(tr('agent.focusWinTitle', { winId }))}" style="border:none;cursor:pointer;font:inherit;">${escHtml(tr('agent.stepWindow', { winId }))}</button>`
+      : '';
+    return `<div class="ag-takeover-card" style="margin:6px 0 8px;padding:10px 12px;border-radius:12px;border:1px solid rgba(245,158,11,.38);background:rgba(245,158,11,.08);font-size:12px;line-height:1.45;">
+      <div style="display:flex;align-items:center;gap:6px;font-weight:600;margin-bottom:4px;">
+        <span>${escHtml(tr('agent.takeoverTitle'))}</span>
+        ${winPill}
+      </div>
+      <div style="opacity:.85;margin-bottom:8px;word-break:break-word;">${escHtml(reason)}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        ${winId != null ? `<button type="button" data-ag-focus-win="${escHtml(winId)}" style="border:1px solid rgba(128,128,128,.28);background:rgba(255,255,255,.7);color:inherit;border-radius:8px;padding:4px 9px;font-size:11.5px;font-weight:500;cursor:pointer;">${escHtml(tr('agent.takeoverGoBtn'))}</button>` : ''}
+        <button type="button" data-ag-takeover-act="completed"${disabled} style="border:none;background:var(--accent,#6366f1);color:#fff;border-radius:8px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer;">${escHtml(tr('agent.takeoverContinueBtn'))}</button>
+        <button type="button" data-ag-takeover-act="cancelled"${disabled} style="border:1px solid rgba(239,68,68,.35);background:transparent;color:#ef4444;border-radius:8px;padding:4px 9px;font-size:11.5px;cursor:pointer;">${escHtml(tr('agent.takeoverCancelBtn'))}</button>
+      </div>
+    </div>`;
+  }
+
   function renderMessageBubble(m, idx, cfg, state, tr, escHtml) {
     const md = window.PanvoAgentMarkdown;
     if (m.role === 'user') {
       const attParts = [];
-      if (m.attachedPage?.title) {
-        attParts.push(`<div class="ag-msg-att">${uiIcon('page')}<span>${escHtml(m.attachedPage.title)}</span></div>`);
+      const pages = Array.isArray(m.attachedPages) && m.attachedPages.length
+        ? m.attachedPages
+        : (m.attachedPage?.title || m.attachedPage?.url ? [m.attachedPage] : []);
+      for (const p of pages) {
+        const lbl = p?.title || p?.url;
+        if (lbl) attParts.push(`<div class="ag-msg-att">${uiIcon('page')}<span>${escHtml(lbl)}</span></div>`);
       }
       if (Array.isArray(m.attachedFiles) && m.attachedFiles.length) {
         for (const f of m.attachedFiles) {
@@ -308,7 +337,20 @@
         }
       }
       const att = attParts.length ? `<div class="ag-msg-att-row">${attParts.join('')}</div>` : '';
-      return `<div class="ag-msg user">${att}<div class="ag-bubble">${escHtml(m.content || '')}</div></div>`;
+      if (state.editingMsgIdx === idx) {
+        const draft = state.editingDraft != null ? state.editingDraft : (m.content || '');
+        return `<div class="ag-msg user">${att}<div class="ag-bubble" style="width:100%;max-width:100%;padding:8px;">
+          <textarea class="ag-edit-ta" data-ag-edit-ta="${idx}" rows="3" style="width:100%;box-sizing:border-box;border:1px solid rgba(128,128,128,.28);border-radius:8px;padding:6px 8px;background:rgba(255,255,255,.92);color:#111827;font:inherit;font-size:12.5px;resize:vertical;outline:none;">${escHtml(draft)}</textarea>
+          <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:6px;">
+            <button type="button" data-ag-edit-cancel="1" style="border:1px solid rgba(255,255,255,.35);background:transparent;color:inherit;border-radius:7px;padding:3px 9px;font-size:11.5px;cursor:pointer;">${escHtml(tr('common.cancel'))}</button>
+            <button type="button" data-ag-edit-submit="${idx}" style="border:none;background:#fff;color:#4f46e5;border-radius:7px;padding:3px 10px;font-size:11.5px;font-weight:600;cursor:pointer;">${escHtml(tr('agent.editResendBtn'))}</button>
+          </div>
+        </div></div>`;
+      }
+      const userActions = !state.running
+        ? `<div class="ag-bubble-actions" style="justify-content:flex-end;"><button type="button" class="ag-act-btn" data-ag-edit-msg="${idx}" title="${escHtml(tr('agent.actionEditResend'))}">${uiIcon('edit')}</button></div>`
+        : '';
+      return `<div class="ag-msg user">${att}<div class="ag-bubble">${escHtml(m.content || '')}</div>${userActions}</div>`;
     }
     const split = md ? md.splitThinkBlocks(m.content || '') : { thinkText: '', thinkingOpen: false, bodyText: m.content || '' };
     const thinkHtml = renderThinkBlock(split.thinkText, false, tr, escHtml);
@@ -352,6 +394,7 @@
   function renderStreamingParts(state, tr, escHtml) {
     const md = window.PanvoAgentMarkdown;
     const chainHtml = renderThoughtChain(state.liveSteps, Boolean(state.liveStepsOpen), true, tr, escHtml);
+    const takeoverHtml = state.liveTakeover ? renderTakeoverCard(state.liveTakeover, tr, escHtml) : '';
     const split = md ? md.splitThinkBlocks(state.liveText || '') : { thinkText: '', thinkingOpen: false, bodyText: state.liveText || '' };
     const thinkOpen = state.liveThinkOpen !== undefined ? Boolean(state.liveThinkOpen) : split.thinkingOpen;
     const thinkHtml = split.thinkText
@@ -366,15 +409,15 @@
     const cursorHtml = state.config?.streamingEffect !== false ? '<span class="ag-stream-cursor"></span>' : '';
     const liveBubble = split.bodyText
       ? `<div class="ag-bubble streaming">${md ? md.renderMarkdown(split.bodyText, tr('agent.actionCopyCode')) : escHtml(split.bodyText)}${cursorHtml}</div>`
-      : (!thinkHtml ? `<div class="ag-bubble ag-thinking"><span></span><span></span><span></span></div>` : '');
-    return { chainHtml, thinkHtml, liveBubble };
+      : (!thinkHtml && !takeoverHtml ? `<div class="ag-bubble ag-thinking"><span></span><span></span><span></span></div>` : '');
+    return { chainHtml, takeoverHtml, thinkHtml, liveBubble };
   }
 
   function renderStreamingBubble(state, cfg, tr, escHtml) {
-    const { chainHtml, thinkHtml, liveBubble } = renderStreamingParts(state, tr, escHtml);
+    const { chainHtml, takeoverHtml, thinkHtml, liveBubble } = renderStreamingParts(state, tr, escHtml);
     return `<div class="ag-msg assistant live">
       <div class="ag-msg-av pulse">${avatarSvg(cfg?.assistantAvatar)}</div>
-      <div class="ag-msg-col"><div class="ag-live-chain-slot">${chainHtml}</div><div class="ag-live-think-slot">${thinkHtml}</div><div class="ag-live-body-slot">${liveBubble}</div></div>
+      <div class="ag-msg-col"><div class="ag-live-chain-slot">${chainHtml}</div><div class="ag-live-takeover-slot">${takeoverHtml}</div><div class="ag-live-think-slot">${thinkHtml}</div><div class="ag-live-body-slot">${liveBubble}</div></div>
     </div>`;
   }
 
@@ -385,16 +428,20 @@
     return `${(n / (1024 * 1024)).toFixed(1)}MB`;
   }
 
-  function renderAttachmentsList(attachedPage, attachedFiles, tr, escHtml) {
+  function renderAttachmentsList(attachedPageOrPages, attachedFiles, tr, escHtml) {
     const chips = [];
-    if (attachedPage) {
-      const pageLabel = attachedPage.title || attachedPage.url;
+    const pages = Array.isArray(attachedPageOrPages)
+      ? attachedPageOrPages
+      : (attachedPageOrPages ? [attachedPageOrPages] : []);
+    pages.forEach((p, idx) => {
+      if (!p) return;
+      const pageLabel = p.title || p.url;
       chips.push(`<div class="ag-att-chip" title="${escHtml(pageLabel)}">
         <span class="ag-att-chip-ico">${uiIcon('page')}</span>
         <span class="ag-att-chip-txt">${escHtml(pageLabel)}</span>
-        <button type="button" class="ag-att-rm" id="ag-rm-att" title="${escHtml(tr('agent.feedPageRemove'))}">${uiIcon('close')}</button>
+        <button type="button" class="ag-att-rm"${idx === 0 ? ' id="ag-rm-att"' : ''} data-ag-rm-page="${idx}" title="${escHtml(tr('agent.feedPageRemove'))}">${uiIcon('close')}</button>
       </div>`);
-    }
+    });
     if (Array.isArray(attachedFiles) && attachedFiles.length) {
       attachedFiles.forEach((f, idx) => {
         const preview = f.kind === 'image' && f.dataUrl
@@ -434,6 +481,7 @@
     renderConversations,
     renderThinkBlock,
     renderThoughtChain,
+    renderTakeoverCard,
     renderMessageBubble,
     renderStreamingParts,
     renderStreamingBubble,

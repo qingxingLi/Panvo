@@ -18,7 +18,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 let _electron = {};
 try { _electron = require('electron'); } catch {}
-const { app, ipcMain, safeStorage } = _electron;
+const { app, dialog, ipcMain, safeStorage } = _electron;
 const {
   PROVIDER_PRESETS,
   normalizeAgentConfig,
@@ -225,6 +225,7 @@ function createAgentOrchestrator({
     historyMessages = [],
     userMessage = '',
     attachedPage = null,
+    attachedPages = [],
     attachedFiles = [],
   }) {
     const cfg = normalizeAgentConfig(getConfig?.() || {});
@@ -247,10 +248,23 @@ function createAgentOrchestrator({
       }
     }
     let finalUserContent = String(userMessage || '').trim();
-    if (attachedPage && attachedPage.url) {
-      const snippet = String(attachedPage.text || '').slice(0, 8000);
-      finalUserContent += `\n\n[Attached Single-Shot Page Snapshot]\nTitle: ${attachedPage.title || ''}\nURL: ${attachedPage.url}\nContent:\n${snippet}`;
+    const normalizedPages = [];
+    if (Array.isArray(attachedPages)) {
+      for (const p of attachedPages) {
+        if (p && p.url) normalizedPages.push(p);
+      }
     }
+    if (attachedPage && attachedPage.url && !normalizedPages.some(p => p.url === attachedPage.url && p.winId === attachedPage.winId)) {
+      normalizedPages.unshift(attachedPage);
+    }
+    const perPageLimit = normalizedPages.length > 1 ? 6000 : 8000;
+    normalizedPages.slice(0, 6).forEach((p, idx) => {
+      const snippet = String(p.text || '').slice(0, perPageLimit);
+      const header = normalizedPages.length > 1
+        ? `[Attached Single-Shot Page Snapshot #${idx + 1}]`
+        : '[Attached Single-Shot Page Snapshot]';
+      finalUserContent += `\n\n${header}\nTitle: ${p.title || ''}\nURL: ${p.url}\nContent:\n${snippet}`;
+    });
     const imageParts = [];
     if (Array.isArray(attachedFiles) && attachedFiles.length) {
       for (const f of attachedFiles.slice(0, 6)) {
@@ -338,6 +352,17 @@ function createAgentOrchestrator({
             args: tc.args,
             winId: argWinId,
           });
+          if (tc.name === 'browser_request_takeover') {
+            emitEvent({
+              type: 'takeover_requested',
+              sessionId,
+              runId,
+              step,
+              toolCallId: tc.id,
+              winId: argWinId,
+              reason: String(tc.args?.reason || ''),
+            });
+          }
 
           let toolOk = true;
           let toolText = '';
@@ -373,6 +398,39 @@ function createAgentOrchestrator({
               toolOk = false;
               toolError = scrubSecretFromText(err?.message || String(err), apiKey);
               toolText = JSON.stringify({ error: toolError });
+            }
+          }
+
+          if (tc.name === 'browser_request_takeover') {
+            let parsedTakeover = null;
+            try { parsedTakeover = JSON.parse(toolText); } catch {}
+            const takeoverId = String(parsedTakeover?.takeoverId || '');
+            const takeoverStatus = String(parsedTakeover?.status || (toolOk ? 'completed' : 'cancelled'));
+            if (takeoverStatus === 'pending' && takeoverId) {
+              emitEvent({
+                type: 'takeover_pending',
+                sessionId,
+                runId,
+                step,
+                toolCallId: tc.id,
+                winId: parsedTakeover?.winId ?? resolvedWinId,
+                takeoverId,
+                reason: String(parsedTakeover?.reason || tc.args?.reason || ''),
+              });
+            } else {
+              emitEvent({
+                type: 'takeover_resolved',
+                sessionId,
+                runId,
+                step,
+                toolCallId: tc.id,
+                winId: parsedTakeover?.winId ?? resolvedWinId,
+                takeoverId,
+                ok: toolOk,
+                status: takeoverStatus,
+                brief,
+                error: toolError,
+              });
             }
           }
 
@@ -437,8 +495,8 @@ function createAgentOrchestrator({
   return { runTurn, stopRun, hasActiveRuns: () => activeRuns.size > 0 };
 }
 
-function selectFeedableWindow(wins, { focusedId = null, lastWinOrderKey = '' } = {}) {
-  if (!wins || typeof wins.get !== 'function') return null;
+function listFeedableWindows(wins, { focusedId = null, lastWinOrderKey = '' } = {}) {
+  if (!wins || typeof wins.get !== 'function') return [];
   const orderedIds = String(lastWinOrderKey || '')
     .split(',')
     .map(s => Number(s.trim()))
@@ -453,15 +511,28 @@ function selectFeedableWindow(wins, { focusedId = null, lastWinOrderKey = '' } =
   for (const id of allIds) {
     if (!candidates.includes(id)) candidates.push(id);
   }
+  const results = [];
   for (const id of candidates) {
     const entry = wins.get(id);
     if (!entry || entry.aiManaged || entry.incognito || entry.hiddenGateway || entry._musePendingBlank) continue;
     const wc = entry.view?.webContents;
     if (!wc || wc.isDestroyed?.()) continue;
     const u = String(wc.getURL?.() || entry.url || '');
-    if (/^https?:\/\//i.test(u)) return entry;
+    if (!/^https?:\/\//i.test(u)) continue;
+    results.push({
+      winId: Number(id),
+      title: String(wc.getTitle?.() || entry.title || u),
+      url: u,
+      focused: Number(id) === Number(focusedId),
+      _entry: entry,
+    });
   }
-  return null;
+  return results;
+}
+
+function selectFeedableWindow(wins, opts = {}) {
+  const list = listFeedableWindows(wins, opts);
+  return list.length ? list[0]._entry : null;
 }
 
 function initPanvoAgent(ctx) {
@@ -773,12 +844,57 @@ function initPanvoAgent(ctx) {
     return { ok, path: getMemoryFilePath(), content: '' };
   });
 
-  ipcMain.handle('agent:feed-current-page', async (e) => {
+  ipcMain.handle('agent:list-feedable-pages', (e) => {
     assertAgentSender(e);
-    const targetEntry = selectFeedableWindow(ctx.wins, {
+    const pages = listFeedableWindows(ctx.wins, {
+      focusedId: ctx.focusedId,
+      lastWinOrderKey: ctx.lastWinOrderKey,
+    }).map(({ winId, title, url, focused }) => ({ winId, title, url, focused }));
+    return { ok: true, pages };
+  });
+
+  ipcMain.handle('agent:feed-pages', async (e, winIds = []) => {
+    assertAgentSender(e);
+    const reqIds = Array.isArray(winIds)
+      ? [...new Set(winIds.map(n => Number(n)).filter(n => Number.isFinite(n) && n > 0))].slice(0, 6)
+      : [];
+    if (!reqIds.length) return { ok: false, error: '未选择要引用的网页', pages: [] };
+    const allowed = listFeedableWindows(ctx.wins, {
       focusedId: ctx.focusedId,
       lastWinOrderKey: ctx.lastWinOrderKey,
     });
+    const allowedById = new Map(allowed.map(item => [item.winId, item]));
+    const maxChars = reqIds.length > 1 ? 8000 : 12000;
+    const pages = [];
+    for (const id of reqIds) {
+      const item = allowedById.get(id);
+      if (!item) continue;
+      const fwc = item._entry?.view?.webContents;
+      if (!fwc || fwc.isDestroyed?.()) continue;
+      let pageText = '';
+      try {
+        pageText = String(await fwc.executeJavaScript(`String(document.body?.innerText || "").slice(0, ${maxChars})`, true) || '');
+      } catch {}
+      pages.push({
+        winId: item.winId,
+        url: item.url,
+        title: item.title,
+        text: pageText,
+        singleShot: true,
+      });
+    }
+    if (!pages.length) return { ok: false, error: '当前没有可引用的活动网页', pages: [] };
+    return { ok: true, pages };
+  });
+
+  ipcMain.handle('agent:feed-current-page', async (e) => {
+    assertAgentSender(e);
+    const feedable = listFeedableWindows(ctx.wins, {
+      focusedId: ctx.focusedId,
+      lastWinOrderKey: ctx.lastWinOrderKey,
+    });
+    const targetItem = feedable[0] || null;
+    const targetEntry = targetItem?._entry || null;
 
     if (!targetEntry) {
       if (typeof ctx.runMuseAction === 'function') {
@@ -799,8 +915,70 @@ function initPanvoAgent(ctx) {
     try {
       pageText = String(await fwc.executeJavaScript('String(document.body?.innerText || "").slice(0, 12000)', true) || '');
     } catch {}
-    const snapshot = { url: pageUrl, title: pageTitle, text: pageText, singleShot: true };
+    const snapshot = { winId: targetItem.winId, url: pageUrl, title: pageTitle, text: pageText, singleShot: true };
     return { ok: true, page: snapshot, snapshot };
+  });
+
+  ipcMain.handle('agent:focus-window', (e, winId) => {
+    assertAgentSender(e);
+    const id = Number(winId);
+    if (!Number.isFinite(id) || id <= 0) return { ok: false, error: '无效的窗口编号' };
+    const entry = ctx.wins?.get?.(id);
+    if (!entry || !entry.aiManaged) return { ok: false, error: '目标 AI 窗口不存在或已关闭' };
+    try {
+      if (entry.aiLocation === 'drawer') {
+        ctx.mcpManager?.setAiWindowLocation?.(id, 'desktop', { fromRenderer: true });
+      }
+      if (entry.aiPip) {
+        ctx.mcpManager?.setAiWindowMode?.(id, 'normal', true);
+      }
+    } catch {}
+    try {
+      if (ctx.win && !ctx.win.isDestroyed?.()) {
+        ctx.win.show?.();
+        ctx.win.focus?.();
+        ctx.win.webContents?.send('mcp-event', { type: 'ai-window-focus', winId: id });
+      }
+    } catch {}
+    return { ok: true, winId: id };
+  });
+
+  ipcMain.handle('agent:resolve-takeover', (e, payload = {}) => {
+    assertAgentSender(e);
+    const status = payload?.status === 'cancelled' ? 'cancelled' : 'completed';
+    const note = String(payload?.note || '').slice(0, 500);
+    const takeoverId = String(payload?.takeoverId || '').trim();
+    const winId = Number(payload?.winId);
+    let ok = false;
+    if (takeoverId && typeof ctx.mcpManager?.resolveTakeover === 'function') {
+      ok = Boolean(ctx.mcpManager.resolveTakeover(takeoverId, note, status));
+    } else if (Number.isFinite(winId) && winId > 0 && typeof ctx.mcpManager?.resolveTakeoverByWinId === 'function') {
+      ok = Boolean(ctx.mcpManager.resolveTakeoverByWinId(winId, note, status));
+    }
+    return { ok, winId: Number.isFinite(winId) ? winId : null, takeoverId, status };
+  });
+
+  ipcMain.handle('agent:export-markdown', async (e, payload = {}) => {
+    assertAgentSender(e);
+    const markdown = String(payload?.markdown || '');
+    if (!markdown.trim()) return { ok: false, error: '当前没有可导出的对话内容' };
+    const rawTitle = String(payload?.title || 'panvo-ai-chat').trim();
+    const safeName = rawTitle.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'panvo-ai-chat';
+    if (!dialog || typeof dialog.showSaveDialog !== 'function') {
+      return { ok: false, error: '系统保存对话框不可用' };
+    }
+    const parentWin = ctx.win && !ctx.win.isDestroyed?.() ? ctx.win : undefined;
+    const res = await dialog.showSaveDialog(parentWin, {
+      defaultPath: `${safeName}.md`,
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (res?.canceled || !res?.filePath) return { ok: false, canceled: true };
+    try {
+      fs.writeFileSync(res.filePath, markdown, 'utf8');
+      return { ok: true, filePath: res.filePath };
+    } catch (err) {
+      return { ok: false, error: err?.message || '写入文件失败' };
+    }
   });
 
   ipcMain.handle('agent:send-message', async (e, payload = {}) => {
@@ -813,13 +991,28 @@ function initPanvoAgent(ctx) {
       session = createSessionObj(text.slice(0, 40));
       sessions.unshift(session);
     }
+    if (!Array.isArray(session.messages)) session.messages = [];
+    if (Number.isInteger(payload?.editFromIndex) && payload.editFromIndex >= 0 && payload.editFromIndex < session.messages.length) {
+      session.messages = session.messages.slice(0, payload.editFromIndex);
+    }
     if (!session.title) session.title = text.slice(0, 40);
-    const historyBefore = Array.isArray(session.messages) ? [...session.messages] : [];
+    const historyBefore = [...session.messages];
+    const rawPages = [];
+    if (Array.isArray(payload?.attachedPages)) {
+      for (const p of payload.attachedPages) {
+        if (p && p.url) rawPages.push(p);
+      }
+    }
+    if (payload?.attachedPage && payload.attachedPage.url && !rawPages.some(p => p.url === payload.attachedPage.url && p.winId === payload.attachedPage.winId)) {
+      rawPages.unshift(payload.attachedPage);
+    }
+    const storedPages = rawPages.slice(0, 6).map(p => ({ winId: p.winId ?? null, url: p.url, title: p.title || p.url }));
     const userMsg = {
       id: `m_${Date.now()}_u`,
       role: 'user',
       content: text,
-      attachedPage: payload?.attachedPage ? { url: payload.attachedPage.url, title: payload.attachedPage.title } : null,
+      attachedPage: storedPages[0] || null,
+      attachedPages: storedPages,
       attachedFiles: Array.isArray(payload?.attachedFiles)
         ? payload.attachedFiles.map(f => ({ name: f.name, kind: f.kind, size: f.size || 0 }))
         : [],
@@ -835,7 +1028,8 @@ function initPanvoAgent(ctx) {
       runId,
       historyMessages: historyBefore,
       userMessage: text,
-      attachedPage: payload?.attachedPage || null,
+      attachedPage: rawPages[0] || null,
+      attachedPages: rawPages.slice(0, 6),
       attachedFiles: Array.isArray(payload?.attachedFiles) ? payload.attachedFiles : [],
     });
 
@@ -891,6 +1085,7 @@ module.exports = {
   PERSONA_INSTRUCTIONS,
   buildOpenAiToolsFromMcp,
   compactMessagesForLlm,
+  listFeedableWindows,
   selectFeedableWindow,
   createAgentOrchestrator,
   initPanvoAgent,

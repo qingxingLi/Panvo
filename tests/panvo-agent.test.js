@@ -849,3 +849,170 @@ test('AI mini-window responsiveness: immediate SSE abort, stream idle timeout, s
   assert.ok(sidebarSrc.includes("ev.type === 'stopped'") && sidebarSrc.includes('forceFinalizeStoppedTurn'), 'stop button must immediately finalize turn');
   assert.ok(/case 'browser_scroll'[\s\S]{0,1600}sendCdpWithTimeout/.test(mcpSrc), 'browser_scroll must bound mouseWheel CDP call with a timeout');
 });
+
+test('multi-page feedable window listing strictly skips AI/incognito/hidden/non-http windows', () => {
+  const { listFeedableWindows } = require('../src/main/panvo-agent');
+  const mkWin = (url, title, extra = {}) => ({
+    url,
+    title,
+    ...extra,
+    view: {
+      webContents: {
+        getURL: () => url,
+        getTitle: () => title,
+        isDestroyed: () => Boolean(extra.destroyed),
+      },
+    },
+  });
+  const wins = new Map([
+    [1, mkWin('https://docs.example.com', 'Docs')],
+    [2, mkWin('https://secret.example.com', 'Incognito', { incognito: true })],
+    [3, mkWin('https://ai.example.com', 'AI Win', { aiManaged: true })],
+    [4, mkWin('https://gw.example.com', 'Gateway', { hiddenGateway: true })],
+    [5, mkWin('about:blank', 'Blank')],
+    [6, mkWin('https://news.example.com', 'News')],
+    [7, mkWin('https://dead.example.com', 'Dead', { destroyed: true })],
+    [8, mkWin('https://pending.example.com', 'Pending', { _musePendingBlank: true })],
+  ]);
+  const list = listFeedableWindows(wins, { focusedId: 6, lastWinOrderKey: '1,6' });
+  assert.deepEqual(list.map(p => p.winId), [6, 1]);
+  assert.equal(list[0].focused, true);
+  assert.equal(list[1].focused, false);
+  assert.equal(list[0].title, 'News');
+});
+
+test('orchestrator injects multiple attachedPages snapshots and emits takeover lifecycle events', async () => {
+  const { createAgentOrchestrator } = require('../src/main/panvo-agent');
+  const seenMessages = [];
+  const emitted = [];
+  let turnCall = 0;
+
+  const orch = createAgentOrchestrator({
+    getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat' }),
+    getApiKey: () => 'sk-multi-takeover-9999',
+    getToolDefinitions: () => [
+      { name: 'browser_request_takeover', description: 'Request takeover', inputSchema: { type: 'object' } },
+    ],
+    callMcpTool: async (name, args) => {
+      if (name === 'browser_request_takeover') {
+        return {
+          winId: args.winId,
+          content: [{ type: 'text', text: JSON.stringify({ status: 'completed', takeoverId: 'tk_1', winId: args.winId }) }],
+        };
+      }
+      return { content: [{ type: 'text', text: '{}' }] };
+    },
+    emitEvent: (ev) => emitted.push(ev),
+    streamImpl: async ({ messages }) => {
+      turnCall += 1;
+      if (turnCall === 1) {
+        seenMessages.push(...messages);
+        return {
+          content: '',
+          toolCalls: [{
+            id: 'call_tk_1',
+            name: 'browser_request_takeover',
+            args: { winId: 12, reason: '请完成扫码登录' },
+            argumentsJson: JSON.stringify({ winId: 12, reason: '请完成扫码登录' }),
+          }],
+        };
+      }
+      return { content: '已完成对比与登录。', toolCalls: [] };
+    },
+  });
+
+  const res = await orch.runTurn({
+    sessionId: 's_multi',
+    runId: 'r_multi',
+    userMessage: '对比这两个页面',
+    attachedPages: [
+      { winId: 1, title: 'Page A', url: 'https://a.example.com', text: 'Alpha content' },
+      { winId: 2, title: 'Page B', url: 'https://b.example.com', text: 'Beta content' },
+    ],
+  });
+
+  assert.equal(res.ok, true);
+  const userMsg = seenMessages.find(m => m.role === 'user');
+  assert.ok(userMsg && userMsg.content.includes('[Attached Single-Shot Page Snapshot #1]'));
+  assert.ok(userMsg.content.includes('[Attached Single-Shot Page Snapshot #2]'));
+  assert.ok(userMsg.content.includes('Alpha content') && userMsg.content.includes('Beta content'));
+  assert.ok(emitted.some(e => e.type === 'takeover_requested' && e.winId === 12 && e.reason === '请完成扫码登录'));
+  assert.ok(emitted.some(e => e.type === 'takeover_resolved' && e.winId === 12 && e.takeoverId === 'tk_1' && e.status === 'completed'));
+});
+
+test('PanvoAgentSlash & PanvoAgentInputs modules provide slash filtering, paste extraction, and Markdown export', () => {
+  const slashMod = require('../src/renderer/ai-agent-slash');
+  const inputsMod = require('../src/renderer/ai-agent-inputs');
+
+  const tr = (k) => k;
+  const cmds = slashMod.getCommands(tr);
+  const cmdNames = cmds.map(c => c.cmd);
+  assert.ok(cmdNames.includes('/summarize'));
+  assert.ok(cmdNames.includes('/translate'));
+  assert.ok(cmdNames.includes('/extract'));
+  assert.ok(cmdNames.includes('/compare'));
+  assert.ok(cmdNames.includes('/export'));
+  assert.ok(cmdNames.includes('/clear'));
+
+  assert.equal(slashMod.filterCommands(cmds, '/').length, cmds.length);
+  assert.deepEqual(slashMod.filterCommands(cmds, '/trans').map(c => c.cmd), ['/translate']);
+  assert.deepEqual(slashMod.filterCommands(cmds, 'hello'), []);
+  assert.deepEqual(slashMod.filterCommands(cmds, '/summarize extra'), []);
+
+  const fakeImg = { name: 'image.png', type: 'image/png', size: 1234 };
+  const extracted = inputsMod.extractPastedImages({
+    items: [
+      { kind: 'string', type: 'text/plain' },
+      { kind: 'file', type: 'image/png', getAsFile: () => fakeImg },
+    ],
+  });
+  assert.equal(extracted.length, 1);
+  assert.equal(extracted[0], fakeImg);
+
+  const md = inputsMod.buildConversationMarkdown({
+    title: '测试会话',
+    model: 'deepseek-chat',
+    assistantName: 'Panvo AI',
+    messages: [
+      {
+        role: 'user',
+        content: '帮我对比一下',
+        attachedPages: [
+          { title: 'Site A', url: 'https://a.test' },
+          { title: 'Site B', url: 'https://b.test' },
+        ],
+        attachedFiles: [{ name: 'notes.md', kind: 'file' }],
+      },
+      {
+        role: 'assistant',
+        content: '<think>internal reasoning</think>最终结论如下。',
+        steps: [{ name: 'browser_open', winId: 7, ok: true, brief: 'https://a.test' }],
+      },
+    ],
+  });
+  assert.ok(md.includes('# 测试会话'));
+  assert.ok(md.includes('[Site A](https://a.test)'));
+  assert.ok(md.includes('[Site B](https://b.test)'));
+  assert.ok(md.includes('notes.md'));
+  assert.ok(md.includes('`browser_open` (win #7) [ok]'));
+  assert.ok(md.includes('最终结论如下。'));
+  assert.ok(!md.includes('internal reasoning'));
+});
+
+test('interactive closure wiring: preload IPCs, clickable win badge, takeover card, edit-resend, and module registration', () => {
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
+  const compSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-components.js'), 'utf8');
+  const sidebarSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-sidebar.js'), 'utf8');
+  const panelHtml = fs.readFileSync(path.join(__dirname, '../src/agent-panel.html'), 'utf8');
+  const agentSrc = fs.readFileSync(path.join(__dirname, '../src/main/panvo-agent.js'), 'utf8');
+
+  for (const fn of ['agentListFeedablePages', 'agentFeedPages', 'agentFocusWindow', 'agentResolveTakeover', 'agentExportMarkdown']) {
+    assert.ok(preloadSrc.includes(fn), `preload.js must expose ${fn}`);
+  }
+  assert.ok(compSrc.includes('data-ag-focus-win'), 'thought chain win badge must be clickable with data-ag-focus-win');
+  assert.ok(compSrc.includes('data-ag-takeover-act'), 'takeover card must expose continue/cancel actions');
+  assert.ok(compSrc.includes('data-ag-edit-msg') && compSrc.includes('data-ag-edit-submit'), 'user bubble must support inline edit & resend');
+  assert.ok(agentSrc.includes('editFromIndex'), 'backend send-message must support editFromIndex history truncation');
+  assert.ok(sidebarSrc.includes('PanvoAgentSlash') && sidebarSrc.includes('PanvoAgentInputs'), 'sidebar must delegate to extracted slash & inputs modules');
+  assert.ok(panelHtml.includes('renderer/ai-agent-slash.js') && panelHtml.includes('renderer/ai-agent-inputs.js'), 'agent-panel.html must load new modules');
+});
