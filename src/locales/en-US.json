@@ -220,6 +220,8 @@
     "baseUrlPlaceholder": "e.g. https://api.deepseek.com/v1",
     "modelLabel": "Model Name",
     "modelPlaceholder": "e.g. deepseek-chat",
+    "modelSearchPlaceholder": "Search models...",
+    "modelNoMatch": "No models match \"{query}\"",
     "apiKeyLabel": "API Key (Encrypted Locally)",
     "apiKeyPlaceholder": "Paste API key (never stored in plaintext or logged)",
     "apiKeySavedHint": "Encrypted ({hint})",
