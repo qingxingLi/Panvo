@@ -569,7 +569,8 @@ function showOverlay(id){
       if(!openingEl.classList.contains('open'))return;
       if(openingEl.id==='launchpad')document.body.classList.add('lp-open');
       openingEl.classList.add('show');
-      openingEl.querySelector('input')?.focus({preventScroll:true});
+      if(openingEl.id!=='launchpad')openingEl.querySelector('input')?.focus({preventScroll:true});
+      else $('#lp-search')?.blur();
       if(openingEl.id==='launchpad'){
         lpSettleTimer=setTimeout(()=>{
           if(openingEl.classList.contains('show'))document.body.classList.add('lp-settled');
