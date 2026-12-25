@@ -467,5 +467,6 @@ function applySettings(){
   store.settings.dockSize=sz;
   document.documentElement.style.setProperty('--dock-base',sz+'px');
   renderDock();
-  $('#dock')?.querySelectorAll('.dockitem .tile').forEach(t=>{t.style.width=sz+'px';t.style.height=sz+'px'});
+  if(typeof syncDockFit==='function')syncDockFit($('#dock'));
+  else $('#dock')?.querySelectorAll('.dockitem .tile').forEach(t=>{t.style.width=sz+'px';t.style.height=sz+'px'});
 }
