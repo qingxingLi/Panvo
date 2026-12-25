@@ -714,7 +714,7 @@ body.platform-win .win.dragging .progress i::after{animation:none;display:none}
  backdrop-filter:blur(26px) saturate(1.45);transition:opacity .18s var(--ease)}
 body.dark .winbody .win-resize-veil{background:linear-gradient(180deg,rgba(32,34,42,.84),rgba(22,24,30,.78))}
 .win.resizing .win-resize-veil{opacity:1;transition:none}
-.winbody.dom{background:#fff;overflow:auto}
+.winbody.dom{background:radial-gradient(110% 85% at 14% 0%,rgba(205,228,255,.55),rgba(238,243,252,.82) 48%,#eef2f8);overflow:auto}
 .winbody.dom:has(> .settings),.winbody.dom:has(> .wsapp),.winbody.dom:has(> .wg-app){overflow:hidden}
 .winbody img.thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block;pointer-events:none}
 .winbody img.thumb.resizing{object-fit:cover;object-position:top left}

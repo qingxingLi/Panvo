@@ -31,7 +31,7 @@ body.dark .win.focused{border-color:rgba(255,255,255,.2);box-shadow:0 32px 84px 
 body.dark .win.maxed{background:#1c1d22}
 body.dark .win:not(.focused) .light{background:#48484e}
 body.dark .winbody{background:#18191d;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.1)}
-body.dark .winbody.dom{background:#1c1d22}
+body.dark .winbody.dom{background:radial-gradient(120% 80% at 50% 0%,rgba(44,50,68,.55),rgba(19,21,28,.96) 62%,#14161d)}
 body.dark .sitepill{
  background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.07));
  border-color:rgba(255,255,255,.14);
@@ -83,7 +83,7 @@ body.dark .card .add{background:rgba(255,255,255,.1);border-color:rgba(255,255,2
 body.dark .cat{background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.12);color:#e5e5ea;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
 body.dark .cat:hover{background:rgba(255,255,255,.16)}
 body.dark .cat.on{background:#f5f5f7;color:#111114;border-color:transparent}
-body.dark .sys-toolbar{background:rgba(28,29,34,.88)}
+body.dark .sys-toolbar{background:rgba(24,26,34,.78);border-bottom-color:rgba(255,255,255,.09)}
 body.dark .sys-search{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.12);color:#f5f5f7}
 body.dark .sys-search:focus{background:rgba(255,255,255,.13)}
 
