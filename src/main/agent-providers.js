@@ -387,40 +387,110 @@ function convertToolsToAnthropic(tools = []) {
   }));
 }
 
-async function readSseStream(body, onEvent) {
+const DEFAULT_STREAM_CONNECT_TIMEOUT_MS = 60000;
+const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90000;
+
+function makeAbortError() {
+  const err = new Error('aborted');
+  err.name = 'AbortError';
+  err.errorCode = 'aborted';
+  return err;
+}
+
+async function readSseStream(body, onEvent, opts = {}) {
   if (!body || typeof body.getReader !== 'function') return;
+  const signal = opts.signal || null;
+  const idleTimeoutMs = opts.idleTimeoutMs !== undefined
+    ? Number(opts.idleTimeoutMs)
+    : DEFAULT_STREAM_IDLE_TIMEOUT_MS;
+  if (signal?.aborted) throw makeAbortError();
+
   const reader = body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buffer.indexOf('\n\n')) !== -1) {
-      const rawBlock = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      const lines = rawBlock.split(/\r?\n/);
+
+  const readNextChunk = () => {
+    if (signal?.aborted) {
+      reader.cancel().catch(() => {});
+      return Promise.reject(makeAbortError());
+    }
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let timer = null;
+      const cleanup = () => {
+        if (timer) { clearTimeout(timer); timer = null; }
+        if (signal) signal.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reader.cancel().catch(() => {});
+        reject(makeAbortError());
+      };
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      if (Number.isFinite(idleTimeoutMs) && idleTimeoutMs > 0) {
+        timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reader.cancel().catch(() => {});
+          const err = new Error(`模型流式响应超时（超过 ${Math.round(idleTimeoutMs / 1000)}s 无新数据），已自动中止`);
+          err.errorCode = 'network';
+          reject(err);
+        }, idleTimeoutMs);
+        if (typeof timer.unref === 'function') timer.unref();
+      }
+      reader.read().then(
+        (res) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(res);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(signal?.aborted ? makeAbortError() : err);
+        }
+      );
+    });
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await readNextChunk();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buffer.indexOf('\n\n')) !== -1) {
+        const rawBlock = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        const lines = rawBlock.split(/\r?\n/);
+        let eventType = '';
+        const dataLines = [];
+        for (const line of lines) {
+          if (line.startsWith('event:')) eventType = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+        }
+        if (dataLines.length) {
+          onEvent(eventType, dataLines.join('\n'));
+        }
+      }
+    }
+    if (buffer.trim()) {
+      const lines = buffer.split(/\r?\n/);
       let eventType = '';
       const dataLines = [];
       for (const line of lines) {
         if (line.startsWith('event:')) eventType = line.slice(6).trim();
         else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
       }
-      if (dataLines.length) {
-        onEvent(eventType, dataLines.join('\n'));
-      }
+      if (dataLines.length) onEvent(eventType, dataLines.join('\n'));
     }
-  }
-  if (buffer.trim()) {
-    const lines = buffer.split(/\r?\n/);
-    let eventType = '';
-    const dataLines = [];
-    for (const line of lines) {
-      if (line.startsWith('event:')) eventType = line.slice(6).trim();
-      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-    }
-    if (dataLines.length) onEvent(eventType, dataLines.join('\n'));
+  } finally {
+    try { reader.releaseLock(); } catch {}
   }
 }
 
@@ -432,6 +502,8 @@ async function streamChatCompletion({
   signal,
   onDelta = () => {},
   fetchImpl = globalThis.fetch,
+  connectTimeoutMs = DEFAULT_STREAM_CONNECT_TIMEOUT_MS,
+  streamIdleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS,
 }) {
   const cfg = normalizeAgentConfig(config);
   const preset = getPreset(cfg.provider);
@@ -484,19 +556,40 @@ async function streamChatCompletion({
     }
   }
 
+  const reqAc = new AbortController();
+  let timedOutConnect = false;
+  const onOuterAbort = () => reqAc.abort();
+  if (signal) {
+    if (signal.aborted) throw makeAbortError();
+    signal.addEventListener('abort', onOuterAbort, { once: true });
+  }
+  const connectTimer = (Number.isFinite(connectTimeoutMs) && connectTimeoutMs > 0)
+    ? setTimeout(() => { timedOutConnect = true; reqAc.abort(); }, connectTimeoutMs)
+    : null;
+  if (connectTimer && typeof connectTimer.unref === 'function') connectTimer.unref();
+
   let resp;
   try {
     resp = await fetchImpl(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(reqBody),
-      signal,
+      signal: reqAc.signal,
     });
   } catch (err) {
+    if (signal?.aborted) throw makeAbortError();
+    if (timedOutConnect) {
+      const e = new Error(`模型连接超时（>${Math.round(connectTimeoutMs / 1000)}s），请检查网络或服务状态`);
+      e.errorCode = 'network';
+      throw e;
+    }
     const c = classifyProviderError(0, '', err);
     const e = new Error(scrubSecretFromText(c.message, apiKey));
     e.errorCode = c.errorCode;
     throw e;
+  } finally {
+    if (connectTimer) clearTimeout(connectTimer);
+    if (signal) signal.removeEventListener('abort', onOuterAbort);
   }
 
   if (!resp.ok) {
@@ -566,7 +659,7 @@ async function streamChatCompletion({
           if (cur) cur.argumentsJson += ev.delta.partial_json;
         }
       }
-    });
+    }, { signal, idleTimeoutMs: streamIdleTimeoutMs });
   } else {
     await readSseStream(resp.body, (_evType, dataStr) => {
       if (!dataStr || dataStr === '[DONE]') return;
@@ -595,7 +688,7 @@ async function streamChatCompletion({
           if (typeof tc.function?.arguments === 'string') entry.argumentsJson += tc.function.arguments;
         }
       }
-    });
+    }, { signal, idleTimeoutMs: streamIdleTimeoutMs });
   }
 
   const toolCalls = Array.from(toolMap.values())

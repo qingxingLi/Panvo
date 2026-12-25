@@ -989,14 +989,17 @@ function createMcpManager(deps) {
     }
   }
 
-  async function cdpEval(wc, expression, awaitPromise = true, winId = null) {
+  async function cdpEval(wc, expression, awaitPromise = true, winId = null, timeoutMs = null) {
     const dbg = await ensureDebugger(wc, winId);
-    const res = await dbg.sendCommand('Runtime.evaluate', {
+    const effectiveTimeout = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
+      ? Number(timeoutMs)
+      : (awaitPromise ? 30000 : 15000);
+    const res = await sendCdpWithTimeout(dbg, 'Runtime.evaluate', {
       expression,
       awaitPromise,
       returnByValue: true,
       userGesture: true,
-    });
+    }, effectiveTimeout);
     if (res?.exceptionDetails) {
       const msg = res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'Evaluation failed';
       throw new Error(msg);
@@ -2700,25 +2703,29 @@ function createMcpManager(deps) {
         }
         const to = args.to || args.direction;
         if (to === 'top') {
-          await cdpEval(wc, 'window.scrollTo({ top: 0, behavior: "instant" }); window.scrollY;', false, id);
+          await cdpEval(wc, 'window.scrollTo({ top: 0, behavior: "instant" }); window.scrollY;', false, id, 6000);
         } else if (to === 'bottom') {
-          await cdpEval(wc, 'window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }); window.scrollY;', false, id);
+          await cdpEval(wc, 'window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }); window.scrollY;', false, id, 6000);
         } else {
           const dbg = await ensureDebugger(wc, id);
-          const vp = await cdpEval(wc, '({ w: window.innerWidth || 800, h: window.innerHeight || 600 })', false, id).catch(() => ({ w: 800, h: 600 }));
+          const vp = await cdpEval(wc, '({ w: window.innerWidth || 800, h: window.innerHeight || 600 })', false, id, 4000).catch(() => ({ w: 800, h: 600 }));
           const amt = Math.min(5000, Math.max(50, Number(args.amount) || 500));
           const dx = args.deltaX !== undefined ? Number(args.deltaX) : (to === 'right' ? amt : to === 'left' ? -amt : 0);
           const dy = args.deltaY !== undefined ? Number(args.deltaY) : (to === 'up' ? -amt : to === 'left' || to === 'right' ? 0 : amt);
-          await withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.dispatchMouseEvent', {
-            type: 'mouseWheel',
-            x: Math.max(10, Math.round((vp?.w || 800) / 2)),
-            y: Math.max(10, Math.round((vp?.h || 600) / 2)),
-            deltaX: dx,
-            deltaY: dy,
-          }), { allowWheel: true });
+          try {
+            await withAiCdpInputBypass(wc, () => sendCdpWithTimeout(dbg, 'Input.dispatchMouseEvent', {
+              type: 'mouseWheel',
+              x: Math.max(10, Math.round((vp?.w || 800) / 2)),
+              y: Math.max(10, Math.round((vp?.h || 600) / 2)),
+              deltaX: dx,
+              deltaY: dy,
+            }, 5000), { allowWheel: true });
+          } catch {
+            await cdpEval(wc, `window.scrollBy({ left: ${Math.round(dx)}, top: ${Math.round(dy)}, behavior: "instant" });`, false, id, 5000);
+          }
         }
         await sleep(40);
-        const pos = await cdpEval(wc, '({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) })', false, id);
+        const pos = await cdpEval(wc, '({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) })', false, id, 4000).catch(() => ({ x: 0, y: 0 }));
         return { content: [{ type: 'text', text: JSON.stringify({ scrolled: true, position: pos }) }] };
       }
 

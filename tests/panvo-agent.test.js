@@ -15,6 +15,7 @@ const {
   classifyProviderError,
   convertMessagesToAnthropic,
   testProviderConnection,
+  streamChatCompletion,
 } = require('../src/main/agent-providers');
 const {
   ALLOWED_AGENT_TOOLS,
@@ -418,7 +419,7 @@ test('Mini-window chat scrolling: upward wheel locks scroll, streaming updates i
 
   // 1. Streaming deltas must schedule incremental in-place bubble updates, not wipe msgBox.innerHTML
   assert.ok(sidebarSrc.includes('scheduleStreamingUpdate()'), 'delta events should use rAF-throttled incremental update');
-  assert.ok(sidebarSrc.includes('updateStreamingBubble()'), 'streaming bubble should update in place');
+  assert.ok(sidebarSrc.includes('updateStreamingBubble('), 'streaming bubble should update in place');
   assert.ok(sidebarSrc.includes('prevScrollTop = msgBox.scrollTop'), 'full re-renders must preserve scrollTop when user scrolled up');
 
   // 2. Immediate upward wheel & touch intent detection cancels pending auto-scroll
@@ -762,4 +763,89 @@ test('Long-run stability: Enter guard while running, tool abort/timeout, old too
   assert.equal(Boolean(unexpRes.stopped), false);
   assert.equal(unexpRes.errorCode, 'network');
   assert.ok(unexpRes.error.includes('中断或超时'));
+});
+
+test('AI mini-window responsiveness: immediate SSE abort, stream idle timeout, stopRun fallback, in-place ThoughtChain, scroll lock, and clipboard copy', async () => {
+  // 1. streamChatCompletion immediately cancels reader and aborts when signal fires mid-stream
+  let readerCancelled = false;
+  const hungStream = new ReadableStream({
+    pull() {
+      return new Promise(() => {}); // never emits next chunk
+    },
+    cancel() {
+      readerCancelled = true;
+    },
+  });
+  const ac = new AbortController();
+  const cfg = normalizeAgentConfig({ provider: 'deepseek', model: 'deepseek-chat' });
+  const t0 = Date.now();
+  setTimeout(() => ac.abort(), 30);
+  await assert.rejects(
+    () => withNodeKeepAlive(() => streamChatCompletion({
+      config: cfg,
+      apiKey: 'sk-abort-stream-1111',
+      messages: [{ role: 'user', content: 'hi' }],
+      signal: ac.signal,
+      fetchImpl: async () => ({ ok: true, status: 200, body: hungStream }),
+    })),
+    (err) => err && (err.name === 'AbortError' || /abort/i.test(String(err.message || '')))
+  );
+  assert.equal(readerCancelled, true, 'aborting SSE stream must cancel underlying reader immediately');
+  assert.ok(Date.now() - t0 < 500, 'SSE abort must settle immediately without waiting for next chunk');
+
+  // 2. streamChatCompletion enforces per-chunk idle timeout instead of hanging forever
+  let idleCancelled = false;
+  const stalledStream = new ReadableStream({
+    pull() {
+      return new Promise(() => {});
+    },
+    cancel() {
+      idleCancelled = true;
+    },
+  });
+  await assert.rejects(
+    () => withNodeKeepAlive(() => streamChatCompletion({
+      config: cfg,
+      apiKey: 'sk-idle-stream-2222',
+      messages: [{ role: 'user', content: 'hi' }],
+      streamIdleTimeoutMs: 50,
+      fetchImpl: async () => ({ ok: true, status: 200, body: stalledStream }),
+    })),
+    (err) => err && err.errorCode === 'network'
+  );
+  assert.equal(idleCancelled, true, 'stalled SSE stream must cancel reader on idle timeout');
+
+  // 3. stopRun falls back to aborting active runs when runId is empty or mismatched
+  let orchFallback;
+  orchFallback = createAgentOrchestrator({
+    getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat' }),
+    getApiKey: () => 'sk-fallback-stop-3333',
+    getToolDefinitions: () => [],
+    callMcpTool: async () => ({}),
+    streamImpl: async ({ signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        const e = new Error('aborted');
+        e.name = 'AbortError';
+        reject(e);
+      }, { once: true });
+    }),
+  });
+  const timer = setTimeout(() => orchFallback.stopRun(''), 30);
+  const fbRes = await withNodeKeepAlive(() => orchFallback.runTurn({ sessionId: 's_fb', runId: 'r_fb_real', userMessage: 'go' }));
+  clearTimeout(timer);
+  assert.equal(fbRes.ok, false);
+  assert.equal(fbRes.stopped, true);
+
+  // 4. Renderer invariants: in-place ThoughtChain patching, scroll lock, instant stop, and api.copyText clipboard
+  const sidebarSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-sidebar.js'), 'utf8');
+  const compSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-components.js'), 'utf8');
+  const mcpSrc = fs.readFileSync(path.join(__dirname, '../src/main/mcp.js'), 'utf8');
+
+  assert.ok(compSrc.includes('ag-live-chain-slot'), 'streaming bubble must isolate ThoughtChain into its own slot');
+  assert.ok(compSrc.includes('Boolean(state.liveStepsOpen)'), 'live ThoughtChain must honor liveStepsOpen state');
+  assert.ok(sidebarSrc.includes('patchThoughtChainInPlace'), 'sidebar must patch live ThoughtChain in place without destroying <details>');
+  assert.ok(sidebarSrc.includes('userScrollLockUntil'), 'sidebar must lock auto-scroll briefly after upward user scroll');
+  assert.ok(sidebarSrc.includes('copyToClipboard') && sidebarSrc.includes('api?.copyText'), 'copy button must use Electron IPC api.copyText');
+  assert.ok(sidebarSrc.includes("ev.type === 'stopped'") && sidebarSrc.includes('forceFinalizeStoppedTurn'), 'stop button must immediately finalize turn');
+  assert.ok(/case 'browser_scroll'[\s\S]{0,1600}sendCdpWithTimeout/.test(mcpSrc), 'browser_scroll must bound mouseWheel CDP call with a timeout');
 });
