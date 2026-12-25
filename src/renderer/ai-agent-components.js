@@ -38,57 +38,60 @@
     return map[name] || '';
   }
 
+  let robotSvgSeq = 0;
+
   function robotHeroSvg() {
+    const uid = `agRh${++robotSvgSeq}`;
     return `<svg class="ag-robot-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 420" role="img" aria-label="Panvo Robot Head Animated Avatar">
       <defs>
-        <linearGradient id="agRobotFrame" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id="${uid}Frame" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="#3F4754"/>
           <stop offset="32%" stop-color="#1E242D"/>
           <stop offset="70%" stop-color="#13171D"/>
           <stop offset="100%" stop-color="#2E3540"/>
         </linearGradient>
-        <linearGradient id="agRobotShell" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id="${uid}Shell" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="#F8FAFC"/>
           <stop offset="55%" stop-color="#E2E8F0"/>
           <stop offset="100%" stop-color="#CBD5E1"/>
         </linearGradient>
-        <linearGradient id="agRobotEye" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id="${uid}Eye" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="#334155"/>
           <stop offset="100%" stop-color="#0F172A"/>
         </linearGradient>
-        <linearGradient id="agRobotSheen" x1="0" y1="0" x2="1" y2="0">
+        <linearGradient id="${uid}Sheen" x1="0" y1="0" x2="1" y2="0">
           <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
           <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.34"/>
           <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.48"/>
           <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
         </linearGradient>
-        <radialGradient id="agRobotShadow" cx="50%" cy="50%" r="50%">
+        <radialGradient id="${uid}Shadow" cx="50%" cy="50%" r="50%">
           <stop offset="0%" stop-color="#0F172A" stop-opacity="0.22"/>
           <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
         </radialGradient>
-        <filter id="agRobotDrop" x="-20%" y="-20%" width="140%" height="150%">
+        <filter id="${uid}Drop" x="-20%" y="-20%" width="140%" height="150%">
           <feDropShadow dx="0" dy="10" stdDeviation="9" flood-color="#0F172A" flood-opacity="0.16"/>
         </filter>
-        <clipPath id="agRobotClip">
+        <clipPath id="${uid}Clip">
           <rect x="81" y="131" width="258" height="138" rx="31"/>
         </clipPath>
       </defs>
-      <ellipse class="ag-rh-shadow" cx="210" cy="332" rx="92" ry="12" fill="url(#agRobotShadow)"/>
+      <ellipse class="ag-rh-shadow" cx="210" cy="332" rx="92" ry="12" fill="url(#${uid}Shadow)"/>
       <g class="ag-rh-float">
-        <g class="ag-rh-tilt" filter="url(#agRobotDrop)">
-          <rect x="72" y="122" width="276" height="156" rx="38" fill="url(#agRobotShell)" stroke="url(#agRobotFrame)" stroke-width="11"/>
+        <g class="ag-rh-tilt" filter="url(#${uid}Drop)">
+          <rect x="72" y="122" width="276" height="156" rx="38" fill="url(#${uid}Shell)" stroke="url(#${uid}Frame)" stroke-width="11"/>
           <rect x="82" y="132" width="256" height="136" rx="30" fill="none" stroke="#FFFFFF" stroke-width="2.5" opacity="0.78"/>
-          <g clip-path="url(#agRobotClip)">
+          <g clip-path="url(#${uid}Clip)">
             <g class="ag-rh-look">
               <g class="ag-rh-blink">
-                <rect x="143" y="164" width="28" height="44" rx="14" fill="url(#agRobotEye)"/>
+                <rect x="143" y="164" width="28" height="44" rx="14" fill="url(#${uid}Eye)"/>
                 <circle cx="152" cy="177" r="4.4" fill="#FFFFFF" opacity="0.94"/>
-                <rect x="249" y="164" width="28" height="44" rx="14" fill="url(#agRobotEye)"/>
+                <rect x="249" y="164" width="28" height="44" rx="14" fill="url(#${uid}Eye)"/>
                 <circle cx="258" cy="177" r="4.4" fill="#FFFFFF" opacity="0.94"/>
               </g>
             </g>
             <path class="ag-rh-smile" d="M 181 226 Q 210 245 239 226" fill="none" stroke="#334155" stroke-width="8" stroke-linecap="round"/>
-            <rect class="ag-rh-sheen" x="72" y="112" width="90" height="176" fill="url(#agRobotSheen)"/>
+            <rect class="ag-rh-sheen" x="72" y="112" width="90" height="176" fill="url(#${uid}Sheen)"/>
           </g>
         </g>
       </g>
