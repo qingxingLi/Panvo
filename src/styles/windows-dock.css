@@ -72,10 +72,25 @@ body.dark .cmd-row .cmd-tag.t-act{color:#ffb340}
 .ha-row:hover .ha-del{opacity:1}
 .ha-row .ha-del:hover{background:rgba(255,59,48,.14);color:#ff3b30}
 .ha-chk{width:16px;height:16px;accent-color:#0a84ff;cursor:pointer;flex:none}
-.ha-site-card{padding:11px 13px;border-radius:14px;background:var(--fill);margin-bottom:8px;display:flex;align-items:center;gap:11px;cursor:pointer;transition:background .14s}
-.ha-site-card:hover{background:var(--fill-2)}
-.ha-site-card .tile{width:34px;height:34px;font-size:14px;flex:none}
-.ha-bar{height:6px;border-radius:999px;background:rgba(120,120,128,.14);overflow:hidden;margin-top:5px}
+.ha-site-card{padding:11px 14px;border-radius:14px;margin-bottom:9px;display:flex;align-items:center;gap:12px;cursor:pointer;
+ background:linear-gradient(180deg,rgba(255,255,255,.88),rgba(244,247,252,.78));
+ border:1px solid rgba(255,255,255,.92);
+ box-shadow:0 4px 14px rgba(15,23,42,.045),0 1px 2px rgba(15,23,42,.03),inset 0 1px 0 #fff;
+ transition:background .15s var(--ease),border-color .15s,box-shadow .16s var(--ease)}
+.ha-site-card:hover{background:linear-gradient(180deg,rgba(255,255,255,.96),rgba(248,250,255,.9));border-color:rgba(0,122,255,.22);box-shadow:0 8px 22px rgba(15,23,42,.075),inset 0 1px 0 #fff}
+.ha-site-card .tile{width:36px;height:36px;font-size:14px;flex:none}
+.ha-site-card .ha-u{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ha-rank{width:20px;font-size:12px;font-weight:700;color:var(--muted);text-align:center;flex:none;font-variant-numeric:tabular-nums}
+.ha-rank.top{color:#007aff}
+.ha-vcnt{font-size:11.5px;color:var(--muted);flex:none;font-variant-numeric:tabular-nums}
+.ha-del-site{height:26px;padding:0 11px;border-radius:999px;border:1px solid rgba(255,59,48,.24);
+ background:linear-gradient(180deg,rgba(255,69,58,.12),rgba(255,59,48,.07));color:#d92d20;
+ font-size:11.5px;font-weight:500;cursor:pointer;flex:none;white-space:nowrap;
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.65);
+ transition:background .15s var(--ease),border-color .15s,color .15s,transform .12s var(--spring)}
+.ha-del-site:hover{background:#ff3b30;border-color:#ff3b30;color:#fff;box-shadow:0 4px 12px rgba(255,59,48,.26)}
+.ha-del-site:active{transform:scale(.95)}
+.ha-bar{height:6px;border-radius:999px;background:rgba(15,23,42,.08);overflow:hidden;margin-top:6px}
 .ha-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#0a84ff,#5e5ce6)}
 .ha-side-sec{margin-top:6px;padding-top:10px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:2px}
 .ha-side-hd{font-size:11px;font-weight:600;color:var(--muted);padding:0 10px 4px;letter-spacing:.02em}
@@ -298,10 +313,10 @@ body.dark .win.win-fs .titlebar{
  background:linear-gradient(180deg,rgba(44,46,56,.9),rgba(28,30,38,.84));
  border-color:rgba(255,255,255,.18);
  box-shadow:0 18px 44px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.2)}
-.win.win-fs .winbody{margin:0;border-radius:0;box-shadow:none}
+.win.win-fs .winbody{margin:0;border-radius:0;box-shadow:none;clip-path:none}
 .win.win-fs .rsz{display:none}
 .win.html-fs .titlebar{height:0;opacity:0;overflow:hidden;pointer-events:none}
-.win.html-fs .winbody{margin:0;border-radius:0;box-shadow:none}
+.win.html-fs .winbody{margin:0;border-radius:0;box-shadow:none;clip-path:none}
 
 #snap-gx,#snap-gy{position:fixed;z-index:255;pointer-events:none;background:rgba(0,122,255,.55);opacity:0;transition:opacity .12s}
 #snap-gx{top:0;bottom:0;width:1px}
@@ -714,7 +729,7 @@ body.platform-win .win.dragging .progress i::after{animation:none;display:none}
  backdrop-filter:blur(26px) saturate(1.45);transition:opacity .18s var(--ease)}
 body.dark .winbody .win-resize-veil{background:linear-gradient(180deg,rgba(32,34,42,.84),rgba(22,24,30,.78))}
 .win.resizing .win-resize-veil{opacity:1;transition:none}
-.winbody.dom{background:radial-gradient(110% 85% at 14% 0%,rgba(205,228,255,.55),rgba(238,243,252,.82) 48%,#eef2f8);overflow:auto}
+.winbody.dom{background:radial-gradient(110% 85% at 14% 0%,rgba(205,228,255,.55),rgba(238,243,252,.82) 48%,#eef2f8);overflow:auto;isolation:isolate;clip-path:inset(0 round 12px)}
 .winbody.dom:has(> .settings),.winbody.dom:has(> .wsapp),.winbody.dom:has(> .wg-app){overflow:hidden}
 .winbody img.thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block;pointer-events:none}
 .winbody img.thumb.resizing{object-fit:cover;object-position:top left}

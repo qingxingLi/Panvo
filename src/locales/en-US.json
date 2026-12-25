@@ -1635,7 +1635,17 @@
     "timeDaysAgo": "{n}d ago",
     "srcDesktop": "From Desktop",
     "srcLaunchpad": "From Launchpad",
-    "srcExtensions": "From Extensions"
+    "srcExtensions": "From Extensions",
+    "batchManage": "Select",
+    "exitBatch": "Done",
+    "deselectAll": "Deselect All",
+    "restoreSelected": "Restore ({count})",
+    "deleteSelected": "Delete ({count})",
+    "confirmDeleteSelectedTitle": "Permanently Delete Selected",
+    "confirmDeleteSelected": "Permanently delete {count} selected item(s)? This cannot be undone.",
+    "confirmDeleteSelectedWithExt": "Permanently delete {count} selected item(s)? Included extensions will have all files and data removed.",
+    "restoredSelectedToast": "Restored {count} item(s)",
+    "deletedSelectedToast": "Permanently deleted {count} item(s)"
   },
   "plural": {
     "items_one": "{count} item",

@@ -80,13 +80,13 @@
   function clampPos(left, top, host) {
     const w = host?.offsetWidth || 396;
     const h = host?.offsetHeight || 590;
-    const dockEl = document.querySelector('#dock');
-    const dockTop = dockEl ? dockEl.getBoundingClientRect().top : (innerHeight - 86);
+    const topMin = 36;
+    const bottomMargin = 8;
     const maxL = Math.max(12, innerWidth - w - 12);
-    const maxT = Math.max(40, Math.min(innerHeight - h - 12, dockTop - h - 8));
+    const maxT = Math.max(topMin, innerHeight - h - bottomMargin);
     return {
       left: Math.max(12, Math.min(maxL, Math.round(left))),
-      top: Math.max(40, Math.min(maxT, Math.round(top))),
+      top: Math.max(topMin, Math.min(maxT, Math.round(top))),
     };
   }
 
@@ -98,9 +98,9 @@
     host.classList.toggle('running', state.running);
     renderDesktopPill();
 
-    const dockEl = document.querySelector('#dock');
-    const dockTop = dockEl ? dockEl.getBoundingClientRect().top : (innerHeight - 86);
-    const maxAvailH = Math.max(380, Math.floor(dockTop - 48));
+    const topMin = 36;
+    const bottomMargin = 8;
+    const maxAvailH = Math.max(380, Math.floor(innerHeight - topMin - bottomMargin));
 
     let w;
     let h;
@@ -124,12 +124,12 @@
     const rightAnchor = dr ? Math.max(w + 12, Math.round(dr.left) - 12) : (innerWidth - 12);
     const defLeft = rightAnchor - w;
     const defTop = (state.tiled && !state.compact)
-      ? 40
-      : Math.max(40, Math.floor(dockTop - h - 10));
+      ? topMin
+      : Math.max(topMin, Math.floor(innerHeight - h - bottomMargin));
 
     const p = (!state.tiled && state.pos)
       ? clampPos(state.pos.left, state.pos.top, host)
-      : { left: Math.max(12, defLeft), top: Math.max(40, defTop) };
+      : { left: Math.max(12, defLeft), top: Math.max(topMin, defTop) };
 
     host.style.left = p.left + 'px';
     host.style.top = p.top + 'px';
@@ -1104,6 +1104,7 @@
       input.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
           ev.preventDefault();
+          if (state.running) return;
           handleSendOrStop();
         }
       });

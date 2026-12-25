@@ -75,8 +75,8 @@ html:has(body.ag-panel-doc),body.ag-panel-doc{
    1. Traffic-Light Apple-Style AI Mini-Window (Clean Light Surface, No Blur)
    ========================================================================== */
 #ai-agent-sidebar{
-  position:fixed;top:40px;left:auto;right:12px;bottom:auto;
-  width:396px;height:590px;max-width:calc(100vw - 24px);max-height:calc(100vh - 130px);
+  position:fixed;top:36px;left:auto;right:12px;bottom:auto;
+  width:396px;height:590px;max-width:calc(100vw - 24px);max-height:calc(100vh - 44px);
   z-index:291;display:flex;flex-direction:column;border-radius:20px;overflow:hidden;
   background:radial-gradient(110% 85% at 14% 0%,rgba(205,228,255,.55),rgba(238,243,252,.82) 48%,#eef2f8),#eef2f8;
   border:1px solid rgba(15,23,42,.09);
@@ -605,7 +605,7 @@ body.dark .ag-code-hd{background:rgba(255,255,255,.06)}
 
 /* Ant Design X Think (Reasoning Collapse) */
 .ag-think{
-  width:100%;border-radius:12px;border:1px solid rgba(139,92,246,.2);
+  width:100%;box-sizing:border-box;border-radius:12px;border:1px solid rgba(139,92,246,.2);
   background:rgba(139,92,246,.05);font-size:12px;overflow:hidden;
 }
 body.dark .ag-think{border-color:rgba(167,139,250,.22);background:rgba(139,92,246,.1)}
@@ -624,7 +624,7 @@ body.dark .ag-think summary{color:#c4b5fd}
 
 /* Single-Line Collapsible ThoughtChain (Apple Minimal) */
 .ag-thought-chain{
-  width:100%;border-radius:10px;border:0;
+  width:100%;box-sizing:border-box;border-radius:10px;border:0;
   background:transparent;font-size:12px;overflow:hidden;
 }
 .ag-thought-chain[open]{
@@ -685,7 +685,7 @@ body.dark .ag-tc-win{background:rgba(22,119,255,.24);color:#7cc0ff}
 }
 
 .ag-err-box{
-  width:100%;padding:8px 10px;border-radius:11px;font-size:12px;line-height:1.5;
+  width:100%;max-width:100%;box-sizing:border-box;padding:8px 10px;border-radius:11px;font-size:12px;line-height:1.5;
   background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.24);color:#b91c1c;
 }
 body.dark .ag-err-box{background:rgba(239,68,68,.18);color:#fca5a5}

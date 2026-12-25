@@ -1635,7 +1635,17 @@
     "timeDaysAgo": "{n} 天前",
     "srcDesktop": "来自桌面",
     "srcLaunchpad": "来自启动台",
-    "srcExtensions": "来自扩展"
+    "srcExtensions": "来自扩展",
+    "batchManage": "批量管理",
+    "exitBatch": "完成",
+    "deselectAll": "取消全选",
+    "restoreSelected": "恢复所选 ({count})",
+    "deleteSelected": "删除所选 ({count})",
+    "confirmDeleteSelectedTitle": "永久删除所选项目",
+    "confirmDeleteSelected": "永久删除选中的 {count} 个项目？此操作无法撤销。",
+    "confirmDeleteSelectedWithExt": "永久删除选中的 {count} 个项目？其中包含的浏览器插件将被彻底清除文件与数据。",
+    "restoredSelectedToast": "已恢复 {count} 个项目",
+    "deletedSelectedToast": "已永久删除 {count} 个项目"
   },
   "plural": {
     "items_other": "{count} 个项目",

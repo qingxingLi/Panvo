@@ -29,7 +29,7 @@ function buildCtxList(arr,isSub){
   const frag=document.createDocumentFragment();
   let prevSep=true;
   arr.forEach(it=>{
-    if(it==='-'){
+    if(!it||it==='-'){
       if(prevSep)return;
       prevSep=true;
       const sep=document.createElement('div');sep.className='ctx-sep';
