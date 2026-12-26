@@ -12,7 +12,8 @@ function registerIconsIpc(ctx, { fetchBuf }) {
   const DASH_CDN = 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons';
   const DASH_MAP = { 'youtu.be':'youtube','twitter.com':'x','t.me':'telegram','mail.google.com':'gmail',
     'drive.google.com':'google-drive','calendar.google.com':'google-calendar','music.youtube.com':'youtube-music',
-    'gemini.google.com':'google-gemini','chat.deepseek.com':'deepseek','claude.ai':'claude-ai',
+    'gemini.google.com':'google-gemini','chat.deepseek.com':'deepseek','platform.deepseek.com':'deepseek',
+    'api-docs.deepseek.com':'deepseek','claude.ai':'claude-ai',
     'chat.openai.com':'chatgpt','bing.com':'microsoft-bing','cn.bing.com':'microsoft-bing',
     'douyin.com':'tiktok','mi.com':'xiaomi-global','vmall.com':'huawei','huggingface.co':'hugging-face',
     'kimi.com':'kimi-ai','vuejs.org':'vue-js','react.dev':'reactjs','tailwindcss.com':'tailwind',
@@ -21,14 +22,19 @@ function registerIconsIpc(ctx, { fetchBuf }) {
     'addons.mozilla.org':'firefox','outlook.live.com':'microsoft-outlook','learn.microsoft.com':'microsoft',
     'marketplace.visualstudio.com':'visual-studio-code','wise.com':'wise-moneytransfer',
     '7-zip.org':'7zip','audacityteam.org':'audacity','feishu.cn':'lark' };
+  const SUB_ALIAS_PREFIX = /^(?:platform|api|api-docs|docs|console|dev|developer|app|cloud|studio|open)\./;
   const iconMem = new Map(); // host -> Promise<result|null>
   function dashNameFor(host) {
     const h = host.toLowerCase().replace(/^www\./, '');
     if (DASH_MAP[h]) return DASH_MAP[h];
+    const root = rootDomainOf('https://' + h);
+    if (root && DASH_MAP[root]) return DASH_MAP[root];
+    if (root && DASH_MAP['chat.' + root]) return DASH_MAP['chat.' + root];
     const p = h.split('.'), cc = new Set(['com.cn','net.cn','org.cn','co.uk','com.tw','com.hk','co.jp']);
     let apex = '';
     if (p.length === 2) apex = p[0];
     else if (p.length === 3 && cc.has(p[1] + '.' + p[2])) apex = p[0];
+    else if (SUB_ALIAS_PREFIX.test(h) && root) apex = root.split('.')[0];
     else return null;
     return /^[a-z0-9][a-z0-9-]*$/.test(apex) ? apex : null;
   }
@@ -92,9 +98,10 @@ function registerIconsIpc(ctx, { fetchBuf }) {
         const href = (tag.match(/href\s*=\s*["']([^"']+)["']/i) || [])[1];
         if (!href) continue;
         const sizes = (tag.match(/sizes\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
-        let area = /apple-touch/i.test(tag) ? 180 * 180 : /\.svg/i.test(href) ? 512 * 512 : 0;
+        const isSvg = /\.svg(?:$|[?#])/i.test(href) || /image\/svg\+xml/i.test(tag);
+        let area = /apple-touch/i.test(tag) ? 180 * 180 : isSvg ? 512 * 512 : 0;
         for (const m of sizes.matchAll(/(\d+)x(\d+)/g)) area = Math.max(area, +m[1] * +m[2]);
-        try { out.push({ href: new URL(href, pageUrl).href, area }); } catch {}
+        try { out.push({ href: new URL(href, pageUrl).href, area, isSvg }); } catch {}
       }
       const manHref = (html.match(/<link[^>]+rel\s*=\s*["']manifest["'][^>]*>/i) || [])[0];
       const manUrl = manHref && (manHref.match(/href\s*=\s*["']([^"']+)["']/i) || [])[1];
@@ -104,21 +111,18 @@ function registerIconsIpc(ctx, { fetchBuf }) {
           if (!mBuf) continue;
           const man = JSON.parse(mBuf.toString('utf8'));
           for (const ic of man.icons || []) {
-            let area = 192 * 192;
+            const isSvg = /\.svg(?:$|[?#])/i.test(String(ic.src || '')) || /image\/svg\+xml/i.test(String(ic.type || ''));
+            let area = isSvg ? 512 * 512 : 192 * 192;
             for (const m of String(ic.sizes || '').matchAll(/(\d+)x(\d+)/g)) area = Math.max(area, +m[1] * +m[2]);
             if (/any/i.test(ic.sizes || '')) area = 512 * 512;
-            out.push({ href: new URL(ic.src, pageUrl).href, area });
+            out.push({ href: new URL(ic.src, pageUrl).href, area, isSvg });
           }
           break;
         } catch {}
       }
     }
-    if (!USE_SITE_NATIVE_ICONS_ONLY) {
-      out.push({ href: `https://t1.gstatic.cn/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(pageUrl)}&size=256`, area: 128 * 128 });
-      out.push({ href: `https://www.google.com/s2/favicons?domain=${host}&sz=256`, area: 96 * 96 });
-    }
-    out.push({ href: `${origin}/favicon.ico`, area: 32 * 32 });
-    return out.sort((a, b) => b.area - a.area);
+    out.push({ href: `${origin}/favicon.ico`, area: 32 * 32, isSvg: false });
+    return out.sort((a, b) => (!!b.isSvg - !!a.isSvg) || (b.area - a.area));
   }
   const iconVisualCache = new Map();
   function rgbToHsl(r, g, b) {
@@ -326,7 +330,7 @@ function registerIconsIpc(ctx, { fetchBuf }) {
   }
 
   const USE_SITE_NATIVE_ICONS_ONLY = false; // 默认优先使用高清内置/矢量图标，同时支持右键单站自由更换为网站原生或自定义图标
-  const ICON_CACHE_VER = 9;
+  const ICON_CACHE_VER = 10;
   let bundledManifest = null;
   function customIconDir() {
     const d = path.join(app.getPath('userData'), 'custom-icons');
@@ -392,7 +396,7 @@ function registerIconsIpc(ctx, { fetchBuf }) {
     }
     const bare = host.replace(/^www\./, '');
     const root = rootDomainOf('https://' + host);
-    const m = bundledManifest[host] || bundledManifest[bare] || (allowFallback && root && bundledManifest[root]);
+    const m = bundledManifest[host] || bundledManifest[bare] || (allowFallback && root && (bundledManifest[root] || bundledManifest['chat.' + root]));
     if (!m) return null;
     const file = path.join(SRC_DIR, 'icons', m.file);
     if (!fs.existsSync(file)) return null;
@@ -457,22 +461,43 @@ function registerIconsIpc(ctx, { fetchBuf }) {
         if (size.kind !== 'svg' && Math.min(size.w, size.h) < minSide) return null; // 小图不放大
         return save(buf, size, source);
       };
+      const isMonoSvg = (buf) => {
+        try {
+          const txt = buf.toString('utf8', 0, 65536);
+          const re = /(?:fill|stop-color|stroke)\s*[:=]\s*["']?([^"';)}\s]+)/gi;
+          let m;
+          while ((m = re.exec(txt)) !== null) {
+            const rgb = parseColorStr(m[1]);
+            if (!rgb) continue;
+            const [, s, l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+            if (s > 0.2 && l > 0.1 && l < 0.9) return false;
+          }
+          return true;
+        } catch { return false; }
+      };
       const cands = (await siteIconCandidates(pageUrl).catch(() => [])).slice(0, 16);
-      const tries = cands.map(cand => (async () => {
+      const results = await Promise.all(cands.map(async cand => {
         const buf = await fetchBuf(cand.href, 3500);
         if (!buf) return null;
         const size = imageSize(buf);
         if (!size || (size.kind !== 'svg' && Math.min(size.w, size.h) < 16)) return null;
         const side = size.kind === 'svg' ? 512 : Math.min(size.w, size.h);
         return { buf, size, side };
-      })());
-      let fallbackHit = null;
-      for (const t of tries) {
-        const hit = await t;
+      }));
+      let bestSiteSvg = null, bestSiteHd = null, fallbackHit = null;
+      for (const hit of results) {
         if (!hit) continue;
-        if (hit.side >= 96) return save(hit.buf, hit.size, 'site');
-        if (!fallbackHit || hit.side > fallbackHit.side) fallbackHit = hit;
+        if (hit.size.kind === 'svg') {
+          if (!bestSiteSvg || (isMonoSvg(bestSiteSvg.buf) && !isMonoSvg(hit.buf))) bestSiteSvg = hit;
+        } else if (hit.side >= 96) {
+          if (!bestSiteHd || hit.side > bestSiteHd.side) bestSiteHd = hit;
+        } else if (!fallbackHit || hit.side > fallbackHit.side) {
+          fallbackHit = hit;
+        }
       }
+      if (bestSiteSvg && !isMonoSvg(bestSiteSvg.buf)) return save(bestSiteSvg.buf, bestSiteSvg.size, 'site');
+      const bundledFallback = bundledIcon(host, true);
+      if (bundledFallback && bundledFallback.source !== 'bundled:site') return bundledFallback;
       const name = dashNameFor(host);
       if (name) {
         const svg = await accept(`${DASH_CDN}/svg/${name}.svg`, 'dashboard-svg', 0);
@@ -480,6 +505,9 @@ function registerIconsIpc(ctx, { fetchBuf }) {
         const png = await accept(`${DASH_CDN}/png/${name}.png`, 'dashboard-png', 96);
         if (png) return png;
       }
+      if (bestSiteSvg) return save(bestSiteSvg.buf, bestSiteSvg.size, 'site');
+      if (bestSiteHd) return save(bestSiteHd.buf, bestSiteHd.size, 'site');
+      if (bundledFallback) return bundledFallback;
       const hdFallbacks = [
         `https://t1.gstatic.cn/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(pageUrl)}&size=256`,
         `https://www.google.com/s2/favicons?domain=${host}&sz=256`,
@@ -488,8 +516,6 @@ function registerIconsIpc(ctx, { fetchBuf }) {
         const hd = await accept(u, 'hd-fallback', 96);
         if (hd) return hd;
       }
-      const bundledFallback = bundledIcon(host, true);
-      if (bundledFallback) return bundledFallback;
       if (fallbackHit) return save(fallbackHit.buf, fallbackHit.size, 'site-sd');
       try { fs.writeFileSync(metaFile, JSON.stringify({ v: ICON_CACHE_VER, at: Date.now(), file: null })); } catch {}
       return null;
