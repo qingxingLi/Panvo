@@ -51,8 +51,10 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
        <button class="tbtn wt-reload" title="${esc(t('win.tb.reloadTitle',{key:api?.platform==='win32'?'Ctrl+R':'⌘R'}))}">${svg('rotate-cw',15)}</button>
        <button class="tbtn wt-prefs" title="${esc(t('win.tb.sitePrefs'))}">${svg('tune',15)}</button>
        <div class="tsep"></div>
-       <button class="tbtn wt-back off" title="${esc(t('win.tb.backTitle',{key:api?.platform==='win32'?'Alt+←':'⌘['}))}">${svg('chevron-left',16)}</button>
-       <button class="tbtn wt-fwd off" title="${esc(t('win.tb.fwdTitle',{key:api?.platform==='win32'?'Alt+→':'⌘]'}))}">${svg('chevron-right',16)}</button>
+       <div class="wt-nav-pill" role="group">
+         <button class="tbtn wt-back off" title="${esc(t('win.tb.backTitle',{key:api?.platform==='win32'?'Alt+←':'⌘['}))}">${svg('chevron-left',16)}</button>
+         <button class="tbtn wt-fwd off" title="${esc(t('win.tb.fwdTitle',{key:api?.platform==='win32'?'Alt+→':'⌘]'}))}">${svg('chevron-right',16)}</button>
+       </div>
      </div>`
      :`<div class="tb-sys-title">${esc(title)}</div>`}
    </div>
