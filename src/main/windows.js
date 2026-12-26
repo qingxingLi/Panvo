@@ -450,11 +450,13 @@ function initWindows(ctx) {
       const next = skip ? '' : (tab._sampledBgColor || tab._metaThemeColor || '');
       if (next === (tab.themeColor || '')) return;
       tab.themeColor = next;
-      try {
-        if (tab.view && !tab.view.webContents.isDestroyed()) {
-          tab.view.setBackgroundColor(next || (nativeTheme.shouldUseDarkColors ? '#18191d' : '#ffffff'));
-        }
-      } catch {}
+      const bg = next || (nativeTheme.shouldUseDarkColors ? '#18191d' : '#ffffff');
+      if (tab._lastNativeBg !== bg) {
+        tab._lastNativeBg = bg;
+        try {
+          if (tab.view && !tab.view.webContents.isDestroyed()) tab.view.setBackgroundColor(bg);
+        } catch {}
+      }
       ctx.sendState();
     };
     const samplePageBgColor = (tab) => {
@@ -490,6 +492,7 @@ function initWindows(ctx) {
         applyPageTint(tab);
       }).catch(() => {});
     };
+    t._samplePageBgColor = () => samplePageBgColor(t);
     wc.on('did-change-theme-color', (_e, color) => {
       if (t._closed || t.sleeping) return;
       t._metaThemeColor = normalizeHexColor(color);
@@ -2207,6 +2210,8 @@ function initWindows(ctx) {
     const fallbackBg = dark ? '#18191d' : '#ffffff';
     for (const t of ctx.wins.values()) {
       const bg = t.themeColor || fallbackBg;
+      if (t._lastNativeBg === bg) continue;
+      t._lastNativeBg = bg;
       try { if (t.view && !t.view.webContents.isDestroyed()) t.view.setBackgroundColor(bg); } catch {}
     }
   }
@@ -2214,6 +2219,10 @@ function initWindows(ctx) {
     for (const t of ctx.wins.values()) {
       if (!t || t._closed || t.sleeping || !t.view || t.view.webContents.isDestroyed()) continue;
       applySiteExtensions(t, opts);
+      if (typeof t._samplePageBgColor === 'function') {
+        clearTimeout(t._bgSampleTimer2);
+        t._bgSampleTimer2 = setTimeout(() => t._samplePageBgColor(), 200);
+      }
     }
   }
   function syncDockIcon(dark) {

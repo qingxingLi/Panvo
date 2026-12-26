@@ -267,7 +267,7 @@ body.resizing #desktop,body.resizing #dockwrap,body.resizing #winlayer{visibilit
  transform-origin:50% 50%;transition:none}
 .win.has-page-tint:not(.ai-pip):not(.win-fs):not(.html-fs){
  background:var(--win-bg);
- transition:background-color .22s ease,border-color .22s ease}
+ transition:none}
 body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip){
  color:#f5f5f7;--ink:#f5f5f7;--muted:rgba(245,245,247,.62);--line:rgba(255,255,255,.12)}
 body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .sitepill,
