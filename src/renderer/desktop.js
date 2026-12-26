@@ -146,11 +146,9 @@ function buildWidgetEl(w){
       if(document.body.classList.contains('jiggle'))return;
       openSearchHistory(bar,inp);
     };
-    let imeComposing=false,imeEndAt=0;
-    inp.addEventListener('compositionstart',()=>{imeComposing=true});
-    inp.addEventListener('compositionend',()=>{imeComposing=false;imeEndAt=Date.now()});
+    const isSearchIme=attachImeGuard(inp);
     inp.onkeydown=e=>{
-      if(e.isComposing||e.keyCode===229||imeComposing||(e.key==='Enter'&&Date.now()-imeEndAt<80))return;
+      if(e.isComposing||e.keyCode===229||isSearchIme(e))return;
       const drop=$('#sh-drop');
       const isOpen=drop?.classList.contains('show');
       if(isOpen&&(e.key==='ArrowDown'||e.key==='ArrowUp')){
@@ -487,8 +485,9 @@ function renderFolderPopBody(folderOrId,focusName){
       if(lbl)lbl.textContent=v;
     }
   };
+  const isFolderIme=attachImeGuard(inp);
   inp.onblur=()=>commitOpenFolderName();
-  inp.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();commitOpenFolderName();inp.blur();}else if(e.key==='Escape'){e.stopPropagation();closeFolderPop();}};
+  inp.onkeydown=e=>{if(e.key==='Enter'){if(isFolderIme(e))return;e.preventDefault();commitOpenFolderName();inp.blur();}else if(e.key==='Escape'){e.stopPropagation();closeFolderPop();}};
   if(focusName)setTimeout(()=>{inp.focus();inp.select();},30);
   pop.querySelector('#fp-dissolve').onclick=()=>{
     const live=(store?.desktopFolders||[]).find(f=>f.id===fid);

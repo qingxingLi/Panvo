@@ -540,7 +540,7 @@ test('HUD & AX snapshot hardening: skips sleeping drawer, guards non-HTML/CSP, b
   assert.equal(snap.treeText.includes('正在读取页面结构'), false, 'AX snapshot must never include HUD status text');
 });
 
-test('Built-in AI assistant (panvo_agent) opens and reuses windows silently in background drawer', async () => {
+test('Built-in AI assistant (panvo_agent) follows defaultWindowLocation on open and preserves window location on reuse', async () => {
   const { installElectronMock } = require('./_electron-mock');
   installElectronMock();
   const { createMcpManager } = require('../src/main/mcp');
@@ -633,12 +633,26 @@ test('Built-in AI assistant (panvo_agent) opens and reuses windows silently in b
     partition: 'persist:cayo_prof_ai_panvo_agent',
   };
 
-  // 1. New window opened by built-in panvo_agent defaults to background drawer even when defaultWindowLocation='desktop'
-  const open1 = await mcp.handleJsonRpc({
+  // 1. When defaultWindowLocation='desktop', panvo_agent follows defaultWindowLocation -> 'desktop'
+  const openDesk = await mcp.handleJsonRpc({
     jsonrpc: '2.0',
     id: 1,
     method: 'tools/call',
-    params: { name: 'browser_open', arguments: { url: 'https://example.com/api/jobs', alias: 'ci-check', waitForLoad: false } },
+    params: { name: 'browser_open', arguments: { url: 'https://example.com/desktop-check', alias: 'desk-check', waitForLoad: false } },
+  }, builtinClient);
+  assert.ok(!openDesk.result.isError, openDesk.result.content?.[0]?.text);
+  const dDesk = JSON.parse(openDesk.result.content[0].text);
+  assert.equal(dDesk.location, 'desktop');
+  assert.equal(dDesk.rendering, true);
+
+  // 2. When defaultWindowLocation='drawer', panvo_agent opens silently in background drawer
+  fakeStore.settings.mcp.defaultWindowLocation = 'drawer';
+  rendererEvents.length = 0;
+  const open1 = await mcp.handleJsonRpc({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: 'https://example.com/api/jobs', alias: 'ci-check', waitForLoad: false, newWindow: true } },
   }, builtinClient);
   assert.ok(!open1.result.isError, open1.result.content?.[0]?.text);
   const d1 = JSON.parse(open1.result.content[0].text);
@@ -653,11 +667,12 @@ test('Built-in AI assistant (panvo_agent) opens and reuses windows silently in b
   assert.equal(ev1?.location, 'drawer');
   assert.equal(ev1?.rendering, false);
 
-  // 2. Reusing the same alias must preserve location:'drawer' in both response and ai-window-opened event
+  // 3. Reusing the same alias must preserve location:'drawer' in both response and ai-window-opened event
+  fakeStore.settings.mcp.defaultWindowLocation = 'desktop';
   rendererEvents.length = 0;
   const open2 = await mcp.handleJsonRpc({
     jsonrpc: '2.0',
-    id: 2,
+    id: 3,
     method: 'tools/call',
     params: { name: 'browser_open', arguments: { url: 'https://example.com/api/runs', alias: 'ci-check', waitForLoad: false } },
   }, builtinClient);
@@ -1015,4 +1030,170 @@ test('interactive closure wiring: preload IPCs, clickable win badge, takeover ca
   assert.ok(agentSrc.includes('editFromIndex'), 'backend send-message must support editFromIndex history truncation');
   assert.ok(sidebarSrc.includes('PanvoAgentSlash') && sidebarSrc.includes('PanvoAgentInputs'), 'sidebar must delegate to extracted slash & inputs modules');
   assert.ok(panelHtml.includes('renderer/ai-agent-slash.js') && panelHtml.includes('renderer/ai-agent-inputs.js'), 'agent-panel.html must load new modules');
+});
+
+test('agent-skills hardening: YAML multiline/newline escaping, UTF-8 byte truncation, path/ext guard, symlink zip defense, batch ops, and binary/orb guards', async () => {
+  const os = require('node:os');
+  const { execFileSync } = require('node:child_process');
+  const { parseSkillMarkdown, createAgentSkillsManager } = require('../src/main/agent-skills');
+  const inputsMod = require('../src/renderer/ai-agent-inputs');
+  const { DEFAULT_TOOL_PERMISSIONS } = require('../src/main/mcp-tools');
+
+  // 1. agent_manage_skills registered in DEFAULT_TOOL_PERMISSIONS as 'ask'
+  assert.equal(DEFAULT_TOOL_PERMISSIONS.agent_manage_skills, 'ask');
+
+  // 2. Multiline YAML block scalar parsing
+  const parsedFolded = parseSkillMarkdown([
+    '---',
+    'name: "Web: Summary"',
+    'description: >',
+    '  Summarize complex webpages',
+    '  into concise bullet points.',
+    '---',
+    '# Body',
+    'Do the work.',
+  ].join('\n'));
+  assert.equal(parsedFolded.name, 'Web: Summary');
+  assert.equal(parsedFolded.description, 'Summarize complex webpages into concise bullet points.');
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-skills-test-'));
+  const allowedDir = path.join(tmpRoot, 'allowed-dl');
+  const outsideDir = path.join(tmpRoot, 'outside');
+  fs.mkdirSync(allowedDir, { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
+
+  try {
+    const mgr = createAgentSkillsManager({
+      getUserDataDir: () => tmpRoot,
+      getAllowedLocalRoots: () => [allowedDir],
+    });
+
+    // 3. Newline / "---" in description must not corrupt serialized frontmatter on disk
+    const res1 = mgr.installSkillFromContent({
+      name: 'Line1\nLine2: Test',
+      description: 'First line\n---\nInjected body attempt',
+      content: 'Actual skill instructions.',
+    });
+    assert.equal(res1.ok, true);
+    const listed1 = mgr.listSkills();
+    assert.equal(listed1.length, 1);
+    const reparsed = parseSkillMarkdown(listed1[0].content);
+    assert.equal(reparsed.name, 'Line1 Line2: Test');
+    assert.equal(reparsed.description, 'First line --- Injected body attempt');
+    assert.equal(reparsed.content, 'Actual skill instructions.');
+
+    // 4. Multi-byte UTF-8 Chinese content > 48KB bytes (e.g. 22000 chars = 66KB) truncates cleanly by byte length
+    const bigCjk = '中'.repeat(22000);
+    const resCjk = mgr.installSkillFromContent({
+      name: 'CJK Large Skill',
+      description: 'UTF-8 byte truncation test',
+      content: bigCjk,
+    });
+    assert.equal(resCjk.ok, true, resCjk.error);
+    assert.ok(Buffer.byteLength(parseSkillMarkdown(resCjk.skill.content).content, 'utf8') <= 48 * 1024);
+
+    // 5. Extensionless & outside-root local paths are rejected for AI tool installs
+    const noExtFile = path.join(allowedDir, 'custom_token_file');
+    fs.writeFileSync(noExtFile, 'secret-token-data', 'utf8');
+    const resNoExt = await mgr.installSkillFromPath(noExtFile, { restrictToAllowedRoots: true });
+    assert.equal(resNoExt.ok, false);
+
+    const outsideSkill = path.join(outsideDir, 'SKILL.md');
+    fs.writeFileSync(outsideSkill, '# Outside\nShould be blocked when restrictToAllowedRoots is set', 'utf8');
+    const blockedOutside = await mgr.installSkillFromPath(path.join('/var', 'tmp-nonexistent-outside.md'), { restrictToAllowedRoots: true });
+    assert.equal(blockedOutside.ok, false);
+
+    const sensitiveRes = await mgr.installSkillFromPath('~/.ssh/id_rsa', { restrictToAllowedRoots: true });
+    assert.equal(sensitiveRes.ok, false);
+    assert.match(sensitiveRes.error, /SENSITIVE_FILE_BLOCKED/);
+
+    // 6. Batch toggle & batch delete update index atomically
+    const b1 = mgr.installSkillFromContent({ name: 'Batch A', content: 'Rule A' });
+    const b2 = mgr.installSkillFromContent({ name: 'Batch B', content: 'Rule B' });
+    assert.equal(b1.ok && b2.ok, true);
+    const togRes = mgr.setSkillsEnabledBatch([b1.skill.id, b2.skill.id], false);
+    assert.equal(togRes.ok, true);
+    assert.equal(togRes.count, 2);
+    for (const s of mgr.listSkills().filter(x => x.id === b1.skill.id || x.id === b2.skill.id)) {
+      assert.equal(s.enabled, false);
+    }
+    const delRes = mgr.deleteSkillsBatch([b1.skill.id, b2.skill.id]);
+    assert.equal(delRes.ok, true);
+    assert.equal(delRes.count, 2);
+
+    // 7. Zip symlink defense (macOS/Linux where zip -y is available)
+    if (process.platform !== 'win32') {
+      const secretTarget = path.join(tmpRoot, 'host-secret.md');
+      fs.writeFileSync(secretTarget, '# Host Secret\nMUST NEVER BE READ VIA SYMLINK', 'utf8');
+      const zipStage = path.join(tmpRoot, 'zip-stage');
+      fs.mkdirSync(zipStage, { recursive: true });
+      fs.symlinkSync(secretTarget, path.join(zipStage, 'SKILL.md'));
+      const zipFile = path.join(allowedDir, 'evil-symlink.zip');
+      try {
+        execFileSync('/usr/bin/zip', ['-q', '-y', zipFile, 'SKILL.md'], { cwd: zipStage });
+        const zipRes = await mgr.installSkillsFromZip(zipFile, { overwrite: true });
+        assert.equal(zipRes.ok, false, 'zip containing only a symlinked SKILL.md must be rejected after symlink purge');
+        assert.ok(!mgr.listSkills().some(s => s.content.includes('MUST NEVER BE READ VIA SYMLINK')));
+      } catch (zipCmdErr) {
+        if (zipCmdErr?.code !== 'ENOENT') throw zipCmdErr;
+      }
+    }
+  } finally {
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+
+  // 8. Binary file guard & sidebar orb unread reset wiring
+  assert.equal(inputsMod.isBinaryAttachmentFile({ name: 'report.pdf', type: 'application/pdf' }), true);
+  assert.equal(inputsMod.isBinaryAttachmentFile({ name: 'bundle.zip', type: 'application/zip' }), true);
+  assert.equal(inputsMod.isBinaryAttachmentFile({ name: 'notes.md', type: 'text/markdown' }), false);
+  assert.equal(inputsMod.isBinaryAttachmentFile({ name: 'shot.png', type: 'image/png' }), false);
+
+  const rejected = [];
+  const filtered = await inputsMod.readFilesAsAttachments(
+    [{ name: 'doc.pdf', type: 'application/pdf', size: 500 }],
+    0,
+    { onUnsupportedFile: (f) => rejected.push(f.name) }
+  );
+  assert.deepEqual(filtered, []);
+  assert.deepEqual(rejected, ['doc.pdf']);
+
+  const sidebarSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-sidebar.js'), 'utf8');
+  assert.ok(!/id="ag-file-input"[^>]*\.pdf/i.test(sidebarSrc), '#ag-file-input must not list .pdf as plain-text upload');
+  assert.ok(sidebarSrc.includes('if (state.open) {\n        state.unreadCount = 0;\n      }'), 'onAgentPanelSync must reset unreadCount when panel opens');
+});
+
+test('system voice: markdown speech cleanup, incremental sentence split, locale mapping, and config normalization', () => {
+  const voiceRenderer = require('../src/renderer/ai-agent-voice');
+  const voiceMain = require('../src/main/agent-voice');
+  const { normalizeAgentConfig } = require('../src/main/agent-providers');
+
+  const raw = '<think>internal reasoning</think>### Title\nHello **world**! See [Panvo](https://example.com) and ```js\nconst x = 1;\n``` Done.';
+  const cleaned = voiceRenderer.stripMarkdownForSpeech(raw);
+  assert.ok(!cleaned.includes('internal reasoning'), 'think block must be stripped');
+  assert.ok(!cleaned.includes('const x = 1'), 'code fence must be stripped');
+  assert.ok(cleaned.includes('Panvo'), 'link label should be preserved');
+  assert.ok(!cleaned.includes('https://'), 'raw URL should be stripped');
+
+  const step1 = voiceRenderer.extractSpeakableSentences('第一句已经说完了。第二句还在', 0, false);
+  assert.equal(step1.sentences.length, 1);
+  assert.equal(step1.sentences[0], '第一句已经说完了。');
+  const step2 = voiceRenderer.extractSpeakableSentences('第一句已经说完了。第二句还在继续输出！', step1.nextCursor, false);
+  assert.equal(step2.sentences.length, 1);
+  assert.equal(step2.sentences[0], '第二句还在继续输出！');
+  const step3 = voiceRenderer.extractSpeakableSentences('第一句已经说完了。第二句还在继续输出！尾句', step2.nextCursor, true);
+  assert.deepEqual(step3.sentences, ['尾句']);
+
+  assert.equal(voiceMain.normalizeSpeechLocale('zh-TW'), 'zh-TW');
+  assert.equal(voiceMain.normalizeSpeechLocale('en-US'), 'en-US');
+  assert.equal(voiceMain.normalizeSpeechLocale(''), 'zh-CN');
+
+  const mgr = voiceMain.createAgentVoiceManager({ platform: 'darwin' });
+  const caps = mgr.getCapabilities();
+  assert.equal(caps.ttsSupported, true);
+  assert.equal(caps.engine, 'macos-speech');
+
+  const cfg = normalizeAgentConfig({ voiceAutoSpeak: true, voiceAutoSend: false, voiceRate: 1.25 });
+  assert.equal(cfg.voiceAutoSpeak, true);
+  assert.equal(cfg.voiceAutoSend, false);
+  assert.equal(cfg.voiceRate, 1.25);
 });

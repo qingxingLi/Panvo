@@ -250,7 +250,12 @@ async function run() {
     });
 
     await cdp.waitFor(() => !!(document.getElementById('app-topbar') && document.getElementById('at-settings') && typeof window.t === 'function'), 15000);
-    await sleep(900);
+    await cdp.eval(() => {
+      const st = document.createElement('style');
+      st.textContent = '#wall-a,#wall-b{display:none!important}';
+      document.head.appendChild(st);
+    });
+    await sleep(600);
 
     // 1. Desktop & topbar
     await captureAndVerify('01-desktop-topbar', async () => {
@@ -265,10 +270,10 @@ async function run() {
       };
     });
 
-    // 2. Settings -> Network & Connection
+    // 2. Settings -> Browser / Network & Connection
     await cdp.eval(() => document.getElementById('at-settings')?.click());
-    await cdp.waitFor(() => !!document.querySelector('.setitem[data-tab="network"]'), 8000);
-    await cdp.eval(() => document.querySelector('.setitem[data-tab="network"]')?.click());
+    await cdp.waitFor(() => !!document.querySelector('.setitem[data-tab="network"], .setitem[data-tab="browser"]'), 8000);
+    await cdp.eval(() => document.querySelector('.setitem[data-tab="network"], .setitem[data-tab="browser"]')?.click());
     await cdp.waitFor(() => !!document.getElementById('in-customproxy'), 6000);
     await sleep(400);
 
@@ -298,12 +303,12 @@ async function run() {
     await captureAndVerify('03-settings-general-en', async () => {
       const info = await cdp.eval(() => {
         const htmlLang = document.documentElement.lang;
-        const netTabText = document.querySelector('.setitem[data-tab="network"]')?.textContent?.trim() || '';
+        const netTabText = document.querySelector('.setitem[data-tab="network"], .setitem[data-tab="browser"]')?.textContent?.trim() || '';
         const searchPh = document.getElementById('set-q')?.getAttribute('placeholder') || '';
         return { htmlLang, netTabText, searchPh };
       });
       return {
-        ok: info.htmlLang === 'en-US' && /Network/i.test(info.netTabText) && /Search/i.test(info.searchPh),
+        ok: info.htmlLang === 'en-US' && /Network|Browser/i.test(info.netTabText) && /Search/i.test(info.searchPh),
         note: JSON.stringify(info),
       };
     });

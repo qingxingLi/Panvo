@@ -69,12 +69,20 @@
     let prefs = {};
     try { prefs = await window.api?.agentGetUiPrefs?.() || {}; } catch {}
     applyTheme(prefs.theme || 'auto');
+    let curLang = resolveLocale(prefs.lang || 'system');
     await loadLocale(prefs.lang || 'system');
     window.api?.onAgentConfigUpdated?.(() => {
       window.api?.agentGetUiPrefs?.().then((next) => {
         if (!next) return;
         applyTheme(next.theme || 'auto');
-        loadLocale(next.lang || 'system').then(() => window.panvoAgentSidebar?.refreshConfig?.());
+        const nextLoc = resolveLocale(next.lang || 'system');
+        const langChanged = nextLoc !== curLang;
+        if (langChanged) {
+          curLang = nextLoc;
+          loadLocale(next.lang || 'system').then(() => window.panvoAgentSidebar?.refreshConfigLocal?.(true));
+        } else {
+          window.panvoAgentSidebar?.refreshConfigLocal?.(false);
+        }
       }).catch(() => {});
     });
     window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', () => {

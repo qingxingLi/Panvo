@@ -210,7 +210,7 @@
     "stepWindow": "視窗 #{winId}",
     "stoppedNote": "已停止生成",
     "errorPrefix": "執行中斷：{error}",
-    "configTitle": "內建 AI 助理",
+    "configTitle": "AI 助手",
     "configSection": "模型與 API 設定",
     "configBehaviorSection": "行為與個人化",
     "configConfigured": "已設定 · {model}",
@@ -326,7 +326,7 @@
     "isolationContainerLabel": "專屬隔離容器",
     "clearAllSessionsLabel": "本地會話記錄",
     "clickToEditAvatar": "點擊修改名稱與頭像",
-    "backToOverview": "返回內建 AI 助理",
+    "backToOverview": "返回 AI 助手",
     "activeProviderTag": "目前使用",
     "resetDefaultPersona": "恢復預設人設",
     "memorySection": "記憶與上下文",
@@ -341,7 +341,9 @@
     "memorySavedToast": "記憶檔案已儲存",
     "memoryClearedToast": "記憶檔案已清空",
     "defaultRobotAvatar": "預設動態頭像",
-    "uploadCustomAvatar": "上傳圖片",
+    "uploadCustomAvatar": "上傳圖片/動畫",
+    "avatarTooLarge": "頭像檔案不能超過 10 MB",
+    "avatarUnsupported": "不支援該格式，請選擇圖片、GIF 或 MP4/WebM 動畫",
     "museStatusReady": "已就緒",
     "museStatusRunning": "處理中…",
     "museInputPlaceholder": "傳送訊息、上傳檔案或圖片…",
@@ -421,7 +423,53 @@
     "exportMdTitle": "匯出目前對話為 Markdown",
     "exportMdEmpty": "目前對話為空，暫無可匯出的內容",
     "exportMdSuccess": "已匯出為 Markdown 檔案",
-    "exportMdFailed": "匯出 Markdown 失敗"
+    "exportMdFailed": "匯出 Markdown 失敗",
+    "resetApiKeyConfirmTitle": "確認重設 API Key？",
+    "resetApiKeyConfirmDesc": "重設後將清除本機已儲存的 API Key，AI 助手將暫時無法對話，需要重新填寫才能恢復使用。",
+    "resetApiKeyConfirmBtn": "確認重設",
+    "skillsSection": "技能（Skills）",
+    "skillsInstalledLabel": "已安裝技能",
+    "skillsEmpty": "尚無已安裝技能",
+    "skillsCount": "共 {total} 個 · 已啟用 {enabled} 個",
+    "skillNewBtn": "新增",
+    "skillImportBtn": "匯入檔案",
+    "skillDeleteBtn": "刪除",
+    "skillNewSheetTitle": "安裝新技能",
+    "skillNamePlaceholder": "技能名稱（例如：網頁總結模板）",
+    "skillDescPlaceholder": "簡短說明（選填）",
+    "skillBodyPlaceholder": "貼上 SKILL.md 內容或自訂指令規則...",
+    "skillInstallBtn": "安裝",
+    "skillInstalledToast": "已安裝技能：{name}",
+    "skillInstalledBatchToast": "已批次安裝 {count} 個技能",
+    "skillGroupSummary": "共 {total} 個技能 · 已啟用 {enabled} 個",
+    "skillGroupDeleteConfirmTitle": "刪除技能包",
+    "skillGroupDeleteConfirmDesc": "確定要刪除「{name}」中的全部 {count} 個技能嗎？刪除後無法恢復。",
+    "skillGroupDeletedToast": "已刪除 {count} 個技能",
+    "skillDeletedToast": "技能已刪除",
+    "skillDeleteConfirmTitle": "確認刪除技能？",
+    "skillDeleteConfirmDesc": "將從本機移除技能「{name}」，刪除後不再注入 AI 助手內容。",
+    "toolInstalledSkill": "安裝了技能",
+    "toolManagedSkills": "管理了技能",
+    "toolCheckedDownloads": "查看了下載記錄",
+    "skillSourceManual": "手動建立",
+    "skillSourceChat": "對話安裝",
+    "skillSourceLocal": "本機匯入",
+    "unsupportedBinaryFile": "暫不支援直接附加二進位檔案「{name}」，請上傳純文字、程式碼或圖片檔案",
+    "ctxQuoteSelection": "引用這段話",
+    "ctxCopySelection": "複製",
+    "voiceSpeak": "朗讀這則回覆",
+    "voiceStopSpeak": "停止朗讀",
+    "voiceInputTitle": "語音輸入（系統辨識）",
+    "voiceCallTitle": "連續語音對話（自動斷句 · 開口打斷）",
+    "voiceEndBtn": "結束",
+    "voiceListening": "正在聆聽… 停頓後自動傳送",
+    "voiceCallListening": "通話中 · 請說話（停頓自動傳送）",
+    "voiceCallThinking": "通話中 · AI 思考中（開口可打斷）",
+    "voiceCallSpeaking": "通話中 · AI 播報中（開口可打斷）",
+    "voicePermDenied": "請先在系統設定中允許麥克風與語音辨識權限",
+    "voiceUnavailable": "目前系統語音辨識暫不可用",
+    "voiceAutoSpeakLabel": "自動語音播報 AI 回覆",
+    "voiceAutoSendLabel": "語音輸入停頓後自動傳送"
   },
   "settings": {
     "searchPlaceholder": "搜尋設定…",
@@ -748,6 +796,10 @@
         "browser_list_downloads": {
           "label": "檢視 AI 下載清單",
           "desc": "讀取 AI 視窗下載檔案及本地路徑"
+        },
+        "agent_manage_skills": {
+          "label": "安裝或修改 AI 技能",
+          "desc": "允許內建 AI 助手在對話中安裝、開關或刪除本機 Skills"
         }
       }
     },
@@ -832,7 +884,7 @@
     },
     "muse": {
       "back": "AI 協同",
-      "title": "AI 外掛助理",
+      "title": "第三方 AI 助手",
       "unconfigured": "未設定",
       "signingIn": "等待登入中…",
       "configured": "已就緒",
@@ -1053,17 +1105,17 @@
         "kw": "外掛 擴充 拓展 chrome extension 權限 釘選 快速鍵"
       },
       "ai-agent": {
-        "title": "內建 AI 助理",
-        "desc": "綁定自己的 API Key（DeepSeek / OpenAI / Claude / Gemini / Ollama 及中轉站）、溫度、最大步數與側邊欄快速鍵",
-        "kw": "ai 助理 內建 agent deepseek openai claude gemini ollama api key base url 模型 快速鍵 側邊欄"
+        "title": "AI 助手",
+        "desc": "綁定自己的 API Key（DeepSeek / OpenAI / Claude / Gemini / Ollama 及中轉站）、技能（Skills）、人設記憶與快速鍵",
+        "kw": "ai 助手 助理 內建 agent deepseek openai claude gemini ollama api key base url 模型 技能 skill skills 記憶 快速鍵 側邊欄"
       },
       "ai-muse": {
-        "title": "AI 外掛助理",
+        "title": "第三方 AI 助手",
         "desc": "選擇已安裝的 AI 擴充外掛、專屬 AI 隔離容器、快速鍵與視窗尺寸",
-        "kw": "ai 外掛 助理 擴充 隔離容器 gateway 快速鍵 抽屜 狀態列 extension"
+        "kw": "ai 第三方 外掛 助理 助手 擴充 隔離容器 gateway 快速鍵 抽屜 狀態列 extension"
       },
       "ai-mcp": {
-        "title": "AI 協同與本機 MCP 服務",
+        "title": "MCP 服務",
         "desc": "內建本機 MCP 連接器、AI 獨立隔離容器、Cursor / Claude 接入設定與人工接管",
         "kw": "ai mcp 協同 agent 隔離容器 cursor claude gemini 自動化 人工接管 token 連接埠"
       },
@@ -1121,6 +1173,11 @@
         "title": "關於 Panvo",
         "desc": "正式版本號 V1.0、GitHub 檢查更新、匯出日誌資料、問題回報信箱與核心資訊",
         "kw": "關於 版本 v1.0 更新 檢查更新 自動更新 github 日誌 匯出日誌 診斷 回報 信箱 email electron 資料目錄 about panvo update log"
+      },
+      "ai-win-mgr": {
+        "title": "AI 視窗管理",
+        "desc": "活躍 AI 視窗、下載目錄、預設開窗位置、閒置自動關閉與隔離容器清理",
+        "kw": "ai window 視窗 下載 預設位置 閒置關閉 隔離容器 清理"
       }
     },
     "appearance": {
@@ -1218,7 +1275,11 @@
       "generatingConfig": "正在產生設定…",
       "clientConfigJson": "用戶端設定 JSON",
       "copyConfigBtn": "複製設定",
-      "secWindowDownloadContainer": "視窗、下載與隔離容器",
+      "secWindowDownloadContainer": "AI 視窗、下載與隔離容器（僅作用於 AI 視窗）",
+      "mcpSubTitle": "MCP 服務",
+      "agentEntryDesc": "模型、API Key、人設、記憶與側邊欄行為",
+      "mcpEntryDesc": "本機 MCP 介面、服務狀態與存取權杖",
+      "museEntryDesc": "已安裝的第三方 AI 擴充橋接、登入與專屬容器",
       "aiDownloadDir": "AI 下載儲存目錄",
       "chooseDirBtn": "選擇目錄",
       "defaultWindowPos": "預設開窗位置",
@@ -1245,7 +1306,10 @@
       "copyEndpoint": "複製位址",
       "endpointCopied": "已複製本機服務位址",
       "revealToken": "顯示完整權杖",
-      "hideToken": "隱藏權杖"
+      "hideToken": "隱藏權杖",
+      "winMgrTitle": "AI 視窗管理",
+      "winMgrDesc": "統一管理 AI 助手、MCP 服務與第三方 AI 視窗的位置、下載與清理",
+      "privacyTitle": "隱私管理"
     },
     "notifications": {
       "styleAlert": "提醒",

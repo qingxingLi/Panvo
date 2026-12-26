@@ -39,6 +39,7 @@ function springValues(from,to,params,apply,done){
   return{cancel(){dead=true;if(raf)cancelAnimationFrame(raf)}};
 }
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function attachImeGuard(el){let composing=false,lastCompEnd=0;if(el&&typeof el.addEventListener==='function'){el.addEventListener('compositionstart',()=>{composing=true});el.addEventListener('compositionend',()=>{composing=false;lastCompEnd=Date.now()});}return e=>Boolean(e?.isComposing||e?.keyCode===229||composing||(Date.now()-lastCompEnd<500));}
 const SYS_TILE={
  'layout-grid':`<img class="ready" src="icons/sys/launchpad.png" alt="Launchpad" draggable="false">`,
  'store':`<img class="ready" src="icons/sys/store.png" alt="Web Store" draggable="false">`,

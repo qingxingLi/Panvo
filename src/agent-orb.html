@@ -1,0 +1,143 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;font-family:-apple-system,"SF Pro Text","PingFang SC",sans-serif}
+  html,body{width:100%;height:100%;overflow:hidden;background:transparent}
+  .pill{position:relative;width:100%;height:100%;border-radius:19px;cursor:pointer;
+    display:flex;align-items:center;gap:6px;padding:4px 11px 4px 4px;
+    background:rgba(58,54,48,.88);border:1px solid rgba(255,255,255,.22);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:opacity .18s ease,background .15s,transform .18s cubic-bezier(.22,1,.36,1)}
+  .pill:hover{background:rgba(68,64,58,.94)}
+  .pill.dimmed{opacity:.28}
+  .pill.dimmed:hover{opacity:.96}
+  .pill.pop{animation:orb-pop .24s cubic-bezier(.22,1,.36,1)}
+  @keyframes orb-pop{0%{opacity:0;transform:scale(.76) translateY(4px)}100%{opacity:1;transform:scale(1) translateY(0)}}
+  .pill.busy{border-color:rgba(96,165,250,.7)}
+  .orb-wrap{position:relative;width:30px;height:30px;flex:none}
+  .orb{width:30px;height:30px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.14)}
+  .orb img,.orb video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+  .orb .robot-svg{width:30px;height:30px;display:block}
+  .rh-float{animation:bob 3.2s ease-in-out infinite;transform-origin:210px 200px}
+  .rh-blink{animation:blink 3.8s ease-in-out infinite;transform-origin:210px 186px}
+  .rh-look{animation:look 6.4s ease-in-out infinite}
+  .rh-sheen{animation:sheen 4.6s ease-in-out infinite}
+  @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+  @keyframes blink{0%,44%,49%,86%,91%,100%{transform:scaleY(1)}46.5%,88.5%{transform:scaleY(.08)}}
+  @keyframes look{0%,20%,100%{transform:translateX(0)}32%,44%{transform:translateX(10px)}62%,74%{transform:translateX(-10px)}}
+  @keyframes sheen{0%,18%{transform:translateX(-220px) skewX(-20deg);opacity:0}26%{opacity:1}48%{transform:translateX(420px) skewX(-20deg);opacity:0}100%{transform:translateX(420px) skewX(-20deg);opacity:0}}
+  .badge{position:absolute;top:-2px;right:-3px;min-width:15px;height:15px;padding:0 4px;border-radius:8px;
+    background:#ff3b30;color:#fff;font-size:10px;font-weight:700;line-height:12px;
+    display:none;align-items:center;justify-content:center;
+    border:1.5px solid rgba(58,54,48,.94);pointer-events:none;z-index:2}
+  .badge.show{display:flex}
+  .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;position:relative}
+  .lbl-txt{display:inline-block;white-space:nowrap;transform:translateX(0);will-change:transform}
+  .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%)}
+  .pill:hover .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%)}
+  .pill:hover .lbl.overflow .lbl-txt{animation:orb-marquee var(--marquee-dur,4s) linear infinite}
+  @keyframes orb-marquee{0%,14%{transform:translateX(0)}72%,86%{transform:translateX(calc(-1 * var(--marquee-dist,0px)))}100%{transform:translateX(0)}}
+  @media (prefers-reduced-motion:reduce){
+    .rh-float,.rh-blink,.rh-look,.rh-sheen,.pill.pop,.pill:hover .lbl.overflow .lbl-txt{animation:none!important}
+  }
+</style>
+</head>
+<body>
+  <div class="pill" id="pill">
+    <div class="orb-wrap">
+      <div class="orb" id="orb"></div>
+      <span class="badge" id="badge"></span>
+    </div>
+    <span class="lbl" id="lbl"><span class="lbl-txt" id="lbl-txt">Panvo</span></span>
+  </div>
+  <script>
+    const pill = document.getElementById('pill');
+    const orb = document.getElementById('orb');
+    const lbl = document.getElementById('lbl');
+    const lblTxt = document.getElementById('lbl-txt');
+    const badge = document.getElementById('badge');
+    const robotHtml = '<svg class="robot-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 420"><defs><linearGradient id="rf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3F4754"/><stop offset="32%" stop-color="#1E242D"/><stop offset="70%" stop-color="#13171D"/><stop offset="100%" stop-color="#2E3540"/></linearGradient><linearGradient id="rs" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#F8FAFC"/><stop offset="55%" stop-color="#E2E8F0"/><stop offset="100%" stop-color="#CBD5E1"/></linearGradient><linearGradient id="re" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0F172A"/></linearGradient><linearGradient id="rsh" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#fff" stop-opacity="0"/><stop offset="50%" stop-color="#fff" stop-opacity=".45"/><stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient><clipPath id="rc"><rect x="81" y="131" width="258" height="138" rx="31"/></clipPath></defs><g class="rh-float"><rect x="72" y="122" width="276" height="156" rx="38" fill="url(#rs)" stroke="url(#rf)" stroke-width="11"/><rect x="82" y="132" width="256" height="136" rx="30" fill="none" stroke="#FFF" stroke-width="2.5" opacity=".78"/><g clip-path="url(#rc)"><g class="rh-look"><g class="rh-blink"><rect x="143" y="164" width="28" height="44" rx="14" fill="url(#re)"/><circle cx="152" cy="177" r="4.4" fill="#FFF" opacity=".94"/><rect x="249" y="164" width="28" height="44" rx="14" fill="url(#re)"/><circle cx="258" cy="177" r="4.4" fill="#FFF" opacity=".94"/></g></g><path d="M 181 226 Q 210 245 239 226" fill="none" stroke="#334155" stroke-width="8" stroke-linecap="round"/><rect class="rh-sheen" x="72" y="112" width="90" height="176" fill="url(#rsh)"/></g></g></svg>';
+    orb.innerHTML = robotHtml;
+    let lastAvatarKey = 'robot';
+    const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.__panvoAgentOrbPop = () => {
+      pill.classList.remove('pop');
+      void pill.offsetWidth;
+      pill.classList.add('pop');
+    };
+    const syncOverflow = () => {
+      const dist = Math.ceil(lblTxt.scrollWidth - lbl.clientWidth);
+      const isOver = dist > 1;
+      lbl.classList.toggle('overflow', isOver);
+      if (isOver) {
+        const shift = dist + 6;
+        const dur = Math.max(3.2, Math.min(12, shift / 28 + 1.8));
+        lbl.style.setProperty('--marquee-dist', shift + 'px');
+        lbl.style.setProperty('--marquee-dur', dur.toFixed(2) + 's');
+      } else {
+        lbl.style.removeProperty('--marquee-dist');
+        lbl.style.removeProperty('--marquee-dur');
+      }
+    };
+    window.addEventListener('resize', syncOverflow);
+    document.fonts?.ready?.then(syncOverflow).catch(() => {});
+    window.__panvoAgentOrbUpdate = (st) => {
+      if (!st) return;
+      const nextName = st.name || 'Panvo';
+      lblTxt.textContent = nextName;
+      pill.title = nextName;
+      requestAnimationFrame(syncOverflow);
+      pill.classList.toggle('busy', Boolean(st.busy));
+      pill.classList.toggle('dimmed', Boolean(st.dimmed));
+      const av = String(st.avatar || '');
+      const poster = String(st.avatarPoster || '');
+      const avKey = av + '|' + (reduceMotion() ? 'rm' : 'anim');
+      if (avKey !== lastAvatarKey) {
+        lastAvatarKey = avKey;
+        const isVid = /^file:\/\/[^\s"'<>]+\.(mp4|webm|mov)(\?|$)/i.test(av);
+        const isImg = /^data:image\//i.test(av) || /^file:\/\/[^\s"'<>]+\.(gif|webp|png|jpe?g)(\?|$)/i.test(av);
+        if (isVid) {
+          if (reduceMotion() && /^data:image\//i.test(poster)) {
+            orb.innerHTML = '<img src="' + poster.replace(/"/g, '&quot;') + '" alt="" draggable="false">';
+          } else {
+            const pAttr = /^data:image\//i.test(poster) ? ' poster="' + poster.replace(/"/g, '&quot;') + '"' : '';
+            orb.innerHTML = '<video src="' + av.replace(/"/g, '&quot;') + '"' + pAttr + ' autoplay loop muted playsinline disablepictureinpicture draggable="false"></video>';
+            const v = orb.querySelector('video');
+            if (v) v.play().catch(() => {});
+          }
+        } else if (isImg) {
+          orb.innerHTML = '<img src="' + av.replace(/"/g, '&quot;') + '" alt="" draggable="false">';
+        } else {
+          orb.innerHTML = robotHtml;
+        }
+      }
+      const n = Number(st.unreadCount) || 0;
+      if (n > 0) {
+        badge.textContent = n > 9 ? '9+' : String(n);
+        badge.classList.add('show');
+      } else {
+        badge.classList.remove('show');
+      }
+    };
+    let down = false;
+    const finish = () => {
+      if (!down) return;
+      down = false;
+      location.href = 'panvo-agent://orb-drag-end';
+    };
+    pill.addEventListener('dragstart', (e) => e.preventDefault());
+    pill.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      down = true;
+      try { pill.setPointerCapture(e.pointerId); } catch {}
+      location.href = 'panvo-agent://orb-drag-start';
+    });
+    pill.addEventListener('pointerup', finish);
+    pill.addEventListener('pointercancel', finish);
+    pill.addEventListener('lostpointercapture', finish);
+    window.addEventListener('blur', finish);
+  </script>
+</body>
+</html>

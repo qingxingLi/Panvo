@@ -67,7 +67,7 @@
             <input class="set-in" id="ag-cfg-apikey" type="password" autocomplete="off" placeholder="${escHtml(tr('agent.apiKeyPlaceholder'))}" style="width:186px">
             <button type="button" class="btn sm" id="ag-cfg-savekey">${escHtml(tr('common.save'))}</button>
             <button type="button" class="btn sm" id="ag-cfg-editkey" style="display:none">${escHtml(tr('agent.editApiKeyBtn'))}</button>
-            <button type="button" class="btn sm" id="ag-cfg-clearkey" style="display:none">${escHtml(tr('agent.resetApiKeyBtn'))}</button>
+            <button type="button" class="btn danger sm" id="ag-cfg-clearkey" style="display:none">${escHtml(tr('agent.resetApiKeyBtn'))}</button>
           </div>
         </div>
         <div class="setrow">
@@ -78,10 +78,13 @@
             <input class="set-in" id="ag-cfg-model" placeholder="${escHtml(tr('agent.modelPlaceholder'))}" style="display:none;width:168px">
           </div>
         </div>
-        <div class="setrow">
-          <span class="set-lbl">${escHtml(tr('agent.testConnection'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
-            <span class="set-val" id="ag-cfg-testres" style="max-width:260px"></span>
+        <div class="setrow" id="ag-cfg-test-row">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${escHtml(tr('agent.testConnection'))}</span>
+            <span class="set-sub ag-test-res" id="ag-cfg-testres"></span>
+          </div>
+          <div class="sp"></div>
+          <div class="set-ctl">
             <button type="button" class="btn sm" id="ag-cfg-testbtn">${escHtml(tr('agent.testConnection'))}</button>
           </div>
         </div>
@@ -119,6 +122,22 @@
         </div>
       </div>
 
+      <div class="set-sec">${escHtml(tr('agent.skillsSection'))}</div>
+      <div class="setgroup">
+        <div class="setrow">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${escHtml(tr('agent.skillsInstalledLabel'))}</span>
+            <span class="set-sub" id="ag-skills-stat">${escHtml(tr('agent.skillsEmpty'))}</span>
+          </div>
+          <div class="sp"></div>
+          <div class="set-ctl" style="gap:6px">
+            <button type="button" class="btn sm" id="ag-skill-new">${escHtml(tr('agent.skillNewBtn'))}</button>
+            <button type="button" class="btn pri sm" id="ag-skill-import">${escHtml(tr('agent.skillImportBtn'))}</button>
+          </div>
+        </div>
+        <div id="ag-skills-list"></div>
+      </div>
+
       <div class="set-sec">${escHtml(tr('agent.configBehaviorSection'))}</div>
       <div class="setgroup">
         <div class="setrow">
@@ -139,6 +158,14 @@
           <span class="set-lbl">${escHtml(tr('agent.autoAttachPageLabel'))}</span><div class="sp"></div>
           <div class="set-ctl"><div class="gswitch" id="ag-cfg-autoattach" role="switch" aria-checked="false"><i></i></div></div>
         </div>
+        <div class="setrow">
+          <span class="set-lbl">${escHtml(tr('agent.voiceAutoSpeakLabel'))}</span><div class="sp"></div>
+          <div class="set-ctl"><div class="gswitch" id="ag-cfg-voice-speak" role="switch" aria-checked="false"><i></i></div></div>
+        </div>
+        <div class="setrow">
+          <span class="set-lbl">${escHtml(tr('agent.voiceAutoSendLabel'))}</span><div class="sp"></div>
+          <div class="set-ctl"><div class="gswitch on" id="ag-cfg-voice-autosend" role="switch" aria-checked="true"><i></i></div></div>
+        </div>
         <div class="setrow link" id="ag-cfg-sc-row">
           <span class="set-lbl">${escHtml(tr('agent.wakeShortcutLabel'))}</span><div class="sp"></div>
           <div class="set-ctl"><kbd id="ag-cfg-sc-kbd">${escHtml(formatAccelDisplay(scVal))}</kbd><span class="chev">${svg('chevron-right', 15)}</span></div>
@@ -154,6 +181,8 @@
     let liveModels = null;
     let lastAgentCfg = null;
     let lastMemoryText = '';
+    let skillOpBusy = false;
+    const expandedSkillGroups = new Set();
 
     const syncProviderSelect = (cfg) => {
       const pSel = main.querySelector('#ag-cfg-provider-sel');
@@ -220,6 +249,267 @@
       }
     };
 
+    const getSkillGroupKey = (sk) => {
+      const src = String(sk?.source || '').trim();
+      const colonIdx = src.indexOf(':');
+      if (colonIdx > 0) {
+        const prefix = src.slice(0, colonIdx).trim();
+        if (prefix && prefix !== 'http' && prefix !== 'https') return prefix;
+      }
+      return '';
+    };
+
+    const formatSkillSourceLabel = (rawSource) => {
+      const src = String(rawSource || '').trim();
+      if (!src || src === 'manual') return tr('agent.skillSourceManual');
+      if (src === 'chat') return tr('agent.skillSourceChat');
+      if (src === 'local') return tr('agent.skillSourceLocal');
+      return src;
+    };
+
+    const renderSingleSkillRow = (sk, indented = false) => {
+      const on = sk.enabled !== false;
+      const sub = sk.description || (!indented ? formatSkillSourceLabel(sk.source) : '') || '';
+      const rowStyle = indented ? ' style="padding-left:22px"' : '';
+      return `<div class="setrow" data-skill-row="${escHtml(sk.id)}"${rowStyle}>
+        <div class="set-lbl-col" style="min-width:0;flex:1">
+          <span class="set-lbl">${escHtml(sk.name)}</span>
+          ${sub ? `<span class="set-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(sub)}</span>` : ''}
+        </div>
+        <div class="sp"></div>
+        <div class="set-ctl" style="gap:8px">
+          <div class="gswitch${on ? ' on' : ''}" data-skill-toggle="${escHtml(sk.id)}" role="switch" aria-checked="${String(on)}"><i></i></div>
+          <button type="button" class="btn danger sm" data-skill-del="${escHtml(sk.id)}">${escHtml(tr('agent.skillDeleteBtn'))}</button>
+        </div>
+      </div>`;
+    };
+
+    const refreshSkillsUI = async () => {
+      const r = await api.agentListSkills?.().catch(() => null);
+      if (!main.isConnected || !r?.ok) return;
+      const list = Array.isArray(r.skills) ? r.skills : [];
+      const stat = main.querySelector('#ag-skills-stat');
+      if (stat) {
+        const enabledCnt = list.filter(x => x && x.enabled !== false).length;
+        stat.textContent = list.length
+          ? tr('agent.skillsCount', { total: list.length, enabled: enabledCnt })
+          : tr('agent.skillsEmpty');
+      }
+      const box = main.querySelector('#ag-skills-list');
+      if (!box) return;
+      if (!list.length) {
+        box.innerHTML = '';
+        return;
+      }
+
+      // Group skills sharing the same repo/archive source prefix (when >= 2 skills)
+      const groupMap = new Map();
+      const order = [];
+      for (const sk of list) {
+        const key = getSkillGroupKey(sk);
+        if (key) {
+          if (!groupMap.has(key)) {
+            const grp = { type: 'group', key, items: [] };
+            groupMap.set(key, grp);
+            order.push(grp);
+          }
+          groupMap.get(key).items.push(sk);
+        } else {
+          order.push({ type: 'single', skill: sk });
+        }
+      }
+
+      box.innerHTML = order.map(entry => {
+        if (entry.type === 'single') return renderSingleSkillRow(entry.skill, false);
+        if (entry.items.length === 1) return renderSingleSkillRow(entry.items[0], false);
+        const grp = entry;
+        const isOpen = expandedSkillGroups.has(grp.key);
+        const enabledCnt = grp.items.filter(x => x && x.enabled !== false).length;
+        const anyOn = enabledCnt > 0;
+        const chevStyle = `display:inline-flex;transition:transform .18s ease;transform:rotate(${isOpen ? '90' : '0'}deg)`;
+        const childrenHtml = isOpen
+          ? `<div class="ag-skill-group-body" style="max-height:320px;overflow-y:auto;border-top:1px solid var(--line);background:var(--fill-subtle,rgba(128,128,128,.04))">${grp.items.map(sk => renderSingleSkillRow(sk, true)).join('')}</div>`
+          : '';
+        return `<div class="ag-skill-group" data-skill-group="${escHtml(grp.key)}">
+          <div class="setrow link" data-skill-group-header="${escHtml(grp.key)}" style="cursor:pointer">
+            <div class="set-lbl-col" style="min-width:0;flex:1">
+              <span class="set-lbl" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(grp.key)}</span>
+              <span class="set-sub">${escHtml(tr('agent.skillGroupSummary', { total: grp.items.length, enabled: enabledCnt }))}</span>
+            </div>
+            <div class="sp"></div>
+            <div class="set-ctl" style="gap:8px">
+              <div class="gswitch${anyOn ? ' on' : ''}" data-skill-group-toggle="${escHtml(grp.key)}" role="switch" aria-checked="${String(anyOn)}"><i></i></div>
+              <button type="button" class="btn danger sm" data-skill-group-del="${escHtml(grp.key)}">${escHtml(tr('agent.skillDeleteBtn'))}</button>
+              <span class="chev" style="${chevStyle}">${svg('chevron-right', 15)}</span>
+            </div>
+          </div>
+          ${childrenHtml}
+        </div>`;
+      }).join('');
+
+      box.querySelectorAll('[data-skill-group-header]').forEach(hdr => {
+        hdr.addEventListener('click', (e) => {
+          if (e.target.closest('[data-skill-group-toggle], [data-skill-group-del]')) return;
+          const key = hdr.getAttribute('data-skill-group-header');
+          if (!key) return;
+          if (expandedSkillGroups.has(key)) expandedSkillGroups.delete(key);
+          else expandedSkillGroups.add(key);
+          refreshSkillsUI();
+        });
+      });
+
+      box.querySelectorAll('[data-skill-group-toggle]').forEach(sw => {
+        sw.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          if (skillOpBusy) return;
+          const key = sw.getAttribute('data-skill-group-toggle');
+          const grp = groupMap.get(key);
+          if (!grp) return;
+          const nextOn = !sw.classList.contains('on');
+          skillOpBusy = true;
+          try {
+            const ids = grp.items.map(sk => sk.id).filter(Boolean);
+            await api.agentToggleSkill?.(ids, nextOn).catch(() => null);
+            await refreshSkillsUI();
+          } finally {
+            skillOpBusy = false;
+          }
+        });
+      });
+
+      box.querySelectorAll('[data-skill-group-del]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (skillOpBusy) return;
+          const key = btn.getAttribute('data-skill-group-del');
+          const grp = groupMap.get(key);
+          if (!grp) return;
+          const doDelGroup = async () => {
+            if (skillOpBusy) return;
+            skillOpBusy = true;
+            try {
+              const ids = grp.items.map(sk => sk.id).filter(Boolean);
+              const res = await api.agentDeleteSkill?.(ids).catch(() => null);
+              const deleted = res?.ok ? (Number(res.count) || ids.length) : 0;
+              expandedSkillGroups.delete(key);
+              await refreshSkillsUI();
+              if (deleted > 0 && typeof toast === 'function') {
+                toast(tr('agent.skillGroupDeletedToast', { count: deleted }));
+              }
+            } finally {
+              skillOpBusy = false;
+            }
+          };
+          if (typeof window.openSettingsSheet !== 'function') {
+            if (window.confirm(tr('agent.skillGroupDeleteConfirmDesc', { name: key, count: grp.items.length }))) doDelGroup();
+            return;
+          }
+          window.openSettingsSheet({
+            title: tr('agent.skillGroupDeleteConfirmTitle'),
+            bodyHtml: `<div style="font-size:13px;line-height:1.6;color:var(--fg)">${escHtml(tr('agent.skillGroupDeleteConfirmDesc', { name: key, count: grp.items.length }))}</div>`,
+            footHtml: `
+              <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.cancel'))}</button>
+              <button type="button" class="btn danger sm" id="sheet-skill-grp-del-confirm">${escHtml(tr('agent.skillDeleteBtn'))}</button>
+            `,
+            onMount: (sheetEl, close) => {
+              sheetEl.querySelector('#sheet-skill-grp-del-confirm')?.addEventListener('click', async () => {
+                await doDelGroup();
+                close();
+              });
+            },
+          });
+        });
+      });
+
+      box.querySelectorAll('[data-skill-toggle]').forEach(sw => {
+        sw.addEventListener('click', async () => {
+          if (skillOpBusy) return;
+          const id = sw.getAttribute('data-skill-toggle');
+          const nextOn = !sw.classList.contains('on');
+          skillOpBusy = true;
+          try {
+            const res = await api.agentToggleSkill?.(id, nextOn).catch(() => null);
+            if (res?.ok) await refreshSkillsUI();
+          } finally {
+            skillOpBusy = false;
+          }
+        });
+      });
+      box.querySelectorAll('[data-skill-del]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (skillOpBusy) return;
+          const id = btn.getAttribute('data-skill-del');
+          const target = list.find(x => x.id === id);
+          const doDel = async () => {
+            if (skillOpBusy) return;
+            skillOpBusy = true;
+            try {
+              const res = await api.agentDeleteSkill?.(id).catch(() => null);
+              if (res?.ok) {
+                await refreshSkillsUI();
+                if (typeof toast === 'function') toast(tr('agent.skillDeletedToast'));
+              }
+            } finally {
+              skillOpBusy = false;
+            }
+          };
+          if (typeof window.openSettingsSheet !== 'function') {
+            if (window.confirm(tr('agent.skillDeleteConfirmDesc', { name: target?.name || '' }))) doDel();
+            return;
+          }
+          window.openSettingsSheet({
+            title: tr('agent.skillDeleteConfirmTitle'),
+            bodyHtml: `<div style="font-size:13px;line-height:1.6;color:var(--fg)">${escHtml(tr('agent.skillDeleteConfirmDesc', { name: target?.name || '' }))}</div>`,
+            footHtml: `
+              <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.cancel'))}</button>
+              <button type="button" class="btn danger sm" id="sheet-skill-del-confirm">${escHtml(tr('agent.skillDeleteBtn'))}</button>
+            `,
+            onMount: (sheetEl, close) => {
+              sheetEl.querySelector('#sheet-skill-del-confirm')?.addEventListener('click', async () => {
+                await doDel();
+                close();
+              });
+            },
+          });
+        });
+      });
+    };
+
+    const openNewSkillSheet = () => {
+      if (typeof window.openSettingsSheet !== 'function') return;
+      window.openSettingsSheet({
+        title: tr('agent.skillNewSheetTitle'),
+        bodyHtml: `
+          <div style="display:flex;flex-direction:column;gap:10px">
+            <input class="set-in" id="sheet-skill-name" placeholder="${escHtml(tr('agent.skillNamePlaceholder'))}" style="width:100%;box-sizing:border-box">
+            <input class="set-in" id="sheet-skill-desc" placeholder="${escHtml(tr('agent.skillDescPlaceholder'))}" style="width:100%;box-sizing:border-box">
+            <textarea id="sheet-skill-body" placeholder="${escHtml(tr('agent.skillBodyPlaceholder'))}" style="min-height:180px"></textarea>
+          </div>`,
+        footHtml: `
+          <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.cancel'))}</button>
+          <button type="button" class="btn pri sm" id="sheet-skill-save">${escHtml(tr('agent.skillInstallBtn'))}</button>`,
+        onMount: (sheetEl, close) => {
+          const nameIn = sheetEl.querySelector('#sheet-skill-name');
+          const descIn = sheetEl.querySelector('#sheet-skill-desc');
+          const bodyIn = sheetEl.querySelector('#sheet-skill-body');
+          sheetEl.querySelector('#sheet-skill-save')?.addEventListener('click', async () => {
+            const content = String(bodyIn?.value || '').trim();
+            const name = String(nameIn?.value || '').trim();
+            const description = String(descIn?.value || '').trim();
+            const res = await api.agentInstallSkillText?.({ name, description, content }).catch(() => null);
+            if (res?.ok) {
+              await refreshSkillsUI();
+              if (typeof toast === 'function') toast(tr('agent.skillInstalledToast', { name: res.skill?.name || name }));
+              close();
+            } else if (typeof toast === 'function') {
+              toast(res?.error || tr('settings.actions.saveFailed'));
+            }
+          });
+          setTimeout(() => nameIn?.focus(), 40);
+        },
+      });
+    };
+
     const refreshMemoryUI = async () => {
       const r = await api.agentGetMemory?.().catch(() => null);
       if (!main.isConnected || !r?.ok) return;
@@ -239,11 +529,13 @@
       const heroName = main.querySelector('#ag-hero-name');
       const heroStatus = main.querySelector('#ag-hero-status');
       const avKind = cfg.assistantAvatar || 'robot';
-      const isCustomImg = typeof avKind === 'string' && avKind.startsWith('data:image/');
       if (heroAv) {
-        heroAv.innerHTML = isCustomImg
-          ? `<img src="${escHtml(avKind)}" alt="avatar">`
-          : (window.PanvoAgentUI?.avatarSvg?.(avKind) || window.PanvoAgentUI?.avatarSvg?.('robot') || '');
+        const nextHeroKey = `${avKind}|${cfg.assistantAvatarPoster || ''}`;
+        if (heroAv.dataset.avKey !== nextHeroKey) {
+          heroAv.dataset.avKey = nextHeroKey;
+          heroAv.innerHTML = window.PanvoAgentUI?.renderConfiguredAvatar?.(avKind, { poster: cfg.assistantAvatarPoster })
+            || window.PanvoAgentUI?.avatarSvg?.('robot') || '';
+        }
       }
       if (heroName) heroName.textContent = cfg.assistantName || 'Panvo AI';
       if (heroStatus) {
@@ -288,6 +580,8 @@
       const memSw = main.querySelector('#ag-cfg-memory');
       const streamSw = main.querySelector('#ag-cfg-stream');
       const autoSw = main.querySelector('#ag-cfg-autoattach');
+      const voiceSpeakSw = main.querySelector('#ag-cfg-voice-speak');
+      const voiceAutoSendSw = main.querySelector('#ag-cfg-voice-autosend');
       const tRng = main.querySelector('#ag-cfg-temp');
       if (memSw) {
         const on = cfg.memoryEnabled !== false;
@@ -303,6 +597,16 @@
         const on = Boolean(cfg.autoAttachPage);
         autoSw.classList.toggle('on', on);
         autoSw.setAttribute('aria-checked', String(on));
+      }
+      if (voiceSpeakSw) {
+        const on = Boolean(cfg.voiceAutoSpeak);
+        voiceSpeakSw.classList.toggle('on', on);
+        voiceSpeakSw.setAttribute('aria-checked', String(on));
+      }
+      if (voiceAutoSendSw) {
+        const on = cfg.voiceAutoSend !== false;
+        voiceAutoSendSw.classList.toggle('on', on);
+        voiceAutoSendSw.setAttribute('aria-checked', String(on));
       }
       if (tRng) tRng.value = String(cfg.temperature ?? 0.3);
     };
@@ -383,11 +687,67 @@
       });
     };
 
+    const captureCenterSquarePoster = (srcEl, width, height) => {
+      try {
+        const sz = 128;
+        const cv = document.createElement('canvas');
+        cv.width = sz;
+        cv.height = sz;
+        const c2 = cv.getContext('2d');
+        const w = Number(width) || 0;
+        const h = Number(height) || 0;
+        if (!c2 || !w || !h) return '';
+        const minSide = Math.min(w, h);
+        c2.drawImage(srcEl, (w - minSide) / 2, (h - minSide) / 2, minSide, minSide, 0, 0, sz, sz);
+        return cv.toDataURL('image/jpeg', 0.86);
+      } catch {
+        return '';
+      }
+    };
+
+    const extractVideoPoster = (blobUrl) => new Promise((resolve) => {
+      const vid = document.createElement('video');
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = 'auto';
+      let done = false;
+      const finish = (val) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch {}
+        resolve(val || '');
+      };
+      const timer = setTimeout(() => finish(''), 2500);
+      vid.addEventListener('loadeddata', () => {
+        const poster = captureCenterSquarePoster(vid, vid.videoWidth, vid.videoHeight);
+        finish(poster);
+      }, { once: true });
+      vid.addEventListener('error', () => finish(''), { once: true });
+      vid.src = blobUrl;
+    });
+
+    const extractImagePoster = (blobUrl) => new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(captureCenterSquarePoster(img, img.naturalWidth || img.width, img.naturalHeight || img.height));
+      img.onerror = () => resolve('');
+      img.src = blobUrl;
+    });
+
     const openProfileSheet = () => {
       if (typeof window.openSettingsSheet !== 'function') return;
       const avKind = lastAgentCfg?.assistantAvatar || 'robot';
-      const isCustomImg = typeof avKind === 'string' && avKind.startsWith('data:image/');
-      const avSvg = (k) => window.PanvoAgentUI?.avatarSvg?.(k) || '';
+      const avPoster = lastAgentCfg?.assistantAvatarPoster || '';
+      const isCustomAv = Boolean(window.PanvoAgentUI?.isCustomAvatarUrl?.(avKind));
+      const avSvg = (k, opts) => window.PanvoAgentUI?.avatarSvg?.(k, opts) || '';
+      const plusSvg = '<svg class="ag-av-plus-svg" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>';
+      let previewBlobUrl = '';
+      const revokePreview = () => {
+        if (previewBlobUrl) {
+          try { URL.revokeObjectURL(previewBlobUrl); } catch {}
+          previewBlobUrl = '';
+        }
+      };
       window.openSettingsSheet({
         title: tr('agent.profileSheetTitle'),
         bodyHtml: `
@@ -399,15 +759,15 @@
             <div>
               <div style="font-size:12px;color:var(--muted);margin-bottom:6px">${escHtml(tr('agent.assistantAvatarLabel'))}</div>
               <div class="ag-avatar-picker" style="display:flex;gap:10px">
-                <button type="button" class="ag-av-choice${!isCustomImg ? ' active' : ''}" id="sheet-av-robot">
+                <button type="button" class="ag-av-choice${!isCustomAv ? ' active' : ''}" id="sheet-av-robot">
                   <span class="ag-av-thumb">${avSvg('robot')}</span>
                   <span>${escHtml(tr('agent.defaultRobotAvatar'))}</span>
                 </button>
-                <button type="button" class="ag-av-choice${isCustomImg ? ' active' : ''}" id="sheet-av-upload">
-                  <span class="ag-av-thumb" id="sheet-av-thumb">${isCustomImg ? `<img class="ag-custom-av-img" src="${escHtml(avKind)}" alt="avatar">` : '+'}</span>
+                <button type="button" class="ag-av-choice${isCustomAv ? ' active' : ''}" id="sheet-av-upload">
+                  <span class="ag-av-thumb" id="sheet-av-thumb">${isCustomAv ? avSvg(avKind, { poster: avPoster }) : plusSvg}</span>
                   <span>${escHtml(tr('agent.uploadCustomAvatar'))}</span>
                 </button>
-                <input type="file" id="sheet-av-file" accept="image/*" style="display:none">
+                <input type="file" id="sheet-av-file" accept="image/*,video/mp4,video/webm,video/quicktime" style="display:none">
               </div>
             </div>
           </div>`,
@@ -417,28 +777,60 @@
           const nIn = sheetEl.querySelector('#sheet-ag-name');
           const fileIn = sheetEl.querySelector('#sheet-av-file');
           let nextAvatar = avKind;
+          let nextPoster = avPoster;
+          let pendingMedia = null;
           sheetEl.querySelector('#sheet-av-robot')?.addEventListener('click', () => {
             nextAvatar = 'robot';
+            nextPoster = '';
+            pendingMedia = null;
             sheetEl.querySelector('#sheet-av-robot')?.classList.add('active');
             sheetEl.querySelector('#sheet-av-upload')?.classList.remove('active');
           });
           sheetEl.querySelector('#sheet-av-upload')?.addEventListener('click', () => fileIn?.click());
-          fileIn?.addEventListener('change', () => {
+          fileIn?.addEventListener('change', async () => {
             const f = fileIn.files?.[0];
+            fileIn.value = '';
             if (!f) return;
+            const MAX_BYTES = 10 * 1024 * 1024;
+            if (f.size > MAX_BYTES) {
+              if (typeof toast === 'function') toast(tr('agent.avatarTooLarge'));
+              return;
+            }
+            const nameExt = (String(f.name || '').split('.').pop() || '').toLowerCase();
+            const mime = String(f.type || '').toLowerCase();
+            const isVideo = mime.startsWith('video/') || ['mp4', 'webm', 'mov'].includes(nameExt);
+            const isAnimatedImg = mime === 'image/gif' || mime === 'image/webp' || ['gif', 'webp'].includes(nameExt);
+            const isImage = mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(nameExt);
+            if (!isVideo && !isImage) {
+              if (typeof toast === 'function') toast(tr('agent.avatarUnsupported'));
+              return;
+            }
+            const thumb = sheetEl.querySelector('#sheet-av-thumb');
+            if (isVideo || isAnimatedImg) {
+              revokePreview();
+              previewBlobUrl = URL.createObjectURL(f);
+              const posterDataUrl = isVideo
+                ? await extractVideoPoster(previewBlobUrl)
+                : await extractImagePoster(previewBlobUrl);
+              pendingMedia = { file: f, mimeType: mime, ext: nameExt, posterDataUrl };
+              if (thumb) {
+                thumb.innerHTML = isVideo
+                  ? avSvg(`${previewBlobUrl}#video`, { poster: posterDataUrl })
+                  : `<img class="ag-custom-av-img" src="${escHtml(previewBlobUrl)}" alt="avatar">`;
+              }
+              sheetEl.querySelector('#sheet-av-robot')?.classList.remove('active');
+              sheetEl.querySelector('#sheet-av-upload')?.classList.add('active');
+              return;
+            }
             const reader = new FileReader();
             reader.onload = () => {
               const img = new Image();
               img.onload = () => {
-                const sz = 128;
-                const cv = document.createElement('canvas');
-                cv.width = sz;
-                cv.height = sz;
-                const c2 = cv.getContext('2d');
-                const minSide = Math.min(img.width, img.height);
-                c2.drawImage(img, (img.width - minSide) / 2, (img.height - minSide) / 2, minSide, minSide, 0, 0, sz, sz);
-                nextAvatar = cv.toDataURL('image/jpeg', 0.86);
-                const thumb = sheetEl.querySelector('#sheet-av-thumb');
+                const dataUrl = captureCenterSquarePoster(img, img.width, img.height);
+                if (!dataUrl) return;
+                pendingMedia = null;
+                nextAvatar = dataUrl;
+                nextPoster = '';
                 if (thumb) thumb.innerHTML = `<img class="ag-custom-av-img" src="${escHtml(nextAvatar)}" alt="avatar">`;
                 sheetEl.querySelector('#sheet-av-robot')?.classList.remove('active');
                 sheetEl.querySelector('#sheet-av-upload')?.classList.add('active');
@@ -446,15 +838,43 @@
               img.src = String(reader.result || '');
             };
             reader.readAsDataURL(f);
-            fileIn.value = '';
           });
           sheetEl.querySelector('#sheet-prof-save')?.addEventListener('click', async () => {
+            const saveBtn = sheetEl.querySelector('#sheet-prof-save');
             const nextName = String(nIn?.value || '').trim() || 'Panvo AI';
-            await saveAgentPatch({ assistantName: nextName, assistantAvatar: nextAvatar });
+            if (pendingMedia) {
+              if (saveBtn) saveBtn.disabled = true;
+              try {
+                const bytes = new Uint8Array(await pendingMedia.file.arrayBuffer());
+                const savedMedia = await api.agentSaveAvatarMedia?.({
+                  bytes,
+                  mimeType: pendingMedia.mimeType,
+                  ext: pendingMedia.ext,
+                  posterDataUrl: pendingMedia.posterDataUrl,
+                });
+                if (!savedMedia?.ok || !savedMedia.avatarUrl) {
+                  const msg = savedMedia?.errorCode === 'too_large'
+                    ? tr('agent.avatarTooLarge')
+                    : (savedMedia?.errorCode === 'unsupported' ? tr('agent.avatarUnsupported') : (savedMedia?.error || tr('settings.actions.saveFailed')));
+                  if (typeof toast === 'function') toast(msg);
+                  if (saveBtn) saveBtn.disabled = false;
+                  return;
+                }
+                nextAvatar = savedMedia.avatarUrl;
+                nextPoster = savedMedia.posterDataUrl || '';
+              } catch (err) {
+                if (typeof toast === 'function') toast(err?.message || tr('settings.actions.saveFailed'));
+                if (saveBtn) saveBtn.disabled = false;
+                return;
+              }
+            }
+            await saveAgentPatch({ assistantName: nextName, assistantAvatar: nextAvatar, assistantAvatarPoster: nextPoster });
+            revokePreview();
             close();
           });
           setTimeout(() => nIn?.focus(), 60);
         },
+        onClose: revokePreview,
       });
     };
 
@@ -532,7 +952,24 @@
         loadLiveModels(r.config);
       }
       refreshMemoryUI();
+      refreshSkillsUI();
     }).catch(() => {});
+
+    if (window._panvoAgSettingsCfgUnsub) {
+      try { window._panvoAgSettingsCfgUnsub(); } catch {}
+      window._panvoAgSettingsCfgUnsub = null;
+    }
+    if (typeof api.onAgentConfigUpdated === 'function') {
+      const offCfg = api.onAgentConfigUpdated(() => {
+        if (!main.isConnected) {
+          offCfg?.();
+          if (window._panvoAgSettingsCfgUnsub === offCfg) window._panvoAgSettingsCfgUnsub = null;
+          return;
+        }
+        refreshSkillsUI();
+      });
+      window._panvoAgSettingsCfgUnsub = offCfg;
+    }
 
     main.querySelector('#ag-avatar-trigger')?.addEventListener('click', openProfileSheet);
     main.querySelector('#ag-profile-edit-btn')?.addEventListener('click', openProfileSheet);
@@ -646,13 +1083,33 @@
       });
     });
 
-    main.querySelector('#ag-cfg-clearkey')?.addEventListener('click', async () => {
-      const r = await api.agentClearKey?.().catch(() => null);
-      if (r?.ok && r.config) {
-        syncAgentCfgUI(r.config);
-        window.panvoAgentSidebar?.refreshConfig?.();
-        if (typeof toast === 'function') toast(tr('agent.keyClearedToast'));
+    main.querySelector('#ag-cfg-clearkey')?.addEventListener('click', () => {
+      const doClear = async () => {
+        const r = await api.agentClearKey?.().catch(() => null);
+        if (r?.ok && r.config) {
+          syncAgentCfgUI(r.config);
+          window.panvoAgentSidebar?.refreshConfig?.();
+          if (typeof toast === 'function') toast(tr('agent.keyClearedToast'));
+        }
+      };
+      if (typeof window.openSettingsSheet !== 'function') {
+        if (window.confirm(tr('agent.resetApiKeyConfirmDesc'))) doClear();
+        return;
       }
+      window.openSettingsSheet({
+        title: tr('agent.resetApiKeyConfirmTitle'),
+        bodyHtml: `<div style="font-size:13px;line-height:1.6;color:var(--fg)">${escHtml(tr('agent.resetApiKeyConfirmDesc'))}</div>`,
+        footHtml: `
+          <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.cancel'))}</button>
+          <button type="button" class="btn danger sm" id="sheet-ag-clearkey-confirm">${escHtml(tr('agent.resetApiKeyConfirmBtn'))}</button>
+        `,
+        onMount: (box, close) => {
+          box.querySelector('#sheet-ag-clearkey-confirm')?.addEventListener('click', async () => {
+            await doClear();
+            close();
+          });
+        },
+      });
     });
 
     main.querySelector('#ag-cfg-testbtn')?.addEventListener('click', async () => {
@@ -696,6 +1153,23 @@
       saveAgentPatch({ memoryEnabled: !(lastAgentCfg?.memoryEnabled !== false) }, true);
     });
     main.querySelector('#ag-cfg-view-memory')?.addEventListener('click', openMemorySheet);
+    main.querySelector('#ag-skill-new')?.addEventListener('click', openNewSkillSheet);
+    main.querySelector('#ag-skill-import')?.addEventListener('click', async () => {
+      const res = await api.agentInstallSkillFile?.().catch(() => null);
+      if (res?.canceled) return;
+      if (res?.ok) {
+        await refreshSkillsUI();
+        if (typeof toast === 'function') {
+          if (res.batch && Number(res.count) > 1) {
+            toast(tr('agent.skillInstalledBatchToast', { count: res.count }));
+          } else {
+            toast(tr('agent.skillInstalledToast', { name: res.skill?.name || '' }));
+          }
+        }
+      } else if (typeof toast === 'function') {
+        toast(res?.error || tr('settings.actions.saveFailed'));
+      }
+    });
 
     const agTemp = main.querySelector('#ag-cfg-temp');
     if (agTemp) {
@@ -707,6 +1181,12 @@
     });
     main.querySelector('#ag-cfg-autoattach')?.addEventListener('click', () => {
       saveAgentPatch({ autoAttachPage: !lastAgentCfg?.autoAttachPage }, true);
+    });
+    main.querySelector('#ag-cfg-voice-speak')?.addEventListener('click', () => {
+      saveAgentPatch({ voiceAutoSpeak: !lastAgentCfg?.voiceAutoSpeak }, true);
+    });
+    main.querySelector('#ag-cfg-voice-autosend')?.addEventListener('click', () => {
+      saveAgentPatch({ voiceAutoSend: !(lastAgentCfg?.voiceAutoSend !== false) }, true);
     });
     main.querySelector('#ag-cfg-sc-row')?.addEventListener('click', openShortcutSheet);
   }

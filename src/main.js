@@ -765,6 +765,8 @@ app.whenReady().then(async () => {
       if (wl.some(w => host === w || host.endsWith('.' + w) || t.url.toLowerCase().includes(w))) continue;
       if (t.view && !t.view.webContents.isDestroyed()) {
         t.sleepingUrl = t.url;
+        t.sleepingTitle = t.title || '';
+        t.sleepingFavicon = t.favicon || '';
         t.sleeping = true;
         try { t.view.webContents.loadURL('about:blank'); } catch {}
         sleptThisTick++;

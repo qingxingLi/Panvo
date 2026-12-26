@@ -594,7 +594,8 @@ html[data-sweep]::view-transition-old(sweep-band){display:none}
 
 .ag-inline-av{width:32px;height:32px;border-radius:10px;border:1px solid rgba(15,23,42,.08);background:var(--fill);padding:0;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:transform .15s var(--spring),box-shadow .15s}
 .ag-inline-av:hover{transform:scale(1.05);box-shadow:0 3px 10px rgba(0,0,0,.12)}
-.ag-inline-av img{width:100%;height:100%;object-fit:cover;display:block}
+.ag-inline-av #ag-hero-av{width:100%;height:100%;display:inline-flex;align-items:center;justify-content:center}
+.ag-inline-av img,.ag-inline-av video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
 .ag-inline-av svg{width:22px;height:22px}
 .ag-inline-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#9ca3af;margin-right:5px;vertical-align:middle}
 .ag-inline-dot.ok{background:#34c759}

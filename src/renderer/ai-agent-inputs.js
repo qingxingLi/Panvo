@@ -4,6 +4,18 @@
 
   const MAX_ATTACHED_FILES = 6;
   const MAX_TEXT_FILE_CHARS = 8000;
+  const BINARY_ATTACHMENT_EXT_RE = /\.(?:pdf|zip|tar|gz|tgz|bz2|xz|7z|rar|exe|dll|so|dylib|dmg|pkg|msi|app|icns|ico|doc|docx|xls|xlsx|ppt|pptx|odt|ods|odp|epub|mobi|mp3|wav|ogg|flac|m4a|mp4|mov|avi|mkv|webm|wasm|bin|dat|sqlite|db)$/i;
+  const BINARY_ATTACHMENT_MIME_RE = /^(?:application\/(?:pdf|zip|x-zip|x-rar|x-7z|x-tar|gzip|octet-stream|msword|vnd\.ms-|vnd\.openxmlformats-)|audio\/|video\/)/i;
+
+  function isBinaryAttachmentFile(file) {
+    if (!file) return false;
+    const type = String(file.type || '').trim();
+    if (/^image\//i.test(type)) return false;
+    if (type && BINARY_ATTACHMENT_MIME_RE.test(type)) return true;
+    const name = String(file.name || '').trim();
+    if (name && BINARY_ATTACHMENT_EXT_RE.test(name)) return true;
+    return false;
+  }
 
   function extractPastedImages(clipboardData) {
     if (!clipboardData) return [];
@@ -32,10 +44,15 @@
     return `screenshot-${stamp}${idx > 0 ? `-${idx + 1}` : ''}.${ext}`;
   }
 
-  function readSingleFile(file, idx, fromPaste = false) {
+  function readSingleFile(file, idx, fromPaste = false, onUnsupportedFile = null) {
     return new Promise((resolve) => {
       if (!file) { resolve(null); return; }
       const isImg = /^image\//i.test(file.type || '');
+      if (!isImg && isBinaryAttachmentFile(file)) {
+        onUnsupportedFile?.(file);
+        resolve(null);
+        return;
+      }
       const reader = new FileReader();
       reader.onerror = () => resolve(null);
       if (isImg) {
@@ -50,11 +67,17 @@
         reader.readAsDataURL(file);
       } else {
         reader.onload = () => {
+          const rawText = String(reader.result || '');
+          if (/\x00/.test(rawText.slice(0, 2048))) {
+            onUnsupportedFile?.(file);
+            resolve(null);
+            return;
+          }
           resolve({
             name: file.name || `file-${idx + 1}.txt`,
             kind: 'file',
             size: file.size || 0,
-            text: String(reader.result || '').slice(0, MAX_TEXT_FILE_CHARS),
+            text: rawText.slice(0, MAX_TEXT_FILE_CHARS),
           });
         };
         reader.readAsText(file);
@@ -66,13 +89,25 @@
     const maxFiles = Math.max(1, Number(opts.maxFiles) || MAX_ATTACHED_FILES);
     const remaining = Math.max(0, maxFiles - Number(existingCount || 0));
     if (!remaining) return [];
-    const list = Array.from(fileList || []).slice(0, remaining);
-    if (!list.length) return [];
-    const results = await Promise.all(list.map((f, idx) => readSingleFile(f, idx, Boolean(opts.fromPaste))));
+    const onUnsupported = typeof opts.onUnsupportedFile === 'function' ? opts.onUnsupportedFile : null;
+    const candidates = [];
+    for (const f of Array.from(fileList || [])) {
+      if (!f) continue;
+      if (!/^image\//i.test(f.type || '') && isBinaryAttachmentFile(f)) {
+        onUnsupported?.(f);
+        continue;
+      }
+      candidates.push(f);
+      if (candidates.length >= remaining) break;
+    }
+    if (!candidates.length) return [];
+    const results = await Promise.all(
+      candidates.map((f, idx) => readSingleFile(f, idx, Boolean(opts.fromPaste), onUnsupported))
+    );
     return results.filter(Boolean);
   }
 
-  function bindPasteAndDrop({ host, input, getAttachedCount, onFilesAdded, tr, escHtml }) {
+  function bindPasteAndDrop({ host, input, getAttachedCount, onFilesAdded, onToast, tr, escHtml }) {
     if (input && input.dataset.pasteWired !== '1') {
       input.dataset.pasteWired = '1';
       input.addEventListener('paste', async (ev) => {
@@ -147,7 +182,10 @@
       const files = ev.dataTransfer?.files;
       if (!files || !files.length) return;
       const curCount = typeof getAttachedCount === 'function' ? getAttachedCount() : 0;
-      const added = await readFilesAsAttachments(files, curCount, { fromPaste: false });
+      const added = await readFilesAsAttachments(files, curCount, {
+        fromPaste: false,
+        onUnsupportedFile: (f) => onToast?.(tr('agent.unsupportedBinaryFile', { name: f?.name || 'file' })),
+      });
       if (added.length) onFilesAdded?.(added);
     });
   }
@@ -332,6 +370,7 @@
 
   const exported = {
     MAX_ATTACHED_FILES,
+    isBinaryAttachmentFile,
     extractPastedImages,
     readFilesAsAttachments,
     bindPasteAndDrop,

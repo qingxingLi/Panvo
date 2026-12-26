@@ -224,6 +224,7 @@ const localNetDesc = 'Panvo 需要访问本地网络以打开局域网内的 NAS
 plistSet('NSLocalNetworkUsageDescription', localNetDesc);
 plistSet('NSCameraUsageDescription', 'Panvo 需要访问摄像头以支持网页视频通话或拍照。');
 plistSet('NSMicrophoneUsageDescription', 'Panvo 需要访问麦克风以支持网页语音通话或录音。');
+plistSet('NSSpeechRecognitionUsageDescription', 'Panvo 需要访问系统语音识别以支持内置 AI 助手语音输入与语音对话。');
 plistSet('NSAudioCaptureUsageDescription', 'Panvo 需要访问音频捕获以支持网页录制或语音通话。');
 plistSet('NSBluetoothAlwaysUsageDescription', 'Panvo 需要访问蓝牙以连接网页蓝牙设备。');
 plistSet('NSBluetoothPeripheralUsageDescription', 'Panvo 需要访问蓝牙以连接网页蓝牙外设。');

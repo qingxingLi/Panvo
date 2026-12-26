@@ -153,6 +153,7 @@ function wireAddrAutocomplete(W,pill){
   pill._acWired=true;
   const addr=pill.querySelector('.addr');
   if(!addr)return;
+  const isAddrIme=attachImeGuard(addr);
   let acDebounce=null;
   addr.addEventListener('input',()=>{
     clearTimeout(acDebounce);
@@ -162,7 +163,7 @@ function wireAddrAutocomplete(W,pill){
   });
   pill.addEventListener('keydown',e=>{
     if(e.target!==addr)return;
-    if(e.isComposing||e.keyCode===229)return;
+    if(e.isComposing||e.keyCode===229||isAddrIme(e))return;
     const drop=$('#sh-drop');
     const isOpen=!!(drop?.classList.contains('show')&&drop.dataset.mode==='addr'&&activeAddrAc?.W===W);
     if(e.key==='ArrowDown'){

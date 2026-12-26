@@ -391,6 +391,18 @@ function dlIconName(name){
   if(['mp4','mov','mkv','webm','avi','mp3','wav','flac','m4a','aac'].includes(ext))return 'play-circle';
   return 'file';
 }
+function truncateDlFilename(name,maxLen=44){
+  const raw=String(name||'');
+  if(raw.length<=maxLen||maxLen<10)return raw;
+  const dot=raw.lastIndexOf('.');
+  const hasExt=dot>0&&dot<raw.length-1&&(raw.length-dot)<=9;
+  const ext=hasExt?raw.slice(dot):'';
+  const stem=hasExt?raw.slice(0,dot):raw;
+  const budget=maxLen-ext.length-1;
+  if(budget<=4)return raw.slice(0,Math.max(3,maxLen-1))+'…';
+  const head=Math.ceil(budget*0.62),tail=Math.max(2,budget-head);
+  return `${stem.slice(0,head)}…${stem.slice(-tail)}${ext}`;
+}
 function downloadsHTML(list){
   return list.map(d=>{
     const isPaused=d.state==='paused'||!!d.paused;
@@ -422,7 +434,7 @@ function downloadsHTML(list){
     return `<div class="dl-row" data-id="${esc(d.id)}">
       <div class="dl-ic ${icCls}">${svg(isDone?dlIconName(d.name):isPaused?'pause-circle':isProg?'file-down':'alert-circle',18)}</div>
       <div style="min-width:0;flex:1">
-        <div style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(d.name)}">${esc(d.name)}</div>
+        <div style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(d.name)}">${esc(truncateDlFilename(d.name,44))}</div>
         <div class="dl-meta">
           ${tagText?`<span class="dl-tag ${tagCls}">${esc(tagText)}</span>`:''}
           <span>${szText}</span>

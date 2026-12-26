@@ -3067,6 +3067,18 @@ test('MCP L1 action cache security: partition isolation, strict drift check, iso
       assert.equal(clearRes.clearedActionCache, 1);
       assert.equal(mcp.actionCache.get('https://example.com/user/12345', 'click', '关注', { scope: 'persist:ai_client_a' }), null);
       assert.ok(mcp.actionCache.get('https://example.com/user/12345', 'click', '关注', { scope: 'persist:ai_client_b' }), 'other partition cache must remain intact');
+
+      // Unified clearAiContainerData() (no partition arg) clears all AI partitions including built-in agent & MCP clients
+      mcp.actionCache.recordSuccess('https://example.com/user/12345', 'click', '关注', {
+        scope: 'persist:panvo_ai_agent',
+        selector: 'button.follow',
+      });
+      const clearAllRes = await mcp.clearAiContainerData();
+      assert.equal(clearAllRes.ok, true);
+      assert.ok(clearAllRes.partitions.includes('persist:panvo_ai_agent'));
+      assert.ok(clearAllRes.partitions.includes('persist:ai_client_b'));
+      assert.equal(mcp.actionCache.get('https://example.com/user/12345', 'click', '关注', { scope: 'persist:ai_client_b' }), null);
+      assert.equal(mcp.actionCache.get('https://example.com/user/12345', 'click', '关注', { scope: 'persist:panvo_ai_agent' }), null);
       if (process.platform !== 'win32') {
         assert.equal(fs.statSync(mcpCacheFile).mode & 0o777, 0o600);
       }
@@ -3362,6 +3374,7 @@ test('panvo_agent call chain: drawer zoom=1 guard, sleeping drawer click/scroll 
       mcp: {
         enabled: true,
         token: 'master-agent-test-token',
+        defaultWindowLocation: 'drawer',
         clients: [
           { id: 'other-bot', name: 'OtherBot', token: 'tok-other-bot', scopes: ['read', 'interact'], enabled: true },
         ],

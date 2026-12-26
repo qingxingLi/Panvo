@@ -1,0 +1,265 @@
+'use strict';
+
+// Panvo Built-in AI Assistant — System Speech-to-Text Bridge
+// macOS: spawns native SFSpeechRecognizer helper (src/native/panvo_mac_speech)
+// Windows: uses built-in PowerShell System.Speech.Recognition engine
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+function normalizeSpeechLocale(raw) {
+  const s = String(raw || '').trim();
+  if (/^zh[-_]?(tw|hk|mo|hant)/i.test(s)) return 'zh-TW';
+  if (/^zh/i.test(s)) return 'zh-CN';
+  if (/^en/i.test(s)) return 'en-US';
+  return 'zh-CN';
+}
+
+function resolveMacHelperPath(baseDir = __dirname) {
+  const candidates = [
+    path.join(baseDir, '..', 'native', 'panvo_mac_speech'),
+    path.join(process.cwd(), 'src', 'native', 'panvo_mac_speech'),
+  ];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) return p;
+    } catch {}
+  }
+  return '';
+}
+
+function buildWindowsSpeechScript(locale) {
+  const culture = normalizeSpeechLocale(locale);
+  return [
+    '$ErrorActionPreference = "Stop"',
+    'try {',
+    '  Add-Type -AssemblyName System.Speech',
+    `  $ci = New-Object System.Globalization.CultureInfo("${culture}")`,
+    '  try { $rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine($ci) } catch { $rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine }',
+    '  $rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))',
+    '  $rec.SetInputToDefaultAudioDevice()',
+    '  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+    '  $ready = @{ type = "ready"; locale = $rec.RecognizerInfo.Culture.Name } | ConvertTo-Json -Compress',
+    '  Write-Output $ready',
+    '  [Console]::Out.Flush()',
+    '  while ($true) {',
+    '    $res = $rec.Recognize((New-Object TimeSpan(0,0,12)))',
+    '    if ($res -ne $null -and $res.Text) {',
+    '      $ev = @{ type = "partial"; text = $res.Text } | ConvertTo-Json -Compress',
+    '      Write-Output $ev',
+    '      [Console]::Out.Flush()',
+    '    }',
+    '  }',
+    '} catch {',
+    '  $err = @{ type = "error"; code = "unavailable"; message = $_.Exception.Message } | ConvertTo-Json -Compress',
+    '  Write-Output $err',
+    '  [Console]::Out.Flush()',
+    '  exit 1',
+    '}',
+  ].join('\n');
+}
+
+function createAgentVoiceManager({ emitEvent = () => {}, platform = process.platform, helperPath = '' } = {}) {
+  let activeProc = null;
+  let activeSessionId = 0;
+  let startSeq = 0;
+  let stdoutBuf = '';
+  let lastText = '';
+
+  function getCapabilities() {
+    if (platform === 'darwin') {
+      const bin = helperPath || resolveMacHelperPath();
+      return {
+        sttSupported: Boolean(bin),
+        ttsSupported: true,
+        platform,
+        engine: 'macos-speech',
+        hasNativeHelper: Boolean(bin),
+      };
+    }
+    if (platform === 'win32') {
+      return {
+        sttSupported: true,
+        ttsSupported: true,
+        platform,
+        engine: 'windows-speech',
+        hasNativeHelper: false,
+      };
+    }
+    return {
+      sttSupported: false,
+      ttsSupported: true,
+      platform,
+      engine: 'unsupported',
+      hasNativeHelper: false,
+    };
+  }
+
+  function killActive(silent = false) {
+    const proc = activeProc;
+    const sid = activeSessionId;
+    activeProc = null;
+    stdoutBuf = '';
+    if (proc) {
+      try { proc.kill('SIGTERM'); } catch {}
+      setTimeout(() => {
+        try { if (proc.exitCode === null && !proc.killed) proc.kill('SIGKILL'); } catch {}
+      }, 450);
+      if (!silent) {
+        emitEvent({ type: 'stopped', sessionId: sid, text: lastText });
+      }
+    }
+    return { ok: true, text: lastText };
+  }
+
+  function killActiveAndWait(silent = true) {
+    const proc = activeProc;
+    const sid = activeSessionId;
+    activeProc = null;
+    stdoutBuf = '';
+    if (!proc || proc.exitCode !== null) {
+      return Promise.resolve();
+    }
+    if (!silent) {
+      emitEvent({ type: 'stopped', sessionId: sid, text: lastText });
+    }
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(termTimer);
+        clearTimeout(hardTimer);
+        resolve();
+      };
+      proc.once('exit', finish);
+      try { proc.kill('SIGTERM'); } catch { finish(); return; }
+      const termTimer = setTimeout(() => {
+        try { if (proc.exitCode === null) proc.kill('SIGKILL'); } catch {}
+      }, 320);
+      const hardTimer = setTimeout(finish, 460);
+    });
+  }
+
+  async function start(opts = {}) {
+    const mySeq = ++startSeq;
+    await killActiveAndWait(true);
+    if (mySeq !== startSeq) {
+      return { ok: false, errorCode: 'SUPERSEDED', error: 'Voice start superseded' };
+    }
+
+    const caps = getCapabilities();
+    if (!caps.sttSupported) {
+      return { ok: false, errorCode: 'UNSUPPORTED', error: 'System speech recognition is not available on this platform.' };
+    }
+
+    const locale = normalizeSpeechLocale(opts.locale || 'zh-CN');
+    activeSessionId += 1;
+    const sid = activeSessionId;
+    lastText = '';
+    stdoutBuf = '';
+
+    let proc = null;
+    try {
+      if (platform === 'darwin') {
+        const bin = helperPath || resolveMacHelperPath();
+        proc = spawn(bin, ['--locale', locale], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      } else if (platform === 'win32') {
+        const script = buildWindowsSpeechScript(locale);
+        proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+        });
+      }
+    } catch (err) {
+      console.warn('[agent-voice] spawn failed:', err?.message || err);
+      return { ok: false, errorCode: 'SPAWN_FAILED', error: err?.message || String(err) };
+    }
+
+    if (!proc) {
+      return { ok: false, errorCode: 'SPAWN_FAILED', error: 'Unable to start speech helper' };
+    }
+
+    activeProc = proc;
+    let maxRms = 0;
+    let levelFrames = 0;
+    let stderrTail = '';
+    console.info(`[agent-voice] start sid=${sid} locale=${locale} engine=${caps.engine}`);
+
+    proc.stdout?.on('data', (chunk) => {
+      if (sid !== activeSessionId) return;
+      stdoutBuf += String(chunk || '');
+      let nl = stdoutBuf.indexOf('\n');
+      while (nl !== -1) {
+        const line = stdoutBuf.slice(0, nl).trim();
+        stdoutBuf = stdoutBuf.slice(nl + 1);
+        if (line) {
+          try {
+            const ev = JSON.parse(line);
+            if (ev && typeof ev === 'object') {
+              if (ev.type === 'level') {
+                levelFrames += 1;
+                const r = Number(ev.rms) || 0;
+                if (r > maxRms) maxRms = r;
+              } else if (ev.type === 'ready') {
+                console.info(`[agent-voice] ready sid=${sid} locale=${ev.locale || locale} rate=${ev.sampleRate || 0} ch=${ev.channels || 0} onDevice=${Boolean(ev.onDeviceSupported)}`);
+              } else if (ev.type === 'error') {
+                console.warn(`[agent-voice] error sid=${sid} code=${ev.code || ''} msg=${String(ev.message || '').slice(0, 240)}`);
+              } else if ((ev.type === 'partial' || ev.type === 'final') && typeof ev.text === 'string') {
+                lastText = ev.text;
+              }
+              emitEvent({ ...ev, sessionId: sid });
+            }
+          } catch {}
+        }
+        nl = stdoutBuf.indexOf('\n');
+      }
+    });
+
+    proc.stderr?.on('data', (chunk) => {
+      const s = String(chunk || '').trim();
+      if (s) stderrTail = (stderrTail + ' ' + s).trim().slice(-320);
+    });
+
+    proc.on('error', (err) => {
+      if (sid !== activeSessionId) return;
+      activeProc = null;
+      console.warn(`[agent-voice] proc error sid=${sid}:`, err?.message || err);
+      emitEvent({ type: 'error', sessionId: sid, code: 'spawn_error', message: err?.message || String(err) });
+    });
+
+    proc.on('exit', (code) => {
+      if (sid !== activeSessionId) return;
+      activeProc = null;
+      console.info(`[agent-voice] exit sid=${sid} code=${code ?? 0} frames=${levelFrames} maxRms=${maxRms.toFixed(4)} textLen=${lastText.length}${stderrTail ? ' stderr=' + stderrTail : ''}`);
+      emitEvent({ type: 'stopped', sessionId: sid, code: code ?? 0, text: lastText });
+    });
+
+    return { ok: true, sessionId: sid, locale, engine: caps.engine };
+  }
+
+  function stop() {
+    startSeq += 1;
+    return killActive(false);
+  }
+
+  function isActive() {
+    return Boolean(activeProc);
+  }
+
+  return {
+    getCapabilities,
+    start,
+    stop,
+    isActive,
+  };
+}
+
+module.exports = {
+  normalizeSpeechLocale,
+  resolveMacHelperPath,
+  createAgentVoiceManager,
+};

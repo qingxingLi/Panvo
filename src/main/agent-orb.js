@@ -173,6 +173,8 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
   let busy = false;
   let dimmed = false;
   let activeDragTimer = null;
+  let activeDragStartBounds = null;
+  let activeDragWasTiled = false;
   let orbDragTimer = null;
   let orbDragOrigin = null;
   let orbDragged = false;
@@ -286,6 +288,24 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
     try { ctx.saveStoreSoon?.() || ctx.saveStore?.(); } catch {}
   }
 
+  function getOtherOrbRects() {
+    const rects = [];
+    try {
+      const others = ctx.getMuseOverlayViews?.() || [];
+      for (const v of others) {
+        if (!v || v === orbView || !isAlive(v)) continue;
+        const rb = v.getBounds?.();
+        if (!rb || rb.width <= 0 || rb.height <= 0) continue;
+        if (rb.width <= 220 && rb.height <= 80) rects.push(rb);
+      }
+    } catch {}
+    return rects;
+  }
+
+  function rectsOverlap(a, b, gap = 6) {
+    return !(a.x + a.width + gap <= b.x || b.x + b.width + gap <= a.x || a.y + a.height + gap <= b.y || b.y + b.height + gap <= a.y);
+  }
+
   function getOrbBounds() {
     if (!ctx.win || ctx.win.isDestroyed()) return { x: 12, y: 120, width: ORB_W, height: ORB_H };
     const b = ctx.win.getContentBounds();
@@ -298,12 +318,23 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
     const saved = loadSavedOrbPos();
     const rawX = saved ? saved.x : Math.max(12, b.width - w - 12);
     const rawY = saved ? saved.y : Math.max(44, Math.min(maxY, Math.round(b.height * 0.34)));
-    return {
-      x: Math.max(minX, Math.min(maxX, Math.round(rawX))),
-      y: Math.max(minY, Math.min(maxY, Math.round(rawY))),
-      width: w,
-      height: h,
-    };
+    let x = Math.max(minX, Math.min(maxX, Math.round(rawX)));
+    let y = Math.max(minY, Math.min(maxY, Math.round(rawY)));
+    const others = getOtherOrbRects();
+    for (let pass = 0; pass < 4 && others.length; pass++) {
+      const hit = others.find((r) => rectsOverlap({ x, y, width: w, height: h }, r, 4));
+      if (!hit) break;
+      const aboveY = hit.y - h - 8;
+      const belowY = hit.y + hit.height + 8;
+      if (aboveY >= minY) {
+        y = aboveY;
+      } else if (belowY <= maxY) {
+        y = belowY;
+      } else {
+        x = Math.max(minX, hit.x - w - 8);
+      }
+    }
+    return { x, y, width: w, height: h };
   }
 
   function getPanelBounds() {
@@ -352,7 +383,9 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       orbReady = true;
       pushOrbState();
     });
-    orbView.webContents.loadURL(buildOrbHtml()).catch(() => {});
+    orbView.webContents.loadFile(path.join(__dirname, '..', 'agent-orb.html')).catch(() => {
+      orbView.webContents.loadURL(buildOrbHtml()).catch(() => {});
+    });
     return orbView;
   }
 
@@ -430,6 +463,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
     const payload = {
       name: cfg.assistantName || 'Panvo',
       avatar: cfg.assistantAvatar || 'robot',
+      avatarPoster: cfg.assistantAvatarPoster || '',
       unreadCount,
       busy,
       dimmed,
@@ -468,11 +502,16 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       const ov = ensureOrbView();
       const wasOrbVisible = orbVisible;
       orbVisible = true;
+      const ob = getOrbBounds();
+      console.info('[agent-orb] syncViews showOrb', { ob, orbReady });
       try {
         ctx.win.contentView.addChildView(ov);
         ov.setVisible(true);
-        ov.setBounds(getOrbBounds());
-      } catch {}
+        ov.setBounds(ob);
+        try { ov.setBorderRadius?.(19); } catch {}
+      } catch (err) {
+        console.error('[agent-orb] showOrb failed:', err?.message || err);
+      }
       pushOrbState();
       if (!wasOrbVisible && orbReady && isAlive(ov)) {
         ov.webContents.executeJavaScript('window.__panvoAgentOrbPop?.()').catch(() => {});
@@ -538,10 +577,10 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
   }
 
   function toggleAll() {
-    if (!enabled || (!panelVisible && !orbVisible)) {
-      openPanel();
+    if (panelVisible) {
+      minimizePanel();
     } else {
-      closeAll();
+      openPanel();
     }
   }
 
@@ -589,6 +628,8 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       stopDragTimer();
       const startCursor = screen.getCursorScreenPoint();
       const startBounds = panelView.getBounds();
+      activeDragStartBounds = { ...startBounds };
+      activeDragWasTiled = panelTiled;
       activeDragTimer = setInterval(() => {
         if (!panelView || !panelVisible || !ctx.win || ctx.win.isDestroyed()) { stopDragTimer(); return; }
         const cur = screen.getCursorScreenPoint();
@@ -599,15 +640,24 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
         const ny = Math.max(PANEL_TOP_MIN, Math.min(Math.max(PANEL_TOP_MIN, b.height - startBounds.height - PANEL_BOTTOM_MARGIN), startBounds.y + dy));
         try { panelView.setBounds({ x: Math.round(nx), y: Math.round(ny), width: startBounds.width, height: startBounds.height }); } catch {}
       }, 16);
+    } else if (action === 'drag-cancel') {
+      stopDragTimer();
+      if (panelView && activeDragStartBounds) {
+        try { panelView.setBounds(activeDragStartBounds); } catch {}
+      }
+      activeDragStartBounds = null;
     } else if (action === 'drag-end') {
       stopDragTimer();
+      activeDragStartBounds = null;
       if (panelView) savePanelBounds(panelView.getBounds());
     } else if (action === 'resize-start' && panelView && ctx.win && !ctx.win.isDestroyed()) {
       stopDragTimer();
+      activeDragWasTiled = panelTiled;
       panelTiled = false;
       const dir = String(data?.dir || '');
       const startCursor = screen.getCursorScreenPoint();
       const startBounds = panelView.getBounds();
+      activeDragStartBounds = { ...startBounds };
       activeDragTimer = setInterval(() => {
         if (!panelView || !panelVisible || !ctx.win || ctx.win.isDestroyed()) { stopDragTimer(); return; }
         const cur = screen.getCursorScreenPoint();
@@ -615,7 +665,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
         const dy = cur.y - startCursor.y;
         const b = ctx.win.getContentBounds();
         const minW = 320, minH = 380;
-        const maxW = Math.max(minW, Math.min(720, b.width - 24));
+        const maxW = Math.max(minW, Math.min(720, Math.floor(b.width * 0.8), b.width - 24));
         const maxBottom = Math.max(PANEL_TOP_MIN + minH, b.height - PANEL_BOTTOM_MARGIN);
         const maxRight = b.width - 12;
         let left = startBounds.x, top = startBounds.y;
@@ -628,8 +678,34 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
           panelView.setBounds({ x: Math.round(left), y: Math.round(top), width: Math.round(right - left), height: Math.round(bottom - top) });
         } catch {}
       }, 16);
+    } else if (action === 'resize-cancel') {
+      stopDragTimer();
+      panelTiled = activeDragWasTiled;
+      if (panelView && activeDragStartBounds) {
+        try { panelView.setBounds(activeDragStartBounds); } catch {}
+      }
+      activeDragStartBounds = null;
+      try { panelView?.webContents?.send('agent-panel-sync', { open: panelVisible, tiled: panelTiled }); } catch {}
+    } else if (action === 'resize-reset' && panelView && ctx.win && !ctx.win.isDestroyed()) {
+      stopDragTimer();
+      activeDragStartBounds = null;
+      panelTiled = false;
+      const b = ctx.win.getContentBounds();
+      const maxH = Math.max(380, b.height - PANEL_TOP_MIN - PANEL_BOTTOM_MARGIN);
+      const w = Math.max(320, Math.min(PANEL_DEF_W, b.width - 24));
+      const h = Math.max(380, Math.min(maxH, PANEL_DEF_H));
+      const cur = panelView.getBounds();
+      const anchorRight = cur.x + cur.width;
+      const anchorBottom = cur.y + cur.height;
+      const x = Math.max(12, Math.min(b.width - w - 12, Math.round(anchorRight - w)));
+      const y = Math.max(PANEL_TOP_MIN, Math.min(b.height - h - PANEL_BOTTOM_MARGIN, Math.round(anchorBottom - h)));
+      const nextBounds = { x, y, width: w, height: h };
+      try { panelView.setBounds(nextBounds); } catch {}
+      savePanelBounds(nextBounds);
+      try { panelView?.webContents?.send('agent-panel-sync', { open: panelVisible, tiled: panelTiled }); } catch {}
     } else if (action === 'resize-end') {
       stopDragTimer();
+      activeDragStartBounds = null;
       if (panelView) savePanelBounds(panelView.getBounds());
     } else if (action === 'refresh-config') {
       pushOrbState();

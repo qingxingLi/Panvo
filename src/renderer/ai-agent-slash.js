@@ -73,6 +73,13 @@
     let open = false;
     let items = [];
     let activeIdx = 0;
+    let composing = false;
+    let lastCompEnd = 0;
+    if (input && typeof input.addEventListener === 'function') {
+      input.addEventListener('compositionstart', () => { composing = true; });
+      input.addEventListener('compositionend', () => { composing = false; lastCompEnd = Date.now(); });
+    }
+    const isSlashIme = (ev) => Boolean(ev?.isComposing || ev?.keyCode === 229 || composing || (Date.now() - lastCompEnd < 500));
 
     function render() {
       if (!menuEl) return;
@@ -172,7 +179,7 @@
         close();
         return true;
       }
-      if ((ev.key === 'Enter' || ev.key === 'Tab') && !ev.shiftKey && !ev.isComposing) {
+      if ((ev.key === 'Enter' || ev.key === 'Tab') && !ev.shiftKey && !ev.isComposing && !isSlashIme(ev)) {
         ev.preventDefault();
         executeItem(items[activeIdx] || items[0]);
         return true;

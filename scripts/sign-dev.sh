@@ -63,7 +63,7 @@ if [ -d "$APP/Contents/Frameworks" ]; then
     codesign "${SIGN_ARGS[@]}" "$item"
   done
 fi
-find "$APP/Contents/Resources/app/src" -name "*.node" -type f 2>/dev/null | while read -r bin; do
+find "$APP/Contents/Resources/app/src" \( -name "*.node" -o -name "panvo_mac_speech" \) -type f 2>/dev/null | while read -r bin; do
   codesign "${SIGN_ARGS[@]}" "$bin"
 done
 

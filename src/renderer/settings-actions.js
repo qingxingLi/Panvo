@@ -613,6 +613,29 @@ function wireSettingsPane(body){
   if(setTab==='ai'&&!setSearchQuery.trim()){
     window.wireMuseSettingsPane?.(main,body);
     window.wirePanvoAgentSettings?.(main,body,switchSettingsTab);
+    const agEntrySt=main.querySelector('#ag-entry-status');
+    if(window._panvoAiEntryCfgUnsub){try{window._panvoAiEntryCfgUnsub();}catch{}window._panvoAiEntryCfgUnsub=null;}
+    if(agEntrySt){
+      const syncAgEntrySt=()=>{
+        api.agentGetConfig?.().then(r=>{
+          if(!agEntrySt.isConnected||!r?.ok)return;
+          const cfg=r.config||{};
+          const ready=Boolean(cfg.hasApiKey||cfg.keyRequired===false);
+          agEntrySt.textContent=ready?t('agent.statusConnected',{model:cfg.model||''}):t('agent.statusUnconfiguredShort');
+        }).catch(()=>{});
+      };
+      syncAgEntrySt();
+      if(typeof api.onAgentConfigUpdated==='function'){
+        window._panvoAiEntryCfgUnsub=api.onAgentConfigUpdated(()=>{
+          if(!agEntrySt.isConnected){
+            try{window._panvoAiEntryCfgUnsub?.();}catch{}
+            window._panvoAiEntryCfgUnsub=null;
+            return;
+          }
+          syncAgEntrySt();
+        });
+      }
+    }
     let lastMcpState=null;
     const buildStdioCfg=(st,tok,srvName)=>JSON.stringify({
       mcpServers:{
@@ -642,7 +665,7 @@ function wireSettingsPane(body){
     const renderMcpStatus=st=>{
       lastMcpState=st;
       if(store?.settings)store.settings.mcp={...(store.settings.mcp||{}),enabled:!!st.enabled,allowEval:!!st.allowEval,confirmDangerousActions:st.confirmDangerousActions!==false,port:st.configuredPort||st.port||19527,idleCloseMin:st.idleCloseMin,defaultWindowLocation:st.defaultWindowLocation||'desktop',token:st.token,aiDownloadDir:st.aiDownloadDir||''};
-      const enEl=main.querySelector('#mcp-enable'),stEl=main.querySelector('#mcp-status-val');
+      const enEl=main.querySelector('#mcp-enable'),stEl=main.querySelector('#mcp-status-val'),mcpEntryEl=main.querySelector('#mcp-entry-status');
       const tokEl=main.querySelector('#mcp-token-txt'),dlEl=main.querySelector('#mcp-dl-dir');
       const cntEl=main.querySelector('#mcp-ai-cnt'),cliCntEl=main.querySelector('#mcp-clients-cnt'),winsEl=main.querySelector('#mcp-ai-wins'),idleEl=main.querySelector('#mcp-idle-close'),locEl=main.querySelector('#mcp-default-location');
       if(enEl){enEl.classList.toggle('on',!!st.enabled);enEl.setAttribute('aria-checked',String(!!st.enabled));}
@@ -653,6 +676,11 @@ function wireSettingsPane(body){
         if(st.lastError)stEl.innerHTML=`<span style="color:#ff3b30">${esc(st.lastError)}</span>`;
         else if(st.running)stEl.innerHTML=`<span style="color:#16a34a">${esc(t('settings.actions.mcpRunning'))}</span>`;
         else stEl.textContent=t('settings.actions.mcpStopped');
+      }
+      if(mcpEntryEl){
+        if(st.lastError)mcpEntryEl.innerHTML=`<span style="color:#ff3b30">${esc(st.lastError)}</span>`;
+        else if(st.running)mcpEntryEl.innerHTML=`<span style="color:#16a34a">${esc(t('settings.actions.mcpRunning'))}</span>`;
+        else mcpEntryEl.textContent=t('settings.actions.mcpStopped');
       }
       if(tokEl)tokEl.textContent=st.token?t('settings.ai.tokenGenerated'):'—';
       updateCfgCode();
@@ -749,6 +777,24 @@ function wireSettingsPane(body){
       }
     };
     api.mcpStatus?.().then(st=>{if(st&&main.isConnected)renderMcpStatus(st)}).catch(()=>{});
+    window._mcpAiPaneLiveRefresh=()=>{
+      if(!main.isConnected)return;
+      if(!main.querySelector('#mcp-ai-cnt')&&!main.querySelector('#mcp-ai-wins')&&!main.querySelector('#mcp-entry-status'))return;
+      clearTimeout(window._mcpAiPaneLiveTimer);
+      window._mcpAiPaneLiveTimer=setTimeout(()=>{
+        if(!main.isConnected)return;
+        api.mcpStatus?.().then(st=>{if(st&&main.isConnected)renderMcpStatus(st);}).catch(()=>{});
+      },180);
+    };
+    if(!window._mcpAiPaneEventWired){
+      window._mcpAiPaneEventWired=true;
+      api.onMcpEvent?.(d=>{
+        if(!d||!d.type)return;
+        if(d.type==='ai-window-opened'||d.type==='ai-window-closed'||d.type==='ai-window-updated'||d.type==='ai-window-location'||d.type==='ai-window-mode'||d.type==='takeover-requested'||d.type==='takeover-resolved'){
+          window._mcpAiPaneLiveRefresh?.();
+        }
+      });
+    }
     const enSw=main.querySelector('#mcp-enable');
     if(enSw)enSw.onclick=async()=>{
       const next=!enSw.classList.contains('on');

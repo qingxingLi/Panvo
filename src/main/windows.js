@@ -290,7 +290,7 @@ function initWindows(ctx) {
       zoom: initZoom, effectiveZoom: initZoom, autoFit: isAi ? true : (pref.autoFit !== false),
       aiNormalZoom: 1, aiAutoFit: true, pipContentW: 0,
       muted: isAi ? false : !!pref.muted, audible: false,
-      incognito: isIncog, profileId: profId, aiManaged: isAi, lastActiveAt: Date.now(), sleeping: false, sleepingUrl: '',
+      incognito: isIncog, profileId: profId, aiManaged: isAi, lastActiveAt: Date.now(), sleeping: false, sleepingUrl: '', sleepingTitle: '', sleepingFavicon: '',
       siteKey: initialKey, visible: false, bounds: null, cssKeys: [], fitTimer: null,
       hiddenGateway: initHiddenGateway, _musePendingBlank: !!opts?.musePendingBlank, _museWantReveal: !!opts?.museWantReveal, _museWantAiWindow: !!opts?.museWantAiWindow,
     };
@@ -328,6 +328,14 @@ function initWindows(ctx) {
     try { wc.setBackgroundThrottling(false); } catch {}
     const sync = () => {
       const raw = wc.getURL();
+      if (t.sleeping && (!raw || raw === 'about:blank')) {
+        if (t.sleepingUrl) t.url = t.sleepingUrl;
+        if (t.sleepingTitle) t.title = t.sleepingTitle;
+        if (t.sleepingFavicon) t.favicon = t.sleepingFavicon;
+        t.loading = false;
+        ctx.sendState();
+        return;
+      }
       t.url = raw.startsWith('data:text/html') && t.failedUrl ? t.failedUrl : raw;
       if (!raw.startsWith('data:text/html')) t.failedUrl = '';
       t.title = wc.getTitle() || t.url || '新窗口';
@@ -354,6 +362,7 @@ function initWindows(ctx) {
       ctx.sendState();
     });
     wc.on('did-start-loading', () => {
+      if (t.sleeping) return;
       t.loading = true;
       try { wc.setBackgroundThrottling(false); } catch {}
       ctx.sendState();
@@ -458,7 +467,7 @@ function initWindows(ctx) {
       }
       sync();
       if (t.aiManaged) syncAiPipWheelGuard(t);
-      if (!t.incognito && !t.hiddenGateway) ctx.addHistory(u, wc.getTitle(), { aiManaged: !!t.aiManaged, aiClientName: t.aiOwnerClientName || '', profileId: t.profileId || '' });
+      if (!t.incognito && !t.hiddenGateway && !(t.sleeping && (!u || u === 'about:blank'))) ctx.addHistory(u, wc.getTitle(), { aiManaged: !!t.aiManaged, aiClientName: t.aiOwnerClientName || '', profileId: t.profileId || '' });
     });
     wc.on('update-target-url', (_e, targetUrl) => {
       updateLinkPreview(id, targetUrl);
@@ -472,6 +481,7 @@ function initWindows(ctx) {
     });
     if (!t.aiManaged) ctx.attachBadgeHooks(wc, t, () => t.siteKey, () => ctx.focusedId === id && ctx.win && !ctx.win.isDestroyed() && ctx.win.isFocused());
     wc.on('page-title-updated', (e, title) => {
+      if (t.sleeping && (!title || title === 'about:blank')) return;
       t.title = title;
       if (!t.incognito) {
         if (!t.aiManaged) {
@@ -485,6 +495,7 @@ function initWindows(ctx) {
       ctx.sendState();
     });
     wc.on('page-favicon-updated', (e, f) => {
+      if (t.sleeping) return;
       const score = u => { const m = String(u).match(/(\d{2,4})x\1|sz=(\d+)|size=(\d+)/); return m ? +(m[1]||m[2]||m[3]) : (/apple-touch/.test(u) ? 180 : /\.svg/.test(u) ? 512 : 32); };
       const sorted = [...(f||[])].sort((a,b)=>score(b)-score(a));
       t.favicon = sorted[0] || ''; ctx.sendState();
@@ -1072,6 +1083,16 @@ function initWindows(ctx) {
     const t = ctx.wins.get(id);
     const wc = t?.view?.webContents;
     if (!t || !wc || wc.isDestroyed()) return;
+    if (t.sleeping && t.sleepingUrl) {
+      const wakeUrl = t.sleepingUrl;
+      t.sleeping = false;
+      t.sleepingUrl = '';
+      t.sleepingTitle = '';
+      t.sleepingFavicon = '';
+      t.lastActiveAt = Date.now();
+      wc.loadURL(wakeUrl).catch(() => {});
+      return;
+    }
     const raw = wc.getURL() || '';
     if (raw.startsWith('data:text/html') && t.failedUrl) {
       t._allowCrossNavUntil = Date.now() + 2500;
@@ -1749,7 +1770,7 @@ function initWindows(ctx) {
 
   function raiseSystemOverlays() {
     if (!ctx.win || ctx.win.isDestroyed()) return;
-    const overlays = [ctx.edgeView, ctx.linkPreviewView, ctx.findView, ctx.popView, ctx.pwdPromptView, ...(ctx.getAgentOverlayViews?.() || []), ...(ctx.getMuseOverlayViews?.() || []), ctx.switcherView, ctx.dockTipView, ctx.toastView, ctx.museAlertView, ctx.themeSweepView].filter(Boolean);
+    const overlays = [ctx.edgeView, ctx.linkPreviewView, ctx.findView, ctx.popView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ...(ctx.getAgentOverlayViews?.() || []), ctx.switcherView, ctx.dockTipView, ctx.toastView, ctx.museAlertView, ctx.themeSweepView].filter(Boolean);
     if (!overlays.length) return;
     const overlaySet = new Set(overlays);
     const children = ctx.win.contentView.children || [];

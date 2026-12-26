@@ -429,7 +429,8 @@ function renderClockCard(card){
     });
     const inpS=card.querySelector('.wt-in');
     if(inpS){
-      inpS.onkeydown=e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter')submitTodo(inpS);else if(e.key==='Escape'){clockAddingS=false;renderClockCard(card)}};
+      const isTodoSIme=attachImeGuard(inpS);
+      inpS.onkeydown=e=>{if(e.isComposing||e.keyCode===229||isTodoSIme(e))return;if(e.key==='Enter')submitTodo(inpS);else if(e.key==='Escape'){clockAddingS=false;renderClockCard(card)}};
       card.querySelector('.wt-addbtn')?.addEventListener('click',e=>{e.stopPropagation();submitTodo(inpS)});
     }
     card.querySelector('.wt-chk')?.addEventListener('click',e=>{
@@ -498,7 +499,7 @@ function renderClockCard(card){
     store.todos=store.todos.filter(x=>x.id!==id);
     save();renderClockCard(card);
   });
-  if(inp)inp.onkeydown=e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter')submitTodo(inp)};
+  if(inp){const isTodoIme=attachImeGuard(inp);inp.onkeydown=e=>{if(e.isComposing||e.keyCode===229||isTodoIme(e))return;if(e.key==='Enter')submitTodo(inp)};}
 }
 async function refreshCalendar(force){
   try{
@@ -1192,7 +1193,8 @@ $('#wsm-sadd').onclick=()=>{
   save();refreshAllWorkspaceCards();renderWorkspaceModal();
   toast(t('widgets.ws.addedSiteToast',{site:finalName,group:cur.name}));
 };
-$('#wsm-surl').onkeydown=e=>{if(e.key==='Enter')$('#wsm-sadd').click()};
+const wsmSurl=$('#wsm-surl');const isWsmIme=attachImeGuard(wsmSurl);
+if(wsmSurl)wsmSurl.onkeydown=e=>{if(e.key==='Enter'&&!isWsmIme(e))$('#wsm-sadd').click()};
 $('#wsm-done').onclick=()=>closeModal('#wsmodal');
 $('#wsmodal').addEventListener('click',e=>{if(e.target.id==='wsmodal')closeModal('#wsmodal')});
 function renderRecentCard(card){
@@ -1391,7 +1393,8 @@ $('#city-save').onclick=async()=>{
   await refreshWeatherFor(activeWeatherWidget,true);
   toast(city?t('widgets.weather.citySwitched',{city}):t('widgets.weather.cityAuto'));
 };
-$('#city-in').onkeydown=e=>{if(e.key==='Enter')$('#city-save').click()};
+const cityIn=$('#city-in');const isCityIme=attachImeGuard(cityIn);
+if(cityIn)cityIn.onkeydown=e=>{if(e.key==='Enter'&&!isCityIme(e))$('#city-save').click()};
 $('#citymodal').addEventListener('click',e=>{if(e.target.id==='citymodal')closeModal('#citymodal')});
 
 let cmdItems=[],cmdIdx=0;
@@ -1505,9 +1508,10 @@ $('#cmd-tabs')?.querySelectorAll('.cmd-tab').forEach(b=>b.onclick=()=>{
   cmdTab=b.dataset.ct;syncCmdTabs();buildCmdList($('#cmd-in').value);$('#cmd-in').focus();
 });
 $('#cmd-esc')?.addEventListener('click',()=>closeModal('#cmdmodal'));
-$('#cmd-in').oninput=e=>buildCmdList(e.target.value);
-$('#cmd-in').onkeydown=e=>{
-  if(e.isComposing||e.keyCode===229)return;
+const cmdIn=$('#cmd-in');const isCmdIme=attachImeGuard(cmdIn);
+cmdIn.oninput=e=>buildCmdList(e.target.value);
+cmdIn.onkeydown=e=>{
+  if(e.isComposing||e.keyCode===229||isCmdIme(e))return;
   if(e.key==='Tab'){e.preventDefault();cmdTab=CMD_TABS[(CMD_TABS.indexOf(cmdTab)+1)%CMD_TABS.length];syncCmdTabs();buildCmdList($('#cmd-in').value)}
   else if(e.key==='ArrowDown'){e.preventDefault();if(cmdItems.length){cmdIdx=(cmdIdx+1)%cmdItems.length;syncCmdActive()}}
   else if(e.key==='ArrowUp'){e.preventDefault();if(cmdItems.length){cmdIdx=(cmdIdx-1+cmdItems.length)%cmdItems.length;syncCmdActive()}}

@@ -186,10 +186,15 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeListener('muse-setup-event', h);
   },
   focusDesktop: () => ipcRenderer.send('desktop:focus'),
-  onMcpEvent: fn => ipcRenderer.on('mcp-event', (e, d) => fn(d)),
+  onMcpEvent: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('mcp-event', h);
+    return () => ipcRenderer.removeListener('mcp-event', h);
+  },
   agentGetUiPrefs: () => ipcRenderer.invoke('agent:get-ui-prefs'),
   agentGetConfig: () => ipcRenderer.invoke('agent:get-config'),
   agentSaveConfig: patch => ipcRenderer.invoke('agent:save-config', patch),
+  agentSaveAvatarMedia: payload => ipcRenderer.invoke('agent:save-avatar-media', payload),
   agentClearKey: () => ipcRenderer.invoke('agent:clear-key'),
   agentTestConnection: override => ipcRenderer.invoke('agent:test-connection', override),
   agentListModels: override => ipcRenderer.invoke('agent:list-models', override),
@@ -202,6 +207,11 @@ contextBridge.exposeInMainWorld('api', {
   agentGetMemory: () => ipcRenderer.invoke('agent:get-memory'),
   agentSaveMemory: content => ipcRenderer.invoke('agent:save-memory', content),
   agentClearMemory: () => ipcRenderer.invoke('agent:clear-memory'),
+  agentListSkills: () => ipcRenderer.invoke('agent:list-skills'),
+  agentInstallSkillFile: () => ipcRenderer.invoke('agent:install-skill-file'),
+  agentInstallSkillText: payload => ipcRenderer.invoke('agent:install-skill-text', payload),
+  agentToggleSkill: (id, enabled) => ipcRenderer.invoke('agent:toggle-skill', id, Boolean(enabled)),
+  agentDeleteSkill: id => ipcRenderer.invoke('agent:delete-skill', id),
   agentFeedCurrentPage: () => ipcRenderer.invoke('agent:feed-current-page'),
   agentListFeedablePages: () => ipcRenderer.invoke('agent:list-feedable-pages'),
   agentFeedPages: winIds => ipcRenderer.invoke('agent:feed-pages', winIds),
@@ -210,6 +220,9 @@ contextBridge.exposeInMainWorld('api', {
   agentExportMarkdown: payload => ipcRenderer.invoke('agent:export-markdown', payload),
   agentSendMessage: payload => ipcRenderer.invoke('agent:send-message', payload),
   agentStop: runId => ipcRenderer.invoke('agent:stop', runId),
+  agentVoiceCapabilities: () => ipcRenderer.invoke('agent:voice-capabilities'),
+  agentVoiceStart: opts => ipcRenderer.invoke('agent:voice-start', opts),
+  agentVoiceStop: () => ipcRenderer.invoke('agent:voice-stop'),
   agentSyncOrb: payload => ipcRenderer.send('agent:sync-orb', payload),
   agentPanelAction: (action, data) => ipcRenderer.send('agent:panel-action', action, data),
   setSystemAppActive: active => ipcRenderer.send('orb:sys-app-active', Boolean(active)),
@@ -247,6 +260,11 @@ contextBridge.exposeInMainWorld('api', {
     const h = (_e, d) => fn(d);
     ipcRenderer.on('agent-event', h);
     return () => ipcRenderer.removeListener('agent-event', h);
+  },
+  onAgentVoiceEvent: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('agent-voice-event', h);
+    return () => ipcRenderer.removeListener('agent-voice-event', h);
   },
   checkUpdate: opts => ipcRenderer.invoke('app:check-update', opts),
   getUpdateState: () => ipcRenderer.invoke('app:update-state'),

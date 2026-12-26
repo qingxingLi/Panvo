@@ -2308,7 +2308,7 @@ function createMcpManager(deps) {
         t.aiPartition = client.partition;
         if (client.profileId) t.profileId = client.profileId;
         if (wantAlias) t.aiAlias = wantAlias;
-        const initLocation = windowSurface.initAiWindowSurface(t, client.clientId === 'panvo_agent' ? { location: 'drawer' } : {});
+        const initLocation = windowSurface.initAiWindowSurface(t, {});
         touchAiWin(t);
         const initZoom = t.aiPip ? calcPipZoom(t, t.bounds?.width) : (t.aiNormalZoom || 1);
         t.zoom = initZoom; t.effectiveZoom = initZoom;
@@ -4571,10 +4571,10 @@ function createMcpManager(deps) {
     if (typeof patch.aiDownloadDir === 'string') cfg.aiDownloadDir = patch.aiDownloadDir.trim();
     saveStore();
     if (cfg.enabled !== prevEnabled || cfg.port !== prevPort || (cfg.enabled && !server)) {
-      if (cfg.enabled) { await start(); ensureIdleSweep(); } else { stopIdleSweep(); await stop(); }
-    } else if (cfg.enabled) {
-      ensureIdleSweep();
+      if (cfg.enabled) { await start(); } else { await stop(); }
     }
+    if (Number(cfg.idleCloseMin) > 0) ensureIdleSweep();
+    else stopIdleSweep();
     return getStatus();
   }
 
@@ -4653,14 +4653,45 @@ function createMcpManager(deps) {
     return { ok: true, status: getStatus() };
   }
 
-  async function clearAiContainerData(partition = AI_PARTITION) {
-    const targetPartition = partition || AI_PARTITION;
-    const ses = session.fromPartition(targetPartition);
-    await ses.clearStorageData();
-    await ses.clearCache();
-    const clearedCache = actionCache.clear({ scope: targetPartition });
+  async function clearAiContainerData(partition = null) {
+    if (typeof partition === 'string' && partition.trim() && partition.trim() !== 'all') {
+      const targetPartition = partition.trim();
+      const ses = session.fromPartition(targetPartition);
+      await ses.clearStorageData();
+      await ses.clearCache();
+      const clearedCache = actionCache.clear({ scope: targetPartition });
+      actionCache.flushSync();
+      return { ok: true, partitions: [targetPartition], clearedActionCache: clearedCache.cleared };
+    }
+    const partitions = new Set([AI_PARTITION, 'persist:panvo_ai_agent', 'persist:cayo_prof_muse']);
+    const cfg = getConfig();
+    for (const c of (cfg.clients || [])) {
+      if (c?.partition) partitions.add(String(c.partition).trim());
+    }
+    const profiles = Array.isArray(getStore?.()?.profiles) ? getStore().profiles : [];
+    for (const p of profiles) {
+      if (p && (p.kind === 'ai' || p.id === 'muse')) {
+        const part = p.partition || (p.id ? `persist:cayo_prof_${p.id}` : '');
+        if (part) partitions.add(String(part).trim());
+      }
+    }
+    for (const [, tw] of wins.entries()) {
+      if (tw?.aiManaged && tw.aiPartition) partitions.add(String(tw.aiPartition).trim());
+    }
+    let totalClearedCache = 0;
+    const clearedList = [];
+    for (const part of partitions) {
+      if (!part) continue;
+      try {
+        const ses = session.fromPartition(part);
+        await ses.clearStorageData?.();
+        await ses.clearCache?.();
+        clearedList.push(part);
+      } catch {}
+      totalClearedCache += (actionCache.clear({ scope: part })?.cleared || 0);
+    }
     actionCache.flushSync();
-    return { ok: true, clearedActionCache: clearedCache.cleared };
+    return { ok: true, partitions: clearedList, clearedActionCache: totalClearedCache };
   }
 
   function getAuditLogs(filter = {}) {
@@ -4895,7 +4926,7 @@ function createMcpManager(deps) {
 
   return {
     AI_PARTITION,
-    start: async () => { const r = await _origStart(); if (server) ensureIdleSweep(); return r; },
+    start: async () => { const r = await _origStart(); if (Number(getConfig().idleCloseMin) > 0) ensureIdleSweep(); return r; },
     stop: async () => { stopIdleSweep(); aiNotify.closeAll(); return _origStop(); },
     getStatus,
     updateConfig,

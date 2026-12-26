@@ -37,6 +37,11 @@
       chevronDown: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 7.8L10 12.6l4.8-4.8"/></svg>',
       externalLink: '<svg viewBox="0 0 20 20" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 4.5h4v4M15.5 4.5l-6.5 6.5M14.5 11.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>',
       export: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5v8.5M6.8 6.8L10 3.5l3.2 3.3"/><path d="M4.5 12.5v2.8a1.2 1.2 0 0 0 1.2 1.2h8.6a1.2 1.2 0 0 0 1.2-1.2v-2.8"/></svg>',
+      quote: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 9.5h4v4.5h-4zM4.5 9.5c0-2.5 1.4-4 3.5-4.5M11.5 9.5h4v4.5h-4zM11.5 9.5c0-2.5 1.4-4 3.5-4.5"/></svg>',
+      mic: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="7.5" y="3.2" width="5" height="8.6" rx="2.5"/><path d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.2M7.6 17.2h4.8"/></svg>',
+      voiceCall: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M4 8.5v3M7 6v8M10 4v12M13 6.5v7M16 8.5v3"/></svg>',
+      volume: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 8h2.8l3.6-3.2v10.4L6.6 12H3.8a.8.8 0 0 1-.8-.8V8.8a.8.8 0 0 1 .8-.8z"/><path d="M13 7.5a3.5 3.5 0 0 1 0 5M15.2 5.6a6.2 6.2 0 0 1 0 8.8"/></svg>',
+      volumeStop: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="9" height="9" rx="2" fill="currentColor"/></svg>',
     };
     return map[name] || '';
   }
@@ -101,16 +106,41 @@
     </svg>`;
   }
 
-  function renderConfiguredAvatar(kind) {
-    if (typeof kind === 'string' && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(kind)) {
+  function isVideoAvatarUrl(kind) {
+    if (typeof kind !== 'string') return false;
+    return /^(file|blob):\/\/[^\s"'<>]+\.(mp4|webm|mov)(\?|$)/i.test(kind) || /^blob:[^\s"'<>]+#video$/i.test(kind);
+  }
+
+  function isCustomAvatarUrl(kind) {
+    if (typeof kind !== 'string') return false;
+    return /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(kind)
+      || /^file:\/\/[^\s"'<>]+\.(mp4|webm|mov|gif|webp|png|jpe?g)(\?|$)/i.test(kind)
+      || /^blob:/i.test(kind);
+  }
+
+  function renderConfiguredAvatar(kind, opts = {}) {
+    const poster = typeof opts?.poster === 'string' && /^data:image\//i.test(opts.poster) ? opts.poster : '';
+    const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    if (isVideoAvatarUrl(kind)) {
+      if ((opts?.staticOnly || reduceMotion) && poster) {
+        return `<img class="ag-custom-av-img" src="${poster.replace(/"/g, '&quot;')}" alt="avatar">`;
+      }
+      const cleanSrc = kind.replace(/#video$/i, '').replace(/"/g, '&quot;');
+      const posterAttr = poster ? ` poster="${poster.replace(/"/g, '&quot;')}"` : '';
+      return `<video class="ag-custom-av-img ag-custom-av-video" src="${cleanSrc}"${posterAttr} autoplay loop muted playsinline disablepictureinpicture></video>`;
+    }
+    if (isCustomAvatarUrl(kind)) {
+      if (opts?.staticOnly && poster && /\.gif(\?|$)/i.test(kind)) {
+        return `<img class="ag-custom-av-img" src="${poster.replace(/"/g, '&quot;')}" alt="avatar">`;
+      }
       const safeSrc = kind.replace(/"/g, '&quot;');
       return `<img class="ag-custom-av-img" src="${safeSrc}" alt="avatar">`;
     }
     return robotHeroSvg();
   }
 
-  function avatarSvg(kind) {
-    return renderConfiguredAvatar(kind);
+  function avatarSvg(kind, opts) {
+    return renderConfiguredAvatar(kind, opts);
   }
 
   function renderWelcome(cfg, tr, escHtml) {
@@ -119,7 +149,7 @@
     return `<div class="ag-welcome">
       <div class="ag-welcome-glow"></div>
       <div class="ag-welcome-top">
-        <div class="ag-welcome-icon">${avatarSvg(cfg?.assistantAvatar)}</div>
+        <div class="ag-welcome-icon">${avatarSvg(cfg?.assistantAvatar, { poster: cfg?.assistantAvatarPoster })}</div>
         <div class="ag-welcome-copy">
           <div class="ag-welcome-title-row">
             <h4>${escHtml(tr('agent.welcomeTitle'))}</h4>
@@ -154,7 +184,7 @@
   function renderEmptyState(cfg, tr, escHtml) {
     return `<div class="ag-awakening">
       <div class="ag-empty-hero">
-        <div class="ag-empty-av">${avatarSvg(cfg?.assistantAvatar)}</div>
+        <div class="ag-empty-av">${avatarSvg(cfg?.assistantAvatar, { poster: cfg?.assistantAvatarPoster })}</div>
         <div class="ag-empty-greeting">${escHtml(tr('agent.emptyGreeting'))}</div>
       </div>
       ${renderPrompts(tr, escHtml)}
@@ -217,10 +247,10 @@
       </div>`).join('');
   }
 
-  function renderThinkBlock(thinkText, isStreaming, tr, escHtml) {
+  function renderThinkBlock(thinkText, isStreaming, tr, escHtml, openByDefault = false) {
     if (!thinkText) return '';
     const title = isStreaming ? tr('agent.thinkingLabel') : tr('agent.thoughtLabel');
-    return `<details class="ag-think${isStreaming ? ' live' : ''}"${isStreaming ? ' open' : ''}>
+    return `<details class="ag-think${isStreaming ? ' live' : ''}"${(isStreaming || openByDefault) ? ' open' : ''}>
       <summary>
         <span class="ag-think-ico">${uiIcon('brain')}</span>
         <span>${escHtml(title)}</span>
@@ -247,6 +277,12 @@
       label = tr('agent.toolClicked');
     } else if (name.includes('type') || name.includes('paste')) {
       label = tr('agent.toolTyped');
+    } else if (name === 'agent_install_skill') {
+      label = tr('agent.toolInstalledSkill');
+    } else if (name.includes('skill')) {
+      label = tr('agent.toolManagedSkills');
+    } else if (name.includes('download')) {
+      label = tr('agent.toolCheckedDownloads');
     } else if (target) {
       label = tr('agent.toolOpened', { target });
     } else if (latest?.name) {
@@ -449,7 +485,7 @@
       }
       if (Array.isArray(m.attachedFiles) && m.attachedFiles.length) {
         for (const f of m.attachedFiles) {
-          attParts.push(`<div class="ag-msg-att">${uiIcon(f.kind === 'image' ? 'image' : 'file')}<span>${escHtml(f.name)}</span></div>`);
+          attParts.push(`<div class="ag-msg-att" title="${escHtml(f.name)}">${uiIcon(f.kind === 'image' ? 'image' : 'file')}<span>${escHtml(truncateMiddleFilename(f.name, 26))}</span></div>`);
         }
       }
       const att = attParts.length ? `<div class="ag-msg-att-row">${attParts.join('')}</div>` : '';
@@ -463,8 +499,8 @@
       return `<div class="ag-msg user" data-ag-msg-idx="${idx}">${att}<div class="ag-bubble">${escHtml(m.content || '')}</div>${userActions}</div>`;
     }
     const split = md ? md.splitThinkBlocks(m.content || '') : { thinkText: '', thinkingOpen: false, bodyText: m.content || '' };
-    const thinkHtml = renderThinkBlock(split.thinkText, false, tr, escHtml);
-    const chainHtml = renderThoughtChain(m.steps, false, false, tr, escHtml);
+    const thinkHtml = renderThinkBlock(split.thinkText, false, tr, escHtml, Boolean(state?.openThinkMap?.[idx]));
+    const chainHtml = renderThoughtChain(m.steps, Boolean(state?.openStepsMap?.[idx]), false, tr, escHtml);
     const copyCodeLbl = tr('agent.actionCopyCode');
     const bodyHtml = split.bodyText
       ? `<div class="ag-bubble">${md ? md.renderMarkdown(split.bodyText, copyCodeLbl) : escHtml(split.bodyText)}</div>`
@@ -487,16 +523,18 @@
     const errHtml = m.error ? `<div class="ag-err-box">${escHtml(tr('agent.errorPrefix', { error: m.error }))}</div>` : '';
     const stopHtml = m.stopped ? `<div class="ag-stopped-tag">${escHtml(tr('agent.stoppedNote'))}</div>` : '';
     const isCopied = state.copiedMsgIdx === idx;
+    const isSpeaking = state.speakingMsgIdx === idx;
     const fb = state.feedbackMap?.[idx] || '';
     const actionsHtml = (m.content || m.error) ? `
       <div class="ag-bubble-actions">
         ${m.content ? `<button type="button" class="ag-act-btn${isCopied ? ' done' : ''}" data-ag-copy="${idx}" title="${escHtml(tr(isCopied ? 'agent.actionCopied' : 'agent.actionCopy'))}">${uiIcon(isCopied ? 'check' : 'copy')}</button>` : ''}
+        ${m.content ? `<button type="button" class="ag-act-btn${isSpeaking ? ' speaking' : ''}" data-ag-speak="${idx}" title="${escHtml(tr(isSpeaking ? 'agent.voiceStopSpeak' : 'agent.voiceSpeak'))}">${uiIcon(isSpeaking ? 'volumeStop' : 'volume')}</button>` : ''}
         <button type="button" class="ag-act-btn" data-ag-retry="${idx}" title="${escHtml(tr('agent.actionRetry'))}">${uiIcon('retry')}</button>
         <button type="button" class="ag-act-btn${fb === 'up' ? ' liked' : ''}" data-ag-fb="up:${idx}" title="${escHtml(tr('agent.actionLike'))}">${uiIcon('thumbUp')}</button>
         <button type="button" class="ag-act-btn${fb === 'down' ? ' disliked' : ''}" data-ag-fb="down:${idx}" title="${escHtml(tr('agent.actionDislike'))}">${uiIcon('thumbDown')}</button>
       </div>` : '';
-    return `<div class="ag-msg assistant">
-      <div class="ag-msg-av">${avatarSvg(cfg?.assistantAvatar)}</div>
+    return `<div class="ag-msg assistant" data-ag-msg-idx="${idx}">
+      <div class="ag-msg-av">${avatarSvg(cfg?.assistantAvatar, { staticOnly: true, poster: cfg?.assistantAvatarPoster })}</div>
       <div class="ag-msg-col">${chainHtml}${thinkHtml}${bodyHtml}${sourcesHtml}${errHtml}${stopHtml}${actionsHtml}</div>
     </div>`;
   }
@@ -526,7 +564,7 @@
   function renderStreamingBubble(state, cfg, tr, escHtml) {
     const { chainHtml, takeoverHtml, thinkHtml, liveBubble } = renderStreamingParts(state, tr, escHtml);
     return `<div class="ag-msg assistant live">
-      <div class="ag-msg-av pulse">${avatarSvg(cfg?.assistantAvatar)}</div>
+      <div class="ag-msg-av pulse">${avatarSvg(cfg?.assistantAvatar, { poster: cfg?.assistantAvatarPoster })}</div>
       <div class="ag-msg-col"><div class="ag-live-chain-slot">${chainHtml}</div><div class="ag-live-takeover-slot">${takeoverHtml}</div><div class="ag-live-think-slot">${thinkHtml}</div><div class="ag-live-body-slot">${liveBubble}</div></div>
     </div>`;
   }
@@ -536,6 +574,20 @@
     if (n < 1024) return `${n}B`;
     if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)}KB`;
     return `${(n / (1024 * 1024)).toFixed(1)}MB`;
+  }
+
+  function truncateMiddleFilename(name, maxLen = 26) {
+    const raw = String(name || '');
+    if (raw.length <= maxLen || maxLen < 8) return raw;
+    const dot = raw.lastIndexOf('.');
+    const hasExt = dot > 0 && dot < raw.length - 1 && (raw.length - dot) <= 9;
+    const ext = hasExt ? raw.slice(dot) : '';
+    const stem = hasExt ? raw.slice(0, dot) : raw;
+    const budget = maxLen - ext.length - 1;
+    if (budget <= 4) return raw.slice(0, Math.max(3, maxLen - 1)) + '…';
+    const head = Math.ceil(budget * 0.62);
+    const tail = Math.max(2, budget - head);
+    return `${stem.slice(0, head)}…${stem.slice(-tail)}${ext}`;
   }
 
   function renderAttachmentsList(attachedPageOrPages, attachedFiles, tr, escHtml) {
@@ -559,7 +611,7 @@
           : `<span class="ag-att-chip-ico">${uiIcon('file')}</span>`;
         chips.push(`<div class="ag-att-chip ag-file-chip" title="${escHtml(f.name)} (${escHtml(formatBytes(f.size))})">
           ${preview}
-          <span class="ag-att-chip-txt">${escHtml(f.name)}</span>
+          <span class="ag-att-chip-txt">${escHtml(truncateMiddleFilename(f.name, 26))}</span>
           <button type="button" class="ag-att-rm" data-ag-rm-file="${idx}" title="${escHtml(tr('agent.feedPageRemove'))}">${uiIcon('close')}</button>
         </div>`);
       });
@@ -584,6 +636,8 @@
     uiIcon,
     avatarSvg,
     renderConfiguredAvatar,
+    isVideoAvatarUrl,
+    isCustomAvatarUrl,
     robotHeroSvg,
     renderWelcome,
     renderPrompts,
@@ -598,6 +652,7 @@
     renderMessageBubble,
     renderStreamingParts,
     renderStreamingBubble,
+    truncateMiddleFilename,
     renderAttachmentsList,
     renderSlashMenu,
   };

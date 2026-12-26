@@ -210,7 +210,7 @@
     "stepWindow": "Window #{winId}",
     "stoppedNote": "Generation stopped",
     "errorPrefix": "Stopped with error: {error}",
-    "configTitle": "Built-in AI Assistant",
+    "configTitle": "AI Assistant",
     "configSection": "Model & API Configuration",
     "configBehaviorSection": "Behavior & Personalization",
     "configConfigured": "Configured · {model}",
@@ -326,7 +326,7 @@
     "isolationContainerLabel": "Isolated Container",
     "clearAllSessionsLabel": "Local Conversation History",
     "clickToEditAvatar": "Click to edit name & avatar",
-    "backToOverview": "Back to Built-in AI Assistant",
+    "backToOverview": "Back to AI Assistant",
     "activeProviderTag": "Active",
     "resetDefaultPersona": "Reset Default Persona",
     "memorySection": "Memory & Context",
@@ -341,7 +341,9 @@
     "memorySavedToast": "Memory file saved",
     "memoryClearedToast": "Memory file cleared",
     "defaultRobotAvatar": "Default Animated",
-    "uploadCustomAvatar": "Upload Image",
+    "uploadCustomAvatar": "Upload Image / Video",
+    "avatarTooLarge": "Avatar file must be 10 MB or smaller",
+    "avatarUnsupported": "Unsupported format. Choose an image, GIF, or MP4/WebM video.",
     "museStatusReady": "Ready",
     "museStatusRunning": "Working…",
     "museInputPlaceholder": "Send a message, or upload files & images…",
@@ -421,7 +423,53 @@
     "exportMdTitle": "Export conversation as Markdown",
     "exportMdEmpty": "No messages to export yet",
     "exportMdSuccess": "Exported conversation to Markdown",
-    "exportMdFailed": "Failed to export Markdown"
+    "exportMdFailed": "Failed to export Markdown",
+    "resetApiKeyConfirmTitle": "Reset API Key?",
+    "resetApiKeyConfirmDesc": "This will remove the saved API Key from this device. The AI Assistant will stop responding until you enter a new key.",
+    "resetApiKeyConfirmBtn": "Reset Key",
+    "skillsSection": "Skills",
+    "skillsInstalledLabel": "Installed Skills",
+    "skillsEmpty": "No skills installed",
+    "skillsCount": "{total} installed · {enabled} enabled",
+    "skillNewBtn": "New",
+    "skillImportBtn": "Import File",
+    "skillDeleteBtn": "Delete",
+    "skillNewSheetTitle": "Install New Skill",
+    "skillNamePlaceholder": "Skill name (e.g. Web Summary Template)",
+    "skillDescPlaceholder": "Short description (optional)",
+    "skillBodyPlaceholder": "Paste SKILL.md content or custom instruction rules...",
+    "skillInstallBtn": "Install",
+    "skillInstalledToast": "Skill installed: {name}",
+    "skillInstalledBatchToast": "Installed {count} skills",
+    "skillGroupSummary": "{total} skills · {enabled} enabled",
+    "skillGroupDeleteConfirmTitle": "Delete Skill Pack",
+    "skillGroupDeleteConfirmDesc": "Delete all {count} skills from \"{name}\"? This cannot be undone.",
+    "skillGroupDeletedToast": "Deleted {count} skills",
+    "skillDeletedToast": "Skill deleted",
+    "skillDeleteConfirmTitle": "Delete Skill?",
+    "skillDeleteConfirmDesc": "Remove \"{name}\" from this device. It will no longer be injected into the AI Assistant.",
+    "toolInstalledSkill": "Installed skill",
+    "toolManagedSkills": "Managed skills",
+    "toolCheckedDownloads": "Checked downloads",
+    "skillSourceManual": "Created manually",
+    "skillSourceChat": "Installed via chat",
+    "skillSourceLocal": "Imported locally",
+    "unsupportedBinaryFile": "Binary file \"{name}\" cannot be attached directly. Please attach plain text, code, or image files.",
+    "ctxQuoteSelection": "Quote selection",
+    "ctxCopySelection": "Copy",
+    "voiceSpeak": "Read reply aloud",
+    "voiceStopSpeak": "Stop speaking",
+    "voiceInputTitle": "Voice input (system speech)",
+    "voiceCallTitle": "Continuous voice call (auto-send & barge-in)",
+    "voiceEndBtn": "End",
+    "voiceListening": "Listening... auto-sends after pause",
+    "voiceCallListening": "Voice call · Listening (auto-sends on pause)",
+    "voiceCallThinking": "Voice call · Thinking (speak to interrupt)",
+    "voiceCallSpeaking": "Voice call · Speaking (speak to interrupt)",
+    "voicePermDenied": "Please grant Microphone and Speech Recognition permissions in System Settings",
+    "voiceUnavailable": "System speech recognition is unavailable",
+    "voiceAutoSpeakLabel": "Auto-read AI replies aloud",
+    "voiceAutoSendLabel": "Auto-send after voice pause"
   },
   "settings": {
     "searchPlaceholder": "Search settings…",
@@ -748,6 +796,10 @@
         "browser_list_downloads": {
           "label": "List AI Downloads",
           "desc": "Read downloaded files and local paths from AI windows"
+        },
+        "agent_manage_skills": {
+          "label": "Install or Modify AI Skills",
+          "desc": "Allow the built-in AI Assistant to install, toggle, or delete local Skills in chat"
         }
       }
     },
@@ -832,7 +884,7 @@
     },
     "muse": {
       "back": "AI Collab",
-      "title": "AI Extension Assistant",
+      "title": "Third-Party AI Assistant",
       "unconfigured": "Not Configured",
       "signingIn": "Waiting for sign-in…",
       "configured": "Ready",
@@ -1053,17 +1105,17 @@
         "kw": "extensions chrome plugin permissions pin shortcut"
       },
       "ai-agent": {
-        "title": "Built-in AI Assistant",
-        "desc": "Configure your API Key (DeepSeek / OpenAI / Claude / Gemini / Ollama), temperature, max steps, shortcut",
-        "kw": "ai assistant built-in agent deepseek openai claude gemini ollama api key base url model sidebar"
+        "title": "AI Assistant",
+        "desc": "Configure your API Key (DeepSeek / OpenAI / Claude / Gemini / Ollama), Skills, memory, temperature, shortcut",
+        "kw": "ai assistant built-in agent deepseek openai claude gemini ollama api key base url model skill skills memory sidebar"
       },
       "ai-muse": {
-        "title": "AI Extension Assistant",
+        "title": "Third-Party AI Assistant",
         "desc": "Bind installed AI extensions, dedicated AI container, window size",
-        "kw": "ai extension assistant container gateway drawer"
+        "kw": "ai third-party extension assistant container gateway drawer"
       },
       "ai-mcp": {
-        "title": "AI Collab & Local MCP Server",
+        "title": "MCP Service",
         "desc": "Built-in local MCP server, AI containers, Cursor / Claude setup, human takeover",
         "kw": "ai mcp collab agent container cursor claude gemini automation takeover token port"
       },
@@ -1121,6 +1173,11 @@
         "title": "About Panvo",
         "desc": "Version V1.0, GitHub updates, export logs, feedback email, engine versions",
         "kw": "about version v1.0 update github logs export feedback email electron data directory"
+      },
+      "ai-win-mgr": {
+        "title": "AI Window Management",
+        "desc": "Active AI windows, download folder, default location, idle auto-close & container cleanup",
+        "kw": "ai window download location idle close container clear"
       }
     },
     "appearance": {
@@ -1218,7 +1275,11 @@
       "generatingConfig": "Generating config…",
       "clientConfigJson": "Client Config JSON",
       "copyConfigBtn": "Copy Config",
-      "secWindowDownloadContainer": "Windows, Downloads & Containers",
+      "secWindowDownloadContainer": "AI Windows, Downloads & Container (AI windows only)",
+      "mcpSubTitle": "MCP Service",
+      "agentEntryDesc": "Model, API key, persona, memory & sidebar behavior",
+      "mcpEntryDesc": "Local MCP server, status & access tokens",
+      "museEntryDesc": "Installed third-party AI extension bridge, sign-in & container",
       "aiDownloadDir": "AI Download Directory",
       "chooseDirBtn": "Choose Folder",
       "defaultWindowPos": "Default Window Placement",
@@ -1245,7 +1306,10 @@
       "copyEndpoint": "Copy URL",
       "endpointCopied": "Local endpoint URL copied",
       "revealToken": "Show Full Token",
-      "hideToken": "Hide Token"
+      "hideToken": "Hide Token",
+      "winMgrTitle": "AI Window Management",
+      "winMgrDesc": "Manage location, downloads & cleanup for AI Assistant, MCP & third-party AI windows",
+      "privacyTitle": "Privacy Management"
     },
     "notifications": {
       "styleAlert": "Alerts",

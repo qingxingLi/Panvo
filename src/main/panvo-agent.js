@@ -15,10 +15,12 @@
  */
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 let _electron = {};
 try { _electron = require('electron'); } catch {}
-const { app, dialog, ipcMain, safeStorage } = _electron;
+const { app, dialog, ipcMain, net, safeStorage, session } = _electron;
 const {
   PROVIDER_PRESETS,
   normalizeAgentConfig,
@@ -31,6 +33,8 @@ const {
   fetchProviderModels,
 } = require('./agent-providers');
 const { initAgentOrb } = require('./agent-orb');
+const { createAgentSkillsManager } = require('./agent-skills');
+const { createAgentVoiceManager } = require('./agent-voice');
 
 const AGENT_CLIENT_ID = 'panvo_agent';
 const AGENT_PROFILE_ID = 'ai_panvo_agent';
@@ -51,6 +55,7 @@ const ALLOWED_AGENT_TOOLS = new Set([
   'browser_wait',
   'browser_batch',
   'browser_list_windows',
+  'browser_list_downloads',
   'browser_close',
   'browser_request_takeover',
 ]);
@@ -62,6 +67,67 @@ const PERSONA_INSTRUCTIONS = {
   concise: '采用极简干练操作员人设：回答直奔主题、以可执行步骤为主，避免冗余寒暄与废话。',
 };
 
+const INTERNAL_AGENT_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'agent_list_skills',
+      description: 'List all locally installed Skills for Panvo AI (id, name, description, enabled).',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_install_skill',
+      description: 'Install or update one or multiple local Skills for Panvo AI from Markdown content, a local .md/.txt/.zip file or folder (including multi-skill repos), or a GitHub repo/tree/blob/raw/.zip URL.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Skill display name (optional if present in Markdown frontmatter or H1; ignored in batch mode).' },
+          description: { type: 'string', description: 'Short 1-sentence description of what this skill does.' },
+          content: { type: 'string', description: 'Full SKILL.md or instruction rules text. Provide one of url, filePath, or content.' },
+          filePath: { type: 'string', description: 'Local path to a .md/.txt/.zip file or single/multi-skill folder.' },
+          url: { type: 'string', description: 'GitHub repository URL (e.g. https://github.com/owner/repo or /tree/branch/subpath or /blob/branch/SKILL.md), direct .zip URL, or raw .md URL.' },
+          include: { type: 'array', items: { type: 'string' }, description: 'Optional list of skill names/folder names to install when installing from a multi-skill repo, .zip, or folder.' },
+          overwrite: { type: 'boolean', description: 'Set true to update existing skills with the same name.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_toggle_skill',
+      description: 'Enable or disable an installed Skill by its id or name.',
+      parameters: {
+        type: 'object',
+        properties: {
+          idOrName: { type: 'string', description: 'Skill id or exact name.' },
+          enabled: { type: 'boolean', description: 'True to enable, false to disable.' },
+        },
+        required: ['idOrName', 'enabled'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_delete_skill',
+      description: 'Delete an installed Skill by its id or name.',
+      parameters: {
+        type: 'object',
+        properties: {
+          idOrName: { type: 'string', description: 'Skill id or exact name.' },
+        },
+        required: ['idOrName'],
+      },
+    },
+  },
+];
+
+const INTERNAL_AGENT_TOOL_NAMES = new Set(INTERNAL_AGENT_TOOLS.map(t => t.function.name));
+
 const SYSTEM_PROMPT = [
   'You are Panvo AI, the built-in personal browser assistant inside Panvo Browser.',
   'Follow a clean Planner + Navigator workflow:',
@@ -71,6 +137,8 @@ const SYSTEM_PROMPT = [
   '4. When a user asks you to open a webpage and inspect or act on it, call `browser_open` first, then `browser_snapshot` on the returned `winId`.',
   '5. Be strictly honest: if a tool fails, permission is denied by the user, or you cannot verify a result, state clearly what failed and at which step. Never pretend an action succeeded.',
   '6. Reply in the same language as the user, concisely and directly.',
+  '7. You can install, list, enable/disable, or delete local Skills for yourself via `agent_install_skill`, `agent_list_skills`, `agent_toggle_skill`, and `agent_delete_skill`. When the user asks in chat to install one or multiple skills (from pasted rules, an attached .md/SKILL.md file, a local .md/.txt/.zip file or multi-skill folder, or a GitHub repo/tree/blob/raw/.zip URL), call `agent_install_skill` directly (optionally passing `include` to pick specific skills) and confirm the exact installed/updated/skipped list.',
+  '8. File downloads triggered inside your AI windows (by clicking a download link/button or navigating to a direct file URL, where the page may stay blank) are saved directly to the user\'s real local AI download folder (default `~/Downloads/Panvo-AI/panvo/`, configurable in Settings -> AI Window Management) — they are NOT trapped in a sandbox. After triggering a download, wait briefly if needed (`browser_wait`) and call `browser_list_downloads` to verify `state` (`progressing`/`completed`), file size, and exact local `savePath`, then report the real local `savePath` to the user. If a downloaded file is a `.md`/`.txt`/`.zip` skill file or archive, you can install directly via `agent_install_skill` with `filePath` (or directly from a GitHub/zip `url` without needing to download in a browser window first).',
 ].join('\n');
 
 function buildOpenAiToolsFromMcp(toolDefs = []) {
@@ -208,8 +276,10 @@ function createAgentOrchestrator({
   getConfig,
   getApiKey,
   getMemoryText = () => '',
+  getSkillsText = () => '',
   getToolDefinitions,
   callMcpTool,
+  callInternalTool = null,
   emitEvent = () => {},
   streamImpl = streamChatCompletion,
   toolTimeoutMs = DEFAULT_TOOL_TIMEOUT_MS,
@@ -233,13 +303,18 @@ function createAgentOrchestrator({
     const ac = new AbortController();
     activeRuns.set(runId, ac);
 
-    const tools = buildOpenAiToolsFromMcp(getToolDefinitions?.() || []);
+    const tools = [
+      ...buildOpenAiToolsFromMcp(getToolDefinitions?.() || []),
+      ...(typeof callInternalTool === 'function' ? INTERNAL_AGENT_TOOLS : []),
+    ];
     const personaText = cfg.customSystemPrompt
       ? cfg.customSystemPrompt
       : (PERSONA_INSTRUCTIONS[cfg.personaPreset] || '');
     const memText = cfg.memoryEnabled ? String(getMemoryText?.() || '').trim().slice(0, 4000) : '';
     const memSection = memText ? `\n\n[Persistent User Memory]\n${memText}` : '';
-    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}`;
+    const skillsText = String(getSkillsText?.() || '').trim();
+    const skillsSection = skillsText ? `\n\n[Installed Skills]\n${skillsText}` : '';
+    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${skillsSection}`;
     const messages = [{ role: 'system', content: SYSTEM_PROMPT + runtimeInfo }];
     for (const m of (historyMessages || [])) {
       if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
@@ -370,7 +445,31 @@ function createAgentOrchestrator({
           let resolvedWinId = argWinId;
           let brief = '';
 
-          if (!ALLOWED_AGENT_TOOLS.has(tc.name)) {
+          if (INTERNAL_AGENT_TOOL_NAMES.has(tc.name) && typeof callInternalTool === 'function') {
+            try {
+              const effectiveTimeout = (tc.name === 'agent_install_skill' || tc.name === 'agent_toggle_skill' || tc.name === 'agent_delete_skill')
+                ? Math.max(toolTimeoutMs, 120000)
+                : toolTimeoutMs;
+              const raw = await runToolWithAbortAndTimeout(
+                () => callInternalTool(tc.name, tc.args || {}),
+                ac.signal,
+                effectiveTimeout,
+                tc.name
+              );
+              const summarized = summarizeToolResult(tc.name, raw);
+              toolText = scrubSecretFromText(summarized.text, apiKey);
+              brief = scrubSecretFromText(summarized.brief, apiKey);
+              if (raw && (raw.isError || raw.ok === false)) {
+                toolOk = false;
+                toolError = raw.error || brief || toolText.slice(0, 200);
+              }
+            } catch (err) {
+              if (ac.signal.aborted) throw err;
+              toolOk = false;
+              toolError = scrubSecretFromText(err?.message || String(err), apiKey);
+              toolText = JSON.stringify({ error: toolError });
+            }
+          } else if (!ALLOWED_AGENT_TOOLS.has(tc.name)) {
             toolOk = false;
             toolError = `FORBIDDEN: Tool "${tc.name}" is not allowed for built-in Panvo AI assistant`;
             toolText = JSON.stringify({ error: toolError });
@@ -582,7 +681,7 @@ function initPanvoAgent(ctx) {
       partition: AGENT_PARTITION,
       profileId: pid,
       // Intentionally excludes 'eval' and 'admin' — adheres strictly to 3-state permissions & confirmation popups (R-AGENT-01)
-      scopes: ['read', 'interact', 'navigate'],
+      scopes: ['read', 'interact', 'navigate', 'downloads'],
     };
   }
 
@@ -650,16 +749,170 @@ function initPanvoAgent(ctx) {
     ctx.assertMainSender?.(e);
   }
 
+  const skillsFetchImpl = (targetUrl, opts = {}) => {
+    try {
+      if (net && typeof net.fetch === 'function') {
+        const ses = session && typeof session.fromPartition === 'function'
+          ? session.fromPartition(AGENT_PARTITION)
+          : undefined;
+        return net.fetch(targetUrl, ses ? { ...opts, session: ses } : opts);
+      }
+    } catch {}
+    return globalThis.fetch(targetUrl, opts);
+  };
+
+  const notifySkillsUpdated = () => {
+    try { ctx.sendMain?.('agent-config-updated'); } catch {}
+    try {
+      const pwc = ctx.getAgentPanelWebContents?.();
+      if (pwc && !pwc.isDestroyed()) pwc.send('agent-config-updated');
+    } catch {}
+  };
+
+  const skillsManager = createAgentSkillsManager({
+    getUserDataDir: () => { try { return app.getPath('userData'); } catch { return ''; } },
+    getAllowedLocalRoots: () => {
+      const roots = [];
+      try {
+        const aiDl = ctx.mcpManager?.getStatus?.()?.aiDownloadDir;
+        if (aiDl) roots.push(aiDl);
+      } catch {}
+      try {
+        const sysDl = app?.getPath?.('downloads');
+        if (sysDl) roots.push(sysDl);
+      } catch {}
+      try { roots.push(os.tmpdir()); } catch {}
+      return roots;
+    },
+    dialog,
+    fetchImpl: skillsFetchImpl,
+  });
+
   const orchestrator = createAgentOrchestrator({
     getConfig: () => getRawAgentConfig(),
     getApiKey: () => decryptApiKey(getRawAgentConfig().encryptedApiKey, safeStorage),
     getMemoryText: () => loadMemoryText(),
+    getSkillsText: () => skillsManager.getEnabledSkillsPrompt(),
     getToolDefinitions: () => ctx.mcpManager?.TOOL_DEFINITIONS || [],
     callMcpTool: async (toolName, args) => {
       if (!ctx.mcpManager || typeof ctx.mcpManager.handleToolCall !== 'function') {
         throw new Error('Panvo MCP manager is unavailable');
       }
       return await ctx.mcpManager.handleToolCall(toolName, args, buildAgentClientContext());
+    },
+    callInternalTool: async (toolName, args = {}) => {
+      if (toolName === 'agent_list_skills') {
+        const list = skillsManager.listSkills().map(({ id, name, description, enabled, source }) => ({
+          id, name, description, enabled, source,
+        }));
+        return { ok: true, count: list.length, skills: list };
+      }
+
+      if (toolName === 'agent_install_skill' || toolName === 'agent_toggle_skill' || toolName === 'agent_delete_skill') {
+        const t0 = Date.now();
+        const clientCtx = buildAgentClientContext();
+        const targetDesc = args.url || args.filePath || args.name || args.idOrName || 'skill';
+        const summary = `${toolName}(${String(targetDesc).slice(0, 80)})`;
+        if (ctx.mcpManager && typeof ctx.mcpManager.checkBridgePermission === 'function') {
+          const perm = await ctx.mcpManager.checkBridgePermission({
+            clientId: clientCtx.clientId,
+            clientName: clientCtx.name,
+            profileId: clientCtx.profileId,
+            toolName: 'agent_manage_skills',
+            summary,
+          });
+          if (!perm?.allowed) {
+            ctx.mcpManager.recordBridgeAudit?.({
+              clientId: clientCtx.clientId,
+              clientName: clientCtx.name,
+              profileId: clientCtx.profileId,
+              partition: clientCtx.partition,
+              tool: toolName,
+              summary,
+              status: 'error',
+              error: perm?.reason || 'TOOL_PERMISSION_DENIED',
+              durationMs: Date.now() - t0,
+            });
+            return { ok: false, error: perm?.reason || 'Permission denied by user' };
+          }
+        }
+
+        let out;
+        if (toolName === 'agent_install_skill') {
+          const overwrite = Boolean(args.overwrite);
+          let res;
+          if (args.url) {
+            res = await skillsManager.installSkillsFromUrl(args.url, {
+              name: args.name,
+              description: args.description,
+              include: args.include,
+              overwrite,
+            });
+          } else if (args.filePath) {
+            res = await skillsManager.installSkillFromPath(args.filePath, {
+              name: args.name,
+              description: args.description,
+              include: args.include,
+              overwrite,
+              restrictToAllowedRoots: true,
+            });
+          } else {
+            res = skillsManager.installSkillFromContent({
+              name: args.name,
+              description: args.description,
+              content: args.content,
+              source: 'chat',
+              overwrite,
+            });
+          }
+          if (res?.ok) {
+            notifySkillsUpdated();
+            if (res.batch) {
+              out = {
+                ok: true,
+                batch: true,
+                count: res.count,
+                totalFound: res.totalFound,
+                matchedCount: res.matchedCount,
+                installed: res.installed,
+                updated: res.updated,
+                skipped: res.skipped,
+                failed: res.failed,
+              };
+            } else {
+              const sk = res.skill;
+              out = {
+                ok: true,
+                updated: Boolean(res.updated),
+                skill: sk ? { id: sk.id, name: sk.name, description: sk.description, enabled: sk.enabled } : null,
+              };
+            }
+          } else {
+            out = res || { ok: false, error: 'Failed to install skill' };
+          }
+        } else if (toolName === 'agent_toggle_skill') {
+          out = skillsManager.setSkillEnabled(args.idOrName, Boolean(args.enabled));
+          if (out?.ok) notifySkillsUpdated();
+        } else {
+          out = skillsManager.deleteSkill(args.idOrName);
+          if (out?.ok) notifySkillsUpdated();
+        }
+
+        ctx.mcpManager?.recordBridgeAudit?.({
+          clientId: clientCtx.clientId,
+          clientName: clientCtx.name,
+          profileId: clientCtx.profileId,
+          partition: clientCtx.partition,
+          tool: toolName,
+          summary,
+          status: out?.ok ? 'ok' : 'error',
+          ...(out?.ok ? {} : { error: out?.error || 'Skill operation failed' }),
+          durationMs: Date.now() - t0,
+        });
+        return out;
+      }
+
+      return { ok: false, error: `Unknown internal tool: ${toolName}` };
     },
     emitEvent: (ev) => {
       try { ctx.sendMain?.('agent-event', ev); } catch {}
@@ -707,7 +960,11 @@ function initPanvoAgent(ctx) {
     if (patch.temperature !== undefined) next.temperature = patch.temperature;
     if (typeof patch.shortcut === 'string') next.shortcut = patch.shortcut;
     if (typeof patch.assistantName === 'string') next.assistantName = patch.assistantName;
-    if (typeof patch.assistantAvatar === 'string') next.assistantAvatar = patch.assistantAvatar;
+    if (typeof patch.assistantAvatar === 'string') {
+      next.assistantAvatar = patch.assistantAvatar;
+      if (!/^file:\/\//i.test(patch.assistantAvatar)) next.assistantAvatarPoster = '';
+    }
+    if (typeof patch.assistantAvatarPoster === 'string') next.assistantAvatarPoster = patch.assistantAvatarPoster;
     if (typeof patch.personaPreset === 'string') next.personaPreset = patch.personaPreset;
     if (typeof patch.customSystemPrompt === 'string') next.customSystemPrompt = patch.customSystemPrompt;
     if (patch.memoryEnabled !== undefined) next.memoryEnabled = Boolean(patch.memoryEnabled);
@@ -724,6 +981,55 @@ function initPanvoAgent(ctx) {
     const saved = saveRawAgentConfig(next);
     try { ctx.syncAgentOrb?.(); } catch {}
     return { ok: true, config: toPublicAgentConfig(saved) };
+  });
+
+  ipcMain.handle('agent:save-avatar-media', (e, payload = {}) => {
+    assertAgentSender(e);
+    const rawBytes = payload?.bytes;
+    let buf = null;
+    if (Buffer.isBuffer(rawBytes)) buf = rawBytes;
+    else if (rawBytes instanceof Uint8Array) buf = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+    else if (rawBytes instanceof ArrayBuffer) buf = Buffer.from(rawBytes);
+    else if (Array.isArray(rawBytes)) buf = Buffer.from(rawBytes);
+    if (!buf || !buf.length) return { ok: false, error: 'Empty avatar file' };
+    const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
+    if (buf.length > MAX_AVATAR_BYTES) return { ok: false, errorCode: 'too_large', error: 'Avatar file exceeds 10 MB limit' };
+    const mime = String(payload?.mimeType || '').toLowerCase().split(';')[0].trim();
+    const rawExt = String(payload?.ext || '').toLowerCase().replace(/^\./, '');
+    const mimeExtMap = {
+      'video/mp4': '.mp4',
+      'video/webm': '.webm',
+      'video/quicktime': '.mov',
+      'image/gif': '.gif',
+      'image/webp': '.webp',
+      'image/png': '.png',
+      'image/jpeg': '.jpg',
+      'image/jpg': '.jpg',
+    };
+    const fallbackExtMap = { mp4: '.mp4', webm: '.webm', mov: '.mov', gif: '.gif', webp: '.webp', png: '.png', jpg: '.jpg', jpeg: '.jpg' };
+    const ext = mimeExtMap[mime] || fallbackExtMap[rawExt] || '';
+    if (!ext) return { ok: false, errorCode: 'unsupported', error: 'Unsupported avatar media format' };
+    let userDir = '';
+    try { userDir = app.getPath('userData'); } catch {}
+    if (!userDir) return { ok: false, error: 'User data directory unavailable' };
+    const fileName = `panvo-agent-avatar-${Date.now()}${ext}`;
+    const targetPath = path.join(userDir, fileName);
+    try {
+      fs.writeFileSync(targetPath, buf, { mode: 0o600 });
+      try {
+        for (const f of fs.readdirSync(userDir)) {
+          if (f !== fileName && /^panvo-agent-avatar-[a-zA-Z0-9_-]+\.(mp4|webm|mov|gif|webp|png|jpe?g)$/i.test(f)) {
+            try { fs.unlinkSync(path.join(userDir, f)); } catch {}
+          }
+        }
+      } catch {}
+      const avatarUrl = pathToFileURL(targetPath).href;
+      const posterRaw = String(payload?.posterDataUrl || '').trim();
+      const posterDataUrl = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(posterRaw) ? posterRaw.slice(0, 65536) : '';
+      return { ok: true, avatarUrl, posterDataUrl };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Failed to save avatar file' };
+    }
   });
 
   ipcMain.handle('agent:clear-key', (e) => {
@@ -842,6 +1148,49 @@ function initPanvoAgent(ctx) {
     assertAgentSender(e);
     const ok = saveMemoryText('');
     return { ok, path: getMemoryFilePath(), content: '' };
+  });
+
+  ipcMain.handle('agent:list-skills', (e) => {
+    assertAgentSender(e);
+    return { ok: true, skills: skillsManager.listSkills() };
+  });
+
+  ipcMain.handle('agent:install-skill-file', async (e) => {
+    assertAgentSender(e);
+    const parentWin = ctx.win && !ctx.win.isDestroyed?.() ? ctx.win : undefined;
+    const res = await skillsManager.installSkillFromDialog(parentWin);
+    if (res?.ok) notifySkillsUpdated();
+    return res;
+  });
+
+  ipcMain.handle('agent:install-skill-text', (e, payload = {}) => {
+    assertAgentSender(e);
+    const res = skillsManager.installSkillFromContent({
+      name: payload?.name,
+      description: payload?.description,
+      content: payload?.content,
+      source: 'manual',
+    });
+    if (res?.ok) notifySkillsUpdated();
+    return res;
+  });
+
+  ipcMain.handle('agent:toggle-skill', (e, idOrIds, enabled) => {
+    assertAgentSender(e);
+    const res = Array.isArray(idOrIds)
+      ? skillsManager.setSkillsEnabledBatch(idOrIds, Boolean(enabled))
+      : skillsManager.setSkillEnabled(idOrIds, Boolean(enabled));
+    if (res?.ok) notifySkillsUpdated();
+    return res;
+  });
+
+  ipcMain.handle('agent:delete-skill', (e, idOrIds) => {
+    assertAgentSender(e);
+    const res = Array.isArray(idOrIds)
+      ? skillsManager.deleteSkillsBatch(idOrIds)
+      : skillsManager.deleteSkill(idOrIds);
+    if (res?.ok) notifySkillsUpdated();
+    return res;
   });
 
   ipcMain.handle('agent:list-feedable-pages', (e) => {
@@ -992,7 +1341,9 @@ function initPanvoAgent(ctx) {
       sessions.unshift(session);
     }
     if (!Array.isArray(session.messages)) session.messages = [];
+    let editedPrevMsg = null;
     if (Number.isInteger(payload?.editFromIndex) && payload.editFromIndex >= 0 && payload.editFromIndex < session.messages.length) {
+      editedPrevMsg = session.messages[payload.editFromIndex] || null;
       session.messages = session.messages.slice(0, payload.editFromIndex);
     }
     if (!session.title) session.title = text.slice(0, 40);
@@ -1006,16 +1357,35 @@ function initPanvoAgent(ctx) {
     if (payload?.attachedPage && payload.attachedPage.url && !rawPages.some(p => p.url === payload.attachedPage.url && p.winId === payload.attachedPage.winId)) {
       rawPages.unshift(payload.attachedPage);
     }
-    const storedPages = rawPages.slice(0, 6).map(p => ({ winId: p.winId ?? null, url: p.url, title: p.title || p.url }));
+    if (!rawPages.length && editedPrevMsg) {
+      const prevPages = Array.isArray(editedPrevMsg.attachedPages) && editedPrevMsg.attachedPages.length
+        ? editedPrevMsg.attachedPages
+        : (editedPrevMsg.attachedPage ? [editedPrevMsg.attachedPage] : []);
+      for (const p of prevPages) {
+        if (p && p.url) rawPages.push(p);
+      }
+    }
+    const rawFiles = Array.isArray(payload?.attachedFiles) && payload.attachedFiles.length
+      ? payload.attachedFiles
+      : (Array.isArray(editedPrevMsg?.attachedFiles) ? editedPrevMsg.attachedFiles : []);
+    const storedPages = rawPages.slice(0, 6).map(p => ({
+      winId: p.winId ?? null,
+      url: p.url,
+      title: p.title || p.url,
+      ...(typeof p.text === 'string' && p.text ? { text: p.text.slice(0, 8000) } : {}),
+    }));
     const userMsg = {
       id: `m_${Date.now()}_u`,
       role: 'user',
       content: text,
       attachedPage: storedPages[0] || null,
       attachedPages: storedPages,
-      attachedFiles: Array.isArray(payload?.attachedFiles)
-        ? payload.attachedFiles.map(f => ({ name: f.name, kind: f.kind, size: f.size || 0 }))
-        : [],
+      attachedFiles: rawFiles.slice(0, 6).map(f => ({
+        name: f.name,
+        kind: f.kind,
+        size: f.size || 0,
+        ...(typeof f.text === 'string' && f.text ? { text: f.text.slice(0, 8000) } : {}),
+      })),
       ts: Date.now(),
     };
     session.messages.push(userMsg);
@@ -1030,7 +1400,7 @@ function initPanvoAgent(ctx) {
       userMessage: text,
       attachedPage: rawPages[0] || null,
       attachedPages: rawPages.slice(0, 6),
-      attachedFiles: Array.isArray(payload?.attachedFiles) ? payload.attachedFiles : [],
+      attachedFiles: rawFiles.slice(0, 6),
     });
 
     const latestSessions = loadSessions();
@@ -1058,6 +1428,31 @@ function initPanvoAgent(ctx) {
     return { ok: true, stopped: orchestrator.stopRun(runId) };
   });
 
+  const voiceManager = createAgentVoiceManager({
+    emitEvent: (ev) => {
+      try { ctx.sendMain?.('agent-voice-event', ev); } catch {}
+      try {
+        const pwc = ctx.getAgentPanelWebContents?.();
+        if (pwc && !pwc.isDestroyed()) pwc.send('agent-voice-event', ev);
+      } catch {}
+    },
+  });
+
+  ipcMain.handle('agent:voice-capabilities', (e) => {
+    assertAgentSender(e);
+    return { ok: true, ...voiceManager.getCapabilities() };
+  });
+
+  ipcMain.handle('agent:voice-start', (e, opts = {}) => {
+    assertAgentSender(e);
+    return voiceManager.start(opts || {});
+  });
+
+  ipcMain.handle('agent:voice-stop', (e) => {
+    assertAgentSender(e);
+    return voiceManager.stop();
+  });
+
   initAgentOrb(ctx, {
     getConfig: () => toPublicAgentConfig(getRawAgentConfig()),
     isKeyMissing: () => {
@@ -1072,7 +1467,7 @@ function initPanvoAgent(ctx) {
       AGENT_PROFILE_ID,
       AGENT_PARTITION,
       getConfig: () => toPublicAgentConfig(getRawAgentConfig()),
-      stopAll: () => orchestrator.stopRun(),
+      stopAll: () => { voiceManager.stop(); return orchestrator.stopRun(); },
     },
   });
 }

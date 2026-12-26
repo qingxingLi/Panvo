@@ -149,6 +149,8 @@ function registerWindowsIpc(ctx) {
         const wakeUrl = t.sleepingUrl;
         t.sleeping = false;
         t.sleepingUrl = '';
+        t.sleepingTitle = '';
+        t.sleepingFavicon = '';
         t.view.webContents.loadURL(wakeUrl).catch(() => {});
       }
       if (t.view && !t.view.webContents.isDestroyed()) {
@@ -435,6 +437,7 @@ function registerWindowsIpc(ctx) {
   });
   ipcMain.on('win:navigate', (e, id, text) => {
     const t = ctx.wins.get(id); if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) return;
+    if (t.sleeping) { t.sleeping = false; t.sleepingUrl = ''; t.sleepingTitle = ''; t.sleepingFavicon = ''; }
     t._allowCrossNavUntil = Date.now() + 2500;
     const rawUrl = ctx.normalizeInput(text);
     const u = (!t.aiManaged && ctx.maybeUpgradeHttpsFirst?.(rawUrl)) || rawUrl;

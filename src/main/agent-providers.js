@@ -87,11 +87,15 @@ const DEFAULT_AGENT_CONFIG = {
   shortcut: 'Shift+CmdOrCtrl+A',
   assistantName: 'Panvo AI',
   assistantAvatar: 'robot',
+  assistantAvatarPoster: '',
   personaPreset: 'balanced',
   customSystemPrompt: '',
   memoryEnabled: true,
   streamingEffect: true,
   autoAttachPage: false,
+  voiceAutoSpeak: false,
+  voiceAutoSend: true,
+  voiceRate: 1.05,
   encryptedApiKey: '',
   keyHint: '',
 };
@@ -153,15 +157,25 @@ function normalizeAgentConfig(raw = {}) {
   const assistantName = String(src.assistantName || DEFAULT_AGENT_CONFIG.assistantName).trim().slice(0, 32) || DEFAULT_AGENT_CONFIG.assistantName;
   const rawAv = String(src.assistantAvatar || DEFAULT_AGENT_CONFIG.assistantAvatar).trim();
   const isCustomImg = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawAv);
-  const assistantAvatar = isCustomImg
-    ? rawAv.slice(0, 65536)
-    : (['robot', 'spark', 'orbit', 'bot', 'leaf', 'aurora'].includes(rawAv) ? rawAv : DEFAULT_AGENT_CONFIG.assistantAvatar);
+  const isManagedLocalMedia = /^file:\/\/[^\s"'<>]+\/panvo-agent-avatar-[a-zA-Z0-9_-]+\.(mp4|webm|mov|gif|webp|png|jpe?g)(\?v=\d+)?$/i.test(rawAv);
+  const assistantAvatar = isManagedLocalMedia
+    ? rawAv
+    : (isCustomImg
+      ? rawAv.slice(0, 65536)
+      : (['robot', 'spark', 'orbit', 'bot', 'leaf', 'aurora'].includes(rawAv) ? rawAv : DEFAULT_AGENT_CONFIG.assistantAvatar));
+  const rawPoster = String(src.assistantAvatarPoster || '').trim();
+  const isPosterImg = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(rawPoster);
+  const assistantAvatarPoster = (isManagedLocalMedia && isPosterImg) ? rawPoster.slice(0, 65536) : '';
   const validPersonas = new Set(['balanced', 'researcher', 'coder', 'concise']);
   const personaPreset = validPersonas.has(src.personaPreset) ? src.personaPreset : DEFAULT_AGENT_CONFIG.personaPreset;
   const customSystemPrompt = String(src.customSystemPrompt || '').trim().slice(0, 2000);
   const memoryEnabled = src.memoryEnabled !== undefined ? Boolean(src.memoryEnabled) : DEFAULT_AGENT_CONFIG.memoryEnabled;
   const streamingEffect = src.streamingEffect !== undefined ? Boolean(src.streamingEffect) : DEFAULT_AGENT_CONFIG.streamingEffect;
   const autoAttachPage = src.autoAttachPage !== undefined ? Boolean(src.autoAttachPage) : DEFAULT_AGENT_CONFIG.autoAttachPage;
+  const voiceAutoSpeak = src.voiceAutoSpeak !== undefined ? Boolean(src.voiceAutoSpeak) : DEFAULT_AGENT_CONFIG.voiceAutoSpeak;
+  const voiceAutoSend = src.voiceAutoSend !== undefined ? Boolean(src.voiceAutoSend) : DEFAULT_AGENT_CONFIG.voiceAutoSend;
+  const rawRate = Number(src.voiceRate);
+  const voiceRate = Number.isFinite(rawRate) ? Math.max(0.7, Math.min(1.6, Math.round(rawRate * 100) / 100)) : DEFAULT_AGENT_CONFIG.voiceRate;
   const providerKeys = normalizeProviderKeys(src.providerKeys, provider, src.encryptedApiKey, src.keyHint);
   const activeKeyObj = providerKeys[provider] || null;
   const encryptedApiKey = activeKeyObj ? activeKeyObj.encryptedApiKey : '';
@@ -175,11 +189,15 @@ function normalizeAgentConfig(raw = {}) {
     shortcut,
     assistantName,
     assistantAvatar,
+    assistantAvatarPoster,
     personaPreset,
     customSystemPrompt,
     memoryEnabled,
     streamingEffect,
     autoAttachPage,
+    voiceAutoSpeak,
+    voiceAutoSend,
+    voiceRate,
     encryptedApiKey,
     keyHint,
     providerKeys,
@@ -199,11 +217,15 @@ function toPublicAgentConfig(raw = {}) {
     shortcut: cfg.shortcut,
     assistantName: cfg.assistantName,
     assistantAvatar: cfg.assistantAvatar,
+    assistantAvatarPoster: cfg.assistantAvatarPoster,
     personaPreset: cfg.personaPreset,
     customSystemPrompt: cfg.customSystemPrompt,
     memoryEnabled: cfg.memoryEnabled,
     streamingEffect: cfg.streamingEffect,
     autoAttachPage: cfg.autoAttachPage,
+    voiceAutoSpeak: cfg.voiceAutoSpeak,
+    voiceAutoSend: cfg.voiceAutoSend,
+    voiceRate: cfg.voiceRate,
     hasApiKey: Boolean(cfg.encryptedApiKey),
     keyRequired: preset.keyRequired,
     keyHint: cfg.keyHint,

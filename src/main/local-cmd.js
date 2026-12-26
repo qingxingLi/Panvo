@@ -1544,6 +1544,7 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
       t.aiOwnerClientName = profObj?.name || 'AI 助理';
       t.aiOwnerColor = profObj?.color || '#af52de';
       t.aiPartition = part;
+      t._aiLastActiveAt = t.lastActiveAt = Date.now();
       try { ctx.mcpManager?.windowSurface?.initAiWindowSurface?.(t); } catch {}
       showMuseHud(ctx, t, 'open', targetUrl.slice(0, 50), 8000);
     }

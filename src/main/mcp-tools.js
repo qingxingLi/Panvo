@@ -805,6 +805,7 @@ const TOOL_PERMISSION_GROUPS = [
       { name: 'browser_intercept_network', label: '拦截或 Mock 网络', desc: '配置 CDP 网络拦截与模拟响应（写锁）', defaultState: 'deny' },
       { name: 'ai_download_file', label: '下载文件到本地', desc: 'AI 窗口触发文件下载时保存至 AI 下载目录', defaultState: 'ask' },
       { name: 'browser_list_downloads', label: '查看 AI 下载列表', desc: '读取 AI 窗口下载文件及本地路径', defaultState: 'allow' },
+      { name: 'agent_manage_skills', label: '安装或修改 AI 技能', desc: '允许内置 AI 助手在对话中安装、开关或删除本地 Skills', defaultState: 'ask' },
     ],
   },
 ];

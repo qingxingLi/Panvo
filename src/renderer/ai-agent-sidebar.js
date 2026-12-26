@@ -37,10 +37,14 @@
     editingDraft: '',
     unreadCount: 0,
     copiedMsgIdx: -1,
+    speakingMsgIdx: -1,
     feedbackMap: {},
+    openStepsMap: {},
+    openThinkMap: {},
     userScrolledUp: false,
     unsubEvent: null,
   };
+  let voiceCtrl = null;
 
   async function copyToClipboard(text) {
     const val = String(text ?? '');
@@ -70,6 +74,16 @@
     } catch {
       return false;
     }
+  }
+
+  function attachImeTracker(el) {
+    let composing = false;
+    let lastCompEnd = 0;
+    if (el) {
+      el.addEventListener('compositionstart', () => { composing = true; });
+      el.addEventListener('compositionend', () => { composing = false; lastCompEnd = Date.now(); });
+    }
+    return (ev) => Boolean(ev?.isComposing || ev?.keyCode === 229 || composing || (Date.now() - lastCompEnd < 500));
   }
 
   function tr(key, vars) {
@@ -195,9 +209,18 @@
         host.classList.remove('dragging');
         api.agentPanelAction?.('drag-end');
       };
+      const cancelDrag = (ev) => {
+        if (!dragging || ev.key !== 'Escape') return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        dragging = false;
+        host.classList.remove('dragging');
+        api.agentPanelAction?.('drag-cancel');
+      };
       window.addEventListener('pointerup', endDrag);
       window.addEventListener('pointercancel', endDrag);
       window.addEventListener('blur', endDrag);
+      window.addEventListener('keydown', cancelDrag, true);
       head.addEventListener('dblclick', (ev) => {
         if (ev.target.closest('button, select, input, .ag-light')) return;
         api.agentPanelAction?.('tile');
@@ -209,6 +232,12 @@
       rszHandle.dataset.rszWired = '1';
       const dir = rszHandle.dataset.agRsz || '';
       let resizing = false;
+      rszHandle.addEventListener('dblclick', (ev) => {
+        if (state.compact) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        api.agentPanelAction?.('resize-reset');
+      });
       rszHandle.addEventListener('pointerdown', (ev) => {
         if (ev.button !== 0 || state.compact) return;
         ev.preventDefault();
@@ -223,9 +252,18 @@
         host.classList.remove('dragging');
         api.agentPanelAction?.('resize-end');
       };
+      const cancelRsz = (ev) => {
+        if (!resizing || ev.key !== 'Escape') return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        resizing = false;
+        host.classList.remove('dragging');
+        api.agentPanelAction?.('resize-cancel');
+      };
       window.addEventListener('pointerup', endRsz);
       window.addEventListener('pointercancel', endRsz);
       window.addEventListener('blur', endRsz);
+      window.addEventListener('keydown', cancelRsz, true);
     });
   }
 
@@ -263,7 +301,11 @@
     const heroAv = host.querySelector('#ag-muse-avatar');
     const heroStrip = host.querySelector('.ag-muse-hero-strip');
     if (heroAv) {
-      heroAv.innerHTML = ui().renderConfiguredAvatar(avKind);
+      const nextAvKey = `${avKind}|${cfg.assistantAvatarPoster || ''}`;
+      if (heroAv.dataset.avKey !== nextAvKey) {
+        heroAv.dataset.avKey = nextAvKey;
+        heroAv.innerHTML = ui().renderConfiguredAvatar(avKind, { poster: cfg.assistantAvatarPoster });
+      }
     }
     if (heroStrip) {
       const isEmpty = !state.messages.length && !state.running;
@@ -322,11 +364,20 @@
   let streamRenderTimer = 0;
   let pendingStreamText = false;
   let pendingStreamSteps = false;
-  let programmaticScroll = false;
+  let programmaticScrollUntil = 0;
   let userScrollLockUntil = 0;
   let lastScrollTop = 0;
   let stopFallbackTimer = 0;
   let copiedResetTimer = 0;
+  const inMemoryTurnAttachments = new Map(); // `${sessionId || '_draft'}:${userTurnOrdinal}` -> { pages, files }
+
+  function countUserMessagesBefore(list, upToIdx) {
+    let n = 0;
+    for (let i = 0; i < upToIdx && i < list.length; i++) {
+      if (list[i]?.role === 'user') n += 1;
+    }
+    return n;
+  }
 
   function cancelAutoScroll() {
     if (autoScrollRaf) {
@@ -350,18 +401,16 @@
 
   function scrollMessagesToBottom(msgBox) {
     if (!msgBox || state.userScrolledUp || Date.now() < userScrollLockUntil) return;
-    programmaticScroll = true;
+    programmaticScrollUntil = performance.now() + 90;
     msgBox.scrollTop = msgBox.scrollHeight;
     lastScrollTop = msgBox.scrollTop;
-    programmaticScroll = false;
     cancelAutoScroll();
     autoScrollRaf = requestAnimationFrame(() => {
       autoScrollRaf = 0;
       if (!state.userScrolledUp && Date.now() >= userScrollLockUntil) {
-        programmaticScroll = true;
+        programmaticScrollUntil = performance.now() + 90;
         msgBox.scrollTop = msgBox.scrollHeight;
         lastScrollTop = msgBox.scrollTop;
-        programmaticScroll = false;
       }
       updateScrollFab();
     });
@@ -425,6 +474,60 @@
     thinkSlot.innerHTML = thinkHtml;
   }
 
+  function patchStreamingBodyInPlace(bodySlot, liveBubbleHtml) {
+    if (!bodySlot) return;
+    if (!liveBubbleHtml) {
+      if (bodySlot.innerHTML) bodySlot.innerHTML = '';
+      return;
+    }
+    const tpl = document.createElement('template');
+    tpl.innerHTML = liveBubbleHtml;
+    const nextBubble = tpl.content.querySelector('.ag-bubble');
+    const curBubble = bodySlot.querySelector('.ag-bubble');
+    if (curBubble && nextBubble) {
+      if (curBubble.className !== nextBubble.className) {
+        curBubble.className = nextBubble.className;
+      }
+      const nextChildren = Array.from(nextBubble.children);
+      if (nextChildren.length > 0) {
+        while (curBubble.children.length > nextChildren.length) {
+          curBubble.lastElementChild?.remove();
+        }
+        for (let i = 0; i < nextChildren.length; i++) {
+          const nextChild = nextChildren[i];
+          const curChild = curBubble.children[i];
+          if (!curChild) {
+            if (!nextChild.classList.contains('ag-typing')) {
+              nextChild.classList.add('ag-stream-in');
+            }
+            curBubble.appendChild(nextChild);
+          } else if (curChild.tagName !== nextChild.tagName) {
+            if (!nextChild.classList.contains('ag-typing')) {
+              nextChild.classList.add('ag-stream-in');
+            }
+            curBubble.replaceChild(nextChild, curChild);
+          } else {
+            const hadStreamIn = curChild.classList.contains('ag-stream-in');
+            const nextCls = nextChild.className;
+            const targetCls = hadStreamIn ? (nextCls ? `${nextCls} ag-stream-in` : 'ag-stream-in') : nextCls;
+            if (curChild.className !== targetCls) curChild.className = targetCls;
+            if (curChild.innerHTML !== nextChild.innerHTML) curChild.innerHTML = nextChild.innerHTML;
+          }
+        }
+      } else if (curBubble.innerHTML !== nextBubble.innerHTML) {
+        curBubble.innerHTML = nextBubble.innerHTML;
+      }
+      return;
+    }
+    bodySlot.innerHTML = liveBubbleHtml;
+    const mounted = bodySlot.querySelector('.ag-bubble');
+    if (mounted) {
+      Array.from(mounted.children).forEach((ch) => {
+        if (!ch.classList.contains('ag-typing')) ch.classList.add('ag-stream-in');
+      });
+    }
+  }
+
   function updateStreamingBubble(opts = {}) {
     const stepsChanged = opts.stepsChanged !== undefined ? Boolean(opts.stepsChanged) : true;
     const textChanged = opts.textChanged !== undefined ? Boolean(opts.textChanged) : true;
@@ -451,7 +554,7 @@
       }
       if (textChanged) {
         patchThinkSlotInPlace(thinkSlot, parts.thinkHtml);
-        bodySlot.innerHTML = parts.liveBubble;
+        patchStreamingBodyInPlace(bodySlot, parts.liveBubble);
       }
     } else {
       const cfg = state.config || {};
@@ -503,10 +606,9 @@
     msgBox.innerHTML = chunks.join('');
     if (state.userScrolledUp || Date.now() < userScrollLockUntil) {
       const maxTop = Math.max(0, msgBox.scrollHeight - msgBox.clientHeight);
-      programmaticScroll = true;
+      programmaticScrollUntil = performance.now() + 90;
       msgBox.scrollTop = Math.min(prevScrollTop, maxTop);
       lastScrollTop = msgBox.scrollTop;
-      programmaticScroll = false;
     } else {
       scrollMessagesToBottom(msgBox);
     }
@@ -656,8 +758,15 @@
   }
 
   async function handleFilesSelected(fileList) {
+    const notifyUnsupported = (f) => {
+      if (typeof toast === 'function') {
+        toast(tr('agent.unsupportedBinaryFile', { name: f?.name || 'file' }));
+      }
+    };
     if (window.PanvoAgentInputs?.readFilesAsAttachments) {
-      const added = await window.PanvoAgentInputs.readFilesAsAttachments(fileList, state.attachedFiles.length);
+      const added = await window.PanvoAgentInputs.readFilesAsAttachments(fileList, state.attachedFiles.length, {
+        onUnsupportedFile: notifyUnsupported,
+      });
       addAttachedFiles(added);
       return;
     }
@@ -665,6 +774,10 @@
     for (const file of files) {
       if (state.attachedFiles.length >= 6) break;
       const isImg = /^image\//i.test(file.type || '');
+      if (!isImg && window.PanvoAgentInputs?.isBinaryAttachmentFile?.(file)) {
+        notifyUnsupported(file);
+        continue;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         addAttachedFiles([isImg
@@ -715,6 +828,7 @@
     state.liveTakeover = null;
     if (state.turnFinalizedSeq !== state.turnSeq) {
       state.turnFinalizedSeq = state.turnSeq;
+      const nextIdx = state.messages.length;
       state.messages.push({
         role: 'assistant',
         content: state.liveText || '',
@@ -722,6 +836,8 @@
         stopped: true,
         ts: Date.now(),
       });
+      if (state.liveStepsOpen) state.openStepsMap[nextIdx] = true;
+      if (state.liveThinkOpen) state.openThinkMap[nextIdx] = true;
     }
     renderBody();
   }
@@ -761,7 +877,22 @@
     }
     let pages = [];
     let files = [];
+    const userOrdinal = isEditResend
+      ? countUserMessagesBefore(state.messages, opts.editFromIndex)
+      : countUserMessagesBefore(state.messages, state.messages.length);
     if (isEditResend) {
+      const origMsg = state.messages[opts.editFromIndex];
+      const cached = inMemoryTurnAttachments.get(`${state.currentSessionId || '_draft'}:${userOrdinal}`);
+      if (cached) {
+        pages = Array.isArray(cached.pages) ? cached.pages.map(p => ({ ...p })) : [];
+        files = Array.isArray(cached.files) ? cached.files.map(f => ({ ...f })) : [];
+      } else if (origMsg) {
+        const origPages = Array.isArray(origMsg.attachedPages) && origMsg.attachedPages.length
+          ? origMsg.attachedPages
+          : (origMsg.attachedPage ? [origMsg.attachedPage] : []);
+        pages = origPages.map(p => ({ ...p }));
+        files = Array.isArray(origMsg.attachedFiles) ? origMsg.attachedFiles.map(f => ({ ...f })) : [];
+      }
       state.messages = state.messages.slice(0, opts.editFromIndex);
     } else {
       pages = curPages.map(p => ({ ...p }));
@@ -774,12 +905,25 @@
       }
     }
 
+    if (pages.length || files.length) {
+      inMemoryTurnAttachments.set(`${state.currentSessionId || '_draft'}:${userOrdinal}`, {
+        pages: pages.map(p => ({ ...p })),
+        files: files.map(f => ({ ...f })),
+      });
+    }
+
     state.messages.push({
       role: 'user',
       content: promptText,
-      attachedPage: pages[0] ? { winId: pages[0].winId ?? null, title: pages[0].title, url: pages[0].url } : null,
-      attachedPages: pages.map(p => ({ winId: p.winId ?? null, title: p.title, url: p.url })),
-      attachedFiles: files.map(f => ({ name: f.name, kind: f.kind, size: f.size })),
+      attachedPage: pages[0] ? { winId: pages[0].winId ?? null, title: pages[0].title, url: pages[0].url, text: pages[0].text || '' } : null,
+      attachedPages: pages.map(p => ({ winId: p.winId ?? null, title: p.title, url: p.url, text: p.text || '' })),
+      attachedFiles: files.map(f => ({
+        name: f.name,
+        kind: f.kind,
+        size: f.size,
+        ...(f.text ? { text: f.text } : {}),
+        ...(f.dataUrl ? { dataUrl: f.dataUrl } : {}),
+      })),
       ts: Date.now(),
     });
     clearStopFallbackTimer();
@@ -812,7 +956,15 @@
     state.running = false;
     state.stopping = false;
     state.activeRunId = '';
-    if (res?.sessionId) state.currentSessionId = res.sessionId;
+    if (res?.sessionId) {
+      state.currentSessionId = res.sessionId;
+      if (pages.length || files.length) {
+        inMemoryTurnAttachments.set(`${res.sessionId}:${userOrdinal}`, {
+          pages: pages.map(p => ({ ...p })),
+          files: files.map(f => ({ ...f })),
+        });
+      }
+    }
 
     if (res?.sessionId) {
       const sRes = await api.agentGetSession?.(res.sessionId).catch(() => null);
@@ -839,6 +991,14 @@
         ts: Date.now(),
       });
     }
+    const lastIdx = state.messages.length - 1;
+    if (lastIdx >= 0 && state.messages[lastIdx]?.role === 'assistant') {
+      if (state.liveStepsOpen) state.openStepsMap[lastIdx] = true;
+      if (state.liveThinkOpen) state.openThinkMap[lastIdx] = true;
+      voiceCtrl?.finishStreamingSpeech?.(state.messages[lastIdx]?.content || '');
+    } else {
+      voiceCtrl?.finishStreamingSpeech?.('');
+    }
     await refreshSessions();
     renderBody();
   }
@@ -849,6 +1009,7 @@
       state.activeRunId = ev.runId || '';
       if (!state.stopping) {
         state.running = true;
+        voiceCtrl?.beginStreamingSpeech?.();
         renderHeaderAndStatus();
         renderMessagesArea();
         renderSenderArea();
@@ -856,6 +1017,7 @@
     } else if (ev.type === 'delta') {
       if (!state.running || state.stopping) return;
       state.liveText += String(ev.text || '');
+      voiceCtrl?.feedStreamingSpeech?.(state.liveText);
       scheduleStreamingUpdate();
     } else if (ev.type === 'tool_start') {
       if (!state.running || state.stopping) return;
@@ -909,6 +1071,8 @@
     if (state.running) return;
     state.currentSessionId = '';
     state.messages = [];
+    state.openStepsMap = {};
+    state.openThinkMap = {};
     syncAttachedPages([]);
     state.attachedFiles = [];
     state.liveTakeover = null;
@@ -985,8 +1149,15 @@
         </div>
         <div class="ag-messages"></div>
         <button type="button" class="ag-scroll-fab" id="ag-scroll-fab" title="${escHtml(tr('agent.scrollToBottom'))}">${U.uiIcon('down')}</button>
+        <div class="ag-sess-ctx ag-msg-ctx" id="ag-msg-ctx"></div>
       </div>
       <div class="ag-foot">
+        <div class="ag-voice-bar" id="ag-voice-bar">
+          <span class="ag-voice-dot"></span>
+          <span class="ag-voice-lbl" id="ag-voice-lbl"></span>
+          <span class="ag-voice-eq" id="ag-voice-eq"><i></i><i></i><i></i><i></i></span>
+          <button type="button" class="ag-voice-end" id="ag-voice-end">${escHtml(tr('agent.voiceEndBtn'))}</button>
+        </div>
         <div class="ag-sender" style="position:relative;">
           <div class="ag-suggestion-pop" id="ag-slash-pop"></div>
           <div class="ag-sender-header"></div>
@@ -1000,7 +1171,7 @@
                   <button type="button" class="ag-upload-opt" data-ag-upload="file">${U.uiIcon('file')}<span>${escHtml(tr('agent.uploadFile'))}</span></button>
                 </div>
                 <input type="file" id="ag-image-input" multiple accept="image/*" style="display:none">
-                <input type="file" id="ag-file-input" multiple accept=".txt,.md,.json,.csv,.js,.ts,.py,.html,.css,.log,.pdf,.xml,.yaml,.yml" style="display:none">
+                <input type="file" id="ag-file-input" multiple accept=".txt,.md,.json,.csv,.js,.ts,.py,.html,.css,.log,.xml,.yaml,.yml" style="display:none">
               </div>
               <div class="ag-page-picker-wrap" style="position:relative;">
                 <button type="button" class="ag-tool-btn" id="ag-feed-btn" title="${escHtml(tr('agent.feedPageTitle'))}">${U.uiIcon('page')}<span>${escHtml(tr('agent.feedPage'))}</span></button>
@@ -1009,7 +1180,11 @@
               <button type="button" class="ag-tool-btn" id="ag-slash-btn" title="${escHtml(tr('agent.slashBtnTitle'))}">${U.uiIcon('slash')}</button>
               <select class="ag-sender-model-sel" id="ag-model-sel" title="${escHtml(tr('agent.sidebarModelTitle'))}"></select>
             </div>
-            <button type="button" class="ag-send-btn" id="ag-send-btn" title="${escHtml(tr('agent.send'))}" disabled>${U.uiIcon('send')}</button>
+            <div class="ag-sender-right">
+              <button type="button" class="ag-tool-btn" id="ag-voice-btn" title="${escHtml(tr('agent.voiceInputTitle'))}">${U.uiIcon('mic')}</button>
+              <button type="button" class="ag-tool-btn" id="ag-call-btn" title="${escHtml(tr('agent.voiceCallTitle'))}">${U.uiIcon('voiceCall')}</button>
+              <button type="button" class="ag-send-btn" id="ag-send-btn" title="${escHtml(tr('agent.send'))}" disabled>${U.uiIcon('send')}</button>
+            </div>
           </div>
         </div>
       </div>
@@ -1077,10 +1252,17 @@
         }
         renderConversationsDrawer();
       };
+      const isRenameIme = attachImeTracker(inp);
       inp.addEventListener('click', (e) => e.stopPropagation());
       inp.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
-        else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        if (e.key === 'Enter') {
+          if (isRenameIme(e)) return;
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          finish(false);
+        }
       });
       inp.addEventListener('blur', () => finish(true));
       row.classList.add('renaming');
@@ -1116,6 +1298,8 @@
       if (res?.ok && res.session) {
         state.currentSessionId = res.session.id;
         state.messages = Array.isArray(res.session.messages) ? res.session.messages : [];
+        state.openStepsMap = {};
+        state.openThinkMap = {};
         state.historyOpen = false;
         state.userScrolledUp = false;
         renderBody();
@@ -1181,6 +1365,8 @@
       state.sessions = [];
       state.currentSessionId = '';
       state.messages = [];
+      state.openStepsMap = {};
+      state.openThinkMap = {};
       renderBody();
       if (typeof toast === 'function') toast(tr('agent.sessionsClearedToast'));
     });
@@ -1265,6 +1451,7 @@
       input,
       getAttachedCount: () => state.attachedFiles.length,
       onFilesAdded: addAttachedFiles,
+      onToast: (msg) => { if (typeof toast === 'function') toast(msg); },
       tr,
       escHtml,
     });
@@ -1416,7 +1603,7 @@
         setTimeout(() => {
           copyCodeBtn.textContent = tr('agent.actionCopyCode');
           copyCodeBtn.classList.remove('done');
-        }, 1500);
+        }, 2500);
         return;
       }
 
@@ -1445,7 +1632,16 @@
             curBtn.innerHTML = ui().uiIcon('copy');
             curBtn.title = tr('agent.actionCopy');
           }
-        }, 1600);
+        }, 2500);
+        return;
+      }
+
+      const speakBtn = ev.target?.closest?.('[data-ag-speak]');
+      if (speakBtn) {
+        const idx = Number(speakBtn.dataset.agSpeak);
+        const text = state.messages[idx]?.content || '';
+        if (!text || !voiceCtrl) return;
+        voiceCtrl.speakMessage(text, idx);
         return;
       }
 
@@ -1479,14 +1675,83 @@
         }
       }
     });
+    const msgCtx = host.querySelector('#ag-msg-ctx');
+    let selectedMsgText = '';
+    const hideMsgCtx = () => { msgCtx?.classList.remove('open'); };
+    msgBox?.addEventListener('contextmenu', (ev) => {
+      if (!msgCtx) return;
+      const sel = window.getSelection();
+      const txt = String(sel?.toString() || '').trim();
+      const anchorInBox = sel?.anchorNode && msgBox.contains(sel.anchorNode);
+      const focusInBox = sel?.focusNode && msgBox.contains(sel.focusNode);
+      if (!txt || (!anchorInBox && !focusInBox)) {
+        hideMsgCtx();
+        return;
+      }
+      ev.preventDefault();
+      selectedMsgText = txt;
+      msgCtx.innerHTML = `
+        <button type="button" class="ag-sess-ctx-item" data-msg-ctx="quote">${U.uiIcon('quote')}<span>${escHtml(tr('agent.ctxQuoteSelection'))}</span></button>
+        <button type="button" class="ag-sess-ctx-item" data-msg-ctx="copy">${U.uiIcon('copy')}<span>${escHtml(tr('agent.ctxCopySelection'))}</span></button>
+      `;
+      const bodyRect = host.querySelector('.ag-body')?.getBoundingClientRect();
+      const relX = bodyRect ? (ev.clientX - bodyRect.left) : 12;
+      const relY = bodyRect ? (ev.clientY - bodyRect.top) : 60;
+      const maxX = Math.max(8, (bodyRect?.width || 360) - 156);
+      const maxY = Math.max(8, (bodyRect?.height || 460) - 84);
+      msgCtx.style.left = Math.min(Math.max(8, relX), maxX) + 'px';
+      msgCtx.style.top = Math.min(Math.max(8, relY), maxY) + 'px';
+      msgCtx.classList.add('open');
+    });
+    msgCtx?.addEventListener('click', async (ev) => {
+      const btn = ev.target?.closest?.('[data-msg-ctx]');
+      if (!btn) return;
+      ev.stopPropagation();
+      const act = btn.dataset.msgCtx;
+      const txt = selectedMsgText;
+      hideMsgCtx();
+      if (!txt) return;
+      if (act === 'quote' && input) {
+        const quoted = txt.split(/\r?\n/).map(line => '> ' + line).join('\n') + '\n\n';
+        const cur = String(input.value || '');
+        input.value = cur.trim() ? (cur.replace(/\s+$/, '') + '\n\n' + quoted) : quoted;
+        input.style.height = 'auto';
+        input.style.height = Math.min(108, input.scrollHeight) + 'px';
+        syncSendButtonState();
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+        window.getSelection()?.removeAllRanges?.();
+      } else if (act === 'copy') {
+        const ok = await copyToClipboard(txt);
+        if (ok && typeof toast === 'function') toast(tr('agent.actionCopied'));
+      }
+    });
+    document.addEventListener('pointerdown', (ev) => {
+      if (!ev.target?.closest?.('#ag-msg-ctx')) hideMsgCtx();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') hideMsgCtx();
+    });
+
     msgBox?.addEventListener('toggle', (ev) => {
       const target = ev.target;
       if (!target || target.tagName !== 'DETAILS') return;
-      if (!target.closest?.('.ag-msg.assistant.live')) return;
+      if (target.closest?.('.ag-msg.assistant.live')) {
+        if (target.classList.contains('ag-thought-chain')) {
+          state.liveStepsOpen = Boolean(target.open);
+        } else if (target.classList.contains('ag-think')) {
+          state.liveThinkOpen = Boolean(target.open);
+        }
+        return;
+      }
+      const msgEl = target.closest?.('.ag-msg.assistant[data-ag-msg-idx]');
+      if (!msgEl) return;
+      const idx = Number(msgEl.dataset.agMsgIdx);
+      if (!Number.isInteger(idx)) return;
       if (target.classList.contains('ag-thought-chain')) {
-        state.liveStepsOpen = Boolean(target.open);
+        state.openStepsMap[idx] = Boolean(target.open);
       } else if (target.classList.contains('ag-think')) {
-        state.liveThinkOpen = Boolean(target.open);
+        state.openThinkMap[idx] = Boolean(target.open);
       }
     }, true);
     msgBox?.addEventListener('wheel', (ev) => {
@@ -1511,7 +1776,8 @@
       if (typeof curY === 'number') lastTouchY = curY;
     }, { passive: true });
     msgBox?.addEventListener('scroll', () => {
-      if (programmaticScroll) return;
+      hideMsgCtx();
+      if (performance.now() < programmaticScrollUntil) return;
       const curTop = msgBox.scrollTop;
       const delta = curTop - lastScrollTop;
       lastScrollTop = curTop;
@@ -1552,6 +1818,7 @@
     wireDragAndResize(host);
 
     if (input) {
+      const isInputIme = attachImeTracker(input);
       input.addEventListener('input', () => {
         input.style.height = 'auto';
         input.style.height = Math.min(108, input.scrollHeight) + 'px';
@@ -1560,7 +1827,7 @@
       });
       input.addEventListener('keydown', (ev) => {
         if (slashCtrl?.handleKeydown(ev)) return;
-        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !isInputIme(ev)) {
           ev.preventDefault();
           if (state.running) return;
           handleSendOrStop();
@@ -1610,13 +1877,98 @@
   async function initPanel() {
     state.enabled = true;
     state.open = true;
+    state.unreadCount = 0;
     buildShell();
     playPanelAnim('enter');
+    const updateVoiceUi = (vst) => {
+      const host = getHost();
+      if (!host || !vst) return;
+      const prevSpeak = state.speakingMsgIdx;
+      state.speakingMsgIdx = typeof vst.speakingMsgIdx === 'number' ? vst.speakingMsgIdx : -1;
+      if (prevSpeak !== state.speakingMsgIdx) {
+        host.querySelectorAll('[data-ag-speak]').forEach((b) => {
+          const isCur = Number(b.dataset.agSpeak) === state.speakingMsgIdx;
+          b.classList.toggle('speaking', isCur);
+          b.innerHTML = ui().uiIcon(isCur ? 'volumeStop' : 'volume');
+          b.title = tr(isCur ? 'agent.voiceStopSpeak' : 'agent.voiceSpeak');
+        });
+      }
+      const voiceBtn = host.querySelector('#ag-voice-btn');
+      const callBtn = host.querySelector('#ag-call-btn');
+      const bar = host.querySelector('#ag-voice-bar');
+      const lbl = host.querySelector('#ag-voice-lbl');
+      const eq = host.querySelector('#ag-voice-eq');
+      if (voiceBtn) voiceBtn.classList.toggle('ag-voice-active', vst.mode === 'dictating');
+      if (callBtn) callBtn.classList.toggle('ag-call-active', vst.mode === 'call');
+      const showBar = vst.mode === 'dictating' || vst.mode === 'call';
+      if (bar) {
+        bar.classList.toggle('open', showBar);
+        bar.classList.toggle('phase-listening', vst.phase === 'listening');
+        bar.classList.toggle('phase-speaking', vst.phase === 'speaking');
+      }
+      if (lbl && showBar) {
+        if (vst.mode === 'call') {
+          if (vst.phase === 'listening') lbl.textContent = tr('agent.voiceCallListening');
+          else if (vst.phase === 'thinking') lbl.textContent = tr('agent.voiceCallThinking');
+          else if (vst.phase === 'speaking') lbl.textContent = tr('agent.voiceCallSpeaking');
+          else lbl.textContent = tr('agent.voiceCallTitle');
+        } else {
+          lbl.textContent = tr('agent.voiceListening');
+        }
+      }
+      if (eq && showBar) {
+        const lvl = Math.min(1, Math.max(0, Number(vst.level) || 0));
+        const mults = [0.6, 1.0, 0.85, 0.5];
+        eq.querySelectorAll('i').forEach((el, i) => {
+          const h = Math.round(4 + lvl * 10 * mults[i % mults.length]);
+          el.style.height = `${Math.max(4, Math.min(14, h))}px`;
+        });
+      }
+    };
+    if (!voiceCtrl && window.PanvoAgentVoice?.createVoiceController) {
+      voiceCtrl = window.PanvoAgentVoice.createVoiceController({
+        api,
+        getLocale: () => document.documentElement?.lang || 'zh-CN',
+        getConfig: () => state.config || {},
+        onPartialText: (txt) => {
+          const inp = getHost()?.querySelector('#ag-input');
+          if (!inp) return;
+          inp.value = txt;
+          inp.style.height = 'auto';
+          inp.style.height = Math.min(108, inp.scrollHeight) + 'px';
+          syncSendButtonState();
+        },
+        onSubmitText: (txt) => {
+          const inp = getHost()?.querySelector('#ag-input');
+          if (!inp || !txt) return;
+          inp.value = txt;
+          inp.style.height = 'auto';
+          inp.style.height = Math.min(108, inp.scrollHeight) + 'px';
+          syncSendButtonState();
+          if (!state.running) handleSendOrStop();
+        },
+        onBargeIn: () => {
+          if (state.running) handleSendOrStop();
+        },
+        onStateChange: updateVoiceUi,
+        onError: (code) => {
+          const msgKey = (code === 'not_authorized' || code === 'mic_denied' || code === 'restricted')
+            ? 'agent.voicePermDenied'
+            : 'agent.voiceUnavailable';
+          if (typeof toast === 'function') toast(tr(msgKey));
+        },
+      });
+    }
+    getHost()?.querySelector('#ag-voice-btn')?.addEventListener('click', () => voiceCtrl?.toggleDictation?.());
+    getHost()?.querySelector('#ag-call-btn')?.addEventListener('click', () => voiceCtrl?.toggleCall?.());
+    getHost()?.querySelector('#ag-voice-end')?.addEventListener('click', () => voiceCtrl?.stopAll?.());
+    window.addEventListener('beforeunload', () => voiceCtrl?.stopAll?.());
     let initialized = false;
     const syncOnce = async () => {
       await refreshConfig();
       await refreshSessions();
       state.open = true;
+      state.unreadCount = 0;
       renderBody();
       initialized = true;
       refreshModels().catch(() => {});
@@ -1629,20 +1981,34 @@
       const wasOpen = state.open;
       state.open = Boolean(sync?.open);
       state.tiled = Boolean(sync?.tiled);
+      if (state.open) {
+        state.unreadCount = 0;
+      } else {
+        voiceCtrl?.stopAll?.();
+      }
       if (sync?.anim) playPanelAnim(sync.anim);
       if (state.open && (!initialized || !wasOpen)) {
         await refreshConfig(true);
         await refreshSessions();
+        state.unreadCount = 0;
         renderBody();
         if (state.config?.autoAttachPage && !state.attachedPage && !state.messages.length) {
           handleFeedCurrentPage(true);
         }
         setTimeout(() => getHost()?.querySelector('#ag-input')?.focus(), 80);
+      } else if (state.open) {
+        renderDesktopPill();
       }
     });
     api.onAgentConfigUpdated?.(() => {
-      refreshConfig().then(() => {
-        if (state.open) renderBody();
+      const prevAvatar = state.config?.assistantAvatar;
+      const prevStreaming = state.config?.streamingEffect;
+      refreshConfig(true).then(() => {
+        if (state.open) {
+          const needMsgs = state.config?.assistantAvatar !== prevAvatar || state.config?.streamingEffect !== prevStreaming;
+          if (needMsgs) renderMessagesArea();
+          renderSenderArea();
+        }
         refreshModels().catch(() => {});
       });
     });
@@ -1688,6 +2054,7 @@
     toggle,
     isOpen: () => state.open,
     getAvoidRect: () => null,
+    refreshConfigLocal: (rerenderMessages = false) => refreshConfig(!rerenderMessages),
     refreshConfig: () => {
       api.agentPanelAction?.('refresh-config');
       return refreshConfig();

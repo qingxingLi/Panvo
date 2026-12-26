@@ -116,9 +116,10 @@ const SET_SEARCH_INDEX=[
   {tab:'browser',id:'br-sites'},
   {tab:'browser',id:'br-kernel'},
   {tab:'extensions',id:'ext-mgr'},
-  {tab:'ai',id:'ai-agent'},
+  {tab:'ai',sub:'ai-agent',id:'ai-agent'},
+  {tab:'ai',sub:'ai-mcp',id:'ai-mcp'},
   {tab:'ai',sub:'ai-muse',id:'ai-muse'},
-  {tab:'ai',id:'ai-mcp'},
+  {tab:'ai',sub:'ai-win-mgr',id:'ai-win-mgr'},
   {tab:'notifications',id:'not-global'},
   {tab:'notifications',id:'not-sites'},
   {tab:'privacy',sub:'privacy-profiles',id:'priv-aiperms'},
@@ -147,7 +148,9 @@ function getSettingsPageTitle(){
     if(setSubPage==='browser-whitelist')return t('settings.browser.whitelistTitle');
     if(setSubPage==='browser-sites')return t('settings.browser.sitesTitle');
     if(setSubPage==='ai-agent')return t('agent.configTitle');
+    if(setSubPage==='ai-mcp')return t('settings.ai.mcpSubTitle');
     if(setSubPage==='ai-muse')return t('settings.muse.title');
+    if(setSubPage==='ai-win-mgr')return t('settings.ai.winMgrTitle');
     if(setSubPage==='ai-windows')return t('settings.ai.activeWindowsTitle');
     if(setSubPage==='ai-clients')return t('settings.ai.clientsTitle');
     if(setSubPage==='notify-sites')return t('settings.notifications.sitesTitle');
@@ -668,65 +671,8 @@ function settingsPane(){
 
   if(setTab==='ai'){
     if(setSubPage==='ai-muse'&&typeof renderMuseSettingsSubPage==='function')return renderMuseSettingsSubPage();
-    if(setSubPage==='ai-windows'){
-      return `${setSubHeader(setTabLabel('ai'),t('settings.ai.activeWindowsTitle'))}
-        <div class="set-sec">${esc(t('settings.ai.secRunningWindows'))}</div>
-        <div class="setgroup" id="mcp-ai-wins">
-          <div class="setrow" style="color:var(--muted)">${esc(t('common.loading'))}</div>
-        </div>`;
-    }
-    if(setSubPage==='ai-clients'){
-      return `${setSubHeader(setTabLabel('ai'),t('settings.ai.clientsTitle'))}
-        <div class="setgroup">
-          <div class="setrow">
-            <span class="set-lbl">${esc(t('settings.ai.addTokenLabel'))}</span><div class="sp"></div>
-            <div class="set-ctl"><button class="btn pri sm" id="mcp-open-add-dlg">${esc(t('settings.ai.addTokenBtn'))}</button></div>
-          </div>
-        </div>
-        <div class="set-sec">${esc(t('settings.ai.secCreatedTokens'))}</div>
-        <div class="setgroup ai-tok-panel" id="mcp-clients-list">
-          <div style="font-size:12px;color:var(--muted)">${esc(t('common.loading'))}</div>
-        </div>`;
-    }
-    return `${typeof window.renderPanvoAgentInline==='function'?window.renderPanvoAgentInline(s):''}
-      <div class="set-sec">${esc(t('settings.ai.secAssistants'))}</div>
-      <div class="setgroup">
-        <div class="setrow link" id="muse-entry-row">
-          <span class="set-lbl nowrap">${esc(t('settings.muse.title'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
-            <span class="set-val" id="muse-brief-status">${esc(t('settings.muse.unconfigured'))}</span>
-            <button type="button" class="btn sm" id="muse-entry-cancel" style="display:none">${esc(t('common.cancel'))}</button>
-            <span class="chev" id="muse-entry-chev">${svg('chevron-right',15)}</span>
-          </div>
-        </div>
-      </div>
-      <div class="set-sec">${esc(t('settings.ai.secLocalMcp'))}</div>
-      <div class="setgroup">
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.ai.enableLocalMcp'))}</span><div class="sp"></div>
-          <div class="set-ctl"><div class="gswitch" id="mcp-enable" role="switch" aria-checked="false"><i></i></div></div>
-        </div>
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.ai.serviceStatus'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
-            <span class="set-val" id="mcp-status-val">${esc(t('common.loading'))}</span>
-            <button type="button" class="btn sm" id="mcp-btn-details">${esc(t('settings.ai.connDetailsBtn'))}</button>
-            <button type="button" class="btn sm" id="mcp-btn-adv">${esc(t('settings.ai.advancedBtn'))}</button>
-          </div>
-        </div>
-        <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.ai.masterToken'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
-            <span class="set-val" id="mcp-token-txt">${esc(t('settings.ai.tokenGenerated'))}</span>
-            <button type="button" class="btn sm" id="mcp-btn-token">${esc(t('settings.ai.tokenManageBtn'))}</button>
-          </div>
-        </div>
-        <div class="setrow link" data-sub="ai-clients">
-          <span class="set-lbl">${esc(t('settings.ai.aiTokensRow'))}</span><div class="sp"></div>
-          <div class="set-ctl"><span class="set-val" id="mcp-clients-cnt">${esc(t('settings.general.countItems',{count:0}))}</span><span class="chev">${svg('chevron-right',15)}</span></div>
-        </div>
-      </div>
-      <div class="set-sec">${esc(t('settings.ai.secWindowDownloadContainer'))}</div>
+    if(setSubPage==='ai-win-mgr'){
+      return `<div class="set-sec">${esc(t('settings.ai.secWindowDownloadContainer'))}</div>
       <div class="setgroup">
         <div class="setrow link" data-sub="ai-windows">
           <span class="set-lbl">${esc(t('settings.ai.activeWindowsTitle'))}</span><div class="sp"></div>
@@ -764,6 +710,114 @@ function settingsPane(){
         <div class="setrow">
           <span class="set-lbl">${esc(t('settings.ai.defaultAiContainerData'))}</span><div class="sp"></div>
           <div class="set-ctl"><button class="btn danger sm" id="mcp-clear-data">${esc(t('settings.ai.clearNowBtn'))}</button></div>
+        </div>
+      </div>`;
+    }
+    if(setSubPage==='ai-windows'){
+      return `${setSubHeader(setTabLabel('ai'),t('settings.ai.activeWindowsTitle'))}
+        <div class="set-sec">${esc(t('settings.ai.secRunningWindows'))}</div>
+        <div class="setgroup" id="mcp-ai-wins">
+          <div class="setrow" style="color:var(--muted)">${esc(t('common.loading'))}</div>
+        </div>`;
+    }
+    if(setSubPage==='ai-clients'){
+      return `${setSubHeader(setTabLabel('ai'),t('settings.ai.clientsTitle'))}
+        <div class="setgroup">
+          <div class="setrow">
+            <span class="set-lbl">${esc(t('settings.ai.addTokenLabel'))}</span><div class="sp"></div>
+            <div class="set-ctl"><button class="btn pri sm" id="mcp-open-add-dlg">${esc(t('settings.ai.addTokenBtn'))}</button></div>
+          </div>
+        </div>
+        <div class="set-sec">${esc(t('settings.ai.secCreatedTokens'))}</div>
+        <div class="setgroup ai-tok-panel" id="mcp-clients-list">
+          <div style="font-size:12px;color:var(--muted)">${esc(t('common.loading'))}</div>
+        </div>`;
+    }
+    if(setSubPage==='ai-agent'){
+      return typeof window.renderPanvoAgentInline==='function'?window.renderPanvoAgentInline(s):'';
+    }
+    if(setSubPage==='ai-mcp'){
+      return `<div class="set-sec">${esc(t('settings.ai.secLocalMcp'))}</div>
+      <div class="setgroup">
+        <div class="setrow">
+          <span class="set-lbl">${esc(t('settings.ai.enableLocalMcp'))}</span><div class="sp"></div>
+          <div class="set-ctl"><div class="gswitch" id="mcp-enable" role="switch" aria-checked="false"><i></i></div></div>
+        </div>
+        <div class="setrow">
+          <span class="set-lbl">${esc(t('settings.ai.serviceStatus'))}</span><div class="sp"></div>
+          <div class="set-ctl" style="gap:8px">
+            <span class="set-val" id="mcp-status-val">${esc(t('common.loading'))}</span>
+            <button type="button" class="btn sm" id="mcp-btn-details">${esc(t('settings.ai.connDetailsBtn'))}</button>
+            <button type="button" class="btn sm" id="mcp-btn-adv">${esc(t('settings.ai.advancedBtn'))}</button>
+          </div>
+        </div>
+        <div class="setrow">
+          <span class="set-lbl">${esc(t('settings.ai.masterToken'))}</span><div class="sp"></div>
+          <div class="set-ctl" style="gap:8px">
+            <span class="set-val" id="mcp-token-txt">${esc(t('settings.ai.tokenGenerated'))}</span>
+            <button type="button" class="btn sm" id="mcp-btn-token">${esc(t('settings.ai.tokenManageBtn'))}</button>
+          </div>
+        </div>
+        <div class="setrow link" data-sub="ai-clients">
+          <span class="set-lbl">${esc(t('settings.ai.aiTokensRow'))}</span><div class="sp"></div>
+          <div class="set-ctl"><span class="set-val" id="mcp-clients-cnt">${esc(t('settings.general.countItems',{count:0}))}</span><span class="chev">${svg('chevron-right',15)}</span></div>
+        </div>
+      </div>`;
+    }
+    return `<div class="setgroup">
+        <div class="setrow link" data-sub="ai-agent">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${esc(t('agent.configTitle'))}</span>
+            <span class="set-sub">${esc(t('settings.ai.agentEntryDesc'))}</span>
+          </div><div class="sp"></div>
+          <div class="set-ctl" style="gap:8px">
+            <span class="set-val" id="ag-entry-status">${esc(t('agent.statusUnconfiguredShort'))}</span>
+            <span class="chev">${svg('chevron-right',15)}</span>
+          </div>
+        </div>
+        <div class="setrow link" data-sub="ai-mcp">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${esc(t('settings.ai.mcpSubTitle'))}</span>
+            <span class="set-sub">${esc(t('settings.ai.mcpEntryDesc'))}</span>
+          </div><div class="sp"></div>
+          <div class="set-ctl" style="gap:8px">
+            <span class="set-val" id="mcp-entry-status">${esc(t('common.loading'))}</span>
+            <span class="chev">${svg('chevron-right',15)}</span>
+          </div>
+        </div>
+        <div class="setrow link" id="muse-entry-row">
+          <div class="set-lbl-col">
+            <span class="set-lbl nowrap">${esc(t('settings.muse.title'))}</span>
+            <span class="set-sub">${esc(t('settings.ai.museEntryDesc'))}</span>
+          </div><div class="sp"></div>
+          <div class="set-ctl" style="gap:8px">
+            <span class="set-val" id="muse-brief-status">${esc(t('settings.muse.unconfigured'))}</span>
+            <button type="button" class="btn sm" id="muse-entry-cancel" style="display:none">${esc(t('common.cancel'))}</button>
+            <span class="chev" id="muse-entry-chev">${svg('chevron-right',15)}</span>
+          </div>
+        </div>
+      </div>
+      <div class="setgroup" style="margin-top:12px">
+        <div class="setrow link" data-sub="ai-win-mgr">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${esc(t('settings.ai.winMgrTitle'))}</span>
+            <span class="set-sub">${esc(t('settings.ai.winMgrDesc'))}</span>
+          </div><div class="sp"></div>
+          <div class="set-ctl" style="gap:8px">
+            <span class="set-val" id="mcp-ai-cnt">${esc(t('settings.general.countItems',{count:0}))}</span>
+            <span class="chev">${svg('chevron-right',15)}</span>
+          </div>
+        </div>
+      </div>
+      <div class="setgroup" style="margin-top:12px">
+        <div class="setrow link" data-jump="privacy" data-jump-sub="privacy-profiles">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${esc(t('settings.ai.privacyTitle'))}</span>
+            <span class="set-sub">${esc(t('settings.muse.permsLink'))}</span>
+          </div><div class="sp"></div>
+          <div class="set-ctl">
+            <span class="chev">${svg('chevron-right',15)}</span>
+          </div>
         </div>
       </div>`;
   }

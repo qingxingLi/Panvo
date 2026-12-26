@@ -341,14 +341,6 @@ function wireMuseSettingsPane(main, body) {
           </div>
         </div>
         ${assistantCardsHtml}
-      </div>
-
-      <div class="set-sec">${esc(t('settings.muse.secPerms'))}</div>
-      <div class="setgroup">
-        <div class="setrow link" id="muse-go-perms">
-          <span class="set-lbl">${esc(t('settings.muse.permsLink'))}</span><div class="sp"></div>
-          <span class="chev">${svg('chevron-right', 15)}</span>
-        </div>
       </div>`;
 
     const enabledSw = subRoot.querySelector('#muse-opt-enabled');
@@ -509,10 +501,7 @@ function wireMuseSettingsPane(main, body) {
       });
     });
 
-    subRoot.querySelector('#muse-go-perms')?.addEventListener('click', () => {
-      setSubPage = 'privacy-profiles';
-      if (typeof switchSettingsTab === 'function') switchSettingsTab(body, 'privacy', true);
-    });
+
   };
 
   const refresh = async () => {
