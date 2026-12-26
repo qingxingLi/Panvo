@@ -56,6 +56,10 @@ function buildOrbHtml() {
     .pill.pop{animation:orb-pop .24s cubic-bezier(.22,1,.36,1)}
     @keyframes orb-pop{0%{opacity:0;transform:scale(.76) translateY(4px)}100%{opacity:1;transform:scale(1) translateY(0)}}
     .pill.busy{border-color:rgba(96,165,250,.7)}
+    .pill.in-call{border-color:rgba(52,211,153,.78);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 0 0 1px rgba(52,211,153,.2)}
+    .pill.in-call.speaking{border-color:rgba(96,165,250,.85);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 0 0 1px rgba(96,165,250,.22)}
+    .pill.in-call.thinking{border-color:rgba(167,139,250,.82);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 0 0 1px rgba(167,139,250,.2)}
+    .pill.in-call.muted{border-color:rgba(248,113,113,.75);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 0 0 1px rgba(248,113,113,.18)}
     .orb-wrap{position:relative;width:30px;height:30px;flex:none}
     .orb{width:30px;height:30px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.14)}
     .orb img{width:100%;height:100%;object-fit:cover;display:block}
@@ -79,6 +83,14 @@ function buildOrbHtml() {
     .pill:hover .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%)}
     .pill:hover .lbl.overflow .lbl-txt{animation:orb-marquee var(--marquee-dur,4s) linear infinite}
     @keyframes orb-marquee{0%,14%{transform:translateX(0)}72%,86%{transform:translateX(calc(-1 * var(--marquee-dist,0px)))}100%{transform:translateX(0)}}
+    .orb-wave{display:none;flex:1;min-width:0;height:22px;align-items:center;justify-content:center;gap:3px;padding:0 2px}
+    .orb-wave i{display:block;width:3px;height:4px;border-radius:999px;background:#34d399;transition:height .08s linear,background-color .16s ease,opacity .16s ease}
+    .pill.in-call .lbl{display:none}
+    .pill.in-call .orb-wave{display:flex}
+    .pill.in-call.speaking .orb-wave i{background:#60a5fa}
+    .pill.in-call.thinking .orb-wave i{background:#a78bfa}
+    .pill.in-call.starting .orb-wave i{background:#94a3b8}
+    .pill.in-call.muted .orb-wave i{background:#f87171;opacity:.6}
   </style></head><body>
     <div class="pill" id="pill">
       <div class="orb-wrap">
@@ -86,6 +98,7 @@ function buildOrbHtml() {
         <span class="badge" id="badge"></span>
       </div>
       <span class="lbl" id="lbl"><span class="lbl-txt" id="lbl-txt">Panvo</span></span>
+      <span class="orb-wave" id="orb-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
     </div>
     <script>
       const pill = document.getElementById('pill');
@@ -93,7 +106,37 @@ function buildOrbHtml() {
       const lbl = document.getElementById('lbl');
       const lblTxt = document.getElementById('lbl-txt');
       const badge = document.getElementById('badge');
+      const waveBars = Array.from(document.querySelectorAll('#orb-wave i'));
       const robotHtml = ${JSON.stringify(buildRobotSvg())};
+      let wavePhase = 0;
+      const updateVoiceWave = (vc) => {
+        const active = Boolean(vc && vc.active);
+        const muted = Boolean(vc && vc.muted);
+        const phase = String(vc && vc.phase || 'idle');
+        pill.classList.toggle('in-call', active);
+        pill.classList.toggle('listening', active && !muted && phase === 'listening');
+        pill.classList.toggle('speaking', active && phase === 'speaking');
+        pill.classList.toggle('thinking', active && phase === 'thinking');
+        pill.classList.toggle('starting', active && !muted && phase === 'starting');
+        pill.classList.toggle('muted', active && muted);
+        if (!active || !waveBars.length) return;
+        const lvl = muted ? 0 : Math.max(0, Math.min(1, Number(vc.level) || 0));
+        wavePhase += 0.55;
+        const weights = [0.46, 0.82, 1.0, 0.9, 0.72, 0.42];
+        waveBars.forEach((bar, idx) => {
+          let h = 4;
+          if (muted) {
+            h = 3;
+          } else if (phase === 'thinking' || phase === 'starting') {
+            h = Math.round(5 + Math.abs(Math.sin(wavePhase + idx * 0.7)) * 6);
+          } else {
+            const floor = phase === 'speaking' ? 5 : 4;
+            const ripple = 0.78 + 0.22 * Math.sin(wavePhase + idx * 0.9);
+            h = Math.round(floor + lvl * 14 * weights[idx] * ripple);
+          }
+          bar.style.height = Math.max(3, Math.min(18, h)) + 'px';
+        });
+      };
       window.__panvoAgentOrbPop = () => {
         pill.classList.remove('pop');
         void pill.offsetWidth;
@@ -123,6 +166,7 @@ function buildOrbHtml() {
         requestAnimationFrame(syncOverflow);
         pill.classList.toggle('busy', Boolean(st.busy));
         pill.classList.toggle('dimmed', Boolean(st.dimmed));
+        updateVoiceWave(st.voiceCall);
         const av = String(st.avatar || '');
         if (/^data:image\\//i.test(av)) {
           orb.innerHTML = '<img src="' + av.replace(/"/g, '&quot;') + '" alt="" draggable="false">';
@@ -172,6 +216,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
   let unreadCount = 0;
   let busy = false;
   let dimmed = false;
+  let voiceCall = { active: false, phase: 'idle', level: 0, muted: false };
   let activeDragTimer = null;
   let activeDragStartBounds = null;
   let activeDragWasTiled = false;
@@ -458,7 +503,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
   }
 
   function pushOrbState() {
-    if (!orbView || !orbReady || orbView.webContents.isDestroyed()) return;
+    if (!orbVisible || !orbView || !orbReady || orbView.webContents.isDestroyed()) return;
     const cfg = getConfig?.() || {};
     const payload = {
       name: cfg.assistantName || 'Panvo',
@@ -467,6 +512,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       unreadCount,
       busy,
       dimmed,
+      voiceCall,
     };
     orbView.webContents.executeJavaScript(`window.__panvoAgentOrbUpdate?.(${JSON.stringify(payload)})`).catch(() => {});
   }
@@ -591,7 +637,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       pushOrbState();
     } else if (ev.type === 'done' || ev.type === 'error' || ev.type === 'stopped') {
       busy = false;
-      if (!panelVisible && enabled && (ev.type === 'done' || ev.type === 'error')) {
+      if (!panelVisible && enabled && !voiceCall.active && (ev.type === 'done' || ev.type === 'error')) {
         unreadCount += 1;
         const agentCfg = ctx?.store?.settings?.agent || {};
         const senderName = String(agentCfg.name || 'Panvo').trim() || 'Panvo';
@@ -738,6 +784,15 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
     if (!isMain && !isPanel) return;
     if (payload && typeof payload.unreadCount === 'number') unreadCount = payload.unreadCount;
     if (payload && typeof payload.busy === 'boolean') busy = payload.busy;
+    if (payload && payload.voiceCall && typeof payload.voiceCall === 'object') {
+      const vc = payload.voiceCall;
+      voiceCall = {
+        active: Boolean(vc.active),
+        phase: String(vc.phase || 'idle'),
+        level: Math.max(0, Math.min(1, Number(vc.level) || 0)),
+        muted: Boolean(vc.muted),
+      };
+    }
     pushOrbState();
   });
 

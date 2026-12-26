@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-26",
+  "providers": {
+    "doubao": {
+      "label": "豆包语音 (火山引擎)",
+      "baseUrl": "https://voice.cn-beijing.volces.com",
+      "legacyBaseUrl": "https://openspeech.bytedance.com",
+      "defaultModel": "doubao-seed-tts-3.0",
+      "models": [
+        "doubao-seed-tts-3.0",
+        "seed-tts-2.0",
+        "seed-tts-1.0"
+      ],
+      "defaultVoiceId": "multi_female_tuanzi_v3_uranus_bigtts",
+      "voices": [
+        {
+          "id": "multi_female_tuanzi_v3_uranus_bigtts",
+          "label": "团子 3.0 (治愈通透女声)",
+          "modelGroup": "3.0"
+        },
+        {
+          "id": "zh_female_vv_uranus_bigtts",
+          "label": "Vivi 2.0 (中英自然)",
+          "modelGroup": "2.0"
+        },
+        {
+          "id": "zh_female_xiaohe_uranus_bigtts",
+          "label": "小何 2.0 (温柔女声)",
+          "modelGroup": "2.0"
+        },
+        {
+          "id": "zh_male_m191_uranus_bigtts",
+          "label": "云舟 2.0 (沉稳男声)",
+          "modelGroup": "2.0"
+        },
+        {
+          "id": "zh_male_taocheng_uranus_bigtts",
+          "label": "小天 2.0 (阳光男声)",
+          "modelGroup": "2.0"
+        }
+      ]
+    },
+    "minimax": {
+      "label": "MiniMax Speech",
+      "baseUrl": "https://api.minimax.cn",
+      "defaultModel": "speech-2.8-turbo",
+      "models": [
+        "speech-2.8-turbo",
+        "speech-2.8-hd",
+        "speech-2.6-turbo",
+        "speech-2.6-hd",
+        "speech-02-turbo",
+        "speech-02-hd"
+      ],
+      "defaultVoiceId": "female-shaonv",
+      "voices": [
+        {
+          "id": "female-shaonv",
+          "label": "少女音色 (female-shaonv)"
+        },
+        {
+          "id": "female-yujie",
+          "label": "御姐音色 (female-yujie)"
+        },
+        {
+          "id": "male-qn-qingse",
+          "label": "青涩青年 (male-qn-qingse)"
+        },
+        {
+          "id": "presenter_female",
+          "label": "女性主持人 (presenter_female)"
+        },
+        {
+          "id": "Chinese (Mandarin)_Reliable_Executive",
+          "label": "沉稳高管 (Reliable_Executive)"
+        }
+      ]
+    },
+    "fish": {
+      "label": "Fish Audio",
+      "baseUrl": "https://api.fish.audio",
+      "defaultModel": "s3-pro-free",
+      "models": [
+        "s3-pro-free",
+        "s3-pro",
+        "s2.1-pro",
+        "s2-pro"
+      ],
+      "defaultVoiceId": "933563129e564b19a115bedd57b7406a",
+      "voices": [
+        {
+          "id": "933563129e564b19a115bedd57b7406a",
+          "label": "Sarah (官方多语种)"
+        },
+        {
+          "id": "1c8ce946e6c847e6a3b32a88cce2a1e4",
+          "label": "Clara (官方多语种)"
+        }
+      ]
+    },
+    "openai": {
+      "label": "OpenAI / 兼容语音接口",
+      "baseUrl": "https://api.openai.com/v1",
+      "defaultModel": "gpt-4o-mini-tts",
+      "models": [
+        "gpt-4o-mini-tts",
+        "tts-1",
+        "tts-1-hd"
+      ],
+      "defaultVoiceId": "nova",
+      "voices": [
+        {
+          "id": "nova",
+          "label": "Nova (女声)"
+        },
+        {
+          "id": "alloy",
+          "label": "Alloy (中性)"
+        },
+        {
+          "id": "shimmer",
+          "label": "Shimmer (清亮)"
+        },
+        {
+          "id": "echo",
+          "label": "Echo (男声)"
+        },
+        {
+          "id": "coral",
+          "label": "Coral (自然)"
+        },
+        {
+          "id": "sage",
+          "label": "Sage (沉稳)"
+        }
+      ]
+    }
+  }
+}

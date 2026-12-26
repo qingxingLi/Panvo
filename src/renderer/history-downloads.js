@@ -75,6 +75,13 @@ function renderHistoryApp(body){
       </div>
     </div>`;
   const mainTop=body.querySelector('#ha-top'),filtersBar=body.querySelector('#ha-filters'),mainBody=body.querySelector('#ha-body'),qIn=body.querySelector('#ha-q');
+  filtersBar.addEventListener('wheel',e=>{
+    if(filtersBar.scrollWidth<=filtersBar.clientWidth)return;
+    if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){
+      filtersBar.scrollLeft+=e.deltaY;
+      e.preventDefault();
+    }
+  },{passive:false});
   const renderHistoryGroups=(list,rangeKey='all',allowCollapse=true)=>{
     const order=['today','yesterday','week','earlier'],groups=new Map();
     list.forEach(h=>{const k=dayBucket(h.at||h.time);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(h)});
@@ -86,14 +93,14 @@ function renderHistoryApp(body){
       <div class="ha-grp${isCol?' collapsed':''}" data-gk="${k}">
         <div class="ha-ghd" data-toggle-gk="${k}"><span class="ha-gchev"><span>${isCol?'▸':'▾'}</span><span>${esc(bucketLabel(k))}</span></span><span>${esc(t('history.itemCount',{count:groups.get(k).length}))}</span></div>
         <div class="ha-rows">
-        ${groups.get(k).map(h=>`
-          <div class="ha-row" data-u="${esc(h.url)}" data-t="${esc(h.title||'')}" data-idx="${h._idx}">
+        ${groups.get(k).map(h=>{const hProf=h.accountKey==='ai'?'ai_default':(h.profileId||(h.accountKey&&h.accountKey.startsWith('prof:')?h.accountKey.slice(5):''));return `
+          <div class="ha-row" data-u="${esc(h.url)}" data-t="${esc(h.title||'')}" data-idx="${h._idx}" data-prof="${esc(hProf)}">
             ${histSelectMode?`<input type="checkbox" class="ha-chk" data-cidx="${h._idx}" ${histSelected.has(h._idx)?'checked':''}>`:''}
             ${tileHTML(h.title||hostOf(h.url),h.url)}
             <div class="ha-meta"><div class="ha-t">${esc(h.title||h.url)}${h.accountKey!=='default'?`<span class="perm-st ${h.accountKey==='ai'?'ok':'sys'}" style="margin-left:6px;font-size:10px;padding:1px 6px;vertical-align:middle"${h.accountKey==='ai'?` title="${esc(t('history.accountAiOpenedTip'))}"`:''}>${esc(h.accountKey==='ai'?t('history.accountAiOpened'):(h.accountLabel||t('history.accountCustom')))}</span>`:''}</div><div class="ha-u" title="${esc(h.url)}">${esc(displayUrlOf(h.url))}</div></div>
             <span class="ha-tm">${fmtHM(h.at||h.time,k!=='today')}</span>
             ${histSelectMode?'':`<button class="ha-del" data-didx="${h._idx}" title="${esc(t('history.deleteItemTitle'))}">×</button>`}
-          </div>`).join('')}
+          </div>`;}).join('')}
         </div>
       </div>`;
     }).join('');
@@ -117,7 +124,8 @@ function renderHistoryApp(body){
     });
     mainBody.querySelectorAll('.ha-row').forEach(r=>r.onclick=()=>{
       if(histSelectMode){const i=+r.dataset.idx;if(histSelected.has(i))histSelected.delete(i);else histSelected.add(i);renderMain();return}
-      openWeb(r.dataset.u,r.dataset.t||null,false,r);
+      const profId=r.dataset.prof||'';
+      openWeb(r.dataset.u,r.dataset.t||null,false,r,null,true,profId?{profileId:profId}:undefined);
     });
     return groups;
   };

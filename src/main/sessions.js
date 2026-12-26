@@ -873,23 +873,15 @@ function initSessions(ctx) {
       }
     }
   }
-  async function applyWebTypographyToWC(wc) {
+  async function applyWebTypographyToWC(wc, opts = {}) {
     if (!wc || wc.isDestroyed()) return;
     const prevKey = typoCssKeyMap.get(wc);
     if (prevKey) {
       typoCssKeyMap.delete(wc);
       try { await wc.removeInsertedCSS(prevKey); } catch {}
     }
-    const ff = ctx.store?.settings?.fontFamily;
-    const fsPx = Number(ctx.store?.settings?.fontSize) || 16;
-    const rules = [];
-    if (ff && ff !== 'system') {
-      rules.push(`html,body,p,div:not([class*="icon"]):not([class*="Icon"]):not(.iconfont),span:not([class*="icon"]):not([class*="Icon"]):not(.iconfont),a,li,td,th,h1,h2,h3,h4,h5,h6,article,section,main,input,textarea,button,select{font-family:${ff}!important}`);
-    }
-    if (fsPx !== 16 && fsPx >= 12 && fsPx <= 24) {
-      rules.push(`html{font-size:${fsPx}px!important}body{font-size:${fsPx}px!important}p,li,td,th,dd,dt,blockquote,article,section p,input,textarea,select{font-size:${fsPx}px!important}`);
-    }
-    const css = rules.join('');
+    const initFs = Number(opts.initDefaultFontSize ?? wc._panvoInitDefaultFontSize) || 16;
+    const css = buildWebTypographyCss(ctx.store?.settings, { initDefaultFontSize: initFs });
     if (!css) return;
     try {
       const key = await wc.insertCSS(css, { cssOrigin: 'user' });
@@ -905,4 +897,26 @@ function initSessions(ctx) {
   Object.assign(ctx, { installSessionHandlers, preconnectForUrl, installNetAdBlock, refreshNetAdBlockSessions, applyProxyToSession, applyProxyRules, applySecureDns, maybeUpgradeHttpsFirst, consumeHttpsFirstFallback, getAcceptLanguages, applyWebLanguage, applyWebTypographyToWC, broadcastWebTypography });
 }
 
-module.exports = { initSessions, SECURE_DNS_PRESETS, buildHostResolverConfig, toElectronProxyRules, resolveHttpsFirstUpgrade, parseWindowsProxyOutput, parseMacProxyOutput, parseResolvedProxyString, probeLocalProxyPorts, buildChromeClientHints, applyClientHintsHeaders, relaxExtSubFrameHeaders };
+function resolveDefaultFontSize(settings = {}) {
+  const n = Number(settings?.fontSize);
+  if (!Number.isFinite(n)) return 16;
+  return Math.max(12, Math.min(24, Math.round(n)));
+}
+
+function buildWebTypographyCss(settings = {}, opts = {}) {
+  const ff = String(settings?.fontFamily || '').trim();
+  const fsPx = resolveDefaultFontSize(settings);
+  const initFs = Number(opts?.initDefaultFontSize) || 16;
+  const rules = [];
+  if (ff && ff !== 'system') {
+    rules.push(`html,body,p,div:not([class*="icon"]):not([class*="Icon"]):not(.iconfont),span:not([class*="icon"]):not([class*="Icon"]):not(.iconfont),a,li,td,th,h1,h2,h3,h4,h5,h6,article,section,main,input,textarea,button,select{font-family:${ff}!important}`);
+  }
+  // Use non-!important user-origin :root font-size so author CSS in UI frameworks
+  // (tables, modals, popovers, inputs) keeps its intended sizing without overflow/clipping.
+  if (fsPx !== 16 || initFs !== 16) {
+    rules.push(`:root{font-size:${fsPx}px}`);
+  }
+  return rules.join('');
+}
+
+module.exports = { initSessions, SECURE_DNS_PRESETS, buildHostResolverConfig, toElectronProxyRules, resolveHttpsFirstUpgrade, parseWindowsProxyOutput, parseMacProxyOutput, parseResolvedProxyString, probeLocalProxyPorts, buildChromeClientHints, applyClientHintsHeaders, relaxExtSubFrameHeaders, resolveDefaultFontSize, buildWebTypographyCss };

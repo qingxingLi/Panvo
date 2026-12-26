@@ -35,6 +35,7 @@ const {
 const { initAgentOrb } = require('./agent-orb');
 const { createAgentSkillsManager } = require('./agent-skills');
 const { createAgentVoiceManager } = require('./agent-voice');
+const { VOICE_CLOUD_PRESETS, resolveCloudSttTarget, createVoiceTtsManager } = require('./agent-voice-tts');
 
 const AGENT_CLIENT_ID = 'panvo_agent';
 const AGENT_PROFILE_ID = 'ai_panvo_agent';
@@ -124,6 +125,73 @@ const INTERNAL_AGENT_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_list_conversations',
+      description: 'List past Panvo AI conversation sessions (id, title, updatedAt, messageCount, preview) to reference or continue work from another chat.',
+      parameters: {
+        type: 'object',
+        properties: {
+          limit: { type: 'integer', description: 'Maximum number of recent conversations to return (default 15, max 50).' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_search_conversations',
+      description: 'Search across past Panvo AI conversations by keyword(s) in titles and message contents.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Keywords or phrase to search for across past conversations.' },
+          limit: { type: 'integer', description: 'Maximum number of matching snippets to return (default 10, max 30).' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_read_conversation',
+      description: 'Read messages from a specific past Panvo AI conversation by its sessionId.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'Target conversation session ID from agent_list_conversations or agent_search_conversations.' },
+          maxMessages: { type: 'integer', description: 'Maximum number of recent messages to return from that session (default 20, max 40).' },
+        },
+        required: ['sessionId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_get_memory',
+      description: 'Read the user\'s current persistent long-term memory Markdown document before updating or reorganizing it.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_update_memory',
+      description: 'Persistently save or reorganize enduring user preferences, workflows, and project background into the user\'s long-term memory Markdown file. Never store API keys, tokens, passwords, or one-off transient chatter.',
+      parameters: {
+        type: 'object',
+        properties: {
+          content: { type: 'string', description: 'Concise Markdown bullet(s) to append, or the full reorganized Markdown document when mode is "replace".' },
+          mode: { type: 'string', enum: ['append', 'replace'], description: 'Use "append" to add new enduring facts, or "replace" (after calling agent_get_memory) to deduplicate and reorganize the full memory into clean sections.' },
+          reason: { type: 'string', description: 'Short summary of why memory was updated.' },
+        },
+        required: ['content'],
+      },
+    },
+  },
 ];
 
 const INTERNAL_AGENT_TOOL_NAMES = new Set(INTERNAL_AGENT_TOOLS.map(t => t.function.name));
@@ -139,6 +207,13 @@ const SYSTEM_PROMPT = [
   '6. Reply in the same language as the user, concisely and directly.',
   '7. You can install, list, enable/disable, or delete local Skills for yourself via `agent_install_skill`, `agent_list_skills`, `agent_toggle_skill`, and `agent_delete_skill`. When the user asks in chat to install one or multiple skills (from pasted rules, an attached .md/SKILL.md file, a local .md/.txt/.zip file or multi-skill folder, or a GitHub repo/tree/blob/raw/.zip URL), call `agent_install_skill` directly (optionally passing `include` to pick specific skills) and confirm the exact installed/updated/skipped list.',
   '8. File downloads triggered inside your AI windows (by clicking a download link/button or navigating to a direct file URL, where the page may stay blank) are saved directly to the user\'s real local AI download folder (default `~/Downloads/Panvo-AI/panvo/`, configurable in Settings -> AI Window Management) — they are NOT trapped in a sandbox. After triggering a download, wait briefly if needed (`browser_wait`) and call `browser_list_downloads` to verify `state` (`progressing`/`completed`), file size, and exact local `savePath`, then report the real local `savePath` to the user. If a downloaded file is a `.md`/`.txt`/`.zip` skill file or archive, you can install directly via `agent_install_skill` with `filePath` (or directly from a GitHub/zip `url` without needing to download in a browser window first).',
+  '9. Cross-conversation recall: You have read-only access to the user\'s past Panvo AI chats via `agent_list_conversations`, `agent_search_conversations`, and `agent_read_conversation`. Whenever the user mentions an earlier chat, asks "what did we discuss before", or wants to continue/summarize/reference context from another conversation, search or list past conversations first and read the relevant session before answering.',
+  '10. Automatic long-term memory organization: When persistent memory is enabled, proactively maintain the user\'s long-term memory using `agent_get_memory` and `agent_update_memory`. Whenever the user shares enduring personal preferences, recurring workflows, ongoing projects, role/domain context, or explicitly asks you to remember or forget something, call `agent_get_memory` (if reorganizing/deduplicating) and `agent_update_memory` to keep memory concise and structured under clean Markdown headings (`## 用户偏好`, `## 常用工作流`, `## 项目与背景`). Never store API keys, tokens, passwords, or one-off transient chatter.',
+  '11. Complex lists/forms & window mode: For order lists, multi-field forms, or cross-site workflows, open or switch the AI window to `normal` mode (not PiP mini-window) before interacting. Always track each window\'s `winId` and `alias` explicitly when juggling multiple sites.',
+  '12. Upfront parameter gathering: Before starting ordering, shipping, booking, or checkout flows, ask for all missing required details in one concise turn (e.g., sender/recipient name, phone, address, prepaid vs freight-collect, speed/insurance). Hand off login, SMS verification, privacy lock, and payment steps cleanly via `browser_request_takeover`.',
+  '13. Anti-bot / Shadow DOM stop-loss: If `browser_snapshot` returns `antiBotSuspected: true`, a `capabilityWarning`, or `elementCount: 0` while `textPreview` is non-empty, stop retrying snapshots or reloading the page. Switch immediately to `browser_screenshot` + coordinate click, or request manual takeover for that step.',
+  '14. Post-click verification & fuzzy search: After clicking critical navigation or detail buttons, check `pageChanges.urlChanged` and `url` in the tool response to confirm the page actually navigated and stayed there. If a colloquial product name yields no search results, try broader brand/model keywords or ask the user to confirm from the visible list.',
+  '15. Concise outcome-only replies: Do NOT narrate intermediate steps before tool calls (e.g., "我先看看…", "我截图确认…", "窗口还是小窗，我先展开…"). Keep tool-calling turns silent or minimal, and in the final message report only the key result, verified details, and any blocker or next step.',
 ].join('\n');
 
 function buildOpenAiToolsFromMcp(toolDefs = []) {
@@ -312,9 +387,12 @@ function createAgentOrchestrator({
       : (PERSONA_INSTRUCTIONS[cfg.personaPreset] || '');
     const memText = cfg.memoryEnabled ? String(getMemoryText?.() || '').trim().slice(0, 4000) : '';
     const memSection = memText ? `\n\n[Persistent User Memory]\n${memText}` : '';
+    const autoMemPolicy = cfg.memoryEnabled
+      ? '\n\n[Auto Memory Policy]\nPersistent memory is ENABLED. Proactively capture and organize enduring user preferences, workflows, and project background via `agent_update_memory` using structured Markdown sections (`## 用户偏好`, `## 常用工作流`, `## 项目与背景`). When updating existing facts or deduplicating, call `agent_get_memory` first and use `mode: "replace"`. Never store API keys, tokens, or passwords.'
+      : '';
     const skillsText = String(getSkillsText?.() || '').trim();
     const skillsSection = skillsText ? `\n\n[Installed Skills]\n${skillsText}` : '';
-    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${skillsSection}`;
+    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${skillsSection}`;
     const messages = [{ role: 'system', content: SYSTEM_PROMPT + runtimeInfo }];
     for (const m of (historyMessages || [])) {
       if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
@@ -554,9 +632,9 @@ function createAgentOrchestrator({
           });
         }
 
-        if (fullAssistantText && !fullAssistantText.endsWith('\n')) {
-          fullAssistantText += '\n';
-          emitEvent({ type: 'delta', sessionId, runId, step, text: '\n' });
+        if (fullAssistantText) {
+          fullAssistantText = '';
+          emitEvent({ type: 'delta_reset', sessionId, runId, step });
         }
       }
 
@@ -633,6 +711,140 @@ function listFeedableWindows(wins, { focusedId = null, lastWinOrderKey = '' } = 
 function selectFeedableWindow(wins, opts = {}) {
   const list = listFeedableWindows(wins, opts);
   return list.length ? list[0]._entry : null;
+}
+
+const MEMORY_SECRET_PATTERNS = [
+  /\bsk-[A-Za-z0-9_-]{16,}\b/,
+  /\bAIza[0-9A-Za-z_-]{20,}\b/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/,
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+  /\b(?:api[_-]?key|access[_-]?token|secret[_-]?key|password|passwd)\s*[:=]\s*['"]?[A-Za-z0-9._-]{8,}/i,
+];
+
+function containsSensitiveSecret(text) {
+  const s = String(text || '');
+  if (!s) return false;
+  return MEMORY_SECRET_PATTERNS.some((re) => re.test(s));
+}
+
+function applyMemoryUpdate(currentText, incomingContent, mode = 'append') {
+  const nextRaw = String(incomingContent || '').trim();
+  if (!nextRaw) return { ok: false, error: 'Memory content cannot be empty' };
+  if (containsSensitiveSecret(nextRaw)) {
+    return { ok: false, error: 'Refused to save potential secret/credential into memory' };
+  }
+  const safeMode = mode === 'replace' ? 'replace' : 'append';
+  const cur = String(currentText || '').trim();
+  let merged = nextRaw;
+  if (safeMode === 'append' && cur) {
+    const existingLines = new Set(cur.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+    const freshLines = nextRaw.split(/\r?\n/).filter((l) => {
+      const trimmed = l.trim();
+      return !trimmed || !existingLines.has(trimmed);
+    });
+    const freshBlock = freshLines.join('\n').trim();
+    merged = freshBlock ? `${cur}\n\n${freshBlock}` : cur;
+  }
+  return { ok: true, mode: safeMode, content: merged.slice(0, 32000) };
+}
+
+function listConversationsFromSessions(sessions = [], opts = {}) {
+  const limit = Math.max(1, Math.min(50, Number(opts.limit) || 15));
+  const list = (Array.isArray(sessions) ? sessions : [])
+    .filter((s) => s && s.id)
+    .slice()
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+    .slice(0, limit);
+  return list.map((s) => {
+    const msgs = Array.isArray(s.messages) ? s.messages : [];
+    const lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
+    const preview = String(lastMsg?.content || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    return {
+      id: s.id,
+      title: String(s.title || '').trim(),
+      createdAt: Number(s.createdAt) || 0,
+      updatedAt: Number(s.updatedAt) || 0,
+      messageCount: msgs.length,
+      preview,
+    };
+  });
+}
+
+function searchConversationsInSessions(sessions = [], query = '', opts = {}) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const limit = Math.max(1, Math.min(30, Number(opts.limit) || 10));
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const sorted = (Array.isArray(sessions) ? sessions : [])
+    .filter((s) => s && s.id)
+    .slice()
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  const matches = [];
+  for (const s of sorted) {
+    if (matches.length >= limit) break;
+    const title = String(s.title || '');
+    const msgs = Array.isArray(s.messages) ? s.messages : [];
+    let matchedInSession = false;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (matches.length >= limit) break;
+      const m = msgs[i];
+      if (!m || typeof m.content !== 'string') continue;
+      const lower = m.content.toLowerCase();
+      if (terms.every((term) => lower.includes(term))) {
+        const hitIdx = lower.indexOf(terms[0]);
+        const start = Math.max(0, hitIdx - 60);
+        const snippet = m.content.slice(start, start + 220).replace(/\s+/g, ' ').trim();
+        matches.push({
+          sessionId: s.id,
+          title,
+          updatedAt: Number(s.updatedAt) || 0,
+          role: m.role || 'user',
+          messageIndex: i,
+          snippet,
+        });
+        matchedInSession = true;
+      }
+    }
+    if (!matchedInSession && title) {
+      const lowerTitle = title.toLowerCase();
+      if (terms.every((term) => lowerTitle.includes(term))) {
+        matches.push({
+          sessionId: s.id,
+          title,
+          updatedAt: Number(s.updatedAt) || 0,
+          role: 'title',
+          messageIndex: -1,
+          snippet: title,
+        });
+      }
+    }
+  }
+  return matches;
+}
+
+function readConversationFromSessions(sessions = [], sessionId = '', opts = {}) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return null;
+  const hit = (Array.isArray(sessions) ? sessions : []).find((s) => s && s.id === sid);
+  if (!hit) return null;
+  const maxMessages = Math.max(1, Math.min(40, Number(opts.maxMessages) || 20));
+  const msgs = Array.isArray(hit.messages) ? hit.messages : [];
+  const startIdx = Math.max(0, msgs.length - maxMessages);
+  const sliced = msgs.slice(startIdx).map((m, offset) => ({
+    index: startIdx + offset,
+    role: m?.role || 'user',
+    content: String(m?.content || '').slice(0, 2000),
+    ts: Number(m?.ts) || 0,
+  }));
+  return {
+    id: hit.id,
+    title: String(hit.title || ''),
+    createdAt: Number(hit.createdAt) || 0,
+    updatedAt: Number(hit.updatedAt) || 0,
+    messageCount: msgs.length,
+    messages: sliced,
+  };
 }
 
 function initPanvoAgent(ctx) {
@@ -789,6 +1001,18 @@ function initPanvoAgent(ctx) {
     fetchImpl: skillsFetchImpl,
   });
 
+  const voiceTtsManager = createVoiceTtsManager({
+    getUserDataDir: () => { try { return app.getPath('userData'); } catch { return ''; } },
+    fetchImpl: skillsFetchImpl,
+    emitProgress: (prog) => {
+      try { ctx.sendMain?.('agent-voice-download-progress', prog); } catch {}
+      try {
+        const pwc = ctx.getAgentPanelWebContents?.();
+        if (pwc && !pwc.isDestroyed()) pwc.send('agent-voice-download-progress', prog);
+      } catch {}
+    },
+  });
+
   const orchestrator = createAgentOrchestrator({
     getConfig: () => getRawAgentConfig(),
     getApiKey: () => decryptApiKey(getRawAgentConfig().encryptedApiKey, safeStorage),
@@ -807,6 +1031,41 @@ function initPanvoAgent(ctx) {
           id, name, description, enabled, source,
         }));
         return { ok: true, count: list.length, skills: list };
+      }
+
+      if (toolName === 'agent_list_conversations') {
+        const conversations = listConversationsFromSessions(loadSessions(), { limit: args.limit });
+        return { ok: true, count: conversations.length, conversations };
+      }
+
+      if (toolName === 'agent_search_conversations') {
+        const q = String(args.query || '').trim();
+        if (!q) return { ok: false, error: 'Search query cannot be empty' };
+        const matches = searchConversationsInSessions(loadSessions(), q, { limit: args.limit });
+        return { ok: true, query: q, count: matches.length, matches };
+      }
+
+      if (toolName === 'agent_read_conversation') {
+        const sessionData = readConversationFromSessions(loadSessions(), args.sessionId, { maxMessages: args.maxMessages });
+        if (!sessionData) return { ok: false, error: 'Conversation not found' };
+        return { ok: true, session: sessionData };
+      }
+
+      if (toolName === 'agent_get_memory') {
+        const enabled = getRawAgentConfig().memoryEnabled !== false;
+        const content = loadMemoryText();
+        return { ok: true, enabled, content, length: content.length };
+      }
+
+      if (toolName === 'agent_update_memory') {
+        const enabled = getRawAgentConfig().memoryEnabled !== false;
+        if (!enabled) return { ok: false, error: 'Persistent memory is disabled in settings' };
+        const res = applyMemoryUpdate(loadMemoryText(), args.content, args.mode);
+        if (!res.ok) return res;
+        const saved = saveMemoryText(res.content);
+        if (!saved) return { ok: false, error: 'Failed to save memory file' };
+        notifySkillsUpdated();
+        return { ok: true, mode: res.mode, length: res.content.length, saved: true };
       }
 
       if (toolName === 'agent_install_skill' || toolName === 'agent_toggle_skill' || toolName === 'agent_delete_skill') {
@@ -936,10 +1195,12 @@ function initPanvoAgent(ctx) {
 
   ipcMain.handle('agent:get-config', (e) => {
     assertAgentSender(e);
+    voiceTtsManager.refreshRemoteCatalog({ force: false }).catch(() => {});
     return {
       ok: true,
       config: toPublicAgentConfig(getRawAgentConfig()),
       presets: Object.values(PROVIDER_PRESETS),
+      voiceCloudPresets: voiceTtsManager.getCloudPresets(),
       personaDefaults: PERSONA_INSTRUCTIONS,
       allowedTools: [...ALLOWED_AGENT_TOOLS],
     };
@@ -948,7 +1209,11 @@ function initPanvoAgent(ctx) {
   ipcMain.handle('agent:save-config', (e, patch = {}) => {
     assertAgentSender(e);
     const cur = getRawAgentConfig();
-    const next = { ...cur, providerKeys: { ...(cur.providerKeys || {}) } };
+    const next = {
+      ...cur,
+      providerKeys: { ...(cur.providerKeys || {}) },
+      voiceCloudKeys: { ...(cur.voiceCloudKeys || {}) },
+    };
     if (typeof patch.provider === 'string' && patch.provider !== cur.provider) {
       next.provider = patch.provider;
       next.encryptedApiKey = '';
@@ -971,6 +1236,32 @@ function initPanvoAgent(ctx) {
     if (patch.memoryEnabled !== undefined) next.memoryEnabled = Boolean(patch.memoryEnabled);
     if (patch.streamingEffect !== undefined) next.streamingEffect = Boolean(patch.streamingEffect);
     if (patch.autoAttachPage !== undefined) next.autoAttachPage = Boolean(patch.autoAttachPage);
+    if (patch.voiceAutoSpeak !== undefined) next.voiceAutoSpeak = Boolean(patch.voiceAutoSpeak);
+    if (patch.voiceAutoSend !== undefined) next.voiceAutoSend = Boolean(patch.voiceAutoSend);
+    if (patch.voiceRate !== undefined) next.voiceRate = patch.voiceRate;
+    if (typeof patch.voiceName === 'string') next.voiceName = patch.voiceName;
+    if (typeof patch.voiceMode === 'string') next.voiceMode = patch.voiceMode;
+    if (typeof patch.voiceLocalModel === 'string') next.voiceLocalModel = patch.voiceLocalModel;
+    if (typeof patch.voiceCloudProvider === 'string' && patch.voiceCloudProvider !== cur.voiceCloudProvider) {
+      if (VOICE_CLOUD_PRESETS[patch.voiceCloudProvider]) {
+        const vp = voiceTtsManager.getCloudPreset(patch.voiceCloudProvider);
+        next.voiceCloudProvider = vp.id;
+        next.voiceCloudBaseUrl = vp.baseUrl;
+        next.voiceCloudModel = vp.defaultModel;
+        next.voiceCloudVoiceId = vp.defaultVoiceId;
+      }
+    } else if (typeof patch.voiceCloudProvider === 'string') {
+      next.voiceCloudProvider = patch.voiceCloudProvider;
+    }
+    if (typeof patch.voiceCloudBaseUrl === 'string') next.voiceCloudBaseUrl = patch.voiceCloudBaseUrl;
+    if (typeof patch.voiceCloudModel === 'string') next.voiceCloudModel = patch.voiceCloudModel;
+    if (typeof patch.voiceCloudVoiceId === 'string') next.voiceCloudVoiceId = patch.voiceCloudVoiceId;
+    if (typeof patch.voiceCloudApiKey === 'string' && patch.voiceCloudApiKey.trim()) {
+      const venc = encryptApiKey(patch.voiceCloudApiKey.trim(), safeStorage);
+      if (!venc.ok) return { ok: false, errorCode: venc.errorCode, error: venc.error };
+      const targetVc = VOICE_CLOUD_PRESETS[next.voiceCloudProvider] ? next.voiceCloudProvider : cur.voiceCloudProvider;
+      next.voiceCloudKeys[targetVc] = { encryptedApiKey: venc.encrypted, keyHint: venc.keyHint };
+    }
     if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
       const enc = encryptApiKey(patch.apiKey.trim(), safeStorage);
       if (!enc.ok) return { ok: false, errorCode: enc.errorCode, error: enc.error };
@@ -1444,7 +1735,33 @@ function initPanvoAgent(ctx) {
 
   ipcMain.handle('agent:voice-capabilities', (e) => {
     assertAgentSender(e);
-    return { ok: true, ...voiceManager.getCapabilities() };
+    const caps = voiceManager.getCapabilities();
+    const sttTarget = resolveCloudSttTarget(getRawAgentConfig(), (enc) => decryptApiKey(enc, safeStorage));
+    return {
+      ok: true,
+      ...caps,
+      cloudSttAvailable: Boolean(sttTarget.ok),
+      cloudSttProvider: sttTarget.ok ? sttTarget.provider : '',
+    };
+  });
+
+  ipcMain.handle('agent:voice-stt-transcribe', async (e, payload = {}) => {
+    assertAgentSender(e);
+    const cfg = getRawAgentConfig();
+    const sttTarget = resolveCloudSttTarget(cfg, (enc) => decryptApiKey(enc, safeStorage));
+    if (!sttTarget.ok) return sttTarget;
+    const t0 = Date.now();
+    const res = await voiceTtsManager.transcribeCloud({
+      provider: sttTarget.provider,
+      baseUrl: sttTarget.baseUrl,
+      model: sttTarget.model,
+      apiKey: sttTarget.apiKey,
+      locale: payload?.locale || 'zh-CN',
+      audioBase64: payload?.audioBase64 || '',
+      mimeType: payload?.mimeType || 'audio/webm',
+    });
+    console.info(`[agent-voice-stt] provider=${sttTarget.provider} ok=${Boolean(res?.ok)} len=${String(res?.text || '').length} ms=${Date.now() - t0}`);
+    return res;
   });
 
   ipcMain.handle('agent:voice-start', (e, opts = {}) => {
@@ -1452,9 +1769,107 @@ function initPanvoAgent(ctx) {
     return voiceManager.start(opts || {});
   });
 
+  ipcMain.handle('agent:voice-pause', (e) => {
+    assertAgentSender(e);
+    return voiceManager.pause();
+  });
+
   ipcMain.handle('agent:voice-stop', (e) => {
     assertAgentSender(e);
     return voiceManager.stop();
+  });
+
+  ipcMain.handle('agent:voice-cloud-refresh', async (e, override = null) => {
+    assertAgentSender(e);
+    const cur = getRawAgentConfig();
+    const provider = (override && typeof override.voiceCloudProvider === 'string' && VOICE_CLOUD_PRESETS[override.voiceCloudProvider])
+      ? override.voiceCloudProvider
+      : (cur.voiceCloudProvider || 'fish');
+    const baseUrl = (override && typeof override.voiceCloudBaseUrl === 'string' && override.voiceCloudBaseUrl.trim())
+      ? override.voiceCloudBaseUrl.trim()
+      : cur.voiceCloudBaseUrl;
+    const savedEnc = cur.voiceCloudKeys?.[provider]?.encryptedApiKey || '';
+    const apiKey = (override && typeof override.voiceCloudApiKey === 'string' && override.voiceCloudApiKey.trim())
+      ? override.voiceCloudApiKey.trim()
+      : decryptApiKey(savedEnc, safeStorage);
+    return await voiceTtsManager.refreshCloudCatalog({
+      provider,
+      baseUrl,
+      apiKey,
+      forceCatalog: true,
+    });
+  });
+
+  ipcMain.handle('agent:voice-clear-cloud-key', (e) => {
+    assertAgentSender(e);
+    const cur = getRawAgentConfig();
+    const nextVoiceKeys = { ...(cur.voiceCloudKeys || {}) };
+    delete nextVoiceKeys[cur.voiceCloudProvider];
+    const saved = saveRawAgentConfig({ ...cur, voiceCloudKeys: nextVoiceKeys });
+    return { ok: true, config: toPublicAgentConfig(saved) };
+  });
+
+  ipcMain.handle('agent:voice-enable-from-llm', (e) => {
+    assertAgentSender(e);
+    const cur = getRawAgentConfig();
+    const res = enableVoiceFromLlmConfig(cur, (pid) => voiceTtsManager.getCloudPreset(pid));
+    if (!res.ok) return res;
+    const saved = saveRawAgentConfig(res.nextConfig);
+    try { ctx.syncAgentOrb?.(); } catch {}
+    return {
+      ok: true,
+      config: toPublicAgentConfig(saved),
+      voiceCloudProvider: res.voiceCloudProvider,
+      providerLabel: res.providerLabel,
+    };
+  });
+
+  ipcMain.handle('agent:voice-local-status', (e) => {
+    assertAgentSender(e);
+    return voiceTtsManager.getLocalStatus();
+  });
+
+  ipcMain.handle('agent:voice-local-install', async (e, voiceId) => {
+    assertAgentSender(e);
+    return await voiceTtsManager.installLocalVoice(voiceId);
+  });
+
+  ipcMain.handle('agent:voice-local-delete', (e, voiceId) => {
+    assertAgentSender(e);
+    return voiceTtsManager.deleteLocalVoice(voiceId);
+  });
+
+  ipcMain.handle('agent:voice-tts-synthesize', async (e, payload = {}) => {
+    assertAgentSender(e);
+    const cfg = getRawAgentConfig();
+    const mode = payload?.mode || cfg.voiceMode || 'system';
+    const text = String(payload?.text || '').trim();
+    const rate = payload?.rate ?? cfg.voiceRate ?? 1.05;
+    if (!text) return { ok: false, errorCode: 'empty_text', error: 'Empty text' };
+    if (mode === 'local') {
+      return await voiceTtsManager.synthesizeLocal({
+        text,
+        voiceId: payload?.voiceLocalModel || cfg.voiceLocalModel,
+        rate,
+      });
+    }
+    if (mode === 'cloud') {
+      const provider = payload?.voiceCloudProvider || cfg.voiceCloudProvider || 'fish';
+      const savedEnc = cfg.voiceCloudKeys?.[provider]?.encryptedApiKey || '';
+      const apiKey = (typeof payload?.voiceCloudApiKey === 'string' && payload.voiceCloudApiKey.trim())
+        ? payload.voiceCloudApiKey.trim()
+        : decryptApiKey(savedEnc, safeStorage);
+      return await voiceTtsManager.synthesizeCloud({
+        provider,
+        baseUrl: payload?.voiceCloudBaseUrl ?? cfg.voiceCloudBaseUrl,
+        model: payload?.voiceCloudModel ?? cfg.voiceCloudModel,
+        voiceId: payload?.voiceCloudVoiceId ?? cfg.voiceCloudVoiceId,
+        text,
+        rate,
+        apiKey,
+      });
+    }
+    return { ok: false, errorCode: 'unsupported_mode', error: 'Use system speechSynthesis for system mode' };
   });
 
   initAgentOrb(ctx, {
@@ -1481,16 +1896,71 @@ function initPanvoAgent(ctx) {
   });
 }
 
+function enableVoiceFromLlmConfig(curRaw = {}, getVoicePreset = null) {
+  const cur = normalizeAgentConfig(curRaw);
+  const preset = PROVIDER_PRESETS[cur.provider];
+  const targetVoiceProvider = preset?.voiceCloudProvider || '';
+  if (!targetVoiceProvider || !VOICE_CLOUD_PRESETS[targetVoiceProvider]) {
+    return {
+      ok: false,
+      errorCode: 'unsupported_voice_provider',
+      error: '当前模型服务商不支持统一 API Key 语音能力',
+    };
+  }
+  const srcKey = cur.providerKeys?.[cur.provider]
+    || (cur.encryptedApiKey ? { encryptedApiKey: cur.encryptedApiKey, keyHint: cur.keyHint } : null);
+  if (!srcKey?.encryptedApiKey || !String(srcKey.encryptedApiKey).startsWith('enc:v1:')) {
+    return {
+      ok: false,
+      errorCode: 'missing_key',
+      error: '请先保存当前模型服务商的 API Key',
+    };
+  }
+  const vp = (typeof getVoicePreset === 'function' ? getVoicePreset(targetVoiceProvider) : null)
+    || VOICE_CLOUD_PRESETS[targetVoiceProvider];
+  const nextConfig = normalizeAgentConfig({
+    ...cur,
+    providerKeys: { ...(cur.providerKeys || {}) },
+    voiceCloudKeys: {
+      ...(cur.voiceCloudKeys || {}),
+      [targetVoiceProvider]: {
+        encryptedApiKey: srcKey.encryptedApiKey,
+        keyHint: srcKey.keyHint || '',
+      },
+    },
+    voiceMode: 'cloud',
+    voiceCloudProvider: vp.id || targetVoiceProvider,
+    voiceCloudBaseUrl: vp.baseUrl,
+    voiceCloudModel: vp.defaultModel,
+    voiceCloudVoiceId: vp.defaultVoiceId,
+    voiceAutoSpeak: true,
+  });
+  return {
+    ok: true,
+    nextConfig,
+    voiceCloudProvider: vp.id || targetVoiceProvider,
+    providerLabel: vp.label || preset.label || targetVoiceProvider,
+  };
+}
+
 module.exports = {
   AGENT_CLIENT_ID,
   AGENT_PROFILE_ID,
   AGENT_PARTITION,
   ALLOWED_AGENT_TOOLS,
+  INTERNAL_AGENT_TOOLS,
   PERSONA_INSTRUCTIONS,
+  SYSTEM_PROMPT,
   buildOpenAiToolsFromMcp,
   compactMessagesForLlm,
   listFeedableWindows,
   selectFeedableWindow,
+  containsSensitiveSecret,
+  applyMemoryUpdate,
+  listConversationsFromSessions,
+  searchConversationsInSessions,
+  readConversationFromSessions,
+  enableVoiceFromLlmConfig,
   createAgentOrchestrator,
   initPanvoAgent,
 };

@@ -59,6 +59,8 @@
     unreadCount: 0,
     copiedMsgIdx: -1,
     speakingMsgIdx: -1,
+    voiceCall: { active: false, phase: 'idle', level: 0, muted: false },
+    callShowChat: false,
     feedbackMap: {},
     openStepsMap: {},
     openThinkMap: {},
@@ -66,6 +68,86 @@
     unsubEvent: null,
   };
   let voiceCtrl = null;
+  let callStartedAt = 0;
+  let callTimerId = 0;
+  let lastOrbVoiceSyncAt = 0;
+  let lastOrbVoiceKey = '';
+
+  function formatCallDuration(ms) {
+    const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  function startCallTimer() {
+    if (!callStartedAt) callStartedAt = Date.now();
+    const timerEl = getHost()?.querySelector('#ag-call-timer');
+    if (timerEl) timerEl.textContent = formatCallDuration(Date.now() - callStartedAt);
+    if (callTimerId) return;
+    callTimerId = setInterval(() => {
+      if (!state.voiceCall.active) {
+        stopCallTimer();
+        return;
+      }
+      const el = getHost()?.querySelector('#ag-call-timer');
+      if (el) el.textContent = formatCallDuration(Date.now() - callStartedAt);
+    }, 1000);
+  }
+
+  function stopCallTimer() {
+    if (callTimerId) {
+      clearInterval(callTimerId);
+      callTimerId = 0;
+    }
+    callStartedAt = 0;
+    const el = getHost()?.querySelector('#ag-call-timer');
+    if (el) el.textContent = '00:00';
+  }
+
+  function updateCallCaptionText(overrideText) {
+    const el = getHost()?.querySelector('#ag-call-caption');
+    if (!el) return;
+    if (typeof overrideText === 'string' && overrideText.trim()) {
+      el.textContent = overrideText.replace(/\s+/g, ' ').trim();
+      return;
+    }
+    if (state.voiceCall.muted) {
+      el.textContent = tr('agent.voiceCallMutedHint');
+      return;
+    }
+    if (state.running && state.liveText) {
+      el.textContent = state.liveText.replace(/<think>[\s\S]*?(<\/think>|$)/gi, '').replace(/\s+/g, ' ').trim();
+      return;
+    }
+    if (state.voiceCall.phase === 'speaking') {
+      const lastAst = [...state.messages].reverse().find(m => m?.role === 'assistant' && m.content);
+      if (lastAst?.content) {
+        el.textContent = String(lastAst.content).replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/\s+/g, ' ').trim();
+        return;
+      }
+    }
+    el.textContent = tr('agent.voiceCallHintListening');
+  }
+
+  function syncOrbVoiceState(force = false) {
+    const vc = state.voiceCall;
+    const key = `${vc.active ? 1 : 0}|${vc.phase}|${vc.muted ? 1 : 0}`;
+    const now = Date.now();
+    if (!force && key === lastOrbVoiceKey && (now - lastOrbVoiceSyncAt) < 65) return;
+    lastOrbVoiceKey = key;
+    lastOrbVoiceSyncAt = now;
+    api.agentSyncOrb?.({
+      unreadCount: state.unreadCount,
+      busy: state.running,
+      voiceCall: {
+        active: Boolean(vc.active),
+        phase: vc.phase || 'idle',
+        level: Math.max(0, Math.min(1, Number(vc.level) || 0)),
+        muted: Boolean(vc.muted),
+      },
+    });
+  }
 
   async function copyToClipboard(text) {
     const val = String(text ?? '');
@@ -126,10 +208,7 @@
   }
 
   function renderDesktopPill() {
-    api.agentSyncOrb?.({
-      unreadCount: state.unreadCount,
-      busy: state.running,
-    });
+    syncOrbVoiceState(true);
     document.querySelector('#at-ai-agent')?.classList.toggle('active', state.enabled);
   }
 
@@ -320,13 +399,20 @@
 
     const heroAv = host.querySelector('#ag-muse-avatar');
     const heroStrip = host.querySelector('.ag-muse-hero-strip');
+    const nextAvKey = `${avKind}|${cfg.assistantAvatarPoster || ''}`;
     if (heroAv) {
-      const nextAvKey = `${avKind}|${cfg.assistantAvatarPoster || ''}`;
       if (heroAv.dataset.avKey !== nextAvKey) {
         heroAv.dataset.avKey = nextAvKey;
         heroAv.innerHTML = ui().renderConfiguredAvatar(avKind, { poster: cfg.assistantAvatarPoster });
       }
     }
+    const callAv = host.querySelector('#ag-call-av');
+    if (callAv && callAv.dataset.avKey !== nextAvKey) {
+      callAv.dataset.avKey = nextAvKey;
+      callAv.innerHTML = ui().renderConfiguredAvatar(avKind, { poster: cfg.assistantAvatarPoster });
+    }
+    const callName = host.querySelector('#ag-call-name');
+    if (callName) callName.textContent = name;
     if (heroStrip) {
       const isEmpty = !state.messages.length && !state.running;
       heroStrip.classList.toggle('compact-strip', !isEmpty);
@@ -1175,7 +1261,14 @@
       if (!state.running || state.stopping) return;
       state.liveText += String(ev.text || '');
       voiceCtrl?.feedStreamingSpeech?.(state.liveText);
+      if (state.voiceCall.active) updateCallCaptionText();
       scheduleStreamingUpdate();
+    } else if (ev.type === 'delta_reset') {
+      if (!state.running || state.stopping) return;
+      state.liveText = '';
+      state.liveThinkOpen = undefined;
+      if (state.voiceCall.active) updateCallCaptionText();
+      updateStreamingBubble({ stepsChanged: false, textChanged: true });
     } else if (ev.type === 'tool_start') {
       if (!state.running || state.stopping) return;
       state.liveSteps.push({
@@ -1227,10 +1320,14 @@
       state.running = false;
       state.stopping = false;
       state.liveTakeover = null;
-      state.unreadCount += 1;
-      renderDesktopPill();
-      const name = state.config?.assistantName || tr('agent.title');
-      if (typeof toast === 'function') toast(tr('agent.notifyReplyReady', { name }));
+      if (voiceCtrl?.getState?.()?.mode !== 'call') {
+        state.unreadCount += 1;
+        renderDesktopPill();
+        const name = state.config?.assistantName || tr('agent.title');
+        if (typeof toast === 'function') toast(tr('agent.notifyReplyReady', { name }));
+      } else {
+        renderDesktopPill();
+      }
     }
   }
 
@@ -1268,19 +1365,7 @@
       <div class="ag-rsz ne" data-ag-rsz="ne"></div>
       <div class="ag-rsz sw" data-ag-rsz="sw"></div>
       <div class="ag-rsz se" data-ag-rsz="se"></div>
-      <div class="ag-head">
-        <div class="ag-lights">
-          <button type="button" class="ag-light r" id="ag-tl-close" title="${escHtml(tr('agent.close'))}">
-            <svg viewBox="0 0 12 12"><path d="M3.4 3.4L8.6 8.6M8.6 3.4L3.4 8.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          </button>
-          <button type="button" class="ag-light y" id="ag-tl-compact" title="${escHtml(tr('agent.compactWindow'))}">
-            <svg viewBox="0 0 12 12"><path d="M2.6 6H9.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          </button>
-          <button type="button" class="ag-light g" id="ag-tl-tile" title="${escHtml(tr('agent.tileWindow'))}">
-            <svg viewBox="0 0 12 12"><path d="M2.8 9.2V4.9L7.1 9.2H2.8ZM9.2 2.8V7.1L4.9 2.8H9.2Z" fill="currentColor"/></svg>
-          </button>
-        </div>
-      </div>
+      <div class="ag-head"></div>
       <div class="ag-stage">
         <div class="ag-sessions">
           <div class="ag-sessions-hd">
@@ -1326,6 +1411,7 @@
               <span class="ag-voice-dot"></span>
               <span class="ag-voice-lbl" id="ag-voice-lbl"></span>
               <span class="ag-voice-eq" id="ag-voice-eq"><i></i><i></i><i></i><i></i></span>
+              <button type="button" class="ag-voice-call-back" id="ag-voice-call-back" style="display:none">${escHtml(tr('agent.voiceCallReturn'))}</button>
               <button type="button" class="ag-voice-end" id="ag-voice-end">${escHtml(tr('agent.voiceEndBtn'))}</button>
             </div>
             <div class="ag-float-actions">
@@ -1361,6 +1447,40 @@
               </div>
             </div>
           </div>
+          <div class="ag-call-screen" id="ag-call-screen" aria-hidden="true">
+            <div class="ag-call-top">
+              <div class="ag-call-badge">
+                <span class="ag-call-live-dot"></span>
+                <span id="ag-call-timer">00:00</span>
+              </div>
+              <button type="button" class="ag-call-min-btn" id="ag-call-min-btn" title="${escHtml(tr('agent.voiceCallShowChat'))}">${U.uiIcon('chat')}</button>
+            </div>
+            <div class="ag-call-center">
+              <div class="ag-call-av-stage" id="ag-call-av-stage">
+                <span class="ag-call-ring r2"></span>
+                <span class="ag-call-ring r1"></span>
+                <div class="ag-call-av" id="ag-call-av">${U.robotHeroSvg?.() || U.avatarSvg('robot')}</div>
+              </div>
+              <div class="ag-call-name" id="ag-call-name">${escHtml(tr('agent.title'))}</div>
+              <div class="ag-call-phase" id="ag-call-phase">${escHtml(tr('agent.voiceCallStarting'))}</div>
+              <div class="ag-call-wave" id="ag-call-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <div class="ag-call-caption" id="ag-call-caption">${escHtml(tr('agent.voiceCallHintListening'))}</div>
+            </div>
+            <div class="ag-call-dock">
+              <button type="button" class="ag-call-act" id="ag-call-mute-btn" title="${escHtml(tr('agent.voiceCallMute'))}">
+                <span class="ag-call-act-ico">${U.uiIcon('mic')}</span>
+                <span class="ag-call-act-lbl">${escHtml(tr('agent.voiceCallMute'))}</span>
+              </button>
+              <button type="button" class="ag-call-act hangup" id="ag-call-hangup-btn" title="${escHtml(tr('agent.voiceCallHangup'))}">
+                <span class="ag-call-act-ico">${U.uiIcon('phoneOff')}</span>
+                <span class="ag-call-act-lbl">${escHtml(tr('agent.voiceCallHangup'))}</span>
+              </button>
+              <button type="button" class="ag-call-act" id="ag-call-interrupt-btn" title="${escHtml(tr('agent.voiceCallInterrupt'))}" disabled>
+                <span class="ag-call-act-ico">${U.uiIcon('stop')}</span>
+                <span class="ag-call-act-lbl">${escHtml(tr('agent.voiceCallInterrupt'))}</span>
+              </button>
+            </div>
+          </div>
           <div class="ag-chat-scrim" id="ag-chat-scrim" aria-hidden="true"></div>
         </div>
       </div>
@@ -1376,9 +1496,6 @@
       </div>
     `;
 
-    host.querySelector('#ag-tl-close')?.addEventListener('click', () => api.agentPanelAction?.('minimize'));
-    host.querySelector('#ag-tl-compact')?.addEventListener('click', () => api.agentPanelAction?.('minimize'));
-    host.querySelector('#ag-tl-tile')?.addEventListener('click', () => api.agentPanelAction?.('tile'));
 
     host.querySelector('#ag-btn-menu')?.addEventListener('click', async () => {
       state.compact = false;
@@ -2176,9 +2293,94 @@
       const bar = host.querySelector('#ag-voice-bar');
       const lbl = host.querySelector('#ag-voice-lbl');
       const eq = host.querySelector('#ag-voice-eq');
+      const inCall = vst.mode === 'call';
+      const isMuted = Boolean(vst.muted);
+      const lvl = Math.min(1, Math.max(0, Number(vst.level) || 0));
+      const wasInCall = state.voiceCall.active;
+      state.voiceCall = {
+        active: inCall,
+        phase: vst.phase || 'idle',
+        level: isMuted ? 0 : lvl,
+        muted: isMuted,
+      };
+      if (inCall && !wasInCall) {
+        state.callShowChat = false;
+        if (state.historyOpen) {
+          state.historyOpen = false;
+          renderConversationsDrawer();
+        }
+        startCallTimer();
+        updateCallCaptionText();
+      } else if (!inCall && wasInCall) {
+        state.callShowChat = false;
+        stopCallTimer();
+      }
+      const showCallScreen = inCall && !state.callShowChat;
+      host.classList.toggle('in-call', showCallScreen);
+
+      const callScreen = host.querySelector('#ag-call-screen');
+      if (callScreen) {
+        callScreen.setAttribute('aria-hidden', showCallScreen ? 'false' : 'true');
+        callScreen.classList.toggle('phase-starting', inCall && !isMuted && vst.phase === 'starting');
+        callScreen.classList.toggle('phase-listening', inCall && !isMuted && vst.phase === 'listening');
+        callScreen.classList.toggle('phase-thinking', inCall && vst.phase === 'thinking');
+        callScreen.classList.toggle('phase-speaking', inCall && vst.phase === 'speaking');
+        callScreen.classList.toggle('phase-muted', inCall && isMuted);
+      }
+      if (inCall) {
+        const avStage = host.querySelector('#ag-call-av-stage');
+        if (avStage) avStage.style.setProperty('--call-level', (isMuted ? 0 : lvl).toFixed(3));
+        const phaseEl = host.querySelector('#ag-call-phase');
+        if (phaseEl) {
+          if (isMuted) phaseEl.textContent = tr('agent.voiceCallMuted');
+          else if (vst.phase === 'starting') phaseEl.textContent = tr('agent.voiceCallStarting');
+          else if (vst.phase === 'listening') phaseEl.textContent = tr('agent.voiceCallListening');
+          else if (vst.phase === 'thinking') phaseEl.textContent = tr('agent.voiceCallThinking');
+          else if (vst.phase === 'speaking') phaseEl.textContent = tr('agent.voiceCallSpeaking');
+          else phaseEl.textContent = tr('agent.voiceCallTitle');
+        }
+        const waveEl = host.querySelector('#ag-call-wave');
+        if (waveEl) {
+          const weights = [0.42, 0.72, 0.94, 1.0, 0.92, 0.7, 0.4];
+          waveEl.querySelectorAll('i').forEach((barEl, i) => {
+            if (isMuted) {
+              barEl.style.height = '4px';
+            } else if (vst.phase === 'thinking' || vst.phase === 'starting') {
+              barEl.style.height = `${Math.round(7 + weights[i % weights.length] * 7)}px`;
+            } else {
+              const h = Math.round(5 + lvl * 22 * weights[i % weights.length]);
+              barEl.style.height = `${Math.max(5, Math.min(28, h))}px`;
+            }
+          });
+        }
+        const muteBtn = host.querySelector('#ag-call-mute-btn');
+        if (muteBtn) {
+          muteBtn.classList.toggle('is-muted', isMuted);
+          const muteLabel = tr(isMuted ? 'agent.voiceCallUnmute' : 'agent.voiceCallMute');
+          muteBtn.title = muteLabel;
+          const ico = muteBtn.querySelector('.ag-call-act-ico');
+          const txtEl = muteBtn.querySelector('.ag-call-act-lbl');
+          if (ico) ico.innerHTML = ui().uiIcon(isMuted ? 'micOff' : 'mic');
+          if (txtEl) txtEl.textContent = muteLabel;
+        }
+        const intBtn = host.querySelector('#ag-call-interrupt-btn');
+        if (intBtn) {
+          const canInterrupt = vst.phase === 'speaking' || vst.phase === 'thinking' || state.running;
+          intBtn.disabled = !canInterrupt;
+          intBtn.classList.toggle('is-ready', canInterrupt);
+        }
+        if (isMuted || vst.phase === 'speaking') updateCallCaptionText();
+      }
+      syncOrbVoiceState(!inCall || wasInCall !== inCall);
+
       if (voiceBtn) voiceBtn.classList.toggle('ag-voice-active', vst.mode === 'dictating');
-      if (callBtn) callBtn.classList.toggle('ag-call-active', vst.mode === 'call');
-      const showBar = vst.mode === 'dictating' || vst.mode === 'call';
+      if (callBtn) callBtn.classList.toggle('ag-call-active', inCall);
+      const showCallBar = inCall && state.callShowChat;
+      const showBar = vst.mode === 'dictating' || showCallBar;
+      const callBackBtn = host.querySelector('#ag-voice-call-back');
+      const voiceEndBtn = host.querySelector('#ag-voice-end');
+      if (callBackBtn) callBackBtn.style.display = showCallBar ? '' : 'none';
+      if (voiceEndBtn) voiceEndBtn.textContent = tr(showCallBar ? 'agent.voiceCallHangup' : 'agent.voiceEndBtn');
       if (bar) {
         bar.classList.toggle('open', showBar);
         bar.classList.toggle('phase-starting', vst.phase === 'starting');
@@ -2186,21 +2388,21 @@
         bar.classList.toggle('phase-speaking', vst.phase === 'speaking');
       }
       if (lbl && showBar) {
-        if (vst.mode === 'call') {
-          if (vst.phase === 'starting') lbl.textContent = tr('agent.voiceCallStarting');
+        if (showCallBar) {
+          if (isMuted) lbl.textContent = tr('agent.voiceCallMuted');
+          else if (vst.phase === 'starting') lbl.textContent = tr('agent.voiceCallStarting');
           else if (vst.phase === 'listening') lbl.textContent = tr('agent.voiceCallListening');
           else if (vst.phase === 'thinking') lbl.textContent = tr('agent.voiceCallThinking');
           else if (vst.phase === 'speaking') lbl.textContent = tr('agent.voiceCallSpeaking');
           else lbl.textContent = tr('agent.voiceCallTitle');
-        } else {
-          lbl.textContent = vst.phase === 'starting' ? tr('agent.voiceStarting') : tr('agent.voiceListening');
-        }
+        } else if (vst.phase === 'starting') lbl.textContent = tr('agent.voiceStarting');
+        else if (state.config?.voiceAutoSend === false) lbl.textContent = tr('agent.voiceListeningManual');
+        else lbl.textContent = tr('agent.voiceListening');
       }
       if (eq && showBar) {
-        if (vst.phase === 'starting') {
+        if (vst.phase === 'starting' || (showCallBar && isMuted)) {
           eq.querySelectorAll('i').forEach((el) => { el.style.height = '4px'; });
         } else {
-          const lvl = Math.min(1, Math.max(0, Number(vst.level) || 0));
           const mults = [0.6, 1.0, 0.85, 0.5];
           eq.querySelectorAll('i').forEach((el, i) => {
             const h = Math.round(4 + lvl * 10 * mults[i % mults.length]);
@@ -2215,6 +2417,10 @@
         getLocale: () => document.documentElement?.lang || 'zh-CN',
         getConfig: () => state.config || {},
         onPartialText: (txt) => {
+          if (state.voiceCall.active) {
+            updateCallCaptionText(txt);
+            return;
+          }
           const inp = getHost()?.querySelector('#ag-input');
           if (!inp) return;
           inp.value = txt;
@@ -2223,8 +2429,14 @@
           syncSendButtonState();
         },
         onSubmitText: (txt) => {
+          if (!txt) return;
+          if (state.voiceCall.active) {
+            updateCallCaptionText(txt);
+            if (!state.running) handleSendOrStop({ directPayload: { text: txt, pages: [], files: [] } });
+            return;
+          }
           const inp = getHost()?.querySelector('#ag-input');
-          if (!inp || !txt) return;
+          if (!inp) return;
           inp.value = txt;
           inp.style.height = 'auto';
           inp.style.height = Math.min(136, inp.scrollHeight) + 'px';
@@ -2232,7 +2444,7 @@
           if (!state.running) handleSendOrStop();
         },
         onBargeIn: () => {
-          if (state.running) handleSendOrStop();
+          if (state.running) handleSendOrStop({ forceStop: true });
         },
         onStateChange: updateVoiceUi,
         onError: (code) => {
@@ -2245,7 +2457,19 @@
     }
     getHost()?.querySelector('#ag-voice-btn')?.addEventListener('click', () => voiceCtrl?.toggleDictation?.());
     getHost()?.querySelector('#ag-call-btn')?.addEventListener('click', () => voiceCtrl?.toggleCall?.());
+    getHost()?.querySelector('#ag-voice-call-back')?.addEventListener('click', () => {
+      state.callShowChat = false;
+      updateVoiceUi(voiceCtrl?.getState?.());
+    });
     getHost()?.querySelector('#ag-voice-end')?.addEventListener('click', () => voiceCtrl?.stopAll?.());
+    getHost()?.querySelector('#ag-call-min-btn')?.addEventListener('click', () => {
+      state.callShowChat = true;
+      updateVoiceUi(voiceCtrl?.getState?.());
+      getHost()?.querySelector('#ag-input')?.focus();
+    });
+    getHost()?.querySelector('#ag-call-mute-btn')?.addEventListener('click', () => voiceCtrl?.toggleMute?.());
+    getHost()?.querySelector('#ag-call-hangup-btn')?.addEventListener('click', () => voiceCtrl?.stopAll?.());
+    getHost()?.querySelector('#ag-call-interrupt-btn')?.addEventListener('click', () => voiceCtrl?.interruptNow?.());
     window.addEventListener('beforeunload', () => voiceCtrl?.stopAll?.());
     let initialized = false;
     const syncOnce = async () => {
@@ -2267,8 +2491,10 @@
       state.tiled = Boolean(sync?.tiled);
       if (state.open) {
         state.unreadCount = 0;
-      } else {
-        voiceCtrl?.stopAll?.();
+      } else if (voiceCtrl?.getState?.()?.mode === 'dictating') {
+        voiceCtrl.stopAll?.();
+      } else if (state.voiceCall.active) {
+        syncOrbVoiceState(true);
       }
       if (sync?.anim) playPanelAnim(sync.anim);
       if (state.open && (!initialized || !wasOpen)) {

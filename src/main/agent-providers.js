@@ -26,6 +26,17 @@ const PROVIDER_PRESETS = {
     keyRequired: true,
     guideHost: ['platform', 'deepseek', 'com'].join('.'),
   },
+  minimax: {
+    id: 'minimax',
+    label: 'MiniMax',
+    protocol: 'openai',
+    baseUrl: buildHttps(['api', 'minimax', 'cn'], '/v1'),
+    defaultModel: 'MiniMax-M4',
+    models: ['MiniMax-M4', 'MiniMax-M4-Highspeed', 'MiniMax-M3.1-Flash', 'MiniMax-M3'],
+    keyRequired: true,
+    guideHost: ['platform', 'minimax', 'cn'].join('.'),
+    voiceCloudProvider: 'minimax',
+  },
   openai: {
     id: 'openai',
     label: 'OpenAI',
@@ -35,6 +46,7 @@ const PROVIDER_PRESETS = {
     models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'o3-mini'],
     keyRequired: true,
     guideHost: ['platform', 'openai', 'com'].join('.'),
+    voiceCloudProvider: 'openai',
   },
   anthropic: {
     id: 'anthropic',
@@ -96,8 +108,22 @@ const DEFAULT_AGENT_CONFIG = {
   voiceAutoSpeak: false,
   voiceAutoSend: true,
   voiceRate: 1.05,
+  voiceName: '',
+  voiceMode: 'system',
+  voiceLocalModel: 'zh_CN-huayan-medium',
+  voiceCloudProvider: 'fish',
+  voiceCloudBaseUrl: 'https://api.fish.audio',
+  voiceCloudModel: 's3-pro-free',
+  voiceCloudVoiceId: '933563129e564b19a115bedd57b7406a',
   encryptedApiKey: '',
   keyHint: '',
+};
+
+const VOICE_CLOUD_PROVIDER_DEFAULTS = {
+  fish: { baseUrl: 'https://api.fish.audio', model: 's3-pro-free', voiceId: '933563129e564b19a115bedd57b7406a' },
+  doubao: { baseUrl: buildHttps(['voice', 'cn-beijing', 'volces', 'com']), model: 'doubao-seed-tts-3.0', voiceId: 'multi_female_tuanzi_v3_uranus_bigtts' },
+  minimax: { baseUrl: 'https://api.minimax.cn', model: 'speech-2.8-turbo', voiceId: 'female-shaonv' },
+  openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini-tts', voiceId: 'nova' },
 };
 
 function getPreset(providerId) {
@@ -176,6 +202,32 @@ function normalizeAgentConfig(raw = {}) {
   const voiceAutoSend = src.voiceAutoSend !== undefined ? Boolean(src.voiceAutoSend) : DEFAULT_AGENT_CONFIG.voiceAutoSend;
   const rawRate = Number(src.voiceRate);
   const voiceRate = Number.isFinite(rawRate) ? Math.max(0.7, Math.min(1.6, Math.round(rawRate * 100) / 100)) : DEFAULT_AGENT_CONFIG.voiceRate;
+  const voiceName = String(src.voiceName || '').trim().slice(0, 120);
+  const validVoiceModes = new Set(['system', 'local', 'cloud']);
+  const voiceMode = validVoiceModes.has(src.voiceMode) ? src.voiceMode : DEFAULT_AGENT_CONFIG.voiceMode;
+  const voiceLocalModel = String(src.voiceLocalModel || DEFAULT_AGENT_CONFIG.voiceLocalModel).trim().slice(0, 80) || DEFAULT_AGENT_CONFIG.voiceLocalModel;
+  const voiceCloudProvider = VOICE_CLOUD_PROVIDER_DEFAULTS[src.voiceCloudProvider] ? src.voiceCloudProvider : DEFAULT_AGENT_CONFIG.voiceCloudProvider;
+  const vcDef = VOICE_CLOUD_PROVIDER_DEFAULTS[voiceCloudProvider];
+  const voiceCloudBaseUrl = src.voiceCloudBaseUrl !== undefined && String(src.voiceCloudBaseUrl).trim()
+    ? normalizeBaseUrl(src.voiceCloudBaseUrl, vcDef.baseUrl)
+    : vcDef.baseUrl;
+  const voiceCloudModel = String(src.voiceCloudModel || '').trim().slice(0, 80) || vcDef.model;
+  const voiceCloudVoiceId = src.voiceCloudVoiceId !== undefined
+    ? String(src.voiceCloudVoiceId || '').trim().slice(0, 120)
+    : vcDef.voiceId;
+  const voiceCloudKeys = {};
+  if (src.voiceCloudKeys && typeof src.voiceCloudKeys === 'object') {
+    for (const [vpid, vval] of Object.entries(src.voiceCloudKeys)) {
+      if (!VOICE_CLOUD_PROVIDER_DEFAULTS[vpid] || !vval || typeof vval !== 'object') continue;
+      const venc = typeof vval.encryptedApiKey === 'string' && vval.encryptedApiKey.startsWith('enc:v1:') ? vval.encryptedApiKey : '';
+      if (venc) {
+        voiceCloudKeys[vpid] = {
+          encryptedApiKey: venc,
+          keyHint: String(vval.keyHint || '').slice(0, 24),
+        };
+      }
+    }
+  }
   const providerKeys = normalizeProviderKeys(src.providerKeys, provider, src.encryptedApiKey, src.keyHint);
   const activeKeyObj = providerKeys[provider] || null;
   const encryptedApiKey = activeKeyObj ? activeKeyObj.encryptedApiKey : '';
@@ -198,6 +250,14 @@ function normalizeAgentConfig(raw = {}) {
     voiceAutoSpeak,
     voiceAutoSend,
     voiceRate,
+    voiceName,
+    voiceMode,
+    voiceLocalModel,
+    voiceCloudProvider,
+    voiceCloudBaseUrl,
+    voiceCloudModel,
+    voiceCloudVoiceId,
+    voiceCloudKeys,
     encryptedApiKey,
     keyHint,
     providerKeys,
@@ -207,6 +267,7 @@ function normalizeAgentConfig(raw = {}) {
 function toPublicAgentConfig(raw = {}) {
   const cfg = normalizeAgentConfig(raw);
   const preset = getPreset(cfg.provider);
+  const activeVoiceKey = cfg.voiceCloudKeys?.[cfg.voiceCloudProvider] || null;
   return {
     provider: cfg.provider,
     protocol: preset.protocol,
@@ -226,6 +287,15 @@ function toPublicAgentConfig(raw = {}) {
     voiceAutoSpeak: cfg.voiceAutoSpeak,
     voiceAutoSend: cfg.voiceAutoSend,
     voiceRate: cfg.voiceRate,
+    voiceName: cfg.voiceName,
+    voiceMode: cfg.voiceMode,
+    voiceLocalModel: cfg.voiceLocalModel,
+    voiceCloudProvider: cfg.voiceCloudProvider,
+    voiceCloudBaseUrl: cfg.voiceCloudBaseUrl,
+    voiceCloudModel: cfg.voiceCloudModel,
+    voiceCloudVoiceId: cfg.voiceCloudVoiceId,
+    hasVoiceCloudKey: Boolean(activeVoiceKey?.encryptedApiKey),
+    voiceCloudKeyHint: activeVoiceKey?.keyHint || '',
     hasApiKey: Boolean(cfg.encryptedApiKey),
     keyRequired: preset.keyRequired,
     keyHint: cfg.keyHint,

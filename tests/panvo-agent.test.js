@@ -1202,9 +1202,9 @@ test('system voice reliability: starting-to-listening phase gating and macOS hel
   const voiceRenderer = require('../src/renderer/ai-agent-voice');
   const swiftSrc = fs.readFileSync(path.join(__dirname, '../src/native/panvo_mac_speech.swift'), 'utf8');
 
-  // 1. Swift helper invariants: on-device recognition with server fallback, async emit queue, 1024-frame tap, first-audio ready
-  assert.ok(swiftSrc.includes('requiresOnDeviceRecognition = true'), 'Swift helper must enable on-device recognition when supported');
-  assert.ok(swiftSrc.includes('didFallbackToServer'), 'Swift helper must fall back to server recognition if on-device fails');
+  // 1. Swift helper invariants: server-first recognition with bidirectional on-device fallback, async emit queue, 1024-frame tap, first-audio ready
+  assert.ok(swiftSrc.includes('requiresOnDeviceRecognition = true'), 'Swift helper must support on-device recognition fallback/flag');
+  assert.ok(swiftSrc.includes('didFallbackMode'), 'Swift helper must fall back between server and on-device recognition on failure');
   assert.ok(swiftSrc.includes('emitQueue'), 'Swift helper must emit stdout asynchronously off the CoreAudio real-time thread');
   assert.ok(swiftSrc.includes('bufferSize: 1024'), 'Swift helper must use 1024-frame audio tap buffer');
   assert.ok(swiftSrc.includes('firstAudioMs') && swiftSrc.includes('onDeviceUsed'), 'Swift helper ready event must report firstAudioMs and onDeviceUsed');
@@ -1245,3 +1245,890 @@ test('system voice reliability: starting-to-listening phase gating and macOS hel
 
   ctrl.destroy();
 });
+
+test('system voice settings persistence, standalone section, custom voice selection, and sidebar UX invariants', () => {
+  const voiceRenderer = require('../src/renderer/ai-agent-voice');
+  const { normalizeAgentConfig, toPublicAgentConfig } = require('../src/main/agent-providers');
+  const mainAgentSrc = fs.readFileSync(path.join(__dirname, '../src/main/panvo-agent.js'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-settings.js'), 'utf8');
+  const sidebarSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-sidebar.js'), 'utf8');
+
+  // 1. agent:save-config IPC handler must persist all voice fields
+  const saveBlockMatch = mainAgentSrc.match(/ipcMain\.handle\('agent:save-config'[\s\S]{0,6000}saveRawAgentConfig\(next\);/);
+  assert.ok(saveBlockMatch, 'agent:save-config handler must exist');
+  for (const field of ['voiceAutoSpeak', 'voiceAutoSend', 'voiceRate', 'voiceName', 'voiceMode', 'voiceLocalModel', 'voiceCloudProvider', 'voiceCloudBaseUrl', 'voiceCloudModel', 'voiceCloudVoiceId']) {
+    assert.ok(saveBlockMatch[0].includes(`patch.${field}`), `agent:save-config must persist ${field}`);
+  }
+
+  // 2. normalizeAgentConfig & toPublicAgentConfig handle voiceName and clamp voiceRate
+  const norm = normalizeAgentConfig({ voiceAutoSpeak: true, voiceAutoSend: false, voiceRate: 2.5, voiceName: 'Tingting' });
+  assert.equal(norm.voiceAutoSpeak, true);
+  assert.equal(norm.voiceAutoSend, false);
+  assert.equal(norm.voiceRate, 1.6);
+  assert.equal(norm.voiceName, 'Tingting');
+  assert.equal(normalizeAgentConfig({ voiceRate: 0.2 }).voiceRate, 0.7);
+  const pub = toPublicAgentConfig(norm);
+  assert.equal(pub.voiceName, 'Tingting');
+  assert.equal(pub.voiceRate, 1.6);
+
+  // 3. pickSystemVoice honors explicit preferredName (voiceURI or name) and falls back to locale default
+  const fakeSynth = {
+    getVoices: () => [
+      { name: 'Samantha', voiceURI: 'com.apple.voice.compact.en-US.Samantha', lang: 'en-US', localService: true },
+      { name: 'Tingting', voiceURI: 'com.apple.voice.compact.zh-CN.Tingting', lang: 'zh-CN', localService: true },
+      { name: 'Meijia', voiceURI: 'com.apple.voice.compact.zh-TW.Meijia', lang: 'zh-TW', localService: true },
+    ],
+  };
+  assert.equal(voiceRenderer.pickSystemVoice(fakeSynth, 'zh-CN', 'com.apple.voice.compact.en-US.Samantha')?.name, 'Samantha');
+  assert.equal(voiceRenderer.pickSystemVoice(fakeSynth, 'zh-CN', 'Meijia')?.name, 'Meijia');
+  assert.equal(voiceRenderer.pickSystemVoice(fakeSynth, 'zh-CN', 'NonExistent')?.name, 'Tingting');
+
+  // 4. Settings UI places voice controls in standalone agent.voiceSection, not inside agent.configBehaviorSection
+  const voiceSecIdx = settingsSrc.indexOf("tr('agent.voiceSection')");
+  const behaviorSecIdx = settingsSrc.indexOf("tr('agent.configBehaviorSection')");
+  const speakCtlIdx = settingsSrc.indexOf('id="ag-cfg-voice-speak"');
+  const rateCtlIdx = settingsSrc.indexOf('id="ag-cfg-voice-rate"');
+  const nameCtlIdx = settingsSrc.indexOf('id="ag-cfg-voice-name"');
+  assert.ok(voiceSecIdx > 0 && behaviorSecIdx > voiceSecIdx, 'standalone voiceSection must appear before configBehaviorSection');
+  assert.ok(speakCtlIdx > voiceSecIdx && speakCtlIdx < behaviorSecIdx, 'voiceAutoSpeak must live inside voiceSection');
+  assert.ok(nameCtlIdx > voiceSecIdx && nameCtlIdx < behaviorSecIdx, 'voiceName must live inside voiceSection');
+  assert.ok(rateCtlIdx > voiceSecIdx && rateCtlIdx < behaviorSecIdx, 'voiceRate must live inside voiceSection');
+
+  // 5. Sidebar voice UX: barge-in forces stop and manual-send mode shows manual listening hint
+  assert.ok(sidebarSrc.includes('handleSendOrStop({ forceStop: true })'), 'onBargeIn must force-stop active run');
+  assert.ok(sidebarSrc.includes("tr('agent.voiceListeningManual')"), 'sidebar must show manual-send listening hint when voiceAutoSend is false');
+});
+
+test('3-scheme voice config: voiceMode normalization, per-provider encrypted voiceCloudKeys isolation, and curated system voices', () => {
+  const voiceRenderer = require('../src/renderer/ai-agent-voice');
+  const { normalizeAgentConfig, toPublicAgentConfig, encryptApiKey } = require('../src/main/agent-providers');
+
+  const fakeSafeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (str) => Buffer.from('VENC::' + str, 'utf8'),
+    decryptString: (buf) => Buffer.from(buf).toString('utf8').replace(/^VENC::/, ''),
+  };
+
+  // 1. voiceMode accepts system / local / cloud and defaults invalid values to system
+  assert.equal(normalizeAgentConfig({ voiceMode: 'system' }).voiceMode, 'system');
+  assert.equal(normalizeAgentConfig({ voiceMode: 'local' }).voiceMode, 'local');
+  assert.equal(normalizeAgentConfig({ voiceMode: 'cloud' }).voiceMode, 'cloud');
+  assert.equal(normalizeAgentConfig({ voiceMode: 'bogus' }).voiceMode, 'system');
+
+  // 2. Per-provider voiceCloudKeys isolation and zero secret leakage in toPublicAgentConfig
+  const fishKey = encryptApiKey('fish-secret-111122223333', fakeSafeStorage);
+  const doubaoKey = encryptApiKey('doubao-secret-444455556666', fakeSafeStorage);
+  const cfgFish = normalizeAgentConfig({
+    voiceMode: 'cloud',
+    voiceCloudProvider: 'fish',
+    voiceCloudKeys: {
+      fish: { encryptedApiKey: fishKey.encrypted, keyHint: fishKey.keyHint },
+      doubao: { encryptedApiKey: doubaoKey.encrypted, keyHint: doubaoKey.keyHint },
+    },
+  });
+  const pubFish = toPublicAgentConfig(cfgFish);
+  assert.equal(pubFish.voiceMode, 'cloud');
+  assert.equal(pubFish.voiceCloudProvider, 'fish');
+  assert.equal(pubFish.hasVoiceCloudKey, true);
+  assert.equal(pubFish.voiceCloudKeyHint, fishKey.keyHint);
+  assert.equal(pubFish.voiceCloudKeys, undefined);
+  assert.ok(!JSON.stringify(pubFish).includes('fish-secret'), 'public config must never leak cloud voice key');
+
+  // Switching to openai (no key saved) must report hasVoiceCloudKey: false without losing fish/doubao keys
+  const cfgOpenAi = normalizeAgentConfig({ ...cfgFish, voiceCloudProvider: 'openai' });
+  const pubOpenAi = toPublicAgentConfig(cfgOpenAi);
+  assert.equal(pubOpenAi.hasVoiceCloudKey, false);
+  assert.equal(pubOpenAi.voiceCloudKeyHint, '');
+  assert.ok(cfgOpenAi.voiceCloudKeys.doubao.encryptedApiKey.startsWith('enc:v1:'));
+
+  // 3. getCuratedSystemVoices filters macOS novelty voices and ranks natural voices first
+  const fakeSynth = {
+    getVoices: () => [
+      { name: 'Bells', voiceURI: 'com.apple.speech.synthesis.voice.Bells', lang: 'en-US', localService: true },
+      { name: 'Bubbles', voiceURI: 'com.apple.speech.synthesis.voice.Bubbles', lang: 'en-US', localService: true },
+      { name: 'Zarvox', voiceURI: 'com.apple.speech.synthesis.voice.Zarvox', lang: 'en-US', localService: true },
+      { name: 'Whisper', voiceURI: 'com.apple.speech.synthesis.voice.Whisper', lang: 'en-US', localService: true },
+      { name: 'Tingting (Enhanced)', voiceURI: 'com.apple.voice.enhanced.zh-CN.Tingting', lang: 'zh-CN', localService: true },
+      { name: 'Meijia', voiceURI: 'com.apple.voice.compact.zh-TW.Meijia', lang: 'zh-TW', localService: true },
+      { name: 'Samantha (Enhanced)', voiceURI: 'com.apple.voice.enhanced.en-US.Samantha', lang: 'en-US', localService: true },
+    ],
+  };
+  const curated = voiceRenderer.getCuratedSystemVoices(fakeSynth, 'zh-CN');
+  const names = curated.map((v) => v.name);
+  assert.equal(names.some((n) => /Bells|Bubbles|Zarvox|Whisper/i.test(n)), false, 'novelty voices must be filtered out');
+  assert.equal(names[0], 'Tingting (Enhanced)', 'enhanced zh-CN voice should rank first for zh-CN locale');
+  assert.ok(names.includes('Meijia'));
+  assert.ok(names.includes('Samantha (Enhanced)'));
+});
+
+test('agent-voice-tts: Fish Audio, Doubao v3 NDJSON, MiniMax hex, OpenAI requests, secret scrubbing, and Piper runtime catalog', async () => {
+  const os = require('node:os');
+  const {
+    VOICE_CLOUD_PRESETS,
+    LOCAL_NEURAL_VOICES,
+    getPiperRuntimeAsset,
+    buildCloudTtsRequest,
+    parseDoubaoStreamChunks,
+    synthesizeCloudTts,
+    createVoiceTtsManager,
+  } = require('../src/main/agent-voice-tts');
+
+  // 1. All 4 cloud presets & 3 local neural voice packs exist
+  for (const id of ['fish', 'doubao', 'minimax', 'openai']) {
+    assert.ok(VOICE_CLOUD_PRESETS[id], `missing cloud voice preset ${id}`);
+  }
+  assert.ok(LOCAL_NEURAL_VOICES.some((v) => v.id === 'zh_CN-huayan-medium'));
+
+  // 2. Piper runtime asset resolution per platform/arch
+  assert.equal(getPiperRuntimeAsset('darwin', 'arm64').file, 'piper_macos_aarch64.tar.gz');
+  assert.equal(getPiperRuntimeAsset('darwin', 'x64').file, 'piper_macos_x64.tar.gz');
+  assert.equal(getPiperRuntimeAsset('win32', 'x64').file, 'piper_windows_amd64.zip');
+
+  // 3. Fish Audio request & binary MP3 synthesis
+  const fishReq = buildCloudTtsRequest({
+    provider: 'fish',
+    model: 's3-pro',
+    voiceId: 'ref_voice_abc',
+    text: '你好，世界',
+    rate: 1.2,
+    apiKey: 'fish-key-999',
+  });
+  assert.equal(fishReq.endpoint, 'https://api.fish.audio/v1/tts');
+  assert.equal(fishReq.headers.model, 's3-pro');
+  assert.equal(fishReq.body.reference_id, 'ref_voice_abc');
+  assert.equal(fishReq.body.prosody.speed, 1.2);
+
+  // Fish Audio *-free models must omit prosody.speed (rejected with HTTP 400 by Fish API) and use clientPlaybackRate
+  const fishFreeReq = buildCloudTtsRequest({
+    provider: 'fish',
+    model: 's3-pro-free',
+    voiceId: '933563129e564b19a115bedd57b7406a',
+    text: '你好，免费模型',
+    rate: 1.2,
+    apiKey: 'fish-key-999',
+  });
+  assert.equal(fishFreeReq.headers.model, 's3-pro-free');
+  assert.equal(fishFreeReq.body.latency, 'balanced');
+  assert.equal(fishFreeReq.body.prosody, undefined);
+  assert.equal(fishFreeReq.clientPlaybackRate, 1.2);
+
+  const fishRes = await synthesizeCloudTts({
+    provider: 'fish',
+    text: '你好',
+    apiKey: 'fish-key-999',
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => Buffer.from('ID3FAKE_MP3_FISH').buffer.slice(0, 16),
+    }),
+  });
+  assert.equal(fishRes.ok, true);
+  assert.equal(fishRes.mimeType, 'audio/mpeg');
+  assert.ok(fishRes.audioBase64.length > 0);
+
+  // 4. Doubao v3 HTTP NDJSON base64 chunk concatenation
+  const part1 = Buffer.from('DOUBAO_PART_1').toString('base64');
+  const part2 = Buffer.from('_PART_2').toString('base64');
+  const ndjson = [
+    JSON.stringify({ code: 0, message: '', data: part1 }),
+    JSON.stringify({ code: 0, message: '', data: part2 }),
+    JSON.stringify({ code: 20000000, message: 'OK', data: null }),
+  ].join('\n');
+  const parsedDoubao = parseDoubaoStreamChunks(ndjson);
+  assert.equal(parsedDoubao.ok, true);
+  assert.equal(parsedDoubao.buffer.toString('utf8'), 'DOUBAO_PART_1_PART_2');
+
+  const doubaoRes = await synthesizeCloudTts({
+    provider: 'doubao',
+    model: 'seed-tts-2.0',
+    voiceId: 'zh_female_vv_uranus_bigtts',
+    text: '测试豆包语音',
+    rate: 1.15,
+    apiKey: 'doubao-key-888',
+    fetchImpl: async (url, init) => {
+      assert.equal(url, 'https://openspeech.bytedance.com/api/v3/tts/unidirectional');
+      assert.equal(init.headers['X-Api-Key'], 'doubao-key-888');
+      assert.equal(init.headers['X-Api-Resource-Id'], 'seed-tts-2.0');
+      const body = JSON.parse(init.body);
+      assert.equal(body.req_params.audio_params.speech_rate, 15);
+      return { ok: true, status: 200, text: async () => ndjson };
+    },
+  });
+  assert.equal(doubaoRes.ok, true);
+  assert.equal(Buffer.from(doubaoRes.audioBase64, 'base64').toString('utf8'), 'DOUBAO_PART_1_PART_2');
+
+  // 5. MiniMax t2a_v2 hex audio decode (China mainland default https://api.minimax.cn)
+  const hexAudio = Buffer.from('MINIMAX_MP3_BYTES').toString('hex');
+  const mmRes = await synthesizeCloudTts({
+    provider: 'minimax',
+    text: '测试 MiniMax',
+    apiKey: 'mm-key-777',
+    fetchImpl: async (url) => {
+      assert.equal(url, 'https://api.minimax.cn/v1/t2a_v2');
+      return { ok: true, status: 200, json: async () => ({ data: { audio: hexAudio }, base_resp: { status_code: 0 } }) };
+    },
+  });
+  assert.equal(mmRes.ok, true);
+  assert.equal(Buffer.from(mmRes.audioBase64, 'base64').toString('utf8'), 'MINIMAX_MP3_BYTES');
+
+  // 6. Auth error scrubs secret key cleanly
+  const authErr = await synthesizeCloudTts({
+    provider: 'openai',
+    text: 'hello',
+    apiKey: 'sk-voice-secret-leak-check',
+    fetchImpl: async () => ({ ok: false, status: 401, text: async () => 'Invalid key sk-voice-secret-leak-check' }),
+  });
+  assert.equal(authErr.ok, false);
+  assert.equal(authErr.errorCode, 'auth');
+  assert.equal(authErr.error.includes('sk-voice-secret-leak-check'), false);
+
+  // 7. Local TTS manager status & IPC/UI wiring
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-voice-tts-'));
+  try {
+    const ttsMgr = createVoiceTtsManager({ getUserDataDir: () => tmpDir, platform: 'darwin', arch: 'arm64' });
+    const status = ttsMgr.getLocalStatus();
+    assert.equal(status.ok, true);
+    assert.equal(status.supported, true);
+    assert.equal(status.runtimeInstalled, false);
+    assert.equal(status.voices.every((v) => v.ready === false), true);
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-settings.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(__dirname, '../src/index.html'), 'utf8');
+  for (const fn of ['agentVoiceCloudRefresh', 'agentVoiceClearCloudKey', 'agentVoiceLocalStatus', 'agentVoiceLocalInstall', 'agentVoiceLocalDelete', 'agentVoiceSynthesize', 'onAgentVoiceDownloadProgress']) {
+    assert.ok(preloadSrc.includes(fn), `preload.js must expose ${fn}`);
+  }
+  assert.ok(indexHtml.includes('renderer/ai-agent-voice.js'), 'index.html must load ai-agent-voice.js so settings voice preview works');
+  assert.ok(settingsSrc.includes('id="ag-cfg-voice-mode"'), 'settings must render 3-scheme voiceMode selector');
+  assert.ok(settingsSrc.includes('id="ag-cfg-voice-local-install"'), 'settings must render local neural voice download/install button');
+  assert.ok(settingsSrc.includes('id="ag-cfg-voice-cloud-provider"'), 'settings must render cloud voice provider selector');
+  assert.ok(settingsSrc.includes('id="ag-cfg-voice-cloud-refresh"'), 'settings must render cloud voice catalog refresh button');
+  assert.equal(settingsSrc.includes('id="ag-cfg-savekey"'), false, 'LLM API Key row must use single-step input pill without redundant Save button');
+  assert.equal(settingsSrc.includes('id="ag-cfg-voice-cloud-savekey"'), false, 'Voice API Key row must use single-step input pill without redundant Save button');
+});
+
+test('agent-voice-tts 3.0 & hot-update: Doubao 3.0/2.0 auto-routing, MiniMax base_resp & live get_voice, Fish/OpenAI live refresh, and remote catalog cache', async () => {
+  const os = require('node:os');
+  const {
+    DOUBAO_TTS3_BASE_URL,
+    DOUBAO_LEGACY_BASE_URL,
+    isDoubaoTts3Model,
+    buildCloudTtsRequest,
+    parseDoubaoStreamChunks,
+    synthesizeCloudTts,
+    fetchCloudProviderLiveCatalog,
+    createVoiceTtsManager,
+  } = require('../src/main/agent-voice-tts');
+
+  // 1. Doubao 3.0 model detection & automatic host routing (even when stale 2.0 host is passed)
+  assert.equal(isDoubaoTts3Model('doubao-seed-tts-3.0'), true);
+  assert.equal(isDoubaoTts3Model('seed-tts-3.0'), true);
+  assert.equal(isDoubaoTts3Model('seed-tts-2.0'), false);
+
+  const v3Req = buildCloudTtsRequest({
+    provider: 'doubao',
+    baseUrl: DOUBAO_LEGACY_BASE_URL,
+    model: 'seed-tts-3.0',
+    voiceId: 'multi_female_tuanzi_v3_uranus_bigtts',
+    text: '豆包三点零测试',
+    rate: 1.1,
+    apiKey: 'db3-key-123',
+  });
+  assert.equal(
+    v3Req.endpoint,
+    `${DOUBAO_TTS3_BASE_URL}/api/v3/text-to-speech/multi_female_tuanzi_v3_uranus_bigtts/streaming`
+  );
+  assert.equal(v3Req.headers['X-Api-Key'], 'db3-key-123');
+  assert.ok(v3Req.headers['X-Request-Id'], 'Doubao 3.0 must include X-Request-Id');
+  assert.equal(v3Req.body.model_id, 'doubao-seed-tts-3.0');
+  assert.equal(v3Req.body.voice_settings.speed, 1.1);
+
+  // Reverse routing: legacy 2.0 model automatically routes back to openspeech host if 3.0 host was stored
+  const v2Req = buildCloudTtsRequest({
+    provider: 'doubao',
+    baseUrl: DOUBAO_TTS3_BASE_URL,
+    model: 'seed-tts-2.0',
+    voiceId: 'zh_female_vv_uranus_bigtts',
+    text: '豆包二点零兼容',
+    rate: 1.0,
+    apiKey: 'db2-key-456',
+  });
+  assert.equal(v2Req.endpoint, `${DOUBAO_LEGACY_BASE_URL}/api/v3/tts/unidirectional`);
+  assert.equal(v2Req.headers['X-Api-Resource-Id'], 'seed-tts-2.0');
+
+  // 2. Doubao 3.0 JSONL parsing (`audio` field & `type: error`)
+  const v3Part1 = Buffer.from('V3_AUDIO_').toString('base64');
+  const v3Part2 = Buffer.from('CHUNK_2').toString('base64');
+  const v3Parsed = parseDoubaoStreamChunks([
+    JSON.stringify({ type: 'audio', audio: v3Part1 }),
+    JSON.stringify({ type: 'audio', audio: v3Part2 }),
+    JSON.stringify({ type: 'done' }),
+  ].join('\n'));
+  assert.equal(v3Parsed.ok, true);
+  assert.equal(v3Parsed.buffer.toString('utf8'), 'V3_AUDIO_CHUNK_2');
+
+  const v3ErrParsed = parseDoubaoStreamChunks(JSON.stringify({ type: 'error', error: { message: 'voice not authorized' } }));
+  assert.equal(v3ErrParsed.ok, false);
+  assert.ok(v3ErrParsed.error.includes('voice not authorized'));
+
+  // 3. MiniMax HTTP 200 with non-zero base_resp.status_code surfaces structured error
+  const mmErr = await synthesizeCloudTts({
+    provider: 'minimax',
+    text: '测试报错',
+    apiKey: 'mm-secret-key',
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ base_resp: { status_code: 1004, status_msg: 'invalid api key mm-secret-key' } }),
+    }),
+  });
+  assert.equal(mmErr.ok, false);
+  assert.ok(mmErr.error.includes('[1004]'));
+  assert.equal(mmErr.error.includes('mm-secret-key'), false);
+
+  // 4. MiniMax live /v1/get_voice listing
+  const mmLive = await fetchCloudProviderLiveCatalog({
+    provider: 'minimax',
+    baseUrl: 'https://api.minimax.cn',
+    apiKey: 'mm-live-key',
+    fetchImpl: async (url, init) => {
+      assert.equal(url, 'https://api.minimax.cn/v1/get_voice');
+      assert.equal(init.method, 'POST');
+      assert.deepEqual(JSON.parse(init.body), { voice_type: 'all' });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          base_resp: { status_code: 0 },
+          voice_cloning: [{ voice_id: 'my_clone_1', voice_name: '我的复刻音色' }],
+          system_voice: [{ voice_id: 'female-shaonv', voice_name: '少女' }],
+        }),
+      };
+    },
+  });
+  assert.equal(mmLive.ok, true);
+  assert.equal(mmLive.source, 'live');
+  assert.equal(mmLive.voices.length, 2);
+  assert.equal(mmLive.voices[0].id, 'my_clone_1');
+  assert.ok(mmLive.voices[0].label.includes('复刻'));
+
+  // 5. Fish & OpenAI live refresh
+  const fishLive = await fetchCloudProviderLiveCatalog({
+    provider: 'fish',
+    apiKey: 'fish-live-key',
+    fetchImpl: async (url) => {
+      assert.ok(url.endsWith('/model?self=true&page_size=50'));
+      return { ok: true, status: 200, json: async () => ({ items: [{ _id: 'f_123', title: '播音腔' }] }) };
+    },
+  });
+  assert.equal(fishLive.ok, true);
+  assert.equal(fishLive.voices[0].id, 'f_123');
+
+  const oaLive = await fetchCloudProviderLiveCatalog({
+    provider: 'openai',
+    apiKey: 'sk-oa-live',
+    fetchImpl: async (url) => {
+      assert.ok(url.endsWith('/models'));
+      return { ok: true, status: 200, json: async () => ({ data: [{ id: 'gpt-4o-mini-tts' }, { id: 'gpt-4o' }, { id: 'tts-1-hd' }] }) };
+    },
+  });
+  assert.equal(oaLive.ok, true);
+  assert.deepEqual(oaLive.models, ['gpt-4o-mini-tts', 'tts-1-hd']);
+
+  // 6. Remote tts-catalog.json hot-update + local disk cache & 24h TTL
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-tts-cat-'));
+  let fetchCalls = 0;
+  try {
+    const mgr = createVoiceTtsManager({
+      getUserDataDir: () => tmpDir,
+      remoteCatalogUrl: 'https://example.test/tts-catalog.json',
+      fetchImpl: async (url) => {
+        if (url === 'https://example.test/tts-catalog.json') {
+          fetchCalls += 1;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              schemaVersion: 1,
+              updatedAt: '2026-12-26',
+              providers: {
+                doubao: {
+                  models: ['doubao-seed-tts-3.5', 'doubao-seed-tts-3.0'],
+                  defaultModel: 'doubao-seed-tts-3.5',
+                },
+              },
+            }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => 'not found' };
+      },
+    });
+    const r1 = await mgr.refreshRemoteCatalog({ force: false });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.updated, true);
+    assert.equal(mgr.getCloudPreset('doubao').defaultModel, 'doubao-seed-tts-3.5');
+    // Second non-forced call hits 24h TTL cache without refetching
+    const r2 = await mgr.refreshRemoteCatalog({ force: false });
+    assert.equal(r2.cached, true);
+    assert.equal(fetchCalls, 1);
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test('MiniMax LLM provider, one-click unified-key voice enablement, and API Key modal clear UX', () => {
+  const { enableVoiceFromLlmConfig } = require('../src/main/panvo-agent');
+  const { VOICE_CLOUD_PRESETS } = require('../src/main/agent-voice-tts');
+
+  // 1. MiniMax LLM preset & voiceCloudProvider capability mapping
+  assert.ok(PROVIDER_PRESETS.minimax, 'MiniMax LLM preset must exist');
+  assert.equal(PROVIDER_PRESETS.minimax.baseUrl, 'https://api.minimax.cn/v1');
+  assert.equal(PROVIDER_PRESETS.minimax.defaultModel, 'MiniMax-M4');
+  assert.equal(PROVIDER_PRESETS.minimax.voiceCloudProvider, 'minimax');
+  assert.equal(PROVIDER_PRESETS.openai.voiceCloudProvider, 'openai');
+  assert.equal(PROVIDER_PRESETS.deepseek.voiceCloudProvider, undefined);
+
+  // 2. enableVoiceFromLlmConfig reuses encrypted LLM key without plaintext exposure
+  const getVoicePreset = (id) => VOICE_CLOUD_PRESETS[id] || VOICE_CLOUD_PRESETS.minimax;
+  const enabledRes = enableVoiceFromLlmConfig({
+    provider: 'minimax',
+    encryptedApiKey: 'enc:v1:FAKE_MINIMAX_CIPHER',
+    keyHint: 'sk-a***OCGQ',
+    providerKeys: {
+      minimax: { encryptedApiKey: 'enc:v1:FAKE_MINIMAX_CIPHER', keyHint: 'sk-a***OCGQ' },
+    },
+    voiceMode: 'system',
+    voiceAutoSpeak: false,
+  }, getVoicePreset);
+  assert.equal(enabledRes.ok, true);
+  assert.equal(enabledRes.voiceCloudProvider, 'minimax');
+  assert.equal(enabledRes.nextConfig.voiceMode, 'cloud');
+  assert.equal(enabledRes.nextConfig.voiceAutoSpeak, true);
+  assert.equal(enabledRes.nextConfig.voiceCloudProvider, 'minimax');
+  assert.equal(enabledRes.nextConfig.voiceCloudKeys.minimax.encryptedApiKey, 'enc:v1:FAKE_MINIMAX_CIPHER');
+  assert.equal(enabledRes.nextConfig.voiceCloudKeys.minimax.keyHint, 'sk-a***OCGQ');
+
+  // Rejects unsupported LLM provider (deepseek) and missing API key
+  const unsupportedRes = enableVoiceFromLlmConfig({
+    provider: 'deepseek',
+    encryptedApiKey: 'enc:v1:DS',
+    keyHint: 'sk-d***1234',
+  }, getVoicePreset);
+  assert.equal(unsupportedRes.ok, false);
+  assert.equal(unsupportedRes.errorCode, 'unsupported_voice_provider');
+
+  const missingKeyRes = enableVoiceFromLlmConfig({
+    provider: 'minimax',
+    encryptedApiKey: '',
+    providerKeys: {},
+  }, getVoicePreset);
+  assert.equal(missingKeyRes.ok, false);
+  assert.equal(missingKeyRes.errorCode, 'missing_key');
+
+  // 3. Preload, settings one-click voice wiring & API Key modal clear UX
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
+  const agentSettingsSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-settings.js'), 'utf8');
+  const settingsViewSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-view.js'), 'utf8');
+
+  assert.ok(preloadSrc.includes('agentVoiceEnableFromLlm'), 'preload must expose agentVoiceEnableFromLlm');
+  assert.ok(agentSettingsSrc.includes('id="ag-cfg-voice-quick-row"'), 'settings must render one-click voice enable row');
+  assert.ok(agentSettingsSrc.includes('id="ag-cfg-voice-quick-btn"'), 'settings must render one-click voice enable button');
+  assert.ok(settingsViewSrc.includes('class="btn danger" id="set-sheet-clear"'), 'modal clear button must use red danger style');
+  assert.ok(settingsViewSrc.includes("t('agent.apiKeyStatusUnset')"), 'modal clear must update password subtitle to unset');
+  assert.ok(settingsViewSrc.includes("t('settings.actions.inputClearedPendingSave')"), 'modal clear must show bottom system toast');
+});
+
+test('real-time voice call: warm keep-alive STT reuse, instant mute/barge-in, phone-call UI, and minimized orb live waveform', async () => {
+  const os = require('node:os');
+  const voiceMain = require('../src/main/agent-voice');
+  const voiceRenderer = require('../src/renderer/ai-agent-voice');
+
+  // 1. Warm keep-alive helper reuse in agent-voice.js (pause -> listen returns warm:true without respawning)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-warm-stt-'));
+  const fakeBin = path.join(tmpDir, 'fake_mac_speech');
+  fs.writeFileSync(fakeBin, [
+    '#!/usr/bin/env node',
+    'const rl = require("node:readline").createInterface({ input: process.stdin });',
+    'const emit = (o) => process.stdout.write(JSON.stringify(o) + "\\n");',
+    'emit({ type: "ready", locale: "zh-CN", firstAudioMs: 5, warm: false });',
+    'rl.on("line", (line) => {',
+    '  const cmd = String(line || "").trim();',
+    '  if (cmd === "pause") emit({ type: "paused" });',
+    '  else if (cmd === "listen") emit({ type: "ready", locale: "zh-CN", firstAudioMs: 0, warm: true });',
+    '  else if (cmd === "quit") process.exit(0);',
+    '});',
+  ].join('\n'), { mode: 0o755 });
+
+  try {
+    const events = [];
+    const waiters = [];
+    const waitForEvent = (pred, timeoutMs = 1500) => {
+      const hit = events.find(pred);
+      if (hit) return Promise.resolve(hit);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Timed out waiting for voice event')), timeoutMs);
+        waiters.push({ pred, resolve: (ev) => { clearTimeout(timer); resolve(ev); } });
+      });
+    };
+    const mgr = voiceMain.createAgentVoiceManager({
+      platform: 'darwin',
+      helperPath: fakeBin,
+      emitEvent: (ev) => {
+        events.push(ev);
+        for (let i = waiters.length - 1; i >= 0; i -= 1) {
+          if (waiters[i].pred(ev)) {
+            const w = waiters.splice(i, 1)[0];
+            w.resolve(ev);
+          }
+        }
+      },
+    });
+
+    const s1 = await mgr.start({ locale: 'zh-CN', keepAlive: true });
+    assert.equal(s1.ok, true);
+    assert.equal(s1.warm, false);
+    await waitForEvent((e) => e.type === 'ready' && e.sessionId === s1.sessionId);
+
+    const p1 = mgr.pause();
+    assert.equal(p1.ok, true);
+    assert.equal(p1.paused, true);
+    await waitForEvent((e) => e.type === 'paused');
+
+    const tWarm0 = Date.now();
+    const s2 = await mgr.start({ locale: 'zh-CN', keepAlive: true });
+    assert.equal(s2.ok, true);
+    assert.equal(s2.warm, true, 'keep-alive start after pause must reuse warm process');
+    assert.ok(Date.now() - tWarm0 < 100, 'warm resume must complete immediately');
+    assert.equal(s2.sessionId, s1.sessionId + 1);
+
+    const warmReady = await waitForEvent((e) => e.type === 'ready' && e.warm === true && e.sessionId === s2.sessionId);
+    assert.equal(warmReady.warm, true);
+
+    mgr.stop();
+    await waitForEvent((e) => e.type === 'stopped');
+    assert.equal(mgr.isActive(), false);
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+
+  // 2. Renderer controller: call mode uses keepAlive + pause, instant warm resume, toggleMute, and interruptNow
+  let voiceListener = null;
+  let startCount = 0;
+  let pauseCount = 0;
+  let bargeInCount = 0;
+  const ctrl = voiceRenderer.createVoiceController({
+    api: {
+      onAgentVoiceEvent: (cb) => { voiceListener = cb; return () => { voiceListener = null; }; },
+      agentVoiceCapabilities: async () => ({ ok: true, sttSupported: true }),
+      agentVoiceStart: async (opts) => {
+        startCount += 1;
+        assert.equal(opts.keepAlive, true, 'call mode must request keepAlive');
+        return { ok: true, sessionId: startCount, warm: startCount > 1 };
+      },
+      agentVoicePause: async () => {
+        pauseCount += 1;
+        return { ok: true, paused: true };
+      },
+      agentVoiceStop: async () => ({ ok: true }),
+    },
+    getConfig: () => ({ voiceAutoSend: true, voiceAutoSpeak: true }),
+    onBargeIn: () => { bargeInCount += 1; },
+  });
+
+  await ctrl.toggleCall();
+  assert.equal(ctrl.getState().mode, 'call');
+  assert.equal(ctrl.getState().phase, 'starting');
+  voiceListener({ type: 'ready', sessionId: 1 });
+  assert.equal(ctrl.getState().phase, 'listening');
+
+  // Toggle mute pauses warm helper without ending call
+  await ctrl.toggleMute();
+  assert.equal(ctrl.getState().muted, true);
+  assert.equal(ctrl.getState().mode, 'call');
+  assert.equal(pauseCount, 1);
+
+  // Unmute resumes warmly -> immediately listening without waiting for starting phase
+  await ctrl.toggleMute();
+  assert.equal(ctrl.getState().muted, false);
+  assert.equal(ctrl.getState().phase, 'listening');
+  assert.equal(startCount, 2);
+
+  // Explicit interruptNow triggers onBargeIn and resumes listening warmly
+  ctrl.beginStreamingSpeech();
+  assert.equal(ctrl.getState().phase, 'thinking');
+  assert.equal(ctrl.interruptNow(), true);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(bargeInCount, 1);
+  assert.equal(ctrl.getState().phase, 'listening');
+  assert.equal(startCount, 3);
+
+  await ctrl.stopAll();
+  ctrl.destroy();
+
+  // 3. Phone-call UI, minimized orb waveform, and minimize-retention wiring
+  const sidebarSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-sidebar.js'), 'utf8');
+  const polishCss = fs.readFileSync(path.join(__dirname, '../src/styles/ai-agent-polish.css'), 'utf8');
+  const orbHtml = fs.readFileSync(path.join(__dirname, '../src/agent-orb.html'), 'utf8');
+  const orbMain = fs.readFileSync(path.join(__dirname, '../src/main/agent-orb.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
+  const swiftSrc = fs.readFileSync(path.join(__dirname, '../src/native/panvo_mac_speech.swift'), 'utf8');
+
+  assert.ok(swiftSrc.includes('--keep-alive') && swiftSrc.includes('cmd == "pause"') && swiftSrc.includes('cmd == "listen"'), 'Swift helper must support --keep-alive stdin loop');
+  assert.ok(preloadSrc.includes('agentVoicePause'), 'preload must expose agentVoicePause');
+  assert.ok(sidebarSrc.includes('id="ag-call-screen"') && sidebarSrc.includes('id="ag-call-hangup-btn"') && sidebarSrc.includes('id="ag-call-mute-btn"') && sidebarSrc.includes('id="ag-call-interrupt-btn"'), 'sidebar must render phone-call screen and controls');
+  assert.ok(sidebarSrc.includes("vst.mode === 'dictating'") && sidebarSrc.includes('syncOrbVoiceState(true)'), 'minimizing panel must stop only dictation and keep call alive with orb waveform sync');
+  assert.ok(polishCss.includes('#ai-agent-sidebar.in-call .ag-call-screen'), 'polish CSS must switch sidebar into phone-call view when in-call');
+  assert.ok(orbHtml.includes('id="orb-wave"') && orbHtml.includes('updateVoiceWave'), 'agent-orb.html must render real-time voice waveform in minimized orb');
+  assert.ok(orbMain.includes('id="orb-wave"') && orbMain.includes('voiceCall'), 'agent-orb.js must sync voiceCall state and fallback orb waveform');
+});
+
+test('AI window UI cleanup, call-to-chat toggle, cross-conversation tools, auto-memory policy, and keyboard-noise barge-in filter', async () => {
+  const {
+    INTERNAL_AGENT_TOOLS,
+    SYSTEM_PROMPT,
+    containsSensitiveSecret,
+    applyMemoryUpdate,
+    listConversationsFromSessions,
+    searchConversationsInSessions,
+    readConversationFromSessions,
+  } = require('../src/main/panvo-agent');
+  const voiceRenderer = require('../src/renderer/ai-agent-voice');
+
+  // 1. Traffic lights removed & call-screen button toggles text panel
+  const sidebarSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-sidebar.js'), 'utf8');
+  const sidebarCss = fs.readFileSync(path.join(__dirname, '../src/styles/ai-agent-sidebar.css'), 'utf8');
+  const compSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-components.js'), 'utf8');
+  assert.equal(sidebarSrc.includes('ag-lights'), false, 'AI window must not render traffic-light buttons');
+  assert.equal(sidebarSrc.includes('ag-tl-close'), false, 'AI window must not bind traffic-light close button');
+  assert.ok(sidebarCss.includes('height:14px;padding:0;flex:none;cursor:grab;user-select:none;'), '.ag-head must remain a slim drag bar');
+  assert.ok(sidebarSrc.includes('callShowChat') && sidebarSrc.includes('id="ag-voice-call-back"'), 'call screen must support toggling text panel and returning to call');
+  assert.ok(sidebarSrc.includes("tr('agent.voiceCallShowChat')") && sidebarSrc.includes("U.uiIcon('chat')"), 'call top-right button must show text panel icon/label');
+  assert.ok(compSrc.includes("agent.toolSearchedConversations") && compSrc.includes("agent.toolUpdatedMemory"), 'step formatter must label conversation and memory tools');
+
+  // 2. Cross-conversation tools & helpers
+  const toolNames = new Set(INTERNAL_AGENT_TOOLS.map((t) => t.function.name));
+  for (const name of ['agent_list_conversations', 'agent_search_conversations', 'agent_read_conversation', 'agent_get_memory', 'agent_update_memory']) {
+    assert.ok(toolNames.has(name), `INTERNAL_AGENT_TOOLS must include ${name}`);
+  }
+  assert.ok(SYSTEM_PROMPT.includes('agent_search_conversations') && SYSTEM_PROMPT.includes('agent_update_memory'));
+
+  const sampleSessions = [
+    {
+      id: 's_old',
+      title: 'MiniMax 语音配置',
+      createdAt: 1000,
+      updatedAt: 2000,
+      messages: [
+        { role: 'user', content: '帮我配置 MiniMax 语音接口', ts: 1100 },
+        { role: 'assistant', content: '已经切换到 https://api.minimax.cn', ts: 1200 },
+      ],
+    },
+    {
+      id: 's_new',
+      title: '质量体系复盘',
+      createdAt: 3000,
+      updatedAt: 5000,
+      messages: [
+        { role: 'user', content: '整理本周 IATF16949 审核问题清单', ts: 3100 },
+      ],
+    },
+  ];
+  const listed = listConversationsFromSessions(sampleSessions, { limit: 5 });
+  assert.equal(listed.length, 2);
+  assert.equal(listed[0].id, 's_new', 'conversations must be sorted by updatedAt descending');
+  const hits = searchConversationsInSessions(sampleSessions, 'MiniMax 语音');
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].sessionId, 's_old');
+  const readBack = readConversationFromSessions(sampleSessions, 's_old', { maxMessages: 10 });
+  assert.equal(readBack.messages.length, 2);
+  assert.equal(readConversationFromSessions(sampleSessions, 'nonexistent'), null);
+
+  // 3. Auto-memory secret guard, append/dedup, replace, and orchestrator policy injection
+  assert.equal(containsSensitiveSecret('My key is sk-abcdef1234567890123456'), true);
+  assert.equal(containsSensitiveSecret('api_key=my_super_secret_token_99'), true);
+  assert.equal(containsSensitiveSecret('## 用户偏好\n- 回复尽量简洁，优先中文'), false);
+
+  const memBlocked = applyMemoryUpdate('', 'API Key: sk-1234567890abcdef1234', 'append');
+  assert.equal(memBlocked.ok, false);
+  const memAppended = applyMemoryUpdate('## 用户偏好\n- 优先中文', '## 用户偏好\n- 优先中文\n- 不主动推送 GitHub', 'append');
+  assert.equal(memAppended.ok, true);
+  assert.equal((memAppended.content.match(/优先中文/g) || []).length, 1, 'append mode must deduplicate identical lines');
+  assert.ok(memAppended.content.includes('不主动推送 GitHub'));
+  const memReplaced = applyMemoryUpdate('old', '## 项目与背景\n- 正在开发 Panvo 浏览器', 'replace');
+  assert.equal(memReplaced.ok, true);
+  assert.equal(memReplaced.content, '## 项目与背景\n- 正在开发 Panvo 浏览器');
+
+  let sysPromptEnabled = '';
+  const orchMemOn = createAgentOrchestrator({
+    getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat', memoryEnabled: true }),
+    getApiKey: () => 'sk-mem-on-1234',
+    getToolDefinitions: () => [],
+    callMcpTool: async () => ({}),
+    callInternalTool: async () => ({ ok: true }),
+    streamImpl: async ({ messages }) => {
+      sysPromptEnabled = messages[0].content;
+      return { content: 'ok', toolCalls: [] };
+    },
+  });
+  await orchMemOn.runTurn({ sessionId: 's_mem', runId: 'r_mem_on', userMessage: 'hi' });
+  assert.ok(sysPromptEnabled.includes('[Auto Memory Policy]'), 'enabled memory must inject Auto Memory Policy');
+
+  let sysPromptDisabled = '';
+  const orchMemOff = createAgentOrchestrator({
+    getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat', memoryEnabled: false }),
+    getApiKey: () => 'sk-mem-off-1234',
+    getToolDefinitions: () => [],
+    callMcpTool: async () => ({}),
+    callInternalTool: async () => ({ ok: true }),
+    streamImpl: async ({ messages }) => {
+      sysPromptDisabled = messages[0].content;
+      return { content: 'ok', toolCalls: [] };
+    },
+  });
+  await orchMemOff.runTurn({ sessionId: 's_mem2', runId: 'r_mem_off', userMessage: 'hi' });
+  assert.equal(sysPromptDisabled.includes('[Auto Memory Policy]'), false, 'disabled memory must not inject Auto Memory Policy');
+
+  // 4. Keyboard-noise & ambient-noise barge-in classifier
+  const voiceSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-voice.js'), 'utf8');
+  assert.ok(voiceSrc.includes('autoGainControl: false'), 'barge-in monitor must disable autoGainControl');
+  assert.ok(voiceSrc.includes('BARGE_IN_MIN_FRAMES = 7') && voiceSrc.includes('BARGE_IN_ARM_DELAY_MS = 400'));
+
+  // 4a. Quiet room noise (low RMS) -> rejected
+  const quietBuf = new Float32Array(1024).fill(0.02);
+  assert.equal(voiceRenderer.classifyBargeInFrame(quietBuf).isSpeech, false);
+
+  // 4b. Sharp mechanical keyboard click (high crest factor) -> rejected
+  const clickBuf = new Float32Array(1024).fill(0.005);
+  for (let i = 0; i < 12; i++) clickBuf[100 + i] = 0.95; // sharp spike -> rms ~0.10, crest > 9
+  const clickRes = voiceRenderer.classifyBargeInFrame(clickBuf);
+  assert.equal(clickRes.isSpeech, false, 'impulsive keyboard spike must be rejected by crest factor');
+
+  // 4c. Broadband high-frequency keyboard clatter / hiss -> rejected by spectral band ratio
+  const steadyBuf = new Float32Array(1024);
+  for (let i = 0; i < steadyBuf.length; i++) steadyBuf[i] = 0.2 * Math.sin((2 * Math.PI * i) / 32);
+  const highFreqDb = new Float32Array(512).fill(-90);
+  // 48000 Hz -> nyquist 24000 Hz -> binHz = 46.875 Hz; 4000-7000 Hz is bins 86..149
+  for (let i = 86; i <= 149; i++) highFreqDb[i] = -20;
+  const clatterRes = voiceRenderer.classifyBargeInFrame(steadyBuf, highFreqDb, 48000);
+  assert.equal(clatterRes.isSpeech, false, 'high-frequency clatter must be rejected by speech-band ratio');
+
+  // 4d. Sustained human voice (energy concentrated in 300-3000 Hz, normal crest factor) -> accepted
+  const voiceFreqDb = new Float32Array(512).fill(-90);
+  // 400-2000 Hz is bins 9..42
+  for (let i = 9; i <= 42; i++) voiceFreqDb[i] = -18;
+  const speechRes = voiceRenderer.classifyBargeInFrame(steadyBuf, voiceFreqDb, 48000);
+  assert.equal(speechRes.isSpeech, true, 'sustained voice-band speech must be accepted for barge-in');
+});
+
+test('AI mini-window scrolling unblocked & STT listening sensitivity restored', () => {
+  const hudSrc = fs.readFileSync(path.join(__dirname, '../src/main/muse-hud.js'), 'utf8');
+  const voiceSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-voice.js'), 'utf8');
+  const swiftSrc = fs.readFileSync(path.join(__dirname, '../src/native/panvo_mac_speech.swift'), 'utf8');
+
+  // 1. AI PiP window must hide scrollbars without forcing overflow:hidden!important (which breaks both AI & user scrolling)
+  assert.equal(hudSrc.includes('overflow:hidden!important'), false, 'muse-hud.js must not inject overflow:hidden!important in PiP scrollLockCss');
+  assert.ok(hudSrc.includes('window.__panvoAiPipBlockWheel = false;'), 'muse-hud.js must not blanket-block wheel events');
+  assert.equal(hudSrc.includes("shield.addEventListener('wheel'"), false, 'HUD shadow shield must allow wheel events through');
+
+  // 2. Normal listening VAD threshold stays sensitive (0.024) while barge-in remains strict (0.085)
+  assert.ok(voiceSrc.includes('const SPEECH_RMS_THRESHOLD = 0.024;'), 'listening VAD threshold must stay sensitive for softer speech');
+  assert.ok(voiceSrc.includes('const BARGE_IN_RMS_THRESHOLD = 0.085;'), 'barge-in threshold must stay strict against keyboard noise');
+
+  // 3. macOS Speech helper defaults to server recognition (preferOnDeviceArg = false) with --on-device override
+  assert.ok(swiftSrc.includes('var preferOnDeviceArg = false'), 'Swift helper should prefer server recognition by default for accuracy');
+  assert.ok(swiftSrc.includes('args.contains("--on-device")'), 'Swift helper must support --on-device override');
+});
+
+test('Windows cloud STT reuse: resolveCloudSttTarget, OpenAI/Fish transcribeCloudStt, and wiring', async () => {
+  const { resolveCloudSttTarget, transcribeCloudStt } = require('../src/main/agent-voice-tts');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
+  const mainAgentSrc = fs.readFileSync(path.join(__dirname, '../src/main/panvo-agent.js'), 'utf8');
+  const voiceSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-voice.js'), 'utf8');
+
+  const fakeDecrypt = (enc) => String(enc || '').replace(/^ENC:/, '');
+
+  // 1. Reuses configured voiceCloudProvider key (OpenAI)
+  const t1 = resolveCloudSttTarget({
+    voiceCloudProvider: 'openai',
+    voiceCloudBaseUrl: 'https://api.openai.com/v1',
+    voiceCloudKeys: { openai: { encryptedApiKey: 'ENC:sk-voice-oa-111' } },
+  }, fakeDecrypt);
+  assert.equal(t1.ok, true);
+  assert.equal(t1.provider, 'openai');
+  assert.equal(t1.apiKey, 'sk-voice-oa-111');
+
+  // 2. Falls back to LLM OpenAI key when voiceCloudProvider is MiniMax/Doubao (no STT endpoint)
+  const t2 = resolveCloudSttTarget({
+    provider: 'openai',
+    baseUrl: 'https://proxy.example.com/v1',
+    encryptedApiKey: 'ENC:sk-llm-oa-222',
+    voiceCloudProvider: 'minimax',
+    voiceCloudKeys: { minimax: { encryptedApiKey: 'ENC:mm-key' } },
+  }, fakeDecrypt);
+  assert.equal(t2.ok, true);
+  assert.equal(t2.provider, 'openai');
+  assert.equal(t2.baseUrl, 'https://proxy.example.com/v1');
+  assert.equal(t2.apiKey, 'sk-llm-oa-222');
+
+  // 3. Falls back to Fish Audio voice key when no OpenAI key exists
+  const t3 = resolveCloudSttTarget({
+    provider: 'deepseek',
+    voiceCloudProvider: 'minimax',
+    voiceCloudKeys: { fish: { encryptedApiKey: 'ENC:fish-stt-333' } },
+  }, fakeDecrypt);
+  assert.equal(t3.ok, true);
+  assert.equal(t3.provider, 'fish');
+  assert.equal(t3.apiKey, 'fish-stt-333');
+
+  // 4. Reports no_stt_key cleanly when neither OpenAI nor Fish key exists
+  const t4 = resolveCloudSttTarget({ provider: 'deepseek', voiceCloudProvider: 'minimax', voiceCloudKeys: {} }, fakeDecrypt);
+  assert.equal(t4.ok, false);
+  assert.equal(t4.errorCode, 'no_stt_key');
+
+  // 5. OpenAI /audio/transcriptions request
+  const oaRes = await transcribeCloudStt({
+    provider: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    audioBase64: Buffer.from('FAKE_WEBM_DATA').toString('base64'),
+    mimeType: 'audio/webm',
+    locale: 'zh-CN',
+    apiKey: 'sk-stt-test-123',
+    fetchImpl: async (url, init) => {
+      assert.equal(url, 'https://api.openai.com/v1/audio/transcriptions');
+      assert.equal(init.method, 'POST');
+      assert.equal(init.headers.Authorization, 'Bearer sk-stt-test-123');
+      assert.ok(init.body instanceof FormData);
+      assert.equal(init.body.get('model'), 'whisper-1');
+      assert.equal(init.body.get('language'), 'zh');
+      return { ok: true, status: 200, json: async () => ({ text: '你好世界' }) };
+    },
+  });
+  assert.equal(oaRes.ok, true);
+  assert.equal(oaRes.text, '你好世界');
+
+  // 6. Fish Audio /v1/asr request + secret scrubbing on 401
+  const fishErr = await transcribeCloudStt({
+    provider: 'fish',
+    audioBase64: Buffer.from('FAKE_WEBM_DATA').toString('base64'),
+    apiKey: 'fish-secret-stt-leak-check',
+    fetchImpl: async (url) => {
+      assert.equal(url, 'https://api.fish.audio/v1/asr');
+      return { ok: false, status: 401, text: async () => 'Invalid key fish-secret-stt-leak-check' };
+    },
+  });
+  assert.equal(fishErr.ok, false);
+  assert.equal(fishErr.errorCode, 'auth');
+  assert.equal(fishErr.error.includes('fish-secret-stt-leak-check'), false);
+
+  // 7. Wiring checks
+  assert.ok(preloadSrc.includes('agentVoiceTranscribe'), 'preload must expose agentVoiceTranscribe');
+  assert.ok(mainAgentSrc.includes("ipcMain.handle('agent:voice-stt-transcribe'"), 'main must register agent:voice-stt-transcribe');
+  assert.ok(mainAgentSrc.includes('cloudSttAvailable'), 'capabilities must expose cloudSttAvailable');
+  assert.ok(voiceSrc.includes('startCloudSttTurn') && voiceSrc.includes('finishCloudSttAndSubmit'), 'renderer must include cloud STT recorder flow');
+});
+
+
+

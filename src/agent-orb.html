@@ -8,13 +8,17 @@
   .pill{position:relative;width:100%;height:100%;border-radius:19px;cursor:pointer;
     display:flex;align-items:center;gap:6px;padding:4px 11px 4px 4px;
     background:rgba(58,54,48,.88);border:1px solid rgba(255,255,255,.22);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:opacity .18s ease,background .15s,transform .18s cubic-bezier(.22,1,.36,1)}
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:opacity .18s ease,background .15s,border-color .18s ease,transform .18s cubic-bezier(.22,1,.36,1)}
   .pill:hover{background:rgba(68,64,58,.94)}
   .pill.dimmed{opacity:.28}
   .pill.dimmed:hover{opacity:.96}
   .pill.pop{animation:orb-pop .24s cubic-bezier(.22,1,.36,1)}
   @keyframes orb-pop{0%{opacity:0;transform:scale(.76) translateY(4px)}100%{opacity:1;transform:scale(1) translateY(0)}}
   .pill.busy{border-color:rgba(96,165,250,.7)}
+  .pill.in-call{background:rgba(30,36,46,.92);border-color:rgba(52,199,89,.72)}
+  .pill.in-call.phase-speaking{border-color:rgba(56,161,255,.78)}
+  .pill.in-call.phase-thinking,.pill.in-call.phase-starting{border-color:rgba(255,159,10,.72)}
+  .pill.in-call.phase-muted{border-color:rgba(156,163,175,.55)}
   .orb-wrap{position:relative;width:30px;height:30px;flex:none}
   .orb{width:30px;height:30px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.14)}
   .orb img,.orb video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
@@ -38,8 +42,22 @@
   .pill:hover .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%)}
   .pill:hover .lbl.overflow .lbl-txt{animation:orb-marquee var(--marquee-dur,4s) linear infinite}
   @keyframes orb-marquee{0%,14%{transform:translateX(0)}72%,86%{transform:translateX(calc(-1 * var(--marquee-dist,0px)))}100%{transform:translateX(0)}}
+  .orb-wave{display:none;flex:1;min-width:0;height:20px;align-items:center;justify-content:center;gap:3px;padding:0 2px}
+  .orb-wave i{display:block;width:3px;height:4px;border-radius:2px;background:#4ade80;transition:height .07s linear,background-color .16s ease,opacity .16s ease}
+  .pill.in-call .lbl{display:none}
+  .pill.in-call .orb-wave{display:flex}
+  .pill.in-call.phase-speaking .orb-wave i{background:#60a5fa}
+  .pill.in-call.phase-thinking .orb-wave i,.pill.in-call.phase-starting .orb-wave i{background:#fbbf24}
+  .pill.in-call.phase-muted .orb-wave i{background:rgba(255,255,255,.42);opacity:.65}
+  .pill.in-call.phase-thinking .orb-wave i,.pill.in-call.phase-starting .orb-wave i{animation:orb-wave-breathe 1.05s ease-in-out infinite}
+  .pill.in-call.phase-thinking .orb-wave i:nth-child(2),.pill.in-call.phase-starting .orb-wave i:nth-child(2){animation-delay:.12s}
+  .pill.in-call.phase-thinking .orb-wave i:nth-child(3),.pill.in-call.phase-starting .orb-wave i:nth-child(3){animation-delay:.24s}
+  .pill.in-call.phase-thinking .orb-wave i:nth-child(4),.pill.in-call.phase-starting .orb-wave i:nth-child(4){animation-delay:.36s}
+  .pill.in-call.phase-thinking .orb-wave i:nth-child(5),.pill.in-call.phase-starting .orb-wave i:nth-child(5){animation-delay:.48s}
+  .pill.in-call.phase-thinking .orb-wave i:nth-child(6),.pill.in-call.phase-starting .orb-wave i:nth-child(6){animation-delay:.6s}
+  @keyframes orb-wave-breathe{0%,100%{transform:scaleY(.75);opacity:.65}50%{transform:scaleY(1.45);opacity:1}}
   @media (prefers-reduced-motion:reduce){
-    .rh-float,.rh-blink,.rh-look,.rh-sheen,.pill.pop,.pill:hover .lbl.overflow .lbl-txt{animation:none!important}
+    .rh-float,.rh-blink,.rh-look,.rh-sheen,.pill.pop,.pill:hover .lbl.overflow .lbl-txt,.orb-wave i{animation:none!important}
   }
 </style>
 </head>
@@ -50,16 +68,20 @@
       <span class="badge" id="badge"></span>
     </div>
     <span class="lbl" id="lbl"><span class="lbl-txt" id="lbl-txt">Panvo</span></span>
+    <span class="orb-wave" id="orb-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
   </div>
   <script>
     const pill = document.getElementById('pill');
     const orb = document.getElementById('orb');
     const lbl = document.getElementById('lbl');
     const lblTxt = document.getElementById('lbl-txt');
+    const orbWave = document.getElementById('orb-wave');
+    const waveBars = orbWave ? Array.from(orbWave.querySelectorAll('i')) : [];
     const badge = document.getElementById('badge');
     const robotHtml = '<svg class="robot-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 420"><defs><linearGradient id="rf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3F4754"/><stop offset="32%" stop-color="#1E242D"/><stop offset="70%" stop-color="#13171D"/><stop offset="100%" stop-color="#2E3540"/></linearGradient><linearGradient id="rs" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#F8FAFC"/><stop offset="55%" stop-color="#E2E8F0"/><stop offset="100%" stop-color="#CBD5E1"/></linearGradient><linearGradient id="re" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0F172A"/></linearGradient><linearGradient id="rsh" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#fff" stop-opacity="0"/><stop offset="50%" stop-color="#fff" stop-opacity=".45"/><stop offset="100%" stop-color="#fff" stop-opacity="0"/></linearGradient><clipPath id="rc"><rect x="81" y="131" width="258" height="138" rx="31"/></clipPath></defs><g class="rh-float"><rect x="72" y="122" width="276" height="156" rx="38" fill="url(#rs)" stroke="url(#rf)" stroke-width="11"/><rect x="82" y="132" width="256" height="136" rx="30" fill="none" stroke="#FFF" stroke-width="2.5" opacity=".78"/><g clip-path="url(#rc)"><g class="rh-look"><g class="rh-blink"><rect x="143" y="164" width="28" height="44" rx="14" fill="url(#re)"/><circle cx="152" cy="177" r="4.4" fill="#FFF" opacity=".94"/><rect x="249" y="164" width="28" height="44" rx="14" fill="url(#re)"/><circle cx="258" cy="177" r="4.4" fill="#FFF" opacity=".94"/></g></g><path d="M 181 226 Q 210 245 239 226" fill="none" stroke="#334155" stroke-width="8" stroke-linecap="round"/><rect class="rh-sheen" x="72" y="112" width="90" height="176" fill="url(#rsh)"/></g></g></svg>';
     orb.innerHTML = robotHtml;
     let lastAvatarKey = 'robot';
+    let waveTick = 0;
     const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     window.__panvoAgentOrbPop = () => {
       pill.classList.remove('pop');
@@ -82,6 +104,34 @@
     };
     window.addEventListener('resize', syncOverflow);
     document.fonts?.ready?.then(syncOverflow).catch(() => {});
+    const updateVoiceWave = (vc) => {
+      const active = Boolean(vc && vc.active);
+      const muted = Boolean(vc && vc.muted);
+      const phase = String(vc?.phase || 'idle');
+      pill.classList.toggle('in-call', active);
+      pill.classList.toggle('phase-listening', active && !muted && phase === 'listening');
+      pill.classList.toggle('phase-speaking', active && phase === 'speaking');
+      pill.classList.toggle('phase-thinking', active && !muted && phase === 'thinking');
+      pill.classList.toggle('phase-starting', active && !muted && phase === 'starting');
+      pill.classList.toggle('phase-muted', active && muted && phase !== 'speaking');
+      if (!active || !waveBars.length) return;
+      waveTick += 1;
+      const weights = [0.46, 0.84, 1.0, 0.92, 0.72, 0.42];
+      const rawLvl = Math.max(0, Math.min(1, Number(vc.level) || 0));
+      const boosted = Math.min(1, Math.pow(rawLvl, 0.62) * 1.15);
+      for (let i = 0; i < waveBars.length; i++) {
+        let h = 4;
+        if (muted && phase !== 'speaking') {
+          h = 3;
+        } else if (phase === 'thinking' || phase === 'starting') {
+          h = Math.round(5 + weights[i] * 5);
+        } else {
+          const jitter = 0.78 + 0.22 * Math.sin(waveTick * 0.75 + i * 1.35);
+          h = Math.round(4 + boosted * 14 * weights[i] * jitter);
+        }
+        waveBars[i].style.height = Math.max(3, Math.min(18, h)) + 'px';
+      }
+    };
     window.__panvoAgentOrbUpdate = (st) => {
       if (!st) return;
       const nextName = st.name || 'Panvo';
@@ -90,6 +140,7 @@
       requestAnimationFrame(syncOverflow);
       pill.classList.toggle('busy', Boolean(st.busy));
       pill.classList.toggle('dimmed', Boolean(st.dimmed));
+      updateVoiceWave(st.voiceCall);
       const av = String(st.avatar || '');
       const poster = String(st.avatarPoster || '');
       const avKey = av + '|' + (reduceMotion() ? 'rm' : 'anim');

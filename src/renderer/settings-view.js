@@ -1540,9 +1540,10 @@ function upgradeSettingsInputPills(root){
       window.openSettingsSheet({
         title,
         bodyHtml:`${showSub?`<div class="set-sheet-sub">${esc(subTxt)}</div>`:''}<input class="set-sheet-in" id="set-sheet-in" type="${inputType}" placeholder="${esc(inp.placeholder||'')}" autocomplete="off" spellcheck="false">`,
-        footHtml:`<button type="button" class="btn" id="set-sheet-clear">${esc(t('common.clear'))}</button><button type="button" class="btn pri" id="set-sheet-save">${esc(t('common.save'))}</button>`,
+        footHtml:`<button type="button" class="btn danger" id="set-sheet-clear">${esc(t('common.clear'))}</button><button type="button" class="btn pri" id="set-sheet-save">${esc(t('common.save'))}</button>`,
         onMount:(modal,close)=>{
           const sheetIn=modal.querySelector('#set-sheet-in');
+          const sheetSub=modal.querySelector('.set-sheet-sub');
           if(!sheetIn)return;
           sheetIn.value=inp.value;
           const commit=()=>{
@@ -1553,6 +1554,8 @@ function upgradeSettingsInputPills(root){
           };
           modal.querySelector('#set-sheet-clear')?.addEventListener('click',()=>{
             sheetIn.value='';
+            if(sheetSub&&tp==='password')sheetSub.textContent=t('agent.apiKeyStatusUnset');
+            if(typeof toast==='function')toast(t('settings.actions.inputClearedPendingSave'));
             sheetIn.focus();
           });
           modal.querySelector('#set-sheet-save')?.addEventListener('click',commit);

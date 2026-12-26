@@ -551,12 +551,6 @@ function buildInjectScript(payload) {
       ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove'].forEach(evtName => {
         shield.addEventListener(evtName, (ev) => { ev.preventDefault(); ev.stopPropagation(); }, true);
       });
-      shield.addEventListener('wheel', (ev) => {
-        if (!window.__panvoAiPipAllowCdpWheel) {
-          ev.preventDefault();
-          ev.stopPropagation();
-        }
-      }, { capture: true, passive: false });
       root.appendChild(shield);
 
       const frame = document.createElement('div');
@@ -847,14 +841,14 @@ function syncAiPipWheelGuard(t) {
   const block = !!(t && t.aiManaged && !t.humanTakeover);
   const isPip = !!(t && t.aiPip);
   wc._panvoPipGuarded = block;
-  const scrollLockCss = 'html,body{overflow:hidden!important;overscroll-behavior:none!important;scrollbar-width:none!important;}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important;}';
+  const scrollLockCss = 'html,body{scrollbar-width:none!important;}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important;}';
   const mainCode = `(() => {
     const BLOCK = ${block ? 'true' : 'false'};
     const IS_PIP = ${isPip ? 'true' : 'false'};
     const SHIELD_ID = ${JSON.stringify(PIP_SHIELD_ID)};
     const LOCK_ID = '__panvo_pip_scroll_lock';
     const HUD_ID = ${JSON.stringify(HUD_ID)};
-    window.__panvoAiPipBlockWheel = BLOCK;
+    window.__panvoAiPipBlockWheel = false;
     window.__panvoAiPipBlockInput = BLOCK;
     window.__panvoAiPipIsPip = IS_PIP;
     let lockStyle = document.getElementById(LOCK_ID);
@@ -864,6 +858,8 @@ function syncAiPipWheelGuard(t) {
         lockStyle.id = LOCK_ID;
         lockStyle.textContent = ${JSON.stringify(scrollLockCss)};
         (document.head || document.documentElement)?.appendChild(lockStyle);
+      } else {
+        lockStyle.textContent = ${JSON.stringify(scrollLockCss)};
       }
     } else if (lockStyle) {
       lockStyle.remove();
@@ -898,11 +894,6 @@ function syncAiPipWheelGuard(t) {
       };
       const blockEv = (ev) => {
         if (ev.type === 'wheel') {
-          if ((window.__panvoAiPipBlockWheel || window.__panvoAiPipBlockInput) && !window.__panvoAiPipAllowCdpWheel) {
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-            ensureShield();
-          }
           return;
         }
         if (window.__panvoAiPipBlockInput && !window.__panvoAiCdpInputBypass && !isHudTarget(ev)) {
@@ -911,7 +902,7 @@ function syncAiPipWheelGuard(t) {
           ensureShield();
         }
       };
-      ['wheel', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'keydown', 'keypress', 'beforeinput', 'submit'].forEach(type => {
+      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'keydown', 'keypress', 'beforeinput', 'submit'].forEach(type => {
         window.addEventListener(type, blockEv, { capture: true, passive: false });
       });
       window.addEventListener('pointermove', () => {
@@ -925,7 +916,7 @@ function syncAiPipWheelGuard(t) {
     const BLOCK = ${block ? 'true' : 'false'};
     const IS_PIP = ${isPip ? 'true' : 'false'};
     const LOCK_ID = '__panvo_pip_scroll_lock';
-    window.__panvoAiPipBlockWheel = BLOCK;
+    window.__panvoAiPipBlockWheel = false;
     window.__panvoAiPipBlockInput = BLOCK;
     let lockStyle = document.getElementById(LOCK_ID);
     if (IS_PIP) {
@@ -934,6 +925,8 @@ function syncAiPipWheelGuard(t) {
         lockStyle.id = LOCK_ID;
         lockStyle.textContent = ${JSON.stringify(scrollLockCss)};
         (document.head || document.documentElement)?.appendChild(lockStyle);
+      } else {
+        lockStyle.textContent = ${JSON.stringify(scrollLockCss)};
       }
     } else if (lockStyle) {
       lockStyle.remove();
@@ -942,10 +935,6 @@ function syncAiPipWheelGuard(t) {
       window.__panvoAiPipChildHooked = true;
       const blockEv = (ev) => {
         if (ev.type === 'wheel') {
-          if ((window.__panvoAiPipBlockWheel || window.__panvoAiPipBlockInput) && !window.__panvoAiPipAllowCdpWheel) {
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-          }
           return;
         }
         if (window.__panvoAiPipBlockInput && !window.__panvoAiCdpInputBypass) {
@@ -953,7 +942,7 @@ function syncAiPipWheelGuard(t) {
           ev.stopImmediatePropagation();
         }
       };
-      ['wheel', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'keydown', 'keypress', 'beforeinput', 'submit'].forEach(type => {
+      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'keydown', 'keypress', 'beforeinput', 'submit'].forEach(type => {
         window.addEventListener(type, blockEv, { capture: true, passive: false });
       });
     }

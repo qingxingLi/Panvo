@@ -55,9 +55,12 @@ body.dark .cmd-row .cmd-tag.t-act{color:#ffb340}
 .ha-ghd:hover{background:var(--fill)}
 .ha-ghd .ha-gchev{display:inline-flex;align-items:center;gap:5px}
 .ha-grp.collapsed .ha-rows{display:none}
-.ha-filters{display:flex;align-items:center;gap:6px;padding:8px 18px 6px;border-bottom:1px solid var(--line);flex:none;overflow-x:auto;scrollbar-width:none}
-.ha-filters::-webkit-scrollbar{display:none}
-.ha-fpill{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--muted);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background .14s,color .14s,border-color .14s}
+.ha-filters{display:flex;align-items:center;flex-wrap:nowrap;gap:6px;padding:8px 18px 8px;border-bottom:1px solid var(--line);flex:none;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:rgba(120,120,128,.32) transparent;-webkit-overflow-scrolling:touch}
+.ha-filters::-webkit-scrollbar{height:4px}
+.ha-filters::-webkit-scrollbar-track{background:transparent}
+.ha-filters::-webkit-scrollbar-thumb{background:rgba(120,120,128,.28);border-radius:999px}
+.ha-filters:hover::-webkit-scrollbar-thumb{background:rgba(120,120,128,.45)}
+.ha-fpill{display:inline-flex;align-items:center;flex:none;gap:4px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--muted);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background .14s,color .14s,border-color .14s}
 .ha-fpill:hover{background:var(--fill);color:var(--ink)}
 .ha-fpill.on{background:#0a84ff;color:#fff;border-color:transparent;font-weight:600}
 .ha-fpill .cnt{font-size:11px;opacity:.72;font-variant-numeric:tabular-nums}
@@ -261,6 +264,31 @@ body.resizing #desktop,body.resizing #dockwrap,body.resizing #winlayer{visibilit
  background:linear-gradient(180deg,rgba(249,250,252,.98),rgba(242,244,248,.96));border:1px solid rgba(0,0,0,.1);
  box-shadow:0 14px 42px rgba(0,0,0,.11),0 3px 10px rgba(0,0,0,.06),inset 0 1px 0 rgba(255,255,255,.95);
  transform-origin:50% 50%;transition:none}
+.win.has-page-tint:not(.ai-pip):not(.win-fs):not(.html-fs){
+ background:var(--win-bg);
+ transition:background-color .22s ease,border-color .22s ease}
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip){
+ color:#f5f5f7;--ink:#f5f5f7;--muted:rgba(245,245,247,.62);--line:rgba(255,255,255,.12)}
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .sitepill,
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .wt-util-pill,
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .wt-nav-pill,
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .tab-ov-btn{
+ background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.08));
+ border-color:rgba(255,255,255,.16);color:#f5f5f7;
+ box-shadow:0 2px 10px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.18)}
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .bg-tab{
+ background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.12);color:#e5e5ea}
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .bg-tab.active{
+ background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.12));
+ border-color:rgba(255,255,255,.2);color:#fff}
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .ts-nav,
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .wt-util-pill .tbtn,
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .wt-nav-pill .tbtn{
+ color:#f5f5f7}
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .wt-util-pill .tbtn:hover,
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .wt-nav-pill .tbtn:hover:not(.off),
+body:not(.dark) .win.has-page-tint.win-tint-dark:not(.ai-pip) .ts-nav:hover{
+ background:rgba(255,255,255,.14)}
 .win.focused{box-shadow:0 28px 72px rgba(0,0,0,.18),0 6px 20px rgba(0,0,0,.09),0 0 0 .5px rgba(0,0,0,.06),inset 0 1px 0 #fff;border-color:rgba(0,0,0,.14)}
 .win.dragging,.win.animating,.win.closing{will-change:transform,opacity;transition:none!important}
 .win.animating,.win.closing{contain:layout style paint;box-shadow:0 16px 36px rgba(0,0,0,.16)!important}
@@ -777,6 +805,8 @@ body.platform-win .win.dragging .progress i::after{animation:none;display:none}
 .findbar input{flex:1;background:#fff;border:1px solid var(--line);border-radius:9px;color:var(--ink);padding:7px 11px;outline:0;-webkit-user-select:text}
 .winbody{flex:1;position:relative;background:#fff;min-height:0;margin:0 6px 6px;border-radius:12px;overflow:hidden;
  box-shadow:inset 0 0 0 .5px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.04)}
+.win.has-page-tint:not(.ai-pip):not(.win-fs):not(.html-fs) .winbody{
+ background:var(--win-bg);box-shadow:none}
 .winbody .win-resize-veil{position:absolute;inset:0;z-index:20;pointer-events:none;opacity:0;
  background:linear-gradient(180deg,rgba(246,248,252,.82),rgba(234,238,248,.76));
  backdrop-filter:blur(26px) saturate(1.45);transition:opacity .18s var(--ease)}

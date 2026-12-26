@@ -63,6 +63,8 @@ function buildWindowsSpeechScript(locale) {
 function createAgentVoiceManager({ emitEvent = () => {}, platform = process.platform, helperPath = '' } = {}) {
   let activeProc = null;
   let activeSessionId = 0;
+  let activeKeepAlive = false;
+  let activeLocale = '';
   let startSeq = 0;
   let stdoutBuf = '';
   let lastText = '';
@@ -96,12 +98,36 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
     };
   }
 
+  function isWarmProcessReusable(locale, keepAlive) {
+    return Boolean(
+      keepAlive
+      && activeKeepAlive
+      && platform === 'darwin'
+      && activeProc
+      && activeProc.exitCode === null
+      && !activeProc.killed
+      && activeLocale === locale
+      && activeProc.stdin
+      && !activeProc.stdin.destroyed
+      && activeProc.stdin.writable
+    );
+  }
+
   function killActive(silent = false) {
     const proc = activeProc;
     const sid = activeSessionId;
+    const wasKeepAlive = activeKeepAlive;
     activeProc = null;
+    activeKeepAlive = false;
+    activeLocale = '';
     stdoutBuf = '';
     if (proc) {
+      if (wasKeepAlive && proc.stdin && !proc.stdin.destroyed && proc.stdin.writable) {
+        try {
+          proc.stdin.write('quit\n');
+          proc.stdin.end();
+        } catch {}
+      }
       try { proc.kill('SIGTERM'); } catch {}
       setTimeout(() => {
         try { if (proc.exitCode === null && !proc.killed) proc.kill('SIGKILL'); } catch {}
@@ -116,7 +142,10 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
   function killActiveAndWait(silent = true) {
     const proc = activeProc;
     const sid = activeSessionId;
+    const wasKeepAlive = activeKeepAlive;
     activeProc = null;
+    activeKeepAlive = false;
+    activeLocale = '';
     stdoutBuf = '';
     if (!proc || proc.exitCode !== null) {
       return Promise.resolve();
@@ -134,6 +163,12 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
         resolve();
       };
       proc.once('exit', finish);
+      if (wasKeepAlive && proc.stdin && !proc.stdin.destroyed && proc.stdin.writable) {
+        try {
+          proc.stdin.write('quit\n');
+          proc.stdin.end();
+        } catch {}
+      }
       try { proc.kill('SIGTERM'); } catch { finish(); return; }
       const termTimer = setTimeout(() => {
         try { if (proc.exitCode === null) proc.kill('SIGKILL'); } catch {}
@@ -143,18 +178,35 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
   }
 
   async function start(opts = {}) {
-    const mySeq = ++startSeq;
-    await killActiveAndWait(true);
-    if (mySeq !== startSeq) {
-      return { ok: false, errorCode: 'SUPERSEDED', error: 'Voice start superseded' };
-    }
-
     const caps = getCapabilities();
     if (!caps.sttSupported) {
       return { ok: false, errorCode: 'UNSUPPORTED', error: 'System speech recognition is not available on this platform.' };
     }
 
     const locale = normalizeSpeechLocale(opts.locale || 'zh-CN');
+    const keepAlive = Boolean(opts.keepAlive && platform === 'darwin');
+
+    // Fast warm resume: reuse already-running keep-alive AVAudioEngine process (<20ms)
+    if (isWarmProcessReusable(locale, keepAlive)) {
+      startSeq += 1;
+      activeSessionId += 1;
+      const sid = activeSessionId;
+      lastText = '';
+      try {
+        activeProc.stdin.write('listen\n');
+        console.info(`[agent-voice] warm-resume sid=${sid} locale=${locale} engine=${caps.engine}`);
+        return { ok: true, sessionId: sid, locale, engine: caps.engine, warm: true };
+      } catch (err) {
+        console.warn('[agent-voice] warm-resume write failed, respawning:', err?.message || err);
+      }
+    }
+
+    const mySeq = ++startSeq;
+    await killActiveAndWait(true);
+    if (mySeq !== startSeq) {
+      return { ok: false, errorCode: 'SUPERSEDED', error: 'Voice start superseded' };
+    }
+
     activeSessionId += 1;
     const sid = activeSessionId;
     lastText = '';
@@ -164,8 +216,10 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
     try {
       if (platform === 'darwin') {
         const bin = helperPath || resolveMacHelperPath();
-        proc = spawn(bin, ['--locale', locale], {
-          stdio: ['ignore', 'pipe', 'pipe'],
+        const args = ['--locale', locale];
+        if (keepAlive) args.push('--keep-alive');
+        proc = spawn(bin, args, {
+          stdio: [keepAlive ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         });
       } else if (platform === 'win32') {
         const script = buildWindowsSpeechScript(locale);
@@ -184,15 +238,18 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
     }
 
     activeProc = proc;
+    activeKeepAlive = keepAlive;
+    activeLocale = locale;
     const startedAt = Date.now();
     let firstPartialMs = -1;
     let maxRms = 0;
     let levelFrames = 0;
     let stderrTail = '';
-    console.info(`[agent-voice] start sid=${sid} locale=${locale} engine=${caps.engine}`);
+    console.info(`[agent-voice] start sid=${sid} locale=${locale} engine=${caps.engine} keepAlive=${keepAlive}`);
 
     proc.stdout?.on('data', (chunk) => {
-      if (sid !== activeSessionId) return;
+      if (proc !== activeProc) return;
+      const curSid = activeSessionId;
       stdoutBuf += String(chunk || '');
       let nl = stdoutBuf.indexOf('\n');
       while (nl !== -1) {
@@ -207,16 +264,16 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
                 const r = Number(ev.rms) || 0;
                 if (r > maxRms) maxRms = r;
               } else if (ev.type === 'ready') {
-                console.info(`[agent-voice] ready sid=${sid} locale=${ev.locale || locale} rate=${ev.sampleRate || 0} ch=${ev.channels || 0} onDevice=${Boolean(ev.onDeviceSupported)} onDeviceUsed=${Boolean(ev.onDeviceUsed)} firstAudioMs=${ev.firstAudioMs ?? (Date.now() - startedAt)}`);
+                console.info(`[agent-voice] ready sid=${curSid} locale=${ev.locale || locale} rate=${ev.sampleRate || 0} ch=${ev.channels || 0} onDevice=${Boolean(ev.onDeviceSupported)} onDeviceUsed=${Boolean(ev.onDeviceUsed)} firstAudioMs=${ev.firstAudioMs ?? (Date.now() - startedAt)} warm=${Boolean(ev.warm)}`);
               } else if (ev.type === 'error') {
-                console.warn(`[agent-voice] error sid=${sid} code=${ev.code || ''} msg=${String(ev.message || '').slice(0, 240)}`);
+                console.warn(`[agent-voice] error sid=${curSid} code=${ev.code || ''} msg=${String(ev.message || '').slice(0, 240)}`);
               } else if ((ev.type === 'partial' || ev.type === 'final') && typeof ev.text === 'string') {
                 if (firstPartialMs < 0 && ev.text.trim()) {
                   firstPartialMs = Date.now() - startedAt;
                 }
                 lastText = ev.text;
               }
-              emitEvent({ ...ev, sessionId: sid });
+              emitEvent({ ...ev, sessionId: curSid });
             }
           } catch {}
         }
@@ -230,20 +287,46 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
     });
 
     proc.on('error', (err) => {
-      if (sid !== activeSessionId) return;
+      if (proc !== activeProc) return;
+      const curSid = activeSessionId;
       activeProc = null;
-      console.warn(`[agent-voice] proc error sid=${sid}:`, err?.message || err);
-      emitEvent({ type: 'error', sessionId: sid, code: 'spawn_error', message: err?.message || String(err) });
+      activeKeepAlive = false;
+      activeLocale = '';
+      console.warn(`[agent-voice] proc error sid=${curSid}:`, err?.message || err);
+      emitEvent({ type: 'error', sessionId: curSid, code: 'spawn_error', message: err?.message || String(err) });
     });
 
     proc.on('exit', (code) => {
-      if (sid !== activeSessionId) return;
+      if (proc !== activeProc) return;
+      const curSid = activeSessionId;
       activeProc = null;
-      console.info(`[agent-voice] exit sid=${sid} code=${code ?? 0} frames=${levelFrames} maxRms=${maxRms.toFixed(4)} textLen=${lastText.length} firstPartialMs=${firstPartialMs}${stderrTail ? ' stderr=' + stderrTail : ''}`);
-      emitEvent({ type: 'stopped', sessionId: sid, code: code ?? 0, text: lastText });
+      activeKeepAlive = false;
+      activeLocale = '';
+      console.info(`[agent-voice] exit sid=${curSid} code=${code ?? 0} frames=${levelFrames} maxRms=${maxRms.toFixed(4)} textLen=${lastText.length} firstPartialMs=${firstPartialMs}${stderrTail ? ' stderr=' + stderrTail : ''}`);
+      emitEvent({ type: 'stopped', sessionId: curSid, code: code ?? 0, text: lastText });
     });
 
-    return { ok: true, sessionId: sid, locale, engine: caps.engine };
+    return { ok: true, sessionId: sid, locale, engine: caps.engine, warm: false };
+  }
+
+  function pause() {
+    if (
+      activeKeepAlive
+      && activeProc
+      && activeProc.exitCode === null
+      && !activeProc.killed
+      && activeProc.stdin
+      && !activeProc.stdin.destroyed
+      && activeProc.stdin.writable
+    ) {
+      try {
+        activeProc.stdin.write('pause\n');
+        return { ok: true, paused: true, text: lastText };
+      } catch (err) {
+        console.warn('[agent-voice] pause write failed, killing active:', err?.message || err);
+      }
+    }
+    return killActive(true);
   }
 
   function stop() {
@@ -258,6 +341,7 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
   return {
     getCapabilities,
     start,
+    pause,
     stop,
     isActive,
   };

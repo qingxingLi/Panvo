@@ -44,6 +44,33 @@ body.dark .win.focused{border-color:rgba(255,255,255,.2);box-shadow:0 32px 84px 
 body.dark .win.maxed{background:#1c1d22}
 body.dark .win:not(.focused) .light{background:#48484e}
 body.dark .winbody{background:#18191d;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.1)}
+body.dark .win.has-page-tint:not(.ai-pip):not(.win-fs):not(.html-fs){
+ background:var(--win-bg);
+ transition:background-color .22s ease,border-color .22s ease}
+body.dark .win.has-page-tint:not(.ai-pip):not(.win-fs):not(.html-fs) .winbody{
+ background:var(--win-bg);box-shadow:none}
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip){
+ color:#1d1d1f;--ink:#1d1d1f;--muted:rgba(29,29,31,.58);--line:rgba(0,0,0,.09)}
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip) .sitepill,
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip) .wt-util-pill,
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip) .wt-nav-pill,
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip) .tab-ov-btn{
+ background:linear-gradient(180deg,rgba(255,255,255,.86),rgba(238,242,249,.76));
+ border-color:rgba(15,23,42,.1);color:#1d1d1f;
+ box-shadow:0 2px 8px rgba(15,23,42,.07),inset 0 1px 0 rgba(255,255,255,.94)}
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip) .bg-tab{
+ background:rgba(0,0,0,.05);border-color:rgba(0,0,0,.08);color:#1d1d1f}
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip) .bg-tab.active{
+ background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(242,244,249,.86));
+ border-color:rgba(0,0,0,.12);color:#1d1d1f}
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip) .ts-nav,
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip) .wt-util-pill .tbtn,
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip) .wt-nav-pill .tbtn{
+ color:#1d1d1f}
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip) .wt-util-pill .tbtn:hover,
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip) .wt-nav-pill .tbtn:hover:not(.off),
+body.dark .win.has-page-tint.win-tint-light:not(.ai-pip) .ts-nav:hover{
+ background:rgba(15,23,42,.075)}
 body.dark .winbody.dom{background:radial-gradient(120% 80% at 50% 0%,rgba(44,50,68,.55),rgba(19,21,28,.96) 62%,#14161d)}
 body.dark .sitepill{
  background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.07));

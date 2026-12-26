@@ -41,6 +41,10 @@
       export: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5v8.5M6.8 6.8L10 3.5l3.2 3.3"/><path d="M4.5 12.5v2.8a1.2 1.2 0 0 0 1.2 1.2h8.6a1.2 1.2 0 0 0 1.2-1.2v-2.8"/></svg>',
       quote: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 9.5h4v4.5h-4zM4.5 9.5c0-2.5 1.4-4 3.5-4.5M11.5 9.5h4v4.5h-4zM11.5 9.5c0-2.5 1.4-4 3.5-4.5"/></svg>',
       mic: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="7.5" y="3.2" width="5" height="8.6" rx="2.5"/><path d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.2M7.6 17.2h4.8"/></svg>',
+      micOff: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 9.2V5.7a2.5 2.5 0 0 0-4.4-1.6M7.5 7.5v1.8a2.5 2.5 0 0 0 4 2M4.8 9.8a5.2 5.2 0 0 0 8.5 4M15.2 9.8a5.1 5.1 0 0 1-.4 2M10 15v2.2M7.6 17.2h4.8M3.5 3.5l13 13"/></svg>',
+      phoneOff: '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 12.2c2.1-2.1 5-3.2 6.8-3.2s4.7 1.1 6.8 3.2c.5.5.5 1.3 0 1.8l-1.1 1.1c-.4.4-1.1.5-1.6.2l-1.8-1a1 1 0 0 1-.5-.9v-1.2c-.6-.2-1.2-.2-1.8-.2s-1.2 0-1.8.2v1.2a1 1 0 0 1-.5.9l-1.8 1c-.5.3-1.2.2-1.6-.2l-1.1-1.1a1.25 1.25 0 0 1 0-1.8z"/></svg>',
+      minimize: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 3.5v4h4M16.5 3.5l-4.5 4.5M7.5 16.5v-4h-4M3.5 16.5l4.5-4.5"/></svg>',
+      chat: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 5.2h11.6a1.4 1.4 0 0 1 1.4 1.4v7a1.4 1.4 0 0 1-1.4 1.4H8.6l-3.4 2.4V15H4.2a1.4 1.4 0 0 1-1.4-1.4v-7a1.4 1.4 0 0 1 1.4-1.4z"/><path d="M6.8 8.8h6.4M6.8 11.4h4.2"/></svg>',
       voiceCall: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M4 8.5v3M7 6v8M10 4v12M13 6.5v7M16 8.5v3"/></svg>',
       volume: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 8h2.8l3.6-3.2v10.4L6.6 12H3.8a.8.8 0 0 1-.8-.8V8.8a.8.8 0 0 1 .8-.8z"/><path d="M13 7.5a3.5 3.5 0 0 1 0 5M15.2 5.6a6.2 6.2 0 0 1 0 8.8"/></svg>',
       volumeStop: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="9" height="9" rx="2" fill="currentColor"/></svg>',
@@ -302,6 +306,10 @@
       label = tr('agent.toolManagedSkills');
     } else if (name.includes('download')) {
       label = tr('agent.toolCheckedDownloads');
+    } else if (name.includes('conversation')) {
+      label = tr('agent.toolSearchedConversations');
+    } else if (name.includes('memory')) {
+      label = tr('agent.toolUpdatedMemory');
     } else if (target) {
       label = tr('agent.toolOpened', { target });
     } else if (latest?.name) {

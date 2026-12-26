@@ -4,31 +4,48 @@ import Speech
 
 // Panvo macOS Native Speech-to-Text Helper
 // Streams NDJSON events to stdout:
-//   {"type":"ready","locale":"zh-CN","sampleRate":48000,"channels":1,"onDeviceSupported":true,"onDeviceUsed":true,"firstAudioMs":410}
+//   {"type":"ready","locale":"zh-CN","sampleRate":48000,"channels":1,"onDeviceSupported":true,"onDeviceUsed":true,"firstAudioMs":410,"warm":false}
 //   {"type":"partial","text":"..."}
 //   {"type":"final","text":"..."}
 //   {"type":"level","rms":0.12}
+//   {"type":"paused","reason":"..."}
 //   {"type":"error","code":"...","message":"..."}
+//
+// In --keep-alive mode, AVAudioEngine stays warm across turns and accepts stdin commands:
+//   listen          -> immediately start a new recognition task on the already-running audio engine
+//   pause           -> stop current recognition task while keeping AVAudioEngine warm
+//   quit            -> stop audio engine and exit cleanly
 
 final class PanvoSpeechRunner {
   private let localeId: String
+  private let keepAlive: Bool
   private let audioEngine = AVAudioEngine()
   private let emitQueue = DispatchQueue(label: "panvo.speech.emit")
+  private let stdinQueue = DispatchQueue(label: "panvo.speech.stdin")
   private let reqLock = NSLock()
   private let startTime = Date()
+  private var turnStartTime = Date()
   private var recognizer: SFSpeechRecognizer?
   private var request: SFSpeechAudioBufferRecognitionRequest?
   private var task: SFSpeechRecognitionTask?
   private var lastText: String = ""
   private var lastLevelEmit: TimeInterval = 0
   private var stopped = false
+  private var engineRunning = false
+  private var listening = false
   private var onDeviceSupported = false
   private var onDeviceUsed = false
-  private var didFallbackToServer = false
+  private var didFallbackMode = false
+  private let preferOnDevice: Bool
   private var readyEmitted = false
+  private var localeOut: String = "zh-CN"
+  private var sampleRateOut: Int = 0
+  private var channelsOut: Int = 1
 
-  init(localeId: String) {
+  init(localeId: String, keepAlive: Bool = false, preferOnDevice: Bool = false) {
     self.localeId = localeId
+    self.keepAlive = keepAlive
+    self.preferOnDevice = preferOnDevice
   }
 
   private func emit(_ obj: [String: Any]) {
@@ -56,26 +73,40 @@ final class PanvoSpeechRunner {
     return r
   }
 
-  private func emitReadyIfNeeded(locale: String, sampleRate: Int, channels: Int) {
+  private func isListening() -> Bool {
+    reqLock.lock()
+    let v = listening
+    reqLock.unlock()
+    return v
+  }
+
+  private func emitReadyIfNeeded(warm: Bool = false) {
     reqLock.lock()
     let shouldEmit = !readyEmitted
     if shouldEmit { readyEmitted = true }
     let usedOnDevice = onDeviceUsed
+    let loc = localeOut
+    let sr = sampleRateOut
+    let ch = channelsOut
     reqLock.unlock()
     guard shouldEmit else { return }
-    let firstAudioMs = Int(Date().timeIntervalSince(startTime) * 1000)
+    let firstAudioMs = warm ? 0 : Int(Date().timeIntervalSince(turnStartTime) * 1000)
     emit([
       "type": "ready",
-      "locale": locale,
-      "sampleRate": sampleRate,
-      "channels": channels,
+      "locale": loc,
+      "sampleRate": sr,
+      "channels": ch,
       "onDeviceSupported": onDeviceSupported,
       "onDeviceUsed": usedOnDevice,
       "firstAudioMs": firstAudioMs,
+      "warm": warm,
     ])
   }
 
   func start() {
+    if keepAlive {
+      startStdinListener()
+    }
     SFSpeechRecognizer.requestAuthorization { [weak self] status in
       DispatchQueue.main.async {
         guard let self = self else { return }
@@ -95,6 +126,29 @@ final class PanvoSpeechRunner {
           self.emitError("not_authorized", "Unknown speech authorization status")
           self.flushAndExit(1)
         }
+      }
+    }
+  }
+
+  private func startStdinListener() {
+    stdinQueue.async { [weak self] in
+      while let line = readLine() {
+        let cmd = line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if cmd.isEmpty { continue }
+        DispatchQueue.main.async {
+          guard let self = self, !self.stopped else { return }
+          if cmd == "pause" {
+            self.pauseRecognition(reason: "command")
+          } else if cmd == "listen" || cmd.hasPrefix("listen ") {
+            self.resumeRecognition()
+          } else if cmd == "quit" || cmd == "stop" {
+            self.stopGracefully()
+          }
+        }
+      }
+      // Parent closed stdin -> exit cleanly so no orphan process remains
+      DispatchQueue.main.async {
+        self?.cleanupAndExit(0)
       }
     }
   }
@@ -124,6 +178,40 @@ final class PanvoSpeechRunner {
     }
   }
 
+  private func teardownRecognitionTask() {
+    reqLock.lock()
+    let activeReq = request
+    request = nil
+    listening = false
+    reqLock.unlock()
+    activeReq?.endAudio()
+    task?.cancel()
+    task = nil
+  }
+
+  private func pauseRecognition(reason: String) {
+    guard !stopped else { return }
+    teardownRecognitionTask()
+    lastText = ""
+    didFallbackMode = false
+    emit(["type": "paused", "reason": reason])
+  }
+
+  private func resumeRecognition() {
+    guard !stopped else { return }
+    guard engineRunning, let rec = recognizer else { return }
+    teardownRecognitionTask()
+    lastText = ""
+    didFallbackMode = false
+    turnStartTime = Date()
+    reqLock.lock()
+    readyEmitted = false
+    reqLock.unlock()
+    startRecognitionTask(rec: rec, useOnDevice: preferOnDevice)
+    // Audio engine is already warm and tapping; emit ready immediately
+    emitReadyIfNeeded(warm: true)
+  }
+
   private func startRecognitionTask(rec: SFSpeechRecognizer, useOnDevice: Bool) {
     let req = SFSpeechAudioBufferRecognitionRequest()
     req.shouldReportPartialResults = true
@@ -140,6 +228,7 @@ final class PanvoSpeechRunner {
     reqLock.lock()
     self.onDeviceUsed = usedOnDevice
     self.request = req
+    self.listening = true
     reqLock.unlock()
 
     task = rec.recognitionTask(with: req) { [weak self, weak rec] result, error in
@@ -153,7 +242,11 @@ final class PanvoSpeechRunner {
           }
           if result.isFinal {
             self.emit(["type": "final", "text": text])
-            self.cleanupAndExit(0)
+            if self.keepAlive {
+              self.pauseRecognition(reason: "final")
+            } else {
+              self.cleanupAndExit(0)
+            }
             return
           }
         }
@@ -163,28 +256,40 @@ final class PanvoSpeechRunner {
             return
           }
           let nsErr = error as NSError
-          // If on-device recognition fails before producing any text, transparently fall back to server recognition
-          if self.onDeviceUsed && !self.didFallbackToServer && self.lastText.isEmpty
+          // Transparently fall back between server and on-device recognition on non-silence errors before text arrives
+          if !self.didFallbackMode && self.lastText.isEmpty
               && nsErr.code != 216 && nsErr.code != 1110,
              let rec = rec {
-            self.didFallbackToServer = true
-            self.task?.cancel()
-            self.task = nil
-            self.startRecognitionTask(rec: rec, useOnDevice: false)
-            return
+            let fallbackToOnDevice = !self.onDeviceUsed && self.onDeviceSupported
+            let fallbackToServer = self.onDeviceUsed
+            if fallbackToOnDevice || fallbackToServer {
+              self.didFallbackMode = true
+              self.task?.cancel()
+              self.task = nil
+              self.startRecognitionTask(rec: rec, useOnDevice: fallbackToOnDevice)
+              return
+            }
           }
           // 216 = request cancelled, 1110 = no speech detected (normal silence timeout)
           if nsErr.code == 216 || nsErr.code == 1110 {
             if !self.lastText.isEmpty {
               self.emit(["type": "final", "text": self.lastText])
             }
-            self.cleanupAndExit(0)
+            if self.keepAlive {
+              self.pauseRecognition(reason: "silence")
+            } else {
+              self.cleanupAndExit(0)
+            }
             return
           }
           // 203 = transient speech server/retry error
           if nsErr.code == 203 && !self.lastText.isEmpty {
             self.emit(["type": "final", "text": self.lastText])
-            self.cleanupAndExit(0)
+            if self.keepAlive {
+              self.pauseRecognition(reason: "retry")
+            } else {
+              self.cleanupAndExit(0)
+            }
             return
           }
           self.emitError("recognition_error", "[\(nsErr.domain):\(nsErr.code)] \(error.localizedDescription)")
@@ -217,18 +322,20 @@ final class PanvoSpeechRunner {
       flushAndExit(1)
     }
 
-    let localeOut = rec.locale.identifier
-    let sampleRateOut = Int(recordingFormat.sampleRate)
-    let channelsOut = Int(recordingFormat.channelCount)
+    localeOut = rec.locale.identifier
+    sampleRateOut = Int(recordingFormat.sampleRate)
+    channelsOut = Int(recordingFormat.channelCount)
+    turnStartTime = startTime
 
-    // Start recognition task BEFORE starting audio engine so initial syllables are never lost
-    startRecognitionTask(rec: rec, useOnDevice: true)
+    // Prefer server recognition for higher accuracy unless --on-device is set; fall back automatically on error
+    startRecognitionTask(rec: rec, useOnDevice: preferOnDevice)
 
     inputNode.removeTap(onBus: 0)
     inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak self] buffer, _ in
       guard let self = self, !self.stopped else { return }
-      self.currentRequest()?.append(buffer)
-      self.emitReadyIfNeeded(locale: localeOut, sampleRate: sampleRateOut, channels: channelsOut)
+      guard self.isListening(), let req = self.currentRequest() else { return }
+      req.append(buffer)
+      self.emitReadyIfNeeded(warm: false)
 
       let now = Date().timeIntervalSince1970
       if now - self.lastLevelEmit >= 0.065 {
@@ -241,6 +348,7 @@ final class PanvoSpeechRunner {
     audioEngine.prepare()
     do {
       try audioEngine.start()
+      engineRunning = true
     } catch {
       emitError("audio_error", "Failed to start audio engine: \(error.localizedDescription)")
       cleanupAndExit(1)
@@ -249,14 +357,15 @@ final class PanvoSpeechRunner {
 
     // Fallback: emit ready if no audio tap fires within 1.5s
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-      guard let self = self, !self.stopped else { return }
-      self.emitReadyIfNeeded(locale: localeOut, sampleRate: sampleRateOut, channels: channelsOut)
+      guard let self = self, !self.stopped, self.isListening() else { return }
+      self.emitReadyIfNeeded(warm: false)
     }
   }
 
   func stopGracefully() {
     guard !stopped else { return }
     stopped = true
+    engineRunning = false
     audioEngine.inputNode.removeTap(onBus: 0)
     if audioEngine.isRunning {
       audioEngine.stop()
@@ -272,17 +381,12 @@ final class PanvoSpeechRunner {
 
   private func cleanupAndExit(_ code: Int32) {
     stopped = true
+    engineRunning = false
     audioEngine.inputNode.removeTap(onBus: 0)
     if audioEngine.isRunning {
       audioEngine.stop()
     }
-    let activeReq = currentRequest()
-    activeReq?.endAudio()
-    reqLock.lock()
-    request = nil
-    reqLock.unlock()
-    task?.cancel()
-    task = nil
+    teardownRecognitionTask()
     flushAndExit(code)
   }
 
@@ -300,12 +404,20 @@ final class PanvoSpeechRunner {
 }
 
 var localeArg = "zh-CN"
+var keepAliveArg = false
+var preferOnDeviceArg = false
 let args = CommandLine.arguments
 if let idx = args.firstIndex(of: "--locale"), idx + 1 < args.count {
   localeArg = args[idx + 1]
 }
+if args.contains("--keep-alive") {
+  keepAliveArg = true
+}
+if args.contains("--on-device") {
+  preferOnDeviceArg = true
+}
 
-let runner = PanvoSpeechRunner(localeId: localeArg)
+let runner = PanvoSpeechRunner(localeId: localeArg, keepAlive: keepAliveArg, preferOnDevice: preferOnDeviceArg)
 
 signal(SIGTERM, SIG_IGN)
 signal(SIGINT, SIG_IGN)

@@ -65,9 +65,6 @@
           <div class="sp"></div>
           <div class="set-ctl" style="gap:6px">
             <input class="set-in" id="ag-cfg-apikey" type="password" autocomplete="off" placeholder="${escHtml(tr('agent.apiKeyPlaceholder'))}" style="width:186px">
-            <button type="button" class="btn sm" id="ag-cfg-savekey">${escHtml(tr('common.save'))}</button>
-            <button type="button" class="btn sm" id="ag-cfg-editkey" style="display:none">${escHtml(tr('agent.editApiKeyBtn'))}</button>
-            <button type="button" class="btn danger sm" id="ag-cfg-clearkey" style="display:none">${escHtml(tr('agent.resetApiKeyBtn'))}</button>
           </div>
         </div>
         <div class="setrow">
@@ -86,6 +83,16 @@
           <div class="sp"></div>
           <div class="set-ctl">
             <button type="button" class="btn sm" id="ag-cfg-testbtn">${escHtml(tr('agent.testConnection'))}</button>
+          </div>
+        </div>
+        <div class="setrow" id="ag-cfg-voice-quick-row" style="display:none">
+          <div class="set-lbl-col">
+            <span class="set-lbl" id="ag-cfg-voice-quick-title"></span>
+            <span class="set-sub" id="ag-cfg-voice-quick-sub">${escHtml(tr('agent.voiceQuickEnableSub'))}</span>
+          </div>
+          <div class="sp"></div>
+          <div class="set-ctl">
+            <button type="button" class="btn pri sm" id="ag-cfg-voice-quick-btn">${escHtml(tr('agent.voiceQuickEnableBtn'))}</button>
           </div>
         </div>
       </div>
@@ -138,6 +145,102 @@
         <div id="ag-skills-list"></div>
       </div>
 
+      <div class="set-sec">${escHtml(tr('agent.voiceSection'))}</div>
+      <div class="setgroup">
+        <div class="setrow">
+          <span class="set-lbl">${escHtml(tr('agent.voiceAutoSpeakLabel'))}</span><div class="sp"></div>
+          <div class="set-ctl"><div class="gswitch" id="ag-cfg-voice-speak" role="switch" aria-checked="false"><i></i></div></div>
+        </div>
+        <div class="setrow">
+          <span class="set-lbl">${escHtml(tr('agent.voiceAutoSendLabel'))}</span><div class="sp"></div>
+          <div class="set-ctl"><div class="gswitch on" id="ag-cfg-voice-autosend" role="switch" aria-checked="true"><i></i></div></div>
+        </div>
+        <div class="setrow">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${escHtml(tr('agent.voiceModeLabel'))}</span>
+            <span class="set-sub" id="ag-cfg-voice-mode-sub">${escHtml(tr('agent.voiceModeSystemSub'))}</span>
+          </div>
+          <div class="sp"></div>
+          <div class="set-ctl">
+            <select class="set-sel" id="ag-cfg-voice-mode">
+              <option value="system">${escHtml(tr('agent.voiceModeSystem'))}</option>
+              <option value="local">${escHtml(tr('agent.voiceModeLocal'))}</option>
+              <option value="cloud">${escHtml(tr('agent.voiceModeCloud'))}</option>
+            </select>
+          </div>
+        </div>
+        <div class="setrow" id="ag-cfg-voice-system-row">
+          <span class="set-lbl">${escHtml(tr('agent.voiceNameLabel'))}</span><div class="sp"></div>
+          <div class="set-ctl" style="gap:6px">
+            <select class="set-sel" id="ag-cfg-voice-name"></select>
+            <button type="button" class="btn sm" id="ag-cfg-voice-preview">${escHtml(tr('agent.voicePreviewBtn'))}</button>
+          </div>
+        </div>
+        <div class="setrow" id="ag-cfg-voice-local-row" style="display:none">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${escHtml(tr('agent.voiceLocalModelLabel'))}</span>
+            <span class="set-sub" id="ag-cfg-voice-local-sub">${escHtml(tr('agent.voiceLocalNotInstalled'))}</span>
+          </div>
+          <div class="sp"></div>
+          <div class="set-ctl" style="gap:6px">
+            <select class="set-sel" id="ag-cfg-voice-local-model"></select>
+            <button type="button" class="btn pri sm" id="ag-cfg-voice-local-install">${escHtml(tr('agent.voiceLocalInstallBtn'))}</button>
+            <button type="button" class="btn sm" id="ag-cfg-voice-local-preview" style="display:none">${escHtml(tr('agent.voicePreviewBtn'))}</button>
+            <button type="button" class="btn danger sm" id="ag-cfg-voice-local-del" style="display:none">${escHtml(tr('agent.voiceLocalDeleteBtn'))}</button>
+          </div>
+        </div>
+        <div class="setrow" id="ag-cfg-voice-cloud-provider-row" style="display:none">
+          <span class="set-lbl">${escHtml(tr('agent.voiceCloudProviderLabel'))}</span><div class="sp"></div>
+          <div class="set-ctl">
+            <select class="set-sel" id="ag-cfg-voice-cloud-provider"></select>
+          </div>
+        </div>
+        <div class="setrow" id="ag-cfg-voice-cloud-key-row" style="display:none">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${escHtml(tr('agent.voiceCloudKeyLabel'))}</span>
+            <span class="set-sub" id="ag-cfg-voice-cloud-keyhint">${escHtml(tr('agent.apiKeyStatusUnset'))}</span>
+          </div>
+          <div class="sp"></div>
+          <div class="set-ctl" style="gap:6px">
+            <input class="set-in" id="ag-cfg-voice-cloud-key" type="password" autocomplete="off" placeholder="${escHtml(tr('agent.apiKeyPlaceholder'))}" style="width:176px">
+          </div>
+        </div>
+        <div class="setrow" id="ag-cfg-voice-cloud-model-row" style="display:none">
+          <span class="set-lbl">${escHtml(tr('agent.voiceCloudModelLabel'))}</span><div class="sp"></div>
+          <div class="set-ctl" style="gap:6px">
+            <button type="button" class="ag-refresh-btn" id="ag-cfg-voice-cloud-refresh" title="${escHtml(tr('agent.voiceCloudRefreshTitle'))}">↻</button>
+            <select class="set-sel" id="ag-cfg-voice-cloud-model-sel"></select>
+            <input class="set-in" id="ag-cfg-voice-cloud-model" placeholder="${escHtml(tr('agent.modelPlaceholder'))}" style="display:none;width:160px">
+          </div>
+        </div>
+        <div class="setrow" id="ag-cfg-voice-cloud-voice-row" style="display:none">
+          <div class="set-lbl-col" style="min-width:0;flex:1">
+            <span class="set-lbl">${escHtml(tr('agent.voiceCloudVoiceLabel'))}</span>
+            <span class="set-sub" id="ag-cfg-voice-cloud-err" style="display:none;color:#ef4444;white-space:normal;word-break:break-word"></span>
+          </div>
+          <div class="sp"></div>
+          <div class="set-ctl" style="gap:6px">
+            <select class="set-sel" id="ag-cfg-voice-cloud-voice-sel"></select>
+            <input class="set-in" id="ag-cfg-voice-cloud-voice-id" placeholder="${escHtml(tr('agent.voiceCloudVoicePlaceholder'))}" style="display:none;width:168px">
+            <button type="button" class="btn sm" id="ag-cfg-voice-cloud-preview">${escHtml(tr('agent.voicePreviewBtn'))}</button>
+          </div>
+        </div>
+        <div class="setrow" id="ag-cfg-voice-cloud-url-row" style="display:none">
+          <span class="set-lbl">${escHtml(tr('agent.customBaseUrlLabel'))}</span><div class="sp"></div>
+          <div class="set-ctl" style="gap:6px">
+            <input class="set-in" id="ag-cfg-voice-cloud-baseurl" placeholder="${escHtml(tr('agent.baseUrlPlaceholder'))}" style="width:210px">
+            <button type="button" class="btn sm" id="ag-cfg-voice-cloud-reseturl">${escHtml(tr('agent.resetDefault'))}</button>
+          </div>
+        </div>
+        <div class="setrow">
+          <span class="set-lbl">${escHtml(tr('agent.voiceRateLabel'))}</span><div class="sp"></div>
+          <div class="set-ctl" style="gap:8px">
+            <input type="range" id="ag-cfg-voice-rate" min="0.7" max="1.6" step="0.05" value="1.05" style="width:136px">
+            <span class="set-val" id="ag-cfg-voice-rate-val" style="min-width:38px;text-align:right">1.05×</span>
+          </div>
+        </div>
+      </div>
+
       <div class="set-sec">${escHtml(tr('agent.configBehaviorSection'))}</div>
       <div class="setgroup">
         <div class="setrow">
@@ -158,14 +261,6 @@
           <span class="set-lbl">${escHtml(tr('agent.autoAttachPageLabel'))}</span><div class="sp"></div>
           <div class="set-ctl"><div class="gswitch" id="ag-cfg-autoattach" role="switch" aria-checked="false"><i></i></div></div>
         </div>
-        <div class="setrow">
-          <span class="set-lbl">${escHtml(tr('agent.voiceAutoSpeakLabel'))}</span><div class="sp"></div>
-          <div class="set-ctl"><div class="gswitch" id="ag-cfg-voice-speak" role="switch" aria-checked="false"><i></i></div></div>
-        </div>
-        <div class="setrow">
-          <span class="set-lbl">${escHtml(tr('agent.voiceAutoSendLabel'))}</span><div class="sp"></div>
-          <div class="set-ctl"><div class="gswitch on" id="ag-cfg-voice-autosend" role="switch" aria-checked="true"><i></i></div></div>
-        </div>
         <div class="setrow link" id="ag-cfg-sc-row">
           <span class="set-lbl">${escHtml(tr('agent.wakeShortcutLabel'))}</span><div class="sp"></div>
           <div class="set-ctl"><kbd id="ag-cfg-sc-kbd">${escHtml(formatAccelDisplay(scVal))}</kbd><span class="chev">${svg('chevron-right', 15)}</span></div>
@@ -177,12 +272,294 @@
   function wirePanvoAgentSettings(main, body) {
     if (!main || !main.querySelector('#ag-settings-root')) return;
     let agentPresets = [];
+    let voiceCloudPresets = [];
+    const liveVoiceCloudOverlay = {};
+    let localVoiceStatus = null;
+    let localDownloadProgress = null;
     let personaDefaults = {};
     let liveModels = null;
     let lastAgentCfg = null;
     let lastMemoryText = '';
     let skillOpBusy = false;
+    let voicePreviewing = false;
+    let voicePreviewAudio = null;
+    let voicePreviewBlobUrl = '';
     const expandedSkillGroups = new Set();
+
+    const formatVoiceRate = (r) => {
+      const n = Number(r);
+      const clamped = Number.isFinite(n) ? Math.max(0.7, Math.min(1.6, n)) : 1.05;
+      return `${clamped.toFixed(2).replace(/0$/, '')}×`;
+    };
+
+    const stopAllVoicePreviews = () => {
+      voicePreviewing = false;
+      try { window.speechSynthesis?.cancel?.(); } catch {}
+      if (voicePreviewAudio) {
+        try {
+          voicePreviewAudio.onended = null;
+          voicePreviewAudio.onerror = null;
+          voicePreviewAudio.pause?.();
+          voicePreviewAudio.src = '';
+        } catch {}
+        voicePreviewAudio = null;
+      }
+      if (voicePreviewBlobUrl) {
+        try { URL.revokeObjectURL(voicePreviewBlobUrl); } catch {}
+        voicePreviewBlobUrl = '';
+      }
+      ['#ag-cfg-voice-preview', '#ag-cfg-voice-local-preview', '#ag-cfg-voice-cloud-preview'].forEach((id) => {
+        const btn = main.querySelector(id);
+        if (btn && main.isConnected) {
+          btn.disabled = false;
+          btn.textContent = tr('agent.voicePreviewBtn');
+        }
+      });
+    };
+
+    const syncVoiceSelect = (selectedVoice = '') => {
+      const vSel = main.querySelector('#ag-cfg-voice-name');
+      if (!vSel) return;
+      const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+      const appLang = String(store?.settings?.language || (typeof navigator !== 'undefined' && navigator.language) || 'zh-CN');
+      const curated = window.PanvoAgentVoice?.getCuratedSystemVoices?.(synth, appLang, 8)
+        || (synth && typeof synth.getVoices === 'function' ? (synth.getVoices() || []).slice(0, 8) : []);
+      const pref = String(selectedVoice || '').trim();
+      let html = `<option value="">${escHtml(tr('agent.voiceAutoOption'))}</option>`;
+      let matchedVal = '';
+      for (const v of curated) {
+        if (!v || !v.name) continue;
+        const val = String(v.voiceURI || v.name || '');
+        if (!val) continue;
+        if (pref && (val === pref || v.name === pref)) matchedVal = val;
+        const lbl = v.lang ? `${v.name} (${v.lang})` : v.name;
+        html += `<option value="${escHtml(val)}">${escHtml(lbl)}</option>`;
+      }
+      if (pref && !matchedVal) {
+        html += `<option value="${escHtml(pref)}">${escHtml(pref)}</option>`;
+        matchedVal = pref;
+      }
+      vSel.innerHTML = html;
+      vSel.value = matchedVal;
+      vSel._gsSync?.();
+    };
+
+    const syncLocalVoiceUI = (cfg) => {
+      const sel = main.querySelector('#ag-cfg-voice-local-model');
+      const sub = main.querySelector('#ag-cfg-voice-local-sub');
+      const installBtn = main.querySelector('#ag-cfg-voice-local-install');
+      const prevBtn = main.querySelector('#ag-cfg-voice-local-preview');
+      const delBtn = main.querySelector('#ag-cfg-voice-local-del');
+      if (!sel) return;
+      const voices = Array.isArray(localVoiceStatus?.voices) ? localVoiceStatus.voices : [];
+      const curId = cfg?.voiceLocalModel || voices[0]?.id || 'zh_CN-huayan-medium';
+      if (voices.length) {
+        sel.innerHTML = voices.map((v) => {
+          const suffix = v.ready ? tr('agent.voiceLocalInstalledTag') : `${v.sizeMB} MB`;
+          return `<option value="${escHtml(v.id)}">${escHtml(`${v.name} · ${suffix}`)}</option>`;
+        }).join('');
+        sel.value = voices.some(v => v.id === curId) ? curId : voices[0].id;
+        sel._gsSync?.();
+      }
+      const activeVoice = voices.find(v => v.id === (sel.value || curId)) || null;
+      const isInstalling = Boolean(localDownloadProgress && localDownloadProgress.voiceId === (sel.value || curId) && ['runtime', 'model', 'extracting'].includes(localDownloadProgress.stage));
+      const needRuntimeMB = localVoiceStatus && !localVoiceStatus.runtimeInstalled ? Number(localVoiceStatus.runtimeSizeMB || 19) : 0;
+      const totalMB = Number(activeVoice?.sizeMB || 63) + needRuntimeMB;
+      if (sub) {
+        if (isInstalling) {
+          const pct = Number(localDownloadProgress.percent || 0);
+          const stageKey = localDownloadProgress.stage === 'extracting'
+            ? 'agent.voiceLocalExtracting'
+            : (localDownloadProgress.stage === 'runtime' ? 'agent.voiceLocalDownloadingRuntime' : 'agent.voiceLocalDownloadingModel');
+          sub.textContent = tr(stageKey, { percent: pct });
+        } else if (activeVoice?.ready) {
+          sub.textContent = tr('agent.voiceLocalReadySub');
+        } else if (localVoiceStatus && localVoiceStatus.supported === false) {
+          sub.textContent = tr('agent.voiceLocalUnsupported');
+        } else {
+          sub.textContent = tr('agent.voiceLocalPromptSub', { size: totalMB });
+        }
+      }
+      if (installBtn) {
+        installBtn.style.display = activeVoice?.ready ? 'none' : '';
+        installBtn.disabled = isInstalling || (localVoiceStatus?.supported === false);
+        installBtn.textContent = isInstalling
+          ? tr('agent.voiceLocalInstallingBtn', { percent: Number(localDownloadProgress?.percent || 0) })
+          : tr('agent.voiceLocalInstallBtn');
+      }
+      if (prevBtn) prevBtn.style.display = activeVoice?.ready ? '' : 'none';
+      if (delBtn) delBtn.style.display = activeVoice?.installed && !isInstalling ? '' : 'none';
+    };
+
+    const refreshLocalVoiceStatus = async () => {
+      const res = await api.agentVoiceLocalStatus?.().catch(() => null);
+      if (!main.isConnected || !res?.ok) return;
+      localVoiceStatus = res;
+      syncLocalVoiceUI(lastAgentCfg || {});
+    };
+
+    const isDoubaoV3Model = (m) => /3\.0|v3|tts-3/i.test(String(m || ''));
+
+    const syncVoiceCloudUI = (cfg) => {
+      const pSel = main.querySelector('#ag-cfg-voice-cloud-provider');
+      const activePid = cfg?.voiceCloudProvider || 'fish';
+      const preset = voiceCloudPresets.find(x => x.id === activePid) || voiceCloudPresets[0] || null;
+      const overlay = liveVoiceCloudOverlay[activePid] || null;
+      if (pSel && voiceCloudPresets.length) {
+        pSel.innerHTML = voiceCloudPresets.map((p) => `<option value="${escHtml(p.id)}">${escHtml(p.label)}</option>`).join('');
+        pSel.value = activePid;
+        pSel._gsSync?.();
+      }
+      const hasKey = Boolean(cfg?.hasVoiceCloudKey);
+      const kh = main.querySelector('#ag-cfg-voice-cloud-keyhint');
+      const kIn = main.querySelector('#ag-cfg-voice-cloud-key');
+      if (kh) kh.textContent = hasKey ? tr('agent.apiKeySavedHint', { hint: cfg.voiceCloudKeyHint || '***' }) : tr('agent.apiKeyStatusUnset');
+      if (kIn) {
+        kIn.style.display = '';
+        kIn.placeholder = hasKey ? tr('agent.clickToEditApiKey') : tr('agent.apiKeyPlaceholder');
+      }
+
+      const mSel = main.querySelector('#ag-cfg-voice-cloud-model-sel');
+      const mIn = main.querySelector('#ag-cfg-voice-cloud-model');
+      const baseModels = Array.isArray(preset?.models) ? preset.models : [];
+      const models = (Array.isArray(overlay?.models) && overlay.models.length)
+        ? [...new Set([...overlay.models, ...baseModels])]
+        : baseModels;
+      const curModel = cfg?.voiceCloudModel || preset?.defaultModel || '';
+      if (mSel && mIn) {
+        const gsWrap = mSel.closest('.gselect');
+        if (models.length) {
+          mSel.style.display = '';
+          if (gsWrap) gsWrap.style.display = '';
+          mSel.innerHTML = models.map(m => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join('')
+            + `<option value="__custom__">${escHtml(tr('agent.modelCustomOption'))}</option>`;
+          if (models.includes(curModel)) {
+            mSel.value = curModel;
+            mIn.style.display = 'none';
+          } else {
+            mSel.value = '__custom__';
+            mIn.style.display = '';
+          }
+          mSel._gsSync?.();
+        } else {
+          mSel.style.display = 'none';
+          if (gsWrap) gsWrap.style.display = 'none';
+          mIn.style.display = '';
+        }
+        if (document.activeElement !== mIn) mIn.value = curModel;
+      }
+
+      const vSel = main.querySelector('#ag-cfg-voice-cloud-voice-sel');
+      const vIn = main.querySelector('#ag-cfg-voice-cloud-voice-id');
+      const rawPresetVoices = Array.isArray(preset?.voices) ? preset.voices : [];
+      const liveVoices = Array.isArray(overlay?.voices) ? overlay.voices : [];
+      const mergedVoices = [];
+      const seenVoiceIds = new Set();
+      for (const v of [...liveVoices, ...rawPresetVoices]) {
+        if (!v || !v.id || seenVoiceIds.has(v.id)) continue;
+        seenVoiceIds.add(v.id);
+        mergedVoices.push(v);
+      }
+      let displayVoices = mergedVoices;
+      if (activePid === 'doubao') {
+        const wantGroup = isDoubaoV3Model(curModel) ? '3.0' : '2.0';
+        const grouped = mergedVoices.filter((v) => !v.modelGroup || v.modelGroup === wantGroup);
+        if (grouped.length) displayVoices = grouped;
+      }
+      const curVoice = cfg?.voiceCloudVoiceId ?? preset?.defaultVoiceId ?? '';
+      if (vSel && vIn) {
+        const gsWrap = vSel.closest('.gselect');
+        if (displayVoices.length) {
+          vSel.style.display = '';
+          if (gsWrap) gsWrap.style.display = '';
+          vSel.innerHTML = displayVoices.map(v => `<option value="${escHtml(v.id)}">${escHtml(v.label)}</option>`).join('')
+            + `<option value="__custom__">${escHtml(tr('agent.voiceCloudCustomVoiceOption'))}</option>`;
+          if (displayVoices.some(v => v.id === curVoice)) {
+            vSel.value = curVoice;
+            vIn.style.display = 'none';
+          } else {
+            vSel.value = '__custom__';
+            vIn.style.display = '';
+          }
+          vSel._gsSync?.();
+        } else {
+          vSel.style.display = 'none';
+          if (gsWrap) gsWrap.style.display = 'none';
+          vIn.style.display = '';
+        }
+        if (document.activeElement !== vIn) vIn.value = curVoice;
+      }
+
+      const uIn = main.querySelector('#ag-cfg-voice-cloud-baseurl');
+      if (uIn && document.activeElement !== uIn) uIn.value = cfg?.voiceCloudBaseUrl || preset?.baseUrl || '';
+    };
+
+    const refreshVoiceCloudCatalog = async ({ silent = false, override = null } = {}) => {
+      const refBtn = main.querySelector('#ag-cfg-voice-cloud-refresh');
+      if (refBtn) refBtn.classList.add('spin');
+      try {
+        const activePid = override?.voiceCloudProvider || lastAgentCfg?.voiceCloudProvider || 'fish';
+        const r = await api.agentVoiceCloudRefresh?.(override).catch(() => null);
+        if (!main.isConnected || !r?.ok) {
+          if (!silent && typeof toast === 'function') {
+            toast(tr('agent.voiceCloudRefreshFailed', { error: r?.error || 'Network error' }));
+          }
+          return;
+        }
+        if (Array.isArray(r.presets) && r.presets.length) {
+          voiceCloudPresets = r.presets;
+        }
+        if (r.live?.ok && r.live.source === 'live') {
+          const curOv = liveVoiceCloudOverlay[activePid] || {};
+          if (Array.isArray(r.live.voices) && r.live.voices.length) curOv.voices = r.live.voices;
+          if (Array.isArray(r.live.models) && r.live.models.length) curOv.models = r.live.models;
+          liveVoiceCloudOverlay[activePid] = curOv;
+        }
+        syncVoiceCloudUI(lastAgentCfg || {});
+        if (!silent && typeof toast === 'function') {
+          if (r.live?.ok && r.live.source === 'live') {
+            const cnt = (Array.isArray(r.live.voices) ? r.live.voices.length : 0) || (Array.isArray(r.live.models) ? r.live.models.length : 0);
+            toast(cnt > 0 ? tr('agent.voiceCloudRefreshedLive', { count: cnt }) : tr('agent.voiceCloudRefreshedCatalog'));
+          } else if (r.live && !r.live.ok && r.live.error) {
+            toast(tr('agent.voiceCloudRefreshFailed', { error: r.live.error }));
+          } else {
+            toast(tr('agent.voiceCloudRefreshedCatalog'));
+          }
+        }
+      } finally {
+        if (refBtn) refBtn.classList.remove('spin');
+      }
+    };
+
+    const syncVoiceSchemeVisibility = (cfg) => {
+      const mode = cfg?.voiceMode || 'system';
+      const modeSel = main.querySelector('#ag-cfg-voice-mode');
+      const modeSub = main.querySelector('#ag-cfg-voice-mode-sub');
+      if (modeSel) {
+        modeSel.value = mode;
+        modeSel._gsSync?.();
+      }
+      if (modeSub) {
+        const subKey = mode === 'local'
+          ? 'agent.voiceModeLocalSub'
+          : (mode === 'cloud' ? 'agent.voiceModeCloudSub' : 'agent.voiceModeSystemSub');
+        modeSub.textContent = tr(subKey);
+      }
+      const show = (id, vis) => {
+        const el = main.querySelector(id);
+        if (el) el.style.display = vis ? '' : 'none';
+      };
+      show('#ag-cfg-voice-system-row', mode === 'system');
+      show('#ag-cfg-voice-local-row', mode === 'local');
+      show('#ag-cfg-voice-cloud-provider-row', mode === 'cloud');
+      show('#ag-cfg-voice-cloud-key-row', mode === 'cloud');
+      show('#ag-cfg-voice-cloud-model-row', mode === 'cloud');
+      show('#ag-cfg-voice-cloud-voice-row', mode === 'cloud');
+      show('#ag-cfg-voice-cloud-url-row', mode === 'cloud');
+      if (mode === 'system') syncVoiceSelect(cfg?.voiceName || '');
+      if (mode === 'local') syncLocalVoiceUI(cfg || {});
+      if (mode === 'cloud') syncVoiceCloudUI(cfg || {});
+    };
 
     const syncProviderSelect = (cfg) => {
       const pSel = main.querySelector('#ag-cfg-provider-sel');
@@ -190,6 +567,7 @@
       const activeId = cfg.provider || 'deepseek';
       const shortLabels = {
         deepseek: 'DeepSeek',
+        minimax: 'MiniMax',
         openai: 'OpenAI',
         anthropic: 'Claude',
         gemini: 'Gemini',
@@ -559,16 +937,30 @@
       const keyRow = main.querySelector('#ag-cfg-apikey-row');
       const kh = main.querySelector('#ag-cfg-keyhint');
       const keyIn = main.querySelector('#ag-cfg-apikey');
-      const saveKeyBtn = main.querySelector('#ag-cfg-savekey');
-      const editKeyBtn = main.querySelector('#ag-cfg-editkey');
-      const clrBtn = main.querySelector('#ag-cfg-clearkey');
       const hasKey = Boolean(cfg.hasApiKey);
       if (keyRow) keyRow.style.display = cfg.keyRequired === false ? 'none' : '';
       if (kh) kh.textContent = hasKey ? tr('agent.apiKeySavedHint', { hint: cfg.keyHint || '***' }) : tr('agent.apiKeyStatusUnset');
-      if (keyIn) keyIn.style.display = hasKey ? 'none' : '';
-      if (saveKeyBtn) saveKeyBtn.style.display = hasKey ? 'none' : '';
-      if (editKeyBtn) editKeyBtn.style.display = hasKey ? '' : 'none';
-      if (clrBtn) clrBtn.style.display = hasKey ? '' : 'none';
+      if (keyIn) {
+        keyIn.style.display = '';
+        keyIn.placeholder = hasKey ? tr('agent.clickToEditApiKey') : tr('agent.apiKeyPlaceholder');
+      }
+
+      const voiceQuickRow = main.querySelector('#ag-cfg-voice-quick-row');
+      const voiceQuickTitle = main.querySelector('#ag-cfg-voice-quick-title');
+      const voiceTarget = preset?.voiceCloudProvider || '';
+      const voiceAlreadyEnabled = Boolean(
+        voiceTarget
+        && cfg.voiceMode === 'cloud'
+        && cfg.voiceCloudProvider === voiceTarget
+        && cfg.hasVoiceCloudKey
+        && cfg.voiceAutoSpeak
+      );
+      if (voiceQuickRow) {
+        voiceQuickRow.style.display = (voiceTarget && hasKey && !voiceAlreadyEnabled) ? '' : 'none';
+      }
+      if (voiceQuickTitle && voiceTarget) {
+        voiceQuickTitle.textContent = tr('agent.voiceQuickEnableTitle', { provider: preset?.label || voiceTarget });
+      }
 
       const personaSel = main.querySelector('#ag-cfg-persona-sel');
       if (personaSel) {
@@ -608,6 +1000,12 @@
         voiceAutoSendSw.classList.toggle('on', on);
         voiceAutoSendSw.setAttribute('aria-checked', String(on));
       }
+      syncVoiceSchemeVisibility(cfg);
+      const vRate = main.querySelector('#ag-cfg-voice-rate');
+      const vRateVal = main.querySelector('#ag-cfg-voice-rate-val');
+      const curRate = Number.isFinite(Number(cfg.voiceRate)) ? Math.max(0.7, Math.min(1.6, Number(cfg.voiceRate))) : 1.05;
+      if (vRate && document.activeElement !== vRate) vRate.value = String(curRate);
+      if (vRateVal) vRateVal.textContent = formatVoiceRate(curRate);
       if (tRng) tRng.value = String(cfg.temperature ?? 0.3);
     };
 
@@ -946,14 +1344,39 @@
     api.agentGetConfig?.().then(r => {
       if (!main.isConnected || !r?.ok) return;
       agentPresets = Array.isArray(r.presets) ? r.presets : [];
+      voiceCloudPresets = Array.isArray(r.voiceCloudPresets) ? r.voiceCloudPresets : [];
       personaDefaults = r.personaDefaults && typeof r.personaDefaults === 'object' ? r.personaDefaults : {};
       syncAgentCfgUI(r.config);
       if (r.config && (r.config.hasApiKey || r.config.keyRequired === false)) {
         loadLiveModels(r.config);
       }
+      if (r.config?.voiceMode === 'cloud' && r.config?.hasVoiceCloudKey && ['minimax', 'fish', 'openai'].includes(r.config.voiceCloudProvider)) {
+        refreshVoiceCloudCatalog({ silent: true });
+      }
+      refreshLocalVoiceStatus();
       refreshMemoryUI();
       refreshSkillsUI();
     }).catch(() => {});
+
+    if (window._panvoAgVoiceProgUnsub) {
+      try { window._panvoAgVoiceProgUnsub(); } catch {}
+      window._panvoAgVoiceProgUnsub = null;
+    }
+    if (typeof api.onAgentVoiceDownloadProgress === 'function') {
+      const offProg = api.onAgentVoiceDownloadProgress((prog) => {
+        if (!main.isConnected) {
+          offProg?.();
+          if (window._panvoAgVoiceProgUnsub === offProg) window._panvoAgVoiceProgUnsub = null;
+          return;
+        }
+        localDownloadProgress = prog || null;
+        syncLocalVoiceUI(lastAgentCfg || {});
+        if (prog?.stage === 'done') {
+          refreshLocalVoiceStatus();
+        }
+      });
+      window._panvoAgVoiceProgUnsub = offProg;
+    }
 
     if (window._panvoAgSettingsCfgUnsub) {
       try { window._panvoAgSettingsCfgUnsub(); } catch {}
@@ -1033,84 +1456,32 @@
     }
     if (agModel) agModel.onchange = () => saveAgentPatch({ model: agModel.value.trim() }, true);
 
-    main.querySelector('#ag-cfg-savekey')?.addEventListener('click', async () => {
-      const keyIn = main.querySelector('#ag-cfg-apikey');
-      const rawKey = (keyIn?.value || '').trim();
-      if (!rawKey) { if (typeof toast === 'function') toast(tr('agent.apiKeyPlaceholder')); return; }
-      const r = await saveAgentPatch({
-        provider: lastAgentCfg?.provider,
-        baseUrl: agBase?.value.trim() || lastAgentCfg?.baseUrl,
-        model: agModel?.value.trim() || lastAgentCfg?.model,
-        apiKey: rawKey,
-      });
-      if (r?.ok) {
-        if (keyIn) keyIn.value = '';
-        if (r.config) loadLiveModels(r.config);
-      }
-    });
-
-    main.querySelector('#ag-cfg-editkey')?.addEventListener('click', () => {
-      if (typeof window.openSettingsSheet !== 'function') return;
-      const hintLine = lastAgentCfg?.keyHint ? tr('agent.apiKeySavedHint', { hint: lastAgentCfg.keyHint }) : '';
-      window.openSettingsSheet({
-        title: tr('agent.apiKeySheetTitle'),
-        bodyHtml: `
-          ${hintLine ? `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">${escHtml(hintLine)}</div>` : ''}
-          <input class="set-in" id="sheet-ag-apikey" type="password" autocomplete="off" placeholder="${escHtml(tr('agent.apiKeyPlaceholder'))}" style="width:100%;box-sizing:border-box">
-        `,
-        footHtml: `
-          <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.cancel'))}</button>
-          <button type="button" class="btn pri sm" id="sheet-ag-apikey-save">${escHtml(tr('common.save'))}</button>
-        `,
-        onMount: (box, close) => {
-          const inp = box.querySelector('#sheet-ag-apikey');
-          setTimeout(() => inp?.focus(), 30);
-          box.querySelector('#sheet-ag-apikey-save')?.addEventListener('click', async () => {
-            const rawKey = (inp?.value || '').trim();
-            if (!rawKey) { if (typeof toast === 'function') toast(tr('agent.apiKeyPlaceholder')); return; }
-            const r = await saveAgentPatch({
-              provider: lastAgentCfg?.provider,
-              baseUrl: agBase?.value.trim() || lastAgentCfg?.baseUrl,
-              model: agModel?.value.trim() || lastAgentCfg?.model,
-              apiKey: rawKey,
-            });
-            if (r?.ok) {
-              if (r.config) loadLiveModels(r.config);
-              close();
-            }
-          });
-        },
-      });
-    });
-
-    main.querySelector('#ag-cfg-clearkey')?.addEventListener('click', () => {
-      const doClear = async () => {
-        const r = await api.agentClearKey?.().catch(() => null);
+    const agKeyIn = main.querySelector('#ag-cfg-apikey');
+    if (agKeyIn) {
+      agKeyIn.onchange = async () => {
+        const rawKey = (agKeyIn.value || '').trim();
+        agKeyIn.value = '';
+        if (!rawKey) {
+          if (!lastAgentCfg?.hasApiKey) return;
+          const r = await api.agentClearKey?.().catch(() => null);
+          if (r?.ok && r.config) {
+            syncAgentCfgUI(r.config);
+            window.panvoAgentSidebar?.refreshConfig?.();
+            if (typeof toast === 'function') toast(tr('agent.keyClearedToast'));
+          }
+          return;
+        }
+        const r = await saveAgentPatch({
+          provider: lastAgentCfg?.provider,
+          baseUrl: agBase?.value.trim() || lastAgentCfg?.baseUrl,
+          model: agModel?.value.trim() || lastAgentCfg?.model,
+          apiKey: rawKey,
+        });
         if (r?.ok && r.config) {
-          syncAgentCfgUI(r.config);
-          window.panvoAgentSidebar?.refreshConfig?.();
-          if (typeof toast === 'function') toast(tr('agent.keyClearedToast'));
+          loadLiveModels(r.config);
         }
       };
-      if (typeof window.openSettingsSheet !== 'function') {
-        if (window.confirm(tr('agent.resetApiKeyConfirmDesc'))) doClear();
-        return;
-      }
-      window.openSettingsSheet({
-        title: tr('agent.resetApiKeyConfirmTitle'),
-        bodyHtml: `<div style="font-size:13px;line-height:1.6;color:var(--fg)">${escHtml(tr('agent.resetApiKeyConfirmDesc'))}</div>`,
-        footHtml: `
-          <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.cancel'))}</button>
-          <button type="button" class="btn danger sm" id="sheet-ag-clearkey-confirm">${escHtml(tr('agent.resetApiKeyConfirmBtn'))}</button>
-        `,
-        onMount: (box, close) => {
-          box.querySelector('#sheet-ag-clearkey-confirm')?.addEventListener('click', async () => {
-            await doClear();
-            close();
-          });
-        },
-      });
-    });
+    }
 
     main.querySelector('#ag-cfg-testbtn')?.addEventListener('click', async () => {
       const resEl = main.querySelector('#ag-cfg-testres');
@@ -1134,6 +1505,28 @@
         const msg = tr('agent.testFailed', { error: r?.error || 'Unknown error' });
         if (resEl) { resEl.style.color = '#ef4444'; resEl.textContent = msg; }
         if (typeof toast === 'function') toast(msg);
+      }
+    });
+
+    main.querySelector('#ag-cfg-voice-quick-btn')?.addEventListener('click', async () => {
+      const btn = main.querySelector('#ag-cfg-voice-quick-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const r = await api.agentVoiceEnableFromLlm?.().catch(err => ({ ok: false, error: err?.message || 'Error' }));
+        if (!main.isConnected) return;
+        if (r?.ok && r.config) {
+          syncAgentCfgUI(r.config);
+          window.panvoAgentSidebar?.refreshConfig?.();
+          refreshVoiceCloudCatalog({ silent: true });
+          const preset = agentPresets.find(x => x.id === r.config.provider);
+          if (typeof toast === 'function') {
+            toast(tr('agent.voiceQuickEnabledToast', { provider: r.providerLabel || preset?.label || '' }));
+          }
+        } else if (typeof toast === 'function') {
+          toast(r?.error || tr('settings.actions.saveFailed'));
+        }
+      } finally {
+        if (btn && main.isConnected) btn.disabled = false;
       }
     });
 
@@ -1188,6 +1581,281 @@
     main.querySelector('#ag-cfg-voice-autosend')?.addEventListener('click', () => {
       saveAgentPatch({ voiceAutoSend: !(lastAgentCfg?.voiceAutoSend !== false) }, true);
     });
+    const vModeSel = main.querySelector('#ag-cfg-voice-mode');
+    if (vModeSel) {
+      vModeSel.onchange = async () => {
+        stopAllVoicePreviews();
+        await saveAgentPatch({ voiceMode: vModeSel.value || 'system' }, true);
+        if (vModeSel.value === 'local') refreshLocalVoiceStatus();
+      };
+    }
+    const vNameSel = main.querySelector('#ag-cfg-voice-name');
+    if (vNameSel) {
+      vNameSel.onchange = () => saveAgentPatch({ voiceName: vNameSel.value || '' }, true);
+    }
+    const vLocalSel = main.querySelector('#ag-cfg-voice-local-model');
+    if (vLocalSel) {
+      vLocalSel.onchange = async () => {
+        stopAllVoicePreviews();
+        await saveAgentPatch({ voiceLocalModel: vLocalSel.value || 'zh_CN-huayan-medium' }, true);
+        syncLocalVoiceUI(lastAgentCfg || {});
+      };
+    }
+    main.querySelector('#ag-cfg-voice-local-install')?.addEventListener('click', async () => {
+      const targetId = vLocalSel?.value || lastAgentCfg?.voiceLocalModel || 'zh_CN-huayan-medium';
+      localDownloadProgress = { voiceId: targetId, stage: 'runtime', percent: 0 };
+      syncLocalVoiceUI(lastAgentCfg || {});
+      const res = await api.agentVoiceLocalInstall?.(targetId).catch(err => ({ ok: false, error: err?.message || String(err) }));
+      localDownloadProgress = null;
+      if (res?.ok) {
+        if (res.status) localVoiceStatus = res.status;
+        else await refreshLocalVoiceStatus();
+        syncLocalVoiceUI(lastAgentCfg || {});
+        if (typeof toast === 'function') toast(tr('agent.voiceLocalInstalledToast'));
+      } else {
+        syncLocalVoiceUI(lastAgentCfg || {});
+        if (typeof toast === 'function') toast(tr('agent.voiceLocalInstallFailed', { error: res?.error || 'Network error' }));
+      }
+    });
+    main.querySelector('#ag-cfg-voice-local-del')?.addEventListener('click', async () => {
+      const targetId = vLocalSel?.value || lastAgentCfg?.voiceLocalModel || 'zh_CN-huayan-medium';
+      stopAllVoicePreviews();
+      const res = await api.agentVoiceLocalDelete?.(targetId).catch(() => null);
+      if (res?.ok) {
+        if (res.status) localVoiceStatus = res.status;
+        else await refreshLocalVoiceStatus();
+        syncLocalVoiceUI(lastAgentCfg || {});
+        if (typeof toast === 'function') toast(tr('agent.voiceLocalDeletedToast'));
+      }
+    });
+    const buildDoubaoModelChangePatch = (nextModel) => {
+      const patch = { voiceCloudModel: nextModel };
+      if ((lastAgentCfg?.voiceCloudProvider || '') !== 'doubao') return patch;
+      const preset = voiceCloudPresets.find(x => x.id === 'doubao');
+      const wantGroup = isDoubaoV3Model(nextModel) ? '3.0' : '2.0';
+      const curVoice = String(lastAgentCfg?.voiceCloudVoiceId || '').trim();
+      const allVoices = Array.isArray(preset?.voices) ? preset.voices : [];
+      const matchedCur = allVoices.find(v => v.id === curVoice);
+      if (!curVoice || (matchedCur && matchedCur.modelGroup && matchedCur.modelGroup !== wantGroup)) {
+        const nextVoice = allVoices.find(v => v.modelGroup === wantGroup);
+        if (nextVoice?.id) patch.voiceCloudVoiceId = nextVoice.id;
+      }
+      const curBase = String(lastAgentCfg?.voiceCloudBaseUrl || '').trim().replace(/\/+$/, '');
+      const v3Base = preset?.baseUrl || 'https://' + ['voice', 'cn-beijing', 'volces', 'com'].join('.');
+      const legacyBase = preset?.legacyBaseUrl || 'https://' + ['openspeech', 'bytedance', 'com'].join('.');
+      if (!curBase || curBase === v3Base || curBase === legacyBase) {
+        patch.voiceCloudBaseUrl = wantGroup === '3.0' ? v3Base : legacyBase;
+      }
+      return patch;
+    };
+
+    const vCloudProvSel = main.querySelector('#ag-cfg-voice-cloud-provider');
+    if (vCloudProvSel) {
+      vCloudProvSel.onchange = async () => {
+        stopAllVoicePreviews();
+        const nextPid = vCloudProvSel.value || 'fish';
+        const r = await saveAgentPatch({ voiceCloudProvider: nextPid }, true);
+        if (r?.ok && r.config?.hasVoiceCloudKey && ['minimax', 'fish', 'openai'].includes(nextPid)) {
+          refreshVoiceCloudCatalog({ silent: true });
+        }
+      };
+    }
+    const vcKeyIn = main.querySelector('#ag-cfg-voice-cloud-key');
+    if (vcKeyIn) {
+      vcKeyIn.onchange = async () => {
+        const rawKey = (vcKeyIn.value || '').trim();
+        vcKeyIn.value = '';
+        if (!rawKey) {
+          if (!lastAgentCfg?.hasVoiceCloudKey) return;
+          const r = await api.agentVoiceClearCloudKey?.().catch(() => null);
+          if (r?.ok && r.config) {
+            delete liveVoiceCloudOverlay[r.config.voiceCloudProvider];
+            syncAgentCfgUI(r.config);
+            window.panvoAgentSidebar?.refreshConfig?.();
+            if (typeof toast === 'function') toast(tr('agent.keyClearedToast'));
+          }
+          return;
+        }
+        const r = await saveAgentPatch({ voiceCloudApiKey: rawKey });
+        if (r?.ok && ['minimax', 'fish', 'openai'].includes(r.config?.voiceCloudProvider)) {
+          refreshVoiceCloudCatalog({ silent: true });
+        }
+      };
+    }
+    main.querySelector('#ag-cfg-voice-cloud-refresh')?.addEventListener('click', () => {
+      const kIn = main.querySelector('#ag-cfg-voice-cloud-key');
+      const baseIn = main.querySelector('#ag-cfg-voice-cloud-baseurl');
+      refreshVoiceCloudCatalog({
+        silent: false,
+        override: {
+          voiceCloudProvider: vCloudProvSel?.value || lastAgentCfg?.voiceCloudProvider,
+          voiceCloudBaseUrl: baseIn?.value.trim() || lastAgentCfg?.voiceCloudBaseUrl,
+          voiceCloudApiKey: (kIn?.value || '').trim() || undefined,
+        },
+      });
+    });
+    const vcModelSel = main.querySelector('#ag-cfg-voice-cloud-model-sel');
+    const vcModelIn = main.querySelector('#ag-cfg-voice-cloud-model');
+    if (vcModelSel) {
+      vcModelSel.onchange = () => {
+        if (vcModelSel.value === '__custom__') {
+          if (vcModelIn) { vcModelIn.style.display = ''; vcModelIn.focus(); }
+          return;
+        }
+        if (vcModelIn) { vcModelIn.style.display = 'none'; vcModelIn.value = vcModelSel.value; }
+        saveAgentPatch(buildDoubaoModelChangePatch(vcModelSel.value), true);
+      };
+    }
+    if (vcModelIn) vcModelIn.onchange = () => saveAgentPatch(buildDoubaoModelChangePatch(vcModelIn.value.trim()), true);
+    const vcVoiceSel = main.querySelector('#ag-cfg-voice-cloud-voice-sel');
+    const vcVoiceIn = main.querySelector('#ag-cfg-voice-cloud-voice-id');
+    if (vcVoiceSel) {
+      vcVoiceSel.onchange = () => {
+        if (vcVoiceSel.value === '__custom__') {
+          if (vcVoiceIn) { vcVoiceIn.style.display = ''; vcVoiceIn.focus(); }
+          return;
+        }
+        if (vcVoiceIn) { vcVoiceIn.style.display = 'none'; vcVoiceIn.value = vcVoiceSel.value; }
+        saveAgentPatch({ voiceCloudVoiceId: vcVoiceSel.value }, true);
+      };
+    }
+    if (vcVoiceIn) vcVoiceIn.onchange = () => saveAgentPatch({ voiceCloudVoiceId: vcVoiceIn.value.trim() }, true);
+    const vcBaseIn = main.querySelector('#ag-cfg-voice-cloud-baseurl');
+    if (vcBaseIn) vcBaseIn.onchange = () => saveAgentPatch({ voiceCloudBaseUrl: vcBaseIn.value.trim() }, true);
+    main.querySelector('#ag-cfg-voice-cloud-reseturl')?.addEventListener('click', () => {
+      const preset = voiceCloudPresets.find(x => x.id === (lastAgentCfg?.voiceCloudProvider || 'fish'));
+      if (preset?.baseUrl) saveAgentPatch({ voiceCloudBaseUrl: preset.baseUrl });
+    });
+    const vRateEl = main.querySelector('#ag-cfg-voice-rate');
+    const vRateValEl = main.querySelector('#ag-cfg-voice-rate-val');
+    if (vRateEl) {
+      vRateEl.oninput = () => {
+        if (vRateValEl) vRateValEl.textContent = formatVoiceRate(vRateEl.value);
+      };
+      vRateEl.onchange = () => saveAgentPatch({ voiceRate: Number(vRateEl.value) }, true);
+    }
+    const runExternalPreview = async (mode, btnEl) => {
+      if (voicePreviewing) {
+        stopAllVoicePreviews();
+        return;
+      }
+      stopAllVoicePreviews();
+      const rVal = Number(vRateEl?.value ?? lastAgentCfg?.voiceRate ?? 1.05);
+      const rate = Number.isFinite(rVal) ? Math.max(0.7, Math.min(1.6, rVal)) : 1.05;
+      const payload = { mode, text: tr('agent.voicePreviewSample'), rate };
+      if (mode === 'local') {
+        payload.voiceLocalModel = vLocalSel?.value || lastAgentCfg?.voiceLocalModel;
+      } else if (mode === 'cloud') {
+        const kIn = main.querySelector('#ag-cfg-voice-cloud-key');
+        payload.voiceCloudProvider = vCloudProvSel?.value || lastAgentCfg?.voiceCloudProvider;
+        payload.voiceCloudBaseUrl = vcBaseIn?.value.trim() || lastAgentCfg?.voiceCloudBaseUrl;
+        payload.voiceCloudModel = vcModelIn?.value.trim() || lastAgentCfg?.voiceCloudModel;
+        payload.voiceCloudVoiceId = vcVoiceIn?.value.trim() ?? lastAgentCfg?.voiceCloudVoiceId;
+        if (kIn?.value.trim()) payload.voiceCloudApiKey = kIn.value.trim();
+      }
+      const cloudErrEl = main.querySelector('#ag-cfg-voice-cloud-err');
+      if (mode === 'cloud' && cloudErrEl) {
+        cloudErrEl.style.display = 'none';
+        cloudErrEl.textContent = '';
+      }
+      voicePreviewing = true;
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = tr('agent.voicePreviewLoadingBtn'); }
+      const res = await api.agentVoiceSynthesize?.(payload).catch(err => ({ ok: false, error: err?.message || String(err) }));
+      if (!voicePreviewing || !main.isConnected) return;
+      if (!res?.ok || !res.audioBase64) {
+        stopAllVoicePreviews();
+        const errMsg = tr('agent.voicePreviewFailed', { error: res?.error || 'Synthesis failed' });
+        if (mode === 'cloud' && cloudErrEl) {
+          cloudErrEl.textContent = errMsg;
+          cloudErrEl.style.display = '';
+        }
+        if (typeof toast === 'function') toast(errMsg);
+        return;
+      }
+      let url = window.PanvoAgentVoice?.base64ToAudioBlobUrl?.(res.audioBase64, res.mimeType || 'audio/mpeg') || '';
+      if (!url && typeof atob === 'function' && typeof Blob === 'function' && typeof URL?.createObjectURL === 'function') {
+        try {
+          const bin = atob(res.audioBase64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          url = URL.createObjectURL(new Blob([bytes], { type: res.mimeType || 'audio/mpeg' }));
+        } catch {}
+      }
+      if (!url) {
+        stopAllVoicePreviews();
+        const errMsg = tr('agent.voicePreviewFailed', { error: 'Audio decode failed' });
+        if (mode === 'cloud' && cloudErrEl) { cloudErrEl.textContent = errMsg; cloudErrEl.style.display = ''; }
+        if (typeof toast === 'function') toast(errMsg);
+        return;
+      }
+      voicePreviewBlobUrl = url;
+      const audio = new Audio(url);
+      if (Number.isFinite(Number(res.playbackRate)) && Number(res.playbackRate) > 0) {
+        audio.playbackRate = Math.max(0.5, Math.min(2.0, Number(res.playbackRate)));
+      }
+      voicePreviewAudio = audio;
+      if (btnEl) { btnEl.disabled = false; btnEl.textContent = tr('agent.voicePreviewStopBtn'); }
+      audio.onended = stopAllVoicePreviews;
+      audio.onerror = () => {
+        stopAllVoicePreviews();
+        const errMsg = tr('agent.voicePreviewFailed', { error: 'Audio playback error' });
+        if (mode === 'cloud' && cloudErrEl) { cloudErrEl.textContent = errMsg; cloudErrEl.style.display = ''; }
+        if (typeof toast === 'function') toast(errMsg);
+      };
+      audio.play().catch((err) => {
+        stopAllVoicePreviews();
+        const errMsg = tr('agent.voicePreviewFailed', { error: err?.message || 'Playback blocked' });
+        if (mode === 'cloud' && cloudErrEl) { cloudErrEl.textContent = errMsg; cloudErrEl.style.display = ''; }
+        if (typeof toast === 'function') toast(errMsg);
+      });
+    };
+    const vPreviewBtn = main.querySelector('#ag-cfg-voice-preview');
+    vPreviewBtn?.addEventListener('click', () => {
+      const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+      if (!synth || typeof SpeechSynthesisUtterance !== 'function') return;
+      if (voicePreviewing) {
+        stopAllVoicePreviews();
+        return;
+      }
+      stopAllVoicePreviews();
+      const rawLang = store?.settings?.language || (typeof navigator !== 'undefined' && navigator.language) || 'zh-CN';
+      const lang = window.PanvoAgentVoice?.normalizeTtsLang?.(rawLang) || rawLang;
+      const utt = new SpeechSynthesisUtterance(tr('agent.voicePreviewSample'));
+      utt.lang = lang;
+      const rVal = Number(vRateEl?.value ?? lastAgentCfg?.voiceRate ?? 1.05);
+      utt.rate = Number.isFinite(rVal) ? Math.max(0.7, Math.min(1.6, rVal)) : 1.05;
+      const chosen = vNameSel?.value || lastAgentCfg?.voiceName || '';
+      let picked = window.PanvoAgentVoice?.pickSystemVoice?.(synth, lang, chosen) || null;
+      if (!picked && chosen && typeof synth.getVoices === 'function') {
+        picked = (synth.getVoices() || []).find(v => v && (v.voiceURI === chosen || v.name === chosen)) || null;
+      }
+      if (picked) utt.voice = picked;
+      voicePreviewing = true;
+      vPreviewBtn.textContent = tr('agent.voicePreviewStopBtn');
+      utt.onend = stopAllVoicePreviews;
+      utt.onerror = stopAllVoicePreviews;
+      try { synth.speak(utt); } catch { stopAllVoicePreviews(); }
+    });
+    const vLocalPrevBtn = main.querySelector('#ag-cfg-voice-local-preview');
+    vLocalPrevBtn?.addEventListener('click', () => runExternalPreview('local', vLocalPrevBtn));
+    const vCloudPrevBtn = main.querySelector('#ag-cfg-voice-cloud-preview');
+    vCloudPrevBtn?.addEventListener('click', () => runExternalPreview('cloud', vCloudPrevBtn));
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      if (window._panvoAgVoicesChangedHandler) {
+        try { window.speechSynthesis.removeEventListener('voiceschanged', window._panvoAgVoicesChangedHandler); } catch {}
+        window._panvoAgVoicesChangedHandler = null;
+      }
+      const onVoicesChanged = () => {
+        if (!main.isConnected) {
+          try { window.speechSynthesis.removeEventListener('voiceschanged', onVoicesChanged); } catch {}
+          if (window._panvoAgVoicesChangedHandler === onVoicesChanged) window._panvoAgVoicesChangedHandler = null;
+          return;
+        }
+        syncVoiceSelect(lastAgentCfg?.voiceName || '');
+      };
+      window._panvoAgVoicesChangedHandler = onVoicesChanged;
+      try { window.speechSynthesis.addEventListener('voiceschanged', onVoicesChanged); } catch {}
+    }
     main.querySelector('#ag-cfg-sc-row')?.addEventListener('click', openShortcutSheet);
   }
 

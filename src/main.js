@@ -198,7 +198,7 @@ function sendState() {
     if (!ctx.win || ctx.win.isDestroyed()) return;
     ctx.win.webContents.send('wins', {
       wins: [...wins.entries()].filter(([, t]) => !t?.hiddenGateway && !t?._musePendingBlank).map(([id, t]) => ({
-        id, url: t.url, title: t.title, favicon: t.favicon, loading: t.loading,
+        id, url: t.url, title: t.title, favicon: t.favicon, themeColor: t.themeColor || '', loading: t.loading,
         canBack: t.canBack, canFwd: t.canFwd, zoom: t.zoom, effectiveZoom: t.effectiveZoom || t.zoom,
         muted: t.muted, audible: !!t.audible, sleeping: !!t.sleeping, siteKey: t.siteKey, autoMode: t.autoMode || 'desktop', profileId: t.profileId || '', aiManaged: !!t.aiManaged,
         pref: { ...ctx.getWinSitePref(t), incognito: !!t.incognito },

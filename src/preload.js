@@ -222,7 +222,16 @@ contextBridge.exposeInMainWorld('api', {
   agentStop: runId => ipcRenderer.invoke('agent:stop', runId),
   agentVoiceCapabilities: () => ipcRenderer.invoke('agent:voice-capabilities'),
   agentVoiceStart: opts => ipcRenderer.invoke('agent:voice-start', opts),
+  agentVoicePause: () => ipcRenderer.invoke('agent:voice-pause'),
   agentVoiceStop: () => ipcRenderer.invoke('agent:voice-stop'),
+  agentVoiceClearCloudKey: () => ipcRenderer.invoke('agent:voice-clear-cloud-key'),
+  agentVoiceEnableFromLlm: () => ipcRenderer.invoke('agent:voice-enable-from-llm'),
+  agentVoiceCloudRefresh: override => ipcRenderer.invoke('agent:voice-cloud-refresh', override),
+  agentVoiceLocalStatus: () => ipcRenderer.invoke('agent:voice-local-status'),
+  agentVoiceLocalInstall: voiceId => ipcRenderer.invoke('agent:voice-local-install', voiceId),
+  agentVoiceLocalDelete: voiceId => ipcRenderer.invoke('agent:voice-local-delete', voiceId),
+  agentVoiceSynthesize: payload => ipcRenderer.invoke('agent:voice-tts-synthesize', payload),
+  agentVoiceTranscribe: payload => ipcRenderer.invoke('agent:voice-stt-transcribe', payload),
   agentSyncOrb: payload => ipcRenderer.send('agent:sync-orb', payload),
   agentPanelAction: (action, data) => ipcRenderer.send('agent:panel-action', action, data),
   setSystemAppActive: active => ipcRenderer.send('orb:sys-app-active', Boolean(active)),
@@ -265,6 +274,11 @@ contextBridge.exposeInMainWorld('api', {
     const h = (_e, d) => fn(d);
     ipcRenderer.on('agent-voice-event', h);
     return () => ipcRenderer.removeListener('agent-voice-event', h);
+  },
+  onAgentVoiceDownloadProgress: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('agent-voice-download-progress', h);
+    return () => ipcRenderer.removeListener('agent-voice-download-progress', h);
   },
   checkUpdate: opts => ipcRenderer.invoke('app:check-update', opts),
   getUpdateState: () => ipcRenderer.invoke('app:update-state'),

@@ -2568,3 +2568,24 @@ test('sessions: buildHostResolverConfig, toElectronProxyRules, and resolveHttpsF
     `${HTTP}${legacyHost}/`
   );
 });
+
+test('sessions: resolveDefaultFontSize and buildWebTypographyCss avoid !important component overrides', () => {
+  const { resolveDefaultFontSize, buildWebTypographyCss } = require('../src/main/sessions');
+
+  assert.equal(resolveDefaultFontSize({}), 16);
+  assert.equal(resolveDefaultFontSize({ fontSize: 15 }), 15);
+  assert.equal(resolveDefaultFontSize({ fontSize: 8 }), 12);
+  assert.equal(resolveDefaultFontSize({ fontSize: 40 }), 24);
+
+  // Default 16px with system font injects nothing
+  assert.equal(buildWebTypographyCss({ fontFamily: 'system', fontSize: 16 }), '');
+
+  // Non-default 15px sets :root without !important and never overrides td/th/p/input/body
+  const css15 = buildWebTypographyCss({ fontFamily: 'system', fontSize: 15 });
+  assert.equal(css15, ':root{font-size:15px}');
+  assert.ok(!css15.includes('!important'), 'fontSize rule must not use !important');
+  assert.ok(!/\b(?:body|td|th|input|textarea|select)\b/.test(css15), 'fontSize rule must not override table/form/body elements');
+
+  // Resetting back to 16px on a view originally created with defaultFontSize=15 updates :root live
+  assert.equal(buildWebTypographyCss({ fontFamily: 'system', fontSize: 16 }, { initDefaultFontSize: 15 }), ':root{font-size:16px}');
+});

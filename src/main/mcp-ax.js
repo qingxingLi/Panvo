@@ -79,7 +79,7 @@ function buildAxTreeFromCdp(nodes, maxNodes = 250, excludedBackendIds = null, op
   if (!Array.isArray(nodes) || !nodes.length) return null;
   const interactiveOnly = options.interactiveOnly === true;
   const startRefIndex = Math.max(0, Number(options.startRefIndex) || 0);
-  const maxRepeat = Math.max(2, Number(options.maxRepeat) || 6);
+  const maxRepeat = Math.max(2, Number(options.maxRepeat) || 18);
   const byId = new Map();
   for (const n of nodes) byId.set(n.nodeId, n);
 
@@ -591,6 +591,163 @@ async function collectHudBackendNodeIds(cdpSend) {
   return excluded;
 }
 
+function parseCdpAttributes(attrArr) {
+  const map = {};
+  if (!Array.isArray(attrArr)) return map;
+  for (let i = 0; i + 1 < attrArr.length; i += 2) {
+    map[String(attrArr[i]).toLowerCase()] = String(attrArr[i + 1] ?? '');
+  }
+  return map;
+}
+
+function collectCdpNodeText(node, depth = 0) {
+  if (!node || depth > 4) return '';
+  if (node.nodeType === 3 && node.nodeValue) return String(node.nodeValue);
+  const parts = [];
+  if (Array.isArray(node.children)) {
+    for (const c of node.children) parts.push(collectCdpNodeText(c, depth + 1));
+  }
+  if (Array.isArray(node.shadowRoots)) {
+    for (const sr of node.shadowRoots) parts.push(collectCdpNodeText(sr, depth + 1));
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+async function captureCdpPierceSnapshot(cdpSend, options = {}) {
+  if (typeof cdpSend !== 'function') return null;
+  const maxNodes = Math.min(Math.max(Number(options.maxNodes) || 250, 10), 600);
+  const interactiveOnly = options.interactiveOnly === true;
+  const startRefIndex = Math.max(0, Number(options.startRefIndex) || 0);
+  const excludedIds = options.excludedBackendIds instanceof Set ? options.excludedBackendIds : new Set();
+
+  await cdpSend('DOM.enable').catch(() => {});
+  const doc = await cdpSend('DOM.getDocument', { depth: -1, pierce: true }).catch(() => null);
+  const rootNode = doc?.root;
+  if (!rootNode) return null;
+
+  const elements = [];
+  const refMap = new Map();
+  const lines = [];
+  const textParts = [];
+  let refIdx = startRefIndex;
+
+  const ROLE_FROM_TAG = {
+    a: 'link',
+    button: 'button',
+    textarea: 'textbox',
+    select: 'combobox',
+    h1: 'heading',
+    h2: 'heading',
+    h3: 'heading',
+    h4: 'heading',
+  };
+  const INTERACTIVE_TAGS = new Set(['a', 'button', 'input', 'textarea', 'select']);
+  const SKIP_TAGS = new Set(['script', 'style', 'noscript', 'svg', 'path', 'meta', 'link', 'head']);
+
+  function isHudNode(node, attrs) {
+    if (node.backendNodeId && excludedIds.has(node.backendNodeId)) return true;
+    if (attrs.id === '__panvo_muse_hud' || Object.prototype.hasOwnProperty.call(attrs, 'data-panvo-hud')) return true;
+    return false;
+  }
+
+  function visit(node, depth) {
+    if (!node || typeof node !== 'object') return;
+    if (node.nodeType === 3) {
+      const t = String(node.nodeValue || '').replace(/\s+/g, ' ').trim();
+      if (t && textParts.length < 300) textParts.push(t);
+      return;
+    }
+    const tag = String(node.localName || node.nodeName || '').toLowerCase();
+    if (SKIP_TAGS.has(tag)) return;
+    const attrs = parseCdpAttributes(node.attributes);
+    if (isHudNode(node, attrs)) return;
+
+    if (elements.length < maxNodes) {
+      const explicitRole = String(attrs.role || '').toLowerCase();
+      let role = explicitRole || ROLE_FROM_TAG[tag] || '';
+      if (!role && tag === 'input') {
+        const typ = String(attrs.type || '').toLowerCase();
+        if (typ === 'hidden') role = '';
+        else if (typ === 'checkbox') role = 'checkbox';
+        else if (typ === 'radio') role = 'radio';
+        else if (typ === 'submit' || typ === 'button') role = 'button';
+        else role = 'textbox';
+      }
+      if (!role && attrs.contenteditable === 'true') role = 'textbox';
+
+      const isInteractive = INTERACTIVE_ROLES.has(role) || (INTERACTIVE_TAGS.has(tag) && role !== '');
+      const isStructural = !interactiveOnly && STRUCTURAL_ROLES.has(role);
+      const isHidden = Object.prototype.hasOwnProperty.call(attrs, 'hidden') || attrs['aria-hidden'] === 'true';
+
+      if ((isInteractive || isStructural) && !isHidden && node.backendNodeId) {
+        const label = (
+          attrs['aria-label'] ||
+          collectCdpNodeText(node) ||
+          attrs.value ||
+          attrs.placeholder ||
+          attrs.title ||
+          ''
+        ).replace(/\s+/g, ' ').trim().slice(0, 120);
+
+        if (isInteractive || label) {
+          refIdx++;
+          const ref = `e${refIdx}`;
+          const disabled = Object.prototype.hasOwnProperty.call(attrs, 'disabled') || attrs['aria-disabled'] === 'true';
+          const entry = {
+            ref,
+            role: role || 'generic',
+            name: label,
+            value: attrs.value ? attrs.value.slice(0, 100) : undefined,
+            backendDOMNodeId: node.backendNodeId,
+            interactive: isInteractive,
+            disabled: disabled || undefined,
+            isSubmit: (tag === 'button' && (!attrs.type || attrs.type === 'submit')) || (tag === 'input' && attrs.type === 'submit') || undefined,
+          };
+          elements.push(entry);
+          refMap.set(ref, entry);
+          const attrList = [];
+          if (entry.value) attrList.push(`value=${JSON.stringify(entry.value.slice(0, 50))}`);
+          if (entry.disabled) attrList.push('disabled');
+          const attrPart = attrList.length ? ` (${attrList.join(', ')})` : '';
+          lines.push(`${'  '.repeat(Math.min(depth, 6))}- ${entry.role} ${JSON.stringify(label)}${attrPart} [ref=${ref}]`);
+        }
+      }
+    }
+
+    if (Array.isArray(node.children)) {
+      for (const c of node.children) visit(c, depth + 1);
+    }
+    if (Array.isArray(node.shadowRoots)) {
+      for (const sr of node.shadowRoots) visit(sr, depth + 1);
+    }
+    if (node.contentDocument) {
+      visit(node.contentDocument, depth + 1);
+    }
+  }
+
+  visit(rootNode, 0);
+  if (!elements.length) return null;
+  return {
+    elements,
+    refMap,
+    treeText: lines.join('\n'),
+    text: textParts.join(' ').slice(0, 6000),
+    source: 'cdp-pierce',
+    lastRefIndex: refIdx,
+  };
+}
+
+function annotateCapabilityProbe(res, pageText = '') {
+  if (!res || typeof res !== 'object') return res;
+  const textSample = String(pageText || res.text || '').trim();
+  const elemCount = Array.isArray(res.elements) ? res.elements.length : 0;
+  if (elemCount === 0 && textSample.length >= 20 && !res.scopeNotFound) {
+    res.antiBotSuspected = true;
+    res.capabilityWarning = '页面存在可见文字但 AX/DOM/CDP 均返回 0 个可交互元素（可能为反爬屏蔽元素查询、重 Shadow DOM 或纯 div 渲染）。请立即切换为 browser_screenshot + 坐标点击，或调用 browser_request_takeover，不要反复重试快照或刷新。';
+  }
+  return res;
+}
+
 async function captureAxSnapshot(wc, cdpSend, options = {}) {
   const maxNodes = Math.min(Math.max(Number(options.maxNodes) || 250, 20), 600);
   const includeText = options.includeText !== false;
@@ -622,7 +779,24 @@ async function captureAxSnapshot(wc, cdpSend, options = {}) {
       startRefIndex,
       preserveExistingDomRefs: true,
     });
+    if (result.elements.length === 0 && !selector && !query && typeof cdpSend === 'function') {
+      const excludedIds = await collectHudBackendNodeIds(cdpSend).catch(() => new Set());
+      const pierced = await captureCdpPierceSnapshot(cdpSend, {
+        maxNodes,
+        interactiveOnly,
+        startRefIndex,
+        excludedBackendIds: excludedIds,
+      }).catch(() => null);
+      if (pierced && pierced.elements.length > 0) {
+        result = {
+          ...result,
+          ...pierced,
+          text: includeText ? (result.text || pierced.text) : undefined,
+        };
+      }
+    }
     if (!includeText || query) delete result.text;
+    annotateCapabilityProbe(result, result.text);
     result.timestamp = Date.now();
     return result;
   }
@@ -639,7 +813,7 @@ async function captureAxSnapshot(wc, cdpSend, options = {}) {
       const timed = await withSoftTimeout(axPromise, axTimeoutMs, null);
       if (timed) {
         const [axRes, excludedIds] = timed;
-        const built = buildAxTreeFromCdp(axRes?.nodes, maxNodes, excludedIds, { interactiveOnly, startRefIndex: 0 });
+        const built = buildAxTreeFromCdp(axRes?.nodes, maxNodes, excludedIds, { interactiveOnly, startRefIndex: 0, maxRepeat: options.maxRepeat });
         if (built && built.elements.length > 0) {
           let pageText = '';
           if (includeText && typeof wc.executeJavaScript === 'function') {
@@ -677,9 +851,29 @@ async function captureAxSnapshot(wc, cdpSend, options = {}) {
       startRefIndex,
       preserveExistingDomRefs: startRefIndex > 0,
     });
+    if (result.elements.length === 0 && typeof cdpSend === 'function') {
+      const excludedIds = await collectHudBackendNodeIds(cdpSend).catch(() => new Set());
+      const pierced = await captureCdpPierceSnapshot(cdpSend, {
+        maxNodes,
+        interactiveOnly,
+        startRefIndex,
+        excludedBackendIds: excludedIds,
+      }).catch(() => null);
+      if (pierced && pierced.elements.length > 0) {
+        result = {
+          title: result.title || (typeof wc.getTitle === 'function' ? wc.getTitle() : ''),
+          url: result.url || (typeof wc.getURL === 'function' ? wc.getURL() : ''),
+          ...pierced,
+          text: includeText ? (result.text || pierced.text) : undefined,
+          scope: 'full',
+          scopedToModal: false,
+        };
+      }
+    }
     if (!includeText) delete result.text;
   }
 
+  annotateCapabilityProbe(result, result.text);
   result.timestamp = Date.now();
   return result;
 }
@@ -948,6 +1142,7 @@ async function focusRefNode(wc, cdpSend, refEntry) {
 
 module.exports = {
   captureAxSnapshot,
+  captureCdpPierceSnapshot,
   detectVisibleModal,
   getDomEpoch,
   probePageState,

@@ -14,10 +14,33 @@ const { initWinFit } = require('./win-fit');
 const { initMuseDrawer, createMuseUnreadTracker, diffMuseAppendedMessages } = require('./muse-drawer');
 const { shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay } = require('./anti-bot');
 const { AUDIO_THROTTLE_GRACE_MS, isTabAudioProtected } = require('./tab-sleep');
+const { resolveDefaultFontSize } = require('./sessions');
 
 const SRC_DIR = path.join(__dirname, '..');
 const CONNECT_TIMEOUT_MS = 15000;
 
+function normalizeHexColor(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s || s === 'transparent') return '';
+  let m = s.match(/^#([0-9a-f]{3})$/);
+  if (m) {
+    const [r, g, b] = m[1];
+    return `#${r}${r}${g}${g}${b}${b}`;
+  }
+  m = s.match(/^#([0-9a-f]{6})([0-9a-f]{2})?$/);
+  if (m) {
+    if (m[2] && parseInt(m[2], 16) < 217) return ''; // alpha < ~0.85
+    return `#${m[1]}`;
+  }
+  m = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/);
+  if (m) {
+    const a = m[4] === undefined ? 1 : parseFloat(m[4]);
+    if (!Number.isFinite(a) || a < 0.85) return '';
+    const toHex = v => Math.max(0, Math.min(255, Math.round(parseFloat(v) || 0))).toString(16).padStart(2, '0');
+    return `#${toHex(m[1])}${toHex(m[2])}${toHex(m[3])}`;
+  }
+  return '';
+}
 
 function describeLoadError(code, desc, opts = {}) {
   const isLan = !!opts.isLan;
@@ -277,17 +300,20 @@ function initWindows(ctx) {
     const part = isAi ? (opts?.partition || profPart || AI_PARTITION) : (isIncog ? ('incognito-' + id + '-' + Date.now()) : (profPart || ctx.PARTITION));
     const isExtUrl = String(url || '').startsWith('chrome-extension://');
     const winPreload = isExtUrl ? undefined : path.join(SRC_DIR, 'web-preload.js');
-    const view = new WebContentsView({ webPreferences: { partition: part, contextIsolation: true, nodeIntegration: false, sandbox: true, zoomMode: 'isolated', ...(winPreload ? { preload: winPreload } : {}) } });
+    const initDefaultFontSize = resolveDefaultFontSize(ctx.store?.settings);
+    const view = new WebContentsView({ webPreferences: { partition: part, contextIsolation: true, nodeIntegration: false, sandbox: true, zoomMode: 'isolated', defaultFontSize: initDefaultFontSize, ...(winPreload ? { preload: winPreload } : {}) } });
     ctx.installSessionHandlers(view.webContents.session);
     ctx.installLanCertTrust(view.webContents.session);
     ctx.installNetAdBlock(view.webContents.session);
     if (part !== ctx.PARTITION) ctx.applyProxyToSession(view.webContents.session);
     const wc = view.webContents;
+    wc._panvoInitDefaultFontSize = initDefaultFontSize;
     try { if (typeof wc.setZoomMode === 'function') wc.setZoomMode('isolated'); } catch {}
     const initZoom = isAi ? 1 : (pref.zoom || 1);
     const initHiddenGateway = !!opts?.hiddenGateway || isLocalCmdUrl(url) || isLocalCmdLoopbackUrl(url);
     const t = {
       view, wcId: wc.id, url: String(url || ''), title: isAi ? 'AI 协同窗口' : '新窗口', favicon: '', loading: false, canBack: false, canFwd: false,
+      themeColor: '', _metaThemeColor: '', _sampledBgColor: '',
       zoom: initZoom, effectiveZoom: initZoom, autoFit: isAi ? true : (pref.autoFit !== false),
       aiNormalZoom: 1, aiAutoFit: true, pipContentW: 0,
       muted: isAi ? false : !!pref.muted, audible: false, lastAudibleAt: 0,
@@ -417,11 +443,66 @@ function initWindows(ctx) {
     wc.on('did-frame-finish-load', () => {
       if (t.aiManaged) syncAiPipWheelGuard(t);
     });
+    const applyPageTint = (tab) => {
+      if (!tab || tab._closed || tab.sleeping) return;
+      const rawUrl = String(tab.url || '');
+      const skip = !rawUrl || /^(?:about|data|chrome-extension|javascript):/i.test(rawUrl);
+      const next = skip ? '' : (tab._sampledBgColor || tab._metaThemeColor || '');
+      if (next === (tab.themeColor || '')) return;
+      tab.themeColor = next;
+      try {
+        if (tab.view && !tab.view.webContents.isDestroyed()) {
+          tab.view.setBackgroundColor(next || (nativeTheme.shouldUseDarkColors ? '#18191d' : '#ffffff'));
+        }
+      } catch {}
+      ctx.sendState();
+    };
+    const samplePageBgColor = (tab) => {
+      if (!tab || tab._closed || tab.sleeping || !tab.view || wc.isDestroyed()) return;
+      const curUrl = (() => { try { return wc.getURL() || ''; } catch { return ''; } })();
+      if (!curUrl || /^(?:about|data|chrome-extension|javascript):/i.test(curUrl)) {
+        tab._sampledBgColor = '';
+        tab._metaThemeColor = '';
+        applyPageTint(tab);
+        return;
+      }
+      const gen = tab._navGen || 0;
+      wc.executeJavaScript(`(() => {
+        const parse = (el) => {
+          if (!el) return '';
+          const c = getComputedStyle(el).backgroundColor || '';
+          if (!c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)') return '';
+          return c;
+        };
+        const bg = parse(document.body) || parse(document.documentElement);
+        if (bg) return { bg, meta: '' };
+        const m = document.querySelector('meta[name="theme-color"]');
+        return { bg: '', meta: m ? (m.getAttribute('content') || '') : '' };
+      })()`, true).then((res) => {
+        if (tab._closed || tab.sleeping || wc.isDestroyed() || (tab._navGen || 0) !== gen || !res) return;
+        const nextSampled = normalizeHexColor(res.bg);
+        if (nextSampled) {
+          tab._sampledBgColor = nextSampled;
+        } else if (res.meta) {
+          const nextMeta = normalizeHexColor(res.meta);
+          if (nextMeta && !tab._metaThemeColor) tab._metaThemeColor = nextMeta;
+        }
+        applyPageTint(tab);
+      }).catch(() => {});
+    };
+    wc.on('did-change-theme-color', (_e, color) => {
+      if (t._closed || t.sleeping) return;
+      t._metaThemeColor = normalizeHexColor(color);
+      applyPageTint(t);
+    });
     wc.on('did-finish-load', () => {
       clearLoadWatch();
       applySiteExtensions(t);
       syncMuseHudOnLoad(ctx, t);
       syncAiPipWheelGuard(t);
+      samplePageBgColor(t);
+      clearTimeout(t._bgSampleTimer);
+      t._bgSampleTimer = setTimeout(() => samplePageBgColor(t), 350);
       if (!t.aiManaged && !t.incognito && ctx.isMuseHostUrl?.(wc.getURL())) {
         try { ctx.onMuseWebTabLoaded?.(wc); } catch {}
       }
@@ -462,6 +543,9 @@ function initWindows(ctx) {
       t._navCommitted = true;
       t._lastHttpStatus = Number(httpResponseCode) || 0;
       t._lastHttpStatusText = String(httpStatusText || '');
+      t._metaThemeColor = '';
+      t._sampledBgColor = '';
+      if (!u || /^(?:about|data|chrome-extension|javascript):/i.test(String(u))) applyPageTint(t);
       t.naturalContentW = 0; t.pipContentW = 0; t._lastFitW = 0; t._fitResetCount = 0; t.isMobileViewport = false;
       if (isLocalCmdUrl(u) || isLocalCmdLoopbackUrl(u)) {
         markTabHiddenGateway(id);
@@ -486,6 +570,8 @@ function initWindows(ctx) {
     });
     wc.on('did-navigate-in-page', () => {
       sync();
+      clearTimeout(t._bgSampleTimer2);
+      t._bgSampleTimer2 = setTimeout(() => samplePageBgColor(t), 220);
       if (!t.naturalContentW || !t.bounds || t._lastFitW !== t.bounds.width) {
         clearTimeout(t.fitTimer);
         t.fitTimer = setTimeout(() => applyAutoFit(t), 300);
@@ -1159,7 +1245,7 @@ function initWindows(ctx) {
   }
   function closeWin(id) {
     const t = ctx.wins.get(id); if (!t) return;
-    clearTimeout(t.autoModeTimer); clearTimeout(t.fitTimer); clearTimeout(t.fitTimer2); clearTimeout(t._authCloseTimer); clearTimeout(t._aiZoomFallbackTimer); clearTimeout(t._aiPipZoomTimer); clearTimeout(t._loadWatchTimer); clearTimeout(t._detachGatewayTimer);
+    clearTimeout(t.autoModeTimer); clearTimeout(t.fitTimer); clearTimeout(t.fitTimer2); clearTimeout(t._authCloseTimer); clearTimeout(t._aiZoomFallbackTimer); clearTimeout(t._aiPipZoomTimer); clearTimeout(t._loadWatchTimer); clearTimeout(t._detachGatewayTimer); clearTimeout(t._bgSampleTimer); clearTimeout(t._bgSampleTimer2);
     clearMuseHudTimer(t);
     t._closed = true;
     const closedKey = t.siteKey;
@@ -2118,8 +2204,9 @@ function initWindows(ctx) {
     Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
   }
   function syncViewsBackground(dark) {
-    const bg = dark ? '#18191d' : '#ffffff';
+    const fallbackBg = dark ? '#18191d' : '#ffffff';
     for (const t of ctx.wins.values()) {
+      const bg = t.themeColor || fallbackBg;
       try { if (t.view && !t.view.webContents.isDestroyed()) t.view.setBackgroundColor(bg); } catch {}
     }
   }
