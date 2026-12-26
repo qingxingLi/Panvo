@@ -13,6 +13,7 @@ const logger = require('./logger');
 const { initWinFit } = require('./win-fit');
 const { initMuseDrawer, createMuseUnreadTracker, diffMuseAppendedMessages } = require('./muse-drawer');
 const { shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay } = require('./anti-bot');
+const { AUDIO_THROTTLE_GRACE_MS, isTabAudioProtected } = require('./tab-sleep');
 
 const SRC_DIR = path.join(__dirname, '..');
 const CONNECT_TIMEOUT_MS = 15000;
@@ -289,7 +290,7 @@ function initWindows(ctx) {
       view, wcId: wc.id, url: String(url || ''), title: isAi ? 'AI 协同窗口' : '新窗口', favicon: '', loading: false, canBack: false, canFwd: false,
       zoom: initZoom, effectiveZoom: initZoom, autoFit: isAi ? true : (pref.autoFit !== false),
       aiNormalZoom: 1, aiAutoFit: true, pipContentW: 0,
-      muted: isAi ? false : !!pref.muted, audible: false,
+      muted: isAi ? false : !!pref.muted, audible: false, lastAudibleAt: 0,
       incognito: isIncog, profileId: profId, aiManaged: isAi, lastActiveAt: Date.now(), sleeping: false, sleepingUrl: '', sleepingTitle: '', sleepingFavicon: '',
       siteKey: initialKey, visible: false, bounds: null, cssKeys: [], fitTimer: null,
       hiddenGateway: initHiddenGateway, _musePendingBlank: !!opts?.musePendingBlank, _museWantReveal: !!opts?.museWantReveal, _museWantAiWindow: !!opts?.museWantAiWindow,
@@ -341,7 +342,15 @@ function initWindows(ctx) {
       t.title = wc.getTitle() || t.url || '新窗口';
       if (t.title.startsWith('data:text/html')) t.title = '无法打开此网页';
       t.canBack = wc.navigationHistory.canGoBack(); t.canFwd = wc.navigationHistory.canGoForward();
-      if (wc.isCurrentlyAudible) t.audible = wc.isCurrentlyAudible();
+      if (wc.isCurrentlyAudible) {
+        const liveAudible = !!wc.isCurrentlyAudible();
+        t.audible = liveAudible;
+        if (liveAudible) {
+          const now = Date.now();
+          t.lastAudibleAt = now;
+          t.lastActiveAt = now;
+        }
+      }
       const k = ctx.siteKeyOf(t.url);
       if (k && (!t.siteKey || (t._allowCrossNavUntil && Date.now() < t._allowCrossNavUntil))) {
         t.siteKey = k;
@@ -357,7 +366,10 @@ function initWindows(ctx) {
       ctx.sendState();
     };
     wc.on('audio-state-changed', (e, audible) => {
+      const now = Date.now();
       t.audible = !!audible;
+      t.lastAudibleAt = now;
+      t.lastActiveAt = now;
       if (t.audible) { try { wc.setBackgroundThrottling(false); } catch {} }
       ctx.sendState();
     });
@@ -396,7 +408,7 @@ function initWindows(ctx) {
     wc.on('did-stop-loading', () => {
       clearLoadWatch();
       t.loading = false;
-      if (!t.visible && !t.aiManaged && !t.audible) { try { wc.setBackgroundThrottling(true); } catch {} }
+      if (!t.visible && !t.aiManaged && !isTabAudioProtected(t, Date.now(), AUDIO_THROTTLE_GRACE_MS)) { try { wc.setBackgroundThrottling(true); } catch {} }
       sync();
     });
     wc.on('dom-ready', () => {
@@ -1029,6 +1041,9 @@ function initWindows(ctx) {
       } catch { return false; }
     };
     wc.on('input-event', (_e, ev) => {
+      if (t.visible && !t._closed && (ev?.type === 'mouseDown' || ev?.type === 'keyDown' || ev?.type === 'mouseWheel')) {
+        t.lastActiveAt = Date.now();
+      }
       if (ev?.type === 'mouseDown' && t.visible && !t._closed) {
         if (isCdpInputActive(wc)) return;
         t._lastMouseDownAt = Date.now();

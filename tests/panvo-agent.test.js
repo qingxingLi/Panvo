@@ -1197,3 +1197,51 @@ test('system voice: markdown speech cleanup, incremental sentence split, locale 
   assert.equal(cfg.voiceAutoSend, false);
   assert.equal(cfg.voiceRate, 1.25);
 });
+
+test('system voice reliability: starting-to-listening phase gating and macOS helper on-device/async-emit invariants', async () => {
+  const voiceRenderer = require('../src/renderer/ai-agent-voice');
+  const swiftSrc = fs.readFileSync(path.join(__dirname, '../src/native/panvo_mac_speech.swift'), 'utf8');
+
+  // 1. Swift helper invariants: on-device recognition with server fallback, async emit queue, 1024-frame tap, first-audio ready
+  assert.ok(swiftSrc.includes('requiresOnDeviceRecognition = true'), 'Swift helper must enable on-device recognition when supported');
+  assert.ok(swiftSrc.includes('didFallbackToServer'), 'Swift helper must fall back to server recognition if on-device fails');
+  assert.ok(swiftSrc.includes('emitQueue'), 'Swift helper must emit stdout asynchronously off the CoreAudio real-time thread');
+  assert.ok(swiftSrc.includes('bufferSize: 1024'), 'Swift helper must use 1024-frame audio tap buffer');
+  assert.ok(swiftSrc.includes('firstAudioMs') && swiftSrc.includes('onDeviceUsed'), 'Swift helper ready event must report firstAudioMs and onDeviceUsed');
+
+  // 2. Renderer controller phase lifecycle: starting -> listening on ready, and accepts early partial during starting
+  let voiceListener = null;
+  const states = [];
+  const partials = [];
+  const ctrl = voiceRenderer.createVoiceController({
+    api: {
+      onAgentVoiceEvent: (cb) => { voiceListener = cb; return () => { voiceListener = null; }; },
+      agentVoiceCapabilities: async () => ({ ok: true, sttSupported: true }),
+      agentVoiceStart: async () => ({ ok: true, sessionId: 7 }),
+      agentVoiceStop: async () => ({ ok: true }),
+    },
+    getConfig: () => ({ voiceAutoSend: false }),
+    onPartialText: (txt) => partials.push(txt),
+    onStateChange: (st) => states.push({ mode: st.mode, phase: st.phase }),
+  });
+
+  await ctrl.toggleDictation();
+  assert.equal(ctrl.getState().mode, 'dictating');
+  assert.equal(ctrl.getState().phase, 'starting', 'must stay in starting phase until helper emits ready/audio');
+
+  // Early partial before ready must still be captured and advance phase to listening
+  voiceListener({ type: 'partial', sessionId: 7, text: '一二三' });
+  assert.equal(ctrl.getState().phase, 'listening');
+  assert.deepEqual(partials, ['一二三']);
+
+  await ctrl.stopAll();
+  assert.equal(ctrl.getState().phase, 'idle');
+
+  // Ready event transitions starting -> listening cleanly
+  await ctrl.toggleDictation();
+  assert.equal(ctrl.getState().phase, 'starting');
+  voiceListener({ type: 'ready', sessionId: 7 });
+  assert.equal(ctrl.getState().phase, 'listening');
+
+  ctrl.destroy();
+});

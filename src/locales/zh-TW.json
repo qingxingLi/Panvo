@@ -473,6 +473,8 @@
     "voiceInputTitle": "語音輸入（系統辨識）",
     "voiceCallTitle": "連續語音對話（自動斷句 · 開口打斷）",
     "voiceEndBtn": "結束",
+    "voiceStarting": "正在開啟麥克風，請稍候…",
+    "voiceCallStarting": "通話中 · 正在開啟麥克風…",
     "voiceListening": "正在聆聽… 停頓後自動傳送",
     "voiceCallListening": "通話中 · 請說話（停頓自動傳送）",
     "voiceCallThinking": "通話中 · AI 思考中（開口可打斷）",

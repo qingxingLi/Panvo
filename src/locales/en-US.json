@@ -473,6 +473,8 @@
     "voiceInputTitle": "Voice input (system speech)",
     "voiceCallTitle": "Continuous voice call (auto-send & barge-in)",
     "voiceEndBtn": "End",
+    "voiceStarting": "Starting microphone...",
+    "voiceCallStarting": "Voice call · Starting microphone...",
     "voiceListening": "Listening... auto-sends after pause",
     "voiceCallListening": "Voice call · Listening (auto-sends on pause)",
     "voiceCallThinking": "Voice call · Thinking (speak to interrupt)",

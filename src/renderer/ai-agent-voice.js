@@ -103,7 +103,7 @@
 
     const state = {
       mode: 'idle', // 'idle' | 'dictating' | 'call'
-      phase: 'idle', // 'idle' | 'listening' | 'thinking' | 'speaking'
+      phase: 'idle', // 'idle' | 'starting' | 'listening' | 'thinking' | 'speaking'
       level: 0,
       speakingMsgIdx: -1,
       partialText: '',
@@ -124,7 +124,9 @@
     const SILENCE_PUNCT_MS = 950;
     const MIN_SPEECH_MS = 280;
     const SPEECH_RMS_THRESHOLD = 0.028;
+    const STARTING_FALLBACK_MS = 2500;
     let endpointTimer = null;
+    let startingFallbackTimer = null;
     let speechStartedAt = 0;
     let lastVoiceActivityAt = 0;
     let currentSttSessionId = 0;
@@ -152,6 +154,22 @@
       if (endpointTimer) {
         clearTimeout(endpointTimer);
         endpointTimer = null;
+      }
+    }
+
+    function clearStartingFallbackTimer() {
+      if (startingFallbackTimer) {
+        clearTimeout(startingFallbackTimer);
+        startingFallbackTimer = null;
+      }
+    }
+
+    function markListeningReady() {
+      clearStartingFallbackTimer();
+      if (state.phase === 'starting') {
+        state.phase = 'listening';
+        lastVoiceActivityAt = Date.now();
+        emitState();
       }
     }
 
@@ -431,6 +449,7 @@
       if (committedInTurn) return;
       committedInTurn = true;
       clearEndpointTimer();
+      clearStartingFallbackTimer();
       const finalText = String(text || state.partialText || '').trim();
       sttStopPending = true;
       try { await api.agentVoiceStop?.(); } catch {}
@@ -461,6 +480,7 @@
     async function startListeningTurn() {
       const mySeq = ++listenStartSeq;
       clearEndpointTimer();
+      clearStartingFallbackTimer();
       clearResumeListenTimer();
       // Release WebAudio AEC mic stream before starting native STT to prevent macOS mic contention
       stopBargeInMonitor();
@@ -470,7 +490,7 @@
       currentSttSessionId = 0;
       state.partialText = '';
       state.level = 0;
-      state.phase = 'listening';
+      state.phase = 'starting';
       emitState();
 
       const res = await api.agentVoiceStart?.({ locale: getLocale() }).catch((err) => ({
@@ -480,6 +500,7 @@
       }));
       if (mySeq !== listenStartSeq || state.mode === 'idle') return false;
       if (!res?.ok) {
+        clearStartingFallbackTimer();
         state.mode = 'idle';
         state.phase = 'idle';
         stopBargeInMonitor();
@@ -488,6 +509,12 @@
         return false;
       }
       currentSttSessionId = Number(res.sessionId || 0);
+      if (state.phase === 'starting') {
+        startingFallbackTimer = setTimeout(() => {
+          startingFallbackTimer = null;
+          markListeningReady();
+        }, STARTING_FALLBACK_MS);
+      }
       return true;
     }
 
@@ -498,6 +525,7 @@
       }
       if (state.mode === 'dictating') {
         clearEndpointTimer();
+        clearStartingFallbackTimer();
         const text = String(state.partialText || '').trim();
         sttStopPending = true;
         try { await api.agentVoiceStop?.(); } catch {}
@@ -526,6 +554,7 @@
 
     async function stopAll() {
       clearEndpointTimer();
+      clearStartingFallbackTimer();
       clearResumeListenTimer();
       stopBargeInMonitor();
       stopSpeaking(false);
@@ -542,7 +571,12 @@
     function handleVoiceEvent(ev) {
       if (!ev || !ev.type) return;
       if (currentSttSessionId && ev.sessionId && ev.sessionId !== currentSttSessionId) return;
+      if (ev.type === 'ready') {
+        markListeningReady();
+        return;
+      }
       if (ev.type === 'level') {
+        if (state.phase === 'starting') markListeningReady();
         const rms = Math.max(0, Math.min(1, Number(ev.rms) || 0));
         state.level = rms;
         if (state.phase === 'listening' && rms >= SPEECH_RMS_THRESHOLD) {
@@ -554,7 +588,8 @@
         return;
       }
       if (ev.type === 'partial') {
-        if (state.phase !== 'listening' || committedInTurn) return;
+        if ((state.phase !== 'listening' && state.phase !== 'starting') || committedInTurn) return;
+        if (state.phase === 'starting') markListeningReady();
         const txt = String(ev.text || '').trim();
         state.partialText = txt;
         lastVoiceActivityAt = Date.now();
@@ -565,7 +600,8 @@
         return;
       }
       if (ev.type === 'final') {
-        if (state.phase !== 'listening' || committedInTurn) return;
+        if ((state.phase !== 'listening' && state.phase !== 'starting') || committedInTurn) return;
+        if (state.phase === 'starting') markListeningReady();
         const txt = String(ev.text || '').trim();
         if (txt) {
           state.partialText = txt;
@@ -580,6 +616,7 @@
       if (ev.type === 'error') {
         if (sttStopPending) return;
         clearEndpointTimer();
+        clearStartingFallbackTimer();
         stopBargeInMonitor();
         state.mode = 'idle';
         state.phase = 'idle';
@@ -591,7 +628,8 @@
       if (ev.type === 'stopped') {
         if (sttStopPending || committedInTurn) return;
         clearEndpointTimer();
-        if (state.mode === 'call' && state.phase === 'listening') {
+        clearStartingFallbackTimer();
+        if (state.mode === 'call' && (state.phase === 'listening' || state.phase === 'starting')) {
           const txt = String(state.partialText || ev.text || '').trim();
           if (txt) {
             commitUtteranceAndSubmit(txt);
@@ -600,7 +638,7 @@
             clearResumeListenTimer();
             resumeListenTimer = setTimeout(() => {
               resumeListenTimer = null;
-              if (state.mode === 'call' && state.phase === 'listening') startListeningTurn();
+              if (state.mode === 'call' && (state.phase === 'listening' || state.phase === 'starting')) startListeningTurn();
             }, 220);
           }
         } else if (state.mode === 'dictating') {

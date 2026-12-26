@@ -473,6 +473,8 @@
     "voiceInputTitle": "语音输入（系统识别）",
     "voiceCallTitle": "连续语音对话（自动断句 · 开口打断）",
     "voiceEndBtn": "结束",
+    "voiceStarting": "正在开启麦克风，请稍候…",
+    "voiceCallStarting": "通话中 · 正在开启麦克风…",
     "voiceListening": "正在听你说话… 停顿后自动发送",
     "voiceCallListening": "通话中 · 请说话（停顿自动发送）",
     "voiceCallThinking": "通话中 · AI 思考中（开口可打断）",

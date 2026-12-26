@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { sanitizePopHtml } = require('./utils');
 const { isLocalCmdUrl, isLocalCmdLoopbackUrl } = require('./local-cmd');
+const { AUDIO_THROTTLE_GRACE_MS, isTabAudioProtected } = require('./tab-sleep');
 
 function registerWindowsIpc(ctx) {
   ipcMain.handle('win:create', (e, url, siteKeyHint, opts) => {
@@ -118,18 +119,20 @@ function registerWindowsIpc(ctx) {
   });
   ipcMain.handle('win:hide-now', (e, ids, detach = false) => {
     const list = Array.isArray(ids) ? ids : [ids];
+    const now = Date.now();
     for (const id of list) {
       if (ctx.linkPreviewOwnerId === id) ctx.hideLinkPreview?.(true, id);
       const t = ctx.wins.get(id);
       if (t && t.view && !t._closed) {
         try {
           if (detach) t._closing = true;
+          if (t.visible) t.lastActiveAt = now;
           t.view.setVisible(false);
           t.visible = false;
           if (detach && ctx.win && !ctx.win.isDestroyed()) {
             try { ctx.win.contentView.removeChildView(t.view); } catch {}
           }
-          if ((detach || !t.aiManaged) && t.view.webContents && !t.view.webContents.isDestroyed()) {
+          if ((detach || (!t.aiManaged && !isTabAudioProtected(t, now, AUDIO_THROTTLE_GRACE_MS))) && t.view.webContents && !t.view.webContents.isDestroyed()) {
             t.view.webContents.setBackgroundThrottling(true);
           }
         } catch {}
@@ -338,9 +341,11 @@ function registerWindowsIpc(ctx) {
         ctx.closeUnpinnedExtPopup?.();
       }
       if (t.visible) {
+        const now = Date.now();
+        t.lastActiveAt = now;
         t.view.setVisible(false);
         t.visible = false;
-        if (!t.audible && !t.aiManaged) {
+        if (!t.aiManaged && !isTabAudioProtected(t, now, AUDIO_THROTTLE_GRACE_MS)) {
           try { t.view.webContents.setBackgroundThrottling(true); } catch {}
         }
       }
@@ -355,6 +360,7 @@ function registerWindowsIpc(ctx) {
     }
     const wasHidden = !t.visible;
     if (wasHidden) {
+      t.lastActiveAt = Date.now();
       t.view.setVisible(true);
       t.visible = true;
       try { t.view.webContents.setBackgroundThrottling(false); } catch {}
@@ -432,7 +438,8 @@ function registerWindowsIpc(ctx) {
     if (ctx.viewsHidden) {
       ctx.hideLinkPreview?.(true);
       ctx.closeUnpinnedExtPopup?.();
-      for (const t of ctx.wins.values()) { if (t.visible) { t.view.setVisible(false); t.visible = false; } }
+      const now = Date.now();
+      for (const t of ctx.wins.values()) { if (t.visible) { t.lastActiveAt = now; t.view.setVisible(false); t.visible = false; } }
     } else ctx.sendMain('relayout');
   });
   ipcMain.on('win:navigate', (e, id, text) => {

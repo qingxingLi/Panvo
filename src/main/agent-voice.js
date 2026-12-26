@@ -184,6 +184,8 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
     }
 
     activeProc = proc;
+    const startedAt = Date.now();
+    let firstPartialMs = -1;
     let maxRms = 0;
     let levelFrames = 0;
     let stderrTail = '';
@@ -205,10 +207,13 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
                 const r = Number(ev.rms) || 0;
                 if (r > maxRms) maxRms = r;
               } else if (ev.type === 'ready') {
-                console.info(`[agent-voice] ready sid=${sid} locale=${ev.locale || locale} rate=${ev.sampleRate || 0} ch=${ev.channels || 0} onDevice=${Boolean(ev.onDeviceSupported)}`);
+                console.info(`[agent-voice] ready sid=${sid} locale=${ev.locale || locale} rate=${ev.sampleRate || 0} ch=${ev.channels || 0} onDevice=${Boolean(ev.onDeviceSupported)} onDeviceUsed=${Boolean(ev.onDeviceUsed)} firstAudioMs=${ev.firstAudioMs ?? (Date.now() - startedAt)}`);
               } else if (ev.type === 'error') {
                 console.warn(`[agent-voice] error sid=${sid} code=${ev.code || ''} msg=${String(ev.message || '').slice(0, 240)}`);
               } else if ((ev.type === 'partial' || ev.type === 'final') && typeof ev.text === 'string') {
+                if (firstPartialMs < 0 && ev.text.trim()) {
+                  firstPartialMs = Date.now() - startedAt;
+                }
                 lastText = ev.text;
               }
               emitEvent({ ...ev, sessionId: sid });
@@ -234,7 +239,7 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
     proc.on('exit', (code) => {
       if (sid !== activeSessionId) return;
       activeProc = null;
-      console.info(`[agent-voice] exit sid=${sid} code=${code ?? 0} frames=${levelFrames} maxRms=${maxRms.toFixed(4)} textLen=${lastText.length}${stderrTail ? ' stderr=' + stderrTail : ''}`);
+      console.info(`[agent-voice] exit sid=${sid} code=${code ?? 0} frames=${levelFrames} maxRms=${maxRms.toFixed(4)} textLen=${lastText.length} firstPartialMs=${firstPartialMs}${stderrTail ? ' stderr=' + stderrTail : ''}`);
       emitEvent({ type: 'stopped', sessionId: sid, code: code ?? 0, text: lastText });
     });
 

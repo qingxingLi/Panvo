@@ -12,6 +12,7 @@ const { execFile } = require('child_process');
 const { createMcpManager, AI_PARTITION } = require('./main/mcp');
 const { isLocalCmdUrl, isLocalCmdLoopbackUrl, getLocalCmdRedirectUrl, startLocalCmdServer, stopLocalCmdServer } = require('./main/local-cmd');
 const { normalizeInputWith, sanitizePopHtml } = require('./main/utils');
+const { evaluateTabSleepTick } = require('./main/tab-sleep');
 const { normHostOf, rootDomainOf, resolveSiteKey } = require('./shared/site-key');
 const { decodeHtmlEntities, escapeHtmlAttr, parseNetscapeBookmarksHtml, buildProxyPacScriptWith } = require('./main/bookmarks-io');
 const logger = require('./main/logger');
@@ -716,54 +717,42 @@ app.whenReady().then(async () => {
   setTimeout(() => { ctx.syncBgMonitors(); ctx.pollGmailUnread(); ctx.pollGithubUnread(); ctx.pollOpenBilibiliUnread(); }, 3500).unref?.();
   setInterval(() => { ctx.pollGmailUnread(); ctx.pollGithubUnread(); }, 45000).unref?.();
   setInterval(() => ctx.pollOpenBilibiliUnread(), 25000).unref?.();
-  const deviceMemGB = os.totalmem() / (1024 ** 3);
-  const perfTier = deviceMemGB <= 9
-    ? { maxActive: 4, pressureIdleMs: 90000, memCeilingMB: 1800, gpuCeilingMB: 650 }
-    : deviceMemGB <= 18
-      ? { maxActive: 6, pressureIdleMs: 120000, memCeilingMB: 3000, gpuCeilingMB: 850 }
-      : { maxActive: 10, pressureIdleMs: 300000, memCeilingMB: 5200, gpuCeilingMB: 1200 };
   setInterval(() => {
-    if (ctx.store?.settings?.tabSleepEnabled === false) return;
     const now = Date.now();
-    const mins = Math.max(5, Number(ctx.store.settings.tabSleepMinutes) || 30);
-    const cutoff = now - mins * 60000;
-    let totalMemMB = 0, gpuMemMB = 0;
-    try {
-      for (const m of app.getAppMetrics()) {
-        const kb = (m.memory && (m.memory.workingSetSize || m.memory.privateBytes)) || 0;
-        const mb = kb / 1024;
-        totalMemMB += mb;
-        if (m.type === 'GPU') gpuMemMB += mb;
-      }
-    } catch {}
-    const underPressure = totalMemMB > perfTier.memCeilingMB || gpuMemMB > perfTier.gpuCeilingMB;
-    const wl = String(ctx.store.settings.tabSleepWhitelist || '').split(/[,，\s]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
-    const activeEntries = [];
-    for (const [id, t] of wins.entries()) {
-      if (t.view && !t.view.webContents.isDestroyed()) {
-        try {
-          if (!t.visible && id !== ctx.focusedId && !t.audible && !t.aiManaged) {
-            t.view.webContents.setBackgroundThrottling(true);
-          }
-        } catch {}
-      }
-      if (!t.sleeping && !t.aiManaged && t.url && !t.url.startsWith('about:') && !t.url.startsWith('data:')) {
-        activeEntries.push([id, t]);
+    const plan = evaluateTabSleepTick({
+      entries: wins.entries(),
+      focusedId: ctx.focusedId,
+      settings: ctx.store?.settings,
+      siteKeyOf: ctx.siteKeyOf,
+      now,
+    });
+    for (const id of plan.touchAudibleIds) {
+      const t = wins.get(id);
+      if (t) {
+        t.audible = true;
+        t.lastAudibleAt = now;
       }
     }
-    const overLimit = activeEntries.length > perfTier.maxActive;
-    const pressureCutoff = (overLimit || underPressure) ? (now - (underPressure ? Math.min(perfTier.pressureIdleMs, 60000) : perfTier.pressureIdleMs)) : 0;
-    const candidates = activeEntries
-      .filter(([id, t]) => id !== ctx.focusedId && !t.audible)
-      .sort((a, b) => (a[1].lastActiveAt || 0) - (b[1].lastActiveAt || 0));
+    for (const id of plan.touchActiveIds) {
+      const t = wins.get(id);
+      if (t) t.lastActiveAt = now;
+    }
+    for (const id of plan.toUnthrottleIds) {
+      const t = wins.get(id);
+      if (t?.view && !t.view.webContents.isDestroyed()) {
+        try { t.view.webContents.setBackgroundThrottling(false); } catch {}
+      }
+    }
+    for (const id of plan.toThrottleIds) {
+      const t = wins.get(id);
+      if (t?.view && !t.view.webContents.isDestroyed()) {
+        try { t.view.webContents.setBackgroundThrottling(true); } catch {}
+      }
+    }
     let sleptThisTick = 0;
-    for (const [id, t] of candidates) {
-      const effCutoff = (!t.visible && pressureCutoff) ? Math.max(cutoff, pressureCutoff) : cutoff;
-      const forceTrim = underPressure && !t.visible && sleptThisTick < 2 && (now - (t.lastActiveAt || 0) > 45000);
-      if ((t.lastActiveAt || 0) > effCutoff && !forceTrim) continue;
-      const host = ctx.siteKeyOf(t.url);
-      if (wl.some(w => host === w || host.endsWith('.' + w) || t.url.toLowerCase().includes(w))) continue;
-      if (t.view && !t.view.webContents.isDestroyed()) {
+    for (const id of plan.toSleepIds) {
+      const t = wins.get(id);
+      if (t?.view && !t.view.webContents.isDestroyed()) {
         t.sleepingUrl = t.url;
         t.sleepingTitle = t.title || '';
         t.sleepingFavicon = t.favicon || '';

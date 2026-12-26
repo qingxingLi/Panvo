@@ -127,13 +127,13 @@ body.dark #ai-agent-sidebar.running{
 
 /* Header with macOS Traffic Lights */
 .ag-head{
-  position:relative;z-index:3;
+  position:relative;z-index:5;
   display:flex;align-items:center;justify-content:space-between;gap:8px;
-  padding:10px 11px 10px 13px;flex:none;cursor:grab;user-select:none;
-  background:rgba(244,247,253,.56);
-  border-bottom:1px solid rgba(15,23,42,.07);
+  padding:9px 11px 4px 13px;flex:none;cursor:grab;user-select:none;
+  background:transparent;
+  border-bottom:0;
 }
-body.dark .ag-head{background:rgba(24,26,34,.68);border-bottom-color:rgba(255,255,255,.09)}
+body.dark .ag-head{background:transparent;border-bottom:0}
 #ai-agent-sidebar.dragging .ag-head{cursor:grabbing}
 #ai-agent-sidebar.tiled .ag-head{cursor:default}
 
@@ -169,57 +169,69 @@ body.dark .ag-head-status{color:rgba(245,245,247,.58)}
 .ag-head-set{flex:none}
 
 .ag-muse-dot{width:6px;height:6px;border-radius:50%;flex:none;background:#94a3b8}
+.ag-muse-dot.is-hidden{display:none}
 .ag-muse-dot.ready{background:#34c759;box-shadow:0 0 0 2.5px rgba(52,199,89,.16)}
 .ag-muse-dot.warn{background:#ff9500;box-shadow:0 0 0 2.5px rgba(255,149,0,.16)}
 .ag-muse-dot.busy{background:#007aff;animation:agDot 1s ease-in-out infinite}
 .ag-muse-status-txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
-/* Muse Hero Strip (Left Menu + Centered Compact Avatar + Right New Chat) */
+/* Muse Hero Strip (Floating Progressive Blur + Large Avatar + Overlapping Name Pill) */
 .ag-muse-hero-strip{
-  display:flex;align-items:center;justify-content:space-between;
-  padding:6px 12px;flex:none;position:relative;z-index:2;
-  border-bottom:1px solid rgba(0,0,0,.06);
+  position:absolute;top:0;left:0;right:0;z-index:4;
+  display:flex;align-items:flex-start;justify-content:space-between;
+  padding:2px 12px 16px;border-bottom:0;pointer-events:none;
   transition:padding .2s ease;
 }
-.ag-muse-hero-strip.is-empty{border-bottom-color:transparent}
+.ag-muse-hero-strip::before{
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(180deg,rgba(238,242,248,.92) 0%,rgba(238,242,248,.68) 54%,rgba(238,242,248,0) 100%);
+  backdrop-filter:blur(18px) saturate(1.6);-webkit-backdrop-filter:blur(18px) saturate(1.6);
+  mask-image:linear-gradient(180deg,#000 0%,#000 56%,transparent 100%);
+  -webkit-mask-image:linear-gradient(180deg,#000 0%,#000 56%,transparent 100%);
+}
+body.dark .ag-muse-hero-strip::before{
+  background:linear-gradient(180deg,rgba(20,22,29,.9) 0%,rgba(20,22,29,.64) 54%,rgba(20,22,29,0) 100%);
+}
+.ag-muse-hero-strip.is-empty::before{opacity:0}
 .ag-muse-hero-strip.is-empty .ag-muse-avatar-wrap{display:none}
-.ag-muse-hero-strip.compact-strip{padding:6px 12px}
-.ag-muse-hero-strip.compact-strip .ag-circle-btn{width:30px;height:30px;margin-top:0}
-.ag-muse-hero-strip.compact-strip .ag-muse-avatar-wrap{flex-direction:row;gap:7px}
-.ag-muse-hero-strip.compact-strip .ag-muse-avatar{width:32px;height:32px;border-radius:50%}
-.ag-muse-hero-strip.compact-strip .ag-muse-avatar .ag-robot-svg{width:28px;height:28px}
-.ag-muse-hero-strip.compact-strip .ag-muse-avatar .ag-custom-av-img{width:32px;height:32px;border-radius:50%}
-body.dark .ag-muse-hero-strip{border-bottom-color:rgba(255,255,255,.07)}
-body.dark .ag-muse-hero-strip.is-empty{border-bottom-color:transparent}
+.ag-muse-hero-strip .ag-circle-btn,
+.ag-muse-hero-strip .ag-muse-avatar-wrap{pointer-events:auto}
+.ag-muse-hero-strip .ag-circle-btn{margin-top:8px}
+.ag-muse-hero-strip.compact-strip .ag-circle-btn{width:34px;height:34px;margin-top:8px}
+.ag-muse-hero-strip.compact-strip .ag-muse-avatar-wrap{flex-direction:column;gap:0}
+.ag-muse-hero-strip.compact-strip .ag-muse-avatar{width:52px;height:52px;border-radius:50%}
+.ag-muse-hero-strip.compact-strip .ag-muse-avatar .ag-robot-svg{width:46px;height:46px}
+.ag-muse-hero-strip.compact-strip .ag-muse-avatar .ag-custom-av-img{width:100%;height:100%;border-radius:50%}
 .ag-circle-btn{
-  width:30px;height:30px;border-radius:999px;border:1px solid rgba(15,23,42,.1);
-  background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(241,245,252,.8));color:#1d1d1f;cursor:pointer;flex:none;
+  width:34px;height:34px;border-radius:999px;border:1px solid rgba(15,23,42,.1);
+  background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(241,245,252,.82));color:#1d1d1f;cursor:pointer;flex:none;
   display:inline-flex;align-items:center;justify-content:center;
-  box-shadow:0 2px 8px rgba(15,23,42,.06),inset 0 1px 0 #fff;
+  box-shadow:0 3px 10px rgba(15,23,42,.07),inset 0 1px 0 #fff;
   transition:background .16s,transform .18s cubic-bezier(.22,1.2,.36,1),box-shadow .16s;
 }
-.ag-circle-btn:hover{background:linear-gradient(180deg,#fff,rgba(246,249,255,.94));transform:translateY(-1px) scale(1.03);box-shadow:0 4px 12px rgba(15,23,42,.09),inset 0 1px 0 #fff}
+.ag-circle-btn:hover{background:linear-gradient(180deg,#fff,rgba(246,249,255,.94));transform:translateY(-1px) scale(1.03);box-shadow:0 5px 14px rgba(15,23,42,.1),inset 0 1px 0 #fff}
 .ag-circle-btn:active{transform:scale(.93)}
 .ag-circle-btn.on{background:linear-gradient(180deg,#1a8cff,#0070e6);color:#fff;border-color:rgba(255,255,255,.28);box-shadow:0 4px 14px rgba(0,122,255,.28),inset 0 1px .5px rgba(255,255,255,.45)}
 body.dark .ag-circle-btn{background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.08));border-color:rgba(255,255,255,.16);color:#f5f5f7;box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
 body.dark .ag-circle-btn:hover{background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.12))}
 
-.ag-muse-avatar-wrap{display:flex;flex-direction:column;align-items:center;gap:2px}
+.ag-muse-avatar-wrap{display:flex;flex-direction:column;align-items:center;gap:0}
 .ag-muse-avatar{
-  width:32px;height:32px;border-radius:50%;overflow:hidden;
+  width:52px;height:52px;border-radius:50%;overflow:hidden;
   display:inline-flex;align-items:center;justify-content:center;
   background:#ffffff;
-  border:1px solid rgba(0,0,0,.08);
-  box-shadow:0 1px 4px rgba(0,0,0,.06);
+  border:1.5px solid rgba(255,255,255,.92);
+  box-shadow:0 4px 14px rgba(15,23,42,.09),0 0 0 1px rgba(15,23,42,.05);
   color:#007aff;
   transition:transform .2s cubic-bezier(.22,1.2,.36,1),width .2s ease,height .2s ease;
 }
 body.dark .ag-muse-avatar{
   background:linear-gradient(145deg,#2a303c 0%,#1c212b 100%);
-  border-color:rgba(255,255,255,.12);
+  border-color:rgba(255,255,255,.16);
+  box-shadow:0 6px 16px rgba(0,0,0,.35),0 0 0 1px rgba(255,255,255,.08);
 }
 .ag-muse-avatar:hover{transform:scale(1.04)}
-.ag-muse-avatar .ag-robot-svg{width:28px;height:28px}
+.ag-muse-avatar .ag-robot-svg{width:46px;height:46px}
 .ag-muse-avatar .ag-custom-av-img{
   width:100%;height:100%;border-radius:50%;object-fit:cover;
 }
@@ -229,11 +241,16 @@ body.dark .ag-muse-avatar{
   box-shadow:0 6px 16px rgba(0,122,255,.24);
 }
 .ag-muse-name-pill{
-  padding:2px 11px;border-radius:999px;font-size:12px;font-weight:600;
-  background:#ffffff;color:var(--ink,#111114);border:1px solid rgba(0,0,0,.08);
-  box-shadow:0 1px 4px rgba(0,0,0,.05);
+  position:relative;z-index:2;margin-top:-11px;
+  display:inline-flex;align-items:center;gap:4px;
+  padding:2px 10px;border-radius:999px;font-size:11.5px;font-weight:600;line-height:1.3;
+  max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  background:rgba(255,255,255,.94);color:var(--ink,#111114);
+  border:1px solid rgba(15,23,42,.08);
+  box-shadow:0 2px 8px rgba(15,23,42,.07);
 }
-body.dark .ag-muse-name-pill{background:#262a35;color:#e2e8f0;border-color:rgba(255,255,255,.1)}
+.ag-muse-name-txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.dark .ag-muse-name-pill{background:rgba(38,42,53,.94);color:#e2e8f0;border-color:rgba(255,255,255,.12);box-shadow:0 2px 8px rgba(0,0,0,.32)}
 
 .ag-icon-btn{
   width:27px;height:27px;border-radius:999px;border:0;
@@ -385,7 +402,7 @@ body.dark .ag-confirm-btn.danger{background:#ff453a;border-color:transparent;col
    3. Awakening (Welcome + Prompts) & Dynamic Message Stream
    ========================================================================== */
 .ag-messages{
-  flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:10px 14px 16px;
+  flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:82px 14px 16px;
   margin-inline-end:4px;
   display:flex;flex-direction:column;gap:12px;
   overflow-wrap:anywhere;word-break:break-word;
@@ -393,6 +410,7 @@ body.dark .ag-confirm-btn.danger{background:#ff453a;border-color:transparent;col
   overflow-anchor:none;
   -webkit-overflow-scrolling:touch;
 }
+.ag-body:has(.ag-muse-hero-strip.is-empty) .ag-messages{padding-top:46px}
 .ag-messages::-webkit-scrollbar{width:5px}
 .ag-messages::-webkit-scrollbar-thumb{background:rgba(0,0,0,.16);border-radius:999px}
 body.dark .ag-messages::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16)}

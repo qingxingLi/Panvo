@@ -294,26 +294,25 @@
     const avKind = cfg.assistantAvatar || 'robot';
     const isCustomImg = typeof avKind === 'string' && avKind.startsWith('data:image/');
 
-    const headTitle = host.querySelector('.ag-head-title');
-    if (headTitle) headTitle.textContent = name;
+    const nameTxt = host.querySelector('.ag-muse-name-txt');
+    if (nameTxt) nameTxt.textContent = name;
 
-    const statusWrap = host.querySelector('.ag-head-status');
+    const namePill = host.querySelector('.ag-muse-name-pill');
     const statusDot = host.querySelector('.ag-muse-dot');
-    const statusTxt = host.querySelector('.ag-muse-status-txt');
     const showStatus = state.running || isKeyMissing();
-    if (statusWrap) statusWrap.classList.toggle('is-hidden', !showStatus);
     if (statusDot) {
+      statusDot.classList.toggle('is-hidden', !showStatus);
       statusDot.classList.toggle('busy', state.running);
       statusDot.classList.toggle('warn', !state.running && isKeyMissing());
       statusDot.classList.toggle('ready', !state.running && !isKeyMissing());
     }
-    if (statusTxt) {
+    if (namePill) {
       if (state.running) {
-        statusTxt.textContent = tr('agent.museStatusRunning', { name });
+        namePill.title = tr('agent.museStatusRunning', { name });
       } else if (isKeyMissing()) {
-        statusTxt.textContent = tr('agent.configUnconfigured');
+        namePill.title = tr('agent.configUnconfigured');
       } else {
-        statusTxt.textContent = '';
+        namePill.title = name;
       }
     }
 
@@ -1168,14 +1167,6 @@
             <svg viewBox="0 0 12 12"><path d="M2.8 9.2V4.9L7.1 9.2H2.8ZM9.2 2.8V7.1L4.9 2.8H9.2Z" fill="currentColor"/></svg>
           </button>
         </div>
-        <div class="ag-head-center">
-          <span class="ag-head-title">${escHtml(tr('agent.title'))}</span>
-          <span class="ag-head-status is-hidden"><span class="ag-muse-dot ready"></span><span class="ag-muse-status-txt"></span></span>
-        </div>
-        <div style="display:flex;align-items:center;gap:2px;">
-          <button type="button" class="ag-icon-btn" id="ag-btn-export" title="${escHtml(tr('agent.exportMdTitle'))}">${U.uiIcon('export')}</button>
-          <button type="button" class="ag-icon-btn ag-head-set" id="ag-btn-settings" title="${escHtml(tr('agent.settings'))}">${U.uiIcon('settings')}</button>
-        </div>
       </div>
       <div class="ag-stage">
         <div class="ag-sessions">
@@ -1209,6 +1200,7 @@
               <button type="button" class="ag-circle-btn" id="ag-btn-menu" title="${escHtml(tr('agent.history'))}">${U.uiIcon('menu')}</button>
               <div class="ag-muse-avatar-wrap">
                 <div class="ag-muse-avatar" id="ag-muse-avatar">${U.robotHeroSvg?.() || U.avatarSvg('robot')}</div>
+                <div class="ag-muse-name-pill"><span class="ag-muse-dot is-hidden"></span><span class="ag-muse-name-txt">${escHtml(tr('agent.title'))}</span></div>
               </div>
               <button type="button" class="ag-circle-btn" id="ag-btn-new-quick" title="${escHtml(tr('agent.newChat'))}">${U.uiIcon('new')}</button>
             </div>
@@ -1552,11 +1544,6 @@
       if (!m) return;
       await api.agentSaveConfig?.({ model: m }).catch(() => null);
       await refreshConfig();
-    });
-
-    host.querySelector('#ag-btn-export')?.addEventListener('click', handleExportMarkdown);
-    host.querySelector('#ag-btn-settings')?.addEventListener('click', () => {
-      api.agentPanelAction?.('open-settings');
     });
 
     const input = host.querySelector('#ag-input');
@@ -2074,26 +2061,32 @@
       const showBar = vst.mode === 'dictating' || vst.mode === 'call';
       if (bar) {
         bar.classList.toggle('open', showBar);
+        bar.classList.toggle('phase-starting', vst.phase === 'starting');
         bar.classList.toggle('phase-listening', vst.phase === 'listening');
         bar.classList.toggle('phase-speaking', vst.phase === 'speaking');
       }
       if (lbl && showBar) {
         if (vst.mode === 'call') {
-          if (vst.phase === 'listening') lbl.textContent = tr('agent.voiceCallListening');
+          if (vst.phase === 'starting') lbl.textContent = tr('agent.voiceCallStarting');
+          else if (vst.phase === 'listening') lbl.textContent = tr('agent.voiceCallListening');
           else if (vst.phase === 'thinking') lbl.textContent = tr('agent.voiceCallThinking');
           else if (vst.phase === 'speaking') lbl.textContent = tr('agent.voiceCallSpeaking');
           else lbl.textContent = tr('agent.voiceCallTitle');
         } else {
-          lbl.textContent = tr('agent.voiceListening');
+          lbl.textContent = vst.phase === 'starting' ? tr('agent.voiceStarting') : tr('agent.voiceListening');
         }
       }
       if (eq && showBar) {
-        const lvl = Math.min(1, Math.max(0, Number(vst.level) || 0));
-        const mults = [0.6, 1.0, 0.85, 0.5];
-        eq.querySelectorAll('i').forEach((el, i) => {
-          const h = Math.round(4 + lvl * 10 * mults[i % mults.length]);
-          el.style.height = `${Math.max(4, Math.min(14, h))}px`;
-        });
+        if (vst.phase === 'starting') {
+          eq.querySelectorAll('i').forEach((el) => { el.style.height = '4px'; });
+        } else {
+          const lvl = Math.min(1, Math.max(0, Number(vst.level) || 0));
+          const mults = [0.6, 1.0, 0.85, 0.5];
+          eq.querySelectorAll('i').forEach((el, i) => {
+            const h = Math.round(4 + lvl * 10 * mults[i % mults.length]);
+            el.style.height = `${Math.max(4, Math.min(14, h))}px`;
+          });
+        }
       }
     };
     if (!voiceCtrl && window.PanvoAgentVoice?.createVoiceController) {
