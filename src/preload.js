@@ -135,6 +135,7 @@ contextBridge.exposeInMainWorld('api', {
   downloadResume: id => ipcRenderer.invoke('download:resume', id),
   downloadCancel: id => ipcRenderer.invoke('download:cancel', id),
   downloadOpen: p => ipcRenderer.invoke('download:open', p),
+  downloadFileIcon: p => ipcRenderer.invoke('download:file-icon', p),
   downloadRemove: (id, deleteFile) => ipcRenderer.invoke('download:remove', id, !!deleteFile),
   downloadClear: () => ipcRenderer.invoke('download:clear'),
   onWins: fn => ipcRenderer.on('wins', (e, d) => fn(d)),

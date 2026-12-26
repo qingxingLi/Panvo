@@ -143,7 +143,8 @@ try {
   }
 } catch (e) { console.error('data migrate', e); }
 app.commandLine.appendSwitch('enable-features', 'OverscrollHistoryNavigation,ParallelDownloading');
-app.commandLine.appendSwitch('enable-quic');
+// Disable QUIC/HTTP3 to avoid ERR_QUIC_PROTOCOL_ERROR and UDP handshake stalls on proxied/VM networks
+app.commandLine.appendSwitch('disable-quic');
 app.commandLine.appendSwitch('disk-cache-size', String(384 * 1024 * 1024));
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 if (process.platform !== 'win32') app.commandLine.appendSwitch('enable-zero-copy');

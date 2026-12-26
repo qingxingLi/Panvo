@@ -367,6 +367,8 @@ function createWindowSurface(deps) {
       if (!t || !t.aiManaged || t._closed) continue;
       const wc = t.view?.webContents && !t.view.webContents.isDestroyed() ? t.view.webContents : null;
       const url = typeof logicalUrlOf === 'function' ? logicalUrlOf(t, wc) : (t.url || 'about:blank');
+      const isBlank = !url || url === 'about:blank';
+      if (isBlank && !t.aiAlias) continue;
       const title = (wc && typeof wc.getTitle === 'function' && wc.getTitle()) || t.title || '';
       const desktopBounds = isValidBounds(t.aiDesktopBounds) ? { ...t.aiDesktopBounds } : null;
       list.push({

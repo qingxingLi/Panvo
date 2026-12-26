@@ -1260,14 +1260,16 @@ function settingsPane(){
     </div>
     <div class="set-sec">${esc(t('settings.about.secUpdates'))}</div>
     <div class="setgroup">
-      <div class="setrow">
-        <span class="set-lbl">${esc(t('settings.about.versionUpdate'))}</span>
+      <div class="setrow" id="upd-main-row">
+        <div class="set-lbl-col">
+          <span class="set-lbl">${esc(t('settings.about.versionUpdate'))}</span>
+          <span class="set-val" id="upd-status-txt" style="max-width:none;text-align:start"></span>
+        </div>
         <div class="sp"></div>
-        <div class="set-ctl" style="gap:8px">
-          <span class="set-val" id="upd-status-txt" style="max-width:220px"></span>
-          <button class="btn sm pri" id="set-download-upd" style="display:none">${esc(t('settings.about.goDownload'))}</button>
-          <button class="btn sm" id="set-cur-notes">${esc(t('settings.about.currentReleaseNotes'))}</button>
-          <button class="btn sm" id="set-check-upd">${esc(t('settings.about.checkUpdates'))}</button>
+        <div class="set-ctl" style="gap:8px;flex-wrap:wrap;justify-content:flex-end">
+          <button class="btn sm pri" id="set-download-upd" style="display:none;white-space:nowrap">${esc(t('settings.about.goDownload'))}</button>
+          <button class="btn sm" id="set-cur-notes" style="white-space:nowrap">${esc(t('settings.about.currentReleaseNotes'))}</button>
+          <button class="btn sm" id="set-check-upd" style="white-space:nowrap">${esc(t('settings.about.checkUpdates'))}</button>
         </div>
       </div>
       <div class="setrow" id="upd-notes-row" style="display:none;align-items:flex-start">

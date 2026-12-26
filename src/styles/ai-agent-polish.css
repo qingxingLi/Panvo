@@ -408,7 +408,7 @@ body.dark .ag-prompt-card:hover{
 .ag-prompt-title{font-size:13.5px;font-weight:600;line-height:1.3;color:var(--ink,#111114)}
 .ag-prompt-desc{font-size:12px;line-height:1.42;color:var(--muted,rgba(17,17,20,.58))}
 body.dark .ag-prompt-title{color:#f8fafc}
-body.dark .ag-prompt-desc{color:rgba(226,232,240,.7)}
+body.dark .ag-prompt-desc{color:rgba(226,232,240,.76)}
 
 /* Message Bubble Spacing & Readability — Skeuomorphic Keycap Style */
 .ag-msg.user .ag-bubble{
@@ -445,7 +445,7 @@ body.dark .ag-msg.user .ag-bubble{
 }
 .ag-msg.assistant .ag-bubble{
   width:100%;max-width:100%;box-sizing:border-box;
-  padding:10px 15px;
+  padding:12px 16px;
   border-radius:19px;
   background:linear-gradient(180deg,#ffffff 0%,#f0f2f6 100%);
   border:1.5px solid rgba(15,23,42,.14);
@@ -455,7 +455,8 @@ body.dark .ag-msg.user .ag-bubble{
     inset 0 -2px 0 rgba(15,23,42,.07),
     0 2px 4px rgba(15,23,42,.08),
     0 10px 22px -10px rgba(15,23,42,.18);
-  line-height:1.62;
+  line-height:1.72;
+  letter-spacing:0.015em;
 }
 body.dark .ag-msg.assistant .ag-bubble{
   background:linear-gradient(180deg,#3a404f 0%,#262b36 100%);
@@ -502,9 +503,11 @@ body.dark .ag-send-btn:not(.stop):disabled{
 @media (prefers-reduced-motion:reduce){
   .ag-msg.user .ag-bubble{animation:none!important}
 }
-.ag-bubble p{margin:0 0 7px}
+.ag-bubble p{margin:0 0 11px}
 .ag-bubble p:last-child{margin-bottom:0}
-.ag-bubble .ag-md-h{margin:8px 0 4px;font-size:13.5px;font-weight:600;letter-spacing:-.01em}
+.ag-bubble ul,.ag-bubble ol{margin:6px 0 11px;padding-inline-start:19px}
+.ag-bubble li{margin:4px 0}
+.ag-bubble .ag-md-h{margin:12px 0 6px;font-size:13.5px;font-weight:600;letter-spacing:0}
 
 /* Code Block & Header Polish */
 .ag-code-wrap{
@@ -619,7 +622,7 @@ body.dark .ag-think-body{color:rgba(226,232,240,.78);border-top-color:rgba(167,1
 body.dark .ag-act-btn{color:rgba(203,213,225,.72)}
 body.dark .ag-stopped-tag{color:rgba(203,213,225,.66)}
 body.dark .ag-err-box{background:rgba(239,68,68,.2);border-color:rgba(248,113,113,.34);color:#fecaca}
-body.dark .ag-input::placeholder{color:rgba(203,213,225,.48)}
+body.dark .ag-input::placeholder{color:rgba(203,213,225,.62)}
 
 /* RTL Mirroring inside Standalone Agent Panel (agent-panel.html does not load i18n-layout.css) */
 html[dir="rtl"] .ag-model-pop{transform-origin:bottom right}
@@ -1403,91 +1406,105 @@ body.dark .ag-call-caption{color:rgba(226,232,240,.76)}
 
 .ag-call-dock{
   display:flex;
-  align-items:flex-start;
+  align-items:center;
   justify-content:center;
-  gap:26px;
-  padding-top:8px;
+  gap:28px;
+  padding-top:10px;
 }
 .ag-call-act{
   display:flex;
   flex-direction:column;
   align-items:center;
-  gap:7px;
+  gap:8px;
   border:0;
   background:transparent;
   color:inherit;
   cursor:pointer;
   padding:0;
-  min-width:60px;
-  transition:opacity .15s ease,transform .14s ease;
+  min-width:62px;
+  transition:opacity .15s ease;
 }
 .ag-call-act:disabled{
-  opacity:.36;
+  opacity:.38;
   cursor:not-allowed;
 }
 .ag-call-act-ico{
-  width:52px;
-  height:52px;
+  width:62px;
+  height:62px;
   border-radius:50%;
   display:inline-flex;
   align-items:center;
   justify-content:center;
-  border:1px solid rgba(15,23,42,.1);
-  background:rgba(255,255,255,.92);
-  color:var(--ink,#111114);
-  box-shadow:0 6px 18px rgba(15,23,42,.08),inset 0 1px 0 #fff;
-  transition:background .15s ease,color .15s ease,border-color .15s ease,transform .14s ease,box-shadow .15s ease;
+  border:0;
+  background:rgba(15,23,42,.08);
+  backdrop-filter:blur(22px) saturate(1.4);
+  -webkit-backdrop-filter:blur(22px) saturate(1.4);
+  color:#111114;
+  box-shadow:none;
+  transition:background .16s ease,color .16s ease,transform .14s cubic-bezier(.22,1,.36,1),filter .14s ease;
+}
+.ag-call-act-ico svg{
+  width:24px;
+  height:24px;
+  stroke-width:2;
 }
 body.dark .ag-call-act-ico{
-  background:rgba(255,255,255,.11);
-  border-color:rgba(255,255,255,.14);
-  color:#f5f5f7;
-  box-shadow:0 8px 22px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.12);
+  background:rgba(255,255,255,.16);
+  border:0;
+  color:#ffffff;
+  box-shadow:none;
 }
 .ag-call-act:hover:not(:disabled) .ag-call-act-ico{
-  transform:translateY(-1.5px);
+  background:rgba(15,23,42,.13);
+}
+body.dark .ag-call-act:hover:not(:disabled) .ag-call-act-ico{
+  background:rgba(255,255,255,.24);
 }
 .ag-call-act:active:not(:disabled) .ag-call-act-ico{
-  transform:scale(.94);
+  transform:scale(.92);
 }
 .ag-call-act.is-muted .ag-call-act-ico{
-  background:rgba(245,158,11,.16);
-  border-color:rgba(245,158,11,.4);
-  color:#d97706;
+  background:#1d1d1f;
+  color:#ffffff;
 }
 body.dark .ag-call-act.is-muted .ag-call-act-ico{
-  background:rgba(245,158,11,.24);
-  border-color:rgba(251,191,36,.45);
-  color:#fbbf24;
+  background:#ffffff;
+  color:#111114;
 }
 .ag-call-act.is-ready .ag-call-act-ico{
-  background:rgba(10,132,255,.14);
-  border-color:rgba(10,132,255,.36);
-  color:#0a84ff;
+  background:#0a84ff;
+  color:#ffffff;
 }
 body.dark .ag-call-act.is-ready .ag-call-act-ico{
-  background:rgba(10,132,255,.24);
-  border-color:rgba(96,165,250,.45);
-  color:#60a5fa;
+  background:#0a84ff;
+  color:#ffffff;
 }
 .ag-call-act.hangup .ag-call-act-ico{
-  width:58px;
-  height:58px;
-  border-color:rgba(255,255,255,.24);
-  background:linear-gradient(180deg,#ff4d42 0%,#e02424 100%);
-  color:#fff;
-  box-shadow:0 10px 24px rgba(224,36,36,.36),inset 0 1px 0 rgba(255,255,255,.3);
+  width:62px;
+  height:62px;
+  border:0;
+  background:#ff3b30;
+  color:#ffffff;
+  box-shadow:none;
 }
-.ag-call-act.hangup:hover .ag-call-act-ico{
-  background:linear-gradient(180deg,#ff5c52 0%,#dc2626 100%);
-  box-shadow:0 12px 28px rgba(224,36,36,.46),inset 0 1px 0 rgba(255,255,255,.34);
+.ag-call-act.hangup .ag-call-act-ico svg{
+  width:26px;
+  height:26px;
+}
+.ag-call-act.hangup:hover:not(:disabled) .ag-call-act-ico{
+  background:#ff453a;
+}
+.ag-call-act.hangup:active:not(:disabled) .ag-call-act-ico{
+  background:#d93025;
 }
 .ag-call-act-lbl{
-  font-size:11.5px;
-  font-weight:500;
-  color:var(--muted,rgba(17,17,20,.66));
+  font-size:12px;
+  font-weight:400;
+  letter-spacing:.01em;
+  line-height:1.2;
+  color:rgba(17,17,20,.78);
 }
-body.dark .ag-call-act-lbl{color:rgba(226,232,240,.72)}
+body.dark .ag-call-act-lbl{color:rgba(255,255,255,.88)}
 
 @media (prefers-reduced-motion:reduce){
   .ag-call-screen,

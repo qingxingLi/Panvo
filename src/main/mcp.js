@@ -3724,16 +3724,25 @@ function createMcpManager(deps) {
             if (!wc.isDestroyed() && typeof wc.capturePage === 'function') {
               logger.warn('mcp', 'Page.captureScreenshot timed out or failed after retry, falling back to capturePage', { winId: id, error: String(lastErr?.message || lastErr) });
               const img = await withMuseHudHidden(wc, () => wc.capturePage());
+              const imgSz = typeof img?.getSize === 'function' ? img.getSize() : { width: 0, height: 0 };
               const buf = format === 'png' ? img.toPNG() : img.toJPEG(quality);
               fallback = 'capturePage';
               perf.shotFallback = 'capturePage';
-              return { data: buf.toString('base64') };
+              return { data: buf.toString('base64'), width: imgSz.width || 0, height: imgSz.height || 0 };
             }
             throw lastErr;
           };
+          const readViewport = async () => {
+            let v = await cdpEval(wc, '({ width: window.innerWidth || 0, height: window.innerHeight || 0, devicePixelRatio: window.devicePixelRatio || 1 })', false, id)
+              .catch(() => null);
+            if ((!v || !v.width || !v.height) && !wc.isDestroyed() && typeof wc.executeJavaScript === 'function') {
+              v = await wc.executeJavaScript('({ width: window.innerWidth || 0, height: window.innerHeight || 0, devicePixelRatio: window.devicePixelRatio || 1 })', true)
+                .catch(() => null);
+            }
+            return v || { width: 0, height: 0, devicePixelRatio: 1 };
+          };
           const [vp, shot] = await Promise.all([
-            cdpEval(wc, '({ width: window.innerWidth || 0, height: window.innerHeight || 0, devicePixelRatio: window.devicePixelRatio || 1 })', false, id)
-              .catch(() => ({ width: 0, height: 0, devicePixelRatio: 1 })),
+            readViewport(),
             captureShot(),
           ]);
           perf.shotMs = Date.now() - tShot;
@@ -3741,8 +3750,8 @@ function createMcpManager(deps) {
           const dpr = Number(vp?.devicePixelRatio) || 1;
           const vpW = Number(vp?.width) || 0;
           const vpH = Number(vp?.height) || 0;
-          let width = vpW ? Math.round(vpW * dpr) : 0;
-          let height = vpH ? Math.round(vpH * dpr) : 0;
+          let width = Number(shot?.width) || (vpW ? Math.round(vpW * dpr) : 0);
+          let height = Number(shot?.height) || (vpH ? Math.round(vpH * dpr) : 0);
           if ((!width || !height || args.fullPage) && nativeImage && typeof nativeImage.createFromBuffer === 'function' && shot?.data) {
             try {
               const sz = nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64')).getSize();
@@ -4676,11 +4685,28 @@ function createMcpManager(deps) {
 
   async function restoreActiveAiWindows(viewportOverride = null) {
     const items = windowSurface.getRestorableActiveWindows(viewportOverride);
+    const museCfg = getStore?.()?.settings?.museAssistant || null;
+    const hasMuseExt = typeof deps.findMuseExtension === 'function'
+      ? Boolean(deps.findMuseExtension())
+      : Boolean(museCfg && museCfg.enabled && museCfg.extensionId);
+    const keptItems = [];
+    let pruned = false;
     const restored = [];
     for (const item of items) {
-      if (!item || !item.url) continue;
+      const rawUrl = String(item?.url || '').trim();
+      const isBlank = !rawUrl || rawUrl === 'about:blank';
+      const isMuseItem = item?.clientId === 'muse' || item?.clientId === 'ext_bridge';
+      if (isBlank && !item?.alias) {
+        pruned = true;
+        continue;
+      }
+      if (isMuseItem && !hasMuseExt) {
+        pruned = true;
+        continue;
+      }
+      keptItems.push(item);
       if (item.alias && resolveWinId(item.alias) !== null) continue;
-      const targetUrl = validateAiUrl(item.url || 'about:blank');
+      const targetUrl = validateAiUrl(rawUrl || 'about:blank');
       const part = item.partition || AI_PARTITION;
       const ownerClientId = item.clientId || 'default';
       const ownerClientName = item.clientName || '主令牌';
@@ -4718,6 +4744,13 @@ function createMcpManager(deps) {
         ownerColor,
       });
       restored.push({ winId, alias: t.aiAlias || null, url: targetUrl, location: loc, rendering: !!t.aiRendering, desktopBounds: t.aiDesktopBounds || null });
+    }
+    if (pruned) {
+      try {
+        const cfg = getConfig();
+        cfg.activeAiWindows = keptItems.slice(0, 20);
+        saveStore();
+      } catch {}
     }
     if (restored.length) sendState();
     return { ok: true, restoredCount: restored.length, windows: restored };

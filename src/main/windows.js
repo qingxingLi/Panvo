@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, WebContentsView, webFrameMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, ShareMenu, Notification } = require('electron');
+const { app, BrowserWindow, WebContentsView, webFrameMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, ShareMenu, Notification, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -15,6 +15,7 @@ const { initMuseDrawer, createMuseUnreadTracker, diffMuseAppendedMessages } = re
 const { shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay } = require('./anti-bot');
 const { AUDIO_THROTTLE_GRACE_MS, isTabAudioProtected } = require('./tab-sleep');
 const { resolveDefaultFontSize } = require('./sessions');
+const { createWinModWatch } = require('./win-mod-watch');
 
 const SRC_DIR = path.join(__dirname, '..');
 const CONNECT_TIMEOUT_MS = 15000;
@@ -40,6 +41,10 @@ function normalizeHexColor(raw) {
     return `#${toHex(m[1])}${toHex(m[2])}${toHex(m[3])}`;
   }
   return '';
+}
+
+function themeColorPrefKey() {
+  return nativeTheme.shouldUseDarkColors ? 'lastThemeColorDark' : 'lastThemeColorLight';
 }
 
 function describeLoadError(code, desc, opts = {}) {
@@ -311,9 +316,10 @@ function initWindows(ctx) {
     try { if (typeof wc.setZoomMode === 'function') wc.setZoomMode('isolated'); } catch {}
     const initZoom = isAi ? 1 : (pref.zoom || 1);
     const initHiddenGateway = !!opts?.hiddenGateway || isLocalCmdUrl(url) || isLocalCmdLoopbackUrl(url);
+    const savedThemeColor = (!isAi && !isIncog && initialKey) ? normalizeHexColor(pref[themeColorPrefKey()]) : '';
     const t = {
       view, wcId: wc.id, url: String(url || ''), title: isAi ? 'AI 协同窗口' : '新窗口', favicon: '', loading: false, canBack: false, canFwd: false,
-      themeColor: '', _metaThemeColor: '', _sampledBgColor: '',
+      themeColor: savedThemeColor, _metaThemeColor: '', _sampledBgColor: '',
       zoom: initZoom, effectiveZoom: initZoom, autoFit: isAi ? true : (pref.autoFit !== false),
       aiNormalZoom: 1, aiAutoFit: true, pipContentW: 0,
       muted: isAi ? false : !!pref.muted, audible: false, lastAudibleAt: 0,
@@ -328,7 +334,9 @@ function initWindows(ctx) {
       t._museHudActiveUntil = Date.now() + 8000;
     }
     view.setBorderRadius(12); // 与渲染层内嵌网页卡片圆角（12px）严格同心对齐
-    try { view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#18191d' : '#ffffff'); } catch {}
+    const initNativeBg = savedThemeColor || (nativeTheme.shouldUseDarkColors ? '#18191d' : '#ffffff');
+    t._lastNativeBg = initNativeBg;
+    try { view.setBackgroundColor(initNativeBg); } catch {}
     try { ctx.win.contentView.addChildView(view, 0); } catch { ctx.win.contentView.addChildView(view); }
     ctx.lastWinOrderKey = '';
     raiseSystemOverlays();
@@ -434,22 +442,31 @@ function initWindows(ctx) {
     wc.on('did-stop-loading', () => {
       clearLoadWatch();
       t.loading = false;
-      if (!t.visible && !t.aiManaged && !isTabAudioProtected(t, Date.now(), AUDIO_THROTTLE_GRACE_MS)) { try { wc.setBackgroundThrottling(true); } catch {} }
+      if (process.platform !== 'win32' && !t.visible && !t.aiManaged && !isTabAudioProtected(t, Date.now(), AUDIO_THROTTLE_GRACE_MS)) { try { wc.setBackgroundThrottling(true); } catch {} }
       sync();
     });
     wc.on('dom-ready', () => {
+      if (!t._navDomReadyAt) t._navDomReadyAt = Date.now();
       if (t.aiManaged) syncAiPipWheelGuard(t);
+      samplePageBgColor(t);
     });
     wc.on('did-frame-finish-load', () => {
       if (t.aiManaged) syncAiPipWheelGuard(t);
     });
-    const applyPageTint = (tab) => {
+    const applyPageTint = (tab, forceClear = false) => {
       if (!tab || tab._closed || tab.sleeping) return;
       const rawUrl = String(tab.url || '');
       const skip = !rawUrl || /^(?:about|data|chrome-extension|javascript):/i.test(rawUrl);
-      const next = skip ? '' : (tab._sampledBgColor || tab._metaThemeColor || '');
+      const candidate = skip ? '' : (tab._sampledBgColor || tab._metaThemeColor || '');
+      if (!skip && !candidate && !forceClear && tab.themeColor) return;
+      const next = candidate;
       if (next === (tab.themeColor || '')) return;
       tab.themeColor = next;
+      if (next && !tab.incognito && !tab.aiManaged && tab.siteKey) {
+        const pk = themeColorPrefKey();
+        const curPref = ctx.getSitePref(tab.siteKey);
+        if (curPref?.[pk] !== next) ctx.patchSitePref(tab.siteKey, { [pk]: next });
+      }
       const bg = next || (nativeTheme.shouldUseDarkColors ? '#18191d' : '#ffffff');
       if (tab._lastNativeBg !== bg) {
         tab._lastNativeBg = bg;
@@ -500,6 +517,19 @@ function initWindows(ctx) {
     });
     wc.on('did-finish-load', () => {
       clearLoadWatch();
+      if (t.loading) {
+        t.loading = false;
+        ctx.sendState();
+      }
+      if (!t.aiManaged && t._navStartedAt) {
+        const finishMs = Date.now() - t._navStartedAt;
+        if (finishMs >= 2500) {
+          const domReadyMs = t._navDomReadyAt ? Math.max(0, t._navDomReadyAt - t._navStartedAt) : 0;
+          const loadUrl = (() => { try { return wc.getURL() || ''; } catch { return ''; } })();
+          try { logger.info('perf', 'slow-load', { url: loadUrl.slice(0, 120), domReadyMs, finishMs, httpStatus: t._lastHttpStatus || 0 }); } catch {}
+        }
+        t._navStartedAt = 0;
+      }
       applySiteExtensions(t);
       syncMuseHudOnLoad(ctx, t);
       syncAiPipWheelGuard(t);
@@ -548,7 +578,11 @@ function initWindows(ctx) {
       t._lastHttpStatusText = String(httpStatusText || '');
       t._metaThemeColor = '';
       t._sampledBgColor = '';
-      if (!u || /^(?:about|data|chrome-extension|javascript):/i.test(String(u))) applyPageTint(t);
+      const isSpecialNav = !u || /^(?:about|data|chrome-extension|javascript):/i.test(String(u));
+      const navSiteKey = isSpecialNav ? '' : ctx.siteKeyOf(u);
+      if (isSpecialNav || (navSiteKey && t.siteKey && navSiteKey !== t.siteKey)) {
+        applyPageTint(t, true);
+      }
       t.naturalContentW = 0; t.pipContentW = 0; t._lastFitW = 0; t._fitResetCount = 0; t.isMobileViewport = false;
       if (isLocalCmdUrl(u) || isLocalCmdLoopbackUrl(u)) {
         markTabHiddenGateway(id);
@@ -961,6 +995,32 @@ function initWindows(ctx) {
         }
         if (ctx.DESKTOP_UA) childWin.webContents.setUserAgent(ctx.DESKTOP_UA, ctx.getAcceptLanguages());
         const cwc = childWin.webContents;
+        cwc.on('before-input-event', (e, input) => {
+          if (input.type === 'keyUp') {
+            if ((ctx.switcherArmed || ctx.switcherVisible) && isSwitcherCommitKeyUp(input)) {
+              stopSwitcherModWatch();
+              ctx.switcherArmed = false;
+              ctx.win?.webContents?.send('menu-action', 'switch-win-commit');
+            }
+            return;
+          }
+          if (input.type !== 'keyDown') return;
+          const k = (input.key || '').toLowerCase();
+          if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'escape') { e.preventDefault(); stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win?.webContents?.send('menu-action', 'switch-win-cancel'); return; }
+          if ((ctx.switcherArmed || ctx.switcherVisible) && (k === 'enter' || k === ' ')) { e.preventDefault(); stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win?.webContents?.send('menu-action', 'switch-win-commit'); return; }
+          if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowright') { e.preventDefault(); ctx.win?.webContents?.send('menu-action', 'switch-win-next'); return; }
+          if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowleft') { e.preventDefault(); ctx.win?.webContents?.send('menu-action', 'switch-win-prev'); return; }
+          const swAccel = getShortcut('switch-window');
+          if (matchAccelerator(input, swAccel) || (swAccel && matchAccelerator({ ...input, shift: false }, swAccel) && input.shift) || isBackquoteSwitch(input, k)) {
+            e.preventDefault();
+            ctx.switcherArmed = true;
+            startSwitcherModWatch();
+            if (ctx.win && !ctx.win.isDestroyed()) {
+              try { ctx.win.focus(); } catch {}
+              ctx.win.webContents.send('menu-action', input.shift ? 'switch-win-prev' : 'switch-win-next');
+            }
+          }
+        });
         cwc.on('will-navigate', (e, navUrl) => {
           if (navUrl === 'panvo-sys://open-local-network') {
             e.preventDefault();
@@ -1081,6 +1141,8 @@ function initWindows(ctx) {
       if (navUrl && /^https?:/i.test(navUrl)) {
         t._navGen = (t._navGen || 0) + 1;
         t._navCommitted = false;
+        t._navStartedAt = Date.now();
+        t._navDomReadyAt = 0;
         t._lastHttpStatus = 0;
         t._lastHttpStatusText = '';
         if (!t.aiManaged) {
@@ -1492,9 +1554,9 @@ function initWindows(ctx) {
     const wantCtrl = mods.has('ctrl') || mods.has('control');
     const wantShift = mods.has('shift');
     const wantAlt = mods.has('alt') || mods.has('option');
-    const hasCmd = ctx.isMac ? !!input.meta : !!input.control;
-    const hasCtrl = ctx.isMac ? !!input.control : false;
-    if (wantCmd !== hasCmd || wantCtrl !== hasCtrl || wantShift !== !!input.shift || wantAlt !== !!input.alt) return false;
+    const wantCtrlMod = ctx.isMac ? wantCtrl : (wantCmd || wantCtrl);
+    const wantMetaMod = ctx.isMac ? wantCmd : false;
+    if (wantMetaMod !== !!input.meta || wantCtrlMod !== !!input.control || wantShift !== !!input.shift || wantAlt !== !!input.alt) return false;
     const ik = (input.key || '').toLowerCase();
     if (ik === keyPart || (keyPart === 'space' && ik === ' ')) return true;
     const ic = String(input.code || '');
@@ -1509,10 +1571,55 @@ function initWindows(ctx) {
     return false;
   }
   let switcherModTimer = null;
+  const winModWatch = createWinModWatch({
+    onRelease() {
+      if (!ctx.switcherArmed && !ctx.switcherVisible) return;
+      if (!ctx.win || ctx.win.isDestroyed()) return;
+      ctx.switcherArmed = false;
+      ctx.win.webContents.send('menu-action', 'switch-win-commit');
+    },
+  });
+  const winSwRegisteredAccels = new Set();
+  function unregisterWinSwGlobal() {
+    if (!winSwRegisteredAccels.size) return;
+    for (const acc of winSwRegisteredAccels) {
+      try { globalShortcut.unregister(acc); } catch {}
+    }
+    winSwRegisteredAccels.clear();
+  }
+  function triggerSwitcherStep(dir) {
+    if (!ctx.win || ctx.win.isDestroyed()) return;
+    ctx.switcherArmed = true;
+    startSwitcherModWatch();
+    ctx.win.webContents.send('menu-action', dir === 'prev' ? 'switch-win-prev' : 'switch-win-next');
+  }
+  function syncWinSwGlobal() {
+    if (process.platform !== 'win32') return;
+    unregisterWinSwGlobal();
+    if (!ctx.win || ctx.win.isDestroyed() || !ctx.win.isFocused()) return;
+    const raw = String(getShortcut('switch-window') || '').trim();
+    if (!raw || /^alt+tab$/i.test(raw)) return;
+    try {
+      if (globalShortcut.register(raw, () => triggerSwitcherStep('next'))) {
+        winSwRegisteredAccels.add(raw);
+      }
+      if (!/shift/i.test(raw)) {
+        const rev = 'Shift+' + raw;
+        if (globalShortcut.register(rev, () => triggerSwitcherStep('prev'))) {
+          winSwRegisteredAccels.add(rev);
+        }
+      }
+    } catch {}
+  }
   function stopSwitcherModWatch() {
     if (switcherModTimer) { clearInterval(switcherModTimer); switcherModTimer = null; }
+    winModWatch.disarm();
   }
   function startSwitcherModWatch() {
+    if (process.platform === 'win32') {
+      winModWatch.arm();
+      return;
+    }
     if (!ctx.macDragGuard || typeof ctx.macDragGuard.getModifierFlags !== 'function') return;
     if (switcherModTimer) return;
     switcherModTimer = setInterval(() => {
@@ -1530,7 +1637,8 @@ function initWindows(ctx) {
   }
   function isSwitcherCommitKeyUp(input) {
     if (input.type !== 'keyUp') return false;
-    if (input.key === 'Alt' || input.key === 'Meta' || input.key === 'Control') return true;
+    const k = String(input.key || '').toLowerCase();
+    if (k === 'alt' || k === 'altgraph' || k === 'meta' || k === 'control') return true;
     return !input.alt && !input.meta && !input.control;
   }
   function isBackquoteSwitch(input, k) {
@@ -1559,6 +1667,7 @@ function initWindows(ctx) {
     const swAccel = getShortcut('switch-window');
     const mod = process.platform === 'darwin' ? input.meta : input.control;
     if (matchAccelerator(input, swAccel) || (swAccel && matchAccelerator({ ...input, shift: false }, swAccel) && input.shift) || isBackquoteSwitch(input, k)) {
+      if (winSwRegisteredAccels.has(swAccel) && !isBackquoteSwitch(input, k)) return act(() => {});
       ctx.switcherArmed = true;
       startSwitcherModWatch();
       return act(() => ctx.win.webContents.send('menu-action', input.shift ? 'switch-win-prev' : 'switch-win-next'));
@@ -1691,6 +1800,7 @@ function initWindows(ctx) {
     });
     ctx.rendererExternalUrlReady = false;
     ctx.win.on('blur', () => {
+      unregisterWinSwGlobal();
       ctx.stopExtDrags?.();
       hideLinkPreview(true);
       if (edgeGuideTimer) { clearInterval(edgeGuideTimer); edgeGuideTimer = null; }
@@ -1706,14 +1816,19 @@ function initWindows(ctx) {
         }
       }
     });
-    ctx.win.on('focus', () => { if (ctx.edgeView && !edgeGuideTimer) startEdgeGuideLoop(); });
+    ctx.win.on('focus', () => { syncWinSwGlobal(); if (ctx.edgeView && !edgeGuideTimer) startEdgeGuideLoop(); });
     ctx.win.on('close', (ev) => {
       ctx.handleWinClose?.(ev);
     });
     if (process.platform === 'win32') {
       ctx.ensureWinTray?.();
     }
+    if (process.platform === 'win32') winModWatch.warmup();
+    if (process.platform === 'win32') syncWinSwGlobal();
+    app.once('will-quit', () => { unregisterWinSwGlobal(); winModWatch.dispose(); });
     ctx.win.on('closed', () => {
+      unregisterWinSwGlobal();
+      winModWatch.dispose();
       ctx.rendererExternalUrlReady = false;
       clearHtmlFsTimers();
       stopSwitcherModWatch();
@@ -1785,6 +1900,7 @@ function initWindows(ctx) {
       const swAccel = getShortcut('switch-window');
       if (matchAccelerator(input, swAccel) || (swAccel && matchAccelerator({ ...input, shift: false }, swAccel) && input.shift) || isBackquoteSwitch(input, k)) {
         e.preventDefault();
+        if (winSwRegisteredAccels.has(swAccel) && !isBackquoteSwitch(input, k)) return;
         ctx.switcherArmed = true;
         startSwitcherModWatch();
         ctx.win.webContents.send('menu-action', input.shift ? 'switch-win-prev' : 'switch-win-next');
@@ -1921,6 +2037,7 @@ function initWindows(ctx) {
       return;
     }
     for (const v of overlays) {
+      if (process.platform === 'win32' && typeof v.getVisible === 'function' && !v.getVisible()) continue;
       try { ctx.win.contentView.addChildView(v); } catch {}
     }
     if (hadExtFocus) ctx.focusExtPopupIfAlive?.();
@@ -2205,6 +2322,7 @@ function initWindows(ctx) {
       ]},
     ];
     Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
+    syncWinSwGlobal();
   }
   function syncViewsBackground(dark) {
     const fallbackBg = dark ? '#18191d' : '#ffffff';
@@ -2220,8 +2338,10 @@ function initWindows(ctx) {
       if (!t || t._closed || t.sleeping || !t.view || t.view.webContents.isDestroyed()) continue;
       applySiteExtensions(t, opts);
       if (typeof t._samplePageBgColor === 'function') {
+        clearTimeout(t._bgSampleTimer);
+        t._bgSampleTimer = setTimeout(() => t._samplePageBgColor(), 40);
         clearTimeout(t._bgSampleTimer2);
-        t._bgSampleTimer2 = setTimeout(() => t._samplePageBgColor(), 200);
+        t._bgSampleTimer2 = setTimeout(() => t._samplePageBgColor(), 220);
       }
     }
   }
@@ -2296,6 +2416,16 @@ function initWindows(ctx) {
       else if (k === 'enter' || k === ' ') { e.preventDefault(); stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win?.webContents?.send('menu-action', 'switch-win-commit'); }
       else if (k === 'arrowright') { e.preventDefault(); ctx.win?.webContents?.send('menu-action', 'switch-win-next'); }
       else if (k === 'arrowleft') { e.preventDefault(); ctx.win?.webContents?.send('menu-action', 'switch-win-prev'); }
+      else {
+        const swAccel = getShortcut('switch-window');
+        if (matchAccelerator(input, swAccel) || (swAccel && matchAccelerator({ ...input, shift: false }, swAccel) && input.shift) || isBackquoteSwitch(input, k)) {
+          e.preventDefault();
+          if (winSwRegisteredAccels.has(swAccel) && !isBackquoteSwitch(input, k)) return;
+          ctx.switcherArmed = true;
+          startSwitcherModWatch();
+          ctx.win?.webContents?.send('menu-action', input.shift ? 'switch-win-prev' : 'switch-win-next');
+        }
+      }
     });
     ctx.switcherView.webContents.on('will-navigate', (e, url) => {
       e.preventDefault();

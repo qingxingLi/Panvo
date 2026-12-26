@@ -231,7 +231,7 @@ function initWinFit(ctx) {
       }
     }
   }
-  async function applySiteExtensions(t) {
+  async function applySiteExtensions(t, opts = {}) {
     if (!t || !t.view || t.view.webContents.isDestroyed()) return;
     const wc = t.view.webContents;
     const prevCssKeys = [...(t.cssKeys || [])];
@@ -268,15 +268,19 @@ function initWinFit(ctx) {
         })()`).catch(() => {});
       }
     }
-    for (const key of prevCssKeys) { try { await wc.removeInsertedCSS(key); } catch {} }
-    wc.executeJavaScript(`(() => {
+    const dark = nativeTheme.shouldUseDarkColors;
+    const isYt = t.siteKey === 'youtube.com';
+    await wc.executeJavaScript(`(() => {
       const root = document.documentElement;
-      if (root) {
-        root.removeAttribute('data-panvo-dark-adapt');
-        root.removeAttribute('data-panvo-video-dark');
-      }
-      try { window.__panvoPageTr?.destroy?.(); } catch {}
-    })()`).catch(() => {});
+      if (!root) return;
+      root.removeAttribute('data-panvo-video-dark');
+      root.removeAttribute('data-panvo-dark-adapt');
+      ${isYt ? (dark ? "root.setAttribute('dark', ''); root.style.colorScheme = 'dark';" : "root.removeAttribute('dark'); if (root.style.colorScheme === 'dark') root.style.colorScheme = '';") : ''}
+    })()`).then(() => {
+      setTimeout(() => { try { t._samplePageBgColor?.(); } catch {} }, 80);
+    }).catch(() => {});
+    for (const key of prevCssKeys) { try { await wc.removeInsertedCSS(key); } catch {} }
+    wc.executeJavaScript(`(() => { try { window.__panvoPageTr?.destroy?.(); } catch {} })()`).catch(() => {});
   }
 
   async function applyReaderMode(t, enable) {

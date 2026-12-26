@@ -12,8 +12,8 @@
 
   function stripMarkdownForSpeech(raw) {
     let s = String(raw || '');
-    s = s.replace(/<think>[\s\S]*?<\/think>/gi, ' ');
-    const openThink = s.search(/<think>/i);
+    s = s.replace(/<(think|thinking|thought|reasoning)>[\s\S]*?<\/\1>/gi, ' ');
+    const openThink = s.search(/<(think|thinking|thought|reasoning)\b/i);
     if (openThink !== -1) s = s.slice(0, openThink);
     s = s.replace(/```[\s\S]*?```/g, ' ');
     const openFence = s.indexOf('```');
@@ -709,6 +709,18 @@
       }
     }
 
+    function syncStreamingSpeechCursor(rawMarkdown = '') {
+      if (!streamActive) return;
+      const clean = stripMarkdownForSpeech(rawMarkdown);
+      streamCursor = Math.min(streamCursor, clean.length);
+      if (clean.length === 0) streamCursor = 0;
+    }
+
+    function discardQueuedStreamingSpeech() {
+      if (!streamActive) return;
+      ttsQueue = [];
+    }
+
     function finishStreamingSpeech(fullRawMarkdown) {
       if (!streamActive) {
         if (state.mode === 'call' && state.phase === 'thinking') {
@@ -1260,6 +1272,8 @@
       stopSpeaking: () => stopSpeaking(true),
       beginStreamingSpeech,
       feedStreamingSpeech,
+      syncStreamingSpeechCursor,
+      discardQueuedStreamingSpeech,
       finishStreamingSpeech,
       handleVoiceEvent,
       destroy: () => {

@@ -1182,6 +1182,7 @@
       attachedPage: pages[0] || null,
       attachedPages: pages,
       attachedFiles: files,
+      voiceCallActive: Boolean(state.voiceCall?.active),
     }).catch(err => ({ ok: false, error: err?.message || 'Unknown error' }));
 
     clearStopFallbackTimer();
@@ -1260,25 +1261,28 @@
     } else if (ev.type === 'delta') {
       if (!state.running || state.stopping) return;
       state.liveText += String(ev.text || '');
-      voiceCtrl?.feedStreamingSpeech?.(state.liveText);
+      if (!state.voiceCall.active) voiceCtrl?.feedStreamingSpeech?.(state.liveText);
       if (state.voiceCall.active) updateCallCaptionText();
       scheduleStreamingUpdate();
     } else if (ev.type === 'delta_set') {
       if (!state.running || state.stopping) return;
       state.liveText = String(ev.text || '');
       state.liveThinkOpen = undefined;
+      voiceCtrl?.syncStreamingSpeechCursor?.(state.liveText);
       if (state.voiceCall.active) updateCallCaptionText();
       updateStreamingBubble({ stepsChanged: false, textChanged: true });
     } else if (ev.type === 'delta_reset') {
       if (!state.running || state.stopping) return;
       state.liveText = '';
       state.liveThinkOpen = undefined;
+      voiceCtrl?.syncStreamingSpeechCursor?.('');
       if (state.voiceCall.active) updateCallCaptionText();
       updateStreamingBubble({ stepsChanged: false, textChanged: true });
     } else if (ev.type === 'step_thought') {
       if (!state.running || state.stopping) return;
       const note = String(ev.text || '').trim();
       if (!note) return;
+      voiceCtrl?.discardQueuedStreamingSpeech?.();
       state.liveSteps.push({
         kind: 'thought',
         step: ev.step,

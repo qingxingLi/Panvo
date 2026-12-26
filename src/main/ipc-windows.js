@@ -5,6 +5,7 @@ const fs = require('fs');
 const { sanitizePopHtml } = require('./utils');
 const { isLocalCmdUrl, isLocalCmdLoopbackUrl } = require('./local-cmd');
 const { AUDIO_THROTTLE_GRACE_MS, isTabAudioProtected } = require('./tab-sleep');
+const logger = require('./logger');
 
 function registerWindowsIpc(ctx) {
   ipcMain.handle('win:create', (e, url, siteKeyHint, opts) => {
@@ -132,7 +133,7 @@ function registerWindowsIpc(ctx) {
           if (detach && ctx.win && !ctx.win.isDestroyed()) {
             try { ctx.win.contentView.removeChildView(t.view); } catch {}
           }
-          if ((detach || (!t.aiManaged && !isTabAudioProtected(t, now, AUDIO_THROTTLE_GRACE_MS))) && t.view.webContents && !t.view.webContents.isDestroyed()) {
+          if (detach && t.view.webContents && !t.view.webContents.isDestroyed()) {
             t.view.webContents.setBackgroundThrottling(true);
           }
         } catch {}
@@ -164,6 +165,8 @@ function registerWindowsIpc(ctx) {
       }
       t.view?.webContents?.focus();
       if (t.notifyCount) { t.notifyCount = 0; ctx.recomputeSiteBadge(t.siteKey); }
+    } else if (ctx.win && !ctx.win.isDestroyed()) {
+      try { ctx.win.webContents.focus(); } catch {}
     }
     ctx.sendState();
   });
@@ -345,9 +348,7 @@ function registerWindowsIpc(ctx) {
         t.lastActiveAt = now;
         t.view.setVisible(false);
         t.visible = false;
-        if (!t.aiManaged && !isTabAudioProtected(t, now, AUDIO_THROTTLE_GRACE_MS)) {
-          try { t.view.webContents.setBackgroundThrottling(true); } catch {}
-        }
+        // Keep recently hidden views warm for instant Alt+Tab/Cmd+Tab switching on both macOS and Windows.
       }
       return;
     }
@@ -689,7 +690,7 @@ function registerWindowsIpc(ctx) {
     const cb = ctx.win.getContentBounds();
     const count = payload.items.length;
     const w = Math.min(cb.width - 48, Math.max(220, count * 102 + 28));
-    const h = 114;
+    const h = 124;
     const x = Math.round((cb.width - w) / 2);
     const y = Math.round((cb.height - h) / 2);
     const bKey = `${x},${y},${w},${h}`;
@@ -708,8 +709,11 @@ function registerWindowsIpc(ctx) {
     } else {
       sv.webContents.executeJavaScript(`window.__setSwIdx && window.__setSwIdx(${payload.idx | 0})`).catch(() => {});
     }
-    if (!ctx.switcherVisible) {
+    const _cvChildren = ctx.win.contentView.children || [];
+    if (_cvChildren[_cvChildren.length - 1] !== sv) {
       ctx.win.contentView.addChildView(sv);
+    }
+    if (!ctx.switcherVisible) {
       sv.setVisible(true);
       ctx.switcherVisible = true;
     }
@@ -719,7 +723,14 @@ function registerWindowsIpc(ctx) {
     ctx.stopSwitcherModWatch?.();
     ctx.switcherArmed = false;
     ctx.switcherVisible = false;
-    if (ctx.switcherView) ctx.switcherView.setVisible(false);
+    if (ctx.switcherView) {
+      let hadFocus = false;
+      try { hadFocus = ctx.switcherView.webContents.isFocused(); } catch {}
+      ctx.switcherView.setVisible(false);
+      if (hadFocus && ctx.win && !ctx.win.isDestroyed()) {
+        try { ctx.win.webContents.focus(); } catch {}
+      }
+    }
   });
 
   ipcMain.on('dock-tip:show', (e, payload) => {

@@ -307,6 +307,7 @@ function renderDownloadsApp(body){
     </div>
     <div style="padding:12px 16px 20px" id="dl-list">${downloadsHTML(filtered)}</div>`;
   body.scrollTop=scrollTop;
+  hydrateDlNativeIcons(body);
   body.querySelectorAll('[data-dlf]').forEach(btn=>btn.onclick=()=>{dlFilterTab=btn.dataset.dlf;renderDownloadsApp(body)});
   body.querySelector('#dl-open-dir')?.addEventListener('click',()=>api.openDownloadDir());
   body.querySelector('#dl-clear-done')?.addEventListener('click',async()=>{
@@ -389,15 +390,60 @@ function renderDownloadsApp(body){
     };
   });
 }
-function dlIconName(name){
+const _dlNativeIcons=new Map();
+const _dlNativeIconPending=new Set();
+function hydrateDlNativeIcons(root){
+  if(!root||typeof api?.downloadFileIcon!=='function')return;
+  const nodes=[...root.querySelectorAll('.dl-ic[data-dl-ic-path]:not(.native)')];
+  if(!nodes.length)return;
+  const paths=[...new Set(nodes.map(el=>el.dataset.dlIcPath).filter(Boolean))];
+  for(const p of paths){
+    if(_dlNativeIcons.has(p)){
+      const src=_dlNativeIcons.get(p);
+      if(src){
+        root.querySelectorAll('.dl-ic[data-dl-ic-path]').forEach(el=>{
+          if(el.dataset.dlIcPath!==p||el.classList.contains('native'))return;
+          el.className='dl-ic native';
+          el.innerHTML=`<img src="${esc(src)}" alt="" draggable="false">`;
+        });
+      }
+      continue;
+    }
+    if(_dlNativeIconPending.has(p))continue;
+    _dlNativeIconPending.add(p);
+    api.downloadFileIcon(p).then(src=>{
+      _dlNativeIconPending.delete(p);
+      const val=typeof src==='string'?src:'';
+      if(_dlNativeIcons.size>=200){const fk=_dlNativeIcons.keys().next().value;if(fk!==undefined)_dlNativeIcons.delete(fk);}
+      _dlNativeIcons.set(p,val);
+      if(!val||!root.isConnected)return;
+      root.querySelectorAll('.dl-ic[data-dl-ic-path]').forEach(el=>{
+        if(el.dataset.dlIcPath!==p||el.classList.contains('native'))return;
+        el.className='dl-ic native';
+        el.innerHTML=`<img src="${esc(val)}" alt="" draggable="false">`;
+      });
+    }).catch(()=>{
+      _dlNativeIconPending.delete(p);
+      _dlNativeIcons.set(p,'');
+    });
+  }
+}
+function dlIconMeta(name){
   const ext=(String(name||'').split('.').pop()||'').toLowerCase();
-  if(['dmg','pkg','exe','msi','deb','rpm','appimage'].includes(ext))return 'package';
-  if(['zip','rar','7z','tar','gz','tgz','bz2','xz'].includes(ext))return 'archive';
-  if(['pdf','doc','docx','txt','md','rtf','xls','xlsx','ppt','pptx','csv'].includes(ext))return 'file-text';
-  if(['js','ts','jsx','tsx','json','html','css','py','sh','yml','yaml','xml','sql','go','rs','c','cpp','h','java'].includes(ext))return 'code-2';
-  if(['png','jpg','jpeg','gif','webp','svg','bmp','ico','heic'].includes(ext))return 'image';
-  if(['mp4','mov','mkv','webm','avi','mp3','wav','flac','m4a','aac'].includes(ext))return 'play-circle';
-  return 'file';
+  if(['dmg','pkg','exe','msi','apk','deb','rpm','appimage'].includes(ext))return {icon:'package',fmt:'pkg'};
+  if(['zip','rar','7z','tar','gz','tgz','bz2','xz'].includes(ext))return {icon:'archive',fmt:'archive'};
+  if(['xls','xlsx','csv'].includes(ext))return {icon:'file-text',fmt:'sheet'};
+  if(['pdf'].includes(ext))return {icon:'file-text',fmt:'pdf'};
+  if(['doc','docx','txt','md','rtf'].includes(ext))return {icon:'file-text',fmt:'doc'};
+  if(['ppt','pptx'].includes(ext))return {icon:'file-text',fmt:'ppt'};
+  if(['js','ts','jsx','tsx','json','html','css','py','sh','yml','yaml','xml','sql','go','rs','c','cpp','h','java'].includes(ext))return {icon:'code-2',fmt:'code'};
+  if(['png','jpg','jpeg','gif','webp','svg','bmp','ico','heic'].includes(ext))return {icon:'image',fmt:'image'};
+  if(['mp4','mov','mkv','webm','avi'].includes(ext))return {icon:'play-circle',fmt:'video'};
+  if(['mp3','wav','flac','m4a','aac'].includes(ext))return {icon:'play-circle',fmt:'audio'};
+  return {icon:'file',fmt:''};
+}
+function dlIconName(name){
+  return dlIconMeta(name).icon;
 }
 function truncateDlFilename(name,maxLen=44){
   const raw=String(name||'');
@@ -439,8 +485,13 @@ function downloadsHTML(list){
     }else{
       acts=`${d.url?`<button class="dl-btn primary" data-dl-act="resume" data-dl-id="${esc(d.id)}" title="${esc(t('downloads.retryTitle'))}">${svg('rotate-cw',13)}<span>${esc(t('downloads.retry'))}</span></button>`:''}${moreBtn}`;
     }
+    const nativeSrc=isDone&&d.path?_dlNativeIcons.get(d.path)||'':'';
+    const icMeta=isDone?dlIconMeta(d.name):null;
+    const icHtml=nativeSrc
+      ?`<div class="dl-ic native" data-dl-ic-path="${esc(d.path)}"><img src="${esc(nativeSrc)}" alt="" draggable="false"></div>`
+      :`<div class="dl-ic ${icCls}${icMeta?.fmt?' fmt-'+icMeta.fmt:''}"${isDone&&d.path?` data-dl-ic-path="${esc(d.path)}"`:''}>${svg(isDone?icMeta.icon:isPaused?'pause-circle':isProg?'file-down':'alert-circle',18)}</div>`;
     return `<div class="dl-row" data-id="${esc(d.id)}">
-      <div class="dl-ic ${icCls}">${svg(isDone?dlIconName(d.name):isPaused?'pause-circle':isProg?'file-down':'alert-circle',18)}</div>
+      ${icHtml}
       <div style="min-width:0;flex:1">
         <div style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(d.name)}">${esc(truncateDlFilename(d.name,44))}</div>
         <div class="dl-meta">

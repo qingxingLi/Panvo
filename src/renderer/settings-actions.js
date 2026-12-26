@@ -622,6 +622,7 @@ function wireSettingsPane(body){
           const cfg=r.config||{};
           const ready=Boolean(cfg.hasApiKey||cfg.keyRequired===false);
           agEntrySt.textContent=ready?t('agent.statusConnected',{model:cfg.model||''}):t('agent.statusUnconfiguredShort');
+          agEntrySt.style.color=ready?'#16a34a':'';
         }).catch(()=>{});
       };
       syncAgEntrySt();

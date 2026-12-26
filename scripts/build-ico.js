@@ -57,7 +57,7 @@ function tryCrossPlatformResize(srcPng, tmpDir) {
       const script = [
         'import sys, os; from PIL import Image;',
         'im = Image.open(sys.argv[1]).convert("RGBA");',
-        shouldCrop ? 'im = im.crop((80, 82, 80 + 864, 82 + 864));' : '',
+        shouldCrop ? 'im = im.crop((100, 100, 100 + 824, 100 + 824));' : '',
         `for sz in ${JSON.stringify(SIZES)}:`,
         '  im.resize((sz, sz), Image.LANCZOS).save(os.path.join(sys.argv[2], f"icon-{sz}.png"))',
       ].filter(Boolean).join('\n');
@@ -71,7 +71,7 @@ function tryCrossPlatformResize(srcPng, tmpDir) {
       let workSrc = srcPng;
       if (shouldCrop) {
         const cropped = path.join(tmpDir, 'cropped.png');
-        execFileSync(bin, [srcPng, '-crop', '864x864+80+82', '+repage', cropped], { stdio: 'ignore' });
+        execFileSync(bin, [srcPng, '-crop', '824x824+100+100', '+repage', cropped], { stdio: 'ignore' });
         workSrc = cropped;
       }
       return SIZES.map(sz => {
@@ -89,14 +89,14 @@ function generateFrames(srcPng) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-ico-'));
   try {
     if (process.platform === 'darwin') {
-      // macOS app icons carry ~10% transparent margin per Apple's Big Sur+ grid (~80% fill).
-      // Crop the excess padding for Windows so the icon fills ~94.5% of the canvas and matches
-      // native Windows desktop/taskbar icons (Edge, Chrome, etc.) in optical size.
+      // macOS app icons carry ~100px transparent margin per Apple's Big Sur+ grid (824x824 visible body).
+      // Crop tightly to the visible icon body for Windows so it fills the taskbar slot optically
+      // matching native Windows icons (Edge, Outlook, Chrome).
       let workSrc = srcPng;
       const srcDims = readPngDims(fs.readFileSync(srcPng));
       if (srcDims && srcDims.w === 1024 && srcDims.h === 1024) {
         const cropped = path.join(tmpDir, 'cropped.png');
-        execFileSync('/usr/bin/sips', ['--cropOffset', '82', '80', '-c', '864', '864', srcPng, '--out', cropped], { stdio: 'ignore' });
+        execFileSync('/usr/bin/sips', ['--cropOffset', '100', '100', '-c', '824', '824', srcPng, '--out', cropped], { stdio: 'ignore' });
         workSrc = cropped;
       }
       for (const sz of SIZES) {

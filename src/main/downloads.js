@@ -159,6 +159,29 @@ function initDownloads(ctx) {
     }
     return { ok: true };
   });
+  const fileIconCache = new Map(); // resolvedPath -> dataUrl
+  ipcMain.handle('download:file-icon', async (e, filePath) => {
+    ctx.assertMainSender(e);
+    if (typeof filePath !== 'string' || !path.isAbsolute(filePath)) return '';
+    let key = '';
+    try {
+      key = path.resolve(filePath);
+      if (!isAllowedLocalOpenPath(key)) return '';
+    } catch { return ''; }
+    if (fileIconCache.has(key)) return fileIconCache.get(key);
+    try {
+      const img = await app.getFileIcon(key, { size: 'normal' });
+      const dataUrl = img && !img.isEmpty() ? img.toDataURL() : '';
+      if (fileIconCache.size >= 200) {
+        const firstKey = fileIconCache.keys().next().value;
+        if (firstKey !== undefined) fileIconCache.delete(firstKey);
+      }
+      fileIconCache.set(key, dataUrl);
+      return dataUrl;
+    } catch {
+      return '';
+    }
+  });
   ipcMain.handle('download:open', async (e, filePath) => {
     ctx.assertMainSender(e);
     if (!isAllowedLocalOpenPath(filePath)) return { ok: false, error: '文件不存在、已被移动或不在允许的目录中' };

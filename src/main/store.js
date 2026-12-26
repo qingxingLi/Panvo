@@ -272,7 +272,7 @@ function initStore(ctx) {
   }
 
   const BUILTIN_SEARCH_URLS = {
-    bing: 'https://cn.bing.com/search?q={q}',
+    bing: 'https://cn.bing.com/search?q={q}&form=QBLH',
     google: 'https://www.google.com/search?q={q}',
     baidu: 'https://www.baidu.com/s?wd={q}',
     sogou: 'https://www.sogou.com/web?query={q}',

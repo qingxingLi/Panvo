@@ -93,7 +93,7 @@ function removeWidgetInstance(w){
   toast(t('widgets.toast.removed'));
 }
 const BUILTIN_ENGINES=[
-  {id:'bing',get name(){return t('widgets.engines.bing')},url:'https://cn.bing.com/search?q={q}'},
+  {id:'bing',get name(){return t('widgets.engines.bing')},url:'https://cn.bing.com/search?q={q}&form=QBLH'},
   {id:'google',name:'Google',url:'https://www.google.com/search?q={q}'},
   {id:'baidu',get name(){return t('widgets.engines.baidu')},url:'https://www.baidu.com/s?wd={q}'},
   {id:'sogou',get name(){return t('widgets.engines.sogou')},url:'https://www.sogou.com/web?query={q}'},

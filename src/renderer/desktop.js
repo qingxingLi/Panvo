@@ -1278,7 +1278,7 @@ function wireDockSep(sep){
     addEventListener('pointermove',move);addEventListener('pointerup',up);addEventListener('pointercancel',up);
   });
 }
-const DOCK_MAX_SCALE=1.22,DOCK_FALLOFF=3.6;
+const DOCK_MAX_SCALE=1.38,DOCK_FALLOFF=2.6;
 function dockFitMetrics(items,userBase,viewportW){
   const n=items.length;
   let iconCount=0,sepCount=0;
@@ -1286,7 +1286,7 @@ function dockFitMetrics(items,userBase,viewportW){
     if(el.classList?.contains?.('sep')||el.magnifiable===false)sepCount++;
     else iconCount++;
   }
-  const gap0=10,padX0=14,sepW=11;
+  const gap0=12,padX0=14,sepW=11;
   const maxDockW=Math.max(320,(viewportW||innerWidth)-32);
   const magHeadroom=userBase*(DOCK_MAX_SCALE-1)*3.0;
   const naturalW=padX0*2+iconCount*userBase+sepCount*sepW+Math.max(0,n-1)*gap0;
@@ -1297,12 +1297,16 @@ function dockFitMetrics(items,userBase,viewportW){
   const scalableW=Math.max(1,(naturalW-fixedW)+magHeadroom);
   const ratio=Math.max(0.45,Math.min(1,(maxDockW-fixedW)/scalableW));
   const base=Math.max(24,Math.round(userBase*ratio*20)/20);
-  const gap=Math.max(4,Math.round(gap0*ratio*10)/10);
+  const gap=Math.max(6,Math.round(gap0*ratio*10)/10);
   const padX=Math.max(8,Math.round(padX0*ratio));
   return{base,gap,padX,fitted:true};
 }
 function applyDockContainerMetrics(dock,m){
   if(!dock)return;
+  const sig=m.fitted?`1|${m.gap}|${m.padX}|${Math.round(m.base)}`:'0';
+  if(dock._lastFitSig===sig)return;
+  dock._lastFitSig=sig;
+  dock._lastPadGrow='';
   if(m.fitted){
     dock.style.gap=m.gap+'px';
     dock.style.paddingLeft=m.padX+'px';
@@ -1327,10 +1331,13 @@ function syncDockFit(dock){
   });
   dockRectCache=null;
 }
-function dockLayout(slots,base,gap,padX,centerX,mouseX,amp){
+function dockLayout(slots,base,gap,padX,centerX,mouseX,amp,userBase){
   const n=slots.length,widths=slots.map(x=>x.baseWidth);
   const radius=base*DOCK_FALLOFF;
-  const excess=(DOCK_MAX_SCALE-1)*Math.min(1,Math.max(0,amp));
+  const refBase=userBase||base;
+  const peakTarget=Math.min(refBase*1.42,Math.max(base*DOCK_MAX_SCALE,Math.min(82,refBase+22)));
+  const maxScale=Math.min(1.65,Math.max(DOCK_MAX_SCALE,peakTarget/Math.max(1,base)));
+  const excess=(maxScale-1)*Math.min(1,Math.max(0,amp));
   const measure=w=>{
     const total=padX*2+w.reduce((a,b)=>a+b,0)+gap*Math.max(0,n-1);
     let x=centerX-total/2+padX;
@@ -1369,7 +1376,8 @@ function _emitDockTip(payload){
   const cx=Math.round(payload.cx),bottomY=Math.round(payload.bottomY),dark=!!payload.dark;
   const sig=`${payload.text}|${cx}|${bottomY}|${dark?1:0}`;
   if(sig===lastTipSig)return;
-  if(payload.text===lastTipText&&lastTipSig&&Math.abs(cx-lastTipCx)<=1&&Math.abs(bottomY-lastTipBottomY)<=1)return;
+  const tipTol=api?.platform==='win32'?6:1;
+  if(payload.text===lastTipText&&lastTipSig&&Math.abs(cx-lastTipCx)<=tipTol&&Math.abs(bottomY-lastTipBottomY)<=tipTol)return;
   lastTipSig=sig;lastTipText=payload.text;lastTipCx=cx;lastTipBottomY=bottomY;
   api.showDockTip?.({text:payload.text,cx,bottomY,dark});
 }
@@ -1439,7 +1447,7 @@ function dockFrame(now){
   dockRaf=null;
   const dock=$('#dock');if(!dock)return;
   const dt=dockLastT?Math.min(.04,Math.max(0,(now-dockLastT)/1000)):0;dockLastT=now;
-  dockAmp+=(dockAmpTarget-dockAmp)*(1-Math.exp(-dt/.06));
+  dockAmp+=(dockAmpTarget-dockAmp)*(1-Math.exp(-dt/.045));
   if(Math.abs(dockAmpTarget-dockAmp)<.002)dockAmp=dockAmpTarget;
   const userBase=Math.min(64,Math.max(36,store?.settings?.dockSize||48));
   const items=[...dock.children].filter(el=>!el.classList.contains('dock-drop-gap')&&!el.classList.contains('leaving'));
@@ -1448,11 +1456,60 @@ function dockFrame(now){
   const base=m.base;
   const slots=items.map(el=>el.classList.contains('sep')
     ?{baseWidth:11,magnifiable:false}:{baseWidth:base,magnifiable:true});
-  const lay=dockLayout(slots,base,m.gap,m.padX,innerWidth/2,dockAmp>0?dockMouseX:null,dockAmp);
+  const lay=dockLayout(slots,base,m.gap,m.padX,innerWidth/2,dockAmp>0?dockMouseX:null,dockAmp,userBase);
+  const isWinDock=true;
+  let restCenters=null;
+  let restTotal=0;
+  if(isWinDock){
+    restTotal=m.padX*2+slots.reduce((a,b)=>a+b.baseWidth,0)+m.gap*Math.max(0,slots.length-1);
+    let rx=innerWidth/2-restTotal/2+m.padX;
+    restCenters=slots.map(sl=>{const c=rx+sl.baseWidth/2;rx+=sl.baseWidth+m.gap;return c;});
+    const padGrow=Math.max(0,(lay.totalWidth-restTotal)/2);
+    const padSig=padGrow<0.25?'':(m.padX+padGrow).toFixed(1);
+    if(dock._lastPadGrow!==padSig){
+      dock._lastPadGrow=padSig;
+      if(padSig){
+        dock.style.paddingLeft=padSig+'px';
+        dock.style.paddingRight=padSig+'px';
+      }else{
+        dock.style.paddingLeft=m.fitted?m.padX+'px':'';
+        dock.style.paddingRight=m.fitted?m.padX+'px':'';
+      }
+    }
+  }
   let hoverIdx=-1;
   items.forEach((el,i)=>{
     if(el===dockHoverEl)hoverIdx=i;
     const tile=el.querySelector('.tile');if(!tile)return;
+    if(isWinDock){
+      if(tile._lastSz!==base){tile._lastSz=base;tile.style.width=base+'px';tile.style.height=base+'px';}
+      const sc=lay.widths[i]/base;
+      const dx=lay.centers[i]-restCenters[i];
+      const elTr=Math.abs(dx)<0.25?'':`translate3d(${dx.toFixed(1)}px,0,0)`;
+      const tileTr=Math.abs(sc-1)<0.002?'':`scale(${sc.toFixed(3)})`;
+      if(el._lastTr!==elTr){
+        el._lastTr=elTr;
+        el.style.willChange=elTr?'transform':'';
+        el.style.transform=elTr;
+      }
+      if(tile._lastTr!==tileTr){
+        tile._lastTr=tileTr;
+        tile.style.transformOrigin='50% 100%';
+        tile.style.willChange=tileTr?'transform':'';
+        tile.style.transform=tileTr;
+      }
+      const badge=el.querySelector('.cbadge');
+      if(badge){
+        const grow=lay.widths[i]-base;
+        const bTr=Math.abs(grow)<0.25?'':`translate3d(${(grow*0.5).toFixed(1)}px,${(-grow).toFixed(1)}px,0)`;
+        if(badge._lastTr!==bTr){
+          badge._lastTr=bTr;
+          badge.style.willChange=bTr?'transform':'';
+          badge.style.transform=bTr;
+        }
+      }
+      return;
+    }
     const sz=Math.round(lay.widths[i]*20)/20;
     if(tile._lastSz!==sz){tile._lastSz=sz;tile.style.width=sz+'px';tile.style.height=sz+'px';}
   });
@@ -1467,7 +1524,15 @@ function dockFrame(now){
   if(dockAmp!==dockAmpTarget)dockKick();
   else if(dockAmp===0){dockMouseX=null;
     items.forEach(el=>{const t=el.querySelector('.tile');
-      if(t){t._lastSz=base;t.style.width=base+'px';t.style.height=base+'px'}});}
+      if(t){
+        t._lastSz=base;t.style.width=base+'px';t.style.height=base+'px';
+        if(isWinDock){
+          if(el._lastTr){el._lastTr='';el.style.transform='';el.style.willChange='';}
+          if(t._lastTr){t._lastTr='';t.style.transform='';t.style.willChange='';}
+          const b=el.querySelector('.cbadge');
+          if(b&&b._lastTr){b._lastTr='';b.style.transform='';b.style.willChange='';}
+        }
+      }});}
 }
 (() => {
   let lastPreUrl='',lastPreAt=0;

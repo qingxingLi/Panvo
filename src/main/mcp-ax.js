@@ -1063,7 +1063,9 @@ async function resolveRefPoint(wc, cdpSend, refEntry) {
       if (Array.isArray(quad) && quad.length >= 8) {
         const x = Math.round((quad[0] + quad[2] + quad[4] + quad[6]) / 4);
         const y = Math.round((quad[1] + quad[3] + quad[5] + quad[7]) / 4);
-        return { x, y, resolvedVia: 'cdp-box-model' };
+        if (x >= 0 && y >= 0) {
+          return { x, y, resolvedVia: 'cdp-box-model' };
+        }
       }
     } catch {}
     try {

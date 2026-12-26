@@ -608,6 +608,13 @@ function pushSwitcherView(){
         icon=new URL(dark?'app-icon-dark.png':'app-icon-light.png',location.href).href;
         cover=true;
         bg='transparent';
+      }else{
+        const m=rawTile.match(/<img\b[^>]*\bsrc\s*=\s*"([^"]+)"/i);
+        if(m&&m[1]){
+          icon=new URL(m[1],location.href).href;
+          cover=true;
+          bg='transparent';
+        }
       }
     }else if(w?.url||w?.dockUrl){
       const st=winState.find(s=>s.id===w.id);
@@ -655,16 +662,22 @@ function stepWinSwitcher(delta){
 function commitWinSwitcher(pickIdx){
   clearTimeout(winSwTimer);
   if(!winSwOpen)return;
+  const _swT0=performance.now();
   if(typeof pickIdx==='number'&&pickIdx>=0&&pickIdx<winSwKeys.length){
     winSwIdx=pickIdx;
   }
   const targetKey=winSwKeys[winSwIdx];
   winSwOpen=false;winSwKeys=[];
   api.hideSwitcher();
+  const _swT1=performance.now();
   if(targetKey&&windows.has(targetKey)){
     const w=windows.get(targetKey);
     if(w.minimized)showWindow(targetKey,{instant:true});
-    else focusWindow(targetKey);
+    else focusWindow(targetKey,{switchFast:true});
+  }
+  const _swT2=performance.now();
+  if(api?.platform==='win32'||_swT2-_swT0>16){
+    console.log(`[switch-perf] target=${targetKey} hideMs=${(_swT1-_swT0).toFixed(1)} focusMs=${(_swT2-_swT1).toFixed(1)} totalMs=${(_swT2-_swT0).toFixed(1)}`);
   }
 }
 function cancelWinSwitcher(){
@@ -896,13 +909,17 @@ api.onMcpEvent?.(d=>{
       return;
     }
     const key='ai:'+d.winId+':'+Date.now();
+    const wantPip=d.pip!==false;
     const initPr=aiPipRect();
-    const W=makeWindow(key,{title:d.title||t('app.ai.collabWin'),kind:'web',url:d.url||'about:blank',width:initPr.width,height:initPr.height,noFocus:true,onOpenDone:()=>reflowAiPipWindows()});
-    W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=true;W.pinned=false;W.dockUrl=d.url||'';
+    const normW=Math.min(1200,Math.max(760,innerWidth-48));
+    const normH=Math.min(800,Math.max(520,innerHeight-140));
+    const W=makeWindow(key,{title:d.title||t('app.ai.collabWin'),kind:'web',url:d.url||'about:blank',width:wantPip?initPr.width:normW,height:wantPip?initPr.height:normH,noFocus:wantPip,onOpenDone:()=>{if(W.aiPip)reflowAiPipWindows();else layoutViews();}});
+    W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=wantPip;W.pinned=false;W.dockUrl=d.url||'';
     W.aiLocation=loc;
     W.aiAlias=d.alias||'';W.aiOwnerClientName=d.ownerClientName||'';W.aiOwnerColor=d.ownerColor||'';
     W.tabs=[{id:d.winId,url:d.url||'',title:d.title||t('app.ai.collabWin'),favicon:''}];
-    W.el.classList.add('is-ai','ai-pip');
+    W.el.classList.add('is-ai');
+    if(wantPip)W.el.classList.add('ai-pip');
     bumpWinZ(W);
     window.panvoWinElements?.registerElement?.(W.id,loc,{alias:W.aiAlias});
     if(loc==='drawer'){
@@ -911,15 +928,16 @@ api.onMcpEvent?.(d=>{
     }else if(d.desktopBounds&&Number.isFinite(d.desktopBounds.x)&&Number.isFinite(d.desktopBounds.y)&&Number.isFinite(d.desktopBounds.width)&&Number.isFinite(d.desktopBounds.height)){
       W._customDesktopBounds={...d.desktopBounds};
       Object.assign(W.el.style,{left:d.desktopBounds.x+'px',top:d.desktopBounds.y+'px',width:d.desktopBounds.width+'px',height:d.desktopBounds.height+'px'});
-    }else{
+    }else if(wantPip){
       const pr=aiPipRect(W);
       Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px'});
     }
     const hudTxt=W.el.querySelector('.ai-hud-txt');
     if(hudTxt)hudTxt.textContent=idleHudLabel(W);
     wireWebWindow(key,W);
-    api.mcpSetMode?.(W.id,'pip').catch(()=>{});
-    reflowAiPipWindows();
+    api.mcpSetMode?.(W.id,wantPip?'pip':'normal').catch(()=>{});
+    if(wantPip)reflowAiPipWindows();
+    else layoutViews();
     syncWebWindows();renderDock();
     window.panvoAiDrawer?.syncFromWindows?.();
     return;

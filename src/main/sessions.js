@@ -364,7 +364,7 @@ function initSessions(ctx) {
       try { ses.setUserAgent(ctx.DESKTOP_UA); } catch {}
     }
     try {
-      ses.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, cb) => {
+      ses.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'], types: ['mainFrame', 'subFrame', 'xhr'] }, (details, cb) => {
         try {
           const requestHeaders = applyClientHintsHeaders(details.requestHeaders, {
             url: details.url,
@@ -387,8 +387,13 @@ function initSessions(ctx) {
       }
     };
     try {
-      ses.webRequest.onHeadersReceived({ urls: ['http://*/*', 'https://*/*'] }, (details, cb) => {
-        try { ctx.chromeExts?.api?.webRequest?.emitEvent?.('onHeadersReceived', details); } catch {}
+      const hdrListeners = ctx.chromeExts?.ctx?.router?.listeners?.get?.('webRequest.onHeadersReceived');
+      const hasExtHdrListener = Array.isArray(hdrListeners) && hdrListeners.length > 0;
+      const hdrFilter = hasExtHdrListener
+        ? { urls: ['http://*/*', 'https://*/*'] }
+        : { urls: ['http://*/*', 'https://*/*'], types: ['subFrame'] };
+      ses.webRequest.onHeadersReceived(hdrFilter, (details, cb) => {
+        if (hasExtHdrListener) { try { ctx.chromeExts?.api?.webRequest?.emitEvent?.('onHeadersReceived', details); } catch {} }
         try {
           const responseHeaders = relaxExtSubFrameHeaders(details, isExtWebContents);
           if (responseHeaders) return cb({ responseHeaders });
@@ -507,7 +512,7 @@ function initSessions(ctx) {
     'ctrip.com', 'meituan.com', 'meituan.net', 'dianping.com', 'dpfile.com',
     'pinduoduo.com', 'pddpic.com', 'yangkeduo.com', 'smzdm.com', 'csdn.net', 'juejin.cn',
     'oschina.net', 'gitee.com', 'douban.com', 'kuaishou.com', 'kwcdn.com', 'huya.com', 'douyu.com', 'acfun.cn',
-    'sohu.com', 'sina.com', 'deepseek.com', 'kimi.com', 'doubao.com', 'cn.bing.com',
+    'sohu.com', 'sina.com', 'deepseek.com', 'kimi.com', 'doubao.com', 'bing.com', 'bing.net',
     'cdnhwc1.com', 'cdnhwc2.com', 'ksyun.com', 'qiniucdn.com', 'clouddn.com', 'qnssl.com', 'upaiyun.com',
   ];
   const AD_TRACKER_HOSTS = new Set([
@@ -526,10 +531,10 @@ function initSessions(ctx) {
     'teads.tv', 'mgid.com', 'revcontent.com', 'mouseflow.com', 'crazyegg.com',
   ]);
   const SITE_PRECONNECT_CDNS = {
-    'jd.com': ['https://img10.360buyimg.com', 'https://img11.360buyimg.com', 'https://img14.360buyimg.com', 'https://misc.360buyimg.com', 'https://api.m.jd.com'],
-    'taobao.com': ['https://g.alicdn.com', 'https://gw.alicdn.com', 'https://img.alicdn.com', 'https://h5api.m.taobao.com'],
-    'tmall.com': ['https://g.alicdn.com', 'https://gw.alicdn.com', 'https://img.alicdn.com'],
-    'bilibili.com': ['https://i0.hdslb.com', 'https://s1.hdslb.com', 'https://api.bilibili.com'],
+    'jd.com': ['https://img10.360buyimg.com', 'https://img11.360buyimg.com', 'https://img12.360buyimg.com', 'https://img13.360buyimg.com', 'https://img14.360buyimg.com', 'https://img20.360buyimg.com', 'https://img30.360buyimg.com', 'https://m.360buyimg.com', 'https://misc.360buyimg.com', 'https://api.m.jd.com'],
+    'taobao.com': ['https://g.alicdn.com', 'https://gw.alicdn.com', 'https://img.alicdn.com', 'https://gd1.alicdn.com', 'https://gtms01.alicdn.com', 'https://h5api.m.taobao.com'],
+    'tmall.com': ['https://g.alicdn.com', 'https://gw.alicdn.com', 'https://img.alicdn.com', 'https://gd1.alicdn.com'],
+    'bilibili.com': ['https://i0.hdslb.com', 'https://i1.hdslb.com', 'https://i2.hdslb.com', 'https://s1.hdslb.com', 'https://api.bilibili.com'],
     'zhihu.com': ['static.zhihu.com', 'pic1.zhimg.com'],
     'weibo.com': ['h5.sinaimg.cn', 'wx1.sinaimg.cn'],
     'meituan.com': ['p0.meituan.net'],
@@ -565,7 +570,7 @@ function initSessions(ctx) {
       preconnectOrigin(ses, key, 4, now);
       const rd = rootDomainOf(rawUrl);
       const cdns = SITE_PRECONNECT_CDNS[rd];
-      if (cdns) cdns.forEach(c => preconnectOrigin(ses, c, 2, now));
+      if (cdns) cdns.forEach(c => preconnectOrigin(ses, c, 4, now));
     } catch {}
   }
   function extractFastHost(rawUrl) {
@@ -588,20 +593,9 @@ function initSessions(ctx) {
     const listeners = ctx.chromeExts.ctx?.router?.listeners;
     if (listeners && typeof listeners.get === 'function') {
       const onBeforeReq = listeners.get('webRequest.onBeforeRequest');
-      if (Array.isArray(onBeforeReq) && onBeforeReq.length > 0) return true;
+      return Array.isArray(onBeforeReq) && onBeforeReq.length > 0;
     }
-    const extApi = ses.extensions || ses;
-    const loaded = (extApi && typeof extApi.getAllExtensions === 'function') ? extApi.getAllExtensions() : [];
-    if (!Array.isArray(loaded) || loaded.length === 0) return false;
-    return loaded.some(ext => {
-      const m = ext?.manifest;
-      if (!m || typeof m !== 'object') return false;
-      const perms = [
-        ...(Array.isArray(m.permissions) ? m.permissions : []),
-        ...(Array.isArray(m.optional_permissions) ? m.optional_permissions : []),
-      ];
-      return perms.includes('webRequest') || perms.includes('webRequestBlocking');
-    });
+    return false;
   }
   const installedAdBlockSessions = new WeakMap();
   function refreshNetAdBlockSessions() {
@@ -729,7 +723,7 @@ function initSessions(ctx) {
         }
         if (proxyParts.length) {
           const proxyStr = proxyParts.join('; ');
-          const pac = buildProxyPacScriptWith(proxyStr, sitePrefs, false, []);
+          const pac = buildProxyPacScriptWith(proxyStr, sitePrefs, ctx.store?.settings?.smartProxy !== false, CN_DIRECT_DOMAINS);
           const pacUrl = 'data:application/x-ns-proxy-autoconfig;base64,' + Buffer.from(pac, 'utf8').toString('base64');
           lastProxyConfig = { mode: 'pac_script', pacScript: pacUrl };
           effectiveProxy = proxyStr;
@@ -819,9 +813,9 @@ function initSessions(ctx) {
   }
   function getAcceptLanguages() {
     const lang = resolveEffectiveUiLang();
-    if (lang === 'zh-TW') return 'zh-TW,zh-HK;q=0.9,zh;q=0.8,en;q=0.7';
-    if (lang === 'en-US') return 'en-US,en;q=0.9';
-    return 'zh-CN,zh;q=0.9,en;q=0.8';
+    if (lang === 'zh-TW') return 'zh-TW,zh-HK,zh,en';
+    if (lang === 'en-US') return 'en-US,en';
+    return 'zh-CN,zh,en';
   }
   function applyWebLanguage() {
     const normLang = resolveEffectiveUiLang();

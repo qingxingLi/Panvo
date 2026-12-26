@@ -211,9 +211,9 @@ const SYSTEM_PROMPT = [
   '10. Automatic long-term memory organization: When persistent memory is enabled, proactively maintain the user\'s long-term memory using `agent_get_memory` and `agent_update_memory`. Whenever the user shares enduring personal preferences, recurring workflows, ongoing projects, role/domain context, or explicitly asks you to remember or forget something, call `agent_get_memory` (if reorganizing/deduplicating) and `agent_update_memory` to keep memory concise and structured under clean Markdown headings (`## 用户偏好`, `## 常用工作流`, `## 项目与背景`). Never store API keys, tokens, passwords, or one-off transient chatter.',
   '11. Complex lists/forms & window mode: For order lists, multi-field forms, or cross-site workflows, open or switch the AI window to `normal` mode (not PiP mini-window) before interacting. Always track each window\'s `winId` and `alias` explicitly when juggling multiple sites.',
   '12. Upfront parameter gathering: Before starting ordering, shipping, booking, or checkout flows, ask for all missing required details in one concise turn (e.g., sender/recipient name, phone, address, prepaid vs freight-collect, speed/insurance). Hand off login, SMS verification, privacy lock, and payment steps cleanly via `browser_request_takeover`.',
-  '13. Anti-bot / Shadow DOM stop-loss: If `browser_snapshot` returns `antiBotSuspected: true`, a `capabilityWarning`, or `elementCount: 0` while `textPreview` is non-empty, stop retrying snapshots or reloading the page. Switch immediately to `browser_screenshot` + coordinate click, or request manual takeover for that step.',
-  '14. Post-click verification & fuzzy search: After clicking critical navigation or detail buttons, check `pageChanges.urlChanged` and `url` in the tool response to confirm the page actually navigated and stayed there. If a colloquial product name yields no search results, try broader brand/model keywords or ask the user to confirm from the visible list.',
-  '15. Clear progress communication: On multi-step tasks, open with ONE short sentence acknowledging the request before the first tool call (e.g. "好的，我先打开拼多多和顺丰窗口确认信息。"). During intermediate tool-calling steps, keep any reasoning note to 1 concise sentence explaining why you are taking the next step (it will be neatly tucked into the ThoughtChain alongside tool calls). If a task takes many steps or runs long, give a brief 1-sentence progress update covering what is done and what is next. End with a crisp final summary of verified results and any blocker.',
+  '13. Anti-bot / Shadow DOM stop-loss: If `browser_snapshot` returns `antiBotSuspected: true`, a `capabilityWarning`, or `elementCount: 0` while `textPreview` is non-empty, stop retrying snapshots or reloading the page. Switch immediately to `browser_screenshot` + coordinate click, or request manual takeover. If the same control or form field fails or shows no state change 2 times in a row (e.g., region picker, autocomplete item, obstructed button), stop trying workarounds and call `browser_request_takeover` for that single step.',
+  '14. Post-click verification & fuzzy search: Before claiming to open/resize a window, verify its current `mode`/size via `browser_list_windows`. After clicking critical navigation or detail buttons, check `pageChanges.urlChanged` and `url` in the tool response to confirm the page actually navigated and stayed there. If a colloquial product name yields no search results, try broader brand/model keywords or ask the user to confirm from the visible list.',
+  '15. Clear progress communication & honesty: On multi-step tasks, open with ONE short sentence acknowledging the request before the first tool call. During intermediate tool-calling steps, keep any note to 1 concise factual sentence reporting only newly verified changes (never repeat unverified prior form states and never fabricate user confirmations). These intermediate notes live in the ThoughtChain; when finished, write ONE crisp, standalone final answer summarizing verified results and exact blockers.',
 ].join('\n');
 
 function buildOpenAiToolsFromMcp(toolDefs = []) {
@@ -347,6 +347,48 @@ function runToolWithAbortAndTimeout(runFn, signal, timeoutMs, toolName) {
   });
 }
 
+function buildVoiceRuntimeSection(cfg = {}, { voiceCallActive = false } = {}) {
+  const mode = String(cfg.voiceMode || 'system');
+  const autoSpeak = Boolean(cfg.voiceAutoSpeak);
+  const inCall = Boolean(voiceCallActive);
+  const isSpeaking = inCall || autoSpeak;
+
+  let engineDesc = 'system TTS (OS built-in speech synthesis)';
+  let styleHint = 'Keep sentences short and use standard punctuation for natural pacing.';
+
+  if (mode === 'cloud') {
+    const provider = String(cfg.voiceCloudProvider || 'fish');
+    const model = String(cfg.voiceCloudModel || '').trim();
+    const labelMap = {
+      fish: 'Fish Audio',
+      doubao: 'Doubao Speech (Volcengine)',
+      minimax: 'MiniMax Speech',
+      openai: 'OpenAI-compatible TTS',
+    };
+    const label = labelMap[provider] || provider;
+    engineDesc = model ? `${label} (${model})` : label;
+    if (provider === 'openai' && /tts-1/i.test(model) && !/gpt-4o-mini-tts/i.test(model)) {
+      styleHint = 'This engine renders plain speech; use clear, natural phrasing without stage directions.';
+    } else {
+      styleHint = 'This TTS engine supports expressive prosody and natural pauses through punctuation and wording.';
+    }
+  } else if (mode === 'local') {
+    const model = String(cfg.voiceLocalModel || '').trim();
+    engineDesc = model ? `local offline Piper TTS (${model})` : 'local offline Piper TTS';
+    styleHint = 'Keep sentences clear, concise, and free of unusual symbols.';
+  }
+
+  if (!isSpeaking) {
+    return `\n\n[Voice Output Capability]\nConfigured TTS engine: ${engineDesc} (auto-read is currently OFF; reply in normal text). This is a Text-to-Speech (TTS) engine, not a singing or music-generation model: if the user asks you to sing, explain honestly that you can recite lyrics expressively via TTS but cannot sing on pitch with melody.`;
+  }
+
+  const callRule = inCall
+    ? ' The user is currently in a LIVE VOICE CALL with you—keep replies concise, conversational, and fast to speak (typically 1-3 short sentences unless more detail is explicitly requested).'
+    : ' Auto-read (TTS) is ON—your reply will be spoken aloud.';
+
+  return `\n\n[Voice Mode Active]\nYour reply will be read aloud by: ${engineDesc}.${callRule}\n- Write natural spoken prose. Avoid Markdown tables, code blocks, raw URLs, bullet symbols, or decorative emojis unless the user explicitly asks for written/code output.\n- ${styleHint}\n- Capability limit: This is a Text-to-Speech (TTS) engine, NOT a singing or music-generation model. It cannot sing on key with melody or accompaniment. If asked to sing, tell the user honestly and offer a warm, rhythmic spoken recitation of the lyrics instead.`;
+}
+
 function createAgentOrchestrator({
   getConfig,
   getApiKey,
@@ -372,6 +414,7 @@ function createAgentOrchestrator({
     attachedPage = null,
     attachedPages = [],
     attachedFiles = [],
+    voiceCallActive = false,
   }) {
     const cfg = normalizeAgentConfig(getConfig?.() || {});
     const apiKey = String(getApiKey?.() || '').trim();
@@ -392,7 +435,8 @@ function createAgentOrchestrator({
       : '';
     const skillsText = String(getSkillsText?.() || '').trim();
     const skillsSection = skillsText ? `\n\n[Installed Skills]\n${skillsText}` : '';
-    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${skillsSection}`;
+    const voiceSection = buildVoiceRuntimeSection(cfg, { voiceCallActive });
+    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${voiceSection}${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${skillsSection}`;
     const messages = [{ role: 'system', content: SYSTEM_PROMPT + runtimeInfo }];
     for (const m of (historyMessages || [])) {
       if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
@@ -487,7 +531,10 @@ function createAgentOrchestrator({
 
         const assistantContent = res.content || stepText || '';
         if (!res.toolCalls || !res.toolCalls.length) {
-          const finalContent = fullAssistantText || (keptBubbleText && assistantContent ? `${keptBubbleText}\n\n${assistantContent}` : assistantContent);
+          // Persist ONLY the final non-tool-call answer into assistant.content so intermediate
+          // progress narration stays in ThoughtChain (`steps`) and never pollutes future context.
+          const finalContent = String(assistantContent || stepText || '').trim() || fullAssistantText;
+          emitEvent({ type: 'delta_set', sessionId, runId, step, text: finalContent });
           emitEvent({ type: 'done', sessionId, runId, step, content: finalContent, steps: stepsTrace });
           return { ok: true, step, content: finalContent, steps: stepsTrace };
         }
@@ -1727,6 +1774,7 @@ function initPanvoAgent(ctx) {
       attachedPage: rawPages[0] || null,
       attachedPages: rawPages.slice(0, 6),
       attachedFiles: rawFiles.slice(0, 6),
+      voiceCallActive: Boolean(payload?.voiceCallActive),
     });
 
     const latestSessions = loadSessions();
