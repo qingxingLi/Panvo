@@ -36,6 +36,8 @@
       chevronRight: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4.8L12.7 10l-5.2 5.2"/></svg>',
       chevronDown: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 7.8L10 12.6l4.8-4.8"/></svg>',
       externalLink: '<svg viewBox="0 0 20 20" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 4.5h4v4M15.5 4.5l-6.5 6.5M14.5 11.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>',
+      pin: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 3.5l4 4-2.2 2.2-1.8-.6-3.3 3.3.6 2.1-1.3 1.3-2.6-2.6-2.9 2.9-.5-.5 2.9-2.9-2.6-2.6 1.3-1.3 2.1.6 3.3-3.3-.6-1.8 2.2-2.2z"/></svg>',
+      multiSelect: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.2" width="10.5" height="10.5" rx="2.2"/><path d="M6.5 9.5l2 2 3.5-3.8"/><path d="M7 16.8h8a2 2 0 0 0 2-2V7"/></svg>',
     };
     return map[name] || '';
   }
@@ -188,29 +190,44 @@
     return tr('agent.timeDaysAgo', { n: Math.floor(diff / 86400000) });
   }
 
-  function renderConversations(sessions, currentSessionId, searchQuery, tr, escHtml) {
+  function renderConversations(sessions, currentSessionId, searchQuery, tr, escHtml, opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const selectMode = Boolean(o.selectMode);
+    const selectedIds = o.selectedIds instanceof Set ? o.selectedIds : new Set();
+    const pinnedIds = o.pinnedIds instanceof Set ? o.pinnedIds : new Set();
     const q = String(searchQuery || '').trim().toLowerCase();
     const filtered = q
       ? sessions.filter(s => String(s.title || '').toLowerCase().includes(q))
       : sessions;
-    const grouped = groupSessionsByDate(filtered, tr);
-    if (!grouped.length) {
+    const pinnedItems = filtered.filter(s => pinnedIds.has(s.id));
+    const regularItems = filtered.filter(s => !pinnedIds.has(s.id));
+    const groups = [];
+    if (pinnedItems.length) {
+      groups.push({ label: tr('agent.groupPinned'), items: pinnedItems, pinned: true });
+    }
+    groups.push(...groupSessionsByDate(regularItems, tr));
+    if (!groups.length) {
       return `<div class="ag-sessions-empty">${escHtml(tr('agent.sessionsEmpty'))}</div>`;
     }
-    return grouped.map(g => `
-      <div class="ag-sess-group">
-        <div class="ag-sess-group-lbl">${escHtml(g.label)}</div>
+    return groups.map(g => `
+      <div class="ag-sess-group${g.pinned ? ' is-pinned' : ''}">
+        <div class="ag-sess-group-lbl">${g.pinned ? `<span class="ag-sess-group-ico">${uiIcon('pin')}</span>` : ''}<span>${escHtml(g.label)}</span></div>
         ${g.items.map(s => {
           const tm = fmtSessionTime(s.updatedAt || s.createdAt, tr);
           const titleText = s.title || tr('agent.sessionUntitled');
+          const isActive = s.id === currentSessionId;
+          const isSelected = selectedIds.has(s.id);
+          const isPinned = pinnedIds.has(s.id);
           return `
-          <div class="ag-sess-item${s.id === currentSessionId ? ' active' : ''}" data-ag-sess="${escHtml(s.id)}">
+          <div class="ag-sess-item${isActive ? ' active' : ''}${selectMode ? ' selecting' : ''}${isSelected ? ' selected' : ''}${isPinned ? ' pinned' : ''}" data-ag-sess="${escHtml(s.id)}"${selectMode ? ` role="checkbox" aria-checked="${isSelected ? 'true' : 'false'}"` : ''}>
+            ${selectMode ? `<span class="ag-sess-check${isSelected ? ' checked' : ''}">${isSelected ? uiIcon('check') : ''}</span>` : ''}
+            ${!selectMode && isPinned ? `<span class="ag-sess-pin-ico" title="${escHtml(tr('agent.groupPinned'))}">${uiIcon('pin')}</span>` : ''}
             <span class="ag-sess-title" title="${escHtml(titleText)}">${escHtml(titleText)}</span>
-            ${tm ? `<span class="ag-sess-time">${escHtml(tm)}</span>` : ''}
-            <span class="ag-sess-ops">
+            ${!selectMode && tm ? `<span class="ag-sess-time">${escHtml(tm)}</span>` : ''}
+            ${!selectMode ? `<span class="ag-sess-ops">
               <button type="button" class="ag-sess-op" data-ag-rename="${escHtml(s.id)}" title="${escHtml(tr('agent.sessionRename'))}">${uiIcon('edit')}</button>
               <button type="button" class="ag-sess-op del" data-ag-del="${escHtml(s.id)}" title="${escHtml(tr('agent.sessionDelete'))}">${uiIcon('close')}</button>
-            </span>
+            </span>` : ''}
           </div>`;
         }).join('')}
       </div>`).join('');
