@@ -622,6 +622,7 @@ function listFeedableWindows(wins, { focusedId = null, lastWinOrderKey = '' } = 
       winId: Number(id),
       title: String(wc.getTitle?.() || entry.title || u),
       url: u,
+      favicon: String(entry.favicon || ''),
       focused: Number(id) === Number(focusedId),
       _entry: entry,
     });
@@ -1088,6 +1089,7 @@ function initPanvoAgent(ctx) {
 
   ipcMain.handle('agent:create-session', (e, title = '') => {
     assertAgentSender(e);
+    try { ctx.mcpManager?.clearSessionToolAllows?.('panvo_agent', 'ai_panvo_agent'); } catch {}
     const list = loadSessions();
     const s = createSessionObj(title);
     list.unshift(s);
@@ -1198,7 +1200,7 @@ function initPanvoAgent(ctx) {
     const pages = listFeedableWindows(ctx.wins, {
       focusedId: ctx.focusedId,
       lastWinOrderKey: ctx.lastWinOrderKey,
-    }).map(({ winId, title, url, focused }) => ({ winId, title, url, focused }));
+    }).map(({ winId, title, url, favicon, focused }) => ({ winId, title, url, favicon, focused }));
     return { ok: true, pages };
   });
 
@@ -1228,6 +1230,7 @@ function initPanvoAgent(ctx) {
         winId: item.winId,
         url: item.url,
         title: item.title,
+        favicon: item.favicon || '',
         text: pageText,
         singleShot: true,
       });
@@ -1264,7 +1267,7 @@ function initPanvoAgent(ctx) {
     try {
       pageText = String(await fwc.executeJavaScript('String(document.body?.innerText || "").slice(0, 12000)', true) || '');
     } catch {}
-    const snapshot = { winId: targetItem.winId, url: pageUrl, title: pageTitle, text: pageText, singleShot: true };
+    const snapshot = { winId: targetItem.winId, url: pageUrl, title: pageTitle, favicon: targetItem.favicon || String(targetEntry.favicon || ''), text: pageText, singleShot: true };
     return { ok: true, page: snapshot, snapshot };
   });
 
@@ -1372,6 +1375,7 @@ function initPanvoAgent(ctx) {
       winId: p.winId ?? null,
       url: p.url,
       title: p.title || p.url,
+      ...(p.favicon ? { favicon: String(p.favicon) } : {}),
       ...(typeof p.text === 'string' && p.text ? { text: p.text.slice(0, 8000) } : {}),
     }));
     const userMsg = {
@@ -1468,6 +1472,11 @@ function initPanvoAgent(ctx) {
       AGENT_PARTITION,
       getConfig: () => toPublicAgentConfig(getRawAgentConfig()),
       stopAll: () => { voiceManager.stop(); return orchestrator.stopRun(); },
+      notifyManualTakeoverCompleted: ({ winId, title = '', url = '' } = {}) => {
+        const ev = { type: 'manual_takeover_completed', winId, title, url };
+        try { ctx.sendMain?.('agent-event', ev); } catch {}
+        try { ctx.getAgentPanelWebContents?.()?.send('agent-event', ev); } catch {}
+      },
     },
   });
 }

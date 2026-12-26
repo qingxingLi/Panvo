@@ -12,20 +12,22 @@
       history: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.5"/><path d="M10 6.8V10l2.2 1.4"/></svg>',
       settings: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 3.4v1.7M10 14.9v1.7M3.4 10h1.7M14.9 10h1.7M5.3 5.3l1.2 1.2M13.5 13.5l1.2 1.2M14.7 5.3l-1.2 1.2M6.5 13.5l-1.2 1.2"/></svg>',
       close: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>',
-      page: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h5.5L15 7v9.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/><path d="M11.5 3.5V7H15"/></svg>',
-      slash: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M12.5 4.2L7.5 15.8"/></svg>',
+      page: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h5.5L15 7v9.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/><path d="M11.5 3.5V7H15"/></svg>',
+      slash: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.8L4.8 11h4.8l-.8 6.2L15.2 9h-4.8l.8-6.2z"/></svg>',
       send: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15.5V5M5.5 9.2L10 4.7l4.5 4.5"/></svg>',
       stop: '<svg viewBox="0 0 20 20" width="13" height="13" fill="currentColor"><rect x="5.5" y="5.5" width="9" height="9" rx="2"/></svg>',
-      copy: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="9" height="9" rx="2"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>',
-      check: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>',
-      retry: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10a5.5 5.5 0 1 1 1.4 3.7"/><path d="M4.5 6.5V10H8"/></svg>',
-      thumbUp: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 9V16.5H4.5A1 1 0 0 1 3.5 15.5V10a1 1 0 0 1 1-1h3zm0 0l2.4-5.2a1.4 1.4 0 0 1 2.6.6V8h3.3a1.2 1.2 0 0 1 1.2 1.4l-.9 5.5a1.5 1.5 0 0 1-1.5 1.3H7.5"/></svg>',
-      thumbDown: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 11V3.5h3a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-3zm0 0l-2.4 5.2a1.4 1.4 0 0 1-2.6-.6V12H4.2a1.2 1.2 0 0 1-1.2-1.4l.9-5.5a1.5 1.5 0 0 1 1.5-1.3h7.1"/></svg>',
-      edit: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.8l2.7 2.7-8.7 8.7H4.8v-2.7l8.7-8.7z"/></svg>',
-      trash: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.2h4V6M6.5 6l.7 9.5h5.6L13.5 6"/></svg>',
+      copy: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="9" height="9" rx="2"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>',
+      check: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>',
+      retry: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10a5.5 5.5 0 1 1 1.4 3.7"/><path d="M4.5 6.5V10H8"/></svg>',
+      thumbUp: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 9V16.5H4.5A1 1 0 0 1 3.5 15.5V10a1 1 0 0 1 1-1h3zm0 0l2.4-5.2a1.4 1.4 0 0 1 2.6.6V8h3.3a1.2 1.2 0 0 1 1.2 1.4l-.9 5.5a1.5 1.5 0 0 1-1.5 1.3H7.5"/></svg>',
+      thumbDown: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 11V3.5h3a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-3zm0 0l-2.4 5.2a1.4 1.4 0 0 1-2.6-.6V12H4.2a1.2 1.2 0 0 1-1.2-1.4l.9-5.5a1.5 1.5 0 0 1 1.5-1.3h7.1"/></svg>',
+      edit: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.8l2.7 2.7-8.7 8.7H4.8v-2.7l8.7-8.7z"/></svg>',
+      trash: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.2h4V6M6.5 6l.7 9.5h5.6L13.5 6"/></svg>',
       search: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="9" cy="9" r="5"/><path d="M13 13l3.5 3.5"/></svg>',
       down: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4.5v10M5.5 10.5L10 15l4.5-4.5"/></svg>',
       doc: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3.5h6L15 7v9.5a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/><path d="M7.5 10.5h5M7.5 13.5h3.5"/></svg>',
+      translate: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.5h7M7 3.8v1.7M4.5 5.5c.6 2.8 2.2 4.8 4.8 6.2M9.5 5.5c-.6 2.6-2.4 4.8-5.3 6.2"/><path d="M11.2 16l2.6-6.8L16.5 16M12.1 13.8h3.5"/></svg>',
+      compare: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="4.2" width="5.6" height="11.6" rx="1.5"/><rect x="11.2" y="4.2" width="5.6" height="11.6" rx="1.5"/></svg>',
       globe: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.5"/><path d="M3.8 10h12.4M10 3.5c1.8 2 2.7 4.2 2.7 6.5S11.8 14.5 10 16.5M10 3.5C8.2 5.5 7.3 7.7 7.3 10s.9 4.5 2.7 6.5"/></svg>',
       list: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M7.5 6h8M7.5 10h8M7.5 14h8M4.5 6h.01M4.5 10h.01M4.5 14h.01"/></svg>',
       form: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="13" height="11" rx="2.5"/><path d="M6.8 8.5h6.4M6.8 12h4"/></svg>',
@@ -36,12 +38,12 @@
       chevronRight: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4.8L12.7 10l-5.2 5.2"/></svg>',
       chevronDown: '<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 7.8L10 12.6l4.8-4.8"/></svg>',
       externalLink: '<svg viewBox="0 0 20 20" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 4.5h4v4M15.5 4.5l-6.5 6.5M14.5 11.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>',
-      export: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5v8.5M6.8 6.8L10 3.5l3.2 3.3"/><path d="M4.5 12.5v2.8a1.2 1.2 0 0 0 1.2 1.2h8.6a1.2 1.2 0 0 0 1.2-1.2v-2.8"/></svg>',
+      export: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5v8.5M6.8 6.8L10 3.5l3.2 3.3"/><path d="M4.5 12.5v2.8a1.2 1.2 0 0 0 1.2 1.2h8.6a1.2 1.2 0 0 0 1.2-1.2v-2.8"/></svg>',
       quote: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 9.5h4v4.5h-4zM4.5 9.5c0-2.5 1.4-4 3.5-4.5M11.5 9.5h4v4.5h-4zM11.5 9.5c0-2.5 1.4-4 3.5-4.5"/></svg>',
       mic: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="7.5" y="3.2" width="5" height="8.6" rx="2.5"/><path d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.2M7.6 17.2h4.8"/></svg>',
       voiceCall: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M4 8.5v3M7 6v8M10 4v12M13 6.5v7M16 8.5v3"/></svg>',
-      volume: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 8h2.8l3.6-3.2v10.4L6.6 12H3.8a.8.8 0 0 1-.8-.8V8.8a.8.8 0 0 1 .8-.8z"/><path d="M13 7.5a3.5 3.5 0 0 1 0 5M15.2 5.6a6.2 6.2 0 0 1 0 8.8"/></svg>',
-      volumeStop: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="9" height="9" rx="2" fill="currentColor"/></svg>',
+      volume: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 8h2.8l3.6-3.2v10.4L6.6 12H3.8a.8.8 0 0 1-.8-.8V8.8a.8.8 0 0 1 .8-.8z"/><path d="M13 7.5a3.5 3.5 0 0 1 0 5M15.2 5.6a6.2 6.2 0 0 1 0 8.8"/></svg>',
+      volumeStop: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="9" height="9" rx="2" fill="currentColor"/></svg>',
       pin: '<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 3.5l4 4-2.2 2.2-1.8-.6-3.3 3.3.6 2.1-1.3 1.3-2.6-2.6-2.9 2.9-.5-.5 2.9-2.9-2.6-2.6 1.3-1.3 2.1.6 3.3-3.3-.6-1.8 2.2-2.2z"/></svg>',
       multiSelect: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.2" width="10.5" height="10.5" rx="2.2"/><path d="M6.5 9.5l2 2 3.5-3.8"/><path d="M7 16.8h8a2 2 0 0 0 2-2V7"/></svg>',
     };
@@ -489,6 +491,23 @@
     </div>`;
   }
 
+  function renderPageFavicon(page, escHtml) {
+    const rawFav = typeof page?.favicon === 'string' ? page.favicon.trim() : '';
+    let src = '';
+    if (/^(https?:\/\/|data:image\/)/i.test(rawFav)) {
+      src = rawFav;
+    } else if (typeof page?.url === 'string' && page.url) {
+      try {
+        const u = new URL(page.url);
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+          src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(u.hostname)}&sz=64`;
+        }
+      } catch {}
+    }
+    if (!src) return `<span class="ag-page-fav-fb">${uiIcon('page')}</span>`;
+    return `<img class="ag-page-fav" src="${escHtml(src)}" alt="" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';"><span class="ag-page-fav-fb" style="display:none">${uiIcon('page')}</span>`;
+  }
+
   function renderMessageBubble(m, idx, cfg, state, tr, escHtml) {
     const md = window.PanvoAgentMarkdown;
     if (m.role === 'user') {
@@ -498,7 +517,7 @@
         : (m.attachedPage?.title || m.attachedPage?.url ? [m.attachedPage] : []);
       for (const p of pages) {
         const lbl = p?.title || p?.url;
-        if (lbl) attParts.push(`<div class="ag-msg-att">${uiIcon('page')}<span>${escHtml(lbl)}</span></div>`);
+        if (lbl) attParts.push(`<div class="ag-msg-att" title="${escHtml(lbl)}">${renderPageFavicon(p, escHtml)}<span>${escHtml(lbl)}</span></div>`);
       }
       if (Array.isArray(m.attachedFiles) && m.attachedFiles.length) {
         for (const f of m.attachedFiles) {
@@ -513,7 +532,12 @@
       const userActions = !state?.running
         ? `<div class="ag-user-actions"><button type="button" class="ag-act-btn" data-ag-edit-msg="${idx}" title="${escHtml(tr('agent.actionEditResend'))}">${uiIcon('edit')}</button></div>`
         : '';
-      return `<div class="ag-msg user" data-ag-msg-idx="${idx}">${att}<div class="ag-bubble">${escHtml(m.content || '')}</div>${userActions}</div>`;
+      const rawContent = String(m.content || '');
+      const qMatch = rawContent.match(/^>\s*“([\s\S]+?)”(?:\n\n([\s\S]*))?$/);
+      const bubbleInner = qMatch
+        ? `<div class="ag-msg-quote">“${escHtml(qMatch[1])}”</div>${qMatch[2] ? `<div>${escHtml(qMatch[2])}</div>` : ''}`
+        : escHtml(rawContent);
+      return `<div class="ag-msg user" data-ag-msg-idx="${idx}">${att}<div class="ag-bubble">${bubbleInner}</div>${userActions}</div>`;
     }
     const split = md ? md.splitThinkBlocks(m.content || '') : { thinkText: '', thinkingOpen: false, bodyText: m.content || '' };
     const thinkHtml = renderThinkBlock(split.thinkText, false, tr, escHtml, Boolean(state?.openThinkMap?.[idx]));
@@ -607,7 +631,12 @@
     return `${stem.slice(0, head)}…${stem.slice(-tail)}${ext}`;
   }
 
-  function renderAttachmentsList(attachedPageOrPages, attachedFiles, tr, escHtml) {
+  function renderAttachmentsList(attachedPageOrPages, attachedFiles, tr, escHtml, quotedText = '') {
+    const parts = [];
+    const q = String(quotedText || '').trim();
+    if (q) {
+      parts.push(`<div class="ag-quote-chip" id="ag-quote-chip" title="${escHtml(q)}"><span class="ag-quote-txt">“${escHtml(q)}”</span><button type="button" class="ag-quote-rm" id="ag-rm-quote" title="${escHtml(tr('agent.quoteRemove'))}">${uiIcon('close')}</button></div>`);
+    }
     const chips = [];
     const pages = Array.isArray(attachedPageOrPages)
       ? attachedPageOrPages
@@ -616,7 +645,7 @@
       if (!p) return;
       const pageLabel = p.title || p.url;
       chips.push(`<div class="ag-att-chip" title="${escHtml(pageLabel)}">
-        <span class="ag-att-chip-ico">${uiIcon('page')}</span>
+        <span class="ag-att-chip-ico">${renderPageFavicon(p, escHtml)}</span>
         <span class="ag-att-chip-txt">${escHtml(pageLabel)}</span>
         <button type="button" class="ag-att-rm"${idx === 0 ? ' id="ag-rm-att"' : ''} data-ag-rm-page="${idx}" title="${escHtml(tr('agent.feedPageRemove'))}">${uiIcon('close')}</button>
       </div>`);
@@ -633,7 +662,10 @@
         </div>`);
       });
     }
-    return chips.length ? `<div class="ag-att-chips">${chips.join('')}</div>` : '';
+    if (chips.length) {
+      parts.push(`<div class="ag-att-chips" data-att-count="${chips.length > 1 ? 'multi' : 'single'}">${chips.join('')}</div>`);
+    }
+    return parts.join('');
   }
 
   function renderSlashMenu(items, activeIdx, tr, escHtml) {
@@ -641,7 +673,7 @@
     return `<div class="ag-sug-hd">${escHtml(tr('agent.slashHeader'))}</div>` +
       items.map((it, idx) => `
         <button type="button" class="ag-sug-item${idx === activeIdx ? ' active' : ''}" data-sug-idx="${idx}">
-          <span class="ag-sug-cmd">${escHtml(it.cmd)}</span>
+          <span class="ag-sug-ico">${uiIcon(it.icon || 'slash')}</span>
           <span class="ag-sug-meta">
             <span class="ag-sug-title">${escHtml(it.title)}</span>
             <span class="ag-sug-desc">${escHtml(it.desc)}</span>
@@ -651,6 +683,7 @@
 
   window.PanvoAgentUI = {
     uiIcon,
+    renderPageFavicon,
     avatarSvg,
     renderConfiguredAvatar,
     isVideoAvatarUrl,

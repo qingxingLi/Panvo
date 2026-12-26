@@ -1597,7 +1597,7 @@ test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), re
     assert.ok(!askOnceRes.result.isError, askOnceRes.result.content?.[0]?.text);
     assert.equal(mcp.getStatus().toolPermissions.browser_list_windows, 'ask');
 
-    // 5. 'ask' tool -> allow_always persists 'allow' permanently and emits tool-permission-updated
+    // 5. 'ask' tool -> allow_always grants session-scoped approval without mutating stored 'ask' setting
     const askAlwaysP = mcp.handleJsonRpc({
       jsonrpc: '2.0', id: 5, method: 'tools/call',
       params: { name: 'browser_list_windows', arguments: {} },
@@ -1605,13 +1605,17 @@ test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), re
     await new Promise(r => setImmediate(r));
     const apAlways = mcp.getStatus().pendingApprovals[0];
     assert.ok(apAlways);
-    const beforeSave = saveCount;
     await mcp.resolveApproval(apAlways.id, 'allow_always');
     const askAlwaysRes = await askAlwaysP;
     assert.ok(!askAlwaysRes.result.isError, askAlwaysRes.result.content?.[0]?.text);
-    assert.equal(mcp.getStatus().toolPermissions.browser_list_windows, 'allow');
-    assert.ok(saveCount > beforeSave);
-    assert.ok(rendererEvents.some(e => e.type === 'tool-permission-updated' && e.toolName === 'browser_list_windows' && e.state === 'allow'));
+    assert.equal(mcp.getStatus().toolPermissions.browser_list_windows, 'ask');
+    // Subsequent call in the same session succeeds without prompting
+    const askAlwaysFollowup = await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 501, method: 'tools/call',
+      params: { name: 'browser_list_windows', arguments: {} },
+    }, masterCtx);
+    assert.ok(!askAlwaysFollowup.result.isError, askAlwaysFollowup.result.content?.[0]?.text);
+    assert.equal(mcp.getStatus().pendingApprovals.length, 0);
 
     // 6. allowEval <-> toolPermissions.browser_eval bidirectional sync
     await mcp.updateConfig({ allowEval: true });

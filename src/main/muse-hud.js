@@ -326,12 +326,12 @@ function buildInjectScript(payload) {
         position: fixed;
         inset: 0;
         pointer-events: none;
-      }
-      .root[data-shape="notch"] .frame {
-        filter: drop-shadow(0 0 2px color-mix(in srgb, var(--accent) 92%, transparent)) drop-shadow(0 0 12px color-mix(in srgb, var(--accent) 62%, transparent));
+        border-radius: var(--outer-r, 12px);
+        overflow: hidden;
+        clip-path: inset(0 round var(--outer-r, 12px));
       }
       .bar {
-        position: fixed;
+        position: absolute;
         background: var(--bg);
         pointer-events: none;
       }
@@ -348,17 +348,17 @@ function buildInjectScript(payload) {
       .root[data-shape="pill"] .bar.right { top: 0; bottom: 0; right: 0; width: 2px; }
 
       .fillet {
-        position: fixed;
-        width: 14px;
-        height: 14px;
+        position: absolute;
+        width: 10px;
+        height: 10px;
         pointer-events: none;
         display: none;
       }
       .root[data-shape="notch"] .fillet { display: block; }
-      .fillet.tl { top: 6px; left: 6px; background: radial-gradient(circle 14px at 100% 100%, transparent 13.5px, #0b0b0c 14px); }
-      .fillet.tr { top: 6px; right: 6px; background: radial-gradient(circle 14px at 0 100%, transparent 13.5px, #0b0b0c 14px); }
-      .fillet.br { bottom: 6px; right: 6px; background: radial-gradient(circle 14px at 0 0, transparent 13.5px, #0b0b0c 14px); }
-      .fillet.bl { bottom: 6px; left: 6px; background: radial-gradient(circle 14px at 100% 0, transparent 13.5px, #0b0b0c 14px); }
+      .fillet.tl { top: 6px; left: 6px; background: radial-gradient(circle 10px at 100% 100%, transparent 9.5px, #0b0b0c 10px); }
+      .fillet.tr { top: 6px; right: 6px; background: radial-gradient(circle 10px at 0 100%, transparent 9.5px, #0b0b0c 10px); }
+      .fillet.br { bottom: 6px; right: 6px; background: radial-gradient(circle 10px at 0 0, transparent 9.5px, #0b0b0c 10px); }
+      .fillet.bl { bottom: 6px; left: 6px; background: radial-gradient(circle 10px at 100% 0, transparent 9.5px, #0b0b0c 10px); }
 
       .shield {
         position: fixed;
@@ -646,6 +646,7 @@ function buildInjectScript(payload) {
     }
 
     root.style.setProperty('--accent', accent);
+    root.style.setProperty('--outer-r', (D.outerRadius || 12) + 'px');
     state.mode = D.mode || 'operating';
     state.nonce = D.nonce || '';
     root.dataset.mode = state.mode;
@@ -770,6 +771,7 @@ function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
     title: meta.displayName,
     sub,
     btnText: s.takeover,
+    outerRadius: t?.aiPip ? 11 : 12,
   });
   wc._panvoWatchShield = isWatchOnly;
   execInHudWorld(wc, script);
@@ -805,6 +807,7 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
     title: s.inControl,
     sub: pausedText,
     btnText: s.done,
+    outerRadius: t?.aiPip ? 11 : 12,
   });
   wc._panvoWatchShield = false;
   execInHudWorld(wc, script);
@@ -844,14 +847,27 @@ function syncAiPipWheelGuard(t) {
   const block = !!(t && t.aiManaged && !t.humanTakeover);
   const isPip = !!(t && t.aiPip);
   wc._panvoPipGuarded = block;
+  const scrollLockCss = 'html,body{overflow:hidden!important;overscroll-behavior:none!important;scrollbar-width:none!important;}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important;}';
   const mainCode = `(() => {
     const BLOCK = ${block ? 'true' : 'false'};
     const IS_PIP = ${isPip ? 'true' : 'false'};
     const SHIELD_ID = ${JSON.stringify(PIP_SHIELD_ID)};
+    const LOCK_ID = '__panvo_pip_scroll_lock';
     const HUD_ID = ${JSON.stringify(HUD_ID)};
     window.__panvoAiPipBlockWheel = BLOCK;
     window.__panvoAiPipBlockInput = BLOCK;
     window.__panvoAiPipIsPip = IS_PIP;
+    let lockStyle = document.getElementById(LOCK_ID);
+    if (IS_PIP) {
+      if (!lockStyle) {
+        lockStyle = document.createElement('style');
+        lockStyle.id = LOCK_ID;
+        lockStyle.textContent = ${JSON.stringify(scrollLockCss)};
+        (document.head || document.documentElement)?.appendChild(lockStyle);
+      }
+    } else if (lockStyle) {
+      lockStyle.remove();
+    }
     const ensureShield = () => {
       let shield = document.getElementById(SHIELD_ID);
       if (window.__panvoAiPipBlockInput && window.__panvoAiPipIsPip) {
@@ -907,8 +923,21 @@ function syncAiPipWheelGuard(t) {
   })();`;
   const childCode = `(() => {
     const BLOCK = ${block ? 'true' : 'false'};
+    const IS_PIP = ${isPip ? 'true' : 'false'};
+    const LOCK_ID = '__panvo_pip_scroll_lock';
     window.__panvoAiPipBlockWheel = BLOCK;
     window.__panvoAiPipBlockInput = BLOCK;
+    let lockStyle = document.getElementById(LOCK_ID);
+    if (IS_PIP) {
+      if (!lockStyle) {
+        lockStyle = document.createElement('style');
+        lockStyle.id = LOCK_ID;
+        lockStyle.textContent = ${JSON.stringify(scrollLockCss)};
+        (document.head || document.documentElement)?.appendChild(lockStyle);
+      }
+    } else if (lockStyle) {
+      lockStyle.remove();
+    }
     if (!window.__panvoAiPipChildHooked) {
       window.__panvoAiPipChildHooked = true;
       const blockEv = (ev) => {
@@ -1000,6 +1029,7 @@ function syncMuseHudOnLoad(a, b) {
   const { ctx, t } = normalizeCtxTab(a, b);
   if (!isAiHudEligible(ctx, t)) return;
   if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) return;
+  if (t.aiManaged) syncAiPipWheelGuard(t);
   if (t.humanTakeover) {
     showMuseTakeoverHud(ctx, t);
     return;

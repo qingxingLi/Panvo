@@ -6,14 +6,16 @@
     return [
       {
         cmd: '/summarize',
-        title: tr('agent.sugSumTitle'),
-        desc: tr('agent.sugSumDesc'),
+        icon: 'doc',
+        title: tr('agent.sugSummarizeTitle'),
+        desc: tr('agent.sugSummarizeDesc'),
         action: 'prompt',
         feed: 'current',
         prompt: tr('agent.slashPromptSummarize'),
       },
       {
         cmd: '/translate',
+        icon: 'translate',
         title: tr('agent.slashTransTitle'),
         desc: tr('agent.slashTransDesc'),
         action: 'prompt',
@@ -22,6 +24,7 @@
       },
       {
         cmd: '/extract',
+        icon: 'list',
         title: tr('agent.sugExtractTitle'),
         desc: tr('agent.sugExtractDesc'),
         action: 'prompt',
@@ -30,6 +33,7 @@
       },
       {
         cmd: '/compare',
+        icon: 'compare',
         title: tr('agent.slashCompareTitle'),
         desc: tr('agent.slashCompareDesc'),
         action: 'compare',
@@ -37,6 +41,7 @@
       },
       {
         cmd: '/open',
+        icon: 'globe',
         title: tr('agent.sugOpenTitle'),
         desc: tr('agent.sugOpenDesc'),
         action: 'fill',
@@ -44,12 +49,14 @@
       },
       {
         cmd: '/export',
+        icon: 'export',
         title: tr('agent.slashExportTitle'),
         desc: tr('agent.slashExportDesc'),
         action: 'export',
       },
       {
         cmd: '/clear',
+        icon: 'trash',
         title: tr('agent.slashClearTitle'),
         desc: tr('agent.slashClearDesc'),
         action: 'clear',
@@ -79,7 +86,7 @@
       input.addEventListener('compositionstart', () => { composing = true; });
       input.addEventListener('compositionend', () => { composing = false; lastCompEnd = Date.now(); });
     }
-    const isSlashIme = (ev) => Boolean(ev?.isComposing || ev?.keyCode === 229 || composing || (Date.now() - lastCompEnd < 500));
+    const isSlashIme = (ev) => Boolean(ev?.isComposing || ev?.keyCode === 229 || composing || (Date.now() - lastCompEnd < 50));
 
     function render() {
       if (!menuEl) return;

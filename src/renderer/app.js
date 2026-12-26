@@ -1039,6 +1039,11 @@ api.onMcpEvent?.(d=>{
     }
     return;
   }
+  if(d.type==='ai-alert-reveal-win'){
+    const entry=findAiWin(d.winId);
+    if(entry)revealAiWin(entry[0],entry[1],{takeover:!!d.takeover});
+    return;
+  }
   if(d.type==='eval-permission-requested'){
     const host=$('#panvo-alerts');if(!host)return;
     const card=document.createElement('div');
@@ -1070,6 +1075,7 @@ api.onMcpEvent?.(d=>{
       if(hud&&txt){clearTimeout(ew._hudTimer);hud.classList.add('active');txt.textContent=t('app.ai.waitingUser');}
       syncWebWindows();
     }
+    if(d.handledByNativeOverlay)return;
     card.querySelector('[data-ap-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.evalDenied'));});
     card.querySelector('[data-ap-once]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_once').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.evalAllowedOnce'));});
     card.querySelector('[data-ap-ttl]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_timed',{durationSec:Math.round((d.ttlMs||300000)/1000)}).catch(()=>{});card.remove();layoutViews();toast(t('app.ai.evalAllowedTtl',{min:ttlMin}));});
@@ -1108,6 +1114,7 @@ api.onMcpEvent?.(d=>{
       if(hud&&txt){clearTimeout(ew._hudTimer);hud.classList.add('active');txt.textContent=t('app.ai.waitingUser');}
       syncWebWindows();
     }
+    if(d.handledByNativeOverlay)return;
     card.querySelector('[data-tp-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.toolDenied',{label}));});
     card.querySelector('[data-tp-once]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_once').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.toolAllowedOnce',{label}));});
     card.querySelector('[data-tp-always]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_always').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.toolAllowedAlways',{label}));});
@@ -1117,6 +1124,7 @@ api.onMcpEvent?.(d=>{
     return;
   }
   if(d.type==='dangerous-action-requested'){
+    if(d.handledByNativeOverlay)return;
     const host=$('#panvo-alerts');if(!host)return;
     const card=document.createElement('div');
     card.className='panvo-alert is-danger';
@@ -1182,6 +1190,7 @@ api.onMcpEvent?.(d=>{
         return;
       }
     }
+    if(d.handledByNativeOverlay)return;
     host.querySelectorAll(`.panvo-alert[data-takeover-win="${CSS.escape(String(d.winId||''))}"]`).forEach(el=>el.remove());
     const card=document.createElement('div');
     card.className='panvo-alert is-ai';
@@ -1222,6 +1231,7 @@ api.onMcpEvent?.(d=>{
     return;
   }
   if(d.type==='login-detected'){
+    if(d.handledByNativeOverlay)return;
     const host=$('#panvo-alerts');if(!host)return;
     host.querySelector(`.panvo-alert[data-login-win="${CSS.escape(String(d.winId||''))}"]`)?.remove();
     const card=document.createElement('div');

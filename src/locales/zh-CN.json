@@ -103,7 +103,7 @@
       "btnDeny": "拒绝",
       "btnAllowOnce": "允许一次",
       "btnAllowTtl": "允许 {min} 分钟",
-      "btnAllowAlways": "始终允许",
+      "btnAllowAlways": "该对话始终允许",
       "evalDenied": "已拒绝临时脚本权限",
       "evalAllowedOnce": "已授权执行一次 eval",
       "evalAllowedTtl": "已临时授权 eval（{min} 分钟）",
@@ -269,8 +269,8 @@
     "prompt3Desc": "将当前页信息整理为清单或对比",
     "prompt4Title": "协助填表操作",
     "prompt4Desc": "按步骤识别表单并在确认后填写",
-    "slashBtnTitle": "快捷指令 (/)",
-    "slashHeader": "快捷指令",
+    "slashBtnTitle": "快捷操作",
+    "slashHeader": "快捷操作",
     "sugSummarizeTitle": "总结当前页",
     "sugSummarizeDesc": "自动引用当前活动网页并生成摘要",
     "sugOpenTitle": "打开网址",
@@ -467,6 +467,7 @@
     "skillSourceLocal": "本地导入",
     "unsupportedBinaryFile": "暂不支持直接附加二进制文件「{name}」，请上传纯文本、代码或图片文件",
     "ctxQuoteSelection": "引用这段话",
+    "quoteRemove": "移除引用",
     "ctxCopySelection": "复制",
     "voiceSpeak": "朗读这条回复",
     "voiceStopSpeak": "停止朗读",
@@ -482,7 +483,11 @@
     "voicePermDenied": "请先在系统设置中允许麦克风与语音识别权限",
     "voiceUnavailable": "当前系统语音识别暂不可用",
     "voiceAutoSpeakLabel": "自动语音播报 AI 回复",
-    "voiceAutoSendLabel": "语音输入停顿后自动发送"
+    "voiceAutoSendLabel": "语音输入停顿后自动发送",
+    "queuedBadge": "排队中",
+    "queuedHint": "任务结束后自动发送 · 点击立即插队",
+    "queuedCancel": "取消排队",
+    "manualTakeoverResumePrompt": "我已完成对窗口「{title}」的人工接管操作，请继续。"
   },
   "settings": {
     "searchPlaceholder": "搜索设置…",
@@ -2426,6 +2431,8 @@
       "starTitle": "收藏网页到桌面 ({key})",
       "reloadTitle": "刷新 ({key})",
       "sitePrefs": "网页设置",
+      "incognitoBtn": "无痕模式（点击管理）",
+      "moreTools": "更多工具",
       "backTitle": "后退 ({key})",
       "fwdTitle": "前进 ({key})"
     },
@@ -2461,7 +2468,11 @@
       "updated": "页面有更新",
       "closeTab": "关闭标签",
       "closeCurrentTitle": "关闭当前标签 ({key})",
-      "activeTitle": "{title}（点击查看或修改网址）"
+      "activeTitle": "{title}（点击查看或修改网址）",
+      "allTabsTitle": "查看全部标签页",
+      "collapsedTitle": "还有 {count} 个隐藏标签页，点击展开切换",
+      "tabsPopTitle": "全部标签页",
+      "tabsPopCount": "{count} 个标签"
     },
     "profile": {
       "work": "工作号",

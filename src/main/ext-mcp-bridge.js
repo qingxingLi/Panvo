@@ -450,6 +450,8 @@ function registerExtMcpBridge(ctx) {
       if (typeof ctx.checkMuseCdpPermission === 'function') {
         check = await ctx.checkMuseCdpPermission({
           method: methodStr,
+          toolName,
+          profileId: caller.profileId || resolved.profileId || '',
           winId,
           summary: effectiveSummary,
           clientId: caller.clientId,

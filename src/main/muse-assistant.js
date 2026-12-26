@@ -891,6 +891,7 @@ function initMuseAssistant(ctx) {
 
   async function checkMuseCdpPermission({
     method,
+    toolName = '',
     winId = null,
     summary = '',
     clientId = 'ext_bridge',
@@ -905,8 +906,15 @@ function initMuseAssistant(ctx) {
     const activePid = String(profileId || asstCtx?.profileId || '').trim();
     const perms = (activePid && cfg.permissionsByProfile && cfg.permissionsByProfile[activePid]) || cfg.permissions;
     const permKey = mapCdpToMusePerm(method);
-    const mode = forceAsk ? 'ask' : (perms[permKey] || DEFAULT_MUSE_PERMS[permKey] || 'ask');
     const meta = PERM_META[permKey] || { label: permKey, toolName: 'browser_eval' };
+    const effectiveToolName = String(toolName || meta.toolName || '').trim();
+    const museMode = perms[permKey] || DEFAULT_MUSE_PERMS[permKey] || 'ask';
+    const mcpMode = (effectiveToolName && typeof ctx.mcpManager?.getEffectiveToolPermission === 'function')
+      ? ctx.mcpManager.getEffectiveToolPermission(effectiveToolName, activePid)
+      : 'allow';
+    const rank = { allow: 0, ask: 1, deny: 2 };
+    const stricterMode = (rank[mcpMode] || 0) > (rank[museMode] || 0) ? mcpMode : museMode;
+    const mode = forceAsk ? 'ask' : stricterMode;
     const assistantName = asstCtx?.name || 'AI 助理';
 
     if (!forceAsk && mode === 'allow') {
@@ -921,6 +929,10 @@ function initMuseAssistant(ctx) {
       };
     }
 
+    if (!forceAsk && mode === 'ask' && ctx.mcpManager?.hasSessionToolAllow?.(clientId, activePid, effectiveToolName)) {
+      return { allowed: true, permKey, mode: 'allow_session' };
+    }
+
     const label = forceAsk
       ? `${assistantName} · 跨容器操作 (${crossContainerOwner || '其他 AI'})`
       : `${assistantName} · ${meta.label}`;
@@ -933,14 +945,10 @@ function initMuseAssistant(ctx) {
         clientId,
         clientName,
         winId,
-        toolName: meta.toolName,
+        profileId: activePid,
+        toolName: effectiveToolName,
         label,
         summary: promptSummary,
-        ...(forceAsk ? {} : {
-          onAllowAlways: () => updateMuseConfig(
-            activePid ? { profileId: activePid, permissions: { [permKey]: 'allow' } } : { permissions: { [permKey]: 'allow' } }
-          ),
-        }),
       });
       return { ...res, permKey, mode };
     }

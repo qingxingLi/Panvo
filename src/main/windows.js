@@ -605,6 +605,7 @@ function initWindows(ctx) {
         if (t.aiManaged && t.aiPip) {
           try { ctx.mcpManager?.setAiWindowMode?.(id, 'normal', true); } catch {}
         }
+        try { t.view?.setBorderRadius?.(12); } catch {}
         showMuseTakeoverHud(ctx, t);
         ctx.focusedId = id;
         if (ctx.win && !ctx.win.isDestroyed()) {
@@ -619,6 +620,9 @@ function initWindows(ctx) {
         let res = null;
         try { res = ctx.mcpManager?.resolveTakeoverByWinId?.(id, 'User completed manual action.', 'completed'); } catch {}
         hideMuseHud(ctx, t);
+        if (!t.aiOwnerClientId || t.aiOwnerClientId === 'panvo_agent') {
+          try { ctx.panvoAgent?.notifyManualTakeoverCompleted?.({ winId: id, title: t.title || '', url: t.url || '' }); } catch {}
+        }
         if (ctx.win && !ctx.win.isDestroyed()) {
           ctx.win.webContents.send('mcp-event', { type: 'ai-takeover-state', winId: id, active: false });
         }
@@ -638,6 +642,7 @@ function initWindows(ctx) {
         } else {
           syncAiPipWheelGuard(t);
         }
+        try { t.view?.setBorderRadius?.(t.aiPip ? 11 : 12); } catch {}
       }
     };
     wc.on('console-message', (ev, _level, legacyMsg) => {
@@ -1047,6 +1052,7 @@ function initWindows(ctx) {
       if (ev?.type === 'mouseDown' && t.visible && !t._closed) {
         if (isCdpInputActive(wc)) return;
         t._lastMouseDownAt = Date.now();
+        ctx.dismissAgentPanelIfOutside?.();
         if (t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) {
           if (t.aiPip && t.aiLocation !== 'drawer' && isCursorInAiBounds()) {
             closePopView();
@@ -1557,6 +1563,7 @@ function initWindows(ctx) {
     ctx.win.on('resize', () => {
       ctx.repositionMuseViews?.();
       if (ctx.museAlertVisible) positionMuseAlertView();
+      ctx.aiAlertOverlay?.positionView?.();
       if (ctx.themeSweepVisible && ctx.themeSweepView && !ctx.themeSweepView.webContents.isDestroyed()) {
         const cb = ctx.win.getContentBounds();
         try { ctx.themeSweepView.setBounds({ x: 0, y: 0, width: Math.max(1, Math.round(cb.width)), height: Math.max(1, Math.round(cb.height)) }); } catch {}
@@ -1634,10 +1641,11 @@ function initWindows(ctx) {
       if (ctx.museAlertNextTimer) { clearTimeout(ctx.museAlertNextTimer); ctx.museAlertNextTimer = null; }
       ctx.museAlertQueue = [];
       if (ctx.themeSweepTimer) { clearTimeout(ctx.themeSweepTimer); ctx.themeSweepTimer = null; }
-      for (const v of [ctx.edgeView, ctx.linkPreviewView, ctx.findView, ctx.popView, ctx.pwdPromptView, ctx.switcherView, ctx.dockTipView, ctx.toastView, ctx.museAlertView, ctx.themeSweepView]) {
+      ctx.aiAlertOverlay?.reset?.();
+      for (const v of [ctx.edgeView, ctx.linkPreviewView, ctx.findView, ctx.popView, ctx.pwdPromptView, ctx.switcherView, ctx.dockTipView, ctx.toastView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView]) {
         try { if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close(); } catch {}
       }
-      ctx.edgeView = null; ctx.linkPreviewView = null; ctx.findView = null; ctx.popView = null; ctx.pwdPromptView = null; ctx.switcherView = null; ctx.dockTipView = null; ctx.toastView = null; ctx.museAlertView = null; ctx.themeSweepView = null;
+      ctx.edgeView = null; ctx.linkPreviewView = null; ctx.findView = null; ctx.popView = null; ctx.pwdPromptView = null; ctx.switcherView = null; ctx.dockTipView = null; ctx.toastView = null; ctx.museAlertView = null; ctx.aiAlertView = null; ctx.themeSweepView = null;
       ctx.switcherReady = false; ctx.dockTipReady = false; ctx.toastReady = false; ctx.museAlertReady = false; ctx.linkPreviewReady = false; ctx.themeSweepReady = false; ctx.switcherVisible = false; ctx.switcherArmed = false; ctx.popOpenState = null; ctx.extPopupMeta = null;
       ctx.lastSwBoundsKey = ''; ctx.lastSwSig = '';
       ctx.dockTipVisible = false; ctx.lastDockTipBounds = ''; ctx.lastDockTipText = ''; ctx.lastDockTipDark = null;
@@ -1664,6 +1672,9 @@ function initWindows(ctx) {
         ensureDockTipView();
         ensureThemeSweepView();
       }, 420);
+    });
+    ctx.win.webContents.on('input-event', (_e, ev) => {
+      if (ev?.type === 'mouseDown') ctx.dismissAgentPanelIfOutside?.();
     });
     ctx.win.webContents.on('before-input-event', (e, input) => {
       if (input.type === 'keyUp') {
@@ -1785,7 +1796,7 @@ function initWindows(ctx) {
 
   function raiseSystemOverlays() {
     if (!ctx.win || ctx.win.isDestroyed()) return;
-    const overlays = [ctx.edgeView, ctx.linkPreviewView, ctx.findView, ctx.popView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ...(ctx.getAgentOverlayViews?.() || []), ctx.switcherView, ctx.dockTipView, ctx.toastView, ctx.museAlertView, ctx.themeSweepView].filter(Boolean);
+    const overlays = [ctx.edgeView, ctx.linkPreviewView, ctx.findView, ctx.popView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ...(ctx.getAgentOverlayViews?.() || []), ctx.switcherView, ctx.dockTipView, ctx.toastView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView].filter(Boolean);
     if (!overlays.length) return;
     const overlaySet = new Set(overlays);
     const children = ctx.win.contentView.children || [];
@@ -1917,7 +1928,9 @@ function initWindows(ctx) {
       const sh = await ctx.popView.webContents.executeJavaScript('(() => { const c = document.getElementById("card"); if (!c) return 0; c.style.height = "auto"; const h = Math.ceil(c.scrollHeight); c.style.height = "100%"; return h; })()').catch(() => 0);
       if (sh > 60 && ctx.popOpenState) {
         const cb = ctx.win.getContentBounds();
-        const maxH = Math.max(180, cb.height - Math.round(b.y) - 12);
+        const screenMaxH = Math.max(160, cb.height - Math.round(b.y) - 12);
+        const reqMaxH = Number(b.maxHeight);
+        const maxH = (Number.isFinite(reqMaxH) && reqMaxH >= 160) ? Math.min(screenMaxH, Math.round(reqMaxH)) : screenMaxH;
         const nh = Math.min(maxH, sh + 2);
         ctx.popView.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: nh });
       }
@@ -2133,6 +2146,7 @@ function initWindows(ctx) {
     syncDockIcon(dark);
     syncViewsBackground(dark);
     ctx.syncMuseTheme?.(dark);
+    ctx.aiAlertOverlay?.syncTheme?.();
     if (ctx.linkPreviewView && ctx.linkPreviewReady && !ctx.linkPreviewView.webContents.isDestroyed() && ctx.lastLinkPreviewDark !== dark) {
       ctx.lastLinkPreviewDark = dark;
       ctx.linkPreviewView.webContents.executeJavaScript(`window.__setLinkPreviewDark && window.__setLinkPreviewDark(${dark ? 'true' : 'false'})`).catch(() => {});
@@ -2519,19 +2533,24 @@ function initWindows(ctx) {
         closeBtn.type = 'button';
         closeBtn.className = 'close-x';
         closeBtn.textContent = '×';
+        const srcType = d.source === 'agent' ? 'agent' : 'muse';
+        const emitEvt = (act) => {
+          try { console.debug('__PANVO_MUSE_ALERT__:' + JSON.stringify({ act, source: srcType })); } catch {}
+        };
         closeBtn.addEventListener('click', e => {
           e.stopPropagation();
-          location.href = 'panvo-muse-alert://close';
+          emitEvt('close');
         });
         const ic = document.createElement('div');
         ic.className = 'ic';
+        const senderName = String(d.senderName || (srcType === 'agent' ? 'Panvo' : 'Muse'));
         if (typeof d.avatarSrc === 'string' && d.avatarSrc.startsWith('data:image/')) {
           const img = document.createElement('img');
           img.src = d.avatarSrc;
-          img.alt = 'Muse';
+          img.alt = senderName;
           ic.appendChild(img);
         } else {
-          ic.textContent = 'M';
+          ic.textContent = String(d.fallbackChar || senderName.slice(0, 1).toUpperCase() || 'M');
         }
         const txt = document.createElement('div');
         txt.className = 'txt';
@@ -2541,11 +2560,11 @@ function initWindows(ctx) {
         nw.className = 'name-wrap';
         const name = document.createElement('span');
         name.className = 'name';
-        name.textContent = 'Muse';
+        name.textContent = senderName;
         const pill = document.createElement('span');
         pill.className = 'pill';
         const n = Number.isFinite(Number(d.unreadCount)) ? Math.max(0, Math.floor(Number(d.unreadCount))) : 0;
-        pill.textContent = d.reason === 'task_done' ? '任务完成' : (n > 1 ? Math.min(999, n) + ' 条未读' : (n === 1 ? '1 条未读' : '新消息'));
+        pill.textContent = d.reason === 'error' ? '任务异常' : (d.reason === 'task_done' ? '任务完成' : (n > 1 ? Math.min(999, n) + ' 条未读' : (n === 1 ? '1 条未读' : '新消息')));
         nw.appendChild(name);
         nw.appendChild(pill);
         const tm = document.createElement('span');
@@ -2561,9 +2580,9 @@ function initWindows(ctx) {
         card.appendChild(closeBtn);
         card.appendChild(ic);
         card.appendChild(txt);
-        card.addEventListener('click', () => { location.href = 'panvo-muse-alert://open'; });
-        card.addEventListener('mouseenter', () => { location.href = 'panvo-muse-alert://hover-in'; });
-        card.addEventListener('mouseleave', () => { location.href = 'panvo-muse-alert://hover-out'; });
+        card.addEventListener('click', () => emitEvt('open'));
+        card.addEventListener('mouseenter', () => emitEvt('hover-in'));
+        card.addEventListener('mouseleave', () => emitEvt('hover-out'));
         stage.appendChild(card);
         requestAnimationFrame(() => requestAnimationFrame(() => card.classList.add('show')));
       }
@@ -2584,20 +2603,39 @@ function initWindows(ctx) {
       };
     </script></body></html>`;
     const awc = ctx.museAlertView.webContents;
-    awc.on('will-navigate', (e, url) => {
-      e.preventDefault();
-      if (url === 'panvo-muse-alert://close') {
+    const dispatchMuseAlertAction = (act, source = 'muse') => {
+      if (act === 'close') {
         hideMuseAlertOverlay({ immediate: false });
-      } else if (url === 'panvo-muse-alert://open') {
+      } else if (act === 'open') {
         hideMuseAlertOverlay({ immediate: true });
-        try { ctx.toggleExtDrawer?.({ forceOpen: true }); } catch {}
-      } else if (url === 'panvo-muse-alert://hover-in') {
+        if (source === 'agent') {
+          try { ctx.openAgentPanel?.(); } catch {}
+        } else {
+          try { ctx.toggleExtDrawer?.({ forceOpen: true }); } catch {}
+        }
+      } else if (act === 'hover-in') {
         ctx.museAlertHover = true;
         if (ctx.museAlertTimer) { clearTimeout(ctx.museAlertTimer); ctx.museAlertTimer = null; }
-      } else if (url === 'panvo-muse-alert://hover-out') {
+      } else if (act === 'hover-out') {
         ctx.museAlertHover = false;
         scheduleMuseAlertAutoHide(4500);
       }
+    };
+    awc.on('console-message', (e, _lvl, legacyMsg) => {
+      const msg = typeof legacyMsg === 'string' ? legacyMsg : String(e?.message || '');
+      if (!msg.startsWith('__PANVO_MUSE_ALERT__:')) return;
+      try {
+        const parsed = JSON.parse(msg.slice('__PANVO_MUSE_ALERT__:'.length));
+        dispatchMuseAlertAction(parsed.act, parsed.source || 'muse');
+      } catch {}
+    });
+    awc.on('will-navigate', (e, url) => {
+      e.preventDefault();
+      const src = ctx.lastMuseAlertPayload?.source === 'agent' ? 'agent' : 'muse';
+      if (url === 'panvo-muse-alert://close') dispatchMuseAlertAction('close', src);
+      else if (url === 'panvo-muse-alert://open') dispatchMuseAlertAction('open', src);
+      else if (url === 'panvo-muse-alert://hover-in') dispatchMuseAlertAction('hover-in', src);
+      else if (url === 'panvo-muse-alert://hover-out') dispatchMuseAlertAction('hover-out', src);
     });
     awc.once('did-finish-load', () => {
       ctx.museAlertReady = true;

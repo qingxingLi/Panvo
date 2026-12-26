@@ -523,9 +523,11 @@ async function checkBridgePerm(ctx, method, winId, summary, opts = {}) {
   const forceAsk = !!opts.forceAsk;
   const crossContainerOwner = String(opts.crossContainerOwner || '');
   const asstCtx = opts.asstCtx || null;
+  const toolName = String(opts.toolName || '');
   if (typeof ctx.checkMuseCdpPermission === 'function') {
     return await ctx.checkMuseCdpPermission({
       method,
+      toolName,
       winId,
       summary,
       clientId: asstCtx?.ownerClientId || 'ext_bridge',
@@ -545,8 +547,9 @@ async function checkBridgePerm(ctx, method, winId, summary, opts = {}) {
   return { allowed: true };
 }
 
-async function checkTargetWritePerm(ctx, target, method, summary, auditTool, routePath, asstCtx = null) {
+async function checkTargetWritePerm(ctx, target, method, summary, auditTool, routePath, asstCtx = null, extraOpts = null) {
   const cross = !!target?.crossContainer;
+  const forceAsk = cross || Boolean(extraOpts?.forceAsk);
   const owner = target?.owner || '其他 AI';
   const callerName = asstCtx?.name || 'AI 助理';
   const effectiveSummary = cross
@@ -557,7 +560,7 @@ async function checkTargetWritePerm(ctx, target, method, summary, auditTool, rou
     method,
     target.id,
     effectiveSummary,
-    cross ? { forceAsk: true, crossContainerOwner: owner, asstCtx } : { asstCtx },
+    { forceAsk, crossContainerOwner: cross ? owner : '', asstCtx, toolName: auditTool },
   );
   if (!perm.allowed) {
     return {
@@ -1806,7 +1809,11 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
       ? Math.max(0, Math.min(1500, Math.round(Number(verifyMsRaw))))
       : 300;
     const desc = ref ? `引用 @${ref.replace(/^@/, '')}` : (selector ? `选择器 ${selector}` : (text ? `文本「${text}」` : `坐标 (${x},${y})`));
-    const gate = await checkTargetWritePerm(ctx, target, 'Input.dispatchMouseEvent', `Muse 请求点击窗口 #${target.id} 中的 ${desc}`, 'browser_click', '/page/click');
+    const reqConfirmClick = params.get('requireConfirm') === '1' || params.get('requireConfirm') === 'true';
+    const { isDangerousAction } = require('./mcp-ax');
+    const clickDanger = isDangerousAction('browser_click', { name: text || desc, selector }, { requireConfirm: reqConfirmClick });
+    const confirmDangerEnabled = ctx.store?.settings?.mcp?.confirmDangerousActions !== false;
+    const gate = await checkTargetWritePerm(ctx, target, 'Input.dispatchMouseEvent', `Muse 请求点击窗口 #${target.id} 中的 ${desc}`, 'browser_click', '/page/click', null, { forceAsk: reqConfirmClick || (clickDanger.dangerous && confirmDangerEnabled) });
     if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, 'click', desc);
     const pt = await resolveClickTarget(target.wc, target.id, { ref, selector, text, x, y });
@@ -1856,7 +1863,8 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     const selector = params.get('selector') || '';
     const clear = params.get('clear') === '1' || params.get('clear') === 'true';
     const submit = params.get('submit') === '1' || params.get('submit') === 'true';
-    const gate = await checkTargetWritePerm(ctx, target, 'Input.insertText', `Muse 请求在窗口 #${target.id} 输入文本（${textVal.length} 字）${submit ? '并提交' : ''}`, 'browser_type', '/page/type');
+    const reqConfirmType = params.get('requireConfirm') === '1' || params.get('requireConfirm') === 'true';
+    const gate = await checkTargetWritePerm(ctx, target, 'Input.insertText', `Muse 请求在窗口 #${target.id} 输入文本（${textVal.length} 字）${submit ? '并提交' : ''}`, 'browser_type', '/page/type', null, { forceAsk: reqConfirmType });
     if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, 'type');
     if (ref || selector) {
@@ -1886,7 +1894,8 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/key ${target.error}` };
     const key = String(params.get('key') || '').trim();
     if (!key) return { ...makeJsonPage(false, { ok: false, error: 'MISSING_KEY' }), summary: '[local-cmd] /page/key 缺少 key' };
-    const gate = await checkTargetWritePerm(ctx, target, 'Input.dispatchKeyEvent', `Muse 请求在窗口 #${target.id} 按下按键 ${key}`, 'browser_key', '/page/key');
+    const reqConfirmKey = params.get('requireConfirm') === '1' || params.get('requireConfirm') === 'true';
+    const gate = await checkTargetWritePerm(ctx, target, 'Input.dispatchKeyEvent', `Muse 请求在窗口 #${target.id} 按下按键 ${key}`, 'browser_key', '/page/key', null, { forceAsk: reqConfirmKey });
     if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, 'key', key);
     await cdpPressKey(target.wc, key);
@@ -1896,15 +1905,14 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
   if (pathname === '/page/scroll') {
     const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/scroll ${target.error}` };
-    const rawAmtParam = params.get('amount') ?? params.get('y') ?? params.get('deltaY');
+    const rawAmtParam = params.get('amount') ?? params.get('dy') ?? params.get('y') ?? params.get('deltaY');
     const parsedAmt = rawAmtParam !== null ? Number(rawAmtParam) : NaN;
     let dir = String(params.get('dir') || '').toLowerCase();
     if (!dir) dir = (Number.isFinite(parsedAmt) && parsedAmt < 0) ? 'up' : 'down';
     const amount = Math.max(50, Math.min(5000, Number.isFinite(parsedAmt) && parsedAmt !== 0 ? Math.abs(parsedAmt) : 600));
-    if (target.crossContainer) {
-      const gate = await checkTargetWritePerm(ctx, target, 'Input.dispatchMouseEvent', `滚动窗口 #${target.id} (${dir})`, 'browser_scroll', '/page/scroll');
-      if (gate.denied) return gate.response;
-    }
+    const reqConfirmScroll = params.get('requireConfirm') === '1' || params.get('requireConfirm') === 'true';
+    const gate = await checkTargetWritePerm(ctx, target, 'Input.dispatchMouseEvent', `滚动窗口 #${target.id} (${dir} ${amount}px)`, 'browser_scroll', '/page/scroll', null, { forceAsk: reqConfirmScroll });
+    if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, 'scroll', dir);
     await target.wc.executeJavaScript(`(() => {
       const d = ${JSON.stringify(dir)};
@@ -1922,7 +1930,8 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/eval ${target.error}` };
     const code = String(params.get('code') || '').trim();
     if (!code) return { ...makeJsonPage(false, { ok: false, error: 'MISSING_CODE' }), summary: '[local-cmd] /page/eval 缺少 code' };
-    const gate = await checkTargetWritePerm(ctx, target, 'Runtime.evaluate', `Muse 请求在窗口 #${target.id} 执行页面脚本（${code.length} 字）`, 'browser_eval', '/page/eval');
+    const reqConfirmEval = params.get('requireConfirm') === '1' || params.get('requireConfirm') === 'true';
+    const gate = await checkTargetWritePerm(ctx, target, 'Runtime.evaluate', `Muse 请求在窗口 #${target.id} 执行页面脚本（${code.length} 字）`, 'browser_eval', '/page/eval', null, { forceAsk: reqConfirmEval });
     if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, 'eval');
     try {
@@ -1937,17 +1946,22 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     const target = resolveTargetTab(ctx, getTargetIdParam(params));
     if (target.error) return { ...makeJsonPage(false, { ok: false, ...target }), summary: `[local-cmd] /page/takeover ${target.error}` };
     const reason = String(params.get('reason') || '需要你人工操作（如登录、扫码或验证）').slice(0, 200);
-    if (target.crossContainer) {
-      const gate = await checkTargetWritePerm(ctx, target, 'Page.requestTakeover', `请求接管窗口 #${target.id}`, 'browser_request_takeover', '/page/takeover');
-      if (gate.denied) return gate.response;
-    }
+    const reqConfirmTk = params.get('requireConfirm') === '1' || params.get('requireConfirm') === 'true';
+    const gate = await checkTargetWritePerm(ctx, target, 'Page.requestTakeover', `请求接管窗口 #${target.id}：${reason}`, 'browser_request_takeover', '/page/takeover', null, { forceAsk: reqConfirmTk });
+    if (gate.denied) return gate.response;
     target.t.humanTakeover = true;
     syncAiPipWheelGuard(target.t);
     showMuseTakeoverHud(ctx, target.t, reason);
     ctx.focusedId = target.id;
     if (ctx.win && !ctx.win.isDestroyed()) {
       ctx.win.webContents.send('win-focused', target.id);
-      ctx.sendMain?.('toast', `Muse 请求接管窗口 #${target.id}：${reason}`);
+      ctx.aiAlertsOverlay?.handleMcpEvent?.({
+        type: 'takeover-requested',
+        id: `local_tk_${target.id}_${Date.now()}`,
+        winId: target.id,
+        title: target.t.title || 'AI 窗口',
+        reason,
+      });
     }
     return {
       ...makeJsonPage(true, { ok: true, id: target.id, focused: true, reason }),
@@ -2017,7 +2031,7 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
       }
     }
     const cdpMethod = mapMcpToolToMuseCdpMethod(toolName);
-    const perm = await checkBridgePerm(ctx, cdpMethod, args.winId ?? ctx.focusedId ?? null, `${asstCtx?.name || 'AI 助理'}请求调用 MCP 工具 ${toolName}`, { asstCtx });
+    const perm = await checkBridgePerm(ctx, cdpMethod, args.winId ?? ctx.focusedId ?? null, `${asstCtx?.name || 'AI 助理'}请求调用 MCP 工具 ${toolName}`, { asstCtx, toolName });
     if (!perm.allowed) {
       return { ...makeJsonPage(false, { ok: false, error: 'PERMISSION_DENIED', tool: toolName, reason: perm.reason }), auditTool: toolName, summary: `[local-cmd] /mcp/call ${toolName} 被拒绝` };
     }

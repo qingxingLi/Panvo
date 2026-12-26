@@ -103,7 +103,7 @@
       "btnDeny": "拒絕",
       "btnAllowOnce": "允許一次",
       "btnAllowTtl": "允許 {min} 分鐘",
-      "btnAllowAlways": "始終允許",
+      "btnAllowAlways": "本次對話始終允許",
       "evalDenied": "已拒絕暫時指令碼權限",
       "evalAllowedOnce": "已授權執行一次 eval",
       "evalAllowedTtl": "已暫時授權 eval（{min} 分鐘）",
@@ -269,8 +269,8 @@
     "prompt3Desc": "將目前網頁資訊整理為清單或對比",
     "prompt4Title": "協助填表操作",
     "prompt4Desc": "按步驟辨識表單並在確認後填寫",
-    "slashBtnTitle": "快捷指令 (/)",
-    "slashHeader": "快捷指令",
+    "slashBtnTitle": "快速操作",
+    "slashHeader": "快速操作",
     "sugSummarizeTitle": "總結目前分頁",
     "sugSummarizeDesc": "自動引用目前活動網頁並產生摘要",
     "sugOpenTitle": "開啟網址",
@@ -467,6 +467,7 @@
     "skillSourceLocal": "本機匯入",
     "unsupportedBinaryFile": "暫不支援直接附加二進位檔案「{name}」，請上傳純文字、程式碼或圖片檔案",
     "ctxQuoteSelection": "引用這段話",
+    "quoteRemove": "移除引用",
     "ctxCopySelection": "複製",
     "voiceSpeak": "朗讀這則回覆",
     "voiceStopSpeak": "停止朗讀",
@@ -482,7 +483,11 @@
     "voicePermDenied": "請先在系統設定中允許麥克風與語音辨識權限",
     "voiceUnavailable": "目前系統語音辨識暫不可用",
     "voiceAutoSpeakLabel": "自動語音播報 AI 回覆",
-    "voiceAutoSendLabel": "語音輸入停頓後自動傳送"
+    "voiceAutoSendLabel": "語音輸入停頓後自動傳送",
+    "queuedBadge": "排隊中",
+    "queuedHint": "任務結束後自動傳送 · 點擊立即插隊",
+    "queuedCancel": "取消排隊",
+    "manualTakeoverResumePrompt": "我已完成對視窗「{title}」的人工接管操作，請繼續。"
   },
   "settings": {
     "searchPlaceholder": "搜尋設定…",
@@ -2426,6 +2431,8 @@
       "starTitle": "收藏網頁至桌面 ({key})",
       "reloadTitle": "重新整理 ({key})",
       "sitePrefs": "網頁設定",
+      "incognitoBtn": "無痕模式（點擊管理）",
+      "moreTools": "更多工具",
       "backTitle": "上一頁 ({key})",
       "fwdTitle": "下一頁 ({key})"
     },
@@ -2461,7 +2468,11 @@
       "updated": "頁面有更新",
       "closeTab": "關閉分頁",
       "closeCurrentTitle": "關閉目前分頁 ({key})",
-      "activeTitle": "{title}（點擊檢視或修改網址）"
+      "activeTitle": "{title}（點擊檢視或修改網址）",
+      "allTabsTitle": "檢視全部分頁",
+      "collapsedTitle": "還有 {count} 個隱藏分頁，點擊展開切換",
+      "tabsPopTitle": "全部分頁",
+      "tabsPopCount": "{count} 個分頁"
     },
     "profile": {
       "work": "工作帳號",

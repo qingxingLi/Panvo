@@ -41,8 +41,10 @@
     attachedPage: null,
     attachedPages: [],
     attachedFiles: [],
+    quotedText: '',
     running: false,
     stopping: false,
+    queuedMessage: null,
     turnSeq: 0,
     turnFinalizedSeq: 0,
     activeRunId: '',
@@ -102,7 +104,7 @@
       el.addEventListener('compositionstart', () => { composing = true; });
       el.addEventListener('compositionend', () => { composing = false; lastCompEnd = Date.now(); });
     }
-    return (ev) => Boolean(ev?.isComposing || ev?.keyCode === 229 || composing || (Date.now() - lastCompEnd < 500));
+    return (ev) => Boolean(ev?.isComposing || ev?.keyCode === 229 || composing || (Date.now() - lastCompEnd < 50));
   }
 
   function tr(key, vars) {
@@ -687,18 +689,36 @@
     }
   }
 
+  function composerHasDraft() {
+    const host = getHost();
+    const input = host?.querySelector('#ag-input');
+    const hasText = Boolean(String(input?.value || '').trim());
+    const hasAttachment = Boolean(state.attachedPages.length || state.attachedPage || state.attachedFiles.length || state.quotedText);
+    return hasText || hasAttachment;
+  }
+
   function syncSendButtonState() {
     const host = getHost();
     const sendBtn = host?.querySelector('#ag-send-btn');
     if (!sendBtn) return;
+    const hasDraft = composerHasDraft();
     if (state.running) {
       sendBtn.disabled = false;
+      if (hasDraft) {
+        sendBtn.classList.remove('stop');
+        sendBtn.title = tr('agent.queuedBadge');
+        sendBtn.innerHTML = ui().uiIcon('send');
+      } else {
+        sendBtn.classList.add('stop');
+        sendBtn.title = tr('agent.stop');
+        sendBtn.innerHTML = ui().uiIcon('stop');
+      }
       return;
     }
-    const input = host?.querySelector('#ag-input');
-    const hasText = Boolean(String(input?.value || '').trim());
-    const hasAttachment = Boolean(state.attachedPages.length || state.attachedPage || state.attachedFiles.length);
-    sendBtn.disabled = !hasText && !hasAttachment;
+    sendBtn.classList.remove('stop');
+    sendBtn.title = tr('agent.send');
+    sendBtn.innerHTML = ui().uiIcon('send');
+    sendBtn.disabled = !hasDraft;
   }
 
   function syncAttachedPages(pages) {
@@ -712,10 +732,14 @@
     const attHead = host.querySelector('.ag-sender-header');
     if (attHead) {
       const pages = state.attachedPages.length ? state.attachedPages : (state.attachedPage ? [state.attachedPage] : []);
-      const html = ui().renderAttachmentsList(pages, state.attachedFiles, tr, escHtml);
+      const html = ui().renderAttachmentsList(pages, state.attachedFiles, tr, escHtml, state.quotedText);
       if (html) {
         attHead.classList.add('show');
         attHead.innerHTML = html;
+        attHead.querySelector('#ag-rm-quote')?.addEventListener('click', () => {
+          state.quotedText = '';
+          renderSenderArea();
+        });
         attHead.querySelectorAll('[data-ag-rm-page]').forEach(btn => {
           btn.addEventListener('click', () => {
             const idx = Number(btn.dataset.agRmPage);
@@ -737,21 +761,28 @@
       }
     }
 
+    const qBar = host.querySelector('#ag-queued-bar');
+    if (qBar) {
+      const q = state.queuedMessage;
+      if (q && (q.text || (q.pages && q.pages.length) || (q.files && q.files.length))) {
+        qBar.classList.add('show');
+        const preview = q.text || tr('agent.analyzeAttachmentPrompt');
+        qBar.innerHTML = `<div class="ag-queued-card" id="ag-queued-card" role="button" tabindex="0" title="${escHtml(tr('agent.queuedHint'))}"><div class="ag-queued-main"><div class="ag-queued-meta"><span class="ag-queued-badge">${escHtml(tr('agent.queuedBadge'))}</span><span class="ag-queued-hint">${escHtml(tr('agent.queuedHint'))}</span></div><div class="ag-queued-txt">${escHtml(preview)}</div></div><button type="button" class="ag-queued-rm" id="ag-queued-rm" title="${escHtml(tr('agent.queuedCancel'))}">${ui().uiIcon('close')}</button></div>`;
+        qBar.querySelector('#ag-queued-rm')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.queuedMessage = null;
+          renderSenderArea();
+        });
+        qBar.querySelector('#ag-queued-card')?.addEventListener('click', () => interruptAndSendQueued());
+      } else {
+        qBar.classList.remove('show');
+        qBar.innerHTML = '';
+      }
+    }
+
     const feedBtn = host.querySelector('#ag-feed-btn');
     if (feedBtn) feedBtn.classList.toggle('active', state.attachedPages.length > 0 || Boolean(state.attachedPage));
 
-    const sendBtn = host.querySelector('#ag-send-btn');
-    if (sendBtn) {
-      if (state.running) {
-        sendBtn.classList.add('stop');
-        sendBtn.title = tr('agent.stop');
-        sendBtn.innerHTML = ui().uiIcon('stop');
-      } else {
-        sendBtn.classList.remove('stop');
-        sendBtn.title = tr('agent.send');
-        sendBtn.innerHTML = ui().uiIcon('send');
-      }
-    }
     syncSendButtonState();
   }
 
@@ -896,8 +927,65 @@
     renderBody();
   }
 
-  async function handleSendOrStop(opts = {}) {
+  function formatPromptWithQuote(text, quotedText) {
+    const q = String(quotedText || '').trim();
+    const t = String(text || '').trim();
+    if (q && t) return `> “${q}”\n\n${t}`;
+    if (q) return `> “${q}”`;
+    return t;
+  }
+
+  function queueCurrentComposer() {
+    const host = getHost();
+    const input = host?.querySelector('#ag-input');
+    const text = formatPromptWithQuote(input?.value || '', state.quotedText);
+    const curPages = state.attachedPages.length ? state.attachedPages : (state.attachedPage ? [state.attachedPage] : []);
+    const curFiles = state.attachedFiles;
+    if (!text && !curPages.length && !curFiles.length) return false;
+    state.queuedMessage = {
+      text,
+      pages: curPages.map(p => ({ ...p })),
+      files: curFiles.map(f => ({ ...f })),
+    };
+    syncAttachedPages([]);
+    state.attachedFiles = [];
+    state.quotedText = '';
+    if (input) {
+      input.value = '';
+      input.style.height = 'auto';
+    }
+    renderSenderArea();
+    return true;
+  }
+
+  function interruptAndSendQueued() {
+    const q = state.queuedMessage;
+    if (!q) return;
+    state.queuedMessage = null;
+    renderSenderArea();
     if (state.running) {
+      api.agentStop?.(state.activeRunId || '').catch(() => null);
+      forceFinalizeStoppedTurn(state.turnSeq);
+      setTimeout(() => {
+        if (!state.running) handleSendOrStop({ directPayload: q });
+      }, 60);
+      return;
+    }
+    handleSendOrStop({ directPayload: q });
+  }
+
+  async function handleSendOrStop(opts = {}) {
+    const direct = opts?.directPayload || null;
+    if (state.running) {
+      if (direct) {
+        state.queuedMessage = direct;
+        renderSenderArea();
+        return;
+      }
+      if (!opts?.forceStop && composerHasDraft()) {
+        queueCurrentComposer();
+        return;
+      }
       api.agentStop?.(state.activeRunId || '').catch(() => null);
       if (!state.stopping) {
         state.stopping = true;
@@ -912,9 +1000,12 @@
     const host = getHost();
     const input = host?.querySelector('#ag-input');
     const isEditResend = Number.isInteger(opts?.editFromIndex) && opts.editFromIndex >= 0 && opts.editFromIndex < state.messages.length;
-    const text = isEditResend ? String(opts.overrideText || '').trim() : String(input?.value || '').trim();
-    const curPages = state.attachedPages.length ? state.attachedPages : (state.attachedPage ? [state.attachedPage] : []);
-    if (!text && !state.attachedFiles.length && !curPages.length) return;
+    const rawText = direct ? String(direct.text || '').trim() : (isEditResend ? String(opts.overrideText || '').trim() : String(input?.value || '').trim());
+    const activeQuote = (direct || isEditResend) ? '' : state.quotedText;
+    const text = formatPromptWithQuote(rawText, activeQuote);
+    const curPages = direct ? (Array.isArray(direct.pages) ? direct.pages : []) : (state.attachedPages.length ? state.attachedPages : (state.attachedPage ? [state.attachedPage] : []));
+    const curFiles = direct ? (Array.isArray(direct.files) ? direct.files : []) : state.attachedFiles;
+    if (!text && !curFiles.length && !curPages.length) return;
     if (isKeyMissing()) {
       close();
       openAgentSettings();
@@ -948,11 +1039,15 @@
         files = Array.isArray(origMsg.attachedFiles) ? origMsg.attachedFiles.map(f => ({ ...f })) : [];
       }
       state.messages = state.messages.slice(0, opts.editFromIndex);
+    } else if (direct) {
+      pages = curPages.map(p => ({ ...p }));
+      files = curFiles.map(f => ({ ...f }));
     } else {
       pages = curPages.map(p => ({ ...p }));
-      files = state.attachedFiles.map(f => ({ ...f }));
+      files = curFiles.map(f => ({ ...f }));
       syncAttachedPages([]);
       state.attachedFiles = [];
+      state.quotedText = '';
       if (input) {
         input.value = '';
         input.style.height = 'auto';
@@ -969,8 +1064,8 @@
     state.messages.push({
       role: 'user',
       content: promptText,
-      attachedPage: pages[0] ? { winId: pages[0].winId ?? null, title: pages[0].title, url: pages[0].url, text: pages[0].text || '' } : null,
-      attachedPages: pages.map(p => ({ winId: p.winId ?? null, title: p.title, url: p.url, text: p.text || '' })),
+      attachedPage: pages[0] ? { winId: pages[0].winId ?? null, title: pages[0].title, url: pages[0].url, favicon: pages[0].favicon || '', text: pages[0].text || '' } : null,
+      attachedPages: pages.map(p => ({ winId: p.winId ?? null, title: p.title, url: p.url, favicon: p.favicon || '', text: p.text || '' })),
       attachedFiles: files.map(f => ({
         name: f.name,
         kind: f.kind,
@@ -1055,6 +1150,14 @@
     }
     await refreshSessions();
     renderBody();
+    if (!state.running && state.queuedMessage) {
+      const nextQ = state.queuedMessage;
+      state.queuedMessage = null;
+      renderSenderArea();
+      setTimeout(() => {
+        if (!state.running) handleSendOrStop({ directPayload: nextQ });
+      }, 80);
+    }
   }
 
   function handleAgentEvent(ev) {
@@ -1110,6 +1213,16 @@
       }
     } else if (ev.type === 'stopped') {
       forceFinalizeStoppedTurn(state.turnSeq);
+    } else if (ev.type === 'manual_takeover_completed') {
+      const label = ev.title || ev.url || (ev.winId != null ? `#${ev.winId}` : '');
+      const prompt = tr('agent.manualTakeoverResumePrompt', { title: label });
+      const payload = { text: prompt, pages: [], files: [] };
+      if (state.running) {
+        state.queuedMessage = payload;
+        renderSenderArea();
+      } else {
+        handleSendOrStop({ directPayload: payload });
+      }
     } else if ((ev.type === 'done' || ev.type === 'error') && !state.open && state.enabled) {
       state.running = false;
       state.stopping = false;
@@ -1176,7 +1289,6 @@
               <span id="ag-sessions-title">${escHtml(tr('agent.sessionsTitle'))}</span>
             </div>
             <div class="ag-sessions-hd-acts">
-              <button type="button" class="ag-icon-btn" id="ag-btn-clear-all" title="${escHtml(tr('agent.sessionsClearAll'))}">${U.uiIcon('trash')}</button>
               <button type="button" class="ag-sel-close" id="ag-sel-close" title="${escHtml(tr('common.cancel'))}">${U.uiIcon('close')}</button>
             </div>
           </div>
@@ -1191,6 +1303,7 @@
           <div class="ag-sessions-sel-bar" id="ag-sessions-sel-bar">
             <button type="button" class="ag-sel-act-btn" id="ag-sel-pin" disabled>${U.uiIcon('pin')}<span>${escHtml(tr('agent.sessionPin'))}</span></button>
             <button type="button" class="ag-sel-act-btn danger" id="ag-sel-del" disabled>${U.uiIcon('trash')}<span>${escHtml(tr('agent.sessionDelete'))}</span></button>
+            <button type="button" class="ag-sel-act-btn danger" id="ag-btn-clear-all" title="${escHtml(tr('agent.sessionsClearAll'))}">${U.uiIcon('trash')}<span>${escHtml(tr('agent.sessionsClearBtn'))}</span></button>
           </div>
           <div class="ag-sess-ctx" id="ag-sess-ctx"></div>
         </div>
@@ -1215,6 +1328,13 @@
               <span class="ag-voice-eq" id="ag-voice-eq"><i></i><i></i><i></i><i></i></span>
               <button type="button" class="ag-voice-end" id="ag-voice-end">${escHtml(tr('agent.voiceEndBtn'))}</button>
             </div>
+            <div class="ag-float-actions">
+              <div class="ag-page-picker-wrap" style="position:relative;">
+                <button type="button" class="ag-tool-btn ag-float-pill" id="ag-feed-btn" title="${escHtml(tr('agent.feedPageTitle'))}">${U.uiIcon('page')}<span>${escHtml(tr('agent.feedPage'))}</span></button>
+                <div class="ag-upload-pop" id="ag-page-picker-pop" style="width:260px;left:0;right:auto;padding:6px;"></div>
+              </div>
+            </div>
+            <div class="ag-queued-bar" id="ag-queued-bar"></div>
             <div class="ag-sender" style="position:relative;">
               <div class="ag-suggestion-pop" id="ag-slash-pop"></div>
               <div class="ag-sender-header"></div>
@@ -1229,10 +1349,6 @@
                     </div>
                     <input type="file" id="ag-image-input" multiple accept="image/*" style="display:none">
                     <input type="file" id="ag-file-input" multiple accept=".txt,.md,.json,.csv,.js,.ts,.py,.html,.css,.log,.xml,.yaml,.yml" style="display:none">
-                  </div>
-                  <div class="ag-page-picker-wrap" style="position:relative;">
-                    <button type="button" class="ag-tool-btn" id="ag-feed-btn" title="${escHtml(tr('agent.feedPageTitle'))}">${U.uiIcon('page')}<span>${escHtml(tr('agent.feedPage'))}</span></button>
-                    <div class="ag-upload-pop" id="ag-page-picker-pop" style="width:260px;left:0;right:auto;padding:6px;"></div>
                   </div>
                   <button type="button" class="ag-tool-btn" id="ag-slash-btn" title="${escHtml(tr('agent.slashBtnTitle'))}">${U.uiIcon('slash')}</button>
                   <select class="ag-sender-model-sel" id="ag-model-sel" title="${escHtml(tr('agent.sidebarModelTitle'))}"></select>
@@ -1870,14 +1986,9 @@
       hideMsgCtx();
       if (!txt) return;
       if (act === 'quote' && input) {
-        const quoted = txt.split(/\r?\n/).map(line => '> ' + line).join('\n') + '\n\n';
-        const cur = String(input.value || '');
-        input.value = cur.trim() ? (cur.replace(/\s+$/, '') + '\n\n' + quoted) : quoted;
-        input.style.height = 'auto';
-        input.style.height = Math.min(108, input.scrollHeight) + 'px';
-        syncSendButtonState();
+        state.quotedText = txt.replace(/\s*\r?\n\s*/g, ' ').trim();
+        renderSenderArea();
         input.focus();
-        input.setSelectionRange(input.value.length, input.value.length);
         window.getSelection()?.removeAllRanges?.();
       } else if (act === 'copy') {
         const ok = await copyToClipboard(txt);
@@ -1979,15 +2090,24 @@
       const isInputIme = attachImeTracker(input);
       input.addEventListener('input', () => {
         input.style.height = 'auto';
-        input.style.height = Math.min(108, input.scrollHeight) + 'px';
+        input.style.height = Math.min(136, input.scrollHeight) + 'px';
         slashCtrl?.updateFromInput();
         syncSendButtonState();
       });
       input.addEventListener('keydown', (ev) => {
         if (slashCtrl?.handleKeydown(ev)) return;
+        if (ev.key === 'Backspace' && state.quotedText && !input.value) {
+          ev.preventDefault();
+          state.quotedText = '';
+          renderSenderArea();
+          return;
+        }
         if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !isInputIme(ev)) {
           ev.preventDefault();
-          if (state.running) return;
+          if (state.running) {
+            queueCurrentComposer();
+            return;
+          }
           handleSendOrStop();
         }
       });
@@ -2099,7 +2219,7 @@
           if (!inp) return;
           inp.value = txt;
           inp.style.height = 'auto';
-          inp.style.height = Math.min(108, inp.scrollHeight) + 'px';
+          inp.style.height = Math.min(136, inp.scrollHeight) + 'px';
           syncSendButtonState();
         },
         onSubmitText: (txt) => {
@@ -2107,7 +2227,7 @@
           if (!inp || !txt) return;
           inp.value = txt;
           inp.style.height = 'auto';
-          inp.style.height = Math.min(108, inp.scrollHeight) + 'px';
+          inp.style.height = Math.min(136, inp.scrollHeight) + 'px';
           syncSendButtonState();
           if (!state.running) handleSendOrStop();
         },

@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const { execFile } = require('child_process');
 const { createMcpManager, AI_PARTITION } = require('./main/mcp');
+const { initAiAlertsOverlay } = require('./main/ai-alerts-overlay');
 const { isLocalCmdUrl, isLocalCmdLoopbackUrl, getLocalCmdRedirectUrl, startLocalCmdServer, stopLocalCmdServer } = require('./main/local-cmd');
 const { normalizeInputWith, sanitizePopHtml } = require('./main/utils');
 const { evaluateTabSleepTick } = require('./main/tab-sleep');
@@ -616,11 +617,13 @@ app.whenReady().then(async () => {
   }
   ctx.installSessionHandlers(ses);
   ctx.createWindow();
+  initAiAlertsOverlay(ctx);
   ctx.mcpManager = createMcpManager({
     app, wins, getMainWin: () => ctx.win, getStore: () => ctx.store, saveStore: ctx.saveStore,
     createWin: ctx.createWin, closeWin: ctx.closeWin, normalizeInput: ctx.normalizeInput, sendState,
     raiseSystemOverlays: ctx.raiseSystemOverlays,
     hasFocusedExtPopup: () => !!ctx.hasFocusedExtPopup?.(),
+    onAiAlertEvent: (payload) => ctx.aiAlertOverlay?.handleMcpEvent?.(payload),
   });
   ctx.mcpManager.start().catch(err => console.warn('[mcp] start failed:', err?.message || err));
   (async () => {

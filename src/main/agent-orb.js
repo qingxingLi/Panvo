@@ -593,6 +593,23 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       busy = false;
       if (!panelVisible && enabled && (ev.type === 'done' || ev.type === 'error')) {
         unreadCount += 1;
+        const agentCfg = ctx?.store?.settings?.agent || {};
+        const senderName = String(agentCfg.name || 'Panvo').trim() || 'Panvo';
+        const avatarSrc = typeof agentCfg.avatar === 'string' && agentCfg.avatar.startsWith('data:image/') ? agentCfg.avatar : '';
+        const rawPreview = String(ev.content || ev.text || ev.summary || ev.error || '').replace(/\s+/g, ' ').trim();
+        const body = rawPreview ? rawPreview.slice(0, 96) : (ev.type === 'error' ? '执行出现异常，点击查看详情' : `${senderName} 已回复，点击查看详情`);
+        try {
+          ctx.showMuseAlertOverlay?.({
+            source: 'agent',
+            senderName,
+            fallbackChar: senderName.slice(0, 1).toUpperCase() || 'P',
+            avatarSrc,
+            body,
+            unreadCount,
+            reason: ev.type === 'error' ? 'error' : 'task_done',
+            ts: Date.now(),
+          });
+        } catch {}
         try { ctx.sendMain?.('agent-notify-reply', { unreadCount }); } catch {}
       }
       pushOrbState();
@@ -742,6 +759,19 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
     });
   }
 
+  ctx.dismissAgentPanelIfOutside = () => {
+    if (!panelVisible || activeDragTimer || Date.now() - lastOpenAt < 180) return;
+    if (!ctx.win || ctx.win.isDestroyed() || !isAlive(panelView)) return;
+    try {
+      const pt = screen.getCursorScreenPoint();
+      const cb = ctx.win.getContentBounds();
+      const pb = panelView.getBounds();
+      const rx = pt.x - cb.x;
+      const ry = pt.y - cb.y;
+      const insidePanel = rx >= pb.x && rx <= pb.x + pb.width && ry >= pb.y && ry <= pb.y + pb.height;
+      if (!insidePanel) minimizePanel();
+    } catch {}
+  };
   ctx.getAgentOverlayViews = () => {
     const out = [];
     if (orbVisible && orbView && orbView.webContents && !orbView.webContents.isDestroyed()) out.push(orbView);
@@ -749,6 +779,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
     return out;
   };
   ctx.getAgentPanelWebContents = () => (panelView && panelView.webContents && !panelView.webContents.isDestroyed() ? panelView.webContents : null);
+  ctx.openAgentPanel = openPanel;
   ctx.onAgentOrbEvent = onAgentEvent;
   ctx.syncAgentOrb = () => syncViews();
   ctx.syncAgentUiPrefs = () => {

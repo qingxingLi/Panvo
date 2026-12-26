@@ -270,7 +270,7 @@ function closeWinPop(W){
   const target=W||activePopWin;
   if(target){
     target.popMode=null;
-    target.el.querySelectorAll('.wt-zoom,.wt-ext,.wt-prefs').forEach(b=>b.classList.remove('on'));
+    target.el.querySelectorAll('.wt-zoom,.wt-ext,.wt-prefs,.wt-overflow,.tab-ov-btn').forEach(b=>b.classList.remove('on'));
     if((target.focusMode||target.fullscreen)&&target.el.classList.contains('focus-reveal')){
       target.el.classList.remove('focus-reveal');
       layoutViews();
@@ -284,8 +284,8 @@ async function openWinPop(W,mode){
   if(activePopWin&&activePopWin!==W)closeWinPop(activePopWin);
   if(W.el.querySelector('.sitepill.open'))expandAddr(W,false);
   W.popMode=mode;activePopWin=W;
-  W.el.querySelectorAll('.wt-zoom,.wt-ext,.wt-prefs').forEach(b=>b.classList.remove('on'));
-  W.el.querySelector('.wt-'+mode)?.classList.add('on');
+  W.el.querySelectorAll('.wt-zoom,.wt-ext,.wt-prefs,.wt-overflow,.tab-ov-btn').forEach(b=>b.classList.remove('on'));
+  W.el.querySelector(mode==='tabs'?'.tab-ov-btn':'.wt-'+mode)?.classList.add('on');
   await renderWinPop(W);
 }
 async function renderWinPop(W){
@@ -351,7 +351,6 @@ async function renderWinPop(W){
     const bm=(pref.browseMode&&pref.browseMode!=='incognito')?pref.browseMode:'desktop';
     const isIncog=!!pref.incognito;
     h=540;
-    const pm=pref.proxyMode||'auto';
     const focusShortcut=api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F';
     html=`
       <div class="hd"><b>${esc(t('winPop.prefs.title'))}</b><span>${esc(siteLabel)}</span></div>
@@ -380,15 +379,6 @@ async function renderWinPop(W){
         <a class="sw ${isIncog?'on':''}" href="perch-pop://pref?id=${wid}&k=incognito&v=${isIncog?'0':'1'}"><i></i></a>
       </div>
       <div class="div"></div>
-      <div class="row" style="margin-bottom:2px" title="${esc(t('winPop.prefs.proxyTitle'))}">
-        <div class="rl">${ic('globe')}<span>${esc(t('winPop.prefs.proxy'))}</span></div>
-      </div>
-      <div class="seg" style="margin-bottom:4px">
-        <a class="${pm==='auto'?'on':''}" href="perch-pop://proxy?id=${wid}&v=auto">${esc(t('winPop.prefs.proxyAuto'))}</a>
-        <a class="${pm==='direct'?'on':''}" href="perch-pop://proxy?id=${wid}&v=direct">${esc(t('winPop.prefs.proxyDirect'))}</a>
-        <a class="${pm==='proxy'?'on':''}" href="perch-pop://proxy?id=${wid}&v=proxy">${esc(t('winPop.prefs.proxyProxy'))}</a>
-      </div>
-      <div class="div"></div>
       <div class="row" title="${esc(t('winPop.prefs.rememberTitle'))}">
         <div class="rl">${ic('history')}<span>${esc(t('winPop.prefs.remember'))}</span></div>
         <a class="sw ${pref.rememberLastUrl?'on':''}" href="perch-pop://pref?id=${wid}&k=rememberLastUrl&v=${pref.rememberLastUrl?'0':'1'}"><i></i></a>
@@ -412,18 +402,75 @@ async function renderWinPop(W){
       <a class="row act" href="perch-pop://cmd?id=${wid}&k=devtools"><span class="rl">${ic('code-2')}<span>${esc(t('winPop.prefs.devtools'))}</span></span></a>
       <div class="div" style="margin:8px 2px 6px"></div>
       <a class="row act danger" style="margin-top:2px" href="perch-pop://cmd?id=${wid}&k=reset"><span class="rl">${ic('rotate-ccw')}<span>${esc(t('winPop.prefs.reset'))}</span></span></a>`;
+  } else if(W.popMode==='overflow'){
+    const ovItems=Array.isArray(W._overflowItems)?W._overflowItems:[];
+    const rows=[];
+    for(const it of ovItems){
+      if(it.type==='ext-pin'){
+        const safeIc=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(it.icon||''))?esc(it.icon):'';
+        const extIc=safeIc?`<img src="${safeIc}" style="width:17px;height:17px;border-radius:4px;object-fit:contain;flex:none">`:ic('puzzle');
+        const bdg=it.badge?`<span style="height:16px;min-width:16px;padding:0 5px;border-radius:999px;font-size:10px;font-weight:700;line-height:16px;background:#d93025;color:#fff">${esc(it.badge)}</span>`:'';
+        rows.push(`<a class="row act" href="perch-pop://openext?id=${wid}&k=${encodeURIComponent(it.extId)}&v=${encodeURIComponent(it.extUrl)}"><span class="rl" style="min-width:0;overflow:hidden">${extIc}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.name)}</span></span>${bdg}</a>`);
+      } else if(it.type==='zoom'){
+        rows.push(`<a class="row act" href="perch-pop://openpop?id=${wid}&k=zoom"><span class="rl">${ic('search')}<span>${esc(t('winPop.zoom.title'))}</span></span><span style="opacity:.65;font-size:12px;font-weight:600">${curZoomPct}%</span></a>`);
+      } else if(it.type==='incog'){
+        rows.push(`<a class="row act" href="perch-pop://pref?id=${wid}&k=incognito&v=${pref.incognito?'0':'1'}"><span class="rl">${ic('shield')}<span>${esc(t('win.tb.incognitoBtn'))}</span></span><span style="color:#7c3aed;font-size:11.5px;font-weight:600">ON</span></a>`);
+      } else if(it.type==='focus'){
+        rows.push(`<a class="row act" href="perch-pop://cmd?id=${wid}&k=focusmode"><span class="rl">${ic('eye-off')}<span>${esc(t('winPop.prefs.focus'))}</span></span></a>`);
+      } else if(it.type==='pin'){
+        rows.push(`<a class="row act" href="perch-pop://cmd?id=${wid}&k=pin"><span class="rl">${ic('pin')}<span>${esc(t('win.tb.unpinTitle'))}</span></span></a>`);
+      } else if(it.type==='cws'){
+        rows.push(`<a class="row act" href="perch-pop://cmd?id=${wid}&k=cwsinstall"><span class="rl">${ic('download')}<span>${esc(t('win.tb.cwsInstall'))}</span></span></a>`);
+      } else if(it.type==='ext'){
+        rows.push(`<a class="row act" href="perch-pop://openpop?id=${wid}&k=ext"><span class="rl">${ic('blocks')}<span>${esc(t('win.tb.extensions'))}</span></span></a>`);
+      } else if(it.type==='star'){
+        rows.push(`<a class="row act" href="perch-pop://cmd?id=${wid}&k=star"><span class="rl">${ic('star')}<span>${esc(t('win.tb.starTitle',{key:''}).replace(/\s*\(\)\s*$/,''))}</span></span></a>`);
+      } else if(it.type==='reload'){
+        rows.push(`<a class="row act" href="perch-pop://cmd?id=${wid}&k=reload"><span class="rl">${ic('rotate-cw')}<span>${esc(t('win.tb.reloadTitle',{key:''}).replace(/\s*\(\)\s*$/,''))}</span></span></a>`);
+      } else if(it.type==='prefs'){
+        rows.push(`<a class="row act" href="perch-pop://openpop?id=${wid}&k=prefs"><span class="rl">${ic('tune')}<span>${esc(t('win.tb.sitePrefs'))}</span></span></a>`);
+      }
+    }
+    h=Math.min(480,Math.max(104,58+Math.max(1,rows.length)*38));
+    html=`<div class="hd"><b>${esc(t('win.tb.moreTools'))}</b><span>${esc(siteLabel)}</span></div>${rows.join('')}`;
+  } else if(W.popMode==='tabs'){
+    const tabs=W.tabs||[];
+    const rows=tabs.map(tab=>{
+      const tst=winState.find(x=>x.id===tab.id);
+      const isAct=tab.id===W.id;
+      const tTitle=tst?.title||tab.title||t('win.tab.newTab');
+      const fav=tst?.favicon||tab.favicon||'';
+      const icHtml=fav?`<img src="${esc(fav)}" style="width:15px;height:15px;border-radius:3px;object-fit:contain;flex:none">`:`<span class="ic">${svg('globe',14)}</span>`;
+      const actStyle=isAct?'background:rgba(0,122,255,.11);font-weight:600':'';
+      return `<div class="row" style="padding:0 6px 0 0;gap:4px;${actStyle}">
+        <a class="row act" style="flex:1;min-width:0;margin:0;padding:8px 8px 8px 10px;background:transparent" href="perch-pop://tabswitch?id=${wid}&k=${tab.id}"><span class="rl" style="min-width:0">${icHtml}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(tTitle)}</span></span></a>
+        <a href="perch-pop://tabclose?id=${wid}&k=${tab.id}" title="${esc(t('win.tab.closeTab'))}" style="width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:inherit;opacity:.6;text-decoration:none;flex:none;font-size:15px">×</a>
+      </div>`;
+    });
+    h=Math.min(440,Math.max(108,58+Math.max(1,rows.length)*40));
+    html=`<div class="hd"><b>${esc(t('win.tab.tabsPopTitle'))}</b><span>${esc(t('win.tab.tabsPopCount',{count:tabs.length}))}</span></div>${rows.join('')}`;
   }
   const r=W.el.getBoundingClientRect();
-  const w=W.popMode==='prefs'?324:304;
-  const x=Math.max(8,Math.min(innerWidth-w-8,r.right-w-8));
+  const w=W.popMode==='prefs'?324:(W.popMode==='overflow'?256:(W.popMode==='tabs'?272:304));
+  let x=Math.max(8,Math.min(innerWidth-w-8,r.right-w-8));
+  if(W.popMode==='tabs'){
+    const ovEl=W.el.querySelector('.tab-ov-btn');
+    if(ovEl){
+      const br=ovEl.getBoundingClientRect();
+      x=Math.max(8,Math.min(innerWidth-w-8,Math.round(br.left)));
+    }
+  }
   const y=Math.max(44,Math.min(innerHeight-200,r.top+44));
+  const winAvailH=Math.round(r.bottom-y-10);
+  const screenAvailH=Math.round(innerHeight-y-12);
+  const maxH=Math.max(160,Math.min(screenAvailH,winAvailH>160?winAvailH:screenAvailH));
   if(typeof translateDOM==='function'&&(typeof getEffectiveUILanguage==='function'?getEffectiveUILanguage():(store?.settings?.language||'zh-CN'))!=='zh-CN'){
     const tmp=document.createElement('div');
     tmp.innerHTML=html;
     translateDOM(tmp);
     html=tmp.innerHTML;
   }
-  api.openPop({html,bounds:{x,y,width:w,height:Math.min(h,innerHeight-y-12)}});
+  api.openPop({html,bounds:{x,y,width:w,height:Math.min(h,maxH),maxHeight:maxH}});
 }
 api.onPopClosed(()=>{if(activePopWin)closeWinPop(activePopWin)});
 api.onPopAction(async({act,id,k,v})=>{
@@ -488,6 +535,17 @@ api.onPopAction(async({act,id,k,v})=>{
     closeWinPop(W);
     const res=await api.openExtSidePanel?.(k||'').catch(()=>null);
     if(res&&!res.ok)toast(t('winPop.toast.sidePanelFail',{error:res.error||''}));
+  } else if(act==='openpop'){
+    if(k==='zoom'||k==='ext'||k==='prefs'){openWinPop(W,k);}
+  } else if(act==='tabswitch'){
+    closeWinPop(W);
+    const tid=Number(k);
+    if(Number.isFinite(tid))switchWinTab(W,tid);
+  } else if(act==='tabclose'){
+    const tid=Number(k);
+    if(Number.isFinite(tid))closeWinTab(W,tid);
+    if((W.tabs||[]).length>1&&W.popMode==='tabs')renderWinPop(W);
+    else closeWinPop(W);
   } else if(act==='mgrext'){
     closeWinPop(W);
     setTab='extensions';openSystem('settings');
@@ -503,6 +561,8 @@ api.onPopAction(async({act,id,k,v})=>{
       closeWinPop(W);
       if(k==='find')openFindForWin(W);
       else if(k==='star')starWindow(W.id);
+      else if(k==='reload'){const st=winState.find(x=>x.id===W.id);st?.loading?api.stop(W.id):api.reload(W.id);}
+      else if(k==='cwsinstall'){handleCwsToolbarInstall?.(W);}
       else if(k==='devtools')api.devtools(W.id);
       else if(k==='reset'){await api.resetSitePref(W.id);toast(t('winPop.toast.resetDone'))}
       else if(['print','pdf','html','cast','share'].includes(k)){
@@ -662,6 +722,7 @@ async function renderPinnedExtBarForWin(W,list){
       };
     });
     applyExtActionStateForWin(W);
+    if(typeof scheduleWinToolbarOverflow==='function')scheduleWinToolbarOverflow(W);
   };
   if(list){cachedExtBySite.set(sk,list);render(list);return;}
   if(cachedExtBySite.has(sk)){render(cachedExtBySite.get(sk));return;}
@@ -740,6 +801,6 @@ document.addEventListener('pointerdown',e=>{
   if(!keepPopupForMoveResize&&!e.target.closest('.wt-ext-pin,.wt-ext,#muse-onboard-bubble,#muse-wiz-wrap'))api.closeExtPopup?.();
   windows.forEach(W=>{
     if(W.kind==='web'&&W.el.querySelector('.sitepill.open')&&!e.target.closest('.sitepill,#sh-drop'))expandAddr(W,false);
-    if(W.kind==='web'&&W.popMode&&!e.target.closest('.wpop,.wt-zoom,.wt-ext,.wt-prefs'))closeWinPop(W);
+    if(W.kind==='web'&&W.popMode&&!e.target.closest('.wpop,.wt-zoom,.wt-ext,.wt-prefs,.wt-overflow,.tab-ov-btn'))closeWinPop(W);
   });
 },true);

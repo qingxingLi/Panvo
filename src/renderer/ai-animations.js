@@ -281,17 +281,18 @@
     }
   }
 
-  // Smoothly glide desktop PiP windows in lockstep (DOM + native WebContentsView)
-  function glidePipWindows(transitions,onStep,onAllDone){
+  // Smoothly glide desktop PiP windows via GPU-composited WAAPI FLIP (zero per-frame IPC)
+  const activeGlideAnims=new Map();
+  function glidePipWindows(transitions,_onStep,onAllDone){
     if(!transitions||!transitions.length){onAllDone?.();return;}
-    if(prefersReduced()||typeof requestAnimationFrame!=='function'){
+    if(prefersReduced()||typeof Element==='undefined'||!Element.prototype.animate){
       transitions.forEach(({W,to})=>{
+        if(!W||!W.el)return;
         Object.assign(W.el.style,{left:to.left+'px',top:to.top+'px',width:to.width+'px',height:to.height+'px'});
       });
       onAllDone?.();
       return;
     }
-    const start=performance.now();
     let remaining=transitions.length;
     const handleOneDone=()=>{
       remaining--;
@@ -299,12 +300,47 @@
     };
     transitions.forEach(({W,from,to})=>{
       if(!W||!W.el){handleOneDone();return;}
+      const prevAnim=activeGlideAnims.get(W);
+      if(prevAnim){try{prevAnim.cancel();}catch{}activeGlideAnims.delete(W);}
+      const dx=Math.round((from.left-to.left)*10)/10;
+      const dy=Math.round((from.top-to.top)*10)/10;
+      const sx=to.width>0?(from.width/to.width):1;
+      const sy=to.height>0?(from.height/to.height):1;
+      if(Math.abs(dx)<1&&Math.abs(dy)<1&&Math.abs(sx-1)<0.01&&Math.abs(sy-1)<0.01){
+        Object.assign(W.el.style,{left:to.left+'px',top:to.top+'px',width:to.width+'px',height:to.height+'px'});
+        handleOneDone();
+        return;
+      }
       W._glideActive=true;
-      activeGlideMap.set(W,{from,to,start,duration:300,onStep,onDone:handleOneDone});
+      if(W.id&&typeof api!=='undefined'&&api.winBounds){
+        try{api.winBounds(W.id,null);}catch{}
+      }
+      Object.assign(W.el.style,{
+        left:to.left+'px',
+        top:to.top+'px',
+        width:to.width+'px',
+        height:to.height+'px',
+        transformOrigin:'top left',
+        willChange:'transform',
+      });
+      const anim=W.el.animate(
+        [
+          {transform:`translate3d(${dx}px,${dy}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`},
+          {transform:'translate3d(0,0,0) scale(1,1)'},
+        ],
+        {duration:240,easing:'cubic-bezier(0.22, 1, 0.36, 1)'}
+      );
+      activeGlideAnims.set(W,anim);
+      const cleanup=()=>{
+        if(activeGlideAnims.get(W)===anim)activeGlideAnims.delete(W);
+        W._glideActive=false;
+        W.el.style.transformOrigin='';
+        W.el.style.willChange='';
+        handleOneDone();
+      };
+      anim.onfinish=cleanup;
+      anim.oncancel=cleanup;
     });
-    if(!activeGlideRaf&&activeGlideMap.size>0){
-      activeGlideRaf=requestAnimationFrame(_runGlideTick);
-    }
   }
 
   window.panvoAiAnim={

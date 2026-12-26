@@ -219,6 +219,7 @@
           try { host = new URL(p.url).hostname; } catch { host = p.url; }
           return `<label style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:12px;">
             <input type="checkbox" data-ag-page-chk="${p.winId}"${checked ? ' checked' : ''} style="margin:0;flex:0 0 auto;">
+            ${window.PanvoAgentUI?.renderPageFavicon?.(p, escHtml) || ''}
             <span style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
               <strong style="font-weight:500;">${escHtml(p.title || host)}</strong>
               <span style="display:block;font-size:11px;opacity:.65;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(host)}</span>

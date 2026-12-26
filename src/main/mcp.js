@@ -75,6 +75,7 @@ function createMcpManager(deps) {
     sendState,
     raiseSystemOverlays,
     hasFocusedExtPopup,
+    onAiAlertEvent,
   } = deps;
   const appRef = appDep || app;
 
@@ -144,6 +145,43 @@ function createMcpManager(deps) {
       out[name] = getEffectiveToolPermission(name, profileId);
     }
     return out;
+  }
+
+  // 会话级「该对话始终允许」临时白名单（仅存内存，不覆写设置里的「询问」配置）
+  const sessionToolAllows = new Map();
+
+  function hasSessionToolAllow(clientId = '', profileId = '', toolName = '') {
+    const tn = String(toolName || '').trim();
+    if (!tn) return false;
+    const cid = String(clientId || '').trim();
+    const pid = String(profileId || '').trim();
+    if (cid && sessionToolAllows.has(`c:${cid}:${tn}`)) return true;
+    if (pid && sessionToolAllows.has(`p:${pid}:${tn}`)) return true;
+    return false;
+  }
+
+  function grantSessionToolAllow(clientId = '', profileId = '', toolName = '') {
+    const tn = String(toolName || '').trim();
+    if (!tn) return;
+    const now = Date.now();
+    const cid = String(clientId || '').trim();
+    const pid = String(profileId || '').trim();
+    if (cid) sessionToolAllows.set(`c:${cid}:${tn}`, now);
+    if (pid) sessionToolAllows.set(`p:${pid}:${tn}`, now);
+  }
+
+  function clearSessionToolAllows(clientId = '', profileId = '') {
+    const cid = String(clientId || '').trim();
+    const pid = String(profileId || '').trim();
+    if (!cid && !pid) {
+      sessionToolAllows.clear();
+      return;
+    }
+    for (const key of sessionToolAllows.keys()) {
+      if ((cid && key.startsWith(`c:${cid}:`)) || (pid && key.startsWith(`p:${pid}:`))) {
+        sessionToolAllows.delete(key);
+      }
+    }
   }
 
   function getConfig() {
@@ -237,10 +275,15 @@ function createMcpManager(deps) {
   }
 
   function emitToRenderer(payload) {
+    let handledByNativeOverlay = false;
+    if (typeof onAiAlertEvent === 'function') {
+      try { handledByNativeOverlay = Boolean(onAiAlertEvent(payload)); } catch {}
+    }
+    const outPayload = handledByNativeOverlay ? { ...payload, handledByNativeOverlay: true } : payload;
     const mainWin = getMainWin();
     if (mainWin && !mainWin.isDestroyed() && mainWin.webContents && !mainWin.webContents.isDestroyed()) {
       try {
-        mainWin.webContents.send('mcp-event', payload);
+        mainWin.webContents.send('mcp-event', outPayload);
       } catch (err) {
         logger.debug('mcp', 'emitToRenderer skipped (window closing)', { type: payload?.type, error: String(err?.message || err) });
       }
@@ -626,6 +669,7 @@ function createMcpManager(deps) {
     const { id, t, wc } = getAiWin(winId, { allowDuringTakeover: !!fromRenderer, requireWrite: !fromRenderer, client });
     const isPip = mode === 'pip';
     t.aiPip = isPip;
+    try { t.view?.setBorderRadius?.(isPip ? 11 : 12); } catch {}
     t.naturalContentW = 0;
     t.pipContentW = 0;
     t._lastFitW = 0;
@@ -1427,22 +1471,22 @@ function createMcpManager(deps) {
         execResult = { approved: true, mode, durationSec: mode === 'once' ? null : dur };
       } else {
         if (item.kind === 'tool' && decision === 'allow_always') {
+          if (item.toolName) {
+            grantSessionToolAllow(item.clientId, item.profileId, item.toolName);
+            // 自动放行当前队列中同一客户端/身份下相同工具的并发待审弹窗
+            const queuedSame = [];
+            for (const [otherId, otherItem] of pendingApprovals.entries()) {
+              if (!otherItem || otherItem.kind !== 'tool' || otherItem.toolName !== item.toolName) continue;
+              const sameClient = !!(item.clientId && otherItem.clientId && otherItem.clientId === item.clientId);
+              const sameProfile = !!(item.profileId && otherItem.profileId && otherItem.profileId === item.profileId);
+              if (sameClient || sameProfile) queuedSame.push(otherId);
+            }
+            for (const otherId of queuedSame) {
+              resolveApproval(otherId, 'allow_once').catch(() => {});
+            }
+          }
           if (typeof item.onAllowAlways === 'function') {
             await item.onAllowAlways();
-          } else if (item.toolName) {
-            const cfg = getConfig();
-            if (item.profileId) {
-              if (!cfg.toolPermissionsByProfile[item.profileId] || typeof cfg.toolPermissionsByProfile[item.profileId] !== 'object') {
-                cfg.toolPermissionsByProfile[item.profileId] = {};
-              }
-              cfg.toolPermissionsByProfile[item.profileId][item.toolName] = 'allow';
-            }
-            if (!item.profileId || item.profileId === 'ai_default') {
-              cfg.toolPermissions[item.toolName] = 'allow';
-              if (item.toolName === 'browser_eval') cfg.allowEval = true;
-            }
-            saveStore();
-            emitToRenderer({ type: 'tool-permission-updated', toolName: item.toolName, state: 'allow', profileId: item.profileId || '' });
           }
         }
         if (typeof item.onApproved === 'function') {
@@ -1477,6 +1521,7 @@ function createMcpManager(deps) {
     const returnToDrawer = (item.locationBeforeTakeover === 'drawer' || t?.aiReturnLocation === 'drawer') && t && !t._closed;
     if (returnToDrawer) {
       t.aiPip = true;
+      try { t.view?.setBorderRadius?.(11); } catch {}
       t.aiReturnLocation = null;
       syncAiPipWheelGuard(t);
       windowSurface.setLocation(item.winId, 'drawer');
@@ -2086,7 +2131,7 @@ function createMcpManager(deps) {
       if (permState === 'deny') {
         throw new Error(`TOOL_DISABLED: Tool "${name}" is disabled in Panvo Settings -> Privacy & Security -> AI Permissions.`);
       }
-      if (permState === 'ask') {
+      if (permState === 'ask' && !hasSessionToolAllow(client.clientId, activeProfileId, name)) {
         // 弹窗审批前先校验窗口归属/隐私锁与敏感上传路径，避免非法或越权请求骚扰用户
         if (name === 'browser_upload_file') {
           getAiWin(args.winId, { requireWrite: true, client });
@@ -2127,6 +2172,34 @@ function createMcpManager(deps) {
             ? `TOOL_PERMISSION_TIMEOUT: User did not approve "${name}" in time.`
             : `TOOL_PERMISSION_DENIED: User denied permission to call "${name}".`);
         }
+      }
+    }
+    if (args.requireConfirm === true && ['browser_type', 'browser_paste', 'browser_key', 'browser_scroll'].includes(name)) {
+      getAiWin(args.winId, { requireWrite: true, client });
+      const toolLabel = TOOL_LABEL_MAP.get(name) || name;
+      const confirmReason = String(args.confirmReason || auditSummary || `请求确认执行 ${toolLabel}`);
+      const task = createTask('dangerous_confirm', {
+        clientId: client.clientId,
+        clientName: client.name,
+        winId: targetWinId,
+        summary: `确认操作：${toolLabel}`,
+      });
+      const { approvalId, promise } = createApprovalPrompt({
+        kind: 'dangerous',
+        toolName: name,
+        winId: targetWinId,
+        client,
+        profileId: activeProfileId,
+        reason: confirmReason,
+        label: toolLabel,
+        taskId: task.id,
+      });
+      task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
+      const outcome = await promise;
+      if (!outcome?.approved) {
+        throw new Error(outcome?.status === 'timeout'
+          ? `TOOL_PERMISSION_TIMEOUT: User did not approve "${name}" in time.`
+          : `TOOL_PERMISSION_DENIED: User denied permission to call "${name}".`);
       }
     }
     const approvalMs = Date.now() - tCallStart;
@@ -2798,7 +2871,7 @@ function createMcpManager(deps) {
             onApproved: doClick,
           });
           task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
-          if (args.async !== false) {
+          if (args.async !== false && client.clientId !== 'panvo_agent') {
             return {
               content: [{
                 type: 'text',
@@ -3164,7 +3237,7 @@ function createMcpManager(deps) {
           if (permState === 'deny') {
             throw new Error(`TOOL_DISABLED: Tool "${subTool}" is disabled in Panvo Settings -> Privacy & Security -> AI Permissions.`);
           }
-          if (permState === 'ask') {
+          if (permState === 'ask' && !hasSessionToolAllow(client.clientId, stepProfileId, subTool)) {
             const toolLabel = TOOL_LABEL_MAP.get(subTool) || subTool;
             const stepSummary = sanitizeAuditSummary(subTool, step, formatHudAction(subTool, step));
             const task = createTask('tool_permission', {
@@ -3220,7 +3293,7 @@ function createMcpManager(deps) {
                 winId: id,
                 summary: `确认危险操作：${danger.label}`,
               });
-              const { approvalId } = createApprovalPrompt({
+              const { approvalId, promise } = createApprovalPrompt({
                 kind: 'dangerous',
                 winId: id,
                 client,
@@ -3230,6 +3303,13 @@ function createMcpManager(deps) {
                 onApproved: doDeferredClick,
               });
               task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
+              if (args.async === false || client.clientId === 'panvo_agent') {
+                const outcome = await promise;
+                if (!outcome?.approved) {
+                  throw new Error(outcome?.error || 'Dangerous action was denied or timed out.');
+                }
+                return { index: idx, action, ok: true, x, y, resolvedVia, confirmed: true };
+              }
               return {
                 __pauseForConfirm: {
                   requiresConfirmation: true,
@@ -3751,7 +3831,7 @@ function createMcpManager(deps) {
           if (!auth.hasScope(client, 'eval')) {
             throw new Error(`PERMISSION_DENIED: Client "${client.name}" lacks "eval" scope required for browser_eval.`);
           }
-          if (evalPerm === 'ask') {
+          if (evalPerm === 'ask' && !hasSessionToolAllow(client.clientId, evalProfileId, 'browser_eval')) {
             const toolLabel = TOOL_LABEL_MAP.get('browser_eval') || '执行页面脚本 (JS)';
             const task = createTask('tool_permission', {
               clientId: client.clientId,
@@ -3858,7 +3938,7 @@ function createMcpManager(deps) {
         syncAiPipWheelGuard(t);
         detachDebugger(wc);
         const reason = String(args.reason || '需要人工协助完成当前操作').trim();
-        const waitMode = args.wait === true || (args.wait === undefined && (args.async === false || (args.async === undefined && isLegacyTakeover)));
+        const waitMode = args.wait === true || (args.wait === undefined && (args.async === false || (args.async === undefined && (isLegacyTakeover || client.clientId === 'panvo_agent'))));
         const defaultTimeoutSec = waitMode ? 45 : 300;
         const timeoutMs = args.timeoutSec !== undefined
           ? Math.round(Math.min(600, Math.max(0.05, Number(args.timeoutSec) || defaultTimeoutSec)) * 1000)
@@ -4784,8 +4864,12 @@ function createMcpManager(deps) {
       return null;
     }
 
+    const needAskDownload = perm === 'ask' && !hasSessionToolAllow(client.clientId, winObj?.profileId || '', 'ai_download_file');
+    if (needAskDownload) {
+      try { if (typeof item?.pause === 'function') item.pause(); } catch { /* ignore */ }
+    }
     const rec = network.handleAiDownload(winObj, item);
-    if (perm === 'ask') {
+    if (needAskDownload) {
       try { if (typeof item?.pause === 'function') item.pause(); } catch { /* ignore */ }
       const task = createTask('tool_permission', {
         clientId: client.clientId,
@@ -4820,6 +4904,8 @@ function createMcpManager(deps) {
       }).promise.then((outcome) => {
         if (!outcome?.approved) {
           try { if (typeof item?.cancel === 'function') item.cancel(); } catch { /* ignore */ }
+          try { if (rec?.savePath && fs.existsSync(rec.savePath)) fs.unlinkSync(rec.savePath); } catch { /* ignore */ }
+          if (rec) rec.state = 'cancelled';
           pushAuditLog({
             clientId: client.clientId || client.id || 'default',
             clientName: client.name,
@@ -4889,6 +4975,7 @@ function createMcpManager(deps) {
   async function checkBridgePermission({ clientId = 'ext_bridge', clientName = '扩展桥接', winId = null, toolName = 'browser_snapshot', summary = '', profileId = '' } = {}) {
     const permState = getEffectiveToolPermission(toolName, profileId);
     if (permState === 'allow') return { allowed: true };
+    if (permState === 'ask' && hasSessionToolAllow(clientId, profileId, toolName)) return { allowed: true };
     if (permState === 'deny') {
       return {
         allowed: false,
@@ -4941,6 +5028,10 @@ function createMcpManager(deps) {
     cancelTakeover: (id, note) => resolveTakeover(id, note || 'User cancelled takeover.', 'cancelled'),
     resolveApproval,
     handleAiDownload,
+    getEffectiveToolPermission,
+    hasSessionToolAllow,
+    grantSessionToolAllow,
+    clearSessionToolAllows,
     recordBridgeAudit,
     requestBridgeApproval,
     checkBridgePermission,

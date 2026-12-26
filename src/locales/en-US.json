@@ -103,7 +103,7 @@
       "btnDeny": "Deny",
       "btnAllowOnce": "Allow Once",
       "btnAllowTtl": "Allow {min} min",
-      "btnAllowAlways": "Always Allow",
+      "btnAllowAlways": "Always in Session",
       "evalDenied": "Denied temporary script access",
       "evalAllowedOnce": "Allowed eval once",
       "evalAllowedTtl": "Temporarily allowed eval ({min} min)",
@@ -269,8 +269,8 @@
     "prompt3Desc": "Turn page content into a clean checklist",
     "prompt4Title": "Form Assistant",
     "prompt4Desc": "Inspect form fields with confirmation prompts",
-    "slashBtnTitle": "Quick Commands (/)",
-    "slashHeader": "Quick Commands",
+    "slashBtnTitle": "Quick Actions",
+    "slashHeader": "Quick Actions",
     "sugSummarizeTitle": "Summarize current page",
     "sugSummarizeDesc": "Attach active page once and summarize",
     "sugOpenTitle": "Open URL",
@@ -467,6 +467,7 @@
     "skillSourceLocal": "Imported locally",
     "unsupportedBinaryFile": "Binary file \"{name}\" cannot be attached directly. Please attach plain text, code, or image files.",
     "ctxQuoteSelection": "Quote selection",
+    "quoteRemove": "Remove quote",
     "ctxCopySelection": "Copy",
     "voiceSpeak": "Read reply aloud",
     "voiceStopSpeak": "Stop speaking",
@@ -482,7 +483,11 @@
     "voicePermDenied": "Please grant Microphone and Speech Recognition permissions in System Settings",
     "voiceUnavailable": "System speech recognition is unavailable",
     "voiceAutoSpeakLabel": "Auto-read AI replies aloud",
-    "voiceAutoSendLabel": "Auto-send after voice pause"
+    "voiceAutoSendLabel": "Auto-send after voice pause",
+    "queuedBadge": "Queued",
+    "queuedHint": "Sends when done · Click to interrupt now",
+    "queuedCancel": "Cancel queued",
+    "manualTakeoverResumePrompt": "I have completed manual takeover on window \"{title}\". Please continue."
   },
   "settings": {
     "searchPlaceholder": "Search settings…",
@@ -2430,6 +2435,8 @@
       "starTitle": "Bookmark to Desktop ({key})",
       "reloadTitle": "Reload ({key})",
       "sitePrefs": "Site Settings",
+      "incognitoBtn": "Incognito Mode (click to manage)",
+      "moreTools": "More Tools",
       "backTitle": "Back ({key})",
       "fwdTitle": "Forward ({key})"
     },
@@ -2465,7 +2472,11 @@
       "updated": "Page Updated",
       "closeTab": "Close Tab",
       "closeCurrentTitle": "Close Current Tab ({key})",
-      "activeTitle": "{title} (Click to view or edit URL)"
+      "activeTitle": "{title} (Click to view or edit URL)",
+      "allTabsTitle": "View All Tabs",
+      "collapsedTitle": "{count} more tab(s), click to switch",
+      "tabsPopTitle": "All Tabs",
+      "tabsPopCount": "{count} tabs"
     },
     "profile": {
       "work": "Work",

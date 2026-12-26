@@ -694,8 +694,8 @@ test('Long-run stability: Enter guard while running, tool abort/timeout, old too
   // 1. Pressing Enter in sidebar input while running must NOT call handleSendOrStop / agentStop
   const sidebarSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-sidebar.js'), 'utf8');
   assert.ok(
-    /ev\.key === 'Enter' && !ev\.shiftKey && !ev\.isComposing[\s\S]{0,120}if \(state\.running\) return;[\s\S]{0,60}handleSendOrStop\(\)/.test(sidebarSrc),
-    'Enter key while running must return early instead of triggering agentStop'
+    /ev\.key === 'Enter' && !ev\.shiftKey && !ev\.isComposing[\s\S]{0,120}if \(state\.running\) \{[\s\S]{0,80}queueCurrentComposer\(\);[\s\S]{0,40}return;[\s\S]{0,40}\}[\s\S]{0,60}handleSendOrStop\(\)/.test(sidebarSrc),
+    'Enter key while running must queue message and return early instead of triggering agentStop'
   );
 
   // 2. stopRun immediately aborts an in-flight hung tool call without waiting
