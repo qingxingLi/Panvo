@@ -151,6 +151,7 @@ body.icons-clean .tile.surf-tinted{background:linear-gradient(180deg,#ffffff 0%,
 .tile img.ready{opacity:1;transform:none}
 .tile img.contain{object-fit:contain;padding:var(--icon-pad,14%);background:transparent;
  filter:drop-shadow(0 1.5px 2.5px rgba(0,0,0,.09))}
+.tile.surf-light img.contain{mix-blend-mode:multiply;filter:none}
 .tile.surf-dark img.contain{filter:drop-shadow(0 1.5px 3px rgba(0,0,0,.35))}
 .tile img.cover{object-fit:cover;padding:0;transform:scale(1.01)}
 .tile img.cover.ready{transform:scale(1.01)}

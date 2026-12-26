@@ -616,25 +616,30 @@ body.dark .ag-queued-bar{
   box-shadow:0 6px 18px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.12);
 }
 body.dark .ag-queued-bar:hover{border-color:rgba(96,165,250,.45)}
+.ag-queued-card{display:flex;align-items:center;gap:9px;width:100%;min-width:0;outline:0}
+.ag-queued-card:focus-visible{box-shadow:0 0 0 2px rgba(0,122,255,.35);border-radius:10px}
 .ag-queued-dot{width:7px;height:7px;border-radius:50%;flex:none;background:#007aff;box-shadow:0 0 0 3px rgba(0,122,255,.14)}
-.ag-queued-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ag-queued-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 .ag-queued-top{display:flex;align-items:center;gap:6px;min-width:0}
 .ag-queued-badge{
-  flex:none;padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:600;
+  flex:none;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:600;line-height:1.45;
   background:rgba(0,122,255,.12);color:#007aff;
 }
 body.dark .ag-queued-badge{background:rgba(10,132,255,.24);color:#7cc0ff}
 .ag-queued-txt{flex:1;min-width:0;font-size:12.5px;font-weight:500;color:var(--ink,#111114);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.dark .ag-queued-txt{color:#f1f5f9}
-.ag-queued-hint{font-size:11px;color:var(--muted,rgba(17,17,20,.54));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-queued-hint{flex:1;min-width:0;font-size:11px;color:var(--muted,rgba(17,17,20,.54));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.dark .ag-queued-hint{color:rgba(226,232,240,.62)}
 .ag-queued-cancel{
-  width:24px;height:24px;border-radius:999px;border:0;background:transparent;
+  width:24px;height:24px;padding:0;border-radius:999px;border:0;background:transparent;
   color:var(--muted,rgba(17,17,20,.5));cursor:pointer;flex:none;
   display:inline-flex;align-items:center;justify-content:center;
-  transition:background .12s,color .12s;
+  transition:background .12s,color .12s,transform .1s;
 }
+.ag-queued-cancel svg{width:13px;height:13px}
 .ag-queued-cancel:hover{background:rgba(15,23,42,.08);color:var(--ink,#111114)}
+.ag-queued-cancel:active{transform:scale(.92)}
+body.dark .ag-queued-cancel{color:rgba(226,232,240,.6)}
 body.dark .ag-queued-cancel:hover{background:rgba(255,255,255,.12);color:#fff}
 .ag-float-actions{display:flex;align-items:center;gap:6px;margin-bottom:8px;padding:0 2px}
 .ag-tool-btn.ag-float-pill{

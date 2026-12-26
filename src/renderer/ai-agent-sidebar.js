@@ -853,7 +853,7 @@
       if (q && (q.text || (q.pages && q.pages.length) || (q.files && q.files.length))) {
         qBar.classList.add('show');
         const preview = q.text || tr('agent.analyzeAttachmentPrompt');
-        qBar.innerHTML = `<div class="ag-queued-card" id="ag-queued-card" role="button" tabindex="0" title="${escHtml(tr('agent.queuedHint'))}"><div class="ag-queued-main"><div class="ag-queued-meta"><span class="ag-queued-badge">${escHtml(tr('agent.queuedBadge'))}</span><span class="ag-queued-hint">${escHtml(tr('agent.queuedHint'))}</span></div><div class="ag-queued-txt">${escHtml(preview)}</div></div><button type="button" class="ag-queued-rm" id="ag-queued-rm" title="${escHtml(tr('agent.queuedCancel'))}">${ui().uiIcon('close')}</button></div>`;
+        qBar.innerHTML = `<div class="ag-queued-card" id="ag-queued-card" role="button" tabindex="0" title="${escHtml(tr('agent.queuedHint'))}"><span class="ag-queued-dot" aria-hidden="true"></span><div class="ag-queued-main"><div class="ag-queued-top"><span class="ag-queued-badge">${escHtml(tr('agent.queuedBadge'))}</span><span class="ag-queued-hint">${escHtml(tr('agent.queuedHint'))}</span></div><div class="ag-queued-txt">${escHtml(preview)}</div></div><button type="button" class="ag-queued-cancel" id="ag-queued-rm" title="${escHtml(tr('agent.queuedCancel'))}">${ui().uiIcon('close')}</button></div>`;
         qBar.querySelector('#ag-queued-rm')?.addEventListener('click', (e) => {
           e.stopPropagation();
           state.queuedMessage = null;
@@ -1263,12 +1263,28 @@
       voiceCtrl?.feedStreamingSpeech?.(state.liveText);
       if (state.voiceCall.active) updateCallCaptionText();
       scheduleStreamingUpdate();
+    } else if (ev.type === 'delta_set') {
+      if (!state.running || state.stopping) return;
+      state.liveText = String(ev.text || '');
+      state.liveThinkOpen = undefined;
+      if (state.voiceCall.active) updateCallCaptionText();
+      updateStreamingBubble({ stepsChanged: false, textChanged: true });
     } else if (ev.type === 'delta_reset') {
       if (!state.running || state.stopping) return;
       state.liveText = '';
       state.liveThinkOpen = undefined;
       if (state.voiceCall.active) updateCallCaptionText();
       updateStreamingBubble({ stepsChanged: false, textChanged: true });
+    } else if (ev.type === 'step_thought') {
+      if (!state.running || state.stopping) return;
+      const note = String(ev.text || '').trim();
+      if (!note) return;
+      state.liveSteps.push({
+        kind: 'thought',
+        step: ev.step,
+        text: note,
+      });
+      updateStreamingBubble({ stepsChanged: true, textChanged: false });
     } else if (ev.type === 'tool_start') {
       if (!state.running || state.stopping) return;
       state.liveSteps.push({

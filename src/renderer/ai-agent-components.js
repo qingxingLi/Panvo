@@ -283,7 +283,9 @@
   }
 
   function formatStepSummaryLine(steps, isRunning, tr) {
-    const latest = [...steps].reverse().find(s => s.running) || steps[steps.length - 1];
+    const toolSteps = steps.filter(s => s && s.kind !== 'thought');
+    const latest = [...toolSteps].reverse().find(s => s.running) || toolSteps[toolSteps.length - 1] || steps[steps.length - 1];
+    const stepCount = toolSteps.length || steps.length;
     const name = String(latest?.name || '').toLowerCase();
     const rawBrief = String(latest?.brief || '');
     const urlMatch = rawBrief.match(/https?:\/\/[^\s)]+/);
@@ -317,8 +319,8 @@
     } else {
       label = isRunning ? tr('agent.thoughtRunning') : tr('agent.thoughtDone', { count: steps.length });
     }
-    if (steps.length > 1) {
-      label += ` · ${tr('agent.toolStepsMore', { count: steps.length })}`;
+    if (stepCount > 1) {
+      label += ` · ${tr('agent.toolStepsMore', { count: stepCount })}`;
     }
     return label;
   }
@@ -429,11 +431,21 @@
 
   function renderThoughtChain(steps, openByDefault, isRunning, tr, escHtml) {
     if (!Array.isArray(steps) || !steps.length) return '';
-    const hasErr = steps.some(s => s.ok === false);
-    const hasRun = isRunning || steps.some(s => s.running);
+    const hasErr = steps.some(s => s && s.kind !== 'thought' && s.ok === false);
+    const hasRun = isRunning || steps.some(s => s && s.kind !== 'thought' && s.running);
     const title = formatStepSummaryLine(steps, hasRun, tr);
     const headState = hasRun ? 'run' : (hasErr ? 'err' : 'ok');
     const nodes = steps.map(st => {
+      if (st && st.kind === 'thought') {
+        const noteText = String(st.text || '').trim();
+        if (!noteText) return '';
+        return `<div class="ag-tc-node thought">
+        <div class="ag-tc-rail"><span class="ag-tc-dot">${uiIcon('brain')}</span><span class="ag-tc-line"></span></div>
+        <div class="ag-tc-content">
+          <div class="ag-tc-thought-text">${escHtml(noteText)}</div>
+        </div>
+      </div>`;
+      }
       const cls = st.running ? 'run' : (st.ok === false ? 'err' : 'ok');
       const nodeIcon = st.running
         ? '<span class="ag-tc-spinner"></span>'

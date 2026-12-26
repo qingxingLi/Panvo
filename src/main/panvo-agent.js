@@ -213,7 +213,7 @@ const SYSTEM_PROMPT = [
   '12. Upfront parameter gathering: Before starting ordering, shipping, booking, or checkout flows, ask for all missing required details in one concise turn (e.g., sender/recipient name, phone, address, prepaid vs freight-collect, speed/insurance). Hand off login, SMS verification, privacy lock, and payment steps cleanly via `browser_request_takeover`.',
   '13. Anti-bot / Shadow DOM stop-loss: If `browser_snapshot` returns `antiBotSuspected: true`, a `capabilityWarning`, or `elementCount: 0` while `textPreview` is non-empty, stop retrying snapshots or reloading the page. Switch immediately to `browser_screenshot` + coordinate click, or request manual takeover for that step.',
   '14. Post-click verification & fuzzy search: After clicking critical navigation or detail buttons, check `pageChanges.urlChanged` and `url` in the tool response to confirm the page actually navigated and stayed there. If a colloquial product name yields no search results, try broader brand/model keywords or ask the user to confirm from the visible list.',
-  '15. Concise outcome-only replies: Do NOT narrate intermediate steps before tool calls (e.g., "我先看看…", "我截图确认…", "窗口还是小窗，我先展开…"). Keep tool-calling turns silent or minimal, and in the final message report only the key result, verified details, and any blocker or next step.',
+  '15. Clear progress communication: On multi-step tasks, open with ONE short sentence acknowledging the request before the first tool call (e.g. "好的，我先打开拼多多和顺丰窗口确认信息。"). During intermediate tool-calling steps, keep any reasoning note to 1 concise sentence explaining why you are taking the next step (it will be neatly tucked into the ThoughtChain alongside tool calls). If a task takes many steps or runs long, give a brief 1-sentence progress update covering what is done and what is next. End with a crisp final summary of verified results and any blocker.',
 ].join('\n');
 
 function buildOpenAiToolsFromMcp(toolDefs = []) {
@@ -440,7 +440,13 @@ function createAgentOrchestrator({
     }
 
     const stepsTrace = [];
+    const PROGRESS_REPORT_INTERVAL_MS = 20000;
+    const PROGRESS_REPORT_MIN_TOOLS = 8;
     let fullAssistantText = '';
+    let keptBubbleText = '';
+    let hasOpeningAck = false;
+    let lastBubbleUpdateAt = Date.now();
+    let toolStepsSinceBubble = 0;
     let step = 0;
 
     emitEvent({ type: 'start', sessionId, runId, model: cfg.model, provider: cfg.provider });
@@ -453,6 +459,7 @@ function createAgentOrchestrator({
         }
         step += 1;
         let stepText = '';
+        let stepPrependedSep = false;
         const llmMessages = compactMessagesForLlm(messages, { keepRecentToolResults, oldToolMaxChars });
         const res = await streamImpl({
           config: cfg,
@@ -461,9 +468,15 @@ function createAgentOrchestrator({
           tools,
           signal: ac.signal,
           onDelta: (chunk) => {
+            if (!chunk) return;
             stepText += chunk;
-            fullAssistantText += chunk;
-            emitEvent({ type: 'delta', sessionId, runId, step, text: chunk });
+            let toEmit = chunk;
+            if (!stepPrependedSep && keptBubbleText && fullAssistantText === keptBubbleText) {
+              toEmit = '\n\n' + chunk;
+              stepPrependedSep = true;
+            }
+            fullAssistantText += toEmit;
+            emitEvent({ type: 'delta', sessionId, runId, step, text: toEmit });
           },
         });
 
@@ -474,8 +487,29 @@ function createAgentOrchestrator({
 
         const assistantContent = res.content || stepText || '';
         if (!res.toolCalls || !res.toolCalls.length) {
-          emitEvent({ type: 'done', sessionId, runId, step, content: fullAssistantText || assistantContent, steps: stepsTrace });
-          return { ok: true, step, content: fullAssistantText || assistantContent, steps: stepsTrace };
+          const finalContent = fullAssistantText || (keptBubbleText && assistantContent ? `${keptBubbleText}\n\n${assistantContent}` : assistantContent);
+          emitEvent({ type: 'done', sessionId, runId, step, content: finalContent, steps: stepsTrace });
+          return { ok: true, step, content: finalContent, steps: stepsTrace };
+        }
+
+        const trimmedNote = String(assistantContent || '').trim();
+        if (trimmedNote) {
+          const thoughtEntry = { kind: 'thought', step, text: trimmedNote, ts: Date.now() };
+          stepsTrace.push(thoughtEntry);
+          emitEvent({ type: 'step_thought', sessionId, runId, step, text: trimmedNote });
+
+          const elapsedSinceBubble = Date.now() - lastBubbleUpdateAt;
+          const shouldPromote = !hasOpeningAck
+            || toolStepsSinceBubble >= PROGRESS_REPORT_MIN_TOOLS
+            || (elapsedSinceBubble >= PROGRESS_REPORT_INTERVAL_MS && toolStepsSinceBubble >= 2);
+          if (shouldPromote) {
+            keptBubbleText = keptBubbleText ? `${keptBubbleText}\n\n${trimmedNote}` : trimmedNote;
+            hasOpeningAck = true;
+            lastBubbleUpdateAt = Date.now();
+            toolStepsSinceBubble = 0;
+          }
+          fullAssistantText = keptBubbleText;
+          emitEvent({ type: 'delta_set', sessionId, runId, step, text: keptBubbleText });
         }
 
         messages.push({
@@ -632,10 +666,7 @@ function createAgentOrchestrator({
           });
         }
 
-        if (fullAssistantText) {
-          fullAssistantText = '';
-          emitEvent({ type: 'delta_reset', sessionId, runId, step });
-        }
+        toolStepsSinceBubble += res.toolCalls.length;
       }
 
 
