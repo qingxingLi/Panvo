@@ -129,9 +129,10 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
         } catch {}
       }
       try { proc.kill('SIGTERM'); } catch {}
-      setTimeout(() => {
+      const killTimer = setTimeout(() => {
         try { if (proc.exitCode === null && !proc.killed) proc.kill('SIGKILL'); } catch {}
       }, 450);
+      killTimer.unref?.();
       if (!silent) {
         emitEvent({ type: 'stopped', sessionId: sid, text: lastText });
       }

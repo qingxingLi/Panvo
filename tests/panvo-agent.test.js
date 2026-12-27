@@ -626,6 +626,7 @@ test('Built-in AI assistant (panvo_agent) follows defaultWindowLocation on open 
     sendState: () => {},
   });
 
+  try {
   const builtinClient = {
     clientId: 'panvo_agent',
     name: 'Panvo',
@@ -718,6 +719,9 @@ test('Built-in AI assistant (panvo_agent) follows defaultWindowLocation on open 
   assert.equal(evNorm?.location, 'desktop');
   assert.equal(evNorm?.pip, false);
   assert.equal(evNorm?.rendering, true);
+  } finally {
+    await mcp.stop();
+  }
 });
 
 test('Long-run stability: Enter guard while running, tool abort/timeout, old tool compaction, and unexpected AbortError classification', async () => {
