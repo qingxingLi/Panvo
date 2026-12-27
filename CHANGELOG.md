@@ -5,6 +5,28 @@ All notable changes to **Panvo** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.12] - 2026-12-28
+
+### Added
+- **Built-in Panvo AI Assistant (Voice, Skills & Animated Avatar)**: Added AI voice input/speech, Skills support, and an animated avatar; upgraded the model picker (with dedicated tri-lingual i18n keys) and ThoughtChain nodes, adding opening/progress chat updates, queued message bar, multi-select history drawer, edit-and-resend, slash commands, and Markdown conversation export.
+- **Multi-Page Context Citations & Compact Pill**: Added multi-page reference support with a compact single-line ellipsis pill above sent user bubbles to prevent long titles from overflowing, alongside window-focus and human-takeover loop improvements.
+- **Session-Scoped Permissions & Dedicated Approval Overlay**: Added session-scoped authorization across 7 high-risk permission categories with a dedicated overlay approval prompt.
+- **Extension Store Search & Install Progress Ring**: Enhanced Chrome Web Store search and added a live install progress ring.
+
+### Changed
+- **Windows Platform Enhancements**:
+  - Switched to a dedicated Windows transparent-background icon, scaled main-window icons to Win32 HICON-safe **`256×256`** and tray icons to **`64×64`**, and enforced `PNG32:` 32-bit BGRA DIB frames in `scripts/build-ico.js` to eliminate blank Windows 11 taskbar placeholders.
+  - Fixed Windows window-switching latency and hotkey focus loss.
+  - Fixed Windows dock width calculation and dark-mode titlebar flicker.
+  - Fixed Windows CI voice keep-alive tests failing on Unix shebang scripts, ensuring reliable x64/arm64 portable ZIP and NSIS installer builds.
+- **New Squircle Icons & Relief Controls**: Replaced light/dark app icons with a new squircle design; added embossed relief styling to window toolbar icons and the navigation capsule alongside DESIGN V2.1 polish and adaptive window-bar tinting.
+- **AI Panel & Multi-Tab Refinements**: Refined default AI window placement, blurred header styling, white panel frame, and skeuomorphic bubbles; isolated multi-tab and toolbar zones with smooth scrolling, enabled AI same-site tab reuse, preserved titles on tab sleep, and prioritized colored SVG and brand vector icons over proxy PNGs.
+
+### Fixed
+- **Extension Popups & Translator Compatibility**: Fixed standard extension popups losing their window frame, traffic lights, and reload bar after login; fixed translator extension compatibility, link handling, and locale adaptation alongside third-party assistant status and overlay refactoring.
+- **Dark-Mode Flicker & AI Drawer Reliability**: Fixed dark-mode flicker, animation shadow snaps, light-page tab tint overrides, and history scroll restoration; fixed desktop-to-drawer PiP bounds/zoom, silent-wake races, screenshot retries, and stale PiP zoom or timers when AI windows sleep in the drawer.
+- **Settings Layout & CI Unit-Test Hang**: Moved AI connection-test status below its label to prevent button wrapping; isolated Windows icon unit tests in a child process and cleaned up lingering timers in `ext-side-panel.js` and keep-alive sockets in `local-cmd.js` to eliminate cross-platform CI test hangs.
+
 ## [1.0.10] - 2026-12-25
 
 ### Added
