@@ -60,7 +60,8 @@ function findElectronZip() {
 
 let zipPath = findElectronZip();
 const localElectronApp = path.join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app');
-if (!zipPath && !fs.existsSync(localElectronApp)) {
+const canUseLocalArm64Electron = process.arch === 'arm64' && fs.existsSync(localElectronApp);
+if (!zipPath && !canUseLocalArm64Electron) {
   const electronVer = String(process.env.ELECTRON_VERSION || pkg.devDependencies?.electron || '45.7.0').replace(/^[^0-9]*/, '');
   const cacheDir = path.join(ROOT, '.cache', 'electron');
   fs.mkdirSync(cacheDir, { recursive: true });
@@ -86,9 +87,17 @@ if (zipPath) {
   execFileSync('ditto', ['-x', '-k', zipPath, tmpDir], { stdio: 'inherit' });
   fs.renameSync(path.join(tmpDir, 'Electron.app'), APP);
   fs.rmSync(tmpDir, { recursive: true, force: true });
-} else {
-  console.log('Using installed Electron.app:', localElectronApp);
+} else if (canUseLocalArm64Electron) {
+  console.log('Using installed arm64 Electron.app:', localElectronApp);
   execFileSync('ditto', [localElectronApp, APP], { stdio: 'inherit' });
+} else {
+  throw new Error('未能获取 darwin-arm64 Electron 包，拒绝产出错误架构产物');
+}
+
+const fwBin = path.join(APP, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Electron Framework');
+const fwArchs = execFileSync('lipo', ['-archs', fwBin], { encoding: 'utf8' }).trim();
+if (!fwArchs.split(/\s+/).includes('arm64')) {
+  throw new Error(`Electron Framework 架构为 "${fwArchs}"，非 arm64，拒绝继续打包`);
 }
 
 // 写入当前 Git 短提交号到 build-meta.json，避免打包环境硬编码旧 hash

@@ -29,10 +29,10 @@ if [ -n "$PKG_VER" ] && [ -f "$APP/Contents/Info.plist" ]; then
 fi
 
 IDS="$(security find-identity -p codesigning 2>/dev/null || true)"
-SIGN_ID="${PANVO_SIGN_ID:--}"
+SIGN_ID="${PANVO_SIGN_ID:-}"
 IS_RELEASE=0
 
-if [ "$SIGN_ID" = "-" ]; then
+if [ -z "$SIGN_ID" ]; then
   DEV_ID="$(echo "$IDS" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1 || true)"
   if [ -n "$DEV_ID" ]; then
     SIGN_ID="$DEV_ID"
@@ -41,6 +41,8 @@ if [ "$SIGN_ID" = "-" ]; then
     SIGN_ID="Panvo Dev"
   elif echo "$IDS" | grep -q '"Cayo Browser Dev"'; then
     SIGN_ID="Cayo Browser Dev"
+  else
+    SIGN_ID="-"
   fi
 elif echo "$SIGN_ID" | grep -q '^Developer ID Application:'; then
   IS_RELEASE=1
