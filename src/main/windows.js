@@ -193,6 +193,30 @@ function classifyWindowOpen(url, disposition, features, opts = {}) {
   return { mode: 'tab', background };
 }
 
+function resolveWinWindowIcon(electronNativeImage = nativeImage) {
+  // On Windows, nativeImage.createFromPath decodes PNG reliably (unlike .ico which can return empty),
+  // and Win32 CreateHICONFromSkBitmap / Taskbar rejects oversized (>256px) bitmaps with a blank page icon.
+  const pngCandidates = [
+    path.join(SRC_DIR, 'app-icon-win.png'),
+    path.join(SRC_DIR, 'app-icon-light.png'),
+  ];
+  for (const p of pngCandidates) {
+    try {
+      if (!fs.existsSync(p)) continue;
+      let img = electronNativeImage.createFromPath(p);
+      if (!img || (img.isEmpty && img.isEmpty())) continue;
+      const sz = typeof img.getSize === 'function' ? img.getSize() : null;
+      if ((!sz || sz.width > 256 || sz.height > 256) && typeof img.resize === 'function') {
+        img = img.resize({ width: 256, height: 256, quality: 'best' });
+      }
+      return img;
+    } catch {}
+  }
+  const icoPath = path.join(SRC_DIR, '..', 'build', 'icon.ico');
+  if (fs.existsSync(icoPath)) return icoPath;
+  return undefined;
+}
+
 function initWindows(ctx) {
   const winsByWcId = new Map();
   initWinFit(ctx);
@@ -1765,25 +1789,7 @@ function initWindows(ctx) {
   function createWindow() {
     const isWin = process.platform === 'win32';
     const isMac = process.platform === 'darwin';
-    let winIcon;
-    if (isWin) {
-      const iconCandidates = [
-        path.join(SRC_DIR, '..', 'build', 'icon.ico'),
-        path.join(SRC_DIR, 'app-icon-win.png'),
-        path.join(SRC_DIR, 'app-icon-light.png'),
-      ];
-      for (const p of iconCandidates) {
-        try {
-          if (fs.existsSync(p)) {
-            const img = nativeImage.createFromPath(p);
-            if (img && !img.isEmpty()) { winIcon = img; break; }
-          }
-        } catch {}
-      }
-      if (!winIcon) {
-        winIcon = iconCandidates.find(p => fs.existsSync(p)) || iconCandidates[0];
-      }
-    }
+    const winIcon = isWin ? resolveWinWindowIcon(nativeImage) : undefined;
     ctx.win = new BrowserWindow({
       width: 1440, height: 900, minWidth: 900, minHeight: 600,
       title: 'Panvo',
@@ -3129,4 +3135,4 @@ function initWindows(ctx) {
   Object.assign(ctx, { winsByWcId, cancelBgThrottle, scheduleBgThrottle, cancelOverlayRecycle, scheduleOverlayRecycle, startEdgeGuideLoop, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, markTabHiddenGateway, closeWin, reloadWinContents, setZoom, createWindow, openDevToolsForWebContents, syncDevToolsExtensions, buildDevToolsExtensionInfos, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep, matchAccelerator });
 }
 
-module.exports = { initWindows, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml, classifyWindowOpen, formatLinkPreviewUrl, estimateLinkPreviewWidth, shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay, createMuseUnreadTracker, diffMuseAppendedMessages };
+module.exports = { initWindows, resolveWinWindowIcon, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml, classifyWindowOpen, formatLinkPreviewUrl, estimateLinkPreviewWidth, shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay, createMuseUnreadTracker, diffMuseAppendedMessages };

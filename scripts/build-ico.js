@@ -195,7 +195,7 @@ function tryCrossPlatformResize(srcPng, tmpDir, cropBigSur = false) {
       }
       return SIZES.map(sz => {
         const out = path.join(tmpDir, `icon-${sz}.png`);
-        execFileSync(bin, [workSrc, '-resize', `${sz}x${sz}`, out], { stdio: 'ignore' });
+        execFileSync(bin, [workSrc, '-resize', `${sz}x${sz}`, `PNG32:${out}`], { stdio: 'ignore' });
         return { size: sz, data: fs.readFileSync(out) };
       });
     } catch {}

@@ -413,15 +413,17 @@ app.whenReady().then(async () => {
     const profId = t.profileId || ctx.getMuseProfileId?.() || 'muse';
     const profObj = (ctx.store?.profiles || []).find(p => p && p.id === profId) || null;
     const part = profObj?.partition || ('persist:cayo_prof_' + profId);
+    const defaultLocSetting = ctx.store?.settings?.mcp?.defaultWindowLocation || 'desktop';
+    const isPip = defaultLocSetting !== 'normal';
+    const loc = defaultLocSetting === 'drawer' ? 'drawer' : 'desktop';
     t.aiManaged = true;
-    t.aiPip = true;
+    t.aiPip = isPip;
     t.humanTakeover = false;
     t.aiOwnerClientId = t.aiOwnerClientId || profObj?.ownerClientId || (profId === 'muse' ? 'muse' : profId);
     t.aiOwnerClientName = t.aiOwnerClientName || profObj?.name || (profId === 'muse' ? 'Muse' : 'AI 助理');
     t.aiOwnerColor = t.aiOwnerColor || profObj?.color || '#af52de';
     t.aiPartition = part;
     try { ctx.mcpManager?.windowSurface?.initAiWindowSurface?.(t); } catch {}
-    const loc = ctx.store?.settings?.mcp?.defaultWindowLocation === 'drawer' ? 'drawer' : 'desktop';
     if (ctx.win && !ctx.win.isDestroyed() && ctx.win.webContents && !ctx.win.webContents.isDestroyed()) {
       ctx.win.webContents.send('mcp-event', {
         type: 'ai-window-opened',
@@ -430,8 +432,9 @@ app.whenReady().then(async () => {
         title: t.title || targetUrl || 'AI 协同窗口',
         ownerClientName: t.aiOwnerClientName,
         ownerColor: t.aiOwnerColor,
+        pip: isPip,
         location: loc,
-        mode: 'pip',
+        mode: isPip ? 'pip' : 'normal',
       });
     }
     return true;

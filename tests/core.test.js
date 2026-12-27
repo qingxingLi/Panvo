@@ -294,6 +294,57 @@ test('build: Windows NSIS installer uses UTF-8 BOM, PerMonitorV2 DPI, APP_VI_VER
   assert.ok(winBuildSrc.includes('APP_VI_VERSION'));
 });
 
+test('windows: resolveWinWindowIcon and resolveWinTrayIcon resize 1024px PNG to Windows-safe HICON dimensions', () => {
+  const Module = require('module');
+  const origLoad = Module._load;
+  Module._load = function patched(request, parent, isMain) {
+    if (request === 'electron') {
+      return {
+        app: { getPath: () => '/tmp', isPackaged: false, on: () => {}, once: () => {} },
+        BrowserWindow: class {},
+        WebContentsView: class {},
+        session: { fromPartition: () => ({}) },
+        nativeTheme: { shouldUseDarkColors: false, on: () => {} },
+        nativeImage: { createFromPath: () => ({ isEmpty: () => true }), createEmpty: () => ({ isEmpty: () => true }) },
+        Menu: { buildFromTemplate: () => ({ popup: () => {} }) },
+        dialog: {}, shell: {}, clipboard: {}, ipcMain: { handle: () => {}, on: () => {} },
+        webContents: { fromId: () => null }, screen: {}, Tray: class {},
+      };
+    }
+    return origLoad.apply(this, arguments);
+  };
+  try {
+    delete require.cache[require.resolve('../src/main/windows')];
+    delete require.cache[require.resolve('../src/main/win-tray')];
+    const { resolveWinWindowIcon } = require('../src/main/windows');
+    const { resolveWinTrayIcon } = require('../src/main/win-tray');
+    const makeFakeNativeImage = () => ({
+      createFromPath(p) {
+        if (String(p).endsWith('.ico')) return { isEmpty: () => true, getSize: () => ({ width: 0, height: 0 }) };
+        return {
+          path: p,
+          size: { width: 1024, height: 1024 },
+          isEmpty: () => false,
+          getSize() { return this.size; },
+          resize(opts) { return { path: p, size: { width: opts.width, height: opts.height }, isEmpty: () => false, getSize: () => ({ width: opts.width, height: opts.height }) }; },
+        };
+      },
+      createEmpty: () => ({ isEmpty: () => true }),
+    });
+    const winImg = resolveWinWindowIcon(makeFakeNativeImage());
+    assert.ok(winImg && !winImg.isEmpty(), 'window icon must be non-empty NativeImage');
+    assert.ok(winImg.path.endsWith('app-icon-win.png'), 'window icon prefers dedicated Windows PNG');
+    assert.deepEqual(winImg.getSize(), { width: 256, height: 256 }, 'window icon resized to <= 256px for Win32 HICON');
+
+    const trayImg = resolveWinTrayIcon(makeFakeNativeImage());
+    assert.ok(trayImg && !trayImg.isEmpty(), 'tray icon must be non-empty NativeImage');
+    assert.ok(trayImg.path.endsWith('app-icon-win.png'), 'tray icon prefers dedicated Windows PNG');
+    assert.deepEqual(trayImg.getSize(), { width: 64, height: 64 }, 'tray icon resized to <= 64px for system tray');
+  } finally {
+    Module._load = origLoad;
+  }
+});
+
 test('ipc-extensions: Windows unzip regex properly escapes literal .. and path separators', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/main/ipc-extensions.js'), 'utf8');
   assert.ok(src.includes('(^|[\\\\\\\\/])\\\\.\\\\.([\\\\\\\\/]|$)'), 'PowerShell regex must keep escaped \\.\\. and [\\\\/]');

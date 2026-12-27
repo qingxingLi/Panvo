@@ -672,7 +672,7 @@ function wireSettingsPane(body){
       if(enEl){enEl.classList.toggle('on',!!st.enabled);enEl.setAttribute('aria-checked',String(!!st.enabled));}
       if(dlEl)dlEl.textContent=st.aiDownloadDir||st.defaultDownloadDir||'~/Downloads/Panvo-AI';
       if(idleEl){idleEl.value=String(st.idleCloseMin??10);idleEl._gsSync?.();}
-      if(locEl){locEl.value=st.defaultWindowLocation==='drawer'?'drawer':'desktop';locEl._gsSync?.();}
+      if(locEl){locEl.value=(st.defaultWindowLocation==='drawer'||st.defaultWindowLocation==='normal')?st.defaultWindowLocation:'desktop';locEl._gsSync?.();}
       if(stEl){
         if(st.lastError)stEl.innerHTML=`<span style="color:#ff3b30">${esc(st.lastError)}</span>`;
         else if(st.running)stEl.innerHTML=`<span style="color:#16a34a">${esc(t('settings.actions.mcpRunning'))}</span>`;
@@ -920,9 +920,9 @@ function wireSettingsPane(body){
     });
     const locSel=main.querySelector('#mcp-default-location');
     if(locSel)locSel.onchange=async()=>{
-      const v=locSel.value==='drawer'?'drawer':'desktop';
+      const v=(locSel.value==='drawer'||locSel.value==='normal')?locSel.value:'desktop';
       const st=await api.mcpUpdate({defaultWindowLocation:v}).catch(err=>{api.reportRendererError?.({scope:'settings:mcpLocation',message:String(err?.message||err)});return null;});
-      if(st){renderMcpStatus(st);toast(t(v==='drawer'?'settings.actions.aiWinLocDrawerToast':'settings.actions.aiWinLocDesktopToast'));}
+      if(st){renderMcpStatus(st);toast(t(v==='drawer'?'settings.actions.aiWinLocDrawerToast':(v==='normal'?'settings.actions.aiWinLocNormalToast':'settings.actions.aiWinLocDesktopToast')));}
       else toast(t('settings.actions.saveFailed'));
     };
     const idleSel=main.querySelector('#mcp-idle-close');

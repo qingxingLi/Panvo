@@ -1405,7 +1405,6 @@
                     <input type="file" id="ag-image-input" multiple accept="image/*" style="display:none">
                     <input type="file" id="ag-file-input" multiple accept=".txt,.md,.json,.csv,.js,.ts,.py,.html,.css,.log,.xml,.yaml,.yml" style="display:none">
                   </div>
-                  <button type="button" class="ag-tool-btn" id="ag-slash-btn" title="${escHtml(tr('agent.slashBtnTitle'))}">${U.uiIcon('slash')}</button>
                   <select class="ag-sender-model-sel" id="ag-model-sel" title="${escHtml(tr('agent.sidebarModelTitle'))}"></select>
                 </div>
                 <div class="ag-sender-right">
@@ -1841,7 +1840,7 @@
     document.addEventListener('click', (ev) => {
       if (!ev.target?.closest?.('.ag-upload-wrap')) closeUploadPop();
       if (!ev.target?.closest?.('.ag-page-picker-wrap')) pagePicker?.close();
-      if (!ev.target?.closest?.('#ag-slash-pop') && !ev.target?.closest?.('#ag-slash-btn') && ev.target !== input) slashCtrl?.close();
+      if (!ev.target?.closest?.('#ag-slash-pop') && ev.target !== input) slashCtrl?.close();
       if (!ev.target?.closest?.('#ag-sess-ctx')) hideSessCtx();
     });
     document.addEventListener('keydown', (ev) => {
@@ -1859,10 +1858,6 @@
       closeUploadPop();
       if (pagePicker) pagePicker.toggle();
       else handleFeedCurrentPage(false);
-    });
-    host.querySelector('#ag-slash-btn')?.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      slashCtrl?.openPicker();
     });
     host.querySelector('#ag-send-btn')?.addEventListener('click', () => handleSendOrStop());
 

@@ -899,6 +899,17 @@ function registerExtensionsIpc(ctx) {
     const manifest = readExtManifest(hit);
     const relPath = String(opts?.path || getSidePanelPathFromManifest(manifest, hit.path) || 'panel/index.html').replace(/^\/+/, '');
     const panelUrl = `${EXT_SCHEME}${hit.id}/${relPath}`;
+    const sidePanelMap = ctx.store?.extSidePanelEnabled || {};
+    if (Object.prototype.hasOwnProperty.call(sidePanelMap, hit.id) && sidePanelMap[hit.id] === false) {
+      if (ctx.extPopupView && ctx.extPopupMeta?.extId === hit.id) {
+        return { ok: true, id: hit.id, url: panelUrl, sidePanelDisabled: true };
+      }
+      if (typeof ctx.openExtPopupView === 'function') {
+        const ok = Boolean(ctx.openExtPopupView({ winId: ctx.focusedId || null, extId: hit.id, url: panelUrl, name: resolveExtDisplayName(hit) }));
+        return { ok, id: hit.id, url: panelUrl, sidePanelDisabled: true };
+      }
+      return { ok: false, error: '该扩展已关闭扩展小窗' };
+    }
     if (typeof ctx.openExtSidePanel === 'function') {
       await ctx.openExtSidePanel(hit.id, { ...opts, url: panelUrl, path: relPath, name: resolveExtDisplayName(hit) });
       return { ok: true, id: hit.id, url: panelUrl };

@@ -83,19 +83,29 @@ function getWinTrayCopy(lang) {
 }
 
 function resolveWinTrayIcon(electronNativeImage = nativeImage) {
-  const candidates = [
-    path.join(SRC_DIR, '..', 'build', 'icon.ico'),
+  const pngCandidates = [
     path.join(SRC_DIR, 'app-icon-win.png'),
     path.join(SRC_DIR, 'app-icon-light.png'),
   ];
-  for (const p of candidates) {
+  for (const p of pngCandidates) {
     try {
-      if (fs.existsSync(p)) {
-        const img = electronNativeImage.createFromPath(p);
-        if (img && (!img.isEmpty || !img.isEmpty())) return img;
+      if (!fs.existsSync(p)) continue;
+      let img = electronNativeImage.createFromPath(p);
+      if (!img || (img.isEmpty && img.isEmpty())) continue;
+      const sz = typeof img.getSize === 'function' ? img.getSize() : null;
+      if (sz && (sz.width > 64 || sz.height > 64) && typeof img.resize === 'function') {
+        img = img.resize({ width: 64, height: 64, quality: 'best' });
       }
+      return img;
     } catch {}
   }
+  const icoPath = path.join(SRC_DIR, '..', 'build', 'icon.ico');
+  try {
+    if (fs.existsSync(icoPath)) {
+      const img = electronNativeImage.createFromPath(icoPath);
+      if (img && (!img.isEmpty || !img.isEmpty())) return img;
+    }
+  } catch {}
   try {
     return electronNativeImage.createEmpty();
   } catch {
@@ -358,5 +368,6 @@ function initWinTray(ctx, deps = {}) {
 module.exports = {
   normalizeWinCloseAction,
   getWinTrayCopy,
+  resolveWinTrayIcon,
   initWinTray,
 };

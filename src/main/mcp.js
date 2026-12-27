@@ -213,7 +213,7 @@ function createMcpManager(deps) {
     if (typeof cfg.confirmDangerousActions !== 'boolean') { cfg.confirmDangerousActions = true; }
     if (!cfg.toolPermissions || typeof cfg.toolPermissions !== 'object' || Array.isArray(cfg.toolPermissions)) { cfg.toolPermissions = {}; }
     if (!cfg.toolPermissionsByProfile || typeof cfg.toolPermissionsByProfile !== 'object' || Array.isArray(cfg.toolPermissionsByProfile)) { cfg.toolPermissionsByProfile = {}; }
-    if (cfg.defaultWindowLocation !== 'desktop' && cfg.defaultWindowLocation !== 'drawer') { cfg.defaultWindowLocation = 'desktop'; }
+    if (cfg.defaultWindowLocation !== 'desktop' && cfg.defaultWindowLocation !== 'drawer' && cfg.defaultWindowLocation !== 'normal') { cfg.defaultWindowLocation = 'desktop'; }
     if (!Array.isArray(cfg.clients)) cfg.clients = [];
     if (!Array.isArray(cfg.savedAiWindows)) cfg.savedAiWindows = [];
     if (!Array.isArray(cfg.activeAiWindows)) cfg.activeAiWindows = [];
@@ -2348,7 +2348,6 @@ function createMcpManager(deps) {
           const tLoad = Date.now();
           const { ac, waitPromise, getLoadError } = startBoundedLoadURL(wc, targetUrl, args.timeoutMs || 15000, winId, args.waitForLoad !== false);
           if (isWinDestroyed(winId, wc)) { ac.abort(); throw new Error(`Window #${winId} closed while loading.`); }
-          if (args.mode === 'normal' || args.mode === 'pip') setAiWindowMode(winId, args.mode, false, null, client);
           const reusedLocation = windowSurface.normalizeLocation(t.aiLocation, 'desktop');
           emitToRenderer({ type: 'ai-window-opened', winId, url: targetUrl, title: t.title || targetUrl, reused: true, location: reusedLocation, rendering: !!t.aiRendering, alias: t.aiAlias || null, ownerClientName: client.name, ownerColor: client.color });
           if (args.waitForLoad !== false) {
@@ -2378,7 +2377,7 @@ function createMcpManager(deps) {
 
         winId = createWin(targetUrl, null, null, false, client.profileId || '', { aiManaged: true, partition: client.partition, deferLoad: true });
         const { t, wc } = getAiWin(winId, { allowDuringTakeover: true });
-        t.aiPip = args.mode !== 'normal';
+        t.aiPip = getConfig().defaultWindowLocation !== 'normal';
         t.humanTakeover = false;
         t.aiOwnerClientId = client.clientId;
         t.aiOwnerClientName = client.name;
@@ -4659,7 +4658,7 @@ function createMcpManager(deps) {
       }
     }
     if (typeof patch.confirmDangerousActions === 'boolean') cfg.confirmDangerousActions = patch.confirmDangerousActions;
-    if (patch.defaultWindowLocation === 'desktop' || patch.defaultWindowLocation === 'drawer') {
+    if (patch.defaultWindowLocation === 'desktop' || patch.defaultWindowLocation === 'drawer' || patch.defaultWindowLocation === 'normal') {
       cfg.defaultWindowLocation = patch.defaultWindowLocation;
     }
     if (typeof patch.aiDownloadDir === 'string') cfg.aiDownloadDir = patch.aiDownloadDir.trim();

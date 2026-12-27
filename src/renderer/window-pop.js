@@ -710,7 +710,8 @@ async function renderPinnedExtBarForWin(W,list){
     box.innerHTML=pinned.map(x=>{
       const clickUrl=x.popupUrl||(x.hasAction?'':(x.optionsUrl||''));
       const sic=/^(?:data:image\/|chrome-extension:\/\/|https?:\/\/)/i.test(String(x.icon||''))?esc(x.icon):'';
-      return `<button class="tbtn wt-ext-pin" data-ext-id="${esc(x.id)}" data-ext-url="${esc(clickUrl)}" data-ext-name="${esc(x.name)}" data-base-icon="${sic}" data-base-title="${esc(x.name)}" title="${esc(x.name)}">${sic?`<img src="${sic}">`:svg('puzzle',14)}<span class="ext-badge"></span></button>`;
+      const useSidePanel=(x.hasSidePanel===true&&x.sidePanelEnabled===true)?'1':'0';
+      return `<button class="tbtn wt-ext-pin" data-ext-id="${esc(x.id)}" data-ext-url="${esc(clickUrl)}" data-ext-name="${esc(x.name)}" data-side-panel="${useSidePanel}" data-base-icon="${sic}" data-base-title="${esc(x.name)}" title="${esc(x.name)}">${sic?`<img src="${sic}">`:svg('puzzle',14)}<span class="ext-badge"></span></button>`;
     }).join('');
     box.querySelectorAll('.wt-ext-pin').forEach(btn=>{
       btn.onclick=async e=>{
@@ -718,6 +719,11 @@ async function renderPinnedExtBarForWin(W,list){
         const r=btn.getBoundingClientRect();
         if(W.popMode){closeWinPop(W);await new Promise(r=>setTimeout(r,20));}
         if(!W.el?.isConnected)return;
+        if(btn.dataset.sidePanel==='1'&&typeof api.openExtSidePanel==='function'){
+          const res=await api.openExtSidePanel(btn.dataset.extId,{winId:W.id,name:btn.dataset.extName||'',forceOpen:false,toggle:true}).catch(()=>null);
+          if(res&&!res.ok)toast(t('winPop.toast.sidePanelFail',{error:res.error||''}));
+          return;
+        }
         await api.openExtPopup({winId:W.id,extId:btn.dataset.extId,url:btn.dataset.extUrl||'',name:btn.dataset.extName||'',anchor:{x:r.left,y:r.top,width:r.width,height:r.height}}).catch(()=>{});
       };
     });

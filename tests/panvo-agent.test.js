@@ -633,61 +633,91 @@ test('Built-in AI assistant (panvo_agent) follows defaultWindowLocation on open 
     partition: 'persist:cayo_prof_ai_panvo_agent',
   };
 
-  // 1. When defaultWindowLocation='desktop', panvo_agent follows defaultWindowLocation -> 'desktop'
+  // 1. When defaultWindowLocation='desktop', panvo_agent stays in desktop PiP even if mode='normal' is passed
   const openDesk = await mcp.handleJsonRpc({
     jsonrpc: '2.0',
     id: 1,
     method: 'tools/call',
-    params: { name: 'browser_open', arguments: { url: 'https://example.com/desktop-check', alias: 'desk-check', waitForLoad: false } },
+    params: { name: 'browser_open', arguments: { url: 'https://example.com/desktop-check', alias: 'desk-check', mode: 'normal', waitForLoad: false } },
   }, builtinClient);
   assert.ok(!openDesk.result.isError, openDesk.result.content?.[0]?.text);
   const dDesk = JSON.parse(openDesk.result.content[0].text);
   assert.equal(dDesk.location, 'desktop');
+  assert.equal(dDesk.mode, 'pip');
   assert.equal(dDesk.rendering, true);
+  assert.equal(wins.get(dDesk.winId).aiPip, true);
+  const evDesk = rendererEvents.find(e => e.type === 'ai-window-opened' && e.winId === dDesk.winId);
+  assert.equal(evDesk?.pip, true);
 
-  // 2. When defaultWindowLocation='drawer', panvo_agent opens silently in background drawer
+  // 2. When defaultWindowLocation='drawer', panvo_agent opens silently in background drawer even if mode='normal' is passed
   fakeStore.settings.mcp.defaultWindowLocation = 'drawer';
   rendererEvents.length = 0;
   const open1 = await mcp.handleJsonRpc({
     jsonrpc: '2.0',
     id: 2,
     method: 'tools/call',
-    params: { name: 'browser_open', arguments: { url: 'https://example.com/api/jobs', alias: 'ci-check', waitForLoad: false, newWindow: true } },
+    params: { name: 'browser_open', arguments: { url: 'https://example.com/api/jobs', alias: 'ci-check', mode: 'normal', waitForLoad: false, newWindow: true } },
   }, builtinClient);
   assert.ok(!open1.result.isError, open1.result.content?.[0]?.text);
   const d1 = JSON.parse(open1.result.content[0].text);
   assert.equal(d1.location, 'drawer');
+  assert.equal(d1.mode, 'pip');
   assert.equal(d1.rendering, false);
   const t = wins.get(d1.winId);
   assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiPip, true);
   assert.equal(t.aiRendering, false);
   assert.equal(t.view._inspect().visible, false);
 
   const ev1 = rendererEvents.find(e => e.type === 'ai-window-opened' && e.winId === d1.winId);
   assert.equal(ev1?.location, 'drawer');
+  assert.equal(ev1?.pip, true);
   assert.equal(ev1?.rendering, false);
 
-  // 3. Reusing the same alias must preserve location:'drawer' in both response and ai-window-opened event
+  // 3. Reusing the same alias must preserve location:'drawer' and PiP mode even if mode:'normal' is passed
   fakeStore.settings.mcp.defaultWindowLocation = 'desktop';
   rendererEvents.length = 0;
   const open2 = await mcp.handleJsonRpc({
     jsonrpc: '2.0',
     id: 3,
     method: 'tools/call',
-    params: { name: 'browser_open', arguments: { url: 'https://example.com/api/runs', alias: 'ci-check', waitForLoad: false } },
+    params: { name: 'browser_open', arguments: { url: 'https://example.com/api/runs', alias: 'ci-check', mode: 'normal', waitForLoad: false } },
   }, builtinClient);
   assert.ok(!open2.result.isError, open2.result.content?.[0]?.text);
   const d2 = JSON.parse(open2.result.content[0].text);
   assert.equal(d2.winId, d1.winId);
   assert.equal(d2.reused, true);
   assert.equal(d2.location, 'drawer');
+  assert.equal(d2.mode, 'pip');
   assert.equal(d2.rendering, false);
   assert.equal(t.aiLocation, 'drawer');
+  assert.equal(t.aiPip, true);
   assert.equal(t.aiRendering, false);
 
   const ev2 = rendererEvents.find(e => e.type === 'ai-window-opened' && e.winId === d1.winId);
   assert.equal(ev2?.location, 'drawer', 'reused ai-window-opened event must carry location=drawer so renderer does not pop window to desktop');
   assert.equal(ev2?.rendering, false);
+
+  // 4. When defaultWindowLocation='normal', new AI windows open on desktop in normal (non-PiP) mode
+  await mcp.updateConfig({ defaultWindowLocation: 'normal' });
+  assert.equal(mcp.getStatus().defaultWindowLocation, 'normal');
+  rendererEvents.length = 0;
+  const openNorm = await mcp.handleJsonRpc({
+    jsonrpc: '2.0',
+    id: 4,
+    method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: 'about:blank', alias: 'norm-check', mode: 'pip', waitForLoad: false, newWindow: true } },
+  }, builtinClient);
+  assert.ok(!openNorm.result.isError, openNorm.result.content?.[0]?.text);
+  const dNorm = JSON.parse(openNorm.result.content[0].text);
+  assert.equal(dNorm.location, 'desktop');
+  assert.equal(dNorm.mode, 'normal');
+  assert.equal(dNorm.rendering, true);
+  assert.equal(wins.get(dNorm.winId).aiPip, false);
+  const evNorm = rendererEvents.find(e => e.type === 'ai-window-opened' && e.winId === dNorm.winId);
+  assert.equal(evNorm?.location, 'desktop');
+  assert.equal(evNorm?.pip, false);
+  assert.equal(evNorm?.rendering, true);
 });
 
 test('Long-run stability: Enter guard while running, tool abort/timeout, old tool compaction, and unexpected AbortError classification', async () => {

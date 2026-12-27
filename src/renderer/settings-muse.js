@@ -75,7 +75,7 @@ function wireMuseSettingsPane(main, body) {
     if (!entryRow) return;
     const cfg = st?.config || {};
     const assistants = Array.isArray(st?.assistants) ? st.assistants : [];
-    const isConfigured = assistants.length > 0 || !!(cfg.configured && st?.installed);
+    const isConfigured = assistants.length > 0;
     if (cancelBtn) cancelBtn.style.display = 'none';
     if (ctaBtn) ctaBtn.style.display = 'none';
     if (chevEl) chevEl.style.display = '';
@@ -88,18 +88,20 @@ function wireMuseSettingsPane(main, body) {
     } else {
       const enabled = cfg.enabled !== false;
       let summary = '';
+      let isReady = false;
       if (assistants.length > 1) {
         const activeN = assistants.filter(a => a.enabled !== false && a.installed).length;
-        summary = enabled ? `${t('settings.muse.multiReady', { count: activeN })}` : t('settings.muse.disabled');
+        isReady = enabled && activeN > 0;
+        summary = isReady ? `${t('settings.muse.multiReady', { count: activeN })}` : t('settings.muse.disabled');
       } else {
         const one = assistants[0];
         const nm = one?.name || st?.name || '';
-        const oneOn = enabled && (one ? one.enabled !== false : true);
-        summary = `${nm ? nm + ' · ' : ''}${oneOn ? t('settings.muse.ready') : t('settings.muse.disabled')}`;
+        isReady = enabled && one.enabled !== false && one.installed !== false;
+        summary = `${nm ? nm + ' · ' : ''}${isReady ? t('settings.muse.ready') : t('settings.muse.disabled')}`;
       }
       if (briefEl) {
         briefEl.textContent = summary;
-        briefEl.style.color = enabled ? '#16a34a' : '';
+        briefEl.style.color = isReady ? '#16a34a' : '';
       }
     }
   };
@@ -124,7 +126,7 @@ function wireMuseSettingsPane(main, body) {
     if (!subRoot || !subRoot.isConnected) return;
     const cfg = st?.config || {};
     const assistants = Array.isArray(st?.assistants) ? st.assistants : [];
-    const isConfigured = assistants.length > 0 || !!(cfg.configured && st?.installed);
+    const isConfigured = assistants.length > 0;
     const waitingLogin = _musePendingLogin || st?.authState === 'signing_in';
 
     if (waitingLogin && !isConfigured) {

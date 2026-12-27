@@ -691,6 +691,7 @@ function settingsPane(){
             <select class="set-sel" id="mcp-default-location">
               <option value="desktop">${esc(t('settings.ai.posDesktop'))}</option>
               <option value="drawer">${esc(t('settings.ai.posDrawer'))}</option>
+              <option value="normal">${esc(t('settings.ai.posNormal'))}</option>
             </select>
           </div>
         </div>

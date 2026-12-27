@@ -299,7 +299,7 @@
           <div class="setrow">
             <span class="set-lbl">${esc(t('settings.ext.isolationRole'))}</span><div class="sp"></div>
             <div class="set-ctl">
-              <select class="setsel" id="ext-opt-role">
+              <select class="set-sel" id="ext-opt-role">
                 <option value="auto" ${(x.policyRole || 'auto') === 'auto' ? 'selected' : ''}>${esc(t('settings.ext.roleAuto', { current: x.role === 'ai_isolated' ? t('settings.ext.roleAiContainer') : t('settings.ext.roleNormal') }))}</option>
                 <option value="ai_isolated" ${x.policyRole === 'ai_isolated' ? 'selected' : ''}>${esc(t('settings.ext.roleAiIsolated'))}</option>
                 <option value="standard" ${x.policyRole === 'standard' ? 'selected' : ''}>${esc(t('settings.ext.roleStandard'))}</option>
@@ -360,6 +360,7 @@
       bindLazyIcons(root);
       if (typeof hydrateIcons === 'function') hydrateIcons(root);
       if (typeof translateDOM === 'function') translateDOM(root);
+      if (typeof upgradeGlassSelects === 'function') upgradeGlassSelects(root);
       if (cur) wireLevel2(cur);
       else wireLevel1();
       if (targetScroll !== null) {

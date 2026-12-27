@@ -1534,7 +1534,9 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     const profileId = resolveMuseContainerId(ctx, params.get('container'), asstCtx);
     const profObj = (ctx.store?.profiles || []).find(p => p && p.id === profileId) || null;
     const part = profObj?.partition || (profileId ? ('persist:cayo_prof_' + profileId) : 'persist:cayo_prof_muse');
-    const wantMode = String(params.get('mode') || 'pip').toLowerCase() === 'normal' ? 'normal' : 'pip';
+    const defaultLocSetting = ctx.store?.settings?.mcp?.defaultWindowLocation || 'desktop';
+    const defaultLoc = defaultLocSetting === 'drawer' ? 'drawer' : 'desktop';
+    const wantMode = defaultLocSetting === 'normal' ? 'normal' : 'pip';
     const isPip = wantMode !== 'normal';
     const winId = ctx.createWin(targetUrl, null, null, false, profileId, { aiManaged: true, partition: part });
     _lastMuseWinId = winId;
@@ -1551,7 +1553,6 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
       try { ctx.mcpManager?.windowSurface?.initAiWindowSurface?.(t); } catch {}
       showMuseHud(ctx, t, 'open', targetUrl.slice(0, 50), 8000);
     }
-    const defaultLoc = ctx.store?.settings?.mcp?.defaultWindowLocation === 'drawer' ? 'drawer' : 'desktop';
     if (ctx.win && !ctx.win.isDestroyed()) {
       ctx.win.webContents.send('mcp-event', {
         type: 'ai-window-opened',
@@ -1560,6 +1561,7 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
         title: targetUrl,
         ownerClientName: profObj?.name || 'AI 助理',
         ownerColor: profObj?.color || '#af52de',
+        pip: isPip,
         location: defaultLoc,
         mode: wantMode,
       });

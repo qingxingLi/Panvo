@@ -514,6 +514,9 @@ function initExtSidePanel(ctx, state) {
     const enabledMap = ctx.store?.extSidePanelEnabled && typeof ctx.store.extSidePanelEnabled === 'object'
       ? ctx.store.extSidePanelEnabled
       : {};
+    if (Object.prototype.hasOwnProperty.call(enabledMap, extId) && enabledMap[extId] === false) {
+      return false;
+    }
     const mCfg = ctx.getMuseConfig?.() || {};
     const assistants = Array.isArray(mCfg.assistants) ? mCfg.assistants : [];
     const asstHit = assistants.find(a => a && a.extensionId === extId);
@@ -960,8 +963,10 @@ function initExtSidePanel(ctx, state) {
   function openExtPopupView({ winId, extId, url, anchor, pinned, useCmdChannel, prewarm, isSidePanel, name }) {
     if (!ctx.win || ctx.win.isDestroyed() || (!url && !extId)) return false;
     const isMuse = isMuseExtIdOrUrl(extId, url);
-    const useHostShell = isMuse || Boolean(isSidePanel);
-    const bindCmdChannel = isMuse && (useCmdChannel || !winId);
+    const museHostShellAllowed = isMuse && (Boolean(pinned) || Boolean(useCmdChannel) || isSidePanelExtEnabled(extId, true));
+    const useHostShell = Boolean(isSidePanel) || museHostShellAllowed;
+    const isMuseShell = isMuse && useHostShell;
+    const bindCmdChannel = isMuseShell && (useCmdChannel || !winId);
     const earlyTargetHit = (!useHostShell && !bindCmdChannel) ? resolveNormalPopupTarget(winId) : null;
     const earlyWc = earlyTargetHit?.entry?.view?.webContents;
     const earlyTabId = earlyWc && !earlyWc.isDestroyed() ? earlyWc.id : -1;
@@ -982,7 +987,14 @@ function initExtSidePanel(ctx, state) {
       }
       if (hasDynamicPopup) {
         if (!dynamicVal) {
-          effectiveUrl = '';
+          const extObj = resolveExtById(extId);
+          const extManifest = extObj?.manifest || null;
+          const hasManifestPopup = Boolean(extManifest?.action?.default_popup || extManifest?.browser_action?.default_popup || extManifest?.page_action?.default_popup);
+          const spPath = String(extManifest?.side_panel?.default_path || '').replace(/^\/+/, '');
+          const isSidePanelFallback = !hasManifestPopup && Boolean(spPath) && effectiveUrl.endsWith('/' + spPath);
+          if (!isSidePanelFallback) {
+            effectiveUrl = '';
+          }
         } else if (typeof baApi?.getPopupUrl === 'function') {
           effectiveUrl = baApi.getPopupUrl(extId, earlyTabId) || '';
         }
@@ -1093,14 +1105,14 @@ function initExtSidePanel(ctx, state) {
       anchor,
       pinned: state.extPopupPinned,
       useCmdChannel: bindCmdChannel,
-      isMuse,
+      isMuse: isMuseShell,
       isSidePanel: Boolean(isSidePanel),
       name: resolvedName,
     };
     if (!state.extPopupPinned && !useHostShell) {
       try { ctx.sendMain?.('ext-popup-state', { open: true, winId: resolvedWinId, pinned: false }); } catch {}
     }
-    state.activeSidePanelMeta = useHostShell ? { extId, name: resolvedName, isMuse, url: targetUrl } : null;
+    state.activeSidePanelMeta = useHostShell ? { extId, name: resolvedName, isMuse: isMuseShell, url: targetUrl } : null;
     view.setBorderRadius(14);
     try { view.setBackgroundColor(useHostShell ? '#00000000' : (nativeTheme.shouldUseDarkColors ? '#1e2028' : '#ffffff')); } catch {}
     const cb = ctx.win.getContentBounds();
@@ -2060,7 +2072,7 @@ function initExtSidePanel(ctx, state) {
     };
     pwc.once('destroyed', stopAllGatewayWatchers);
     let museSubFrameFailedAt = 0;
-    if (isMuse) {
+    if (isMuseShell) {
       pwc.on('did-frame-finish-load', (_ev, isMainFrame, frameProcessId, frameRoutingId) => {
         if (isMainFrame) return;
         try {
@@ -2316,7 +2328,7 @@ function initExtSidePanel(ctx, state) {
       }
       if (!target.startsWith('javascript:') && ctx.win && !ctx.win.isDestroyed()) {
         openUrlFromPopup(target, isMuse);
-        if (isMuse) {
+        if (isMuseShell) {
           Promise.resolve(state.hooks.isMuseDrawerSignedIn?.()).catch(() => false).then(signedIn => {
             if (!signedIn && state.extPopupView === view) state.hooks.startMuseShellLoginPoll?.();
           });
@@ -2378,7 +2390,7 @@ function initExtSidePanel(ctx, state) {
     let museCssInjected = false;
     let museContentLogged = false;
     const applyMuseShellCss = () => {
-      if (!isMuse || museCssInjected || pwc.isDestroyed()) return;
+      if (!isMuseShell || museCssInjected || pwc.isDestroyed()) return;
       museCssInjected = true;
       const hideBar = ctx.getMuseConfig?.().hideInnerStatusBar !== false;
       pwc.insertCSS('html,body{padding:0!important;margin:0!important;background:transparent!important;overflow:hidden!important}#panvo-muse-shell{border:0!important;border-radius:0 0 15px 15px!important;box-shadow:none!important;background:transparent!important;overflow:hidden!important}#panvo-muse-bar{display:none!important}html.__panvo_hide_panel_bar header.panel-bar{display:none!important}.panel:not(:has(.panel-chat)) .welcome{display:flex!important;pointer-events:auto!important}').catch(() => {});
@@ -2414,19 +2426,19 @@ function initExtSidePanel(ctx, state) {
         }
         if (sz?.hasContent) {
           state.extPopupContentReady = true;
-          if (isMuse && sz.hasWelcome) state.hooks.startMuseShellLoginPoll?.();
-          if (isMuse && !museContentLogged) {
+          if (isMuseShell && sz.hasWelcome) state.hooks.startMuseShellLoginPoll?.();
+          if (isMuseShell && !museContentLogged) {
             museContentLogged = true;
             logger.info(`[muse-timing] content-ready +${Date.now() - museBootAt}ms welcome=${!!sz.hasWelcome} notice=${!!sz.hasNotice} chat=${!!sz.hasReadyChat} textLen=${sz.rootTextLen || 0} prewarm=${!!prewarm}`);
           }
         }
-        if (!isMuse || sz?.hasContent || sz?.hasFullFrame) reveal();
-      }).catch(() => { if (!isMuse) reveal(); });
+        if (!isMuseShell || sz?.hasContent || sz?.hasFullFrame) reveal();
+      }).catch(() => { if (!isMuseShell) reveal(); });
     };
     const fallbackTimer = setTimeout(() => {
       state.extPopupContentReady = true;
       reveal();
-    }, isMuse ? 1200 : 300);
+    }, isMuseShell ? 1200 : 300);
     pwc.once('destroyed', () => {
       clearTimeout(fallbackTimer);
       if (state.extPopupView === view) closeExtPopupView();
@@ -2489,7 +2501,7 @@ function initExtSidePanel(ctx, state) {
     }
     let museRevealPoll = null;
     const stopMuseRevealPoll = () => { if (museRevealPoll) { clearInterval(museRevealPoll); museRevealPoll = null; } };
-    if (isMuse) {
+    if (isMuseShell) {
       logger.info(`[muse-timing] start prewarm=${!!prewarm} url=${targetUrl}`);
       pwc.once('dom-ready', () => {
         logger.info(`[muse-timing] dom-ready +${Date.now() - museBootAt}ms prewarm=${!!prewarm}`);
@@ -2510,7 +2522,7 @@ function initExtSidePanel(ctx, state) {
         setTimeout(() => matchNormalPopupToWindowOnce(), 120);
         setTimeout(() => matchNormalPopupToWindowOnce(), 480);
       }
-      if (isMuse) {
+      if (isMuseShell) {
         logger.info(`[muse-timing] did-finish-load +${Date.now() - museBootAt}ms prewarm=${!!prewarm}`);
         applyMuseZoom();
         applyMuseShellCss();
@@ -2546,7 +2558,7 @@ function initExtSidePanel(ctx, state) {
       setTimeout(() => fitSize(true), 40);
       setTimeout(() => fitSize(false), 320);
     });
-    if (isMuse) {
+    if (isMuseShell) {
       if (!prewarm && state.extShellView && !state.extShellView.webContents.isDestroyed()) {
         state.extShellView.setVisible(true);
         try { ctx.win.contentView.addChildView(state.extShellView); } catch {}
@@ -2662,7 +2674,8 @@ function initExtSidePanel(ctx, state) {
       try { state.hooks.prewarmMuseDrawer?.(); } catch {}
     }
     state.extDrawerCompact = cfg.defaultSize !== 'standard';
-    if (state.extPopupView && !state.extPopupMinimized && !state.extPopupView.webContents.isDestroyed()) {
+    const isHostShellActive = Boolean(state.extPopupPinned || ctx.extPopupMeta?.isMuse || ctx.extPopupMeta?.isSidePanel);
+    if (isHostShellActive && state.extPopupView && !state.extPopupMinimized && !state.extPopupView.webContents.isDestroyed()) {
       try { applyMuseZoom(); } catch {}
       try { positionExtDrawer(); } catch {}
     }
@@ -2670,7 +2683,7 @@ function initExtSidePanel(ctx, state) {
       const badge = formatMuseAccelBadge(cfg.shortcut || 'Alt+Shift+M');
       state.extShellView.webContents.executeJavaScript(`window.__setMuseShortcut?.(${JSON.stringify(badge)})`).catch(() => {});
     }
-    if (state.extPopupView && !state.extPopupView.webContents.isDestroyed()) {
+    if (ctx.extPopupMeta?.isMuse && state.extPopupView && !state.extPopupView.webContents.isDestroyed()) {
       try {
         const flag = cfg.hideInnerStatusBar !== false ? 'true' : 'false';
         state.extPopupView.webContents.executeJavaScript(`document.documentElement.classList.toggle('__panvo_hide_panel_bar', ${flag})`).catch(() => {});
