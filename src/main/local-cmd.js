@@ -281,6 +281,7 @@ function startLocalCmdServer(ctx) {
 
 function stopLocalCmdServer() {
   if (!_server) return;
+  try { _server.closeAllConnections?.(); } catch {}
   try { _server.close(); } catch {}
   _server = null;
   _port = 0;

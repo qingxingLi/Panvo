@@ -295,29 +295,30 @@ test('build: Windows NSIS installer uses UTF-8 BOM, PerMonitorV2 DPI, APP_VI_VER
 });
 
 test('windows: resolveWinWindowIcon and resolveWinTrayIcon resize 1024px PNG to Windows-safe HICON dimensions', () => {
-  const Module = require('module');
-  const origLoad = Module._load;
-  Module._load = function patched(request, parent, isMain) {
-    if (request === 'electron') {
-      return {
-        app: { getPath: () => '/tmp', isPackaged: false, on: () => {}, once: () => {} },
-        BrowserWindow: class {},
-        WebContentsView: class {},
-        session: { fromPartition: () => ({}) },
-        nativeTheme: { shouldUseDarkColors: false, on: () => {} },
-        nativeImage: { createFromPath: () => ({ isEmpty: () => true }), createEmpty: () => ({ isEmpty: () => true }) },
-        Menu: { buildFromTemplate: () => ({ popup: () => {} }) },
-        dialog: {}, shell: {}, clipboard: {}, ipcMain: { handle: () => {}, on: () => {} },
-        webContents: { fromId: () => null }, screen: {}, Tray: class {},
-      };
-    }
-    return origLoad.apply(this, arguments);
-  };
-  try {
-    delete require.cache[require.resolve('../src/main/windows')];
-    delete require.cache[require.resolve('../src/main/win-tray')];
-    const { resolveWinWindowIcon } = require('../src/main/windows');
-    const { resolveWinTrayIcon } = require('../src/main/win-tray');
+  const { execFileSync } = require('node:child_process');
+  const script = `
+    'use strict';
+    const assert = require('node:assert/strict');
+    const Module = require('node:module');
+    const origLoad = Module._load;
+    Module._load = function patched(request, parent, isMain) {
+      if (request === 'electron') {
+        return {
+          app: { getPath: () => '/tmp', isPackaged: false, on: () => {}, once: () => {} },
+          BrowserWindow: class {},
+          WebContentsView: class {},
+          session: { fromPartition: () => ({}) },
+          nativeTheme: { shouldUseDarkColors: false, on: () => {} },
+          nativeImage: { createFromPath: () => ({ isEmpty: () => true }), createEmpty: () => ({ isEmpty: () => true }) },
+          Menu: { buildFromTemplate: () => ({ popup: () => {} }) },
+          dialog: {}, shell: {}, clipboard: {}, ipcMain: { handle: () => {}, on: () => {} },
+          webContents: { fromId: () => null }, screen: {}, Tray: class {},
+        };
+      }
+      return origLoad.apply(this, arguments);
+    };
+    const { resolveWinWindowIcon } = require('./src/main/windows');
+    const { resolveWinTrayIcon } = require('./src/main/win-tray');
     const makeFakeNativeImage = () => ({
       createFromPath(p) {
         if (String(p).endsWith('.ico')) return { isEmpty: () => true, getSize: () => ({ width: 0, height: 0 }) };
@@ -326,7 +327,14 @@ test('windows: resolveWinWindowIcon and resolveWinTrayIcon resize 1024px PNG to 
           size: { width: 1024, height: 1024 },
           isEmpty: () => false,
           getSize() { return this.size; },
-          resize(opts) { return { path: p, size: { width: opts.width, height: opts.height }, isEmpty: () => false, getSize: () => ({ width: opts.width, height: opts.height }) }; },
+          resize(opts) {
+            return {
+              path: p,
+              size: { width: opts.width, height: opts.height },
+              isEmpty: () => false,
+              getSize: () => ({ width: opts.width, height: opts.height }),
+            };
+          },
         };
       },
       createEmpty: () => ({ isEmpty: () => true }),
@@ -340,9 +348,12 @@ test('windows: resolveWinWindowIcon and resolveWinTrayIcon resize 1024px PNG to 
     assert.ok(trayImg && !trayImg.isEmpty(), 'tray icon must be non-empty NativeImage');
     assert.ok(trayImg.path.endsWith('app-icon-win.png'), 'tray icon prefers dedicated Windows PNG');
     assert.deepEqual(trayImg.getSize(), { width: 64, height: 64 }, 'tray icon resized to <= 64px for system tray');
-  } finally {
-    Module._load = origLoad;
-  }
+  `;
+  execFileSync(process.execPath, ['-e', script], {
+    cwd: path.join(__dirname, '..'),
+    stdio: 'pipe',
+    timeout: 15000,
+  });
 });
 
 test('ipc-extensions: Windows unzip regex properly escapes literal .. and path separators', () => {

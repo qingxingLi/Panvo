@@ -1837,6 +1837,7 @@ function initExtSidePanel(ctx, state) {
             ctx.chromeExts.api?.tabs?.createTabDetails?.(cwcNow);
           } catch {}
         }
+        let intentTimeout = null;
         const r = await Promise.race([
           pwc.executeJavaScript(`(async () => {
             try {
@@ -1863,8 +1864,11 @@ function initExtSidePanel(ctx, state) {
               };
             } catch (e) { return { ok: false, err: String(e) }; }
           })()`).catch(e => ({ ok: false, err: String(e) })),
-          new Promise(resolve => setTimeout(() => resolve({ ok: false, err: 'intent_js_timeout', tabId: liveTabId }), 4000)),
-        ]);
+          new Promise(resolve => {
+            intentTimeout = setTimeout(() => resolve({ ok: false, err: 'intent_js_timeout', tabId: liveTabId }), 4000);
+            intentTimeout.unref?.();
+          }),
+        ]).finally(() => { if (intentTimeout) { clearTimeout(intentTimeout); intentTimeout = null; } });
         if (r && r.ok) {
           const sentNow = Date.now();
           lastIntentFiredAt = sentNow;
@@ -2516,6 +2520,10 @@ function initExtSidePanel(ctx, state) {
       }, 90);
     }
     let museBlankRetries = 0;
+    let museBlankRetryTimer = null;
+    pwc.once('destroyed', () => {
+      if (museBlankRetryTimer) { clearTimeout(museBlankRetryTimer); museBlankRetryTimer = null; }
+    });
     pwc.on('did-finish-load', () => {
       if (!useHostShell) {
         applyNormalPopupAdaptCss();
@@ -2536,7 +2544,9 @@ function initExtSidePanel(ctx, state) {
           }, 40);
         }
         if (museBlankRetries < 1) {
-          setTimeout(() => {
+          if (museBlankRetryTimer) clearTimeout(museBlankRetryTimer);
+          museBlankRetryTimer = setTimeout(() => {
+            museBlankRetryTimer = null;
             if (state.extPopupView !== view || pwc.isDestroyed() || pwc.isLoading()) return;
             pwc.executeJavaScript(`(() => {
               const root = document.getElementById('root');
