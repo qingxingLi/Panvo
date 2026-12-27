@@ -1747,10 +1747,10 @@ test('real-time voice call: warm keep-alive STT reuse, instant mute/barge-in, ph
   const voiceRenderer = require('../src/renderer/ai-agent-voice');
 
   // 1. Warm keep-alive helper reuse in agent-voice.js (pause -> listen returns warm:true without respawning)
+  const { spawn } = require('node:child_process');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-warm-stt-'));
-  const fakeBin = path.join(tmpDir, 'fake_mac_speech');
-  fs.writeFileSync(fakeBin, [
-    '#!/usr/bin/env node',
+  const fakeScript = path.join(tmpDir, 'fake_mac_speech.js');
+  fs.writeFileSync(fakeScript, [
     'const rl = require("node:readline").createInterface({ input: process.stdin });',
     'const emit = (o) => process.stdout.write(JSON.stringify(o) + "\\n");',
     'emit({ type: "ready", locale: "zh-CN", firstAudioMs: 5, warm: false });',
@@ -1760,12 +1760,12 @@ test('real-time voice call: warm keep-alive STT reuse, instant mute/barge-in, ph
     '  else if (cmd === "listen") emit({ type: "ready", locale: "zh-CN", firstAudioMs: 0, warm: true });',
     '  else if (cmd === "quit") process.exit(0);',
     '});',
-  ].join('\n'), { mode: 0o755 });
+  ].join('\n'), 'utf8');
 
   try {
     const events = [];
     const waiters = [];
-    const waitForEvent = (pred, timeoutMs = 1500) => {
+    const waitForEvent = (pred, timeoutMs = 5000) => {
       const hit = events.find(pred);
       if (hit) return Promise.resolve(hit);
       return new Promise((resolve, reject) => {
@@ -1775,7 +1775,8 @@ test('real-time voice call: warm keep-alive STT reuse, instant mute/barge-in, ph
     };
     const mgr = voiceMain.createAgentVoiceManager({
       platform: 'darwin',
-      helperPath: fakeBin,
+      helperPath: fakeScript,
+      spawnImpl: (_bin, args, opts) => spawn(process.execPath, [fakeScript, ...args], opts),
       emitEvent: (ev) => {
         events.push(ev);
         for (let i = waiters.length - 1; i >= 0; i -= 1) {

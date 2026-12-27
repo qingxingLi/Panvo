@@ -60,7 +60,7 @@ function buildWindowsSpeechScript(locale) {
   ].join('\n');
 }
 
-function createAgentVoiceManager({ emitEvent = () => {}, platform = process.platform, helperPath = '' } = {}) {
+function createAgentVoiceManager({ emitEvent = () => {}, platform = process.platform, helperPath = '', spawnImpl = spawn } = {}) {
   let activeProc = null;
   let activeSessionId = 0;
   let activeKeepAlive = false;
@@ -218,12 +218,12 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
         const bin = helperPath || resolveMacHelperPath();
         const args = ['--locale', locale];
         if (keepAlive) args.push('--keep-alive');
-        proc = spawn(bin, args, {
+        proc = spawnImpl(bin, args, {
           stdio: [keepAlive ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         });
       } else if (platform === 'win32') {
         const script = buildWindowsSpeechScript(locale);
-        proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+        proc = spawnImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
         });
