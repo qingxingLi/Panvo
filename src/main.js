@@ -21,9 +21,10 @@ const { createUpdater, formatDisplayVersion, parseGitHubRepo } = require('./main
 const pkgMeta = (() => { try { return require('../package.json'); } catch { return { version: '1.0.0', repository: '' }; } })();
 
 app.setName('Panvo');
-if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
-  app.setAppUserModelId('com.panvo.browser');
-}
+// Do not call app.setAppUserModelId('com.panvo.browser') on Windows without a matching
+// Start Menu shortcut AUMID: Windows 11 taskbar resolves custom AUMIDs via shortcut/registry
+// and falls back to a blank document icon when unregistered. Leaving AUMID unset lets Windows
+// use Panvo.exe's embedded rcedit icon cleanly for both NSIS installer and Portable ZIP builds.
 app.commandLine.appendSwitch('disable-blink-features', 'WebAuthentication,AutomationControlled');
 
 const isMac = process.platform === 'darwin';
@@ -86,12 +87,15 @@ if (!gotSingleLock) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
-    if (ctx.showMainFromTray) {
-      ctx.showMainFromTray();
-    } else if (ctx.win && !ctx.win.isDestroyed()) {
-      if (ctx.win.isMinimized()) ctx.win.restore();
-      ctx.win.show();
-      ctx.win.focus();
+    let runtimeCtx = null;
+    try { runtimeCtx = ctx; } catch { return; }
+    if (!runtimeCtx) return;
+    if (runtimeCtx.showMainFromTray) {
+      runtimeCtx.showMainFromTray();
+    } else if (runtimeCtx.win && !runtimeCtx.win.isDestroyed()) {
+      if (runtimeCtx.win.isMinimized()) runtimeCtx.win.restore();
+      runtimeCtx.win.show();
+      runtimeCtx.win.focus();
     }
     if (Array.isArray(argv)) {
       for (const arg of argv.slice(1)) {
