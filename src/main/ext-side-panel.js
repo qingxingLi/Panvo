@@ -67,7 +67,7 @@ function initExtSidePanel(ctx, state) {
         const targetWc = cv?.webContents;
         if (cv && targetWc && !targetWc.isDestroyed()) {
           try { cv.setVisible(false); } catch {}
-          targetWc.loadURL(getLocalCmdRedirectUrl(u) || u).catch(() => {});
+          targetWc.loadURL(getLocalCmdRedirectUrl(u) || u).catch((err) => logger.warn('ext-side-panel', 'cmd redirect loadURL failed', { error: String(err?.message || err).slice(0, 160) }));
         }
       }).catch(() => {});
       return true;
@@ -440,7 +440,7 @@ function initExtSidePanel(ctx, state) {
         ).catch(() => {});
       }
     });
-    swc.loadURL(museShellHTML(nativeTheme.shouldUseDarkColors)).catch(() => {});
+    swc.loadURL(museShellHTML(nativeTheme.shouldUseDarkColors)).catch((err) => logger.warn('ext-side-panel', 'museShellHTML loadURL failed', { error: String(err?.message || err).slice(0, 160) }));
     state.hooks.ensureExtMorphView?.();
     return view;
   }

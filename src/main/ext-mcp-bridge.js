@@ -594,8 +594,9 @@ function registerExtMcpBridge(ctx) {
             }
           }
           if (typeof ses.serviceWorkers.on === 'function') {
-            ses.serviceWorkers.on('running-status-changed', (details) => {
-              if (!details || (details.runningStatus !== 'starting' && details.runningStatus !== 'running')) return;
+            ses.serviceWorkers.on('running-status-changed', (a, b) => {
+              const details = (b && typeof b === 'object' && b.versionId != null) ? b : a;
+              if (!details || (details.runningStatus && details.runningStatus !== 'starting' && details.runningStatus !== 'running')) return;
               try {
                 const sw = resolveBridgeSw(details.versionId);
                 if (sw) wireServiceWorkerIpc(sw);

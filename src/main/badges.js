@@ -315,11 +315,11 @@ function initBadges(ctx) {
     if (val && (val.count > 0 || val.dot)) {
       if (!prev || prev.count !== val.count || !!prev.dot !== !!val.dot) {
         ctx.store.siteBadges[siteKey] = { count: val.count || 0, dot: !!val.dot };
-        ctx.saveStore();
+        (ctx.saveStoreSoon || ctx.saveStore)();
       }
     } else if (prev) {
       delete ctx.store.siteBadges[siteKey];
-      ctx.saveStore();
+      (ctx.saveStoreSoon || ctx.saveStore)();
     }
   }
   function recomputeSiteBadge(siteKey) {

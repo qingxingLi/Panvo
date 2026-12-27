@@ -57,6 +57,7 @@ function isDarkMode(ctx) {
 }
 
 function buildOverlayHTML() {
+  const isWin = process.platform === 'win32';
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -81,9 +82,8 @@ function buildOverlayHTML() {
     position: relative;
     border-radius: 18px;
     padding: 13px 14px 12px;
-    background: rgba(252, 253, 255, 0.88);
-    backdrop-filter: blur(28px) saturate(185%);
-    -webkit-backdrop-filter: blur(28px) saturate(185%);
+    background: ${isWin ? 'rgba(252, 253, 255, 0.96)' : 'rgba(252, 253, 255, 0.88)'};
+    ${isWin ? '' : 'backdrop-filter: blur(28px) saturate(185%);\n    -webkit-backdrop-filter: blur(28px) saturate(185%);'}
     border: 1px solid rgba(255, 255, 255, 0.85);
     box-shadow:
       0 14px 34px rgba(15, 23, 42, 0.16),
@@ -94,7 +94,7 @@ function buildOverlayHTML() {
     animation: cardIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   body.dark .card {
-    background: rgba(28, 30, 38, 0.88);
+    background: ${isWin ? 'rgba(28, 30, 38, 0.96)' : 'rgba(28, 30, 38, 0.88)'};
     border-color: rgba(255, 255, 255, 0.14);
     box-shadow:
       0 16px 38px rgba(0, 0, 0, 0.48),

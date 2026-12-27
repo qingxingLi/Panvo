@@ -8,11 +8,6 @@
 <link rel="stylesheet" href="styles/settings-ext.css">
 <link rel="stylesheet" href="styles/i18n-layout.css">
 </head><body>
-<svg width="0" height="0" style="position:absolute"><defs>
-<filter id="perch-refract" x="-4%" y="-4%" width="108%" height="108%">
-<feTurbulence type="fractalNoise" baseFrequency="0.008 0.014" numOctaves="2" seed="7" result="n"/>
-<feDisplacementMap in="SourceGraphic" in2="n" scale="8" xChannelSelector="R" yChannelSelector="G"/>
-</filter></defs></svg>
 <div id="wall"><div class="wimg" id="wall-a"></div><div class="wimg" id="wall-b"></div></div>
 <div id="app-topbar">
   <div class="at-left"></div>
@@ -43,7 +38,6 @@
 <div id="dockwrap"><div id="dock"></div></div>
 <div id="resize-veil"></div>
 <div id="ai-drawer" aria-label="AI 抽屉" data-i18n-aria="topbar.aiDrawer"></div>
-<div id="ai-agent-sidebar" aria-label="AI 个人助理" data-i18n-aria="topbar.aiAgent"></div>
 
 <div class="overlay" id="launchpad"><div class="zoom">
   <div class="lp-top">
@@ -230,8 +224,6 @@
 <div id="eng-drop"></div>
 <div id="sh-drop"></div>
 <div id="green-pop"></div>
-<div id="win-switcher"></div>
-<div id="toast"></div>
 <div id="panvo-alerts" aria-live="polite"></div>
 <script src="shared/site-key.js"></script>
 <script src="shared/i18n-core.js"></script>
@@ -251,12 +243,9 @@
 <script src="renderer/window-elements.js"></script>
 <script src="renderer/ai-animations.js"></script>
 <script src="renderer/ai-drawer.js"></script>
-<script src="renderer/ai-agent-markdown.js"></script>
 <script src="renderer/ai-agent-components.js"></script>
-<script src="renderer/ai-agent-slash.js"></script>
-<script src="renderer/ai-agent-inputs.js"></script>
 <script src="renderer/ai-agent-voice.js"></script>
 <script src="renderer/ai-agent-settings.js"></script>
-<script src="renderer/ai-agent-sidebar.js"></script>
+<script src="renderer/ai-agent-host.js"></script>
 <script src="renderer/app.js"></script>
 </body></html>

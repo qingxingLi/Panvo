@@ -330,24 +330,11 @@ body.platform-win .tile{box-shadow:0 2px 6px rgba(18,22,38,.12)!important}
 body.platform-win .tile.sys{box-shadow:0 3px 8px rgba(0,0,0,.16)!important}
 body.platform-win .win.animating,
 body.platform-win .win.closing{contain:layout style paint;will-change:transform,opacity}
-body.platform-win #dock{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:linear-gradient(180deg,rgba(255,255,255,.86) 0%,rgba(240,244,250,.82) 100%)}
+body.platform-win #dock{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:transparent!important;border-color:transparent!important;box-shadow:none!important;isolation:isolate}
+body.platform-win #dock::before{z-index:-1;background:linear-gradient(180deg,rgba(255,255,255,.86) 0%,rgba(240,244,250,.82) 100%)!important;border:1px solid rgba(20,24,40,.13);box-shadow:0 6px 18px rgba(24,30,52,.14),inset 0 1px 0 rgba(255,255,255,.85)!important;transform:scaleX(var(--dock-sx,1));transform-origin:center center;will-change:transform}
 body.platform-win .dockitem .tile{will-change:transform}
-body.platform-win.dark #dock{background:linear-gradient(180deg,rgba(40,42,50,.88) 0%,rgba(28,30,38,.86) 100%)}
-body.platform-win #cmdmodal .box,
-body.platform-win #folder-pop,
-body.platform-win #green-pop,
-body.platform-win .wpop,
-body.platform-win #desk-editbar,
-body.platform-win #ctx::before,
-body.platform-win .ctx-sub::after,
-body.platform-win .tile.monogram:not(.hasimg),
-body.platform-win .overlay,
-body.platform-win .modal,
-body.platform-win .gf-front-glass,
-body.platform-win .lg-search input[type=search],
-body.platform-win .win.focus-mode .titlebar,
-body.platform-win .win.win-fs .titlebar,
-body.platform-win #snap-preview{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+body.platform-win.dark #dock{background:transparent!important}
+body.platform-win.dark #dock::before{background:linear-gradient(180deg,rgba(40,42,50,.88) 0%,rgba(28,30,38,.86) 100%)!important;border-color:rgba(255,255,255,.16);box-shadow:0 8px 22px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.14)!important}
 body.platform-win #cmdmodal .box,
 body.platform-win #folder-pop,
 body.platform-win #green-pop,
@@ -364,9 +351,6 @@ body.platform-win.dark #ctx::before,
 body.platform-win.dark .ctx-sub::after{background:rgba(34,36,44,.96)}
 body.platform-win .drag-clone,
 body.platform-win .gf-stage{filter:none!important}
-body.platform-win .sitepill,
-body.platform-win .bg-tab.active,
-body.platform-win #resize-veil{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 body.platform-win .win.animating .titlebar,
 body.platform-win .win.dragging .titlebar,
 body.platform-win .win.animating .sitepill,
@@ -409,7 +393,6 @@ body.platform-win .win.maxed{box-shadow:0 4px 12px rgba(0,0,0,.10)!important}
 body.platform-win .win.animating,
 body.platform-win .win.closing{box-shadow:0 4px 12px rgba(0,0,0,.12)!important}
 body.platform-win .winbody.dom{clip-path:none!important;border-radius:12px;overflow:auto}
-body.platform-win #dock{box-shadow:0 6px 18px rgba(24,30,52,.14),inset 0 1px 0 rgba(255,255,255,.85)!important}
 body.platform-win #cmdmodal .box{box-shadow:0 10px 28px rgba(0,0,0,.18)!important}
 body.platform-win .wpop,
 body.platform-win #folder-pop,
@@ -917,9 +900,6 @@ body.platform-win .win.dragging .progress i::after{animation:none;display:none}
 .addr-ac-tag.hist{background:rgba(120,120,128,.12);color:var(--muted)}
 .addr-ac-foot{display:flex;align-items:center;gap:12px;padding:5px 8px 2px;margin-top:2px;border-top:1px solid var(--line);font-size:10.5px;color:var(--muted)}
 .addr-ac-foot kbd{font-family:inherit;font-size:10px;padding:1px 4px;border-radius:4px;background:rgba(120,120,128,.14);color:var(--ink);margin-right:2px}
-.findbar{display:none;align-items:center;gap:6px;padding:6px 12px;flex:none;background:var(--fill)}
-.findbar.show{display:flex;animation:pop .25s var(--spring)}
-.findbar input{flex:1;background:#fff;border:1px solid var(--line);border-radius:9px;color:var(--ink);padding:7px 11px;outline:0;-webkit-user-select:text}
 .winbody{flex:1;position:relative;background:#fff;min-height:0;margin:0 6px 6px;border-radius:12px;overflow:hidden;
  box-shadow:inset 0 0 0 .5px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.04)}
 .win.has-page-tint:not(.ai-pip):not(.win-fs):not(.html-fs) .winbody{

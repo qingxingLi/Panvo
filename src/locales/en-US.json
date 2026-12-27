@@ -2064,7 +2064,12 @@
     "manageExported": "Exported {count} sites to JSON",
     "ext": {
       "count": "{count} extensions",
-      "cwsPlaceholder": "Paste Chrome Web Store URL or 32-char ID to install…",
+      "cwsPlaceholder": "Search Chrome Web Store, or paste a store URL / 32-char ID to install…",
+      "searchCws": "Search",
+      "searchOrPastePrompt": "Enter keywords to search, or paste a Chrome Web Store URL / 32-char ID",
+      "stageDownloading": "Downloading",
+      "stageExtracting": "Extracting",
+      "stageLoading": "Loading",
       "install": "Install",
       "installing": "Installing…",
       "installed": "Installed",

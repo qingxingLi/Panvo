@@ -6,6 +6,7 @@ const {
   SIDE_PANEL_FULLBLEED_CSS,
   SIDE_PANEL_DE_INERT_JS,
 } = require('./muse-side-panel-ui');
+const { ORB_MARQUEE_CSS, ORB_MARQUEE_SCRIPT, startOrbScreenDrag } = require('./orb-shared');
 
 const SHELL_HEADER_H = 34;
 const SHELL_PAD_X = 16;
@@ -24,6 +25,7 @@ function shortOrbLabel(raw) {
 }
 
 function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', initUnread = 0 }) {
+  const isWin = process.platform === 'win32';
   const cleanLabel = shortOrbLabel(label);
   const initSrc = JSON.stringify(avatarSrc || '');
   const initLabel = JSON.stringify(cleanLabel);
@@ -35,7 +37,7 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
     html,body{width:100%;height:100%;overflow:hidden;background:transparent}
     .pill{position:relative;width:100%;height:100%;border-radius:19px;cursor:pointer;
       display:flex;align-items:center;gap:6px;padding:4px 11px 4px 4px;
-      background:rgba(58,54,48,.86);backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);
+      background:${isWin ? 'rgba(58,54,48,.94)' : 'rgba(58,54,48,.86)'};${isWin ? '' : 'backdrop-filter:blur(22px) saturate(1.4);-webkit-backdrop-filter:blur(22px) saturate(1.4);'}
       border:1px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.16);transition:background .15s,transform .12s}
     .pill:hover{background:rgba(68,64,58,.92)}
     .pill:active{transform:scale(.97)}
@@ -50,13 +52,7 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
       pointer-events:none;z-index:2;transform-origin:center}
     .badge.show{display:flex}
     .badge.pop{animation:badgePop .32s cubic-bezier(.34,1.56,.64,1)}
-    @keyframes badgePop{0%{transform:scale(.5)}100%{transform:scale(1)}}
-    .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;position:relative}
-    .lbl-txt{display:inline-block;white-space:nowrap;transform:translateX(0);will-change:transform}
-    .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%)}
-    .pill:hover .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%)}
-    .pill:hover .lbl.overflow .lbl-txt{animation:orb-marquee var(--marquee-dur,4s) linear infinite}
-    @keyframes orb-marquee{0%,14%{transform:translateX(0)}72%,86%{transform:translateX(calc(-1 * var(--marquee-dist,0px)))}100%{transform:translateX(0)}}
+    @keyframes badgePop{0%{transform:scale(.5)}100%{transform:scale(1)}}${ORB_MARQUEE_CSS}
   </style></head><body class="${dark ? 'dark' : ''}">
     <div class="pill" id="pill" title="点击展开（可自由拖动位置）">
       <div class="av-wrap">
@@ -72,21 +68,7 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
       const lblTxt = document.getElementById('lbl-txt');
       const badge = document.getElementById('badge');
       let prevUnread = 0;
-      let curName = ${initLabel};
-      const syncOverflow = () => {
-        const dist = Math.ceil(lblTxt.scrollWidth - lbl.clientWidth);
-        const isOver = dist > 1;
-        lbl.classList.toggle('overflow', isOver);
-        if (isOver) {
-          const shift = dist + 6;
-          const dur = Math.max(3.2, Math.min(12, shift / 28 + 1.8));
-          lbl.style.setProperty('--marquee-dist', shift + 'px');
-          lbl.style.setProperty('--marquee-dur', dur.toFixed(2) + 's');
-        } else {
-          lbl.style.removeProperty('--marquee-dist');
-          lbl.style.removeProperty('--marquee-dur');
-        }
-      };
+      let curName = ${initLabel};${ORB_MARQUEE_SCRIPT}
       const toShort = (s) => {
         const raw = String(s || 'AI').trim();
         return (raw.split(new RegExp('[\\\\s]*[:：\\\\-—|｜][\\\\s]*'))[0].trim() || raw) || 'AI';
@@ -334,27 +316,20 @@ function initAiAssistantDock(ctx, morphHooks = null) {
   function startOrbDrag(slot) {
     morphHooks?.cancelExtMorph?.(slot.extId);
     stopOrbDrag(slot, false);
-    if (!ctx.win || ctx.win.isDestroyed() || !slot.avatarView || slot.avatarView.webContents.isDestroyed()) return;
-    const pt0 = screen.getCursorScreenPoint();
-    const cur = slot.avatarView.getBounds();
     slot.orbDragged = false;
-    slot.orbDragOrigin = { sx: pt0.x, sy: pt0.y, x: cur.x, y: cur.y };
-    slot.orbDragTimer = setInterval(() => {
-      if (!slot.orbDragOrigin || !ctx.win || ctx.win.isDestroyed() || !slot.avatarView || slot.avatarView.webContents.isDestroyed()) {
-        stopOrbDrag(slot, false);
-        return;
-      }
-      const pt = screen.getCursorScreenPoint();
-      const dx = pt.x - slot.orbDragOrigin.sx;
-      const dy = pt.y - slot.orbDragOrigin.sy;
-      if (!slot.orbDragged && Math.hypot(dx, dy) > 4) slot.orbDragged = true;
-      if (!slot.orbDragged) return;
-      const b = ctx.win.getContentBounds();
-      const w = getOrbWidth(slot);
-      const nx = Math.max(8, Math.min(Math.max(8, b.width - w - 8), Math.round(slot.orbDragOrigin.x + dx)));
-      const ny = Math.max(36, Math.min(Math.max(36, b.height - ORB_H - 16), Math.round(slot.orbDragOrigin.y + dy)));
-      slot.avatarView.setBounds({ x: nx, y: ny, width: w, height: ORB_H });
-    }, 16);
+    const session = startOrbScreenDrag({
+      screen,
+      isReady: () => Boolean(ctx.win && !ctx.win.isDestroyed() && slot.avatarView && !slot.avatarView.webContents.isDestroyed()),
+      getContentBounds: () => ctx.win.getContentBounds(),
+      getOrbView: () => (slot.avatarView && !slot.avatarView.webContents.isDestroyed() ? slot.avatarView : null),
+      getOrbSize: () => ({ width: getOrbWidth(slot), height: ORB_H }),
+      onInvalid: () => stopOrbDrag(slot, false),
+      onDraggedState: (d) => { slot.orbDragged = d; },
+    });
+    if (session) {
+      slot.orbDragTimer = session.timer;
+      slot.orbDragOrigin = session.origin;
+    }
   }
 
   function ensureOrbView(slot) {

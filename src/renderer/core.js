@@ -6,38 +6,6 @@ let store=null, winState=[], focusedId=null, storeData=null, storeCat='全部', 
 const closedTabStack=[];
 const windows=new Map(); // key -> {el, kind:'web'|'dom', id?, minimized, maxed, prev, thumb}
 
-const MOTION={
-  windowSpring:{stiffness:470,damping:37,mass:.86},
-  minimizeSpring:{stiffness:450,damping:42,mass:.86},
-  closeSpring:{stiffness:580,damping:44,mass:.82},
-  toolbarSpring:{stiffness:480,damping:33,mass:.84},
-};
-const REDUCED=matchMedia('(prefers-reduced-motion: reduce)').matches;
-const PX_KEYS=new Set(['x','y','l','t','w','h','r']);
-function springValues(from,to,params,apply,done){
-  const keys=Object.keys(to);
-  if(REDUCED){apply({...to});done&&done();return{cancel(){}}}
-  const x={...from},v={};keys.forEach(k=>v[k]=0);
-  let raf=null,last=performance.now(),dead=false;
-  const step=now=>{
-    if(dead)return;
-    let dt=Math.min(.04,(now-last)/1000);last=now;
-    const sub=Math.max(1,Math.round(dt*240)),h=dt/sub;
-    for(let i=0;i<sub;i++)for(const k of keys){
-      const a=(-params.stiffness*(x[k]-to[k])-params.damping*v[k])/params.mass;
-      v[k]+=a*h;x[k]+=v[k]*h;
-    }
-    apply({...x});
-    const settled=keys.every(k=>{
-      const px=PX_KEYS.has(k);
-      return Math.abs(x[k]-to[k])<(px?.35:.002)&&Math.abs(v[k])<(px?2.2:.015);
-    });
-    if(settled){apply({...to});done&&done();return}
-    raf=requestAnimationFrame(step);
-  };
-  raf=requestAnimationFrame(step);
-  return{cancel(){dead=true;if(raf)cancelAnimationFrame(raf)}};
-}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function attachImeGuard(el){let composing=false,lastCompEnd=0;if(el&&typeof el.addEventListener==='function'){el.addEventListener('compositionstart',()=>{composing=true});el.addEventListener('compositionend',()=>{composing=false;lastCompEnd=Date.now()});}return e=>Boolean(e?.isComposing||e?.keyCode===229||composing||(Date.now()-lastCompEnd<500));}
 const SYS_TILE={
@@ -114,5 +82,5 @@ api.onIconUpdated?.(host=>{
   });
   hydrateIcons(document);
 });
-function toast(m){const text=String(m??'');if(typeof api?.showToast==='function'){const t=$('#toast');if(t){clearTimeout(t._h);t.classList.remove('show');}api.showToast({text,dark:document.body.classList.contains('dark')});return;}const t=$('#toast');if(!t)return;t.textContent=text;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2200)}
+function toast(m){api?.showToast?.({text:String(m??''),dark:document.body.classList.contains('dark')})}
 async function save(){window._bmCacheVer=(window._bmCacheVer||0)+1;await api.setStore({bookmarks:store.bookmarks,settings:store.settings,dockPins:store.dockPins,trash:store.trash,widgets:store.widgets,todos:store.todos,gridLayout:store.gridLayout,desktopFolders:store.desktopFolders,workspaceGroups:store.workspaceGroups,searchHistory:store.searchHistory,profiles:store.profiles})}

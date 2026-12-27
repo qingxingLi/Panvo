@@ -640,8 +640,12 @@ function registerWidgetsIpc(ctx, { fetchBuf }) {
     const hasAudible = candidates.some(([, t]) => isAud(t));
     const hasLastMedia = !!(lastMediaWinId && candidates.some(([id]) => id === lastMediaWinId));
     if (!hasAudible && !hasLastMedia) {
+      const focused = candidates.find(([id]) => id === ctx.focusedId)?.[1];
+      const focusedUrl = String(focused?.url || '').toLowerCase();
+      const isKnownMediaSite = Boolean(focusedUrl && MEDIA_ADAPTERS.some(a => focusedUrl.includes(a.match)));
+      if (!isKnownMediaSite) return { active: false };
       const now = Date.now();
-      if (now - _lastSilentMediaProbeAt < 2500) return { active: false };
+      if (now - _lastSilentMediaProbeAt < 10000) return { active: false };
       _lastSilentMediaProbeAt = now;
     }
     candidates.sort(([idA, a], [idB, b]) => {

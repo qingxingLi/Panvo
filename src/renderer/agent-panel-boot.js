@@ -66,6 +66,7 @@
   }
 
   async function boot() {
+    if (window.api?.platform === 'win32') document.body.classList.add('platform-win');
     let prefs = {};
     try { prefs = await window.api?.agentGetUiPrefs?.() || {}; } catch {}
     applyTheme(prefs.theme || 'auto');

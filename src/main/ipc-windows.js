@@ -128,6 +128,8 @@ function registerWindowsIpc(ctx) {
         try {
           if (detach) t._closing = true;
           if (t.visible) t.lastActiveAt = now;
+          t._hiddenAt = now;
+          t._lastMouseDownAt = 0;
           t.view.setVisible(false);
           t.visible = false;
           if (detach && ctx.win && !ctx.win.isDestroyed()) {
@@ -157,12 +159,14 @@ function registerWindowsIpc(ctx) {
         t.sleepingFavicon = '';
         t.view.webContents.loadURL(wakeUrl).catch(() => {});
       }
+      ctx.cancelBgThrottle?.(t);
       if (t.view && !t.view.webContents.isDestroyed()) {
         try { t.view.webContents.setBackgroundThrottling(false); } catch {}
       }
       if (ctx.chromeExts && !ctx.isMuseGatewayLocked?.() && !t.incognito && !String(t.url || '').startsWith('chrome-extension://') && t.view && !t.view.webContents.isDestroyed()) {
         try { ctx.chromeExts.selectTab(t.view.webContents); } catch {}
       }
+      t._focusFromRendererAt = Date.now();
       t.view?.webContents?.focus();
       if (t.notifyCount) { t.notifyCount = 0; ctx.recomputeSiteBadge(t.siteKey); }
     } else if (ctx.win && !ctx.win.isDestroyed()) {
@@ -346,9 +350,12 @@ function registerWindowsIpc(ctx) {
       if (t.visible) {
         const now = Date.now();
         t.lastActiveAt = now;
+        t._hiddenAt = now;
+        t._lastMouseDownAt = 0;
         t.view.setVisible(false);
         t.visible = false;
-        // Keep recently hidden views warm for instant Alt+Tab/Cmd+Tab switching on both macOS and Windows.
+        // Keep recently hidden views warm briefly for Alt+Tab/Cmd+Tab switching, then throttle to save CPU/GPU.
+        ctx.scheduleBgThrottle?.(t, 3000);
       }
       return;
     }
@@ -361,6 +368,7 @@ function registerWindowsIpc(ctx) {
     }
     const wasHidden = !t.visible;
     if (wasHidden) {
+      ctx.cancelBgThrottle?.(t);
       t.lastActiveAt = Date.now();
       t.view.setVisible(true);
       t.visible = true;
@@ -440,7 +448,14 @@ function registerWindowsIpc(ctx) {
       ctx.hideLinkPreview?.(true);
       ctx.closeUnpinnedExtPopup?.();
       const now = Date.now();
-      for (const t of ctx.wins.values()) { if (t.visible) { t.lastActiveAt = now; t.view.setVisible(false); t.visible = false; } }
+      for (const t of ctx.wins.values()) {
+        if (t.visible) {
+          t.lastActiveAt = now;
+          t.view.setVisible(false);
+          t.visible = false;
+          ctx.scheduleBgThrottle?.(t, 3000);
+        }
+      }
     } else ctx.sendMain('relayout');
   });
   ipcMain.on('win:navigate', (e, id, text) => {
@@ -673,7 +688,6 @@ function registerWindowsIpc(ctx) {
     }
   });
 
-  ipcMain.on('find', (e, id, text, opts) => { const wc = ctx.wins.get(id)?.view.webContents; if (!wc) return; if (!text) wc.stopFindInPage('clearSelection'); else wc.findInPage(text, opts || {}); });
   ipcMain.on('copy-text', (e, t) => clipboard.writeText(String(t || '')));
 
   ipcMain.on('switcher:show', (e, payload) => {
@@ -733,82 +747,9 @@ function registerWindowsIpc(ctx) {
     }
   });
 
-  ipcMain.on('dock-tip:show', (e, payload) => {
-    if (!ctx.win || ctx.win.isDestroyed() || !payload || !payload.text) return;
-    const tv = ctx.ensureDockTipView();
-    if (!tv) return;
-    const text = String(payload.text).trim();
-    if (!text) return;
-    const dark = payload.dark !== undefined ? !!payload.dark : nativeTheme.shouldUseDarkColors;
-    const cb = ctx.win.getContentBounds();
-    const w = ctx.estimateDockTipWidth(text);
-    const h = 44;
-    const cx = Number(payload.cx) || cb.width / 2;
-    const bottomY = Number(payload.bottomY) || (cb.height - 76);
-    const x = Math.round(Math.max(8, Math.min(cb.width - w - 8, cx - w / 2)));
-    const y = Math.round(Math.max(36, bottomY - h));
-    const bKey = `${x},${y},${w},${h}`;
-    if (bKey !== ctx.lastDockTipBounds) {
-      ctx.lastDockTipBounds = bKey;
-      tv.setBounds({ x, y, width: w, height: h });
-    }
-    if (text !== ctx.lastDockTipText || dark !== ctx.lastDockTipDark) {
-      ctx.lastDockTipText = text;
-      ctx.lastDockTipDark = dark;
-      const run = () => tv.webContents.executeJavaScript(`window.__setDockTip && window.__setDockTip(${JSON.stringify(text)}, ${dark ? 'true' : 'false'})`).catch(() => {});
-      if (ctx.dockTipReady) run();
-      else tv.webContents.once('did-finish-load', run);
-    }
-    if (!ctx.dockTipVisible) {
-      ctx.win.contentView.addChildView(tv);
-      tv.setVisible(true);
-      ctx.dockTipVisible = true;
-    }
-  });
-  ipcMain.on('dock-tip:hide', () => {
-    ctx.dockTipVisible = false;
-    if (ctx.dockTipView) ctx.dockTipView.setVisible(false);
-  });
-  ipcMain.on('toast:show', (e, payload) => {
-    if (!ctx.win || ctx.win.isDestroyed() || !payload) return;
-    const text = String(payload.text || '').trim();
-    if (!text) return;
-    const tv = ctx.ensureToastView?.();
-    if (!tv) return;
-    const dark = payload.dark !== undefined ? !!payload.dark : nativeTheme.shouldUseDarkColors;
-    const durationMs = Math.max(800, Math.min(8000, Number(payload.durationMs) || 2200));
-    const cb = ctx.win.getContentBounds();
-    const w = Math.min(Math.max(120, cb.width - 24), ctx.estimateToastWidth(text));
-    const h = 68;
-    const x = Math.round(Math.max(12, (cb.width - w) / 2));
-    const y = Math.round(Math.max(40, cb.height - 118 - h / 2 - 12));
-    const bKey = `${x},${y},${w},${h}`;
-    if (bKey !== ctx.lastToastBounds) {
-      ctx.lastToastBounds = bKey;
-      tv.setBounds({ x, y, width: w, height: h });
-    }
-    const runShow = () => tv.webContents.executeJavaScript(`window.__setToast && window.__setToast(${JSON.stringify(text)}, ${dark ? 'true' : 'false'}, true)`).catch(() => {});
-    if (ctx.toastReady) runShow();
-    else tv.webContents.once('did-finish-load', runShow);
-    ctx.win.contentView.addChildView(tv);
-    tv.setVisible(true);
-    ctx.toastVisible = true;
-    if (ctx.raiseSystemOverlays) ctx.raiseSystemOverlays();
-    if (ctx.toastTimer) clearTimeout(ctx.toastTimer);
-    if (ctx.toastHideTimer) clearTimeout(ctx.toastHideTimer);
-    ctx.toastTimer = setTimeout(() => {
-      ctx.toastTimer = null;
-      if (!ctx.toastView || ctx.toastView.webContents.isDestroyed()) return;
-      ctx.toastView.webContents.executeJavaScript(`window.__setToast && window.__setToast(null, ${dark ? 'true' : 'false'}, false)`).catch(() => {});
-      ctx.toastHideTimer = setTimeout(() => {
-        ctx.toastHideTimer = null;
-        ctx.toastVisible = false;
-        if (ctx.toastView) ctx.toastView.setVisible(false);
-      }, 240);
-      ctx.toastHideTimer?.unref?.();
-    }, durationMs);
-    ctx.toastTimer?.unref?.();
-  });
+  ipcMain.on('dock-tip:show', (e, payload) => ctx.showDockTipHud?.(payload));
+  ipcMain.on('dock-tip:hide', () => ctx.hideDockTipHud?.());
+  ipcMain.on('toast:show', (e, payload) => ctx.showToastHud?.(payload));
   ipcMain.handle('theme:sweep', (e, payload) => ctx.playThemeSweep?.(payload) || { ok: false });
   ipcMain.on('theme:sweep-stop', () => ctx.stopThemeSweep?.());
   ipcMain.on('edge:target', (e, t) => {
@@ -816,6 +757,7 @@ function registerWindowsIpc(ctx) {
     const prevRevealed = same ? !!ctx.edgeTarget._revealed : false;
     const prevHoverAt = same ? (ctx.edgeTarget._topHoverAt || 0) : 0;
     ctx.edgeTarget = t ? { ...t, _revealed: t.revealed !== undefined ? !!t.revealed : prevRevealed, _topHoverAt: prevHoverAt } : null;
+    if (ctx.edgeTarget) ctx.startEdgeGuideLoop?.();
   });
 
   let lastWinOrderIds = [];
@@ -837,13 +779,11 @@ function registerWindowsIpc(ctx) {
     const raiseOverlays = () => {
       if (ctx.raiseSystemOverlays) { ctx.raiseSystemOverlays(); return; }
       if (ctx.edgeView) ctx.win.contentView.addChildView(ctx.edgeView);
-      if (ctx.linkPreviewView) ctx.win.contentView.addChildView(ctx.linkPreviewView);
       if (ctx.findView) ctx.win.contentView.addChildView(ctx.findView);
       if (ctx.popView) ctx.win.contentView.addChildView(ctx.popView);
       if (ctx.pwdPromptView) ctx.win.contentView.addChildView(ctx.pwdPromptView);
       if (ctx.switcherView) ctx.win.contentView.addChildView(ctx.switcherView);
-      if (ctx.dockTipView) ctx.win.contentView.addChildView(ctx.dockTipView);
-      if (ctx.toastView) ctx.win.contentView.addChildView(ctx.toastView);
+      if (ctx.hudView) ctx.win.contentView.addChildView(ctx.hudView);
       if (ctx.themeSweepView) ctx.win.contentView.addChildView(ctx.themeSweepView);
     };
     const topId = list[list.length - 1];
@@ -869,7 +809,10 @@ function registerWindowsIpc(ctx) {
     raiseOverlays();
   });
   ipcMain.on('find:open', (e, id, bounds) => {
-    if (!ctx.findView || !id) return;
+    if (!id) return;
+    ctx.cancelOverlayRecycle?.('findView');
+    if (!ctx.findView) ctx.initFindView?.();
+    if (!ctx.findView) return;
     ctx.findTargetId = id;
     const dark = nativeTheme.shouldUseDarkColors;
     const b = bounds || { x: 200, y: 60, width: 300, height: 38 };
@@ -883,7 +826,10 @@ function registerWindowsIpc(ctx) {
   ipcMain.on('find:close', () => ctx.closeFindView());
   // sanitizePopHtml imported from ./main/utils
   ipcMain.on('pop:open', async (e, payload) => {
-    if (!ctx.popView || !payload) return;
+    if (!payload) return;
+    ctx.cancelOverlayRecycle?.('popView');
+    if (!ctx.popView) ctx.initPopView?.();
+    if (!ctx.popView) return;
     ctx.hideLinkPreview?.(true);
     const dark = nativeTheme.shouldUseDarkColors;
     const b = payload.bounds || { x: 100, y: 80, width: 316, height: 240 };
@@ -923,47 +869,6 @@ function registerWindowsIpc(ctx) {
     } catch { return ''; }
     finally { _captureActive = Math.max(0, _captureActive - 1); }
   });
-  const menuIconCache = new Map();
-  function buildMenuIcon(dataUrl) {
-    if (!dataUrl || typeof dataUrl !== 'string') return undefined;
-    if (menuIconCache.has(dataUrl)) return menuIconCache.get(dataUrl);
-    try {
-      const m = dataUrl.match(/^data:image\/png;base64,(.+)$/);
-      if (!m) return undefined;
-      const buf = Buffer.from(m[1], 'base64');
-      const img = nativeImage.createEmpty();
-      img.addRepresentation({ scaleFactor: 2.0, buffer: buf });
-      img.setTemplateImage(true);
-      if (!img.isEmpty()) {
-        if (menuIconCache.size >= 100) menuIconCache.delete(menuIconCache.keys().next().value);
-        menuIconCache.set(dataUrl, img);
-        return img;
-      }
-    } catch {}
-    return undefined;
-  }
-  ipcMain.handle('native-menu', (e, items, pos) => new Promise(resolve => {
-    let done = false;
-    const build = arr => (arr || []).map((it, i) => {
-      if (it === '-') return { type: 'separator' };
-      const icon = buildMenuIcon(it.icon);
-      if (Array.isArray(it.submenu)) {
-        const item = { label: it.label, submenu: build(it.submenu) };
-        if (icon) item.icon = icon;
-        return item;
-      }
-      const ret = it.idx !== undefined ? it.idx : i;
-      const item = { label: it.label, enabled: it.enabled !== false, click: () => { done = true; resolve(ret); } };
-      if (icon) item.icon = icon;
-      return item;
-    });
-    const popupOpts = { window: ctx.win, callback: () => { if (!done) resolve(-1); } };
-    if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') {
-      popupOpts.x = Math.round(pos.x + 2);
-      popupOpts.y = Math.round(pos.y + 2);
-    }
-    Menu.buildFromTemplate(build(items)).popup(popupOpts);
-  }));
 }
 
 module.exports = { registerWindowsIpc };

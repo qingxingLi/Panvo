@@ -241,17 +241,16 @@ const ctx = {
   appUpdater: null,
   pwdPromptView: null,
   _lastSyncedThemeDark: null,
-  dockTipReady: false,
-  dockTipView: null,
-  dockTipVisible: false,
+  hudReady: false,
+  hudView: null,
+  hudVisible: false,
+  hudMode: '',
+  linkPreviewOwnerId: null,
   edgeTarget: null,
   edgeView: null,
   extPopupMeta: null,
   findTargetId: null,
   findView: null,
-  lastDockTipBounds: '',
-  lastDockTipDark: null,
-  lastDockTipText: '',
   lastSwBoundsKey: '',
   lastSwSig: '',
   popLoadedDark: null,
@@ -298,6 +297,13 @@ app.whenReady().then(async () => {
   process.on('uncaughtException', err => logger.error('process', 'Uncaught exception', err));
   process.on('unhandledRejection', reason => logger.error('process', 'Unhandled rejection', reason));
   app.on('render-process-gone', (e, wc, details) => logger.error('renderer', 'Render process gone', details));
+  app.on('web-contents-created', (_ev, wc) => {
+    if (!wc || typeof wc.on !== 'function') return;
+    wc.on('preload-error', (_pe, preloadPath, err) => {
+      const url = (() => { try { return wc.getURL?.() || ''; } catch { return ''; } })();
+      logger.error('ext', 'preload-error', { url, preloadPath, error: String(err?.stack || err?.message || err) });
+    });
+  });
   ctx.installLanCertTrust(session.defaultSession);
   ctx.installLanCertTrust(session.fromPartition(PARTITION));
   ctx.applyNativeTheme();
@@ -488,6 +494,7 @@ app.whenReady().then(async () => {
     }
     return { winId: newId, entry: nt, wc: nwc };
   };
+
   if (ElectronChromeExtensions) {
     try {
       ctx.chromeExts = new ElectronChromeExtensions({

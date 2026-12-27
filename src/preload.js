@@ -60,6 +60,12 @@ contextBridge.exposeInMainWorld('api', {
   listExtCatalog: () => ipcRenderer.invoke('ext:catalog'),
   listExtCategories: () => ipcRenderer.invoke('ext:categories'),
   installCwsExt: idOrUrl => ipcRenderer.invoke('ext:install-cws', idOrUrl),
+  getExtInstallState: () => ipcRenderer.invoke('ext:install-state'),
+  onExtInstallProgress: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('ext:install-progress', h);
+    return () => ipcRenderer.removeListener('ext:install-progress', h);
+  },
   installZipExt: () => ipcRenderer.invoke('ext:install-zip'),
   listSidePanelExts: () => ipcRenderer.invoke('ext:list-side-panel'),
   openExtSidePanel: (extId, opts) => ipcRenderer.invoke('ext:open-side-panel', extId, opts),
@@ -109,7 +115,6 @@ contextBridge.exposeInMainWorld('api', {
   toggleExtDrawer: opts => ipcRenderer.invoke('ext:toggle-drawer', opts),
   sendContextToMuse: opts => ipcRenderer.invoke('ext:send-context-to-muse', opts),
   togglePinExtension: (id, siteKey) => ipcRenderer.invoke('ext:toggle-pin', id, siteKey),
-  setSitePinnedExtensions: (siteKey, extIds) => ipcRenderer.invoke('ext:set-site-pins', siteKey, extIds),
   updateExtPolicy: (extId, patch) => ipcRenderer.invoke('ext:update-policy', extId, patch),
   setExtEnabled: (extId, enabled) => ipcRenderer.invoke('ext:set-enabled', extId, !!enabled),
   openExtDetails: extId => ipcRenderer.invoke('ext:open-details', extId),
@@ -201,7 +206,6 @@ contextBridge.exposeInMainWorld('api', {
   agentListModels: override => ipcRenderer.invoke('agent:list-models', override),
   agentListSessions: () => ipcRenderer.invoke('agent:list-sessions'),
   agentGetSession: sessionId => ipcRenderer.invoke('agent:get-session', sessionId),
-  agentCreateSession: title => ipcRenderer.invoke('agent:create-session', title),
   agentDeleteSession: sessionId => ipcRenderer.invoke('agent:delete-session', sessionId),
   agentRenameSession: (sessionId, title) => ipcRenderer.invoke('agent:rename-session', sessionId, title),
   agentClearSessions: () => ipcRenderer.invoke('agent:clear-sessions'),
@@ -260,11 +264,6 @@ contextBridge.exposeInMainWorld('api', {
     const h = (_e, d) => fn(d);
     ipcRenderer.on('agent-notify-reply', h);
     return () => ipcRenderer.removeListener('agent-notify-reply', h);
-  },
-  onAgentOrbClick: fn => {
-    const h = () => fn();
-    ipcRenderer.on('agent-orb-click', h);
-    return () => ipcRenderer.removeListener('agent-orb-click', h);
   },
   onAgentEvent: fn => {
     const h = (_e, d) => fn(d);

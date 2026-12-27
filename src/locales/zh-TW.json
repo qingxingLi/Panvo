@@ -2060,7 +2060,12 @@
     "manageExported": "已匯出 {count} 個網站到 JSON",
     "ext": {
       "count": "{count} 個擴充功能",
-      "cwsPlaceholder": "貼上 Chrome 線上應用程式商店連結或 32 位 ID 直接安裝…",
+      "cwsPlaceholder": "搜尋 Chrome 商店擴充功能，或貼上商店連結 / 32 位 ID 直接安裝…",
+      "searchCws": "搜尋",
+      "searchOrPastePrompt": "請輸入擴充功能關鍵字搜尋，或貼上 Chrome 商店連結 / 32 位 ID",
+      "stageDownloading": "正在下載",
+      "stageExtracting": "正在解壓",
+      "stageLoading": "正在載入",
       "install": "安裝",
       "installing": "安裝中…",
       "installed": "已安裝",

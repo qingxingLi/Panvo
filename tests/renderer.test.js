@@ -185,8 +185,8 @@ test('windows: auto-fit unlocks from 58% latch, render-process-gone caps crash r
   const closeEnd = winRenSrc.indexOf('\nfunction ensureWinResizeVeil(', closeStart);
   assert.ok(closeStart > 0 && closeEnd > closeStart, 'closeWindow found');
   const closeBody = winRenSrc.slice(closeStart, closeEnd);
-  assert.ok(closeBody.includes("if(typeof W.el.animate==='function')"), 'closeWindow uses WAAPI for both web and dom windows');
-  assert.ok(closeBody.includes('fallbackT=setTimeout(onDone,280)'), 'closeWindow has safety fallback timer');
+  assert.ok(winRenSrc.includes('function runWaapi(') && closeBody.includes('runWaapi(W.el,'), 'closeWindow uses WAAPI via runWaapi for both web and dom windows');
+  assert.ok(closeBody.includes('fallbackMs:280'), 'closeWindow has safety fallback timer');
 });
 
 test('windows: Windows animation optimizations (WAAPI open & FLIP rect, capture timeouts, CSS pill transition, platform-win blur relief)', () => {
@@ -199,7 +199,7 @@ test('windows: Windows animation optimizations (WAAPI open & FLIP rect, capture 
   const makeEnd = winRenSrc.indexOf('\nfunction bumpWinZ(', makeStart);
   const makeBody = winRenSrc.slice(makeStart, makeEnd);
   assert.ok(makeBody.includes("if(typeof el.animate==='function')"), 'makeWindow unifies WAAPI open for web & dom');
-  assert.ok(makeBody.includes('fallbackT=setTimeout(finishOpen,340)'), 'makeWindow has fallback timer');
+  assert.ok(makeBody.includes("fallbackT=setTimeout(finishOpen,api?.platform==='win32'?480:340)"), 'makeWindow has fallback timer');
 
   // 2. animateRect uses FLIP + WAAPI transform instead of per-frame layout spring
   const rectStart = winRenSrc.indexOf('async function animateRect(');
@@ -209,9 +209,9 @@ test('windows: Windows animation optimizations (WAAPI open & FLIP rect, capture 
   assert.ok(rectBody.includes('scale(${sx.toFixed(4)},${sy.toFixed(4)})'), 'animateRect animates with GPU scale');
   assert.ok(rectBody.includes('fallbackT=setTimeout(finishRect,300)'), 'animateRect has fallback timer');
 
-  // 3. Capture timeout raised on win32 + fresh thumb reuse in minimize/fullscreen/focus/freeze
-  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?220:110"), 'minimizeWindow raises win32 capture timeout');
-  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?(fast?180:280):(fast?240:320)"), 'freezeWin raises win32 capture timeout');
+  // 3. Capture timeout tuned on win32 + fresh thumb reuse in minimize/fullscreen/focus/freeze
+  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?50:110"), 'minimizeWindow tunes win32 capture timeout');
+  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?100:(fast?240:320)"), 'freezeWin tunes win32 capture timeout');
 
   // 4. platform-win class & Windows backdrop-filter relief during animating/dragging/resizing
   assert.ok(appSrc.includes("if(api?.platform==='win32')document.body.classList.add('platform-win')"), 'app.js adds platform-win body class');
@@ -345,7 +345,7 @@ test('renderer: AI-managed windows are strictly isolated from user window reuse,
   assert.ok(winRenSrc.includes("fw?.kind==='web'&&!fw.aiManaged&&fw.closedTabs?.length"), 'reopenClosedTab skips AI windows');
   assert.ok(winRenSrc.includes('if(!aiManaged&&st.siteKey&&st.pref)'), 'syncWebWindows does not write AI prefs to user sitePrefs');
   assert.ok(appSrc.includes("w.kind==='web'&&!w.closing&&!w.aiManaged&&(siteKeyOf(w.url)===sk"), 'onNotifyFocusSite skips AI windows');
-  assert.ok(appSrc.includes('W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=true;'), 'ai-window-opened marks AI windows detached=true');
+  assert.ok(appSrc.includes('W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=wantPip;'), 'ai-window-opened marks AI windows detached=true');
   assert.ok(appSrc.includes("w.kind==='web'&&!w.closing&&!w.detached&&!w.aiManaged&&w.url"), 'saveSessionSnapshot excludes AI windows');
 });
 

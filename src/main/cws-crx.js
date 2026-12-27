@@ -5,6 +5,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
 const CWS_ID_RE = /^[a-p]{32}$/;
 
@@ -770,6 +771,165 @@ function getLocalePriorityList(panvoLang, defaultLocale = 'en', osLocale = '') {
   return [...new Set(list.filter(Boolean))];
 }
 
+function inflateRawAsync(buf) {
+  return new Promise((resolve, reject) => {
+    zlib.inflateRaw(buf, (err, out) => (err ? reject(err) : resolve(out)));
+  });
+}
+
+function makeUnsupportedZipError(reason) {
+  const err = new Error(reason || 'Unsupported ZIP feature');
+  err.code = 'UNSUPPORTED_ZIP_METHOD';
+  return err;
+}
+
+/**
+ * Pure Node.js in-memory ZIP extractor (Store=0 / Deflate=8) with Zip-Slip
+ * validation and bounded parallel disk writes. Avoids spawning PowerShell
+ * Expand-Archive on Windows (which is 10-30x slower and triggers AV scans per file).
+ * Throws err.code === 'UNSUPPORTED_ZIP_METHOD' for ZIP64 / encrypted / exotic
+ * compression methods so callers can fall back to the OS unzip helper.
+ */
+async function extractZipBuffer(zipBuf, destDir, onProgress) {
+  if (!Buffer.isBuffer(zipBuf) || zipBuf.length < 22) {
+    throw new Error('无效的 ZIP 压缩包');
+  }
+  // Scan backwards for End of Central Directory (EOCD: 0x06054b50)
+  const minOff = Math.max(0, zipBuf.length - 65557);
+  let eocdOff = -1;
+  for (let i = zipBuf.length - 22; i >= minOff; i--) {
+    if (zipBuf.readUInt32LE(i) === 0x06054b50) {
+      const commentLen = zipBuf.readUInt16LE(i + 20);
+      if (i + 22 + commentLen === zipBuf.length) {
+        eocdOff = i;
+        break;
+      }
+    }
+  }
+  if (eocdOff < 0) throw new Error('ZIP 文件缺少目录尾记录');
+
+  const diskNum = zipBuf.readUInt16LE(eocdOff + 4);
+  const cdDisk = zipBuf.readUInt16LE(eocdOff + 6);
+  const cdEntryCount = zipBuf.readUInt16LE(eocdOff + 10);
+  const cdSize = zipBuf.readUInt32LE(eocdOff + 12);
+  const cdOffset = zipBuf.readUInt32LE(eocdOff + 16);
+  if (
+    diskNum === 0xffff || cdDisk === 0xffff || cdEntryCount === 0xffff ||
+    cdSize === 0xffffffff || cdOffset === 0xffffffff || diskNum !== 0 || cdDisk !== 0
+  ) {
+    throw makeUnsupportedZipError('ZIP64 or multi-disk archive');
+  }
+  if (cdOffset + cdSize > zipBuf.length) {
+    throw new Error('ZIP 中央目录越界');
+  }
+
+  const destRoot = path.resolve(destDir);
+  const destPrefix = destRoot.endsWith(path.sep) ? destRoot : destRoot + path.sep;
+  const entries = [];
+  let pos = cdOffset;
+  const cdEnd = cdOffset + cdSize;
+
+  while (pos < cdEnd) {
+    if (pos + 46 > cdEnd || zipBuf.readUInt32LE(pos) !== 0x02014b50) {
+      throw new Error('ZIP 中央目录记录损坏');
+    }
+    const flags = zipBuf.readUInt16LE(pos + 8);
+    const method = zipBuf.readUInt16LE(pos + 10);
+    const compSize = zipBuf.readUInt32LE(pos + 20);
+    const uncompSize = zipBuf.readUInt32LE(pos + 24);
+    const nameLen = zipBuf.readUInt16LE(pos + 28);
+    const extraLen = zipBuf.readUInt16LE(pos + 30);
+    const commentLen = zipBuf.readUInt16LE(pos + 32);
+    const localOff = zipBuf.readUInt32LE(pos + 42);
+    if (flags & 0x01) throw makeUnsupportedZipError('Encrypted ZIP entry');
+    if (method !== 0 && method !== 8) throw makeUnsupportedZipError(`Unsupported method ${method}`);
+    if (compSize === 0xffffffff || uncompSize === 0xffffffff || localOff === 0xffffffff) {
+      throw makeUnsupportedZipError('ZIP64 entry');
+    }
+    const nameStart = pos + 46;
+    const nameEnd = nameStart + nameLen;
+    if (nameEnd > cdEnd) throw new Error('ZIP 文件名越界');
+    const rawName = zipBuf.subarray(nameStart, nameEnd).toString('utf8');
+    pos = nameEnd + extraLen + commentLen;
+
+    // Zip-Slip & unsafe path check before touching disk
+    if (
+      !rawName ||
+      rawName.includes('\0') ||
+      rawName.startsWith('/') ||
+      rawName.startsWith('\\') ||
+      /^[A-Za-z]:/.test(rawName) ||
+      /(^|[\\/])\.\.([\\/]|$)/.test(rawName)
+    ) {
+      throw new Error('压缩包包含不安全路径: ' + rawName.slice(0, 80));
+    }
+    const isDir = rawName.endsWith('/') || rawName.endsWith('\\');
+    const normalizedRel = rawName.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!normalizedRel) continue;
+    const outPath = path.resolve(destRoot, normalizedRel);
+    if (outPath !== destRoot && !outPath.startsWith(destPrefix)) {
+      throw new Error('压缩包包含不安全路径: ' + rawName.slice(0, 80));
+    }
+    entries.push({ outPath, isDir, method, compSize, localOff });
+  }
+
+  fs.rmSync(destRoot, { recursive: true, force: true });
+  fs.mkdirSync(destRoot, { recursive: true });
+
+  const createdDirs = new Set([destRoot]);
+  const ensureDir = (dir) => {
+    if (createdDirs.has(dir)) return;
+    fs.mkdirSync(dir, { recursive: true });
+    createdDirs.add(dir);
+  };
+
+  const files = [];
+  for (const entry of entries) {
+    if (entry.isDir) { ensureDir(entry.outPath); continue; }
+    files.push(entry);
+  }
+
+  const total = files.length;
+  if (total === 0) {
+    try { onProgress?.({ done: 0, total: 0 }); } catch {}
+    return { files: 0 };
+  }
+
+  let nextIdx = 0;
+  let done = 0;
+  let lastEmit = 0;
+  const concurrency = Math.min(16, total);
+
+  const worker = async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= total) return;
+      const entry = files[idx];
+      if (entry.localOff + 30 > zipBuf.length || zipBuf.readUInt32LE(entry.localOff) !== 0x04034b50) {
+        throw new Error('ZIP 本地文件头损坏');
+      }
+      const lhNameLen = zipBuf.readUInt16LE(entry.localOff + 26);
+      const lhExtraLen = zipBuf.readUInt16LE(entry.localOff + 28);
+      const dataStart = entry.localOff + 30 + lhNameLen + lhExtraLen;
+      const dataEnd = dataStart + entry.compSize;
+      if (dataEnd > zipBuf.length) throw new Error('ZIP 数据段越界');
+      const compSlice = zipBuf.subarray(dataStart, dataEnd);
+      const payload = entry.method === 0 ? compSlice : await inflateRawAsync(compSlice);
+      ensureDir(path.dirname(entry.outPath));
+      await fs.promises.writeFile(entry.outPath, payload);
+      done++;
+      const now = Date.now();
+      if (onProgress && (done === total || now - lastEmit >= 40)) {
+        lastEmit = now;
+        try { onProgress({ done, total }); } catch {}
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  return { files: total };
+}
+
 module.exports = {
   CWS_ID_RE,
   KNOWN_CWS_PUBLIC_KEYS,
@@ -784,4 +944,5 @@ module.exports = {
   getSidePanelPathFromManifest,
   normalizePanvoLocale,
   getLocalePriorityList,
+  extractZipBuffer,
 };

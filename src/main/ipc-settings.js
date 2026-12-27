@@ -265,7 +265,6 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
     await shell.openPath(dir).catch(() => {});
     return { ok: true, dir };
   });
-  ipcMain.handle('sys:default-download-dir', () => app.getPath('downloads'));
   ipcMain.handle('pwd:list', (e) => { ctx.assertMainSender(e); return ctx.publicPwdMetaList(); });
   ipcMain.handle('pwd:reveal', async (e, id) => {
     ctx.assertMainSender(e);
@@ -280,7 +279,6 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
     }
     return { ok: true, password: ctx.decPwd(hit) };
   });
-  ipcMain.handle('pwd:info', (e) => { ctx.assertMainSender(e); return { safeStorage: safeStorage.isEncryptionAvailable(), isMac: ctx.isMac }; });
   ipcMain.handle('pwd:save', (e, item) => { ctx.assertMainSender(e); return ctx.upsertPassword(item || {}); });
   ipcMain.handle('pwd:keychain-find', async (e, host) => { ctx.assertMainSender(e); return ctx.findInMacKeychain(host); });
   ipcMain.handle('pwd:delete', (e, id) => {
@@ -559,24 +557,6 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
     ctx.store.siteHealth = {};
     ctx.saveStore();
     return { ok: true };
-  });
-  ipcMain.handle('store:add-site', (e, site) => {
-    const name = String(site?.name || '').trim();
-    let url = String(site?.url || '').trim();
-    if (!name || !url) return { ok: false, error: '请填写网站名称和网址' };
-    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-    try { new URL(url); } catch { return { ok: false, error: '网址格式不正确' }; }
-    const entry = {
-      name,
-      url,
-      categoryName: String(site?.categoryName || '其他').trim() || '其他',
-      description: String(site?.description || '').trim(),
-      vpn: !!site?.vpn,
-    };
-    ctx.store.customSites = (ctx.store.customSites || []).filter(s => s.url !== url);
-    ctx.store.customSites.unshift(entry);
-    ctx.saveStore();
-    return { ok: true, catalog: mergedStoreCatalog() };
   });
   ipcMain.handle('store:remove-site', (e, url) => {
     ctx.store.customSites = (ctx.store.customSites || []).filter(s => s.url !== url);

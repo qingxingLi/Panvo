@@ -294,11 +294,11 @@ test('ipc-extensions: Windows unzip regex properly escapes literal .. and path s
   }
 });
 
-test('ipc-system: readBattery/readNetStats update cache timestamps on error and app:drag preserves bounds on win32', () => {
+test('ipc-system: readBattery/readNetStats update cache timestamps on error and use lightweight netstat.exe on win32', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/main/ipc-system.js'), 'utf8');
   assert.ok(src.includes('battCache = { at: Date.now()'), 'readBattery must update battCache.at on empty/error');
   assert.ok(src.includes('netCache.at = Date.now()'), 'readNetStats must update netCache.at on error/empty');
-  assert.ok(src.includes('ctx.win.setBounds({ x: nx, y: ny, width: appDragState.w, height: appDragState.h }, false)'), 'app:drag must preserve width/height on win32');
+  assert.ok(src.includes("execFile('netstat.exe', ['-e']"), 'readNetStats must use lightweight netstat.exe on win32');
 });
 
 test('windows: LAN error button uses windowsdefender on win32, error-page reload bypasses cross-site nav, HTTP>=400 protects SPAs', () => {
@@ -1937,8 +1937,8 @@ test('windows: themeSweepView sits topmost in raiseSystemOverlays, plays when re
   const raiseBody = winSrc.slice(raiseIdx, raiseEnd);
   assert.ok(raiseBody.includes('ctx.themeSweepView'), 'raiseSystemOverlays must include ctx.themeSweepView');
   assert.ok(
-    raiseBody.lastIndexOf('ctx.themeSweepView') > raiseBody.lastIndexOf('ctx.toastView'),
-    'themeSweepView must be raised above toastView and all other views'
+    raiseBody.lastIndexOf('ctx.themeSweepView') > raiseBody.lastIndexOf('ctx.hudView'),
+    'themeSweepView must be raised above hudView and all other views'
   );
 
   const Module = require('node:module');
@@ -2128,8 +2128,8 @@ test('focus-guard: raiseSystemOverlays leaves focused Muse popup untouched when 
     const webView = makeView('web');
     const edgeView = makeView('edge');
     const extPopupView = makeView('extPopup');
-    const toastView = makeView('toast');
-    const children = [edgeView, webView, extPopupView, toastView];
+    const hudView = makeView('hud');
+    const children = [edgeView, webView, extPopupView, hudView];
     const addedViews = [];
     let extRefocusCalls = 0;
     const ctx = {
@@ -2147,7 +2147,7 @@ test('focus-guard: raiseSystemOverlays leaves focused Muse popup untouched when 
         },
       },
       edgeView,
-      toastView,
+      hudView,
       getMuseOverlayViews: () => [extPopupView],
       hasFocusedExtPopup: () => true,
       focusExtPopupIfAlive: () => { extRefocusCalls += 1; },
@@ -2165,7 +2165,7 @@ test('focus-guard: raiseSystemOverlays leaves focused Muse popup untouched when 
     assert.equal(extRefocusCalls, 0, 'must not call focusExtPopupIfAlive when extPopupView was left untouched');
     assert.ok(children.indexOf(edgeView) > children.indexOf(webView), 'misordered non-Muse overlay should still move above webView');
     assert.ok(children.indexOf(extPopupView) > children.indexOf(edgeView), 'extPopupView must remain above edgeView');
-    assert.ok(children.indexOf(toastView) > children.indexOf(extPopupView), 'toastView must remain above extPopupView');
+    assert.ok(children.indexOf(hudView) > children.indexOf(extPopupView), 'hudView must remain above extPopupView');
   } finally {
     Module._load = origLoad;
   }
@@ -2227,10 +2227,9 @@ test('muse-alert-overlay: top-most native WebContentsView pins top-right without
     delete require.cache[require.resolve('../src/main/windows')];
     const { initWindows } = require('../src/main/windows');
     const webView = makeView('web');
-    const dockTipView = makeView('dockTip');
-    const toastView = makeView('toast');
+    const hudView = makeView('hud');
     const themeSweepView = makeView('themeSweep');
-    const children = [webView, dockTipView, toastView, themeSweepView];
+    const children = [webView, hudView, themeSweepView];
     let drawerOpened = 0;
     const ctx = {
       win: {
@@ -2246,8 +2245,7 @@ test('muse-alert-overlay: top-most native WebContentsView pins top-right without
           },
         },
       },
-      dockTipView,
-      toastView,
+      hudView,
       themeSweepView,
       store: { settings: {} },
       sendMain: () => {},
@@ -2261,7 +2259,7 @@ test('muse-alert-overlay: top-most native WebContentsView pins top-right without
     assert.equal(ctx.museAlertVisible, true);
     assert.equal(ctx.museAlertView._visible, true);
     assert.deepEqual(ctx.museAlertView._bounds, { x: 1280 - 376 + 8, y: 30, width: 376, height: 112 });
-    assert.ok(children.indexOf(ctx.museAlertView) > children.indexOf(toastView), 'museAlertView must sit above toastView');
+    assert.ok(children.indexOf(ctx.museAlertView) > children.indexOf(hudView), 'museAlertView must sit above hudView');
     assert.ok(children.indexOf(themeSweepView) > children.indexOf(ctx.museAlertView), 'themeSweepView remains topmost');
 
     // Open action hides overlay and opens Muse drawer
@@ -2588,4 +2586,342 @@ test('sessions: resolveDefaultFontSize and buildWebTypographyCss avoid !importan
 
   // Resetting back to 16px on a view originally created with defaultFontSize=15 updates :root live
   assert.equal(buildWebTypographyCss({ fontFamily: 'system', fontSize: 16 }, { initDefaultFontSize: 15 }), ':root{font-size:16px}');
+});
+
+test('hud-overlay: reuses one WebContentsView across toast/dockTip/linkPreview without outer setBorderRadius, enforces priority & no-ghost hide, and consumes did-finish-load once', async () => {
+  const Module = require('module');
+  const { EventEmitter } = require('events');
+  const origLoad = Module._load;
+  const createdViews = [];
+  const origSetTimeout = global.setTimeout;
+  const scheduled = [];
+
+  class MockWc extends EventEmitter {
+    constructor() {
+      super();
+      this._destroyed = false;
+      this.executed = [];
+    }
+    isDestroyed() { return this._destroyed; }
+    loadURL() { return Promise.resolve(); }
+    executeJavaScript(code) { this.executed.push(code); return Promise.resolve(true); }
+    close() { this._destroyed = true; }
+  }
+  class MockView {
+    constructor() {
+      this.webContents = new MockWc();
+      this._visible = false;
+      this._bounds = null;
+      this._bg = null;
+      this.borderRadiusCalls = 0;
+      createdViews.push(this);
+    }
+    setBackgroundColor(c) { this._bg = c; }
+    setBorderRadius() { this.borderRadiusCalls += 1; }
+    setBounds(b) { this._bounds = b; }
+    setVisible(v) { this._visible = !!v; }
+  }
+
+  Module._load = function patched(request, parent, isMain) {
+    if (request === 'electron') {
+      return {
+        WebContentsView: MockView,
+        screen: { getCursorScreenPoint: () => ({ x: 9999, y: 9999 }) },
+        nativeTheme: { shouldUseDarkColors: false },
+      };
+    }
+    return origLoad.apply(this, arguments);
+  };
+
+  try {
+    delete require.cache[require.resolve('../src/main/hud-overlay')];
+    const { initHudOverlay } = require('../src/main/hud-overlay');
+    const children = [];
+    let raiseCount = 0;
+    const ctx = {
+      win: {
+        isDestroyed: () => false,
+        isFocused: () => true,
+        getContentBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
+        contentView: {
+          children,
+          addChildView(v) {
+            const idx = children.indexOf(v);
+            if (idx >= 0) children.splice(idx, 1);
+            children.push(v);
+          },
+          removeChildView(v) {
+            const idx = children.indexOf(v);
+            if (idx >= 0) children.splice(idx, 1);
+          },
+        },
+      },
+      wins: new Map([[1, { visible: true, bounds: { x: 40, y: 60, width: 900, height: 600 } }]]),
+      raiseSystemOverlays: () => { raiseCount += 1; },
+      cancelOverlayRecycle: () => {},
+      scheduleOverlayRecycle: () => {},
+    };
+    initHudOverlay(ctx);
+
+    // 1) Pre-load updates coalesce into a single did-finish-load render
+    ctx.updateLinkPreview(1, 'https://example.com/a');
+    ctx.updateLinkPreview(1, 'https://example.com/b');
+    assert.equal(createdViews.length, 1, 'should create only one shared hudView');
+    const hv = createdViews[0];
+    assert.equal(hv.borderRadiusCalls, 0, 'outer hudView must not clip shadows/carets via setBorderRadius');
+    assert.equal(hv._bg, '#00000000');
+    assert.equal(hv.webContents.listenerCount('did-finish-load'), 1, 'must register only one did-finish-load listener');
+    assert.equal(hv.webContents.executed.length, 0, 'must wait for did-finish-load before executeJavaScript');
+
+    hv.webContents.emit('did-finish-load');
+    assert.equal(hv.webContents.executed.length, 1, 'must flush only the latest pending payload once on load');
+    assert.ok(hv.webContents.executed[0].includes('"mode":"linkPreview"') && hv.webContents.executed[0].includes('https://example.com/b'));
+
+    // 2) dockTip preempts linkPreview and reuses the same WebContentsView
+    ctx.showDockTipHud({ text: 'GitHub', cx: 300, bottomY: 730, dark: true });
+    assert.equal(createdViews.length, 1, 'dockTip must reuse the existing hudView');
+    assert.equal(ctx.hudMode, 'dockTip');
+    assert.ok(hv.webContents.executed.at(-1).includes('"mode":"dockTip"') && hv.webContents.executed.at(-1).includes('GitHub'));
+
+    // 3) toast preempts dockTip; hiding dockTip while preempted must not leave a ghost when toast expires
+    global.setTimeout = (fn, ms) => {
+      const handle = { fn, ms, cleared: false, unref() {} };
+      scheduled.push(handle);
+      return handle;
+    };
+    const origClearTimeout = global.clearTimeout;
+    global.clearTimeout = (h) => { if (h) h.cleared = true; };
+    try {
+      ctx.showToastHud({ text: '已复制链接', durationMs: 1200, dark: false });
+      assert.equal(createdViews.length, 1, 'toast must reuse the existing hudView');
+      assert.equal(ctx.hudMode, 'toast');
+      assert.ok(hv.webContents.executed.at(-1).includes('"mode":"toast"') && hv.webContents.executed.at(-1).includes('已复制链接'));
+
+      // User leaves dock icon while toast is visible
+      ctx.hideDockTipHud();
+      assert.equal(ctx.hudMode, 'toast', 'hiding preempted dockTip must not disturb active toast');
+
+      // Toast expires -> restores active linkPreview (not the cleared dockTip)
+      const toastTimer = scheduled.find(t => !t.cleared && t.ms === 1200);
+      assert.ok(toastTimer, 'toast duration timer should be scheduled');
+      toastTimer.fn();
+      assert.equal(ctx.hudMode, 'linkPreview', 'must restore still-active linkPreview without ghost dockTip');
+      assert.equal(ctx.hudVisible, true);
+      assert.ok(hv.webContents.executed.at(-1).includes('"mode":"linkPreview"'));
+
+      // Preempt again with toast, hide linkPreview while preempted, then expire toast -> fades out and hides
+      ctx.showToastHud({ text: '完成', durationMs: 900, dark: false });
+      ctx.hideLinkPreview(true, 1);
+      const toastTimer2 = scheduled.find(t => !t.cleared && t.ms === 900);
+      toastTimer2.fn();
+      const fadeTimer = scheduled.find(t => !t.cleared && t.ms === 240);
+      assert.ok(fadeTimer, 'should schedule 240ms fade-out hide timer when no lower slot remains');
+      fadeTimer.fn();
+      assert.equal(ctx.hudVisible, false, 'hudView must hide cleanly when all slots are empty');
+      assert.equal(hv._visible, false);
+      assert.ok(raiseCount >= 2);
+    } finally {
+      global.setTimeout = origSetTimeout;
+      global.clearTimeout = origClearTimeout;
+    }
+
+    ctx.disposeHudOverlay();
+    assert.equal(ctx.hudView, null);
+    assert.equal(hv.webContents.isDestroyed(), true);
+  } finally {
+    Module._load = origLoad;
+  }
+});
+
+test('ipc-extensions: ext:tabs-query and ext:tabs-get omit pendingUrl on loaded tabs (Kiss Translator compat)', async () => {
+  const Module = require('module');
+  const origLoad = Module._load;
+  const handlers = new Map();
+  Module._load = function patched(request, parent, isMain) {
+    if (request === 'electron') {
+      return {
+        app: { getPath: () => '/tmp', isReady: () => true, whenReady: () => Promise.resolve(), on: () => {} },
+        ipcMain: {
+          handle: (ch, fn) => handlers.set(ch, fn),
+          on: () => {},
+        },
+        dialog: {},
+        shell: {},
+        session: { fromPartition: () => ({ extensions: { getAllExtensions: () => [] } }) },
+      };
+    }
+    return origLoad.apply(this, arguments);
+  };
+  try {
+    delete require.cache[require.resolve('../src/main/ipc-extensions')];
+    const { registerExtensionsIpc } = require('../src/main/ipc-extensions');
+    const winEntry = {
+      id: 'w1',
+      url: 'https://github.com/qingxingLi/Panvo',
+      title: 'Panvo',
+      loading: false,
+      visible: true,
+      view: {
+        webContents: {
+          id: 77,
+          isDestroyed: () => false,
+          getURL: () => 'https://github.com/qingxingLi/Panvo',
+          getTitle: () => 'Panvo',
+        },
+      },
+    };
+    const ctx = {
+      PARTITION: 'persist:main',
+      win: { id: 1, isDestroyed: () => false, webContents: {} },
+      wins: new Map([['w1', winEntry]]),
+      focusedId: 'w1',
+      store: { extPolicies: {}, settings: {} },
+      assertMainSender: () => {},
+    };
+    registerExtensionsIpc(ctx);
+
+    const tabs = await handlers.get('ext:tabs-query')({}, { active: true, lastFocusedWindow: true });
+    assert.equal(tabs.length, 1);
+    assert.equal(tabs[0].id, 77);
+    assert.equal(tabs[0].status, 'complete');
+    assert.equal(tabs[0].pendingUrl, undefined, 'loaded tab must not expose pendingUrl');
+
+    const tab = await handlers.get('ext:tabs-get')({}, 77);
+    assert.equal(tab.id, 77);
+    assert.equal(tab.pendingUrl, undefined, 'tabs.get on loaded tab must omit pendingUrl');
+
+    // Only expose pendingUrl when actively loading a different target URL
+    winEntry.loading = true;
+    winEntry.pendingUrl = 'https://github.com/qingxingLi/Panvo/issues';
+    const loadingTab = await handlers.get('ext:tabs-get')({}, 77);
+    assert.equal(loadingTab.status, 'loading');
+    assert.equal(loadingTab.pendingUrl, 'https://github.com/qingxingLi/Panvo/issues');
+  } finally {
+    Module._load = origLoad;
+  }
+});
+
+test('extractZipBuffer extracts Store + Deflate nested files, reports progress, and blocks Zip-Slip', async () => {
+  const zlib = require('zlib');
+  const { extractZipBuffer } = require('../src/main/cws-crx');
+
+  function buildZip(entries) {
+    const localParts = [];
+    const cdParts = [];
+    let offset = 0;
+    for (const ent of entries) {
+      const nameBuf = Buffer.from(ent.name, 'utf8');
+      const rawBuf = Buffer.isBuffer(ent.data) ? ent.data : Buffer.from(ent.data || '', 'utf8');
+      const method = ent.deflate ? 8 : 0;
+      const compBuf = ent.deflate ? zlib.deflateRawSync(rawBuf) : rawBuf;
+
+      const lh = Buffer.alloc(30);
+      lh.writeUInt32LE(0x04034b50, 0);
+      lh.writeUInt16LE(20, 4);
+      lh.writeUInt16LE(0, 6);
+      lh.writeUInt16LE(method, 8);
+      lh.writeUInt32LE(0, 14);
+      lh.writeUInt32LE(compBuf.length, 18);
+      lh.writeUInt32LE(rawBuf.length, 22);
+      lh.writeUInt16LE(nameBuf.length, 26);
+      lh.writeUInt16LE(0, 28);
+      localParts.push(lh, nameBuf, compBuf);
+
+      const cd = Buffer.alloc(46);
+      cd.writeUInt32LE(0x02014b50, 0);
+      cd.writeUInt16LE(20, 4);
+      cd.writeUInt16LE(20, 6);
+      cd.writeUInt16LE(0, 8);
+      cd.writeUInt16LE(method, 10);
+      cd.writeUInt32LE(0, 16);
+      cd.writeUInt32LE(compBuf.length, 20);
+      cd.writeUInt32LE(rawBuf.length, 24);
+      cd.writeUInt16LE(nameBuf.length, 28);
+      cd.writeUInt16LE(0, 30);
+      cd.writeUInt16LE(0, 32);
+      cd.writeUInt32LE(offset, 42);
+      cdParts.push(cd, nameBuf);
+
+      offset += lh.length + nameBuf.length + compBuf.length;
+    }
+    const cdBuf = Buffer.concat(cdParts);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(0, 4);
+    eocd.writeUInt16LE(0, 6);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(cdBuf.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    eocd.writeUInt16LE(0, 20);
+    return Buffer.concat([...localParts, cdBuf, eocd]);
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-zip-test-'));
+  try {
+    const zipBuf = buildZip([
+      { name: 'manifest.json', data: '{"name":"Demo","version":"1.0.0"}', deflate: false },
+      { name: 'nested/sub/script.js', data: 'console.log("hello panvo");'.repeat(40), deflate: true },
+      { name: 'empty-dir/', data: '' },
+    ]);
+    const progressEvents = [];
+    const res = await extractZipBuffer(zipBuf, tmpDir, p => progressEvents.push(p));
+    assert.equal(res.files, 2);
+    assert.equal(fs.readFileSync(path.join(tmpDir, 'manifest.json'), 'utf8'), '{"name":"Demo","version":"1.0.0"}');
+    assert.equal(
+      fs.readFileSync(path.join(tmpDir, 'nested/sub/script.js'), 'utf8'),
+      'console.log("hello panvo");'.repeat(40)
+    );
+    assert.ok(fs.existsSync(path.join(tmpDir, 'empty-dir')));
+    assert.ok(progressEvents.length >= 1);
+    assert.equal(progressEvents[progressEvents.length - 1].done, 2);
+    assert.equal(progressEvents[progressEvents.length - 1].total, 2);
+
+    const evilZip = buildZip([{ name: '../escape.txt', data: 'boom' }]);
+    await assert.rejects(() => extractZipBuffer(evilZip, tmpDir), /不安全路径/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('ext:install-state returns active install list from main process', async () => {
+  const Module = require('module');
+  const origLoad = Module._load;
+  const handlers = new Map();
+  const fakeElectron = {
+    app: { isReady: () => true, getPath: () => os.tmpdir(), getPreferredSystemLanguages: () => ['zh-CN'] },
+    ipcMain: {
+      handle: (ch, fn) => handlers.set(ch, fn),
+      on: () => {},
+      removeHandler: () => {},
+    },
+    session: {
+      fromPartition: () => ({ extensions: { getAllExtensions: () => [] }, getAllExtensions: () => [] }),
+    },
+    dialog: {},
+    net: { fetch: async () => ({ ok: false, status: 500 }) },
+    shell: {},
+    webContents: { getAllWebContents: () => [] },
+  };
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') return fakeElectron;
+    return origLoad.call(this, request, parent, isMain);
+  };
+  try {
+    delete require.cache[require.resolve('../src/main/ipc-extensions')];
+    const { registerExtensionsIpc } = require('../src/main/ipc-extensions');
+    registerExtensionsIpc({
+      PARTITION: 'persist:main',
+      win: { id: 1, isDestroyed: () => false, webContents: { isDestroyed: () => false, send: () => {} } },
+      wins: new Map(),
+      focusedId: null,
+      store: { extPolicies: {}, settings: {}, chromeExtensions: [] },
+      assertMainSender: () => {},
+    });
+    assert.equal(typeof handlers.get('ext:install-state'), 'function');
+    const state = await handlers.get('ext:install-state')({});
+    assert.deepEqual(state, []);
+  } finally {
+    Module._load = origLoad;
+  }
 });

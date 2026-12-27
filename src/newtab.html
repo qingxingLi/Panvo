@@ -338,6 +338,16 @@ html,body{
   will-change:transform,opacity;
   transition:box-shadow 180ms ease;
 }
+body.platform-win .gs-shell,
+body.platform-win .gs-drop{
+  backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important;
+  background:linear-gradient(180deg,rgba(255,255,255,0.97) 0%,rgba(247,249,252,0.95) 100%);
+}
+body.platform-win.dark .gs-shell,
+body.platform-win.dark .gs-drop{
+  background:linear-gradient(180deg,rgba(36,38,46,0.97) 0%,rgba(28,30,38,0.95) 100%);
+}
 .gs-drop.interactive{pointer-events:auto}
 .gs-drop:hover{
   box-shadow:
@@ -597,6 +607,7 @@ html,body{
 
 <script>
 (() => {
+  if (/Windows/i.test(navigator.userAgent || '')) document.body.classList.add('platform-win');
   const qs = new URLSearchParams(location.search);
   const lang = qs.get('lang') || 'zh-CN';
   const defaultEngUrl = qs.get('eng') || '';

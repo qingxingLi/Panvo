@@ -109,7 +109,7 @@ function initStore(ctx) {
       nextSaved.extensions = { ...rawSaved.extensions };
     }
     ctx.store.sitePrefs[siteKey] = nextSaved;
-    saveStore();
+    saveStoreSoon(800);
     return getSitePref(siteKey);
   }
   function loadStore() {

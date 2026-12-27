@@ -724,21 +724,24 @@ function wireSettingsPane(body){
           const cid=chk.dataset.cliScope;
           const scopes=[...cliBox.querySelectorAll(`[data-cli-scope="${CSS.escape(cid)}"]:checked`)].map(x=>x.value);
           if(!scopes.length){chk.checked=true;toast(t('settings.actions.keepOneScope'));return}
-          const r=await api.mcpUpdateClient(cid,{scopes}).catch(()=>null);
+          const r=await api.mcpUpdateClient(cid,{scopes}).catch(err=>{api.reportRendererError?.({scope:'settings:mcpUpdateClient',message:String(err?.message||err)});return null;});
           if(r?.ok&&r.status){renderMcpStatus(r.status);toast(t('settings.actions.tokenScopesUpdated'));}
+          else{chk.checked=!chk.checked;toast(r?.error||t('settings.actions.saveFailed'));}
         });
         cliBox.querySelectorAll('[data-cli-toggle]').forEach(btn=>btn.onclick=async()=>{
           const c=clients.find(x=>x.id===btn.dataset.cliToggle);if(!c)return;
-          const r=await api.mcpUpdateClient(c.id,{enabled:c.enabled===false}).catch(()=>null);
+          const r=await api.mcpUpdateClient(c.id,{enabled:c.enabled===false}).catch(err=>{api.reportRendererError?.({scope:'settings:mcpToggleClient',message:String(err?.message||err)});return null;});
           if(r?.ok&&r.status){renderMcpStatus(r.status);toast(t(c.enabled===false?'settings.actions.clientEnabled':'settings.actions.clientDisabled',{name:c.name}));}
+          else toast(r?.error||t('settings.actions.saveFailed'));
         });
         cliBox.querySelectorAll('[data-cli-clear]').forEach(btn=>btn.onclick=()=>confirmDlg(t('settings.actions.clearClientContainerTitle'),t('settings.actions.clearClientContainerConfirm'),async()=>{
-          const r=await api.mcpClearData(btn.dataset.cliClear).catch(()=>null);
+          const r=await api.mcpClearData(btn.dataset.cliClear).catch(err=>{api.reportRendererError?.({scope:'settings:mcpClearClientData',message:String(err?.message||err)});return null;});
           toast(t(r?.ok?'settings.actions.containerCleared':'settings.actions.clearFailed'));
         }));
         cliBox.querySelectorAll('[data-cli-del]').forEach(btn=>btn.onclick=()=>confirmDlg(t('settings.actions.deleteClientTitle'),t('settings.actions.deleteClientConfirm'),async()=>{
-          const r=await api.mcpDeleteClient(btn.dataset.cliDel).catch(()=>null);
+          const r=await api.mcpDeleteClient(btn.dataset.cliDel).catch(err=>{api.reportRendererError?.({scope:'settings:mcpDeleteClient',message:String(err?.message||err)});return null;});
           if(r?.ok&&r.status){renderMcpStatus(r.status);toast(t('settings.actions.clientDeleted'));}
+          else toast(r?.error||t('settings.actions.clearFailed'));
         }));
       }
       const list=st.aiWindows||[];
@@ -868,8 +871,9 @@ function wireSettingsPane(body){
           const savePort=async()=>{
             const p=Number(modal.querySelector('#sheet-mcp-port')?.value);
             if(!Number.isInteger(p)||p<1024||p>65535){toast(t('settings.actions.invalidPort'));return;}
-            const st=await api.mcpUpdate({port:p}).catch(()=>null);
+            const st=await api.mcpUpdate({port:p}).catch(err=>{api.reportRendererError?.({scope:'settings:mcpPort',message:String(err?.message||err)});return null;});
             if(st){renderMcpStatus(st);toast(st.lastError?st.lastError:t('settings.actions.mcpPortUpdated',{port:p}));if(!st.lastError)close();}
+            else toast(t('settings.actions.saveFailed'));
           };
           modal.querySelector('#sheet-mcp-port-save')?.addEventListener('click',savePort);
           modal.querySelector('#sheet-mcp-port')?.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();savePort();}});
@@ -906,8 +910,9 @@ function wireSettingsPane(body){
           });
           modal.querySelector('#sheet-tok-regen')?.addEventListener('click',()=>{
             confirmDlg(t('settings.actions.regenTokenTitle'),t('settings.actions.regenTokenConfirm'),async()=>{
-              const st=await api.mcpRegenToken().catch(()=>null);
+              const st=await api.mcpRegenToken().catch(err=>{api.reportRendererError?.({scope:'settings:mcpRegenToken',message:String(err?.message||err)});return null;});
               if(st){renderMcpStatus(st);syncTok();toast(t('settings.actions.newTokenGenerated'));}
+              else toast(t('settings.actions.saveFailed'));
             });
           });
         },
@@ -916,16 +921,16 @@ function wireSettingsPane(body){
     const locSel=main.querySelector('#mcp-default-location');
     if(locSel)locSel.onchange=async()=>{
       const v=locSel.value==='drawer'?'drawer':'desktop';
-      const st=await api.mcpUpdate({defaultWindowLocation:v}).catch(()=>null);
-      if(st)renderMcpStatus(st);
-      toast(t(v==='drawer'?'settings.actions.aiWinLocDrawerToast':'settings.actions.aiWinLocDesktopToast'));
+      const st=await api.mcpUpdate({defaultWindowLocation:v}).catch(err=>{api.reportRendererError?.({scope:'settings:mcpLocation',message:String(err?.message||err)});return null;});
+      if(st){renderMcpStatus(st);toast(t(v==='drawer'?'settings.actions.aiWinLocDrawerToast':'settings.actions.aiWinLocDesktopToast'));}
+      else toast(t('settings.actions.saveFailed'));
     };
     const idleSel=main.querySelector('#mcp-idle-close');
     if(idleSel)idleSel.onchange=async()=>{
       const m=Number(idleSel.value);
-      const st=await api.mcpUpdate({idleCloseMin:m}).catch(()=>null);
-      if(st)renderMcpStatus(st);
-      toast(m>0?t('settings.actions.aiIdleCloseSetToast',{minutes:m}):t('settings.actions.aiIdleCloseOffToast'));
+      const st=await api.mcpUpdate({idleCloseMin:m}).catch(err=>{api.reportRendererError?.({scope:'settings:mcpIdleClose',message:String(err?.message||err)});return null;});
+      if(st){renderMcpStatus(st);toast(m>0?t('settings.actions.aiIdleCloseSetToast',{minutes:m}):t('settings.actions.aiIdleCloseOffToast'));}
+      else toast(t('settings.actions.saveFailed'));
     };
     main.querySelector('#mcp-pick-dl')?.addEventListener('click',async()=>{
       const r=await api.mcpPickDownloadDir?.().catch(()=>null);
@@ -989,8 +994,14 @@ function wireSettingsPane(body){
         if(typeof hydrateIcons==='function')hydrateIcons(listEl);
         listEl.querySelectorAll('[data-clr-dom]').forEach(btn=>btn.onclick=async()=>{
           const dom=btn.dataset.clrDom;
-          await api.clearSiteData({domain:dom}).catch(()=>{});
-          toast(t('settings.actions.clearedDomain',{domain:dom}));loadSiteData();
+          try{
+            await api.clearSiteData({domain:dom});
+            toast(t('settings.actions.clearedDomain',{domain:dom}));
+            loadSiteData();
+          }catch(err){
+            api.reportRendererError?.({scope:'settings:clearDomainData',message:String(err?.message||err)});
+            toast(err?.message||t('settings.actions.clearFailed'));
+          }
         });
       }
     };
@@ -1004,9 +1015,15 @@ function wireSettingsPane(body){
         history:!!main.querySelector('#sd-c-hist')?.checked,
       };
       if(!opts.cookies&&!opts.cache&&!opts.storage&&!opts.history){toast(t('settings.actions.selectAtLeastOneItem'));return}
-      await api.clearSiteData(opts).catch(()=>{});
-      if(opts.history)store.history=[];
-      toast(t('settings.actions.selectedDataCleared'));loadSiteData();
+      try{
+        await api.clearSiteData(opts);
+        if(opts.history)store.history=[];
+        toast(t('settings.actions.selectedDataCleared'));
+        loadSiteData();
+      }catch(err){
+        api.reportRendererError?.({scope:'settings:clearSiteData',message:String(err?.message||err)});
+        toast(err?.message||t('settings.actions.clearFailed'));
+      }
     });
     main.querySelectorAll('[data-prule]').forEach(sel=>sel.onchange=()=>{
       store.settings.sitePermRules=Object.assign({},store.settings.sitePermRules||{});

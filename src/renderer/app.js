@@ -774,7 +774,10 @@ api.onWinFocused(payload=>{
       }
       if(W.aiPip)setAiPipMode(W,false,true);
     }
-    if(W.id!==wid)switchWinTab(W,wid,noFocus);
+    if(W.id!==wid){
+      if(!reveal&&(Date.now()-(W._lastTabSwitchAt||0)<600))return;
+      switchWinTab(W,wid,noFocus);
+    }
     if(W.minimized){
       if(reveal)showWindow(key);
       return;
@@ -889,22 +892,54 @@ api.onInAppAlert?.(d=>{
 });
 api.onMcpEvent?.(d=>{
   if(!d||!d.type)return;
-  const findAiWin=wid=>[...windows.entries()].find(([,w])=>w.kind==='web'&&w.id===wid);
+  const findAiWin=wid=>[...windows.entries()].find(([,w])=>w.kind==='web'&&!w.closing&&(w.id===wid||(w.tabs||[]).some(t=>t.id===wid)));
   const idleHudLabel=w=>((w.aiOwnerClientName||t('settings.tabs.ai'))+(w.aiAlias?' · '+w.aiAlias:'')+' · '+t('app.ai.standby'));
   if(d.type==='ai-window-opened'){
     const loc=d.location==='drawer'?'drawer':'desktop';
+    const aiSiteKey=d.url&&!String(d.url).startsWith('about:')?hostKeyOf(d.url):'';
     const existEntry=findAiWin(d.winId);
     if(existEntry){
       const [ek,ew]=existEntry;
-      if(d.url){ew.dockUrl=d.url;ew.url=d.url;}
-      if(d.title)ew.title=d.title;
+      const tabObj=(ew.tabs||[]).find(tb=>tb.id===d.winId);
+      if(tabObj){
+        if(d.url)tabObj.url=d.url;
+        if(d.title)tabObj.title=d.title;
+      }
+      if(ew.id!==d.winId&&!d.background)switchWinTab(ew,d.winId,!!ew.aiPip);
+      if(d.url){ew.dockUrl=d.url;if(ew.id===d.winId)ew.url=d.url;}
+      if(d.title&&ew.id===d.winId)ew.title=d.title;
+      if(!ew.siteKey&&aiSiteKey)ew.siteKey=aiSiteKey;
       if(d.alias!==undefined)ew.aiAlias=d.alias||'';
       if(d.ownerClientName!==undefined)ew.aiOwnerClientName=d.ownerClientName||'';
       if(d.ownerColor!==undefined)ew.aiOwnerColor=d.ownerColor||'';
       ew.aiLocation=loc;
       ew.el.classList.toggle('in-drawer',loc==='drawer');
       if(loc!=='drawer'&&ew.minimized)showWindow(ek);
-      syncWebWindows();layoutViews();renderDock();
+      renderWinTabs(ew,true);syncWebWindows();layoutViews();renderDock();
+      window.panvoAiDrawer?.syncFromWindows?.();
+      return;
+    }
+    const sameSiteEntry=(!d.forceNewWindow&&aiSiteKey)?[...windows.entries()].find(([,w])=>{
+      if(!w||w.kind!=='web'||w.closing||!w.aiManaged)return false;
+      if((w.aiOwnerClientName||'')!==(d.ownerClientName||''))return false;
+      const wKey=w.siteKey||hostKeyOf(w.url||w.dockUrl||'');
+      return !!(wKey&&wKey===aiSiteKey);
+    }):null;
+    if(sameSiteEntry){
+      const [ek,ew]=sameSiteEntry;
+      ew.tabs=Array.isArray(ew.tabs)?ew.tabs:[{id:ew.id,url:ew.url||'',title:ew.title||t('app.ai.collabWin'),favicon:''}];
+      if(!ew.tabs.some(tb=>tb.id===d.winId)){
+        ew.tabs.push({id:d.winId,url:d.url||'',title:d.title||d.url||t('app.ai.collabWin'),favicon:''});
+      }
+      if(!ew.siteKey&&aiSiteKey)ew.siteKey=aiSiteKey;
+      if(d.url)ew.dockUrl=d.url;
+      if(d.alias)ew.aiAlias=d.alias;
+      if(d.ownerColor!==undefined)ew.aiOwnerColor=d.ownerColor||'';
+      window.panvoWinElements?.registerElement?.(d.winId,ew.aiLocation||loc,{alias:d.alias||ew.aiAlias||''});
+      api.mcpSetMode?.(d.winId,ew.aiPip?'pip':'normal').catch(()=>{});
+      switchWinTab(ew,d.winId,!!ew.aiPip);
+      if(ew.aiLocation!=='drawer'&&ew.minimized)showWindow(ek);
+      renderWinTabs(ew,true);syncWebWindows();layoutViews();renderDock();
       window.panvoAiDrawer?.syncFromWindows?.();
       return;
     }
@@ -914,7 +949,7 @@ api.onMcpEvent?.(d=>{
     const normW=Math.min(1200,Math.max(760,innerWidth-48));
     const normH=Math.min(800,Math.max(520,innerHeight-140));
     const W=makeWindow(key,{title:d.title||t('app.ai.collabWin'),kind:'web',url:d.url||'about:blank',width:wantPip?initPr.width:normW,height:wantPip?initPr.height:normH,noFocus:wantPip,onOpenDone:()=>{if(W.aiPip)reflowAiPipWindows();else layoutViews();}});
-    W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=wantPip;W.pinned=false;W.dockUrl=d.url||'';
+    W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=wantPip;W.pinned=false;W.dockUrl=d.url||'';W.siteKey=aiSiteKey;
     W.aiLocation=loc;
     W.aiAlias=d.alias||'';W.aiOwnerClientName=d.ownerClientName||'';W.aiOwnerColor=d.ownerColor||'';
     W.tabs=[{id:d.winId,url:d.url||'',title:d.title||t('app.ai.collabWin'),favicon:''}];
@@ -1015,6 +1050,7 @@ api.onMcpEvent?.(d=>{
     const entry=findAiWin(d.winId);
     if(entry){
       const [ek,ew]=entry;
+      if(ew.id!==d.winId&&(ew.tabs||[]).some(tb=>tb.id===d.winId))switchWinTab(ew,d.winId,d.mode==='pip');
       const toPip=d.mode==='pip';
       setAiPipMode(ew,toPip,false);
       if(!toPip){if(ew.minimized)showWindow(ek);else focusWindow(ek);}
@@ -1023,12 +1059,19 @@ api.onMcpEvent?.(d=>{
   }
   if(d.type==='ai-window-closed'){
     const entry=findAiWin(d.winId);
-    if(entry)closeWindow(entry[0]);
-    else window.panvoAiDrawer?.onWindowClosed?.(d.winId);
+    if(entry){
+      const [ek,ew]=entry;
+      if((ew.tabs||[]).length>1)closeWinTab(ew,d.winId);
+      else closeWindow(ek);
+    }else window.panvoAiDrawer?.onWindowClosed?.(d.winId);
     return;
   }
   const revealAiWin=async(ek,ew,opts=null)=>{
     if(!ew||ew.closing)return;
+    const targetId=opts?.winId||ew.id;
+    if(targetId&&ew.id!==targetId&&(ew.tabs||[]).some(tb=>tb.id===targetId)){
+      switchWinTab(ew,targetId,false);
+    }
     const mcpOpts=opts?.takeover?{takeover:true}:null;
     if(ew.aiLocation==='drawer'){
       if(window.panvoAiDrawer?.expandFromDrawer){
@@ -1047,7 +1090,7 @@ api.onMcpEvent?.(d=>{
   };
   if(d.type==='ai-window-focus'){
     const entry=findAiWin(d.winId);
-    if(entry)revealAiWin(entry[0],entry[1]);
+    if(entry)revealAiWin(entry[0],entry[1],{winId:d.winId});
     return;
   }
   if(d.type==='ai-pip-clicked'){
@@ -1059,7 +1102,7 @@ api.onMcpEvent?.(d=>{
   }
   if(d.type==='ai-alert-reveal-win'){
     const entry=findAiWin(d.winId);
-    if(entry)revealAiWin(entry[0],entry[1],{takeover:!!d.takeover});
+    if(entry)revealAiWin(entry[0],entry[1],{winId:d.winId,takeover:!!d.takeover});
     return;
   }
   if(d.type==='eval-permission-requested'){

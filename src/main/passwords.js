@@ -216,7 +216,9 @@ function initPasswords(ctx) {
     if (ctx.pwdPromptView) ctx.pwdPromptView.setVisible(false);
   }
   function showPwdPrompt(data) {
-    if (!ctx.win || ctx.win.isDestroyed() || !ctx.pwdPromptView || !data) return;
+    if (!ctx.win || ctx.win.isDestroyed() || !data) return;
+    if (!ctx.pwdPromptView) initPwdPromptView();
+    if (!ctx.pwdPromptView) return;
     pwdPromptData = data;
     const dark = nativeTheme.shouldUseDarkColors;
     const isUpdate = data.mode === 'update';

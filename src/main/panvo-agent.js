@@ -1273,7 +1273,9 @@ function initPanvoAgent(ctx) {
 
   ipcMain.handle('agent:get-config', (e) => {
     assertAgentSender(e);
-    voiceTtsManager.refreshRemoteCatalog({ force: false }).catch(() => {});
+    voiceTtsManager.refreshRemoteCatalog({ force: false }).catch((err) => {
+      logger.warn('agent-tts', 'refreshRemoteCatalog failed', { error: String(err?.message || err).slice(0, 160) });
+    });
     return {
       ok: true,
       config: toPublicAgentConfig(getRawAgentConfig()),
@@ -1456,16 +1458,6 @@ function initPanvoAgent(ctx) {
     return { ok: Boolean(hit), session: hit };
   });
 
-  ipcMain.handle('agent:create-session', (e, title = '') => {
-    assertAgentSender(e);
-    try { ctx.mcpManager?.clearSessionToolAllows?.('panvo_agent', 'ai_panvo_agent'); } catch {}
-    const list = loadSessions();
-    const s = createSessionObj(title);
-    list.unshift(s);
-    saveSessions(list);
-    return { ok: true, session: s };
-  });
-
   ipcMain.handle('agent:delete-session', (e, sessionId) => {
     assertAgentSender(e);
     const list = loadSessions().filter(s => s && s.id !== sessionId);
@@ -1594,7 +1586,9 @@ function initPanvoAgent(ctx) {
       let pageText = '';
       try {
         pageText = String(await fwc.executeJavaScript(`String(document.body?.innerText || "").slice(0, ${maxChars})`, true) || '');
-      } catch {}
+      } catch (err) {
+        logger.warn('agent', 'feed-pages innerText read failed', { winId: item.winId, error: String(err?.message || err).slice(0, 160) });
+      }
       pages.push({
         winId: item.winId,
         url: item.url,
@@ -1635,7 +1629,9 @@ function initPanvoAgent(ctx) {
     let pageText = '';
     try {
       pageText = String(await fwc.executeJavaScript('String(document.body?.innerText || "").slice(0, 12000)', true) || '');
-    } catch {}
+    } catch (err) {
+      logger.warn('agent', 'feed-current-page innerText read failed', { winId: targetItem.winId, error: String(err?.message || err).slice(0, 160) });
+    }
     const snapshot = { winId: targetItem.winId, url: pageUrl, title: pageTitle, favicon: targetItem.favicon || String(targetEntry.favicon || ''), text: pageText, singleShot: true };
     return { ok: true, page: snapshot, snapshot };
   });
@@ -1653,7 +1649,9 @@ function initPanvoAgent(ctx) {
       if (entry.aiPip) {
         ctx.mcpManager?.setAiWindowMode?.(id, 'normal', true);
       }
-    } catch {}
+    } catch (err) {
+      logger.warn('agent', 'focus-window surface switch failed', { winId: id, error: String(err?.message || err).slice(0, 160) });
+    }
     try {
       if (ctx.win && !ctx.win.isDestroyed?.()) {
         ctx.win.show?.();

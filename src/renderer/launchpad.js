@@ -943,7 +943,85 @@ api.onStoreHealthProgress?.(({done,total,url,result})=>{
     hEl.textContent=result.status==='ok'?`${result.ms}ms`:t('store.dead');
   }
 });
+const extInstallProgress=new Map();
+let extInstallCustomId='';
+let lastStoreBody=null;
+const WSE_RING_C=2*Math.PI*13;
+function extractCwsIdClient(raw){
+  const s=String(raw||'').trim();
+  if(!s)return '';
+  if(/^[a-p]{32}$/i.test(s))return s.toLowerCase();
+  if(/chrome(?:webstore)?\.google\.com/i.test(s)){
+    const m=s.match(/(?:^|[/?&=])([a-p]{32})(?:[/?#&]|$)/i);
+    if(m)return m[1].toLowerCase();
+  }
+  return '';
+}
+function extStageLabel(prog){
+  const st=prog?.stage||'downloading';
+  if(st==='extracting')return t('store.ext.stageExtracting');
+  if(st==='loading')return t('store.ext.stageLoading');
+  return t('store.ext.stageDownloading');
+}
+function renderExtProgressRingHtml(cwsId,prog){
+  const pct=Math.max(0,Math.min(100,Math.round(Number(prog?.percent)||0)));
+  const indet=pct<=0;
+  const dashOffset=(indet?WSE_RING_C*0.72:WSE_RING_C*(1-pct/100)).toFixed(2);
+  const title=`${extStageLabel(prog)}${pct>0?' '+pct+'%':'…'}`;
+  return `<div class="wse-prog-wrap" data-ext-prog="${esc(cwsId)}" title="${esc(title)}"><div class="wse-prog-ring${indet?' indeterminate':''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><svg class="wse-prog-svg" viewBox="0 0 32 32" width="30" height="30"><circle class="wse-prog-track" cx="16" cy="16" r="13"/><circle class="wse-prog-arc" cx="16" cy="16" r="13" stroke-dasharray="${WSE_RING_C.toFixed(2)}" stroke-dashoffset="${dashOffset}"/><rect class="wse-prog-stop" x="12.5" y="12.5" width="7" height="7" rx="1.6"/></svg></div><span class="wse-prog-pct">${pct>0?pct+'%':'…'}</span></div>`;
+}
+function updateExtProgressDom(cwsId){
+  const key=String(cwsId||'').toLowerCase();
+  if(!key)return;
+  const prog=extInstallProgress.get(key);
+  const root=lastStoreBody&&lastStoreBody.isConnected?lastStoreBody:document;
+  if(prog){
+    const pct=Math.max(0,Math.min(100,Math.round(Number(prog.percent)||0)));
+    const indet=pct<=0;
+    const dashOffset=(indet?WSE_RING_C*0.72:WSE_RING_C*(1-pct/100)).toFixed(2);
+    const title=`${extStageLabel(prog)}${pct>0?' '+pct+'%':'…'}`;
+    const wraps=root.querySelectorAll(`.wse-prog-wrap[data-ext-prog="${key}"]`);
+    if(wraps.length){
+      wraps.forEach(w=>{
+        w.title=title;
+        const ring=w.querySelector('.wse-prog-ring');
+        if(ring){
+          ring.classList.toggle('indeterminate',indet);
+          ring.setAttribute('aria-valuenow',String(pct));
+        }
+        const arc=w.querySelector('.wse-prog-arc');
+        if(arc)arc.setAttribute('stroke-dashoffset',dashOffset);
+        const txt=w.querySelector('.wse-prog-pct');
+        if(txt)txt.textContent=pct>0?pct+'%':'…';
+      });
+    }else{
+      root.querySelectorAll(`[data-ext-cws="${key}"]`).forEach(btn=>{
+        const acts=btn.closest('.wse-acts');
+        if(acts)acts.innerHTML=renderExtProgressRingHtml(key,prog);
+      });
+    }
+    if(extInstallCustomId===key){
+      const cwsBtn=root.querySelector('#wse-cws-btn');
+      if(cwsBtn){cwsBtn.disabled=true;cwsBtn.textContent=title;}
+    }
+  }
+}
+api.onExtInstallProgress?.(d=>{
+  const key=String(d?.cwsId||'').toLowerCase();
+  if(!key)return;
+  if(d.stage==='done'||d.stage==='error'){
+    extInstallProgress.delete(key);
+    if(extInstallCustomId===key)extInstallCustomId='';
+    if(lastStoreBody&&lastStoreBody.isConnected&&windows.has('sys:store')&&storeCat==='浏览器插件'){ // i18n-ignore
+      renderStoreApp(lastStoreBody,false);
+    }
+    return;
+  }
+  extInstallProgress.set(key,d);
+  updateExtProgressDom(key);
+});
 async function renderStoreApp(body,forceReload=false){
+  lastStoreBody=body;
   if(!storeData||forceReload){
     if(!storeData)body.innerHTML=`<div class="wsapp-empty">${esc(t('store.loading'))}</div>`;
     const d=await api.storeData().catch(()=>({sites:[],health:{}}));
@@ -954,11 +1032,22 @@ async function renderStoreApp(body,forceReload=false){
     storeHideDead=!!d.hideDeadSites;
   }
   if(storeCat==='开源插件')storeCat='浏览器插件'; // i18n-ignore
-  const [extCatalogRaw,extCatsRaw,installedExtsRaw]=await Promise.all([
+  const [extCatalogRaw,extCatsRaw,installedExtsRaw,activeInstallsRaw]=await Promise.all([
     api.listExtCatalog?.().catch(()=>[]),
     api.listExtCategories?.().catch(()=>[]),
     api.listExtensions?.().catch(()=>[]),
+    api.getExtInstallState?.().catch(()=>[]),
   ]);
+  const serverActiveIds=new Set();
+  (Array.isArray(activeInstallsRaw)?activeInstallsRaw:[]).forEach(item=>{
+    const k=String(item?.cwsId||'').toLowerCase();
+    if(!k)return;
+    serverActiveIds.add(k);
+    extInstallProgress.set(k,item);
+  });
+  for(const k of Array.from(extInstallProgress.keys())){
+    if(!serverActiveIds.has(k))extInstallProgress.delete(k);
+  }
   const extCatalog=(Array.isArray(extCatalogRaw)?extCatalogRaw:[]).filter(x=>x&&x.source!=='github');
   const installedIconMap=new Map();
   (Array.isArray(installedExtsRaw)?installedExtsRaw:[]).forEach(x=>{
@@ -1151,7 +1240,7 @@ async function renderStoreApp(body,forceReload=false){
         <div class="wse-bar">
           <div class="wse-cws-row">
             <input id="wse-cws-in" class="wse-cws-in" placeholder="${esc(t('store.ext.cwsPlaceholder'))}">
-            <button type="button" class="wse-cws-btn" id="wse-cws-btn">${esc(t('store.ext.install'))}</button>
+            <button type="button" class="wse-cws-btn" id="wse-cws-btn">${svg('search',14)}<span>${esc(t('store.ext.searchCws'))}</span></button>
           </div>
           <div class="wse-quick-row">
             <button type="button" class="wse-qbtn" id="wse-cws-browse">${svg('external-link',12)}<span>${esc(t('store.ext.cwsBrowse'))}</span></button>
@@ -1175,9 +1264,13 @@ async function renderStoreApp(body,forceReload=false){
           const osBadge=x.openSource?`<span class="wse-tag os">${esc(t('store.ext.tagOpenSource'))}</span>`:'';
           const catBadge=x.tag?`<span class="wse-tag">${esc(x.tag)}</span>`:'';
           const verBadge=x.version?`<span class="wsapp-hdot ok">v${esc(x.version)}</span>`:'';
+          const cwsKey=String(x.cwsId||'').toLowerCase();
+          const activeProg=!x.installed&&cwsKey?extInstallProgress.get(cwsKey):null;
           const actHtml=x.installed
             ?`<span class="act added" style="pointer-events:none;cursor:default">${esc(t('store.ext.installed'))}</span><button class="act" data-ext-manage="1">${esc(t('store.ext.manage'))}</button>`
-            :`<button class="act" data-ext-act="${esc(x.id)}" data-ext-cws="${esc(x.cwsId||'')}">${esc(t('store.ext.install'))}</button>`;
+            :(activeProg
+              ?renderExtProgressRingHtml(cwsKey,activeProg)
+              :`<button class="act" data-ext-act="${esc(x.id)}" data-ext-cws="${esc(cwsKey)}">${esc(t('store.ext.install'))}</button>`);
           return `<div class="wse-card" data-ext-home="${esc(x.home||'')}">
             ${iconHtml}
             <div class="meta">
@@ -1209,23 +1302,57 @@ async function renderStoreApp(body,forceReload=false){
       const syncExtAfterAction=()=>typeof syncAllExtUiState==='function'?syncAllExtUiState():refreshAllPinnedExtBars();
       const cwsIn=scrollEl.querySelector('#wse-cws-in');
       const cwsBtn=scrollEl.querySelector('#wse-cws-btn');
-      const doCwsInstall=async()=>{
+      const resolveCwsOrigin=()=>{
+        const cwsItem=extCatalog.find(x=>x.source==='chrome-web-store'&&x.home);
+        if(cwsItem?.home){try{return new URL(cwsItem.home).origin+'/'}catch{}}
+        return ['https:','','chromewebstore'+'.google.com',''].join('/');
+      };
+      const syncCwsBtnMode=()=>{
+        if(!cwsBtn)return;
+        if(extInstallCustomId&&extInstallProgress.has(extInstallCustomId)){
+          const p=extInstallProgress.get(extInstallCustomId);
+          const pct=Math.max(0,Math.min(100,Math.round(Number(p?.percent)||0)));
+          cwsBtn.disabled=true;
+          cwsBtn.textContent=`${extStageLabel(p)}${pct>0?' '+pct+'%':'…'}`;
+          return;
+        }
+        cwsBtn.disabled=false;
+        if(extractCwsIdClient(cwsIn?.value||'')){
+          cwsBtn.innerHTML=`<span>${esc(t('store.ext.install'))}</span>`;
+        }else{
+          cwsBtn.innerHTML=`${svg('search',14)}<span>${esc(t('store.ext.searchCws'))}</span>`;
+        }
+      };
+      syncCwsBtnMode();
+      cwsIn?.addEventListener('input',syncCwsBtnMode);
+      const doCwsAction=async()=>{
         const raw=(cwsIn?.value||'').trim();
-        if(!raw){toast(t('store.ext.pastePrompt'));cwsIn?.focus();return}
-        if(cwsBtn){cwsBtn.disabled=true;cwsBtn.textContent=t('store.ext.installing')}
+        if(!raw){toast(t('store.ext.searchOrPastePrompt'));cwsIn?.focus();return}
+        const matchedId=extractCwsIdClient(raw);
+        if(!matchedId){
+          const searchUrl=resolveCwsOrigin()+'search/'+encodeURIComponent(raw);
+          openWeb(searchUrl,`${t('store.ext.cwsBrowse')} · ${raw}`,false,cwsBtn);
+          return;
+        }
+        extInstallCustomId=matchedId;
+        extInstallProgress.set(matchedId,{cwsId:matchedId,stage:'downloading',percent:0});
+        updateExtProgressDom(matchedId);
+        syncCwsBtnMode();
         const r=await api.installCwsExt?.(raw).catch(()=>null);
+        extInstallProgress.delete(matchedId);
+        if(extInstallCustomId===matchedId)extInstallCustomId='';
         if(r?.ok){
           if(cwsIn)cwsIn.value='';
           toast(t('store.ext.installedToast',{name:`${r.name}${r.version?' v'+r.version:''}`}));
           syncExtAfterAction();
-          renderStoreApp(body,false);
+          if(lastStoreBody&&lastStoreBody.isConnected&&windows.has('sys:store')&&storeCat==='浏览器插件')renderStoreApp(lastStoreBody,false); // i18n-ignore
         }else{
-          if(cwsBtn){cwsBtn.disabled=false;cwsBtn.textContent=t('store.ext.install')}
+          syncCwsBtnMode();
           toast(t('store.ext.installFailed',{error:r?.error||t('store.ext.installErrHint')}));
         }
       };
-      cwsBtn?.addEventListener('click',doCwsInstall);
-      cwsIn?.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();doCwsInstall()}});
+      cwsBtn?.addEventListener('click',doCwsAction);
+      cwsIn?.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();doCwsAction()}});
       scrollEl.querySelector('#wse-cws-browse')?.addEventListener('click',ev=>{
         const cwsItem=extCatalog.find(x=>x.source==='chrome-web-store'&&x.home);
         let cwsHome='https'+'://chromewebstore.google.com/';
@@ -1247,7 +1374,7 @@ async function renderStoreApp(body,forceReload=false){
         renderList();
       });
       scrollEl.querySelectorAll('[data-ext-home]').forEach(card=>card.onclick=e=>{
-        if(e.target.closest('button'))return;
+        if(e.target.closest('button,.wse-prog-wrap'))return;
         const home=card.dataset.extHome||'';
         if(!/^https?:\/\//i.test(home))return;
         openWeb(home,card.querySelector('.name span')?.textContent||t('store.ext.detailFallback'),false,card);
@@ -1261,16 +1388,21 @@ async function renderStoreApp(body,forceReload=false){
       scrollEl.querySelectorAll('[data-ext-act]').forEach(btn=>btn.onclick=async e=>{
         e.stopPropagation();
         const cid=btn.dataset.extAct;
-        const cwsId=btn.dataset.extCws||'';
-        btn.disabled=true;btn.textContent=t('store.ext.installing');
+        const cwsId=String(btn.dataset.extCws||'').toLowerCase();
+        const key=cwsId||String(cid||'').toLowerCase();
+        const initProg={cwsId:key,stage:'downloading',percent:0};
+        extInstallProgress.set(key,initProg);
+        const acts=btn.closest('.wse-acts');
+        if(acts)acts.innerHTML=renderExtProgressRingHtml(key,initProg);
         const r=await api.installCwsExt?.(cwsId||cid).catch(()=>null);
+        extInstallProgress.delete(key);
         if(r?.ok){
           toast(t('store.ext.installedToast',{name:`${r.name}${r.version?' v'+r.version:''}`}));
           syncExtAfterAction();
-          renderStoreApp(body,false);
+          if(lastStoreBody&&lastStoreBody.isConnected&&windows.has('sys:store')&&storeCat==='浏览器插件')renderStoreApp(lastStoreBody,false); // i18n-ignore
         }else{
-          btn.disabled=false;btn.textContent=t('store.ext.install');
           toast(t('store.ext.installFailed',{error:r?.error||t('store.ext.installErrNet')}));
+          if(lastStoreBody&&lastStoreBody.isConnected&&windows.has('sys:store')&&storeCat==='浏览器插件')renderStoreApp(lastStoreBody,false); // i18n-ignore
         }
       });
       if(typeof translateDOM==='function')translateDOM(scrollEl);

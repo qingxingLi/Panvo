@@ -230,19 +230,6 @@
     }
   }
 
-  function clampPos(left, top, host) {
-    const w = host?.offsetWidth || 396;
-    const h = host?.offsetHeight || 590;
-    const topMin = 36;
-    const bottomMargin = 8;
-    const maxL = Math.max(12, innerWidth - w - 12);
-    const maxT = Math.max(topMin, innerHeight - h - bottomMargin);
-    return {
-      left: Math.max(12, Math.min(maxL, Math.round(left))),
-      top: Math.max(topMin, Math.min(maxT, Math.round(top))),
-    };
-  }
-
   function applyWindowBounds() {
     const host = getHost();
     if (!host) return;
@@ -250,44 +237,6 @@
     host.classList.toggle('compact', state.compact);
     host.classList.toggle('running', state.running);
     renderDesktopPill();
-
-    const topMin = 36;
-    const bottomMargin = 8;
-    const maxAvailH = Math.max(380, Math.floor(innerHeight - topMin - bottomMargin));
-
-    let w;
-    let h;
-    if (state.compact) {
-      w = Math.min(340, innerWidth - 24);
-      h = 46;
-    } else if (state.tiled) {
-      w = Math.min(440, innerWidth - 24);
-      h = maxAvailH;
-    } else {
-      const baseW = state.size?.width || 396;
-      const baseH = state.size?.height || 590;
-      w = Math.max(340, Math.min(600, Math.min(baseW, innerWidth - 24)));
-      h = Math.max(420, Math.min(maxAvailH, baseH));
-    }
-
-    host.style.width = w + 'px';
-    host.style.height = h + 'px';
-
-    const dr = window.panvoAiDrawer?.getAvoidRect?.();
-    const rightAnchor = dr ? Math.max(w + 12, Math.round(dr.left) - 12) : (innerWidth - 12);
-    const defLeft = rightAnchor - w;
-    const defTop = (state.tiled && !state.compact)
-      ? topMin
-      : Math.max(topMin, Math.floor(innerHeight - h - bottomMargin));
-
-    const p = (!state.tiled && state.pos)
-      ? clampPos(state.pos.left, state.pos.top, host)
-      : { left: Math.max(12, defLeft), top: Math.max(topMin, defTop) };
-
-    host.style.left = p.left + 'px';
-    host.style.top = p.top + 'px';
-    host.style.right = 'auto';
-    host.style.bottom = 'auto';
   }
 
   function wireDragAndResize(host) {
@@ -2544,39 +2493,7 @@
     });
   }
 
-  // Main Window Host Controller (runs inside src/index.html)
-  function topbarSparkIcon() {
-    return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/></svg>';
-  }
-
-  function init() {
-    const btn = document.querySelector('#at-ai-agent');
-    if (btn) {
-      btn.innerHTML = topbarSparkIcon();
-      btn.onclick = () => toggle();
-    }
-    api.onAgentHostState?.((st) => {
-      state.enabled = Boolean(st?.enabled);
-      state.open = Boolean(st?.open);
-      document.querySelector('#at-ai-agent')?.classList.toggle('active', state.enabled);
-    });
-    api.onAgentOpenSettings?.(() => openAgentSettings());
-    api.onAgentNotifyReply?.(() => {
-      const name = state.config?.assistantName || tr('agent.title');
-      if (typeof toast === 'function') toast(tr('agent.notifyReplyReady', { name }));
-    });
-    refreshConfig().then(() => {
-      api.agentPanelAction?.('get-state');
-    }).catch(() => {});
-    document.addEventListener('pointerdown', (ev) => {
-      if (!state.open) return;
-      if (ev.target?.closest?.('#at-ai-agent')) return;
-      minimize();
-    }, true);
-  }
-
   window.panvoAgentSidebar = {
-    init,
     initPanel,
     open,
     minimize,

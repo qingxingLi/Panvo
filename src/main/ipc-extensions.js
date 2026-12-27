@@ -16,6 +16,7 @@ const {
   injectManifestKeyIfMissing,
   getSidePanelPathFromManifest,
   getLocalePriorityList,
+  extractZipBuffer,
 } = require('./cws-crx');
 const {
   isStrictlyInsideDir,
@@ -44,6 +45,18 @@ function registerExtensionsIpc(ctx) {
       }
     } catch {}
   }
+
+  const activeExtInstalls = new Map();
+  function emitExtInstallProgress(payload) {
+    try {
+      if (ctx.win && !ctx.win.isDestroyed() && ctx.win.webContents && !ctx.win.webContents.isDestroyed()) {
+        ctx.win.webContents.send('ext:install-progress', payload);
+      }
+    } catch {}
+  }
+  ipcMain.handle('ext:install-state', () => {
+    return Array.from(activeExtInstalls.values()).map(({ promise: _p, ...rest }) => rest);
+  });
 
   function resolveExtMessage(x, raw, fallback = '') {
     const str = String(raw || '').trim();
@@ -337,7 +350,12 @@ function registerExtensionsIpc(ctx) {
         if (!dir || !fs.existsSync(dir) || loadedPaths.has(path.resolve(dir))) continue;
         if (ctx.isDisabledExtPath?.(dir)) continue;
         if (hasLoadedMuse && !allowExternalMuse && isMuseDir(dir)) continue;
-        try { await extApi.loadExtension(dir, { allowFileAccess: true }); loadedPaths.add(path.resolve(dir)); } catch {}
+        try {
+          await extApi.loadExtension(dir, { allowFileAccess: true });
+          loadedPaths.add(path.resolve(dir));
+        } catch (err) {
+          logger.warn('ext', 'loadExtension failed during ext:list', { dir, error: String(err?.message || err).slice(0, 160) });
+        }
       }
     }
     const loaded = extApi && extApi.getAllExtensions
@@ -384,21 +402,6 @@ function registerExtensionsIpc(ctx) {
     const res = ctx.toggleExtPinForSite ? ctx.toggleExtPinForSite(extId, siteKey) : { ok: false, pinned: false };
     if (res?.ok) emitExtChanged('toggle-pin', extId);
     return res;
-  });
-
-  ipcMain.handle('ext:set-site-pins', (e, siteKey, extIds) => {
-    if (!siteKey) return { ok: false };
-    ctx.store.sitePrefs = ctx.store.sitePrefs || {};
-    if (extIds === null) {
-      if (ctx.store.sitePrefs[siteKey]) {
-        delete ctx.store.sitePrefs[siteKey].pinnedExtensions;
-        ctx.saveStore();
-      }
-      return { ok: true, pinnedExtensions: null };
-    }
-    const list = Array.isArray(extIds) ? [...new Set(extIds.filter(Boolean))] : [];
-    ctx.patchSitePref(siteKey, { pinnedExtensions: list });
-    return { ok: true, pinnedExtensions: list };
   });
 
   ipcMain.handle('ext:update-policy', (e, extId, patch) => {
@@ -730,62 +733,133 @@ function registerExtensionsIpc(ctx) {
     if (!extId) {
       return { ok: false, error: '请输入有效的 Chrome 应用商店链接或 32 位扩展 ID' };
     }
-    try {
-      const ses = session.fromPartition(ctx.PARTITION);
-      const crxUrl = buildCwsCrxDownloadUrl(extId, process.versions.chrome || '136.0.0.0');
-      const dlRes = await net.fetch(crxUrl, {
-        session: ses,
-        headers: {
-          'User-Agent': ctx.DESKTOP_UA || 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
-        },
-      });
-      if (!dlRes.ok || dlRes.status === 204) {
-        throw new Error(dlRes.status === 204
-          ? 'Chrome 商店未提供该扩展的可用安装包（可能已下架或暂不支持当前内核）'
-          : `Chrome 商店下载失败 HTTP ${dlRes.status}（请检查网络或代理设置）`);
-      }
-      const rawBuf = Buffer.from(await dlRes.arrayBuffer());
-      const pubKey = extractCrxPublicKey(rawBuf, extId) || KNOWN_CWS_PUBLIC_KEYS[extId] || '';
-      const zipBuf = stripCrxHeader(rawBuf);
-      const extRoot = path.join(app.getPath('userData'), 'extensions');
-      fs.mkdirSync(extRoot, { recursive: true });
-      const zipPath = path.join(extRoot, `cws-${extId}.zip`);
-      const destDir = path.join(extRoot, `cws-${extId}`);
-      fs.writeFileSync(zipPath, zipBuf);
-      try {
-        await unzipArchive(zipPath, destDir);
-      } finally {
-        try { fs.unlinkSync(zipPath); } catch {}
-      }
-      const manifestDir = findManifestDir(destDir);
-      if (!manifestDir) throw new Error('扩展包中未找到 manifest.json');
-      if (pubKey) injectManifestKeyIfMissing(manifestDir, pubKey);
-      let manifest = {};
-      try { manifest = JSON.parse(fs.readFileSync(path.join(manifestDir, 'manifest.json'), 'utf8')); } catch {}
-      const extApi = ses.extensions || ses;
-      const ext = await extApi.loadExtension(manifestDir, { allowFileAccess: true });
-      if (!ctx.store.chromeExtensions.includes(manifestDir)) {
-        ctx.store.chromeExtensions.push(manifestDir);
-        ctx.saveStore();
-      }
-      ctx.refreshNetAdBlockSessions?.();
-      emitExtChanged('install-cws', ext.id);
-      const sidePanelPath = getSidePanelPathFromManifest(manifest, manifestDir);
-      return {
-        ok: true,
-        id: ext.id,
-        cwsId: extId,
-        name: resolveExtDisplayName(ext),
-        version: ext.version || manifest.version || '',
-        path: manifestDir,
-        sidePanelPath,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        error: err?.message || 'Chrome 商店扩展安装失败（请检查网络或代理设置）',
-      };
+    if (activeExtInstalls.has(extId)) {
+      return await activeExtInstalls.get(extId).promise;
     }
+    const state = {
+      cwsId: extId,
+      stage: 'downloading',
+      percent: 0,
+      receivedBytes: 0,
+      totalBytes: 0,
+      startedAt: Date.now(),
+    };
+    const updateState = (patch) => {
+      Object.assign(state, patch);
+      const entry = activeExtInstalls.get(extId);
+      if (entry) Object.assign(entry, state);
+      emitExtInstallProgress({ ...state });
+    };
+    const runInstall = (async () => {
+      try {
+        const ses = session.fromPartition(ctx.PARTITION);
+        const crxUrl = buildCwsCrxDownloadUrl(extId, process.versions.chrome || '136.0.0.0');
+        const dlRes = await net.fetch(crxUrl, {
+          session: ses,
+          headers: {
+            'User-Agent': ctx.DESKTOP_UA || 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
+          },
+        });
+        if (!dlRes.ok || dlRes.status === 204) {
+          throw new Error(dlRes.status === 204
+            ? 'Chrome 商店未提供该扩展的可用安装包（可能已下架或暂不支持当前内核）'
+            : `Chrome 商店下载失败 HTTP ${dlRes.status}（请检查网络或代理设置）`);
+        }
+        const totalBytes = Number(dlRes.headers?.get?.('content-length') || 0) || 0;
+        updateState({ stage: 'downloading', percent: 2, receivedBytes: 0, totalBytes });
+
+        let rawBuf;
+        if (dlRes.body && typeof dlRes.body.getReader === 'function') {
+          const reader = dlRes.body.getReader();
+          const chunks = [];
+          let received = 0;
+          let lastEmit = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength) {
+              chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+              received += value.byteLength;
+              const now = Date.now();
+              if (now - lastEmit >= 80) {
+                lastEmit = now;
+                const pct = totalBytes > 0
+                  ? Math.min(72, Math.max(2, Math.round(2 + (received / totalBytes) * 70)))
+                  : Math.min(68, Math.max(2, Math.round(2 + 66 * (1 - Math.exp(-received / (1.5 * 1024 * 1024))))));
+                updateState({ stage: 'downloading', percent: pct, receivedBytes: received, totalBytes });
+              }
+            }
+          }
+          rawBuf = Buffer.concat(chunks);
+          updateState({ stage: 'downloading', percent: 72, receivedBytes: rawBuf.length, totalBytes: totalBytes || rawBuf.length });
+        } else {
+          rawBuf = Buffer.from(await dlRes.arrayBuffer());
+          updateState({ stage: 'downloading', percent: 72, receivedBytes: rawBuf.length, totalBytes: totalBytes || rawBuf.length });
+        }
+
+        const pubKey = extractCrxPublicKey(rawBuf, extId) || KNOWN_CWS_PUBLIC_KEYS[extId] || '';
+        const zipBuf = stripCrxHeader(rawBuf);
+        const extRoot = path.join(app.getPath('userData'), 'extensions');
+        fs.mkdirSync(extRoot, { recursive: true });
+        const destDir = path.join(extRoot, `cws-${extId}`);
+        updateState({ stage: 'extracting', percent: 74 });
+        try {
+          await extractZipBuffer(zipBuf, destDir, ({ done, total }) => {
+            const pct = total > 0 ? Math.min(92, Math.max(74, Math.round(74 + (done / total) * 18))) : 92;
+            updateState({ stage: 'extracting', percent: pct });
+          });
+        } catch (zipErr) {
+          if (zipErr?.code !== 'UNSUPPORTED_ZIP_METHOD') throw zipErr;
+          const zipPath = path.join(extRoot, `cws-${extId}.zip`);
+          fs.writeFileSync(zipPath, zipBuf);
+          try {
+            await unzipArchive(zipPath, destDir);
+          } finally {
+            try { fs.unlinkSync(zipPath); } catch {}
+          }
+        }
+
+        updateState({ stage: 'loading', percent: 94 });
+        const manifestDir = findManifestDir(destDir);
+        if (!manifestDir) throw new Error('扩展包中未找到 manifest.json');
+        if (pubKey) injectManifestKeyIfMissing(manifestDir, pubKey);
+        let manifest = {};
+        try { manifest = JSON.parse(fs.readFileSync(path.join(manifestDir, 'manifest.json'), 'utf8')); } catch {}
+        const extApi = ses.extensions || ses;
+        const ext = await extApi.loadExtension(manifestDir, { allowFileAccess: true });
+        ctx.wireExtCompatServiceWorkers?.();
+        setTimeout(() => ctx.wireExtCompatServiceWorkers?.(), 250);
+        if (!ctx.store.chromeExtensions.includes(manifestDir)) {
+          ctx.store.chromeExtensions.push(manifestDir);
+          ctx.saveStore();
+        }
+        ctx.refreshNetAdBlockSessions?.();
+        activeExtInstalls.delete(extId);
+        emitExtInstallProgress({ cwsId: extId, stage: 'done', percent: 100 });
+        emitExtChanged('install-cws', ext.id);
+        const sidePanelPath = getSidePanelPathFromManifest(manifest, manifestDir);
+        return {
+          ok: true,
+          id: ext.id,
+          cwsId: extId,
+          name: resolveExtDisplayName(ext),
+          version: ext.version || manifest.version || '',
+          path: manifestDir,
+          sidePanelPath,
+        };
+      } catch (err) {
+        const errMsg = err?.message || 'Chrome 商店扩展安装失败（请检查网络或代理设置）';
+        activeExtInstalls.delete(extId);
+        emitExtInstallProgress({ cwsId: extId, stage: 'error', percent: 0, error: errMsg });
+        return {
+          ok: false,
+          error: errMsg,
+        };
+      }
+    })();
+    activeExtInstalls.set(extId, { ...state, promise: runInstall });
+    emitExtInstallProgress({ ...state });
+    return await runInstall;
   });
 
   ipcMain.handle('ext:list-side-panel', () => {
@@ -989,7 +1063,11 @@ function registerExtensionsIpc(ctx) {
   function toChromeTabDetails(item, index, isActive) {
     const entry = item?.entry || item;
     const wc = entry.view.webContents;
-    const url = String(wc.getURL?.() || entry.url || '');
+    const committedUrl = String(wc.getURL?.() || '');
+    const url = committedUrl || String(entry.url || '');
+    const pendingUrl = entry.loading
+      ? String(entry.pendingUrl || (entry.url && committedUrl && entry.url !== committedUrl ? entry.url : '')).trim()
+      : '';
     return {
       id: wc.id,
       windowId: ctx.win && !ctx.win.isDestroyed() ? ctx.win.id : 1,
@@ -1000,7 +1078,7 @@ function registerExtensionsIpc(ctx) {
       pinned: false,
       incognito: Boolean(entry.incognito),
       url,
-      pendingUrl: url,
+      ...(pendingUrl ? { pendingUrl } : {}),
       title: String(wc.getTitle?.() || entry.title || ''),
       favIconUrl: String(entry.favicon || ''),
       status: entry.loading ? 'loading' : 'complete',
@@ -1035,7 +1113,6 @@ function registerExtensionsIpc(ctx) {
       pinned: false,
       incognito: false,
       url: 'about:blank',
-      pendingUrl: 'about:blank',
       title: '新标签页',
       favIconUrl: '',
       status: 'complete',
@@ -1210,13 +1287,15 @@ function registerExtensionsIpc(ctx) {
       if (!tab || !Number.isInteger(tab.id) || tab.id <= 0) {
         return { ok: false, error: 'Failed to create tab with real webContents.id' };
       }
+      ctx.logger?.info?.('ext', 'tabs-create ok', { extId, url: resolvedUrl, tabId: tab.id });
       return { ok: true, tab };
     } catch (err) {
+      ctx.logger?.warn?.('ext', 'tabs-create failed', { extId, url: resolvedUrl, error: String(err?.message || err) });
       return { ok: false, error: err?.message || 'tabs.create failed' };
     }
   }
   async function handleOpenOptions(_e, extIdRaw = '') {
-    const extId = String(extIdRaw || '').trim();
+    const extId = resolveCallerExtId(_e, extIdRaw);
     if (!extId) return { ok: false, error: 'Missing extension id' };
     try {
       const ses = session.fromPartition(ctx.PARTITION);
@@ -1229,6 +1308,7 @@ function registerExtensionsIpc(ctx) {
       if (!rawPage) return { ok: false, error: 'No options page declared' };
       const cleanPage = String(rawPage).replace(/^(?:\.\/|\/)+/, '');
       const url = `${EXT_SCHEME}${ext.id}/${cleanPage}`;
+      ctx.logger?.info?.('ext', 'open-options ok', { extId, url });
       if (ctx.win && !ctx.win.isDestroyed()) {
         ctx.win.webContents.send('open-window', { url, forceNew: true });
         setTimeout(() => { ctx.closeUnpinnedExtPopup?.(); }, 80);
@@ -1237,6 +1317,7 @@ function registerExtensionsIpc(ctx) {
       }
       return { ok: true, url };
     } catch (err) {
+      ctx.logger?.warn?.('ext', 'open-options failed', { extId, error: String(err?.message || err) });
       return { ok: false, error: err?.message || 'openOptionsPage failed' };
     }
   }
@@ -1706,17 +1787,24 @@ function registerExtensionsIpc(ctx) {
         const sw = resolveSwByVersionId(versionId);
         if (sw) wireCompatServiceWorkerIpc(sw);
       };
-      const running = typeof ses.serviceWorkers.getAllRunning === 'function' ? ses.serviceWorkers.getAllRunning() : null;
-      if (running && typeof running === 'object') {
-        for (const vid of Object.keys(running)) wireByVersionId(vid);
-      }
+      const wireAllRunningSw = () => {
+        try {
+          const running = typeof ses.serviceWorkers.getAllRunning === 'function' ? ses.serviceWorkers.getAllRunning() : null;
+          if (running && typeof running === 'object') {
+            for (const vid of Object.keys(running)) wireByVersionId(vid);
+          }
+        } catch {}
+      };
+      ctx.wireExtCompatServiceWorkers = wireAllRunningSw;
+      wireAllRunningSw();
       if (typeof ses.serviceWorkers.on === 'function') {
-        ses.serviceWorkers.on('running-status-changed', (details) => {
+        const onSwEvent = (a, b) => {
+          const details = (b && typeof b === 'object' && b.versionId != null) ? b : a;
           if (details && details.versionId != null) wireByVersionId(details.versionId);
-        });
-        ses.serviceWorkers.on('registration-completed', (details) => {
-          if (details && details.versionId != null) wireByVersionId(details.versionId);
-        });
+          wireAllRunningSw();
+        };
+        ses.serviceWorkers.on('running-status-changed', onSwEvent);
+        ses.serviceWorkers.on('registration-completed', onSwEvent);
       }
     } catch {}
   };
@@ -1741,13 +1829,18 @@ function registerExtensionsIpc(ctx) {
       const extRoot = path.join(app.getPath('userData'), 'extensions');
       fs.mkdirSync(extRoot, { recursive: true });
       const destDir = path.join(extRoot, stem);
-      const tmpZip = path.join(extRoot, stem + '.zip');
       const { zipBuf, pubKey } = extractPackageData(srcPath);
-      fs.writeFileSync(tmpZip, zipBuf);
       try {
-        await unzipArchive(tmpZip, destDir);
-      } finally {
-        try { fs.unlinkSync(tmpZip); } catch {}
+        await extractZipBuffer(zipBuf, destDir);
+      } catch (zipErr) {
+        if (zipErr?.code !== 'UNSUPPORTED_ZIP_METHOD') throw zipErr;
+        const tmpZip = path.join(extRoot, stem + '.zip');
+        fs.writeFileSync(tmpZip, zipBuf);
+        try {
+          await unzipArchive(tmpZip, destDir);
+        } finally {
+          try { fs.unlinkSync(tmpZip); } catch {}
+        }
       }
       const manifestDir = findManifestDir(destDir);
       if (!manifestDir) throw new Error('扩展包中未找到 manifest.json');
@@ -1755,6 +1848,8 @@ function registerExtensionsIpc(ctx) {
       const ses = session.fromPartition(ctx.PARTITION);
       const extApi = ses.extensions || ses;
       const ext = await extApi.loadExtension(manifestDir, { allowFileAccess: true });
+      ctx.wireExtCompatServiceWorkers?.();
+      setTimeout(() => ctx.wireExtCompatServiceWorkers?.(), 250);
       if (!ctx.store.chromeExtensions.includes(manifestDir)) { ctx.store.chromeExtensions.push(manifestDir); ctx.saveStore(); }
       ctx.refreshNetAdBlockSessions?.();
       emitExtChanged('install-zip', ext.id);

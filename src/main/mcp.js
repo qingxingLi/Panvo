@@ -2323,7 +2323,12 @@ function createMcpManager(deps) {
             reused = true;
           }
         } else if (!args.newWindow) {
-          const ownExisting = listAiWindows().find(w => w.ownerClientId === client.clientId);
+          const ownWins = listAiWindows().filter(w => w.ownerClientId === client.clientId);
+          let targetHost = '';
+          try { targetHost = new URL(targetUrl).hostname.toLowerCase().replace(/^www\./, ''); } catch {}
+          const ownExisting = (targetHost && ownWins.find(w => {
+            try { return new URL(w.url || '').hostname.toLowerCase().replace(/^www\./, '') === targetHost; } catch { return false; }
+          })) || ownWins[0];
           if (ownExisting) {
             const et = wins.get(ownExisting.winId);
             if (et && et.view && !et.view.webContents.isDestroyed()) {

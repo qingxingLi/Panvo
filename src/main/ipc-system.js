@@ -1,5 +1,5 @@
 'use strict';
-const { app, ipcMain, shell, screen, dialog, nativeTheme } = require('electron');
+const { app, ipcMain, shell, screen, dialog, nativeTheme, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -202,43 +202,6 @@ function registerSystemIpc(ctx) {
     for (const id of [...ctx.wins.keys()]) ctx.closeWin(id);
     ctx.win.webContents.reloadIgnoringCache();
   });
-  let resizeLocked = false, unlockTimer = null;
-  ipcMain.on('app:lock-resize', (e, locked) => {
-    if (!ctx.win || ctx.win.isDestroyed()) return;
-    clearTimeout(unlockTimer);
-    if (locked) {
-      resizeLocked = true;
-      ctx.win.setMaximizable(false);
-      ctx.win.setResizable(false);
-    } else {
-      unlockTimer = setTimeout(() => {
-        if (!ctx.win || ctx.win.isDestroyed()) return;
-        resizeLocked = false;
-        ctx.win.setMaximizable(true);
-        ctx.win.setResizable(true);
-      }, 350);
-    }
-  });
-  let appDragState = null;
-  ipcMain.on('app:drag', (e, phase) => {
-    if (!ctx.win || ctx.win.isDestroyed()) return;
-    if (phase === 'start') {
-      const p = screen.getCursorScreenPoint();
-      const b = ctx.win.getBounds();
-      appDragState = { px: p.x, py: p.y, wx: b.x, wy: b.y, w: b.width, h: b.height };
-    } else if (phase === 'move' && appDragState) {
-      const p = screen.getCursorScreenPoint();
-      const nx = Math.round(appDragState.wx + (p.x - appDragState.px));
-      const ny = Math.round(appDragState.wy + (p.y - appDragState.py));
-      if (process.platform === 'win32') {
-        ctx.win.setBounds({ x: nx, y: ny, width: appDragState.w, height: appDragState.h }, false);
-      } else {
-        ctx.win.setPosition(nx, ny, false);
-      }
-    } else if (phase === 'end') {
-      appDragState = null;
-    }
-  });
 
   let prevCpu = null, battCache = { at: 0, pct: null, charging: false };
   function readCpuPct() {
@@ -255,16 +218,36 @@ function registerSystemIpc(ctx) {
     return Math.max(0, Math.min(100, Math.round((1 - dIdle / dTot) * 100)));
   }
   let _battPending = null;
+  let _winNoBattery = false;
+  if (process.platform === 'win32' && powerMonitor && typeof powerMonitor.on === 'function') {
+    try { powerMonitor.on('on-battery', () => { _winNoBattery = false; battCache.at = 0; }); } catch {}
+  }
   function readBattery() {
     if (process.platform !== 'darwin' && process.platform !== 'win32') return Promise.resolve({ pct: null, charging: false });
-    if (Date.now() - battCache.at < 60e3) return Promise.resolve({ pct: battCache.pct, charging: battCache.charging });
+    const winChargingHint = () => {
+      try {
+        if (powerMonitor && typeof powerMonitor.isOnBatteryPower === 'function') {
+          return !powerMonitor.isOnBatteryPower();
+        }
+      } catch {}
+      return battCache.charging;
+    };
+    const cacheTtlMs = process.platform === 'win32' ? 180e3 : 60e3;
+    if (process.platform === 'win32' && _winNoBattery) {
+      return Promise.resolve({ pct: null, charging: false });
+    }
+    if (Date.now() - battCache.at < cacheTtlMs) {
+      const charging = process.platform === 'win32' ? winChargingHint() : battCache.charging;
+      return Promise.resolve({ pct: battCache.pct, charging });
+    }
     if (_battPending) return _battPending;
     if (process.platform === 'win32') {
       _battPending = new Promise(resolve => {
         execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Battery | Select-Object -First 1 EstimatedChargeRemaining,BatteryStatus | ConvertTo-Json -Compress'], { timeout: 2500, windowsHide: true }, (err, out) => {
           _battPending = null;
           if (err || !String(out || '').trim()) {
-            battCache = { at: Date.now(), pct: err ? battCache.pct : null, charging: err ? battCache.charging : false };
+            if (!err && !String(out || '').trim()) _winNoBattery = true;
+            battCache = { at: Date.now(), pct: err ? battCache.pct : null, charging: err ? winChargingHint() : false };
             resolve({ pct: battCache.pct, charging: battCache.charging });
             return;
           }
@@ -278,7 +261,7 @@ function registerSystemIpc(ctx) {
             resolve({ pct, charging });
           } catch {
             battCache.at = Date.now();
-            resolve({ pct: battCache.pct, charging: battCache.charging });
+            resolve({ pct: battCache.pct, charging: winChargingHint() });
           }
         });
       });
@@ -382,37 +365,43 @@ function registerSystemIpc(ctx) {
   }
   let prevNet = null, netCache = { at: 0, rxKB: 0, txKB: 0 };
   let _netPending = null;
+  function parseWinNetstatE(out) {
+    for (const rawLine of String(out || '').split(/\r?\n/)) {
+      const m = rawLine.match(/^\s*[^\d\r\n]+\s+(\d+)\s+(\d+)\s*$/);
+      if (m) {
+        const rx = Number(m[1]);
+        const tx = Number(m[2]);
+        if (Number.isFinite(rx) && Number.isFinite(tx)) return { rx, tx };
+      }
+    }
+    return null;
+  }
   function readNetStats() {
     if (process.platform !== 'darwin' && process.platform !== 'win32') return Promise.resolve(netCache);
     if (Date.now() - netCache.at < 8000) return Promise.resolve(netCache);
     if (_netPending) return _netPending;
     if (process.platform === 'win32') {
       _netPending = new Promise(resolve => {
-        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-NetAdapterStatistics | Measure-Object -Property ReceivedBytes,SentBytes -Sum) | Select-Object Property,Sum | ConvertTo-Json -Compress'], { timeout: 2500, windowsHide: true }, (err, out) => {
+        // Native netstat.exe -e finishes in ~5-15ms with zero CLR/PowerShell cold-start overhead.
+        execFile('netstat.exe', ['-e'], { timeout: 1500, windowsHide: true }, (err, out) => {
           _netPending = null;
           if (err || !String(out || '').trim()) { netCache.at = Date.now(); resolve(netCache); return; }
-          try {
-            const parsed = JSON.parse(String(out).trim());
-            const list = Array.isArray(parsed) ? parsed : [parsed];
-            let rx = 0, tx = 0;
-            for (const row of list) {
-              if (row?.Property === 'ReceivedBytes') rx = Number(row.Sum) || 0;
-              if (row?.Property === 'SentBytes') tx = Number(row.Sum) || 0;
-            }
-            const now = Date.now();
-            if (prevNet && now > prevNet.at) {
-              const dt = (now - prevNet.at) / 1000;
-              netCache = {
-                at: now,
-                rxKB: Math.max(0, Math.round((rx - prevNet.rx) / 1024 / dt)),
-                txKB: Math.max(0, Math.round((tx - prevNet.tx) / 1024 / dt)),
-              };
-            } else {
-              netCache = { at: now, rxKB: 0, txKB: 0 };
-            }
-            prevNet = { at: now, rx, tx };
-            resolve(netCache);
-          } catch { netCache.at = Date.now(); resolve(netCache); }
+          const parsed = parseWinNetstatE(out);
+          if (!parsed) { netCache.at = Date.now(); resolve(netCache); return; }
+          const { rx, tx } = parsed;
+          const now = Date.now();
+          if (prevNet && now > prevNet.at) {
+            const dt = (now - prevNet.at) / 1000;
+            netCache = {
+              at: now,
+              rxKB: Math.max(0, Math.round((rx - prevNet.rx) / 1024 / dt)),
+              txKB: Math.max(0, Math.round((tx - prevNet.tx) / 1024 / dt)),
+            };
+          } else {
+            netCache = { at: now, rxKB: 0, txKB: 0 };
+          }
+          prevNet = { at: now, rx, tx };
+          resolve(netCache);
         });
       });
       return _netPending;

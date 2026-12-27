@@ -20,6 +20,18 @@ body.ag-panel-doc.dark{
   --muted:rgba(226,232,240,.72);
   --line:rgba(255,255,255,.12);
 }
+body.ag-panel-doc.platform-win *,
+body.ag-panel-doc.platform-win *::before,
+body.ag-panel-doc.platform-win *::after{
+  backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important;
+}
+body.ag-panel-doc.platform-win #ai-agent-sidebar.ag-panel-native{
+  background:rgba(250,251,254,.98)!important;
+}
+body.ag-panel-doc.platform-win.dark #ai-agent-sidebar.ag-panel-native{
+  background:rgba(24,26,32,.98)!important;
+}
 #ai-agent-sidebar.ag-panel-native{
   position:fixed!important;inset:0!important;width:100%!important;height:100%!important;
   max-width:none!important;max-height:none!important;
@@ -950,6 +962,18 @@ body.dark .ag-avatar-edit-badge{background:#1e293b;color:#f1f5f9;border-color:rg
 @keyframes agRhLook{0%,20%,100%{transform:translateX(0)}32%,44%{transform:translateX(10px)}62%,74%{transform:translateX(-10px)}}
 @keyframes agRhSheen{0%,18%{transform:translateX(-220px) skewX(-20deg);opacity:0}26%{opacity:1}48%{transform:translateX(420px) skewX(-20deg);opacity:0}100%{transform:translateX(420px) skewX(-20deg);opacity:0}}
 @keyframes agRhSmile{0%,44%,52%,100%{transform:scaleY(1)}47.5%{transform:scaleY(1.16)}}
+/* Pause continuous decorative SVG/glow animations at idle on Windows to curb GPU/renderer redraws */
+body.platform-win .ag-rh-float,
+body.platform-win .ag-rh-tilt,
+body.platform-win .ag-rh-shadow,
+body.platform-win .ag-rh-blink,
+body.platform-win .ag-rh-look,
+body.platform-win .ag-rh-sheen,
+body.platform-win .ag-rh-smile,
+body.platform-win .ag-floating-icon-lg,
+body.platform-win .ag-welcome-glow{
+  animation:none!important;
+}
 
 .ag-floating-meta{display:flex;flex-direction:column;align-items:center;gap:4px}
 .ag-floating-acts{display:flex;align-items:center;gap:6px;margin-top:2px}

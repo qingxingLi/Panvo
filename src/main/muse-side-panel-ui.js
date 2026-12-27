@@ -123,6 +123,7 @@ function escHtml(s) {
 }
 
 function buildSidePanelShellHTML({ dark, lang, shortcut, padTop = 8, padX = 14, padBottom = 22 }) {
+  const isWin = process.platform === 'win32';
   const t = getSidePanelShellStrings(lang);
   const badge = formatMuseAccelBadge(shortcut || 'Alt+Shift+M');
   const htmlLang = normalizeShellLang(lang);
@@ -133,7 +134,7 @@ function buildSidePanelShellHTML({ dark, lang, shortcut, padTop = 8, padX = 14, 
       .shell{width:100%;height:100%;border-radius:16px;display:flex;flex-direction:column;overflow:hidden;
         background:rgba(247,248,252,.97);border:1px solid rgba(15,23,42,.24);
         box-shadow:0 12px 26px -4px rgba(15,23,42,.22),0 4px 10px -1px rgba(15,23,42,.14),0 0 0 .5px rgba(15,23,42,.12),inset 0 1px 0 rgba(255,255,255,.95);
-        backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);color:#1d1d1f}
+        ${isWin ? '' : 'backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);'}color:#1d1d1f}
       body.dark .shell{background:rgba(26,28,36,.95);border-color:rgba(255,255,255,.18);
         box-shadow:0 14px 28px -4px rgba(0,0,0,.55),0 4px 12px rgba(0,0,0,.36),0 0 0 .5px rgba(255,255,255,.08),inset 0 1px 0 rgba(255,255,255,.14);color:#f5f5f7}
       .hd{position:relative;height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 12px;flex:none;
@@ -409,6 +410,7 @@ const SIDE_PANEL_DE_INERT_JS = `(() => {
 })();`;
 
 function buildExtPopupFrameHTML({ dark, title = '', lang = 'zh-CN', padTop = 10, padX = 16, padBottom = 24, radius = 16, headerHeight = 34 } = {}) {
+  const isWin = process.platform === 'win32';
   const t = getSidePanelShellStrings(lang);
   const htmlLang = normalizeShellLang(lang);
   const safeTitle = String(title || '').trim() || t.extFallback;
@@ -420,7 +422,7 @@ function buildExtPopupFrameHTML({ dark, title = '', lang = 'zh-CN', padTop = 10,
       .frame{width:100%;height:100%;border-radius:${radius}px;display:flex;flex-direction:column;overflow:hidden;
         background:rgba(247,248,252,.97);border:1px solid rgba(15,23,42,.22);
         box-shadow:0 12px 26px -4px rgba(15,23,42,.22),0 4px 10px -1px rgba(15,23,42,.14),0 0 0 .5px rgba(15,23,42,.12),inset 0 1px 0 rgba(255,255,255,.95);
-        backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);color:#1d1d1f;
+        ${isWin ? '' : 'backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);'}color:#1d1d1f;
         opacity:0;transform:translateY(-8px) scale(.965);transform-origin:top right;
         transition:opacity .18s cubic-bezier(.22,1,.36,1),transform .2s cubic-bezier(.22,1,.36,1)}
       .frame.open{opacity:1;transform:translateY(0) scale(1)}

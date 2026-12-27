@@ -8,6 +8,7 @@ const path = require('node:path');
 let _electron = {};
 try { _electron = require('electron'); } catch {}
 const { WebContentsView, ipcMain, screen } = _electron;
+const { ORB_MARQUEE_CSS, ORB_MARQUEE_SCRIPT, rectsOverlap, clampOrbCoords, startOrbScreenDrag } = require('./orb-shared');
 
 const ORB_W = 108;
 const ORB_H = 38;
@@ -43,6 +44,7 @@ function buildRobotSvg() {
 }
 
 function buildOrbHtml() {
+  const isWin = process.platform === 'win32';
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><style>
     *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;font-family:-apple-system,"SF Pro Text","PingFang SC",sans-serif}
     html,body{width:100%;height:100%;overflow:hidden;background:transparent}
@@ -68,6 +70,11 @@ function buildOrbHtml() {
     .rh-blink{animation:blink 3.8s ease-in-out infinite;transform-origin:210px 186px}
     .rh-look{animation:look 6.4s ease-in-out infinite}
     .rh-sheen{animation:sheen 4.6s ease-in-out infinite}
+    body.platform-win .rh-float,body.platform-win .rh-blink,body.platform-win .rh-look,body.platform-win .rh-sheen{animation:none}
+    body.platform-win .pill:hover .rh-float,body.platform-win .pill.busy .rh-float,body.platform-win .pill.in-call .rh-float{animation:bob 3.2s ease-in-out infinite}
+    body.platform-win .pill:hover .rh-blink,body.platform-win .pill.busy .rh-blink,body.platform-win .pill.in-call .rh-blink{animation:blink 3.8s ease-in-out infinite}
+    body.platform-win .pill:hover .rh-look,body.platform-win .pill.busy .rh-look,body.platform-win .pill.in-call .rh-look{animation:look 6.4s ease-in-out infinite}
+    body.platform-win .pill:hover .rh-sheen,body.platform-win .pill.busy .rh-sheen,body.platform-win .pill.in-call .rh-sheen{animation:sheen 4.6s ease-in-out infinite}
     @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
     @keyframes blink{0%,44%,49%,86%,91%,100%{transform:scaleY(1)}46.5%,88.5%{transform:scaleY(.08)}}
     @keyframes look{0%,20%,100%{transform:translateX(0)}32%,44%{transform:translateX(10px)}62%,74%{transform:translateX(-10px)}}
@@ -76,13 +83,7 @@ function buildOrbHtml() {
       background:#ff3b30;color:#fff;font-size:10px;font-weight:700;line-height:12px;
       display:none;align-items:center;justify-content:center;
       border:1.5px solid rgba(58,54,48,.94);pointer-events:none;z-index:2}
-    .badge.show{display:flex}
-    .lbl{flex:1;min-width:0;font-size:12px;font-weight:500;color:#fff;letter-spacing:.01em;white-space:nowrap;overflow:hidden;position:relative}
-    .lbl-txt{display:inline-block;white-space:nowrap;transform:translateX(0);will-change:transform}
-    .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%)}
-    .pill:hover .lbl.overflow{-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%)}
-    .pill:hover .lbl.overflow .lbl-txt{animation:orb-marquee var(--marquee-dur,4s) linear infinite}
-    @keyframes orb-marquee{0%,14%{transform:translateX(0)}72%,86%{transform:translateX(calc(-1 * var(--marquee-dist,0px)))}100%{transform:translateX(0)}}
+    .badge.show{display:flex}${ORB_MARQUEE_CSS}
     .orb-wave{display:none;flex:1;min-width:0;height:22px;align-items:center;justify-content:center;gap:3px;padding:0 2px}
     .orb-wave i{display:block;width:3px;height:4px;border-radius:999px;background:#34d399;transition:height .08s linear,background-color .16s ease,opacity .16s ease}
     .pill.in-call .lbl{display:none}
@@ -91,7 +92,7 @@ function buildOrbHtml() {
     .pill.in-call.thinking .orb-wave i{background:#a78bfa}
     .pill.in-call.starting .orb-wave i{background:#94a3b8}
     .pill.in-call.muted .orb-wave i{background:#f87171;opacity:.6}
-  </style></head><body>
+  </style></head><body class="${isWin ? 'platform-win' : ''}">
     <div class="pill" id="pill">
       <div class="orb-wrap">
         <div class="orb" id="orb">${buildRobotSvg()}</div>
@@ -141,23 +142,7 @@ function buildOrbHtml() {
         pill.classList.remove('pop');
         void pill.offsetWidth;
         pill.classList.add('pop');
-      };
-      const syncOverflow = () => {
-        const dist = Math.ceil(lblTxt.scrollWidth - lbl.clientWidth);
-        const isOver = dist > 1;
-        lbl.classList.toggle('overflow', isOver);
-        if (isOver) {
-          const shift = dist + 6;
-          const dur = Math.max(3.2, Math.min(12, shift / 28 + 1.8));
-          lbl.style.setProperty('--marquee-dist', shift + 'px');
-          lbl.style.setProperty('--marquee-dur', dur.toFixed(2) + 's');
-        } else {
-          lbl.style.removeProperty('--marquee-dist');
-          lbl.style.removeProperty('--marquee-dur');
-        }
-      };
-      window.addEventListener('resize', syncOverflow);
-      document.fonts?.ready?.then(syncOverflow).catch(() => {});
+      };${ORB_MARQUEE_SCRIPT}
       window.__panvoAgentOrbUpdate = (st) => {
         if (!st) return;
         const nextName = st.name || 'Panvo';
@@ -258,35 +243,28 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
     if (isAlive(orbView) && ctx.win && !ctx.win.isDestroyed()) {
       const b = ctx.win.getContentBounds();
       const cur = orbView.getBounds();
-      const nx = Math.max(8, Math.min(Math.max(8, b.width - ORB_W - 8), Math.round(cur.x)));
-      const ny = Math.max(36, Math.min(Math.max(36, b.height - ORB_H - 16), Math.round(cur.y)));
-      saveOrbPos({ x: nx, y: ny });
-      try { orbView.setBounds({ x: nx, y: ny, width: ORB_W, height: ORB_H }); } catch {}
+      const clamped = clampOrbCoords(cur.x, cur.y, b, ORB_W, ORB_H);
+      saveOrbPos(clamped);
+      try { orbView.setBounds({ x: clamped.x, y: clamped.y, width: ORB_W, height: ORB_H }); } catch {}
     }
   }
 
   function startOrbDrag() {
     stopOrbDrag(false);
-    if (!ctx.win || ctx.win.isDestroyed() || !isAlive(orbView)) return;
-    const pt0 = screen.getCursorScreenPoint();
-    const cur = orbView.getBounds();
     orbDragged = false;
-    orbDragOrigin = { sx: pt0.x, sy: pt0.y, x: cur.x, y: cur.y };
-    orbDragTimer = setInterval(() => {
-      if (!orbDragOrigin || !ctx.win || ctx.win.isDestroyed() || !isAlive(orbView)) {
-        stopOrbDrag(false);
-        return;
-      }
-      const pt = screen.getCursorScreenPoint();
-      const dx = pt.x - orbDragOrigin.sx;
-      const dy = pt.y - orbDragOrigin.sy;
-      if (!orbDragged && Math.hypot(dx, dy) > 4) orbDragged = true;
-      if (!orbDragged) return;
-      const b = ctx.win.getContentBounds();
-      const nx = Math.max(8, Math.min(Math.max(8, b.width - ORB_W - 8), Math.round(orbDragOrigin.x + dx)));
-      const ny = Math.max(36, Math.min(Math.max(36, b.height - ORB_H - 16), Math.round(orbDragOrigin.y + dy)));
-      try { orbView.setBounds({ x: nx, y: ny, width: ORB_W, height: ORB_H }); } catch {}
-    }, 16);
+    const session = startOrbScreenDrag({
+      screen,
+      isReady: () => Boolean(ctx.win && !ctx.win.isDestroyed() && isAlive(orbView)),
+      getContentBounds: () => ctx.win.getContentBounds(),
+      getOrbView: () => (isAlive(orbView) ? orbView : null),
+      getOrbSize: () => ({ width: ORB_W, height: ORB_H }),
+      onInvalid: () => stopOrbDrag(false),
+      onDraggedState: (d) => { orbDragged = d; },
+    });
+    if (session) {
+      orbDragTimer = session.timer;
+      orbDragOrigin = session.origin;
+    }
   }
 
   function isAlive(v) {
@@ -345,10 +323,6 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       }
     } catch {}
     return rects;
-  }
-
-  function rectsOverlap(a, b, gap = 6) {
-    return !(a.x + a.width + gap <= b.x || b.x + b.width + gap <= a.x || a.y + a.height + gap <= b.y || b.y + b.height + gap <= a.y);
   }
 
   function getOrbBounds() {

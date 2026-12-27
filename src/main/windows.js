@@ -16,6 +16,7 @@ const { shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay } = require(
 const { AUDIO_THROTTLE_GRACE_MS, isTabAudioProtected } = require('./tab-sleep');
 const { resolveDefaultFontSize } = require('./sessions');
 const { createWinModWatch } = require('./win-mod-watch');
+const { initHudOverlay, formatLinkPreviewUrl, estimateLinkPreviewWidth } = require('./hud-overlay');
 
 const SRC_DIR = path.join(__dirname, '..');
 const CONNECT_TIMEOUT_MS = 15000;
@@ -192,30 +193,6 @@ function classifyWindowOpen(url, disposition, features, opts = {}) {
   return { mode: 'tab', background };
 }
 
-function formatLinkPreviewUrl(rawUrl, maxLen = 320) {
-  const raw = String(rawUrl || '').trim();
-  if (!raw) return '';
-  let display = raw;
-  if (/^https?:\/\//i.test(raw)) {
-    try { display = decodeURI(raw); } catch {}
-  }
-  display = display.replace(/[\r\n\t]+/g, ' ').trim();
-  const limit = Math.max(32, Number(maxLen) || 320);
-  if (display.length > limit) display = display.slice(0, limit - 1) + '…';
-  return display;
-}
-
-
-function estimateLinkPreviewWidth(text, maxW = 520) {
-  let w = 0;
-  for (const ch of String(text || '')) {
-    const code = ch.charCodeAt(0);
-    w += code > 255 ? 11.8 : (/[A-ZMW@]/.test(ch) ? 7.8 : 6.5);
-  }
-  const cap = Math.max(120, Math.floor(Number(maxW) || 520));
-  return Math.max(96, Math.min(cap, Math.ceil(w) + 26));
-}
-
 function initWindows(ctx) {
   const winsByWcId = new Map();
   initWinFit(ctx);
@@ -226,6 +203,64 @@ function initWindows(ctx) {
   let htmlFsApplyTimers = [];
   let htmlFsWatchTimer = null;
   let htmlFsWatchChecking = false;
+  const _overlayIdleTimers = new Map();
+  function cancelOverlayRecycle(key) {
+    const tm = _overlayIdleTimers.get(key);
+    if (tm) { clearTimeout(tm); _overlayIdleTimers.delete(key); }
+  }
+  function disposeOverlayView(key, resetFlags) {
+    cancelOverlayRecycle(key);
+    const v = ctx[key];
+    ctx[key] = null;
+    if (resetFlags) resetFlags();
+    if (!v) return;
+    try { ctx.win?.contentView?.removeChildView?.(v); } catch {}
+    try {
+      if (v.webContents && !v.webContents.isDestroyed()) v.webContents.close?.();
+    } catch (err) {
+      logger.warn('pop', 'resizePopToContent failed', { error: String(err?.message || err).slice(0, 160) });
+    }
+  }
+  function scheduleOverlayRecycle(key, delayMs, isStillHidden, resetFlags) {
+    if (process.platform !== 'win32') return;
+    cancelOverlayRecycle(key);
+    if (!ctx[key]) return;
+    const tm = setTimeout(() => {
+      _overlayIdleTimers.delete(key);
+      if (isStillHidden && !isStillHidden()) return;
+      disposeOverlayView(key, resetFlags);
+    }, delayMs);
+    tm.unref?.();
+    _overlayIdleTimers.set(key, tm);
+  }
+  ctx.cancelOverlayRecycle = cancelOverlayRecycle;
+  ctx.scheduleOverlayRecycle = scheduleOverlayRecycle;
+  initHudOverlay(ctx);
+  const { ensureHudView, hideLinkPreview, updateLinkPreview, syncHudTheme, disposeHudOverlay } = ctx;
+  const warnErr = (scope, action) => (err) => {
+    logger.warn(scope, action, { error: String(err?.message || err || '').slice(0, 160) });
+  };
+  function cancelBgThrottle(t) {
+    if (t && t._bgThrottleTimer) {
+      clearTimeout(t._bgThrottleTimer);
+      t._bgThrottleTimer = null;
+    }
+  }
+  function scheduleBgThrottle(t, delayMs = 3000) {
+    if (!t || t._closed || t.aiManaged || t.visible) return;
+    cancelBgThrottle(t);
+    const wait = Math.max(0, Number(delayMs) || 0);
+    t._bgThrottleTimer = setTimeout(() => {
+      t._bgThrottleTimer = null;
+      if (!t || t._closed || t.visible || t.aiManaged || t.sleeping) return;
+      if (isTabAudioProtected(t, Date.now(), AUDIO_THROTTLE_GRACE_MS)) return;
+      const wc = t.view?.webContents;
+      if (wc && !wc.isDestroyed()) {
+        try { wc.setBackgroundThrottling(true); } catch {}
+      }
+    }, wait);
+    t._bgThrottleTimer?.unref?.();
+  }
   function clearHtmlFsTimers() {
     for (const tm of htmlFsApplyTimers) clearTimeout(tm);
     htmlFsApplyTimers = [];
@@ -436,13 +471,16 @@ function initWindows(ctx) {
       });
       setImmediate(() => {
         if (t._closed || wc.isDestroyed() || (t._navGen || 0) !== gen) return;
-        wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+        wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(warnErr('nav', 'errorPage loadURL failed'));
       });
     };
     wc.on('did-stop-loading', () => {
       clearLoadWatch();
       t.loading = false;
-      if (process.platform !== 'win32' && !t.visible && !t.aiManaged && !isTabAudioProtected(t, Date.now(), AUDIO_THROTTLE_GRACE_MS)) { try { wc.setBackgroundThrottling(true); } catch {} }
+      if (!t.visible && !t.aiManaged && !isTabAudioProtected(t, Date.now(), AUDIO_THROTTLE_GRACE_MS)) {
+        if (process.platform === 'win32') scheduleBgThrottle(t, 3000);
+        else { try { wc.setBackgroundThrottling(true); } catch {} }
+      }
       sync();
     });
     wc.on('dom-ready', () => {
@@ -881,7 +919,7 @@ function initWindows(ctx) {
             t.loading = false; t.failedUrl = failedUrl; ctx.sendState();
             const escH = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
             const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>页面渲染异常</title><style>*{box-sizing:border-box;margin:0;font-family:-apple-system,"SF Pro Display","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}body{height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:${dark ? '#16171b' : '#f5f6f9'};color:${dark ? '#f5f5f7' : '#1d1d1f'}}.box{max-width:400px;width:100%;text-align:center;padding:32px 26px;border-radius:24px;background:${dark ? 'rgba(38,40,48,.92)' : 'rgba(255,255,255,.94)'};border:1px solid ${dark ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.08)'}}h3{font-size:17px;font-weight:600;margin-bottom:8px}p{font-size:13px;opacity:.65;line-height:1.55;margin-bottom:18px}a{display:inline-flex;align-items:center;justify-content:center;padding:9px 22px;border-radius:999px;font-size:13.5px;font-weight:600;text-decoration:none;background:${dark ? '#f5f5f7' : '#1d1d1f'};color:${dark ? '#111' : '#fff'}}</style></head><body><div class="box"><h3>页面渲染进程异常</h3><p>该网页连续崩溃已暂停自动刷新（${escH(details.reason)}），请点击下方按钮手动重新加载。</p><a href="${escH(failedUrl)}">重新加载</a></div></body></html>`;
-            wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+            wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(warnErr('renderer', 'crashPage loadURL failed'));
           }
         }
       }
@@ -1217,9 +1255,12 @@ function initWindows(ctx) {
       }
     });
     wc.on('focus', () => {
-      if (!t.visible || t._closed || t.hiddenGateway) return;
+      if (!t.visible || t._closed || t._closing || t.hiddenGateway) return;
       if (t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) return;
-      const recentClick = Date.now() - (t._lastMouseDownAt || 0) < 400;
+      const now = Date.now();
+      if (now - (t._hiddenAt || 0) < 350) return;
+      if (now - (t._focusFromRendererAt || 0) < 500) return;
+      const recentClick = now - (t._lastMouseDownAt || 0) < 400;
       if (ctx.focusedId !== id && !recentClick) return;
       if (recentClick) closePopView();
       if (ctx.chromeExts && !isMuseGatewayLocked() && !t.incognito && !t.aiManaged && !String(t.url || '').startsWith('chrome-extension://')) {
@@ -1609,7 +1650,9 @@ function initWindows(ctx) {
           winSwRegisteredAccels.add(rev);
         }
       }
-    } catch {}
+    } catch (err) {
+      logger.warn('pop', 'resizePopToContent failed', { error: String(err?.message || err).slice(0, 160) });
+    }
   }
   function stopSwitcherModWatch() {
     if (switcherModTimer) { clearInterval(switcherModTimer); switcherModTimer = null; }
@@ -1816,45 +1859,41 @@ function initWindows(ctx) {
         }
       }
     });
-    ctx.win.on('focus', () => { syncWinSwGlobal(); if (ctx.edgeView && !edgeGuideTimer) startEdgeGuideLoop(); });
+    ctx.win.on('focus', () => { syncWinSwGlobal(); if (ctx.edgeTarget && !edgeGuideTimer) startEdgeGuideLoop(); });
     ctx.win.on('close', (ev) => {
       ctx.handleWinClose?.(ev);
     });
     if (process.platform === 'win32') {
       ctx.ensureWinTray?.();
     }
-    if (process.platform === 'win32') winModWatch.warmup();
     if (process.platform === 'win32') syncWinSwGlobal();
-    app.once('will-quit', () => { unregisterWinSwGlobal(); winModWatch.dispose(); });
+    app.once?.('will-quit', () => { unregisterWinSwGlobal(); winModWatch.dispose(); });
     ctx.win.on('closed', () => {
       unregisterWinSwGlobal();
       winModWatch.dispose();
       ctx.rendererExternalUrlReady = false;
       clearHtmlFsTimers();
       stopSwitcherModWatch();
+      for (const tm of _overlayIdleTimers.values()) clearTimeout(tm);
+      _overlayIdleTimers.clear();
       ctx.resetMuseViewsOnMainClosed?.();
       if (edgeGuideTimer) { clearInterval(edgeGuideTimer); edgeGuideTimer = null; }
       ctx.flushStoreSave();
       try { teardownCmdChannelView(); } catch {}
       for (const id of [...ctx.wins.keys()]) closeWin(id);
-      if (ctx.linkPreviewHideTimer) { clearTimeout(ctx.linkPreviewHideTimer); ctx.linkPreviewHideTimer = null; }
-      if (ctx.toastTimer) { clearTimeout(ctx.toastTimer); ctx.toastTimer = null; }
-      if (ctx.toastHideTimer) { clearTimeout(ctx.toastHideTimer); ctx.toastHideTimer = null; }
+      disposeHudOverlay();
       if (ctx.museAlertTimer) { clearTimeout(ctx.museAlertTimer); ctx.museAlertTimer = null; }
       if (ctx.museAlertHideTimer) { clearTimeout(ctx.museAlertHideTimer); ctx.museAlertHideTimer = null; }
       if (ctx.museAlertNextTimer) { clearTimeout(ctx.museAlertNextTimer); ctx.museAlertNextTimer = null; }
       ctx.museAlertQueue = [];
       if (ctx.themeSweepTimer) { clearTimeout(ctx.themeSweepTimer); ctx.themeSweepTimer = null; }
       ctx.aiAlertOverlay?.reset?.();
-      for (const v of [ctx.edgeView, ctx.linkPreviewView, ctx.findView, ctx.popView, ctx.pwdPromptView, ctx.switcherView, ctx.dockTipView, ctx.toastView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView]) {
+      for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, ctx.switcherView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView]) {
         try { if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close(); } catch {}
       }
-      ctx.edgeView = null; ctx.linkPreviewView = null; ctx.findView = null; ctx.popView = null; ctx.pwdPromptView = null; ctx.switcherView = null; ctx.dockTipView = null; ctx.toastView = null; ctx.museAlertView = null; ctx.aiAlertView = null; ctx.themeSweepView = null;
-      ctx.switcherReady = false; ctx.dockTipReady = false; ctx.toastReady = false; ctx.museAlertReady = false; ctx.linkPreviewReady = false; ctx.themeSweepReady = false; ctx.switcherVisible = false; ctx.switcherArmed = false; ctx.popOpenState = null; ctx.extPopupMeta = null;
+      ctx.edgeView = null; ctx.findView = null; ctx.popView = null; ctx.pwdPromptView = null; ctx.switcherView = null; ctx.museAlertView = null; ctx.aiAlertView = null; ctx.themeSweepView = null;
+      ctx.switcherReady = false; ctx.museAlertReady = false; ctx.themeSweepReady = false; ctx.switcherVisible = false; ctx.switcherArmed = false; ctx.popOpenState = null; ctx.extPopupMeta = null;
       ctx.lastSwBoundsKey = ''; ctx.lastSwSig = '';
-      ctx.dockTipVisible = false; ctx.lastDockTipBounds = ''; ctx.lastDockTipText = ''; ctx.lastDockTipDark = null;
-      ctx.linkPreviewVisible = false; ctx.linkPreviewOwnerId = null; ctx.lastLinkPreviewBounds = ''; ctx.lastLinkPreviewText = ''; ctx.lastLinkPreviewDark = null;
-      ctx.toastVisible = false; ctx.lastToastBounds = '';
       ctx.museAlertVisible = false; ctx.lastMuseAlertPayload = null;
       ctx.themeSweepVisible = false;
       ctx.popLoadedDark = null; ctx.lastWinOrderKey = '';
@@ -1864,17 +1903,21 @@ function initWindows(ctx) {
       try { ensureCmdChannelView(); } catch {}
       setTimeout(() => {
         if (!ctx.win || ctx.win.isDestroyed()) return;
-        initPopView();
-        initFindView();
-        ctx.initPwdPromptView();
+        if (process.platform !== 'win32') {
+          initPopView();
+          initFindView();
+          ctx.initPwdPromptView();
+        }
         ensureCmdChannelView();
       }, 140);
       setTimeout(() => {
         if (!ctx.win || ctx.win.isDestroyed()) return;
-        startEdgeGuide();
-        ensureSwitcherView();
-        ensureDockTipView();
-        ensureThemeSweepView();
+        if (process.platform !== 'win32') {
+          startEdgeGuide();
+          ensureSwitcherView();
+          ensureHudView();
+          ensureThemeSweepView();
+        }
       }, 420);
     });
     ctx.win.webContents.on('input-event', (_e, ev) => {
@@ -1941,6 +1984,7 @@ function initWindows(ctx) {
     }
     ctx.findTargetId = null;
     if (ctx.findView) ctx.findView.setVisible(false);
+    scheduleOverlayRecycle('findView', 30000, () => !ctx.findTargetId);
   }
   function findHTML(dark) {
     return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
@@ -1997,11 +2041,12 @@ function initWindows(ctx) {
     ctx.popOpenState = null;
     if (ctx.popView) ctx.popView.setVisible(false);
     ctx.win?.webContents.send('pop-closed');
+    scheduleOverlayRecycle('popView', 30000, () => !ctx.popOpenState);
   }
 
   function raiseSystemOverlays() {
     if (!ctx.win || ctx.win.isDestroyed()) return;
-    const overlays = [ctx.edgeView, ctx.linkPreviewView, ctx.findView, ctx.popView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ...(ctx.getAgentOverlayViews?.() || []), ctx.switcherView, ctx.dockTipView, ctx.toastView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView].filter(Boolean);
+    const overlays = [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ...(ctx.getAgentOverlayViews?.() || []), ctx.switcherView, ctx.hudView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView].filter(Boolean);
     if (!overlays.length) return;
     const overlaySet = new Set(overlays);
     const children = ctx.win.contentView.children || [];
@@ -2140,7 +2185,9 @@ function initWindows(ctx) {
         const nh = Math.min(maxH, sh + 2);
         ctx.popView.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: nh });
       }
-    } catch {}
+    } catch (err) {
+      logger.warn('pop', 'resizePopToContent failed', { error: String(err?.message || err).slice(0, 160) });
+    }
   }
 
 
@@ -2162,8 +2209,8 @@ function initWindows(ctx) {
       </style><a href="perch://${dir}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg></a>`);
   }
   let edgeGuideTimer = null;
-  function startEdgeGuide() {
-    if (!ctx.win || ctx.win.isDestroyed()) return;
+  function ensureEdgeView() {
+    if (!ctx.win || ctx.win.isDestroyed()) return null;
     if (!ctx.edgeView) {
       ctx.edgeView = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
       ctx.edgeView.setBackgroundColor('#00000000');
@@ -2179,20 +2226,49 @@ function initWindows(ctx) {
         else if (url === 'perch://fwd') t.view.webContents.navigationHistory.goForward();
       });
     }
+    return ctx.edgeView;
+  }
+  function startEdgeGuide() {
+    if (!ctx.win || ctx.win.isDestroyed()) return;
+    ensureEdgeView();
     startEdgeGuideLoop();
   }
+  function stopEdgeGuideLoop() {
+    if (edgeGuideTimer) {
+      clearInterval(edgeGuideTimer);
+      edgeGuideTimer = null;
+    }
+  }
+  let _lastEdgePx = NaN, _lastEdgePy = NaN;
   function startEdgeGuideLoop() {
     if (edgeGuideTimer) return;
+    if (!ctx.win || ctx.win.isDestroyed() || !ctx.edgeTarget || !ctx.win.isFocused()) return;
+    const tickMs = process.platform === 'win32' ? 100 : 70;
     edgeGuideTimer = setInterval(() => {
-      if (!ctx.win || ctx.win.isDestroyed() || !ctx.edgeView || !ctx.edgeTarget || !ctx.win.isFocused()) {
-        ctx.edgeView.setVisible(false); edgeDir = null; return;
+      if (!ctx.win || ctx.win.isDestroyed() || !ctx.edgeTarget || !ctx.win.isFocused()) {
+        try { ctx.edgeView?.setVisible(false); } catch {}
+        edgeDir = null;
+        _lastEdgePx = NaN;
+        _lastEdgePy = NaN;
+        stopEdgeGuideLoop();
+        return;
       }
       const t = ctx.wins.get(ctx.edgeTarget.id);
-      if (!t) { ctx.edgeView.setVisible(false); return; }
-      const cb = ctx.win.getContentBounds(), p = screen.getCursorScreenPoint();
+      if (!t) { try { ctx.edgeView?.setVisible(false); } catch {} edgeDir = null; return; }
+      const needFocusTop = Boolean(ctx.edgeTarget.focusMode && ctx.edgeTarget.winRect && !ctx.htmlFsId);
+      const needNavEdge = Boolean(t.canBack || t.canFwd);
+      if (!needFocusTop && !needNavEdge) {
+        if (edgeDir) { try { ctx.edgeView?.setVisible(false); } catch {} edgeDir = null; }
+        return;
+      }
+      const p = screen.getCursorScreenPoint();
+      if (!needFocusTop && p.x === _lastEdgePx && p.y === _lastEdgePy) return;
+      _lastEdgePx = p.x;
+      _lastEdgePy = p.y;
+      const cb = ctx.win.getContentBounds();
       const r = ctx.edgeTarget.rect;
       const x = p.x - cb.x, y = p.y - cb.y;
-      if (ctx.edgeTarget.focusMode && ctx.edgeTarget.winRect && !ctx.htmlFsId) {
+      if (needFocusTop) {
         const wr = ctx.edgeTarget.winRect;
         const inX = x >= wr.x && x <= wr.x + wr.width;
         const nearTop = inX && y >= wr.y - 4 && y <= wr.y + 18;
@@ -2215,21 +2291,23 @@ function initWindows(ctx) {
       let dir = null;
       if (inY && x >= r.x && x < r.x + 30 && t.canBack) dir = 'back';
       if (inY && x <= r.x + r.width && x > r.x + r.width - 30 && t.canFwd) dir = 'fwd';
-      if (!dir && edgeDir) {
+      if (!dir && edgeDir && ctx.edgeView) {
         const b = ctx.edgeView.getBounds();
         const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
         if (Math.hypot(x - cx, y - cy) <= 26) dir = edgeDir;
       }
-      if (!dir) { if (edgeDir) { edgeDir = null; ctx.edgeView.setVisible(false); } return; }
+      if (!dir) { if (edgeDir) { edgeDir = null; try { ctx.edgeView?.setVisible(false); } catch {} } return; }
       if (dir !== edgeDir) {
+        const ev = ensureEdgeView();
+        if (!ev) return;
         edgeDir = dir;
-        ctx.edgeView.webContents.loadURL(edgeHTML(dir)).catch(() => {});
-        ctx.edgeView.setBounds({ x: Math.round(dir === 'back' ? r.x : r.x + r.width - 72),
+        ev.webContents.loadURL(edgeHTML(dir)).catch(warnErr('edge', 'loadURL failed'));
+        ev.setBounds({ x: Math.round(dir === 'back' ? r.x : r.x + r.width - 72),
           y: Math.round(r.y + r.height / 2 - 36), width: 72, height: 72 });
-        ctx.win.contentView.addChildView(ctx.edgeView); // 保持在网页视图之上
-        ctx.edgeView.setVisible(true);
+        ctx.win.contentView.addChildView(ev); // 保持在网页视图之上
+        ev.setVisible(true);
       }
-    }, 70);
+    }, tickMs);
   }
   function buildMenu() {
     const act = a => () => ctx.win?.webContents.send('menu-action', a);
@@ -2353,7 +2431,9 @@ function initWindows(ctx) {
         const img = nativeImage.createFromPath(p);
         if (img && !img.isEmpty()) app.dock.setIcon(img);
       }
-    } catch {}
+    } catch (err) {
+      logger.warn('pop', 'resizePopToContent failed', { error: String(err?.message || err).slice(0, 160) });
+    }
   }
   function applyNativeTheme() {
     const mode = ctx.store?.settings?.theme || 'system';
@@ -2363,10 +2443,7 @@ function initWindows(ctx) {
     syncViewsBackground(dark);
     ctx.syncMuseTheme?.(dark);
     ctx.aiAlertOverlay?.syncTheme?.();
-    if (ctx.linkPreviewView && ctx.linkPreviewReady && !ctx.linkPreviewView.webContents.isDestroyed() && ctx.lastLinkPreviewDark !== dark) {
-      ctx.lastLinkPreviewDark = dark;
-      ctx.linkPreviewView.webContents.executeJavaScript(`window.__setLinkPreviewDark && window.__setLinkPreviewDark(${dark ? 'true' : 'false'})`).catch(() => {});
-    }
+    syncHudTheme(dark);
     if (ctx._lastSyncedThemeDark !== dark) {
       const animateSweep = ctx._lastSyncedThemeDark !== undefined;
       ctx._lastSyncedThemeDark = dark;
@@ -2513,83 +2590,11 @@ function initWindows(ctx) {
       };
     </script></body></html>`;
     ctx.switcherView.webContents.once('did-finish-load', () => { ctx.switcherReady = true; });
-    ctx.switcherView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+    ctx.switcherView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(warnErr('overlay', 'switcherView loadURL failed'));
     return ctx.switcherView;
   }
 
-  function ensureDockTipView() {
-    if (!ctx.win || ctx.win.isDestroyed()) return null;
-    if (ctx.dockTipView) return ctx.dockTipView;
-    ctx.dockTipView = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
-    ctx.dockTipView.setBackgroundColor('#00000000');
-    ctx.win.contentView.addChildView(ctx.dockTipView);
-    ctx.dockTipView.setVisible(false);
-    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-      *{box-sizing:border-box;margin:0;padding:0;user-select:none}
-      html,body{width:100%;height:100%;overflow:hidden;background:transparent;display:flex;align-items:flex-end;justify-content:center;padding-bottom:8px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
-      #tip{position:relative;max-width:calc(100% - 16px);padding:5px 12px;border-radius:8px;font-size:12px;font-weight:500;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-        background:rgba(255,255,255,.94);color:#1d1d1f;border:1px solid rgba(0,0,0,.1);box-shadow:0 6px 18px rgba(0,0,0,.16)}
-      #tip::after{content:"";position:absolute;top:100%;left:50%;transform:translateX(-50%);border:5px solid transparent;border-top-color:rgba(255,255,255,.94);filter:drop-shadow(0 1px 0 rgba(0,0,0,.08))}
-      body.dark #tip{background:rgba(36,38,46,.95);color:#f5f5f7;border-color:rgba(255,255,255,.16);box-shadow:0 8px 22px rgba(0,0,0,.42)}
-      body.dark #tip::after{border-top-color:rgba(36,38,46,.95);filter:drop-shadow(0 1px 0 rgba(255,255,255,.14))}
-    </style></head><body><div id="tip"></div><script>
-      window.__setDockTip = (text, dark) => {
-        document.body.classList.toggle('dark', !!dark);
-        const el = document.getElementById('tip');
-        if (el) el.textContent = String(text || '');
-      };
-    </script></body></html>`;
-    ctx.dockTipView.webContents.once('did-finish-load', () => { ctx.dockTipReady = true; });
-    ctx.dockTipView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
-    return ctx.dockTipView;
-  }
-  function estimateDockTipWidth(text) {
-    let w = 0;
-    for (const ch of String(text || '')) {
-      const code = ch.charCodeAt(0);
-      w += code > 255 ? 12.6 : (/[A-ZMW@]/.test(ch) ? 8.6 : 7.2);
-    }
-    return Math.max(56, Math.min(300, Math.ceil(w) + 46));
-  }
-  function ensureToastView() {
-    if (!ctx.win || ctx.win.isDestroyed()) return null;
-    if (ctx.toastView) return ctx.toastView;
-    ctx.toastView = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
-    ctx.toastView.setBackgroundColor('#00000000');
-    ctx.win.contentView.addChildView(ctx.toastView);
-    ctx.toastView.setVisible(false);
-    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-      *{box-sizing:border-box;margin:0;padding:0;user-select:none}
-      html,body{width:100%;height:100%;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
-      #t{max-width:calc(100% - 28px);padding:10px 22px;border-radius:999px;font-size:13.5px;font-weight:500;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-        background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(242,245,250,.90));color:#1d1d1f;border:1px solid rgba(20,24,40,.11);
-        box-shadow:0 12px 30px rgba(24,30,52,.18),0 3px 10px rgba(24,30,52,.08),inset 0 1px 0 rgba(255,255,255,.98);
-        opacity:0;transform:translateY(10px) scale(.94);transition:opacity .2s ease,transform .32s cubic-bezier(.22,1.32,.36,1)}
-      #t.show{opacity:1;transform:translateY(0) scale(1)}
-      body.dark #t{background:linear-gradient(180deg,rgba(46,48,58,.94),rgba(30,32,40,.92));color:#f5f5f7;border-color:rgba(255,255,255,.16);
-        box-shadow:0 14px 36px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.2)}
-    </style></head><body><div id="t"></div><script>
-      window.__setToast = (text, dark, show) => {
-        document.body.classList.toggle('dark', !!dark);
-        const el = document.getElementById('t');
-        if (!el) return;
-        if (typeof text === 'string') el.textContent = text;
-        if (show) { el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); }
-        else el.classList.remove('show');
-      };
-    </script></body></html>`;
-    ctx.toastView.webContents.once('did-finish-load', () => { ctx.toastReady = true; });
-    ctx.toastView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
-    return ctx.toastView;
-  }
-  function estimateToastWidth(text) {
-    let w = 0;
-    for (const ch of String(text || '')) {
-      const code = ch.charCodeAt(0);
-      w += code > 255 ? 14.2 : (/[A-ZMW@]/.test(ch) ? 9.5 : 8.0);
-    }
-    return Math.max(108, Math.min(540, Math.ceil(w) + 84));
-  }
+
 
   // macOS-style notification banner geometry:
   // Outer WebContentsView canvas includes generous transparent padding so drop shadow fades naturally
@@ -2613,7 +2618,9 @@ function initWindows(ctx) {
       const x = Math.max(0, Math.round(cw - w + (MUSE_ALERT_PAD_X - 14)));
       const y = Math.max(0, 40 - MUSE_ALERT_PAD_TOP);
       ctx.museAlertView.setBounds({ x, y, width: w, height: MUSE_ALERT_H });
-    } catch {}
+    } catch (err) {
+      logger.warn('pop', 'resizePopToContent failed', { error: String(err?.message || err).slice(0, 160) });
+    }
   }
   function pushMuseAlertToDom(payload) {
     if (!ctx.museAlertView || !ctx.museAlertView.webContents || ctx.museAlertView.webContents.isDestroyed()) return;
@@ -2687,7 +2694,9 @@ function initWindows(ctx) {
           try { ctx.museAlertView?.setVisible(false); } catch {}
         }, 230);
       }
-    } catch {}
+    } catch (err) {
+      logger.warn('pop', 'resizePopToContent failed', { error: String(err?.message || err).slice(0, 160) });
+    }
   }
   function ensureMuseAlertView() {
     if (!ctx.win || ctx.win.isDestroyed()) return null;
@@ -2699,14 +2708,15 @@ function initWindows(ctx) {
     ctx.museAlertReady = false;
     ctx.museAlertQueue = [];
     ctx.museAlertHover = false;
+    const isWinAlert = process.platform === 'win32';
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>
       *{box-sizing:border-box;margin:0;padding:0;user-select:none}
       html,body{width:100%;height:100%;overflow:hidden;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
       #stage{position:relative;width:100%;height:100%;padding:${MUSE_ALERT_PAD_TOP}px ${MUSE_ALERT_PAD_X}px ${MUSE_ALERT_PAD_BOTTOM}px;pointer-events:none}
       .card{position:absolute;left:${MUSE_ALERT_PAD_X}px;right:${MUSE_ALERT_PAD_X}px;top:${MUSE_ALERT_PAD_TOP}px;height:${MUSE_ALERT_CARD_H}px;
         pointer-events:auto;cursor:pointer;display:flex;align-items:center;gap:11px;padding:10px 14px;border-radius:18px;
-        background:rgba(246,247,251,.78);
-        backdrop-filter:blur(34px) saturate(1.9);-webkit-backdrop-filter:blur(34px) saturate(1.9);
+        background:${isWinAlert ? 'rgba(248,249,253,.96)' : 'rgba(246,247,251,.78)'};
+        ${isWinAlert ? '' : 'backdrop-filter:blur(34px) saturate(1.9);-webkit-backdrop-filter:blur(34px) saturate(1.9);'}
         border:0.5px solid rgba(255,255,255,.72);
         box-shadow:0 10px 26px rgba(0,0,0,.15),0 2px 6px rgba(0,0,0,.07),0 0 0 0.5px rgba(0,0,0,.06),inset 0 0.5px 0 rgba(255,255,255,.92);
         opacity:0;transform:translate3d(42px,0,0) scale(.96);
@@ -2715,7 +2725,7 @@ function initWindows(ctx) {
       .card.exit{opacity:0;transform:translate3d(38px,0,0) scale(.95);pointer-events:none;
         transition:transform .19s cubic-bezier(.4,0,1,1),opacity .16s ease}
       .card:active{transform:translate3d(0,0,0) scale(.985)}
-      body.dark .card{background:rgba(36,38,46,.80);
+      body.dark .card{background:${isWinAlert ? 'rgba(34,36,44,.96)' : 'rgba(36,38,46,.80)'};
         border-color:rgba(255,255,255,.18);
         box-shadow:0 12px 30px rgba(0,0,0,.46),0 2px 8px rgba(0,0,0,.28),0 0 0 0.5px rgba(0,0,0,.35),inset 0 0.5px 0 rgba(255,255,255,.16)}
       .close-x{position:absolute;top:-6px;left:-6px;width:20px;height:20px;border-radius:50%;border:0.5px solid rgba(0,0,0,.10);
@@ -2867,7 +2877,7 @@ function initWindows(ctx) {
       ctx.museAlertReady = true;
       if (ctx.museAlertVisible && ctx.lastMuseAlertPayload) pushMuseAlertToDom(ctx.lastMuseAlertPayload);
     });
-    awc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+    awc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(warnErr('overlay', 'museAlertView loadURL failed'));
     return ctx.museAlertView;
   }
   function showMuseAlertOverlay(payload) {
@@ -2892,120 +2902,11 @@ function initWindows(ctx) {
     return { ok };
   }
 
-  function ensureLinkPreviewView() {
-    if (!ctx.win || ctx.win.isDestroyed()) return null;
-    if (ctx.linkPreviewView) return ctx.linkPreviewView;
-    ctx.linkPreviewView = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
-    ctx.linkPreviewView.setBackgroundColor('#00000000');
-    if (ctx.linkPreviewView.setBorderRadius) ctx.linkPreviewView.setBorderRadius(7);
-    ctx.win.contentView.addChildView(ctx.linkPreviewView);
-    ctx.linkPreviewView.setVisible(false);
-    raiseSystemOverlays();
-    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-      *{box-sizing:border-box;margin:0;padding:0;user-select:none}
-      html,body{width:100%;height:100%;overflow:hidden;background:transparent;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
-      #lp{width:100%;height:100%;display:flex;align-items:center;padding:0 9px;border-radius:7px;font-size:11.5px;font-weight:500;line-height:1;
-        background:rgba(255,255,255,.94);color:#2c2c2e;border:1px solid rgba(0,0,0,.1);box-shadow:0 3px 10px rgba(0,0,0,.12)}
-      #lp span{display:block;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      body.dark #lp{background:rgba(34,36,44,.95);color:#e5e5ea;border-color:rgba(255,255,255,.15);box-shadow:0 4px 14px rgba(0,0,0,.38)}
-    </style></head><body><div id="lp"><span id="txt"></span></div><script>
-      window.__setLinkPreview = (text, dark) => {
-        document.body.classList.toggle('dark', !!dark);
-        const el = document.getElementById('txt');
-        if (el) el.textContent = String(text || '');
-      };
-      window.__setLinkPreviewDark = (dark) => {
-        document.body.classList.toggle('dark', !!dark);
-      };
-    </script></body></html>`;
-    ctx.linkPreviewView.webContents.once('did-finish-load', () => {
-      ctx.linkPreviewReady = true;
-      if (ctx.linkPreviewVisible && ctx.lastLinkPreviewText && ctx.linkPreviewView && !ctx.linkPreviewView.webContents.isDestroyed()) {
-        const dark = ctx.lastLinkPreviewDark !== null && ctx.lastLinkPreviewDark !== undefined ? !!ctx.lastLinkPreviewDark : nativeTheme.shouldUseDarkColors;
-        ctx.linkPreviewView.webContents.executeJavaScript(`window.__setLinkPreview && window.__setLinkPreview(${JSON.stringify(ctx.lastLinkPreviewText)}, ${dark ? 'true' : 'false'})`).catch(() => {});
-      }
-    });
-    ctx.linkPreviewView.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
-    return ctx.linkPreviewView;
-  }
-  function hideLinkPreview(immediate = true, ownerId = null) {
-    if (ownerId !== null && ctx.linkPreviewOwnerId !== ownerId) return;
-    if (ctx.linkPreviewHideTimer) { clearTimeout(ctx.linkPreviewHideTimer); ctx.linkPreviewHideTimer = null; }
-    if (!immediate) {
-      ctx.linkPreviewHideTimer = setTimeout(() => {
-        ctx.linkPreviewHideTimer = null;
-        hideLinkPreview(true, ownerId);
-      }, 60);
-      ctx.linkPreviewHideTimer?.unref?.();
-      return;
-    }
-    ctx.linkPreviewOwnerId = null;
-    ctx.linkPreviewVisible = false;
-    ctx.lastLinkPreviewText = '';
-    ctx.lastLinkPreviewBounds = '';
-    try { ctx.linkPreviewView?.setVisible(false); } catch {}
-  }
-  function updateLinkPreview(id, rawUrl) {
-    const t = ctx.wins.get(id);
-    const display = formatLinkPreviewUrl(rawUrl);
-    if (!display) {
-      if (ctx.linkPreviewOwnerId === id) hideLinkPreview(false, id);
-      return;
-    }
-    if (!t || t._closed || t._closing || !t.visible || !t.bounds || !ctx.win || ctx.win.isDestroyed()) {
-      if (ctx.linkPreviewOwnerId === id) hideLinkPreview(true, id);
-      return;
-    }
-    if (t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) return;
-    if (ctx.viewsHidden || !ctx.win.isFocused() || ctx.popOpenState || ctx.switcherVisible) {
-      hideLinkPreview(true);
-      return;
-    }
-    if (ctx.linkPreviewHideTimer) { clearTimeout(ctx.linkPreviewHideTimer); ctx.linkPreviewHideTimer = null; }
-    const b = t.bounds;
-    if (b.width < 160 || b.height < 80) { hideLinkPreview(true); return; }
-    const lv = ensureLinkPreviewView();
-    if (!lv || lv.webContents.isDestroyed()) return;
-    const cb = ctx.win.getContentBounds();
-    const padX = 8, padY = 6, h = 26;
-    const maxW = Math.min(520, Math.max(140, Math.floor(b.width * 0.58)));
-    const w = Math.min(Math.max(80, b.width - padX * 2), estimateLinkPreviewWidth(display, maxW));
-    let x = b.x + padX;
-    const y = Math.max(b.y + 4, b.y + b.height - h - padY);
-    try {
-      const p = screen.getCursorScreenPoint();
-      const rx = p.x - cb.x, ry = p.y - cb.y;
-      if (rx >= x - 12 && rx <= x + w + 16 && ry >= y - 14 && ry <= b.y + b.height + 6) {
-        const altX = b.x + b.width - w - padX;
-        if (altX > x + 24) x = altX;
-      }
-    } catch {}
-    const cx = Math.round(Math.max(4, Math.min(cb.width - w - 4, x)));
-    const cy = Math.round(Math.max(4, Math.min(cb.height - h - 4, y)));
-    const cw = Math.round(Math.max(80, Math.min(cb.width - 8, w)));
-    const bKey = `${cx},${cy},${cw},${h}`;
-    if (bKey !== ctx.lastLinkPreviewBounds) {
-      ctx.lastLinkPreviewBounds = bKey;
-      try { lv.setBounds({ x: cx, y: cy, width: cw, height: h }); } catch {}
-    }
-    const dark = nativeTheme.shouldUseDarkColors;
-    if (display !== ctx.lastLinkPreviewText || dark !== ctx.lastLinkPreviewDark) {
-      ctx.lastLinkPreviewText = display;
-      ctx.lastLinkPreviewDark = dark;
-      if (ctx.linkPreviewReady) {
-        lv.webContents.executeJavaScript(`window.__setLinkPreview && window.__setLinkPreview(${JSON.stringify(display)}, ${dark ? 'true' : 'false'})`).catch(() => {});
-      }
-    }
-    ctx.linkPreviewOwnerId = id;
-    if (!ctx.linkPreviewVisible) {
-      ctx.linkPreviewVisible = true;
-      raiseSystemOverlays();
-      try { lv.setVisible(true); } catch {}
-    }
-  }
+
 
   function ensureThemeSweepView() {
     if (!ctx.win || ctx.win.isDestroyed()) return null;
+    cancelOverlayRecycle('themeSweepView');
     if (ctx.themeSweepView && !ctx.themeSweepView.webContents.isDestroyed()) return ctx.themeSweepView;
     ctx.themeSweepReady = false;
     ctx.themeSweepVisible = false;
@@ -3156,7 +3057,7 @@ function initWindows(ctx) {
       };
     </script></body></html>`;
     wc.once('did-finish-load', () => { ctx.themeSweepReady = true; });
-    wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+    wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(warnErr('overlay', 'themeSweepView loadURL failed'));
     return ctx.themeSweepView;
   }
   function stopThemeSweep() {
@@ -3171,6 +3072,10 @@ function initWindows(ctx) {
     } catch {}
     try { sv.setVisible(false); } catch {}
     try { sv.setBounds({ x: 0, y: 0, width: 0, height: 0 }); } catch {}
+    scheduleOverlayRecycle('themeSweepView', 15000, () => !ctx.themeSweepVisible, () => {
+      ctx.themeSweepReady = false;
+      ctx.themeSweepVisible = false;
+    });
   }
   function playThemeSweep(payload = {}) {
     if (!ctx.win || ctx.win.isDestroyed()) return { ok: false };
@@ -3192,15 +3097,16 @@ function initWindows(ctx) {
       ctx.themeSweepTimer?.unref?.();
       sv.webContents.executeJavaScript(`Boolean(window.__playThemeSweep && window.__playThemeSweep(${JSON.stringify(cfg)}))`)
         .then(started => { if (!started) stopThemeSweep(); })
-        .catch(() => { stopThemeSweep(); });
+        .catch((err) => { warnErr('overlay', 'playThemeSweep failed')(err); stopThemeSweep(); });
       return { ok: true };
-    } catch {
+    } catch (err) {
+      warnErr('overlay', 'playThemeSweep error')(err);
       stopThemeSweep();
       return { ok: false };
     }
   }
 
-  Object.assign(ctx, { winsByWcId, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, markTabHiddenGateway, closeWin, reloadWinContents, setZoom, createWindow, openDevToolsForWebContents, syncDevToolsExtensions, buildDevToolsExtensionInfos, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureDockTipView, estimateDockTipWidth, ensureToastView, estimateToastWidth, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, hideLinkPreview, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep, matchAccelerator });
+  Object.assign(ctx, { winsByWcId, cancelBgThrottle, scheduleBgThrottle, cancelOverlayRecycle, scheduleOverlayRecycle, startEdgeGuideLoop, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, markTabHiddenGateway, closeWin, reloadWinContents, setZoom, createWindow, openDevToolsForWebContents, syncDevToolsExtensions, buildDevToolsExtensionInfos, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep, matchAccelerator });
 }
 
 module.exports = { initWindows, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml, classifyWindowOpen, formatLinkPreviewUrl, estimateLinkPreviewWidth, shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay, createMuseUnreadTracker, diffMuseAppendedMessages };

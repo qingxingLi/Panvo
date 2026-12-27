@@ -135,7 +135,8 @@ body.dark .ws-fcard-cat{background:rgba(56,189,248,.16);color:#60c5ff}
 .wse-cws-in{flex:1;min-width:200px;height:36px;padding:0 13px;border-radius:12px;border:1px solid rgba(15,23,42,.09);background:var(--card);color:var(--ink);font-size:12.5px;outline:0;transition:border-color .15s,box-shadow .15s,background .15s}
 body.dark .wse-cws-in{border-color:rgba(255,255,255,.08);background:rgba(255,255,255,.055)}
 .wse-cws-in:focus{border-color:rgba(0,122,255,.55);box-shadow:0 0 0 3px rgba(0,122,255,.14)}
-.wse-cws-btn{height:36px;padding:0 18px;border-radius:999px;border:0;background:#007aff;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;flex:none;transition:background .14s,transform .12s}
+.wse-cws-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;height:36px;padding:0 18px;border-radius:999px;border:0;background:#007aff;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;flex:none;transition:background .14s,transform .12s}
+.wse-cws-btn svg{flex:none}
 .wse-cws-btn:hover{background:#0066d6}
 .wse-cws-btn:active{transform:scale(.96)}
 .wse-cws-btn:disabled{opacity:.6;cursor:wait}
@@ -173,6 +174,20 @@ body.dark .wse-tag.os{background:rgba(52,211,153,.18);color:#34d399}
 .wse-tag.cws{background:rgba(0,122,255,.1);color:#007aff}
 body.dark .wse-tag.cws{background:rgba(96,165,250,.18);color:#60a5fa}
 .wse-acts{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none;margin-top:2px}
+.wse-prog-wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:36px;padding:1px 2px;cursor:default;user-select:none}
+.wse-prog-ring{width:30px;height:30px;position:relative;display:flex;align-items:center;justify-content:center}
+.wse-prog-svg{display:block;width:30px;height:30px}
+.wse-prog-track{fill:none;stroke:rgba(0,122,255,.16);stroke-width:2.6}
+.wse-prog-arc{fill:none;stroke:#007aff;stroke-width:2.6;stroke-linecap:round;transform:rotate(-90deg);transform-origin:16px 16px;transition:stroke-dashoffset .18s ease-out}
+.wse-prog-stop{fill:#007aff}
+.wse-prog-pct{font-size:10px;line-height:1.1;font-weight:600;color:#007aff;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.wse-prog-ring.indeterminate .wse-prog-svg{animation:wseSpin 1s linear infinite}
+.wse-prog-ring.indeterminate .wse-prog-arc{transition:none}
+@keyframes wseSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+body.dark .wse-prog-track{stroke:rgba(96,197,255,.2)}
+body.dark .wse-prog-arc{stroke:#38bdf8}
+body.dark .wse-prog-stop{fill:#38bdf8}
+body.dark .wse-prog-pct{color:#60c5ff}
 .wsapp-card .act,.wse-card .act,.ws-fcard .act{flex:none;padding:5px 13px;border-radius:999px;border:0;font-size:12px;font-weight:600;cursor:pointer;
  background:rgba(0,122,255,.12);color:#007aff;transition:background .14s,color .14s,transform .14s;white-space:nowrap}
 .wsapp-card .act:hover,.wse-card .act:hover,.ws-fcard .act:hover{background:#007aff;color:#fff}

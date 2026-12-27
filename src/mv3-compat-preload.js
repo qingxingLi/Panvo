@@ -499,7 +499,15 @@
                 const resolved = new URL(s, location.href).href;
                 if (/^(?:https?:|chrome-extension:)\/\//i.test(resolved)) {
                   const extId = resolveExtId();
-                  invoke('ext:tabs-create', { extId, url: resolved, active: true }).catch(() => {});
+                  invoke('ext:tabs-create', { extId, url: resolved, active: true })
+                    .then((res) => {
+                      if (!res || !res.ok) {
+                        try { origWinOpen(resolved, target || '_blank', features); } catch {}
+                      }
+                    })
+                    .catch(() => {
+                      try { origWinOpen(resolved, target || '_blank', features); } catch {}
+                    });
                   return { closed: false, focus() {}, blur() {}, close() { this.closed = true; } };
                 }
               } catch {}
@@ -1209,6 +1217,23 @@
           Object.defineProperty(navigator, 'languages', { get: () => Object.freeze(buildAcceptLangs()), configurable: true });
         } catch {}
       }
+    } else if (isExtFrameCtx && typeof navigator !== 'undefined') {
+      try {
+        const readLiveLang = () => String(
+          (typeof bridge.readEnvLang === 'function' ? bridge.readEnvLang() : '')
+          || liveUiLang
+          || (typeof chromeObj.i18n?.getUILanguage === 'function' ? chromeObj.i18n.getUILanguage() : '')
+          || 'zh-CN'
+        ).trim();
+        const buildLangs = () => {
+          const p = readLiveLang();
+          const b = p.split('-')[0];
+          if (p.toLowerCase().startsWith('zh')) return Object.freeze([...new Set([p, b, 'en-US', 'en'])]);
+          return Object.freeze([...new Set([p, b].filter(Boolean))]);
+        };
+        Object.defineProperty(navigator, 'language', { get: readLiveLang, configurable: true });
+        Object.defineProperty(navigator, 'languages', { get: buildLangs, configurable: true });
+      } catch {}
     }
 
     // Pitfall guard #4: chrome.runtime missing MV3 methods & lifecycle events (onInstalled / onStartup)

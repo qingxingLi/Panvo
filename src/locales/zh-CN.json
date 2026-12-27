@@ -2060,7 +2060,12 @@
     "manageExported": "已导出 {count} 个网站到 JSON",
     "ext": {
       "count": "{count} 个扩展",
-      "cwsPlaceholder": "粘贴 Chrome 应用商店链接或 32 位 ID 直接安装…",
+      "cwsPlaceholder": "搜索 Chrome 商店插件，或粘贴商店链接 / 32 位 ID 直接安装…",
+      "searchCws": "搜索",
+      "searchOrPastePrompt": "请输入插件关键词搜索，或粘贴 Chrome 商店链接 / 32 位 ID",
+      "stageDownloading": "正在下载",
+      "stageExtracting": "正在解压",
+      "stageLoading": "正在加载",
       "install": "安装",
       "installing": "安装中…",
       "installed": "已安装",
