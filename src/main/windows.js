@@ -1765,22 +1765,42 @@ function initWindows(ctx) {
   function createWindow() {
     const isWin = process.platform === 'win32';
     const isMac = process.platform === 'darwin';
-    const winIconIco = path.join(SRC_DIR, '..', 'build', 'icon.ico');
-    const winIconFallback = path.join(SRC_DIR, 'app-icon-light.png');
+    let winIcon;
+    if (isWin) {
+      const iconCandidates = [
+        path.join(SRC_DIR, '..', 'build', 'icon.ico'),
+        path.join(SRC_DIR, 'app-icon-win.png'),
+        path.join(SRC_DIR, 'app-icon-light.png'),
+      ];
+      for (const p of iconCandidates) {
+        try {
+          if (fs.existsSync(p)) {
+            const img = nativeImage.createFromPath(p);
+            if (img && !img.isEmpty()) { winIcon = img; break; }
+          }
+        } catch {}
+      }
+      if (!winIcon) {
+        winIcon = iconCandidates.find(p => fs.existsSync(p)) || iconCandidates[0];
+      }
+    }
     ctx.win = new BrowserWindow({
       width: 1440, height: 900, minWidth: 900, minHeight: 600,
       title: 'Panvo',
       titleBarStyle: (isMac || isWin) ? 'hidden' : 'default',
       autoHideMenuBar: !isMac,
       ...(isMac ? { trafficLightPosition: { x: 14, y: 10 } } : {}),
-      ...(isWin ? { icon: fs.existsSync(winIconIco) ? winIconIco : winIconFallback } : {}),
+      ...(isWin && winIcon ? { icon: winIcon } : {}),
       roundedCorners: true,
       hasShadow: true,
       fullscreenable: true,
       backgroundColor: nativeTheme.shouldUseDarkColors ? '#111216' : '#e8ecf2',
       webPreferences: { preload: path.join(SRC_DIR, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
-    if (isWin) { try { ctx.win.setMenuBarVisibility(false); } catch {} }
+    if (isWin) {
+      try { ctx.win.setMenuBarVisibility(false); } catch {}
+      if (winIcon) { try { ctx.win.setIcon(winIcon); } catch {} }
+    }
     ctx.win.webContents.on('will-navigate', (ev, navUrl) => {
       try {
         const u = new URL(navUrl);

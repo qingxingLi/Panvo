@@ -85,6 +85,7 @@ function getWinTrayCopy(lang) {
 function resolveWinTrayIcon(electronNativeImage = nativeImage) {
   const candidates = [
     path.join(SRC_DIR, '..', 'build', 'icon.ico'),
+    path.join(SRC_DIR, 'app-icon-win.png'),
     path.join(SRC_DIR, 'app-icon-light.png'),
   ];
   for (const p of candidates) {

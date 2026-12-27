@@ -260,12 +260,24 @@ test('build: build/icon.ico is a valid multi-resolution ICO file', () => {
   assert.equal(buf.readUInt16LE(2), 1, 'ICO type = 1');
   const count = buf.readUInt16LE(4);
   assert.ok(count >= 1, 'ICO has at least 1 image');
-  const firstOffset = buf.readUInt32LE(6 + 12);
-  assert.deepEqual(
-    buf.subarray(firstOffset, firstOffset + 4),
-    Buffer.from([0x89, 0x50, 0x4e, 0x47]),
-    'first ICO frame is valid PNG'
-  );
+  for (let i = 0; i < count; i++) {
+    const dirOff = 6 + i * 16;
+    const w = buf[dirOff] || 256;
+    const h = buf[dirOff + 1] || 256;
+    const dataOffset = buf.readUInt32LE(dirOff + 12);
+    if (w < 256 && h < 256) {
+      assert.equal(buf.readUInt32LE(dataOffset), 40, `ICO ${w}x${h} frame must be BITMAPINFOHEADER DIB`);
+      assert.equal(buf.readInt32LE(dataOffset + 4), w, `ICO ${w}x${h} DIB width`);
+      assert.equal(buf.readInt32LE(dataOffset + 8), h * 2, `ICO ${w}x${h} DIB height (XOR + AND)`);
+      assert.equal(buf.readUInt16LE(dataOffset + 14), 32, `ICO ${w}x${h} DIB 32-bit BGRA`);
+    } else {
+      assert.deepEqual(
+        buf.subarray(dataOffset, dataOffset + 4),
+        Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+        `ICO ${w}x${h} frame is valid PNG`
+      );
+    }
+  }
 });
 
 test('build: Windows NSIS installer uses UTF-8 BOM, PerMonitorV2 DPI, APP_VI_VERSION, Microsoft YaHei UI font, and INPUTCHARSET UTF8', () => {
