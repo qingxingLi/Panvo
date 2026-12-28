@@ -41,6 +41,7 @@
     attachedPage: null,
     attachedPages: [],
     attachedFiles: [],
+    workspaceFolders: [],
     quotedText: '',
     running: false,
     stopping: false,
@@ -52,6 +53,7 @@
     liveStepsOpen: false,
     liveThinkOpen: undefined,
     liveTakeover: null,
+    liveApproval: null,
     liveText: '',
     liveError: '',
     editingMsgIdx: -1,
@@ -240,18 +242,35 @@
   }
 
   function wireDragAndResize(host) {
-    const head = host?.querySelector('.ag-head');
-    if (head && head.dataset.dragWired !== '1') {
-      head.dataset.dragWired = '1';
+    const dragTargets = [
+      host?.querySelector('.ag-head'),
+      host?.querySelector('.ag-muse-hero-strip'),
+      host?.querySelector('.ag-sessions-hd'),
+    ].filter(Boolean);
+    if (dragTargets.length && host.dataset.dragWired !== '1') {
+      host.dataset.dragWired = '1';
       let dragging = false;
-      head.addEventListener('pointerdown', (ev) => {
+      const INTERACTIVE_SEL = 'button, select, input, textarea, option, a, .ag-light, .ag-circle-btn, .ag-icon-btn, .ag-sel-close';
+      const onDragPointerDown = (ev) => {
         if (ev.button !== 0) return;
-        if (ev.target.closest('button, select, input, option, .ag-light')) return;
-        if (state.tiled && !state.compact) return;
+        if (ev.target?.closest?.(INTERACTIVE_SEL)) return;
         dragging = true;
         host.classList.add('dragging');
         api.agentPanelAction?.('drag-start');
-      });
+      };
+      const onDragDblClick = (ev) => {
+        if (ev.target?.closest?.(INTERACTIVE_SEL)) return;
+        api.agentPanelAction?.('tile');
+      };
+      for (const el of dragTargets) {
+        el.addEventListener('pointerdown', onDragPointerDown);
+        el.addEventListener('dblclick', onDragDblClick);
+      }
+      const heroStrip = host.querySelector('.ag-muse-hero-strip');
+      heroStrip?.addEventListener('wheel', (ev) => {
+        const msgBox = host.querySelector('.ag-messages');
+        if (msgBox && ev.deltaY) msgBox.scrollTop += ev.deltaY;
+      }, { passive: true });
       const endDrag = () => {
         if (!dragging) return;
         dragging = false;
@@ -270,10 +289,6 @@
       window.addEventListener('pointercancel', endDrag);
       window.addEventListener('blur', endDrag);
       window.addEventListener('keydown', cancelDrag, true);
-      head.addEventListener('dblclick', (ev) => {
-        if (ev.target.closest('button, select, input, .ag-light')) return;
-        api.agentPanelAction?.('tile');
-      });
     }
 
     host.querySelectorAll('.ag-rsz[data-ag-rsz]').forEach((rszHandle) => {
@@ -633,6 +648,7 @@
     }
     const chainSlot = liveEl.querySelector('.ag-live-chain-slot');
     const takeoverSlot = liveEl.querySelector('.ag-live-takeover-slot');
+    const approvalSlot = liveEl.querySelector('.ag-live-approval-slot');
     const thinkSlot = liveEl.querySelector('.ag-live-think-slot');
     const bodySlot = liveEl.querySelector('.ag-live-body-slot');
     if (chainSlot && thinkSlot && bodySlot && typeof ui().renderStreamingParts === 'function') {
@@ -641,6 +657,9 @@
         patchThoughtChainInPlace(chainSlot, parts.chainHtml);
         if (takeoverSlot && takeoverSlot.innerHTML !== (parts.takeoverHtml || '')) {
           takeoverSlot.innerHTML = parts.takeoverHtml || '';
+        }
+        if (approvalSlot && approvalSlot.innerHTML !== (parts.approvalHtml || '')) {
+          approvalSlot.innerHTML = parts.approvalHtml || '';
         }
       }
       if (textChanged) {
@@ -761,6 +780,19 @@
     state.attachedPage = state.attachedPages[0] || null;
   }
 
+  function syncWorkspaceFolders(folders, persist = true) {
+    const next = Array.isArray(folders)
+      ? [...new Set(folders.map(x => String(x || '').trim()).filter(Boolean))]
+      : [];
+    state.workspaceFolders = next;
+    if (persist && state.currentSessionId) {
+      api.agentSetSessionFolders?.({
+        sessionId: state.currentSessionId,
+        folders: next,
+      }).catch(() => null);
+    }
+  }
+
   function renderSenderArea() {
     const host = getHost();
     if (!host) return;
@@ -817,6 +849,22 @@
 
     const feedBtn = host.querySelector('#ag-feed-btn');
     if (feedBtn) feedBtn.classList.toggle('active', state.attachedPages.length > 0 || Boolean(state.attachedPage));
+
+    const folderBtn = host.querySelector('#ag-folder-btn');
+    if (folderBtn) {
+      const folders = Array.isArray(state.workspaceFolders) ? state.workspaceFolders : [];
+      folderBtn.classList.toggle('active', folders.length > 0);
+      const lbl = folderBtn.querySelector('.ag-folder-btn-lbl');
+      if (lbl) {
+        const base = (p) => window.PanvoAgentInputs?.folderBasenameFromPath?.(p) || p;
+        if (!folders.length) lbl.textContent = tr('agent.folderBtn');
+        else if (folders.length === 1) lbl.textContent = base(folders[0]);
+        else lbl.textContent = `${base(folders[0])} +${folders.length - 1}`;
+      }
+      folderBtn.title = folders.length
+        ? `${tr('agent.folderCountTitle', { count: folders.length })}\n${folders.join('\n')}`
+        : tr('agent.folderBtnTitle');
+    }
 
     syncSendButtonState();
   }
@@ -946,6 +994,7 @@
     state.stopping = false;
     state.activeRunId = '';
     state.liveTakeover = null;
+    state.liveApproval = null;
     if (state.turnFinalizedSeq !== state.turnSeq) {
       state.turnFinalizedSeq = state.turnSeq;
       const nextIdx = state.messages.length;
@@ -1107,6 +1156,7 @@
         size: f.size,
         ...(f.text ? { text: f.text } : {}),
         ...(f.dataUrl ? { dataUrl: f.dataUrl } : {}),
+        ...(f.thumbUrl ? { thumbUrl: f.thumbUrl } : {}),
       })),
       ts: Date.now(),
     });
@@ -1118,6 +1168,7 @@
     state.liveStepsOpen = false;
     state.liveThinkOpen = undefined;
     state.liveTakeover = null;
+    state.liveApproval = null;
     state.liveText = '';
     state.liveError = '';
     renderHeaderAndStatus();
@@ -1131,6 +1182,7 @@
       attachedPage: pages[0] || null,
       attachedPages: pages,
       attachedFiles: files,
+      workspaceFolders: state.workspaceFolders,
       voiceCallActive: Boolean(state.voiceCall?.active),
     }).catch(err => ({ ok: false, error: err?.message || 'Unknown error' }));
 
@@ -1256,6 +1308,7 @@
         hit.winId = ev.winId ?? hit.winId;
         hit.brief = ev.brief || '';
         hit.error = ev.error || '';
+        if (ev.approvalDecision) hit.approvalDecision = ev.approvalDecision;
         hit.durationMs = ev.durationMs;
       }
       updateStreamingBubble({ stepsChanged: true, textChanged: false });
@@ -1273,6 +1326,18 @@
       if (state.running && !state.stopping) {
         updateStreamingBubble({ stepsChanged: true, textChanged: false });
       }
+    } else if (ev.type === 'exec_approval_requested' || ev.type === 'mcp_approval_requested') {
+      if (state.running && !state.stopping) {
+        state.liveApproval = { ...ev, resolving: false };
+        updateStreamingBubble({ stepsChanged: true, textChanged: false });
+      }
+    } else if (ev.type === 'exec_approval_resolved' || ev.type === 'mcp_approval_resolved') {
+      if (!state.liveApproval || !ev.approvalId || state.liveApproval.approvalId === ev.approvalId) {
+        state.liveApproval = null;
+        if (state.running && !state.stopping) {
+          updateStreamingBubble({ stepsChanged: true, textChanged: false });
+        }
+      }
     } else if (ev.type === 'stopped') {
       forceFinalizeStoppedTurn(state.turnSeq);
     } else if (ev.type === 'manual_takeover_completed') {
@@ -1289,6 +1354,7 @@
       state.running = false;
       state.stopping = false;
       state.liveTakeover = null;
+      state.liveApproval = null;
       if (voiceCtrl?.getState?.()?.mode !== 'call') {
         state.unreadCount += 1;
         renderDesktopPill();
@@ -1308,7 +1374,9 @@
     state.openThinkMap = {};
     syncAttachedPages([]);
     state.attachedFiles = [];
+    syncWorkspaceFolders([], false);
     state.liveTakeover = null;
+    state.liveApproval = null;
     state.editingMsgIdx = -1;
     state.editingDraft = '';
     state.historyOpen = false;
@@ -1384,9 +1452,13 @@
               <button type="button" class="ag-voice-end" id="ag-voice-end">${escHtml(tr('agent.voiceEndBtn'))}</button>
             </div>
             <div class="ag-float-actions">
-              <div class="ag-page-picker-wrap" style="position:relative;">
+              <div class="ag-page-picker-wrap">
                 <button type="button" class="ag-tool-btn ag-float-pill" id="ag-feed-btn" title="${escHtml(tr('agent.feedPageTitle'))}">${U.uiIcon('page')}<span>${escHtml(tr('agent.feedPage'))}</span></button>
-                <div class="ag-upload-pop" id="ag-page-picker-pop" style="width:260px;left:0;right:auto;padding:6px;"></div>
+                <div class="ag-upload-pop" id="ag-page-picker-pop" style="width:260px;max-width:100%;left:0;right:auto;padding:6px;"></div>
+              </div>
+              <div class="ag-folder-picker-wrap">
+                <button type="button" class="ag-tool-btn ag-float-pill ag-folder-pill" id="ag-folder-btn" title="${escHtml(tr('agent.folderBtnTitle'))}">${U.uiIcon('folder')}<span class="ag-folder-btn-lbl">${escHtml(tr('agent.folderBtn'))}</span><span class="ag-folder-btn-chev">${U.uiIcon('chevronDown')}</span></button>
+                <div class="ag-folder-pop" id="ag-folder-picker-pop"></div>
               </div>
             </div>
             <div class="ag-queued-bar" id="ag-queued-bar"></div>
@@ -1484,6 +1556,7 @@
       if (state.currentSessionId === sid) {
         state.currentSessionId = '';
         state.messages = [];
+        syncWorkspaceFolders([], false);
       }
       await refreshSessions();
       renderBody();
@@ -1569,6 +1642,7 @@
       if (res?.ok && res.session) {
         state.currentSessionId = res.session.id;
         state.messages = Array.isArray(res.session.messages) ? res.session.messages : [];
+        syncWorkspaceFolders(Array.isArray(res.session.workspaceFolders) ? res.session.workspaceFolders : [], false);
         state.openStepsMap = {};
         state.openThinkMap = {};
         state.historyOpen = false;
@@ -1687,6 +1761,7 @@
           state.sessions = [];
           state.currentSessionId = '';
           state.messages = [];
+          syncWorkspaceFolders([], false);
           state.openStepsMap = {};
           state.openThinkMap = {};
           state.pinnedSessionIds.clear();
@@ -1712,6 +1787,7 @@
             if (state.currentSessionId === id) {
               state.currentSessionId = '';
               state.messages = [];
+              syncWorkspaceFolders([], false);
               state.openStepsMap = {};
               state.openThinkMap = {};
             }
@@ -1762,6 +1838,28 @@
       onConfirm: (pages) => {
         syncAttachedPages(pages);
         renderSenderArea();
+      },
+      onToast: (msg) => { if (typeof toast === 'function') toast(msg); },
+    });
+
+    const folderBtnEl = host.querySelector('#ag-folder-btn');
+    const folderPicker = window.PanvoAgentInputs?.createFolderPicker?.({
+      popEl: host.querySelector('#ag-folder-picker-pop'),
+      api,
+      ui,
+      tr,
+      escHtml,
+      getSelectedFolders: () => state.workspaceFolders,
+      onChange: (nextFolders) => {
+        syncWorkspaceFolders(nextFolders, true);
+        renderSenderArea();
+        if (nextFolders.length > 0 && state.config && !state.config.localExecEnabled && !state._folderExecHintShown) {
+          state._folderExecHintShown = true;
+          if (typeof toast === 'function') toast(tr('agent.folderLocalExecOffHint'));
+        }
+      },
+      onToggleOpen: (isOpen) => {
+        folderBtnEl?.classList.toggle('open', Boolean(isOpen));
       },
       onToast: (msg) => { if (typeof toast === 'function') toast(msg); },
     });
@@ -1818,6 +1916,7 @@
     host.querySelector('#ag-upload-btn')?.addEventListener('click', (ev) => {
       ev.stopPropagation();
       pagePicker?.close();
+      folderPicker?.close();
       uploadPop?.classList.toggle('open');
     });
     uploadPop?.addEventListener('click', (ev) => {
@@ -1840,6 +1939,7 @@
     document.addEventListener('click', (ev) => {
       if (!ev.target?.closest?.('.ag-upload-wrap')) closeUploadPop();
       if (!ev.target?.closest?.('.ag-page-picker-wrap')) pagePicker?.close();
+      if (!ev.target?.closest?.('.ag-folder-picker-wrap')) folderPicker?.close();
       if (!ev.target?.closest?.('#ag-slash-pop') && ev.target !== input) slashCtrl?.close();
       if (!ev.target?.closest?.('#ag-sess-ctx')) hideSessCtx();
     });
@@ -1847,6 +1947,7 @@
       if (ev.key === 'Escape') {
         closeUploadPop();
         pagePicker?.close();
+        folderPicker?.close();
         slashCtrl?.close();
         hideSessCtx();
         closeClearConfirm();
@@ -1856,8 +1957,15 @@
     host.querySelector('#ag-feed-btn')?.addEventListener('click', (ev) => {
       ev.stopPropagation();
       closeUploadPop();
+      folderPicker?.close();
       if (pagePicker) pagePicker.toggle();
       else handleFeedCurrentPage(false);
+    });
+    folderBtnEl?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      closeUploadPop();
+      pagePicker?.close();
+      folderPicker?.toggle();
     });
     host.querySelector('#ag-send-btn')?.addEventListener('click', () => handleSendOrStop());
 
@@ -1893,6 +2001,31 @@
           if (state.liveTakeover) state.liveTakeover.resolving = false;
           updateStreamingBubble({ stepsChanged: true, textChanged: false });
           if (typeof toast === 'function') toast(tr('agent.takeoverResolveFailed'));
+        }
+        return;
+      }
+
+      const execActBtn = ev.target?.closest?.('[data-ag-exec-act]');
+      if (execActBtn && state.liveApproval) {
+        ev.preventDefault();
+        const decision = execActBtn.dataset.agExecAct || 'deny';
+        const isMcp = state.liveApproval.source === 'mcp';
+        const approvalId = state.liveApproval.approvalId;
+        const opts = isMcp && decision === 'allow_timed'
+          ? { durationSec: Math.round((state.liveApproval.ttlMs || 300000) / 1000) }
+          : undefined;
+        state.liveApproval.resolving = true;
+        updateStreamingBubble({ stepsChanged: true, textChanged: false });
+        const res = isMcp
+          ? await api.agentResolveMcpApproval?.({ approvalId, decision, opts }).catch(() => null)
+          : await api.agentResolveExecApproval?.({ approvalId, decision }).catch(() => null);
+        if (res?.ok) {
+          state.liveApproval = null;
+          updateStreamingBubble({ stepsChanged: true, textChanged: false });
+        } else {
+          if (state.liveApproval) state.liveApproval.resolving = false;
+          updateStreamingBubble({ stepsChanged: true, textChanged: false });
+          if (typeof toast === 'function') toast(tr('agent.execResolveFailed'));
         }
         return;
       }
@@ -1944,6 +2077,64 @@
         if (!inp) return;
         inp.value = spec.text;
         handleSendOrStop();
+        return;
+      }
+
+      const localPathBtn = ev.target?.closest?.('[data-ag-local-path]');
+      if (localPathBtn) {
+        ev.preventDefault();
+        const targetPath = localPathBtn.dataset.agLocalPath || '';
+        if (!targetPath || typeof api.agentOpenLocalPath !== 'function') return;
+        const reveal = Boolean(ev.altKey || ev.metaKey || ev.ctrlKey);
+        localPathBtn.classList.add('is-opening');
+        try {
+          const res = await api.agentOpenLocalPath({
+            path: targetPath,
+            reveal,
+            workspaceFolders: state.workspaceFolders,
+          });
+          if (res?.ok) {
+            if (res.mode === 'reveal' && res.isExec && typeof toast === 'function') {
+              toast(tr('agent.localPathRevealedExec'));
+            }
+          } else if (typeof toast === 'function') {
+            const code = res?.errorCode || '';
+            if (code === 'not_found') toast(tr('agent.localPathNotFound'));
+            else if (code === 'blocked') toast(tr('agent.localPathBlocked'));
+            else toast(tr('agent.localPathOpenFailed'));
+          }
+        } catch {
+          if (typeof toast === 'function') toast(tr('agent.localPathOpenFailed'));
+        } finally {
+          localPathBtn.classList.remove('is-opening');
+        }
+        return;
+      }
+
+      const imgPreviewBtn = ev.target?.closest?.('[data-ag-img-preview]');
+      if (imgPreviewBtn) {
+        const src = imgPreviewBtn.dataset.agImgPreview || '';
+        if (!src || !/^data:image\//i.test(src)) return;
+        const name = imgPreviewBtn.dataset.agImgName || '';
+        const existing = host.querySelector('.ag-img-lightbox');
+        if (existing) existing.remove();
+        const lb = document.createElement('div');
+        lb.className = 'ag-img-lightbox';
+        lb.innerHTML = `<div class="ag-img-lightbox-inner">` +
+          `<img class="ag-img-lightbox-img" src="${escHtml(src)}" alt="${escHtml(name)}">` +
+          `${name ? `<div class="ag-img-lightbox-cap">${escHtml(name)}</div>` : ''}` +
+          `<button type="button" class="ag-img-lightbox-close" title="${escHtml(tr('agent.imagePreviewClose'))}">${ui().uiIcon('close')}</button>` +
+        `</div>`;
+        const closeLb = () => {
+          lb.remove();
+          document.removeEventListener('keydown', onEsc);
+        };
+        const onEsc = (kev) => { if (kev.key === 'Escape') closeLb(); };
+        lb.addEventListener('click', (lev) => {
+          if (lev.target === lb || lev.target?.closest?.('.ag-img-lightbox-close')) closeLb();
+        });
+        document.addEventListener('keydown', onEsc);
+        host.appendChild(lb);
         return;
       }
 

@@ -105,6 +105,7 @@ const DEFAULT_AGENT_CONFIG = {
   memoryEnabled: true,
   streamingEffect: true,
   autoAttachPage: false,
+  localExecEnabled: false,
   voiceAutoSpeak: false,
   voiceAutoSend: true,
   voiceRate: 1.05,
@@ -198,6 +199,7 @@ function normalizeAgentConfig(raw = {}) {
   const memoryEnabled = src.memoryEnabled !== undefined ? Boolean(src.memoryEnabled) : DEFAULT_AGENT_CONFIG.memoryEnabled;
   const streamingEffect = src.streamingEffect !== undefined ? Boolean(src.streamingEffect) : DEFAULT_AGENT_CONFIG.streamingEffect;
   const autoAttachPage = src.autoAttachPage !== undefined ? Boolean(src.autoAttachPage) : DEFAULT_AGENT_CONFIG.autoAttachPage;
+  const localExecEnabled = src.localExecEnabled !== undefined ? Boolean(src.localExecEnabled) : DEFAULT_AGENT_CONFIG.localExecEnabled;
   const voiceAutoSpeak = src.voiceAutoSpeak !== undefined ? Boolean(src.voiceAutoSpeak) : DEFAULT_AGENT_CONFIG.voiceAutoSpeak;
   const voiceAutoSend = src.voiceAutoSend !== undefined ? Boolean(src.voiceAutoSend) : DEFAULT_AGENT_CONFIG.voiceAutoSend;
   const rawRate = Number(src.voiceRate);
@@ -247,6 +249,7 @@ function normalizeAgentConfig(raw = {}) {
     memoryEnabled,
     streamingEffect,
     autoAttachPage,
+    localExecEnabled,
     voiceAutoSpeak,
     voiceAutoSend,
     voiceRate,
@@ -284,6 +287,7 @@ function toPublicAgentConfig(raw = {}) {
     memoryEnabled: cfg.memoryEnabled,
     streamingEffect: cfg.streamingEffect,
     autoAttachPage: cfg.autoAttachPage,
+    localExecEnabled: cfg.localExecEnabled,
     voiceAutoSpeak: cfg.voiceAutoSpeak,
     voiceAutoSend: cfg.voiceAutoSend,
     voiceRate: cfg.voiceRate,
@@ -378,6 +382,15 @@ function classifyProviderError(status, bodyText = '', err = null) {
   }
   if (status === 402 || status === 429 || low.includes('insufficient_balance') || low.includes('insufficient_quota') || low.includes('balance') || low.includes('quota') || low.includes('credit') || low.includes('rate_limit')) {
     return { errorCode: 'quota', message: `账户余额不足或触发限流（HTTP ${status}）` };
+  }
+  if (
+    (status === 400 || status === 422) &&
+    /(?:image_url|unknown variant [`'"]?image_url|does not support image|image input|not a vision|vision.*not support|multimodal.*not support|unsupported.*image)/i.test(raw)
+  ) {
+    return {
+      errorCode: 'vision_unsupported',
+      message: `当前模型不支持识图（HTTP ${status}），请切换支持视觉的模型（如 GPT-4o / Claude / Gemini / Qwen-VL）后重试`,
+    };
   }
   if (status === 404 || low.includes('model_not_found') || low.includes('does not exist') || low.includes('not found')) {
     return { errorCode: 'model', message: `模型名称或接口路径不存在（HTTP ${status}）` };

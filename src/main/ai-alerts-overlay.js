@@ -7,7 +7,7 @@ const { WebContentsView, nativeTheme } = require('electron');
 
 const SRC_DIR = path.join(__dirname, '..');
 const LOCALES_DIR = path.join(SRC_DIR, 'locales');
-const PANEL_W = 368;
+const PANEL_W = 384;
 const MAX_CARDS = 3;
 const TOP_MARGIN = 52;
 const RIGHT_MARGIN = 16;
@@ -76,38 +76,47 @@ function buildOverlayHTML() {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 6px 8px 12px 8px;
+    padding: 6px 8px 14px 8px;
   }
   .card {
     position: relative;
-    border-radius: 18px;
-    padding: 13px 14px 12px;
-    background: ${isWin ? 'rgba(252, 253, 255, 0.96)' : 'rgba(252, 253, 255, 0.88)'};
-    ${isWin ? '' : 'backdrop-filter: blur(28px) saturate(185%);\n    -webkit-backdrop-filter: blur(28px) saturate(185%);'}
-    border: 1px solid rgba(255, 255, 255, 0.85);
+    border-radius: 20px;
+    padding: 14px 15px 13px;
+    background: ${isWin ? 'rgba(255, 255, 255, 0.96)' : 'linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(246, 248, 252, 0.86))'};
+    ${isWin ? '' : 'backdrop-filter: blur(32px) saturate(190%);\n    -webkit-backdrop-filter: blur(32px) saturate(190%);'}
+    border: 1px solid rgba(255, 255, 255, 0.92);
     box-shadow:
-      0 14px 34px rgba(15, 23, 42, 0.16),
-      0 2px 8px rgba(15, 23, 42, 0.06),
-      inset 0 1px 0 rgba(255, 255, 255, 0.92),
+      0 18px 46px rgba(15, 23, 42, 0.16),
+      0 3px 10px rgba(15, 23, 42, 0.06),
+      inset 0 1px 0 rgba(255, 255, 255, 0.98),
       0 0 0 0.5px rgba(15, 23, 42, 0.08);
-    color: #0f172a;
+    color: #111114;
     animation: cardIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   body.dark .card {
-    background: ${isWin ? 'rgba(28, 30, 38, 0.96)' : 'rgba(28, 30, 38, 0.88)'};
-    border-color: rgba(255, 255, 255, 0.14);
+    background: ${isWin ? 'rgba(30, 33, 42, 0.96)' : 'linear-gradient(180deg, rgba(42, 46, 58, 0.90), rgba(28, 31, 40, 0.86))'};
+    border-color: rgba(255, 255, 255, 0.13);
     box-shadow:
-      0 16px 38px rgba(0, 0, 0, 0.48),
-      0 2px 10px rgba(0, 0, 0, 0.28),
-      inset 0 1px 0 rgba(255, 255, 255, 0.14),
-      0 0 0 0.5px rgba(0, 0, 0, 0.4);
-    color: #f1f5f9;
+      0 20px 52px rgba(0, 0, 0, 0.55),
+      0 3px 12px rgba(0, 0, 0, 0.30),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      0 0 0 0.5px rgba(0, 0, 0, 0.45);
+    color: #f4f6fa;
   }
   .card.is-danger {
-    border-color: rgba(239, 68, 68, 0.36);
+    border-color: rgba(229, 72, 77, 0.34);
+    box-shadow:
+      0 18px 46px rgba(229, 72, 77, 0.12),
+      0 3px 10px rgba(15, 23, 42, 0.06),
+      inset 0 1px 0 rgba(255, 255, 255, 0.96),
+      0 0 0 0.5px rgba(229, 72, 77, 0.22);
   }
   body.dark .card.is-danger {
     border-color: rgba(248, 113, 113, 0.38);
+    box-shadow:
+      0 20px 52px rgba(0, 0, 0, 0.56),
+      0 0 0 0.5px rgba(248, 113, 113, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   @keyframes cardIn {
     from { opacity: 0; transform: translate3d(14px, -4px, 0) scale(0.97); }
@@ -126,14 +135,24 @@ function buildOverlayHTML() {
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #fff;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.38), 0 4px 10px rgba(15,23,42,0.14);
+    border: 1px solid rgba(255, 255, 255, 0.72);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 2px 6px rgba(15, 23, 42, 0.06);
   }
-  .ic.danger { background: linear-gradient(135deg, #ef4444, #f97316); }
-  .ic.eval   { background: linear-gradient(135deg, #7c3aed, #0284c7); }
-  .ic.tool   { background: linear-gradient(135deg, #0ea5e9, #4f46e5); }
-  .ic.take   { background: linear-gradient(135deg, #0284c7, #06b6d4); }
-  .ic.login  { background: linear-gradient(135deg, #f59e0b, #ea580c); }
+  body.dark .ic {
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+  .ic.danger { background: rgba(229, 72, 77, 0.12); color: #e5484d; }
+  .ic.eval   { background: rgba(99, 102, 241, 0.12); color: #4f46e5; }
+  .ic.tool   { background: rgba(0, 122, 255, 0.11); color: #007aff; }
+  .ic.exec   { background: rgba(0, 122, 255, 0.11); color: #007aff; }
+  .ic.take   { background: rgba(14, 165, 233, 0.12); color: #0284c7; }
+  .ic.login  { background: rgba(245, 158, 11, 0.14); color: #d97706; }
+  body.dark .ic.danger { background: rgba(248, 113, 113, 0.20); color: #fca5a5; }
+  body.dark .ic.eval   { background: rgba(129, 140, 248, 0.20); color: #a5b4fc; }
+  body.dark .ic.tool, body.dark .ic.exec { background: rgba(10, 132, 255, 0.22); color: #60a5fa; }
+  body.dark .ic.take   { background: rgba(56, 189, 248, 0.20); color: #7dd3fc; }
+  body.dark .ic.login  { background: rgba(251, 191, 36, 0.20); color: #fcd34d; }
   .txt {
     flex: 1;
     min-width: 0;
@@ -142,110 +161,176 @@ function buildOverlayHTML() {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
     font-size: 11px;
     font-weight: 500;
-    color: rgba(15, 23, 42, 0.56);
+    color: rgba(17, 17, 20, 0.52);
     margin-bottom: 3px;
   }
-  body.dark .meta { color: rgba(241, 245, 249, 0.56); }
+  body.dark .meta { color: rgba(244, 246, 250, 0.54); }
+  .badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
   .badge {
     font-size: 10.5px;
-    padding: 1px 6px;
-    border-radius: 99px;
-    background: rgba(15, 23, 42, 0.06);
-    color: rgba(15, 23, 42, 0.68);
+    font-weight: 500;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(17, 17, 20, 0.06);
+    color: rgba(17, 17, 20, 0.68);
     flex-shrink: 0;
-    max-width: 110px;
+    max-width: 112px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   body.dark .badge {
-    background: rgba(255, 255, 255, 0.1);
-    color: rgba(241, 245, 249, 0.78);
+    background: rgba(255, 255, 255, 0.10);
+    color: rgba(244, 246, 250, 0.78);
+  }
+  .badge.is-risk {
+    background: rgba(229, 72, 77, 0.13);
+    color: #dc2626;
+    font-weight: 600;
+  }
+  body.dark .badge.is-risk {
+    background: rgba(248, 113, 113, 0.22);
+    color: #fca5a5;
   }
   .title {
     font-size: 13.5px;
     font-weight: 600;
     line-height: 1.32;
+    letter-spacing: -0.01em;
     color: inherit;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .loc {
+    margin-top: 2px;
+    font-size: 10.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: rgba(17, 17, 20, 0.48);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  body.dark .loc { color: rgba(244, 246, 250, 0.48); }
   .body {
-    margin-top: 3px;
+    margin-top: 4px;
     font-size: 12px;
-    line-height: 1.44;
-    color: rgba(15, 23, 42, 0.72);
+    line-height: 1.45;
+    color: rgba(17, 17, 20, 0.70);
     display: -webkit-box;
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
     word-break: break-word;
   }
-  body.dark .body { color: rgba(241, 245, 249, 0.72); }
+  body.dark .body { color: rgba(244, 246, 250, 0.72); }
+  .body.is-risk-note { color: #dc2626; font-size: 11.5px; margin-top: 6px; }
+  body.dark .body.is-risk-note { color: #fca5a5; }
+  .code {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.045);
+    border: 1px solid rgba(15, 23, 42, 0.07);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    line-height: 1.42;
+    color: #1e293b;
+    white-space: pre-wrap;
+    word-break: break-all;
+    max-height: 82px;
+    overflow: auto;
+    user-select: text;
+  }
+  body.dark .code {
+    background: rgba(0, 0, 0, 0.30);
+    border-color: rgba(255, 255, 255, 0.08);
+    color: #e2e8f0;
+  }
   .btns {
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: 7px;
-    margin-top: 11px;
+    margin-top: 12px;
   }
   .btn {
     appearance: none;
-    border: 1px solid rgba(15, 23, 42, 0.1);
+    border: 1px solid rgba(17, 17, 20, 0.09);
     background: rgba(255, 255, 255, 0.78);
-    color: #1e293b;
+    color: #1f2329;
     font-size: 12px;
     font-weight: 500;
     height: 30px;
-    padding: 0 12px;
-    border-radius: 99px;
+    padding: 0 13px;
+    border-radius: 999px;
     cursor: pointer;
-    transition: background 140ms ease, transform 120ms ease, border-color 140ms ease;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+    transition: background 140ms ease, transform 110ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.85);
     white-space: nowrap;
   }
-  .btn:hover { background: rgba(255, 255, 255, 0.96); border-color: rgba(15, 23, 42, 0.18); }
-  .btn:active { transform: scale(0.97); }
+  .btn:hover { background: rgba(255, 255, 255, 0.96); border-color: rgba(17, 17, 20, 0.16); }
+  .btn:active { transform: scale(0.965); }
   body.dark .btn {
     background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(255, 255, 255, 0.14);
-    color: #e2e8f0;
+    border-color: rgba(255, 255, 255, 0.13);
+    color: #e5e7eb;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
   body.dark .btn:hover { background: rgba(255, 255, 255, 0.16); }
-  .btn.pri {
-    background: #0f172a;
-    border-color: rgba(15, 23, 42, 0.9);
-    color: #ffffff;
-    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  .btn.soft {
+    background: rgba(0, 122, 255, 0.10);
+    border-color: rgba(0, 122, 255, 0.22);
+    color: #0066d6;
+    box-shadow: none;
   }
-  .btn.pri:hover { background: #1e293b; }
+  .btn.soft:hover { background: rgba(0, 122, 255, 0.16); border-color: rgba(0, 122, 255, 0.34); }
+  body.dark .btn.soft {
+    background: rgba(10, 132, 255, 0.18);
+    border-color: rgba(96, 165, 250, 0.30);
+    color: #93c5fd;
+  }
+  body.dark .btn.soft:hover { background: rgba(10, 132, 255, 0.26); }
+  .btn.pri {
+    background: #007aff;
+    border-color: rgba(0, 122, 255, 0.9);
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: 0 3px 10px rgba(0, 122, 255, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+  }
+  .btn.pri:hover { background: #0066d6; }
   body.dark .btn.pri {
-    background: #3b82f6;
+    background: #0a84ff;
     border-color: rgba(96, 165, 250, 0.55);
     color: #ffffff;
-    box-shadow: 0 3px 12px rgba(37, 99, 235, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    box-shadow: 0 3px 12px rgba(10, 132, 255, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.24);
   }
-  body.dark .btn.pri:hover { background: #2563eb; }
+  body.dark .btn.pri:hover { background: #0070e0; }
   .btn.danger {
-    background: #dc2626;
-    border-color: rgba(220, 38, 38, 0.9);
+    background: #e5484d;
+    border-color: rgba(229, 72, 77, 0.9);
     color: #ffffff;
-    box-shadow: 0 3px 10px rgba(220, 38, 38, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    font-weight: 600;
+    box-shadow: 0 3px 10px rgba(229, 72, 77, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.22);
   }
-  .btn.danger:hover { background: #b91c1c; }
+  .btn.danger:hover { background: #dc2626; }
 </style>
 </head>
 <body>
 <div id="stack"></div>
 <script>
   const ICONS = {
-    danger: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+    danger: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
     eval: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+    exec: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
     tool: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
     take: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg>',
     login: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
@@ -272,14 +357,24 @@ function buildOverlayHTML() {
       const btns = (it.buttons || []).map((b, idx) =>
         '<button type="button" class="btn ' + esc(b.variant || '') + '" data-card="' + esc(it.key) + '" data-idx="' + idx + '">' + esc(b.label) + '</button>'
       ).join('');
+      const badgesHtml = '<span class="badges">'
+        + (it.riskBadge ? '<span class="badge is-risk">' + esc(it.riskBadge) + '</span>' : '')
+        + (it.badge ? '<span class="badge">' + esc(it.badge) + '</span>' : '')
+        + '</span>';
+      const locHtml = it.loc ? '<div class="loc" title="' + esc(it.loc) + '">' + esc(it.loc) + '</div>' : '';
+      const codeHtml = it.code ? '<pre class="code">' + esc(it.code) + '</pre>' : '';
+      const bodyHtml = it.body ? '<div class="body' + (it.bodyTone === 'risk' ? ' is-risk-note' : '') + '">' + esc(it.body) + '</div>' : '';
       return '<div class="' + cls + '">'
         + '<div class="top">'
         + '<div class="ic ' + esc(it.icon || 'tool') + '">' + (ICONS[it.icon] || ICONS.tool) + '</div>'
         + '<div class="txt">'
-        + '<div class="meta"><span>' + esc(it.site || '') + '</span>' + (it.badge ? '<span class="badge">' + esc(it.badge) + '</span>' : '') + '</div>'
-        + '<div class="title">' + esc(it.title || '') + '</div>'
-        + '<div class="body">' + esc(it.body || '') + '</div>'
+        + '<div class="meta"><span>' + esc(it.site || '') + '</span>' + badgesHtml + '</div>'
+        + '<div class="title" title="' + esc(it.title || '') + '">' + esc(it.title || '') + '</div>'
+        + locHtml
+        + (!it.code ? bodyHtml : '')
         + '</div></div>'
+        + codeHtml
+        + (it.code ? bodyHtml : '')
         + '<div class="btns">' + btns + '</div>'
         + '</div>';
     }).join('');
@@ -475,6 +570,12 @@ function initAiAlertsOverlay(ctx) {
       try { ctx.mcpManager?.resolveApproval?.(id, 'allow_always'); } catch {}
       return;
     }
+    if (action === 'exec-deny' || action === 'exec-once' || action === 'exec-session') {
+      const decision = action === 'exec-once' ? 'allow_once' : (action === 'exec-session' ? 'allow_session' : 'deny');
+      removeBy(c => c.key === key || (id && c.id === id));
+      try { ctx.panvoAgent?.resolveExecApproval?.(id, decision); } catch {}
+      return;
+    }
     if (action === 'tk-cancel' || action === 'tk-done') {
       const status = action === 'tk-cancel' ? 'cancelled' : 'completed';
       const note = action === 'tk-cancel' ? 'User cancelled takeover.' : 'User completed manual action.';
@@ -571,6 +672,48 @@ function initAiAlertsOverlay(ctx) {
         ],
       });
       return true;
+    }
+    if (d.type === 'exec_approval_requested') {
+      const isHigh = d.risk === 'high';
+      const toolName = String(d.toolName || '');
+      const kindLabel = toolName === 'agent_run_shell'
+        ? tr('agent.execKindShell')
+        : (toolName === 'agent_run_code'
+          ? tr('agent.execKindCode', { lang: d.language || 'code' })
+          : tr('agent.execKindFile', { action: d.fileAction || 'file' }));
+      const previewRaw = toolName === 'agent_run_shell'
+        ? String(d.command || '')
+        : (toolName === 'agent_run_code'
+          ? String(d.code || '')
+          : `${String(d.fileAction || '').toUpperCase()} ${String(d.filePath || '')}`);
+      const codePreview = previewRaw.length > 360 ? previewRaw.slice(0, 360) + '…' : previewRaw;
+      const loc = toolName === 'agent_workspace_file' ? String(d.filePath || '') : String(d.cwd || '');
+      upsertCard({
+        key: `exec:${d.approvalId}`,
+        kind: 'exec',
+        id: d.approvalId,
+        winId: null,
+        tone: isHigh ? 'danger' : '',
+        icon: isHigh ? 'danger' : 'exec',
+        site: d.assistantName || tr('agent.title'),
+        badge: kindLabel,
+        riskBadge: isHigh ? tr('agent.execRiskHigh') : '',
+        title: tr('agent.execApprovalTitle'),
+        loc,
+        code: codePreview,
+        body: isHigh && d.riskReason ? String(d.riskReason) : '',
+        bodyTone: isHigh ? 'risk' : '',
+        buttons: [
+          { label: tr('agent.execDenyBtn'), action: 'exec-deny' },
+          ...(d.allowSession !== false ? [{ label: tr('agent.execAllowSessionBtn'), action: 'exec-session', variant: 'soft' }] : []),
+          { label: tr('agent.execAllowOnceBtn'), action: 'exec-once', variant: isHigh ? 'danger' : 'pri' },
+        ],
+      });
+      return true;
+    }
+    if (d.type === 'exec_approval_resolved') {
+      removeBy(c => c.id === d.approvalId || c.key === `exec:${d.approvalId}`);
+      return false;
     }
     if (d.type === 'takeover-requested') {
       removeBy(c => c.winId === d.winId && (c.kind === 'takeover' || c.kind === 'login'));

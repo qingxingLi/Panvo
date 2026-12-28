@@ -191,9 +191,11 @@ body.dark .ag-head-status{color:rgba(245,245,247,.58)}
 .ag-muse-hero-strip{
   position:absolute;top:0;left:0;right:0;z-index:4;
   display:flex;align-items:flex-start;justify-content:space-between;
-  padding:2px 12px 16px;border-bottom:0;pointer-events:none;
+  padding:2px 12px 10px;border-bottom:0;pointer-events:auto;
+  cursor:grab;user-select:none;
   transition:padding .2s ease;
 }
+#ai-agent-sidebar.dragging .ag-muse-hero-strip{cursor:grabbing}
 .ag-muse-hero-strip::before{
   content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
   background:linear-gradient(180deg,rgba(255,255,255,.92) 0%,rgba(255,255,255,.68) 54%,rgba(255,255,255,0) 100%);
@@ -663,7 +665,7 @@ body.dark .ag-queued-hint{color:rgba(226,232,240,.62)}
 .ag-queued-cancel:active{transform:scale(.92)}
 body.dark .ag-queued-cancel{color:rgba(226,232,240,.6)}
 body.dark .ag-queued-cancel:hover{background:rgba(255,255,255,.12);color:#fff}
-.ag-float-actions{display:flex;align-items:center;gap:6px;margin-bottom:8px;padding:0 2px}
+.ag-float-actions{position:relative;display:flex;align-items:center;gap:6px;margin-bottom:8px;padding:0 2px}
 .ag-tool-btn.ag-float-pill{
   height:31px;padding:0 13px;gap:6px;border-radius:999px;font-size:12.5px;font-weight:500;
   background:linear-gradient(180deg,rgba(255,255,255,.96),rgba(244,247,253,.9));

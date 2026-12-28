@@ -17,10 +17,10 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const { fileURLToPath, pathToFileURL } = require('node:url');
 let _electron = {};
 try { _electron = require('electron'); } catch {}
-const { app, dialog, ipcMain, net, safeStorage, session } = _electron;
+const { app, dialog, ipcMain, net, safeStorage, session, shell } = _electron;
 const {
   PROVIDER_PRESETS,
   normalizeAgentConfig,
@@ -36,6 +36,7 @@ const { initAgentOrb } = require('./agent-orb');
 const { createAgentSkillsManager } = require('./agent-skills');
 const { createAgentVoiceManager } = require('./agent-voice');
 const { VOICE_CLOUD_PRESETS, resolveCloudSttTarget, createVoiceTtsManager } = require('./agent-voice-tts');
+const { EXEC_AGENT_TOOLS, EXEC_AGENT_TOOL_NAMES, checkSensitivePath, createAgentExecManager } = require('./agent-exec');
 
 const AGENT_CLIENT_ID = 'panvo_agent';
 const AGENT_PROFILE_ID = 'ai_panvo_agent';
@@ -201,7 +202,7 @@ const SYSTEM_PROMPT = [
   'Follow a clean Planner + Navigator workflow:',
   '1. Plan briefly before acting on multi-step tasks.',
   '2. Use Panvo MCP browser tools strictly inside your isolated AI container windows (never assume access to the user\'s personal windows unless the user explicitly attached a single-shot page snapshot in their message).',
-  '3. Prefer `browser_snapshot` (accessibility tree) to understand page structure and get element refs; only use `browser_screenshot` as a visual fallback when layout/images matter.',
+  '3. Prefer `browser_snapshot` (accessibility tree) to understand page structure and get element refs; use `browser_screenshot` (or read local image files via `agent_workspace_file`) whenever visual inspection, OCR, layout, charts, or image recognition is needed — returned images are attached directly as visual input for you.',
   '4. When a user asks you to open a webpage and inspect or act on it, call `browser_open` first, then `browser_snapshot` on the returned `winId`.',
   '5. Be strictly honest: if a tool fails, permission is denied by the user, or you cannot verify a result, state clearly what failed and at which step. Never pretend an action succeeded.',
   '6. Reply in the same language as the user, concisely and directly.',
@@ -232,9 +233,11 @@ function buildOpenAiToolsFromMcp(toolDefs = []) {
 
 function summarizeToolResult(toolName, rawRes) {
   if (!rawRes || typeof rawRes !== 'object') {
-    return { text: String(rawRes ?? ''), winId: null, brief: '' };
+    return { text: String(rawRes ?? ''), winId: null, brief: '', images: [] };
   }
   const winId = rawRes.winId ?? rawRes.window?.winId ?? null;
+  const images = [];
+  const MAX_TOOL_IMAGES = 3;
   let contentStr = '';
   if (Array.isArray(rawRes.content)) {
     const parts = [];
@@ -242,10 +245,28 @@ function summarizeToolResult(toolName, rawRes) {
       if (item?.type === 'text' && typeof item.text === 'string') {
         parts.push(item.text);
       } else if (item?.type === 'image') {
-        parts.push('[screenshot captured]');
+        if (typeof item.data === 'string' && item.data.length > 0 && images.length < MAX_TOOL_IMAGES) {
+          const mimeType = String(item.mimeType || 'image/png').trim() || 'image/png';
+          const dataUrl = item.data.startsWith('data:image/')
+            ? item.data
+            : `data:${mimeType};base64,${item.data}`;
+          images.push({ mimeType, dataUrl, label: toolName || 'screenshot' });
+          parts.push('[screenshot captured — attached as visual input below]');
+        } else {
+          parts.push('[screenshot captured]');
+        }
       }
     }
     contentStr = parts.join('\n');
+  } else if (rawRes.isImage === true && typeof rawRes.imageDataUrl === 'string' && rawRes.imageDataUrl.startsWith('data:image/')) {
+    const mimeType = String(rawRes.mimeType || 'image/png').trim() || 'image/png';
+    images.push({
+      mimeType,
+      dataUrl: rawRes.imageDataUrl,
+      label: rawRes.path ? path.basename(String(rawRes.path)) : (toolName || 'image'),
+    });
+    const { imageDataUrl: _omit, ...rest } = rawRes;
+    contentStr = JSON.stringify({ ...rest, imageAttached: true });
   } else {
     try { contentStr = JSON.stringify(rawRes); } catch { contentStr = String(rawRes); }
   }
@@ -256,32 +277,48 @@ function summarizeToolResult(toolName, rawRes) {
   let brief = '';
   try {
     const parsed = JSON.parse(contentStr);
-    if (parsed?.title && parsed?.url) brief = `${parsed.title} (${parsed.url})`;
+    if (parsed?.actionSummary) brief = String(parsed.actionSummary);
+    else if (parsed?.isImage && parsed?.path) brief = path.basename(String(parsed.path));
+    else if (parsed?.title && parsed?.url) brief = `${parsed.title} (${parsed.url})`;
     else if (parsed?.url) brief = parsed.url;
     else if (parsed?.winId != null) brief = `win #${parsed.winId}`;
   } catch {
     brief = contentStr.slice(0, 120).replace(/\s+/g, ' ').trim();
   }
-  return { text: contentStr, winId, brief };
+  return { text: contentStr, winId, brief, images };
 }
 
 const DEFAULT_TOOL_TIMEOUT_MS = 60000;
 const BATCH_TOOL_TIMEOUT_MS = 90000;
 const DEFAULT_KEEP_RECENT_TOOL_RESULTS = 8;
+const DEFAULT_KEEP_RECENT_VISUAL_MESSAGES = 2;
 const DEFAULT_OLD_TOOL_MAX_CHARS = 600;
 
 function compactMessagesForLlm(messages = [], opts = {}) {
   const list = Array.isArray(messages) ? messages : [];
   const keepRecent = Math.max(1, Number(opts.keepRecentToolResults) || DEFAULT_KEEP_RECENT_TOOL_RESULTS);
+  const keepVisual = Math.max(1, Number(opts.keepRecentVisualMessages) || DEFAULT_KEEP_RECENT_VISUAL_MESSAGES);
   const oldMaxChars = Math.max(120, Number(opts.oldToolMaxChars) || DEFAULT_OLD_TOOL_MAX_CHARS);
   const toolIndices = [];
+  const visualIndices = [];
   for (let i = 0; i < list.length; i++) {
     if (list[i]?.role === 'tool') toolIndices.push(i);
+    if (list[i]?._syntheticToolVisual && Array.isArray(list[i]?.content)) visualIndices.push(i);
   }
-  if (toolIndices.length <= keepRecent) return list;
-  const compactCut = toolIndices.length - keepRecent;
-  const compactSet = new Set(toolIndices.slice(0, compactCut));
+  const needToolCompact = toolIndices.length > keepRecent;
+  const needVisualCompact = visualIndices.length > keepVisual;
+  if (!needToolCompact && !needVisualCompact) return list;
+  const compactSet = needToolCompact ? new Set(toolIndices.slice(0, toolIndices.length - keepRecent)) : new Set();
+  const compactVisualSet = needVisualCompact ? new Set(visualIndices.slice(0, visualIndices.length - keepVisual)) : new Set();
   return list.map((m, idx) => {
+    if (compactVisualSet.has(idx) && Array.isArray(m?.content)) {
+      return {
+        ...m,
+        content: m.content.map(part => (part?.type === 'image_url'
+          ? { type: 'text', text: '[earlier visual output omitted]' }
+          : part)),
+      };
+    }
     if (!compactSet.has(idx) || typeof m?.content !== 'string' || m.content.length <= oldMaxChars) {
       return m;
     }
@@ -414,6 +451,7 @@ function createAgentOrchestrator({
     attachedPage = null,
     attachedPages = [],
     attachedFiles = [],
+    workspaceFolders = [],
     voiceCallActive = false,
   }) {
     const cfg = normalizeAgentConfig(getConfig?.() || {});
@@ -421,9 +459,20 @@ function createAgentOrchestrator({
     const ac = new AbortController();
     activeRuns.set(runId, ac);
 
+    const normalizedFolders = [
+      ...new Set(
+        (Array.isArray(workspaceFolders) ? workspaceFolders : [])
+          .map(f => String(f || '').trim())
+          .filter(Boolean)
+      ),
+    ].slice(0, 20);
+
     const tools = [
       ...buildOpenAiToolsFromMcp(getToolDefinitions?.() || []),
       ...(typeof callInternalTool === 'function' ? INTERNAL_AGENT_TOOLS : []),
+      ...(typeof callInternalTool === 'function' && cfg.localExecEnabled
+        ? EXEC_AGENT_TOOLS.map(fn => ({ type: 'function', function: fn }))
+        : []),
     ];
     const personaText = cfg.customSystemPrompt
       ? cfg.customSystemPrompt
@@ -435,8 +484,14 @@ function createAgentOrchestrator({
       : '';
     const skillsText = String(getSkillsText?.() || '').trim();
     const skillsSection = skillsText ? `\n\n[Installed Skills]\n${skillsText}` : '';
+    const localExecSection = cfg.localExecEnabled
+      ? '\n\n[Local Execution Enabled]\nYou can use `agent_run_shell`, `agent_run_code` (javascript/python/shell), and `agent_workspace_file` (read/write/list/stat) on any user-accessible directory. Every call goes through inline chat approval and main-process sensitive-path protection. Always prefer concise, reversible commands and explain clearly if the user denies an action.'
+      : '';
+    const foldersSection = normalizedFolders.length
+      ? `\n\n[Connected Local Folders]\nThe user has selected the following local folder(s) for this conversation:\n${normalizedFolders.map(f => `- ${f}`).join('\n')}\nPerform all local shell, script, and file operations strictly inside these selected folder(s). The default working directory (cwd) is "${normalizedFolders[0]}", and relative file paths resolve against it.`
+      : '';
     const voiceSection = buildVoiceRuntimeSection(cfg, { voiceCallActive });
-    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${voiceSection}${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${skillsSection}`;
+    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${voiceSection}${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${skillsSection}${localExecSection}${foldersSection}`;
     const messages = [{ role: 'system', content: SYSTEM_PROMPT + runtimeInfo }];
     for (const m of (historyMessages || [])) {
       if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
@@ -569,6 +624,11 @@ function createAgentOrchestrator({
           })),
         });
 
+        const stepImages = [];
+        const pushStepImages = (imgs) => {
+          if (!Array.isArray(imgs)) return;
+          for (const im of imgs) if (stepImages.length < 3) stepImages.push(im);
+        };
         for (const tc of res.toolCalls) {
           if (ac.signal.aborted) {
             emitEvent({ type: 'stopped', sessionId, runId, step });
@@ -603,21 +663,29 @@ function createAgentOrchestrator({
           let toolError = '';
           let resolvedWinId = argWinId;
           let brief = '';
+          let approvalDecision = '';
 
-          if (INTERNAL_AGENT_TOOL_NAMES.has(tc.name) && typeof callInternalTool === 'function') {
+          const isExecTool = cfg.localExecEnabled && EXEC_AGENT_TOOL_NAMES.has(tc.name);
+          if ((INTERNAL_AGENT_TOOL_NAMES.has(tc.name) || isExecTool) && typeof callInternalTool === 'function') {
             try {
-              const effectiveTimeout = (tc.name === 'agent_install_skill' || tc.name === 'agent_toggle_skill' || tc.name === 'agent_delete_skill')
-                ? Math.max(toolTimeoutMs, 120000)
-                : toolTimeoutMs;
+              const effectiveTimeout = isExecTool
+                ? 0
+                : ((tc.name === 'agent_install_skill' || tc.name === 'agent_toggle_skill' || tc.name === 'agent_delete_skill')
+                  ? Math.max(toolTimeoutMs, 120000)
+                  : toolTimeoutMs);
               const raw = await runToolWithAbortAndTimeout(
-                () => callInternalTool(tc.name, tc.args || {}),
+                () => callInternalTool(tc.name, tc.args || {}, { sessionId, runId, signal: ac.signal, toolCallId: tc.id, allowedFolders: normalizedFolders }),
                 ac.signal,
                 effectiveTimeout,
                 tc.name
               );
+              if (raw && typeof raw.approvalDecision === 'string') {
+                approvalDecision = raw.approvalDecision;
+              }
               const summarized = summarizeToolResult(tc.name, raw);
               toolText = scrubSecretFromText(summarized.text, apiKey);
               brief = scrubSecretFromText(summarized.brief, apiKey);
+              pushStepImages(summarized.images);
               if (raw && (raw.isError || raw.ok === false)) {
                 toolOk = false;
                 toolError = raw.error || brief || toolText.slice(0, 200);
@@ -647,6 +715,7 @@ function createAgentOrchestrator({
               toolText = scrubSecretFromText(summarized.text, apiKey);
               resolvedWinId = summarized.winId ?? resolvedWinId;
               brief = scrubSecretFromText(summarized.brief, apiKey);
+              pushStepImages(summarized.images);
               if (raw && raw.isError) {
                 toolOk = false;
                 toolError = brief || toolText.slice(0, 200);
@@ -701,6 +770,7 @@ function createAgentOrchestrator({
             ok: toolOk,
             brief,
             error: toolError,
+            ...(approvalDecision ? { approvalDecision } : {}),
             durationMs,
           };
           stepsTrace.push(traceItem);
@@ -710,6 +780,24 @@ function createAgentOrchestrator({
             role: 'tool',
             tool_call_id: tc.id,
             content: toolText,
+          });
+        }
+
+        if (stepImages.length > 0) {
+          const labels = stepImages.map(im => im.label).filter(Boolean).join(', ');
+          messages.push({
+            role: 'user',
+            _syntheticToolVisual: true,
+            content: [
+              {
+                type: 'text',
+                text: `[Tool Visual Output] Attached ${stepImages.length} image(s)${labels ? ` (${labels})` : ''} from the previous tool call(s). Inspect the image(s) directly to answer the user.`,
+              },
+              ...stepImages.map(im => ({
+                type: 'image_url',
+                image_url: { url: im.dataUrl },
+              })),
+            ],
           });
         }
 
@@ -1009,7 +1097,72 @@ function initPanvoAgent(ctx) {
       createdAt: now,
       updatedAt: now,
       messages: [],
+      workspaceFolders: [],
     };
+  }
+
+  const MAX_RECENT_FOLDERS = 30;
+  function getRecentFoldersFilePath() {
+    try { return path.join(app.getPath('userData'), 'panvo-agent-recent-folders.json'); } catch { return ''; }
+  }
+
+  function formatFolderDisplayPath(absPath) {
+    const p = String(absPath || '');
+    const home = os.homedir();
+    if (home && (p === home || p.startsWith(home + path.sep))) {
+      return '~' + p.slice(home.length);
+    }
+    return p;
+  }
+
+  function buildFolderItem(absPath) {
+    const p = path.resolve(String(absPath || ''));
+    let exists = false;
+    try { exists = fs.existsSync(p) && fs.statSync(p).isDirectory(); } catch {}
+    return {
+      path: p,
+      name: path.basename(p) || p,
+      displayPath: formatFolderDisplayPath(p),
+      exists,
+    };
+  }
+
+  function sanitizeWorkspaceFolders(rawList, limit = 20) {
+    let userDataDir = '';
+    try { userDataDir = app.getPath('userData'); } catch {}
+    const seen = new Set();
+    const out = [];
+    for (const item of (Array.isArray(rawList) ? rawList : [])) {
+      const s = typeof item === 'string' ? item.trim() : String(item?.path || '').trim();
+      if (!s) continue;
+      const abs = path.resolve(s);
+      if (seen.has(abs)) continue;
+      if (checkSensitivePath(abs, { userDataDir }).blocked) continue;
+      seen.add(abs);
+      out.push(abs);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  function loadRecentFolders() {
+    const fp = getRecentFoldersFilePath();
+    if (!fp || !fs.existsSync(fp)) return [];
+    try {
+      const raw = JSON.parse(fs.readFileSync(fp, 'utf8'));
+      return Array.isArray(raw) ? sanitizeWorkspaceFolders(raw, MAX_RECENT_FOLDERS) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveRecentFolders(list) {
+    const fp = getRecentFoldersFilePath();
+    if (!fp) return;
+    try {
+      const trimmed = (Array.isArray(list) ? list : []).slice(0, MAX_RECENT_FOLDERS);
+      fs.writeFileSync(fp, JSON.stringify(trimmed, null, 2), { encoding: 'utf8', mode: 0o600 });
+    } catch {}
   }
 
   // Memory persistence (local Markdown file in userData, never stores API keys)
@@ -1091,6 +1244,43 @@ function initPanvoAgent(ctx) {
     },
   });
 
+  const emitAgentEvent = (ev) => {
+    try { ctx.sendMain?.('agent-event', ev); } catch {}
+    try {
+      const pwc = ctx.getAgentPanelWebContents?.();
+      if (pwc && !pwc.isDestroyed()) pwc.send('agent-event', ev);
+    } catch {}
+    try { ctx.onAgentOrbEvent?.(ev); } catch {}
+    if (ev && (ev.type === 'exec_approval_requested' || ev.type === 'exec_approval_resolved')) {
+      try {
+        const assistantName = getRawAgentConfig().assistantName || '';
+        ctx.aiAlertOverlay?.handleMcpEvent?.(assistantName ? { ...ev, assistantName } : ev);
+      } catch {}
+    }
+  };
+
+  const execManager = createAgentExecManager({
+    getUserDataDir: () => { try { return app.getPath('userData'); } catch { return ''; } },
+    emitEvent: emitAgentEvent,
+    recordAudit: (entry = {}) => {
+      const clientCtx = buildAgentClientContext();
+      const errText = entry.error
+        || entry.reason
+        || (entry.decision === 'deny' ? 'User denied local execution request' : entry.decision === 'cancelled' ? 'Approval cancelled' : '');
+      ctx.mcpManager?.recordBridgeAudit?.({
+        clientId: clientCtx.clientId,
+        clientName: clientCtx.name,
+        profileId: clientCtx.profileId,
+        partition: clientCtx.partition,
+        tool: entry.tool || entry.toolName || 'agent_exec',
+        summary: entry.summary || entry.actionSummary || '',
+        status: entry.status || (entry.ok === true ? 'ok' : 'error'),
+        ...(errText ? { error: errText } : {}),
+        durationMs: Number(entry.durationMs) || 0,
+      });
+    },
+  });
+
   const orchestrator = createAgentOrchestrator({
     getConfig: () => getRawAgentConfig(),
     getApiKey: () => decryptApiKey(getRawAgentConfig().encryptedApiKey, safeStorage),
@@ -1103,7 +1293,17 @@ function initPanvoAgent(ctx) {
       }
       return await ctx.mcpManager.handleToolCall(toolName, args, buildAgentClientContext());
     },
-    callInternalTool: async (toolName, args = {}) => {
+    callInternalTool: async (toolName, args = {}, toolCtx = {}) => {
+      if (EXEC_AGENT_TOOL_NAMES.has(toolName)) {
+        if (!getRawAgentConfig().localExecEnabled) {
+          return { ok: false, error: 'Local execution is disabled in settings' };
+        }
+        return await execManager.executeTool(toolName, args, {
+          ...toolCtx,
+          apiKey: decryptApiKey(getRawAgentConfig().encryptedApiKey, safeStorage),
+        });
+      }
+
       if (toolName === 'agent_list_skills') {
         const list = skillsManager.listSkills().map(({ id, name, description, enabled, source }) => ({
           id, name, description, enabled, source,
@@ -1252,14 +1452,7 @@ function initPanvoAgent(ctx) {
 
       return { ok: false, error: `Unknown internal tool: ${toolName}` };
     },
-    emitEvent: (ev) => {
-      try { ctx.sendMain?.('agent-event', ev); } catch {}
-      try {
-        const pwc = ctx.getAgentPanelWebContents?.();
-        if (pwc && !pwc.isDestroyed()) pwc.send('agent-event', ev);
-      } catch {}
-      try { ctx.onAgentOrbEvent?.(ev); } catch {}
-    },
+    emitEvent: emitAgentEvent,
   });
 
   ipcMain.handle('agent:get-ui-prefs', (e) => {
@@ -1314,6 +1507,7 @@ function initPanvoAgent(ctx) {
     if (typeof patch.personaPreset === 'string') next.personaPreset = patch.personaPreset;
     if (typeof patch.customSystemPrompt === 'string') next.customSystemPrompt = patch.customSystemPrompt;
     if (patch.memoryEnabled !== undefined) next.memoryEnabled = Boolean(patch.memoryEnabled);
+    if (patch.localExecEnabled !== undefined) next.localExecEnabled = Boolean(patch.localExecEnabled);
     if (patch.streamingEffect !== undefined) next.streamingEffect = Boolean(patch.streamingEffect);
     if (patch.autoAttachPage !== undefined) next.autoAttachPage = Boolean(patch.autoAttachPage);
     if (patch.voiceAutoSpeak !== undefined) next.voiceAutoSpeak = Boolean(patch.voiceAutoSpeak);
@@ -1460,6 +1654,7 @@ function initPanvoAgent(ctx) {
 
   ipcMain.handle('agent:delete-session', (e, sessionId) => {
     assertAgentSender(e);
+    execManager.clearSessionGrants(sessionId);
     const list = loadSessions().filter(s => s && s.id !== sessionId);
     saveSessions(list);
     return { ok: true };
@@ -1480,6 +1675,7 @@ function initPanvoAgent(ctx) {
 
   ipcMain.handle('agent:clear-sessions', (e) => {
     assertAgentSender(e);
+    execManager.clearSessionGrants();
     saveSessions([]);
     return { ok: true };
   });
@@ -1554,6 +1750,96 @@ function initPanvoAgent(ctx) {
       : skillsManager.deleteSkill(idOrIds);
     if (res?.ok) notifySkillsUpdated();
     return res;
+  });
+
+  ipcMain.handle('agent:list-recent-folders', (e) => {
+    assertAgentSender(e);
+    const folders = loadRecentFolders().map(buildFolderItem);
+    return { ok: true, folders };
+  });
+
+  ipcMain.handle('agent:pick-folders', async (e) => {
+    assertAgentSender(e);
+    if (!dialog || typeof dialog.showOpenDialog !== 'function') {
+      return { ok: false, error: 'System folder picker is unavailable' };
+    }
+    const parentWin = ctx.win && !ctx.win.isDestroyed?.() ? ctx.win : undefined;
+    const res = await dialog.showOpenDialog(parentWin, {
+      properties: ['openDirectory', 'multiSelections'],
+    });
+    if (res?.canceled || !Array.isArray(res?.filePaths) || !res.filePaths.length) {
+      return { ok: true, canceled: true, added: [], blocked: [], folders: loadRecentFolders().map(buildFolderItem) };
+    }
+    let userDataDir = '';
+    try { userDataDir = app.getPath('userData'); } catch {}
+    const cur = loadRecentFolders();
+    const addedPaths = [];
+    const blocked = [];
+    for (const rawPath of res.filePaths) {
+      const abs = path.resolve(String(rawPath || '').trim());
+      if (!abs) continue;
+      const check = checkSensitivePath(abs, { userDataDir });
+      if (check.blocked) {
+        blocked.push({ path: abs, reason: check.reason });
+        continue;
+      }
+      addedPaths.push(abs);
+    }
+    const nextList = [...new Set([...addedPaths, ...cur])].slice(0, MAX_RECENT_FOLDERS);
+    saveRecentFolders(nextList);
+    return {
+      ok: true,
+      canceled: false,
+      added: addedPaths.map(buildFolderItem),
+      blocked,
+      folders: nextList.map(buildFolderItem),
+    };
+  });
+
+  ipcMain.handle('agent:remove-recent-folder', (e, folderPath = '') => {
+    assertAgentSender(e);
+    const target = String(folderPath || '').trim();
+    const resolved = target ? path.resolve(target) : '';
+    const nextList = loadRecentFolders().filter(p => p !== resolved);
+    saveRecentFolders(nextList);
+    return { ok: true, folders: nextList.map(buildFolderItem) };
+  });
+
+  ipcMain.handle('agent:set-session-folders', (e, payload = {}) => {
+    assertAgentSender(e);
+    const sessionId = String(payload?.sessionId || '').trim();
+    const workspaceFolders = sanitizeWorkspaceFolders(payload?.folders);
+    if (sessionId) {
+      const sessions = loadSessions();
+      const hit = sessions.find(s => s && s.id === sessionId);
+      if (hit) {
+        hit.workspaceFolders = workspaceFolders;
+        hit.updatedAt = Date.now();
+        saveSessions(sessions);
+      }
+    }
+    return { ok: true, workspaceFolders };
+  });
+
+  ipcMain.handle('agent:open-local-path', async (e, payload = {}) => {
+    assertAgentSender(e);
+    const rawPath = typeof payload === 'string' ? payload : String(payload?.path || '');
+    const reveal = Boolean(typeof payload === 'object' && payload?.reveal);
+    const workspaceFolders = sanitizeWorkspaceFolders(typeof payload === 'object' ? payload?.workspaceFolders : []);
+    const userDataDir = typeof app?.getPath === 'function' ? app.getPath('userData') : '';
+    const resolved = resolveLocalPathTarget(rawPath, { reveal, workspaceFolders, userDataDir });
+    if (!resolved.ok) return resolved;
+    try {
+      if (resolved.mode === 'reveal') {
+        shell.showItemInFolder(resolved.path);
+        return { ok: true, path: resolved.path, mode: 'reveal', isExec: Boolean(resolved.isExec) };
+      }
+      const errMsg = await shell.openPath(resolved.path);
+      if (errMsg) return { ok: false, errorCode: 'open_failed', path: resolved.path, error: String(errMsg) };
+      return { ok: true, path: resolved.path, mode: 'open' };
+    } catch (err) {
+      return { ok: false, errorCode: 'open_failed', path: resolved.path, error: err?.message || String(err) };
+    }
   });
 
   ipcMain.handle('agent:list-feedable-pages', (e) => {
@@ -1677,6 +1963,23 @@ function initPanvoAgent(ctx) {
     return { ok, winId: Number.isFinite(winId) ? winId : null, takeoverId, status };
   });
 
+  ipcMain.handle('agent:resolve-exec-approval', (e, payload = {}) => {
+    assertAgentSender(e);
+    return execManager.resolveApproval(payload?.approvalId, payload?.decision);
+  });
+
+  ipcMain.handle('agent:resolve-mcp-approval', async (e, payload = {}) => {
+    assertAgentSender(e);
+    if (typeof ctx.mcpManager?.resolveApproval !== 'function') {
+      return { ok: false, error: 'MCP manager unavailable' };
+    }
+    return await ctx.mcpManager.resolveApproval(
+      String(payload?.approvalId || ''),
+      String(payload?.decision || 'deny'),
+      payload?.opts && typeof payload.opts === 'object' ? payload.opts : {}
+    );
+  });
+
   ipcMain.handle('agent:export-markdown', async (e, payload = {}) => {
     assertAgentSender(e);
     const markdown = String(payload?.markdown || '');
@@ -1756,9 +2059,16 @@ function initPanvoAgent(ctx) {
         kind: f.kind,
         size: f.size || 0,
         ...(typeof f.text === 'string' && f.text ? { text: f.text.slice(0, 8000) } : {}),
+        ...(typeof f.thumbUrl === 'string' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(f.thumbUrl) && f.thumbUrl.length <= 49152
+          ? { thumbUrl: f.thumbUrl }
+          : {}),
       })),
       ts: Date.now(),
     };
+    const workspaceFolders = Array.isArray(payload?.workspaceFolders)
+      ? sanitizeWorkspaceFolders(payload.workspaceFolders)
+      : sanitizeWorkspaceFolders(session.workspaceFolders);
+    session.workspaceFolders = workspaceFolders;
     session.messages.push(userMsg);
     session.updatedAt = Date.now();
     saveSessions(sessions);
@@ -1772,6 +2082,7 @@ function initPanvoAgent(ctx) {
       attachedPage: rawPages[0] || null,
       attachedPages: rawPages.slice(0, 6),
       attachedFiles: rawFiles.slice(0, 6),
+      workspaceFolders,
       voiceCallActive: Boolean(payload?.voiceCallActive),
     });
 
@@ -1797,6 +2108,8 @@ function initPanvoAgent(ctx) {
 
   ipcMain.handle('agent:stop', (e, runId = '') => {
     assertAgentSender(e);
+    if (runId) execManager.cancelPendingForRun(runId);
+    else execManager.cancelAllPending();
     return { ok: true, stopped: orchestrator.stopRun(runId) };
   });
 
@@ -1963,7 +2276,30 @@ function initPanvoAgent(ctx) {
       AGENT_PROFILE_ID,
       AGENT_PARTITION,
       getConfig: () => toPublicAgentConfig(getRawAgentConfig()),
-      stopAll: () => { voiceManager.stop(); return orchestrator.stopRun(); },
+      stopAll: () => { execManager.cancelAllPending(); voiceManager.stop(); return orchestrator.stopRun(); },
+      resolveExecApproval: (approvalId, decision) => execManager.resolveApproval(approvalId, decision),
+      handleMcpApprovalEvent: (payload) => {
+        if (!payload || !payload.type) return;
+        if (payload.type === 'approval-resolved') {
+          emitAgentEvent({ type: 'mcp_approval_resolved', approvalId: payload.id || '' });
+          return;
+        }
+        if (payload.clientId !== AGENT_CLIENT_ID) return;
+        if (payload.type === 'dangerous-action-requested' || payload.type === 'tool-permission-requested' || payload.type === 'eval-permission-requested') {
+          emitAgentEvent({
+            type: 'mcp_approval_requested',
+            source: 'mcp',
+            mcpType: payload.type,
+            approvalId: payload.id || '',
+            winId: payload.winId ?? null,
+            toolName: payload.toolName || '',
+            label: payload.label || payload.summary || '',
+            reason: payload.reason || payload.detail || '',
+            ttlMs: payload.ttlMs || 300000,
+            risk: payload.type === 'dangerous-action-requested' ? 'high' : 'medium',
+          });
+        }
+      },
       notifyManualTakeoverCompleted: ({ winId, title = '', url = '' } = {}) => {
         const ev = { type: 'manual_takeover_completed', winId, title, url };
         try { ctx.sendMain?.('agent-event', ev); } catch {}
@@ -2020,6 +2356,77 @@ function enableVoiceFromLlmConfig(curRaw = {}, getVoicePreset = null) {
   };
 }
 
+const DANGEROUS_OPEN_EXTS = new Set([
+  '.app', '.command', '.sh', '.bash', '.zsh', '.csh', '.ksh',
+  '.exe', '.bat', '.cmd', '.msi', '.dmg', '.pkg',
+  '.vbs', '.vbe', '.ps1', '.scr', '.com', '.pif', '.jar', '.workflow', '.scpt',
+]);
+
+function resolveLocalPathTarget(rawInput, opts = {}) {
+  let input = String(rawInput || '').trim();
+  if (!input) return { ok: false, errorCode: 'invalid', error: 'Empty path' };
+  if (/[\x00\r\n]/.test(input)) return { ok: false, errorCode: 'invalid', error: 'Invalid characters in path' };
+
+  if ((input.startsWith('"') && input.endsWith('"')) || (input.startsWith("'") && input.endsWith("'"))) {
+    input = input.slice(1, -1).trim();
+  }
+  if (!input) return { ok: false, errorCode: 'invalid', error: 'Empty path' };
+
+  let candidate = input;
+  if (/^file:\/\//i.test(candidate)) {
+    try {
+      candidate = fileURLToPath(candidate);
+    } catch {
+      return { ok: false, errorCode: 'invalid', error: 'Invalid file:// URL' };
+    }
+  } else if (candidate === '~' || candidate.startsWith('~/') || candidate.startsWith('~\\')) {
+    const home = opts.homeDir || os.homedir();
+    candidate = path.join(home, candidate.slice(1));
+  }
+
+  const tryStripLineCol = (p) => {
+    if (!fs.existsSync(p)) {
+      const m = p.match(/^(.*?):(\d+)(?::(\d+))?$/);
+      if (m && m[1] && fs.existsSync(m[1])) return m[1];
+    }
+    return p;
+  };
+
+  let resolvedPath = '';
+  if (path.isAbsolute(candidate) || /^[a-zA-Z]:[\\/]/.test(candidate)) {
+    resolvedPath = path.resolve(tryStripLineCol(candidate));
+  } else {
+    const folders = Array.isArray(opts.workspaceFolders) ? opts.workspaceFolders.filter(Boolean) : [];
+    if (!folders.length) {
+      return { ok: false, errorCode: 'not_found', path: candidate, error: 'Relative path requires a workspace folder' };
+    }
+    let matched = '';
+    for (const folder of folders) {
+      const joined = path.resolve(folder, candidate);
+      const stripped = tryStripLineCol(joined);
+      if (fs.existsSync(stripped)) {
+        matched = stripped;
+        break;
+      }
+    }
+    resolvedPath = matched || path.resolve(folders[0], candidate);
+  }
+
+  const sens = checkSensitivePath(resolvedPath, { userDataDir: opts.userDataDir || '' });
+  if (sens && sens.blocked) {
+    return { ok: false, blocked: true, errorCode: 'blocked', path: resolvedPath, error: sens.reason || 'Blocked sensitive path' };
+  }
+
+  if (!fs.existsSync(resolvedPath)) {
+    return { ok: false, errorCode: 'not_found', path: resolvedPath, error: 'File or folder not found' };
+  }
+
+  const ext = path.extname(resolvedPath).toLowerCase();
+  const isExec = DANGEROUS_OPEN_EXTS.has(ext);
+  const mode = (opts.reveal || isExec) ? 'reveal' : 'open';
+  return { ok: true, path: resolvedPath, mode, isExec };
+}
+
 module.exports = {
   AGENT_CLIENT_ID,
   AGENT_PROFILE_ID,
@@ -2029,7 +2436,9 @@ module.exports = {
   PERSONA_INSTRUCTIONS,
   SYSTEM_PROMPT,
   buildOpenAiToolsFromMcp,
+  summarizeToolResult,
   compactMessagesForLlm,
+  resolveLocalPathTarget,
   listFeedableWindows,
   selectFeedableWindow,
   containsSensitiveSecret,

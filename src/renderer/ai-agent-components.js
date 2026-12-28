@@ -13,6 +13,7 @@
       settings: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 3.4v1.7M10 14.9v1.7M3.4 10h1.7M14.9 10h1.7M5.3 5.3l1.2 1.2M13.5 13.5l1.2 1.2M14.7 5.3l-1.2 1.2M6.5 13.5l-1.2 1.2"/></svg>',
       close: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>',
       page: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h5.5L15 7v9.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/><path d="M11.5 3.5V7H15"/></svg>',
+      folder: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 6.2a1.6 1.6 0 0 1 1.6-1.6h3.5l1.6 1.8h5.3a1.6 1.6 0 0 1 1.6 1.6v6.2a1.6 1.6 0 0 1-1.6 1.6H4.8a1.6 1.6 0 0 1-1.6-1.6V6.2z"/></svg>',
       slash: '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.8L4.8 11h4.8l-.8 6.2L15.2 9h-4.8l.8-6.2z"/></svg>',
       send: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15.5V5M5.5 9.2L10 4.7l4.5 4.5"/></svg>',
       stop: '<svg viewBox="0 0 20 20" width="13" height="13" fill="currentColor"><rect x="5.5" y="5.5" width="9" height="9" rx="2"/></svg>',
@@ -312,6 +313,12 @@
       label = tr('agent.toolSearchedConversations');
     } else if (name.includes('memory')) {
       label = tr('agent.toolUpdatedMemory');
+    } else if (name === 'agent_run_shell') {
+      label = tr('agent.toolRanShell');
+    } else if (name === 'agent_run_code') {
+      label = tr('agent.toolRanCode');
+    } else if (name === 'agent_workspace_file') {
+      label = tr('agent.toolAccessedFile');
     } else if (target) {
       label = tr('agent.toolOpened', { target });
     } else if (latest?.name) {
@@ -429,6 +436,21 @@
     </div>`;
   }
 
+  function renderApprovalBadge(decision, tr, escHtml) {
+    if (!decision) return '';
+    const map = {
+      allow_once: { key: 'agent.execApprovedOnce', bg: 'rgba(16,185,129,0.12)', fg: '#059669' },
+      allow_session: { key: 'agent.execApprovedSession', bg: 'rgba(16,185,129,0.14)', fg: '#047857' },
+      auto_session: { key: 'agent.execApprovedAuto', bg: 'rgba(99,102,241,0.12)', fg: '#4f46e5' },
+      deny: { key: 'agent.execDecisionDenied', bg: 'rgba(239,68,68,0.12)', fg: '#dc2626' },
+      cancelled: { key: 'agent.execDecisionCancelled', bg: 'rgba(128,128,128,0.14)', fg: 'inherit' },
+      blocked: { key: 'agent.execDecisionBlocked', bg: 'rgba(245,158,11,0.16)', fg: '#d97706' },
+    };
+    const item = map[decision];
+    if (!item) return '';
+    return `<span class="ag-tc-approval" style="font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;background:${item.bg};color:${item.fg};white-space:nowrap;flex-shrink:0;">${escHtml(tr(item.key))}</span>`;
+  }
+
   function renderThoughtChain(steps, openByDefault, isRunning, tr, escHtml) {
     if (!Array.isArray(steps) || !steps.length) return '';
     const hasErr = steps.some(s => s && s.kind !== 'thought' && s.ok === false);
@@ -453,9 +475,12 @@
       const winBadge = st.winId != null
         ? `<button type="button" class="ag-tc-win" data-ag-focus-win="${escHtml(String(st.winId))}" title="${escHtml(tr('agent.focusWinTitle', { winId: st.winId }))}"><span>${escHtml(tr('agent.stepWindow', { winId: st.winId }))}</span>${uiIcon('externalLink')}</button>`
         : '';
+      const approvalBadge = renderApprovalBadge(st.approvalDecision, tr, escHtml);
       const brief = st.running
         ? tr('agent.stepRunning')
-        : (st.ok === false ? (st.error || tr('agent.stepFailed')) : (st.brief || tr('agent.stepDone')));
+        : (st.ok === false
+          ? (st.brief && st.error ? `${st.brief} · ${st.error}` : (st.error || st.brief || tr('agent.stepFailed')))
+          : (st.brief || tr('agent.stepDone')));
       const dur = typeof st.durationMs === 'number' ? `<span class="ag-tc-dur">${st.durationMs}ms</span>` : '';
       return `<div class="ag-tc-node ${cls}">
         <div class="ag-tc-rail"><span class="ag-tc-dot">${nodeIcon}</span><span class="ag-tc-line"></span></div>
@@ -463,6 +488,7 @@
           <div class="ag-tc-row">
             <span class="ag-tc-name">${escHtml(st.name || 'tool')}</span>
             ${winBadge}
+            ${approvalBadge}
             ${dur}
           </div>
           <div class="ag-tc-desc" title="${escHtml(brief)}">${escHtml(brief)}</div>
@@ -511,6 +537,105 @@
     </div>`;
   }
 
+  function renderExecApprovalCard(approval, tr, escHtml) {
+    if (!approval) return '';
+    const isHigh = approval.risk === 'high';
+    const disabled = approval.resolving ? ' disabled' : '';
+    const isMcp = approval.source === 'mcp';
+
+    if (isMcp) {
+      const mcpType = String(approval.mcpType || '');
+      const titleText = mcpType === 'eval-permission-requested'
+        ? tr('app.ai.evalTitle')
+        : (mcpType === 'tool-permission-requested'
+          ? tr('app.ai.toolTitle', { label: approval.label || approval.toolName || tr('app.ai.toolFallback') })
+          : (approval.label || tr('app.ai.dangerTitleFallback')));
+      const badgeText = mcpType === 'eval-permission-requested'
+        ? 'eval'
+        : (approval.winId != null ? `#${approval.winId}` : (approval.toolName || 'mcp'));
+      const bodyText = String(approval.reason || (mcpType === 'dangerous-action-requested'
+        ? tr('app.ai.dangerBodyFallback')
+        : tr('app.ai.toolBodyFallback')));
+      const riskBadge = isHigh
+        ? `<span class="ag-ap-risk">${escHtml(tr('agent.execRiskHigh'))}</span>`
+        : '';
+      let actionBtns = '';
+      if (mcpType === 'dangerous-action-requested') {
+        actionBtns = `
+          <button type="button" class="ag-ap-btn" data-ag-exec-act="deny"${disabled}>${escHtml(tr('app.ai.btnDeny'))}</button>
+          <button type="button" class="ag-ap-btn is-danger" data-ag-exec-act="allow"${disabled}>${escHtml(tr('app.ai.btnConfirmExec'))}</button>`;
+      } else if (mcpType === 'eval-permission-requested') {
+        const ttlMin = Math.max(1, Math.round((approval.ttlMs || 300000) / 60000));
+        actionBtns = `
+          <button type="button" class="ag-ap-btn" data-ag-exec-act="deny"${disabled}>${escHtml(tr('app.ai.btnDeny'))}</button>
+          <button type="button" class="ag-ap-btn is-soft" data-ag-exec-act="allow_timed"${disabled}>${escHtml(tr('app.ai.btnAllowTtl', { min: ttlMin }))}</button>
+          <button type="button" class="ag-ap-btn is-pri" data-ag-exec-act="allow_once"${disabled}>${escHtml(tr('app.ai.btnAllowOnce'))}</button>`;
+      } else {
+        actionBtns = `
+          <button type="button" class="ag-ap-btn" data-ag-exec-act="deny"${disabled}>${escHtml(tr('app.ai.btnDeny'))}</button>
+          <button type="button" class="ag-ap-btn is-soft" data-ag-exec-act="allow_always"${disabled}>${escHtml(tr('app.ai.btnAllowAlways'))}</button>
+          <button type="button" class="ag-ap-btn is-pri" data-ag-exec-act="allow_once"${disabled}>${escHtml(tr('app.ai.btnAllowOnce'))}</button>`;
+      }
+      return `<div class="ag-ap-card${isHigh ? ' is-danger' : ''}">
+        <div class="ag-ap-top">
+          <span class="ag-ap-ico">${uiIcon('shield')}</span>
+          <div class="ag-ap-head">
+            <div class="ag-ap-head-row">
+              <span class="ag-ap-title" title="${escHtml(titleText)}">${escHtml(titleText)}</span>
+              <span class="ag-ap-badges">${riskBadge}<span class="ag-ap-pill">${escHtml(badgeText)}</span></span>
+            </div>
+            <div class="ag-ap-body">${escHtml(bodyText)}</div>
+          </div>
+        </div>
+        <div class="ag-ap-acts">${actionBtns}</div>
+      </div>`;
+    }
+
+    const toolName = String(approval.toolName || '');
+    const kindLabel = toolName === 'agent_run_shell'
+      ? tr('agent.execKindShell')
+      : (toolName === 'agent_run_code'
+        ? tr('agent.execKindCode', { lang: approval.language || 'code' })
+        : tr('agent.execKindFile', { action: approval.fileAction || 'file' }));
+    const previewRaw = toolName === 'agent_run_shell'
+      ? String(approval.command || '')
+      : (toolName === 'agent_run_code'
+        ? String(approval.code || '')
+        : `${String(approval.fileAction || '').toUpperCase()} ${String(approval.filePath || '')}`);
+    const preview = previewRaw.length > 600 ? previewRaw.slice(0, 600) + '…' : previewRaw;
+    const locationLine = toolName === 'agent_workspace_file'
+      ? String(approval.filePath || '')
+      : String(approval.cwd || '');
+    const riskBadge = isHigh
+      ? `<span class="ag-ap-risk">${escHtml(tr('agent.execRiskHigh'))}</span>`
+      : '';
+    const riskHint = isHigh && approval.riskReason
+      ? `<div class="ag-ap-risk-note">${escHtml(approval.riskReason)}</div>`
+      : '';
+    const allowSessionBtn = approval.allowSession !== false
+      ? `<button type="button" class="ag-ap-btn is-soft" data-ag-exec-act="allow_session"${disabled}>${escHtml(tr('agent.execAllowSessionBtn'))}</button>`
+      : '';
+    return `<div class="ag-ap-card${isHigh ? ' is-danger' : ''}">
+      <div class="ag-ap-top">
+        <span class="ag-ap-ico">${uiIcon('shield')}</span>
+        <div class="ag-ap-head">
+          <div class="ag-ap-head-row">
+            <span class="ag-ap-title">${escHtml(tr('agent.execApprovalTitle'))}</span>
+            <span class="ag-ap-badges">${riskBadge}<span class="ag-ap-pill">${escHtml(kindLabel)}</span></span>
+          </div>
+          ${locationLine ? `<div class="ag-ap-loc" title="${escHtml(locationLine)}">${escHtml(locationLine)}</div>` : ''}
+        </div>
+      </div>
+      <pre class="ag-ap-code">${escHtml(preview)}</pre>
+      ${riskHint}
+      <div class="ag-ap-acts">
+        <button type="button" class="ag-ap-btn" data-ag-exec-act="deny"${disabled}>${escHtml(tr('agent.execDenyBtn'))}</button>
+        ${allowSessionBtn}
+        <button type="button" class="ag-ap-btn ${isHigh ? 'is-danger' : 'is-pri'}" data-ag-exec-act="allow_once"${disabled}>${escHtml(tr('agent.execAllowOnceBtn'))}</button>
+      </div>
+    </div>`;
+  }
+
   function renderPageFavicon(page, escHtml) {
     const rawFav = typeof page?.favicon === 'string' ? page.favicon.trim() : '';
     let src = '';
@@ -539,12 +664,23 @@
         const lbl = p?.title || p?.url;
         if (lbl) attParts.push(`<div class="ag-msg-att" title="${escHtml(lbl)}">${renderPageFavicon(p, escHtml)}<span>${escHtml(lbl)}</span></div>`);
       }
+      const imgParts = [];
       if (Array.isArray(m.attachedFiles) && m.attachedFiles.length) {
         for (const f of m.attachedFiles) {
-          attParts.push(`<div class="ag-msg-att" title="${escHtml(f.name)}">${uiIcon(f.kind === 'image' ? 'image' : 'file')}<span>${escHtml(truncateMiddleFilename(f.name, 26))}</span></div>`);
+          const previewSrc = f.kind === 'image' ? (f.dataUrl || f.thumbUrl || '') : '';
+          if (previewSrc && /^data:image\//i.test(previewSrc)) {
+            imgParts.push(
+              `<button type="button" class="ag-msg-img-btn" data-ag-img-preview="${escHtml(previewSrc)}" data-ag-img-name="${escHtml(f.name || '')}" title="${escHtml(f.name || '')}">` +
+                `<img class="ag-msg-img-thumb" src="${escHtml(previewSrc)}" alt="${escHtml(f.name || '')}">` +
+              `</button>`
+            );
+          } else {
+            attParts.push(`<div class="ag-msg-att" title="${escHtml(f.name)}">${uiIcon(f.kind === 'image' ? 'image' : 'file')}<span>${escHtml(truncateMiddleFilename(f.name, 26))}</span></div>`);
+          }
         }
       }
-      const att = attParts.length ? `<div class="ag-msg-att-row">${attParts.join('')}</div>` : '';
+      const imgGrid = imgParts.length ? `<div class="ag-msg-img-grid">${imgParts.join('')}</div>` : '';
+      const att = `${imgGrid}${attParts.length ? `<div class="ag-msg-att-row">${attParts.join('')}</div>` : ''}`;
       if (state?.editingMsgIdx === idx) {
         const draft = state.editingDraft != null ? state.editingDraft : (state.editingText !== undefined ? state.editingText : (m.content || ''));
         return `<div class="ag-msg user is-editing" data-ag-msg-idx="${idx}">${att}${renderMessageEditor(idx, draft, tr, escHtml)}</div>`;
@@ -563,8 +699,9 @@
     const thinkHtml = renderThinkBlock(split.thinkText, false, tr, escHtml, Boolean(state?.openThinkMap?.[idx]));
     const chainHtml = renderThoughtChain(m.steps, Boolean(state?.openStepsMap?.[idx]), false, tr, escHtml);
     const copyCodeLbl = tr('agent.actionCopyCode');
+    const localPathHint = tr('agent.localPathOpenHint');
     const bodyHtml = split.bodyText
-      ? `<div class="ag-bubble">${md ? md.renderMarkdown(split.bodyText, copyCodeLbl) : escHtml(split.bodyText)}</div>`
+      ? `<div class="ag-bubble">${md ? md.renderMarkdown(split.bodyText, copyCodeLbl, { localPathHint }) : escHtml(split.bodyText)}</div>`
       : '';
     const sources = [];
     if (Array.isArray(m.steps)) {
@@ -604,6 +741,7 @@
     const md = window.PanvoAgentMarkdown;
     const chainHtml = renderThoughtChain(state.liveSteps, Boolean(state.liveStepsOpen), true, tr, escHtml);
     const takeoverHtml = state.liveTakeover ? renderTakeoverCard(state.liveTakeover, tr, escHtml) : '';
+    const approvalHtml = state.liveApproval ? renderExecApprovalCard(state.liveApproval, tr, escHtml) : '';
     const split = md ? md.splitThinkBlocks(state.liveText || '') : { thinkText: '', thinkingOpen: false, bodyText: state.liveText || '' };
     const thinkOpen = state.liveThinkOpen !== undefined ? Boolean(state.liveThinkOpen) : split.thinkingOpen;
     const thinkHtml = split.thinkText
@@ -617,16 +755,16 @@
       : '';
     const cursorHtml = state.config?.streamingEffect !== false ? '<span class="ag-stream-cursor"></span>' : '';
     const liveBubble = split.bodyText
-      ? `<div class="ag-bubble streaming">${md ? md.renderMarkdown(split.bodyText, tr('agent.actionCopyCode')) : escHtml(split.bodyText)}${cursorHtml}</div>`
-      : (!thinkHtml && !takeoverHtml ? `<div class="ag-bubble ag-thinking"><span></span><span></span><span></span></div>` : '');
-    return { chainHtml, takeoverHtml, thinkHtml, liveBubble };
+      ? `<div class="ag-bubble streaming">${md ? md.renderMarkdown(split.bodyText, tr('agent.actionCopyCode'), { localPathHint: tr('agent.localPathOpenHint') }) : escHtml(split.bodyText)}${cursorHtml}</div>`
+      : (!thinkHtml && !takeoverHtml && !approvalHtml ? `<div class="ag-bubble ag-thinking"><span></span><span></span><span></span></div>` : '');
+    return { chainHtml, takeoverHtml, approvalHtml, thinkHtml, liveBubble };
   }
 
   function renderStreamingBubble(state, cfg, tr, escHtml) {
-    const { chainHtml, takeoverHtml, thinkHtml, liveBubble } = renderStreamingParts(state, tr, escHtml);
+    const { chainHtml, takeoverHtml, approvalHtml, thinkHtml, liveBubble } = renderStreamingParts(state, tr, escHtml);
     return `<div class="ag-msg assistant live">
       <div class="ag-msg-av pulse">${avatarSvg(cfg?.assistantAvatar, { poster: cfg?.assistantAvatarPoster })}</div>
-      <div class="ag-msg-col"><div class="ag-live-chain-slot">${chainHtml}</div><div class="ag-live-takeover-slot">${takeoverHtml}</div><div class="ag-live-think-slot">${thinkHtml}</div><div class="ag-live-body-slot">${liveBubble}</div></div>
+      <div class="ag-msg-col"><div class="ag-live-chain-slot">${chainHtml}</div><div class="ag-live-takeover-slot">${takeoverHtml}</div><div class="ag-live-approval-slot">${approvalHtml}</div><div class="ag-live-think-slot">${thinkHtml}</div><div class="ag-live-body-slot">${liveBubble}</div></div>
     </div>`;
   }
 
@@ -719,6 +857,7 @@
     renderThoughtChain,
     renderMessageEditor,
     renderTakeoverCard,
+    renderExecApprovalCard,
     renderMessageBubble,
     renderStreamingParts,
     renderStreamingBubble,

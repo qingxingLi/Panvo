@@ -34,9 +34,37 @@
     };
   }
 
-  function renderMarkdown(md, copyLabel = 'Copy') {
+  const NON_LOCAL_PROTO_RE = /^(?:https?|mailto|tel|javascript|data|blob|about|chrome|panvo|ws|wss|ftp):/i;
+  const UNIX_ROOT_PREFIX_RE = /^\/(?:Users|home|Volumes|tmp|var|private|opt|etc|Applications|Library|System|mnt|media|root|srv|Desktop|Documents|Downloads)\b/;
+  const SLASH_CMD_RE = /^\/[a-zA-Z0-9_-]+$/;
+  const FILE_EXT_RE = /\.[a-zA-Z0-9]{1,10}(?::\d+(?::\d+)?)?$/;
+
+  function isLikelyLocalPath(raw) {
+    const s = String(raw || '').trim();
+    if (!s || s.length < 2 || s.length > 512) return false;
+    if (/[<>"'\r\n\x00]/.test(s)) return false;
+    if (/^file:\/\/\//i.test(s)) return true;
+    if (NON_LOCAL_PROTO_RE.test(s)) return false;
+    if (s.startsWith('//')) return false;
+    if (s === '~' || /^~[\\/]/.test(s)) return s.length >= 2;
+    if (/^[a-zA-Z]:[\\/]/.test(s)) return true;
+    if (s.startsWith('/')) {
+      if (SLASH_CMD_RE.test(s)) return false;
+      if (UNIX_ROOT_PREFIX_RE.test(s)) return true;
+      // Only treat other rooted paths as local if they have >= 2 segments and end with a file extension
+      const parts = s.split('/').filter(Boolean);
+      if (parts.length >= 2 && FILE_EXT_RE.test(parts[parts.length - 1])) return true;
+      return false;
+    }
+    return false;
+  }
+
+  function renderMarkdown(md, copyLabel = 'Copy', opts = {}) {
     const src = String(md || '');
     if (!src.trim()) return '';
+    const localPathHint = typeof opts?.localPathHint === 'string' && opts.localPathHint
+      ? opts.localPathHint
+      : '';
     const blocks = [];
     const codeSafe = src.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
       const idx = blocks.length;
@@ -66,11 +94,64 @@
       return `\u0000BLOCK_${idx}\u0000`;
     });
 
-    const inline = (line) => escHtml(line)
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    const buildLocalPathButton = (rawPath, displayHtml, isCode = false) => {
+      const titleText = localPathHint ? `${rawPath} — ${localPathHint}` : rawPath;
+      const cls = isCode ? 'ag-local-path is-code' : 'ag-local-path';
+      return `<button type="button" class="${cls}" data-ag-local-path="${escHtml(rawPath)}" title="${escHtml(titleText)}">${displayHtml}</button>`;
+    };
+
+    const BARE_PATH_RE = /(^|[\s([（【：:,;])((?:file:\/\/\/[^\s<>()[\]'"`，。；！？）】]+)|(?:~\/[^\s<>()[\]'"`，。；！？）】]+)|(?:\/(?:Users|home|Volumes|tmp|var|private|opt|Applications|Library|Desktop|Documents|Downloads)\/[^\s<>()[\]'"`，。；！？）】]+)|(?:[A-Za-z]:\\[^\s<>()[\]'"`，。；！？）】]+))/g;
+
+    const inline = (line) => {
+      const tokens = [];
+      const stash = (html) => {
+        const id = tokens.length;
+        tokens.push(html);
+        return `\u0001TOK_${id}\u0001`;
+      };
+
+      // 1. Inline code spans (preserve raw path before escaping)
+      let work = String(line || '').replace(/`([^`]+)`/g, (_, rawCode) => {
+        const trimmed = rawCode.trim();
+        if (isLikelyLocalPath(trimmed)) {
+          return stash(buildLocalPathButton(trimmed, `<code>${escHtml(rawCode)}</code>`, true));
+        }
+        return stash(`<code>${escHtml(rawCode)}</code>`);
+      });
+
+      // 2. Markdown links: http(s) -> <a>, local path -> clickable local path button
+      work = work.replace(/\[([^\]]+)\]\(([^)\r\n]+)\)/g, (full, label, target) => {
+        const t = String(target || '').trim();
+        if (/^https?:\/\/[^\s)]+$/i.test(t)) {
+          return stash(`<a href="${escHtml(t)}" target="_blank" rel="noopener noreferrer">${escHtml(label)}</a>`);
+        }
+        if (isLikelyLocalPath(t)) {
+          return stash(buildLocalPathButton(t, escHtml(label), false));
+        }
+        return full;
+      });
+
+      // 3. Bare local file paths in plain text
+      work = work.replace(BARE_PATH_RE, (full, prefix, rawPath) => {
+        let cleaned = rawPath;
+        let trailing = '';
+        while (cleaned.length > 1 && /[.,;:!?)]$/.test(cleaned)) {
+          trailing = cleaned.slice(-1) + trailing;
+          cleaned = cleaned.slice(0, -1);
+        }
+        if (!isLikelyLocalPath(cleaned)) return full;
+        return `${prefix}${stash(buildLocalPathButton(cleaned, escHtml(cleaned), false))}${trailing}`;
+      });
+
+      // 4. Escape remaining plain text and apply bold / italic
+      let html = escHtml(work)
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+
+      // 5. Restore stashed HTML tokens
+      html = html.replace(/\u0001TOK_(\d+)\u0001/g, (_, idx) => tokens[Number(idx)] ?? '');
+      return html;
+    };
 
     const lines = codeSafe.split('\n');
     const out = [];
@@ -144,8 +225,15 @@
     return out.join('');
   }
 
-  window.PanvoAgentMarkdown = {
+  const exported = {
+    isLikelyLocalPath,
     splitThinkBlocks,
     renderMarkdown,
   };
+  if (typeof window !== 'undefined') {
+    window.PanvoAgentMarkdown = exported;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = exported;
+  }
 })();

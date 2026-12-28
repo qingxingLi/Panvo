@@ -261,6 +261,10 @@
           <span class="set-lbl">${escHtml(tr('agent.autoAttachPageLabel'))}</span><div class="sp"></div>
           <div class="set-ctl"><div class="gswitch" id="ag-cfg-autoattach" role="switch" aria-checked="false"><i></i></div></div>
         </div>
+        <div class="setrow">
+          <span class="set-lbl">${escHtml(tr('agent.localExecLabel'))}</span><div class="sp"></div>
+          <div class="set-ctl"><div class="gswitch" id="ag-cfg-local-exec" role="switch" aria-checked="false"><i></i></div></div>
+        </div>
         <div class="setrow link" id="ag-cfg-sc-row">
           <span class="set-lbl">${escHtml(tr('agent.wakeShortcutLabel'))}</span><div class="sp"></div>
           <div class="set-ctl"><kbd id="ag-cfg-sc-kbd">${escHtml(formatAccelDisplay(scVal))}</kbd><span class="chev">${svg('chevron-right', 15)}</span></div>
@@ -972,6 +976,7 @@
       const memSw = main.querySelector('#ag-cfg-memory');
       const streamSw = main.querySelector('#ag-cfg-stream');
       const autoSw = main.querySelector('#ag-cfg-autoattach');
+      const localExecSw = main.querySelector('#ag-cfg-local-exec');
       const voiceSpeakSw = main.querySelector('#ag-cfg-voice-speak');
       const voiceAutoSendSw = main.querySelector('#ag-cfg-voice-autosend');
       const tRng = main.querySelector('#ag-cfg-temp');
@@ -989,6 +994,11 @@
         const on = Boolean(cfg.autoAttachPage);
         autoSw.classList.toggle('on', on);
         autoSw.setAttribute('aria-checked', String(on));
+      }
+      if (localExecSw) {
+        const on = Boolean(cfg.localExecEnabled);
+        localExecSw.classList.toggle('on', on);
+        localExecSw.setAttribute('aria-checked', String(on));
       }
       if (voiceSpeakSw) {
         const on = Boolean(cfg.voiceAutoSpeak);
@@ -1574,6 +1584,9 @@
     });
     main.querySelector('#ag-cfg-autoattach')?.addEventListener('click', () => {
       saveAgentPatch({ autoAttachPage: !lastAgentCfg?.autoAttachPage }, true);
+    });
+    main.querySelector('#ag-cfg-local-exec')?.addEventListener('click', () => {
+      saveAgentPatch({ localExecEnabled: !lastAgentCfg?.localExecEnabled }, true);
     });
     main.querySelector('#ag-cfg-voice-speak')?.addEventListener('click', () => {
       saveAgentPatch({ voiceAutoSpeak: !lastAgentCfg?.voiceAutoSpeak }, true);

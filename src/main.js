@@ -638,7 +638,11 @@ app.whenReady().then(async () => {
     createWin: ctx.createWin, closeWin: ctx.closeWin, normalizeInput: ctx.normalizeInput, sendState,
     raiseSystemOverlays: ctx.raiseSystemOverlays,
     hasFocusedExtPopup: () => !!ctx.hasFocusedExtPopup?.(),
-    onAiAlertEvent: (payload) => ctx.aiAlertOverlay?.handleMcpEvent?.(payload),
+    onAiAlertEvent: (payload) => {
+      const handled = ctx.aiAlertOverlay?.handleMcpEvent?.(payload);
+      try { ctx.panvoAgent?.handleMcpApprovalEvent?.(payload); } catch {}
+      return handled;
+    },
   });
   ctx.mcpManager.start().catch(err => console.warn('[mcp] start failed:', err?.message || err));
   (async () => {

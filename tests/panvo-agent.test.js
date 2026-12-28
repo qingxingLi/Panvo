@@ -2165,5 +2165,181 @@ test('Windows cloud STT reuse: resolveCloudSttTarget, OpenAI/Fish transcribeClou
   assert.ok(voiceSrc.includes('startCloudSttTurn') && voiceSrc.includes('finishCloudSttAndSubmit'), 'renderer must include cloud STT recorder flow');
 });
 
+test('local folder multi-selector wiring: preload IPCs, main handlers, inputs picker, sidebar pill, and polish CSS', () => {
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
+  const mainAgentSrc = fs.readFileSync(path.join(__dirname, '../src/main/panvo-agent.js'), 'utf8');
+  const inputsMod = require('../src/renderer/ai-agent-inputs');
+  const sidebarSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-sidebar.js'), 'utf8');
+  const polishCss = fs.readFileSync(path.join(__dirname, '../src/styles/ai-agent-polish.css'), 'utf8');
+
+  for (const fn of ['agentListRecentFolders', 'agentPickFolders', 'agentRemoveRecentFolder', 'agentSetSessionFolders']) {
+    assert.ok(preloadSrc.includes(fn), `preload.js must expose ${fn}`);
+  }
+  for (const ch of ['agent:list-recent-folders', 'agent:pick-folders', 'agent:remove-recent-folder', 'agent:set-session-folders']) {
+    assert.ok(mainAgentSrc.includes(`ipcMain.handle('${ch}'`), `panvo-agent.js must register ${ch}`);
+  }
+  assert.equal(typeof inputsMod.createFolderPicker, 'function', 'ai-agent-inputs.js must export createFolderPicker');
+  assert.ok(sidebarSrc.includes('id="ag-folder-btn"') && sidebarSrc.includes('id="ag-folder-picker-pop"'), 'sidebar must render folder pill and popover');
+  assert.ok(sidebarSrc.includes('workspaceFolders: state.workspaceFolders'), 'sidebar must send workspaceFolders with agentSendMessage');
+  assert.ok(polishCss.includes('.ag-folder-pop') && polishCss.includes('body.dark .ag-folder-pop'), 'polish CSS must style folder popover with dark mode parity');
+});
+
+test('vision: summarizeToolResult extracts MCP & workspace images and orchestrator forwards multimodal image_url', async () => {
+  const {
+    summarizeToolResult,
+    compactMessagesForLlm,
+    createAgentOrchestrator,
+  } = require('../src/main/panvo-agent');
+  const { classifyProviderError } = require('../src/main/agent-providers');
+
+  const mcpSum = summarizeToolResult('browser_screenshot', {
+    content: [
+      { type: 'text', text: '{"winId":1}' },
+      { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' },
+    ],
+  });
+  assert.equal(mcpSum.images.length, 1);
+  assert.equal(mcpSum.images[0].dataUrl, 'data:image/png;base64,iVBORw0KGgo=');
+  assert.ok(mcpSum.text.includes('attached as visual input below'));
+
+  const wsSum = summarizeToolResult('agent_workspace_file', {
+    ok: true,
+    path: '/tmp/chart.png',
+    size: 123,
+    isImage: true,
+    mimeType: 'image/png',
+    imageDataUrl: 'data:image/png;base64,AAAA',
+  });
+  assert.equal(wsSum.images.length, 1);
+  assert.equal(wsSum.images[0].label, 'chart.png');
+  assert.ok(!wsSum.text.includes('AAAA'), 'raw base64 should not bloat tool text JSON');
+  assert.ok(wsSum.text.includes('"imageAttached":true'));
+
+  // Orchestrator forwards tool screenshot as synthetic multimodal user message
+  let secondCallMessages = null;
+  let callCount = 0;
+  const orch = createAgentOrchestrator({
+    getConfig: () => ({ enabled: true, provider: 'openai', model: 'gpt-4o' }),
+    getApiKey: () => 'sk-test',
+    getToolDefinitions: () => [{ name: 'browser_screenshot', description: 'take screenshot', inputSchema: { type: 'object', properties: {} } }],
+    callMcpTool: async () => ({
+      content: [{ type: 'image', mimeType: 'image/jpeg', data: '/9j/4AAQSkZJRg==' }],
+    }),
+    streamImpl: async ({ messages, onDelta }) => {
+      callCount += 1;
+      if (callCount === 1) {
+        return {
+          content: '',
+          toolCalls: [{ id: 'tc_shot', name: 'browser_screenshot', args: {} }],
+        };
+      }
+      secondCallMessages = messages;
+      onDelta?.('看到一张图片');
+      return { content: '看到一张图片', toolCalls: [] };
+    },
+  });
+
+  const turnRes = await orch.runTurn({
+    runId: 'r-vis',
+    sessionId: 's-vis',
+    userMessage: '帮我截屏看看',
+    historyMessages: [],
+  });
+  assert.equal(turnRes.ok, true);
+  assert.ok(Array.isArray(secondCallMessages));
+  const visMsg = secondCallMessages.find(m => m.role === 'user' && m._syntheticToolVisual);
+  assert.ok(visMsg, 'orchestrator must inject synthetic multimodal user message');
+  assert.ok(visMsg.content.some(p => p.type === 'image_url' && p.image_url?.url === 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='));
+
+  // compactMessagesForLlm compacts old visual messages beyond keepRecentVisualMessages
+  const visList = [
+    { role: 'user', _syntheticToolVisual: true, content: [{ type: 'text', text: 'v1' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,1' } }] },
+    { role: 'user', _syntheticToolVisual: true, content: [{ type: 'text', text: 'v2' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,2' } }] },
+    { role: 'user', _syntheticToolVisual: true, content: [{ type: 'text', text: 'v3' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,3' } }] },
+  ];
+  const compacted = compactMessagesForLlm(visList, { keepRecentVisualMessages: 2 });
+  assert.equal(compacted[0].content[1].type, 'text');
+  assert.equal(compacted[1].content[1].type, 'image_url');
+  assert.equal(compacted[2].content[1].type, 'image_url');
+
+  // Provider vision error classification
+  const visErr = classifyProviderError(400, '{"error":{"message":"This model does not support image_url inputs"}}');
+  assert.equal(visErr.errorCode, 'vision_unsupported');
+});
+
+test('local path rendering in markdown & safe resolveLocalPathTarget', () => {
+  const md = require('../src/renderer/ai-agent-markdown');
+  const { resolveLocalPathTarget } = require('../src/main/panvo-agent');
+
+  // isLikelyLocalPath positives & negatives
+  assert.equal(md.isLikelyLocalPath('/Users/alice/report.pdf'), true);
+  assert.equal(md.isLikelyLocalPath('~/Downloads/demo.png'), true);
+  assert.equal(md.isLikelyLocalPath('file:///Users/alice/a.txt'), true);
+  assert.equal(md.isLikelyLocalPath('C:\\Users\\alice\\doc.docx'), true);
+  assert.equal(md.isLikelyLocalPath('https://example.com/a.pdf'), false);
+  assert.equal(md.isLikelyLocalPath('javascript:alert(1)'), false);
+  assert.equal(md.isLikelyLocalPath('/summarize'), false);
+  assert.equal(md.isLikelyLocalPath('/v1/chat/completions'), false);
+
+  // Markdown rendering
+  const html = md.renderMarkdown(
+    '已保存到 `/Users/alice/report.pdf`，也可以看 ~/Downloads/demo.png 或 [打开文档](file:///Users/alice/a.txt)，以及 https://example.com 和 `/summarize`',
+    'Copy',
+    { localPathHint: 'Click to open' }
+  );
+  assert.ok(html.includes('data-ag-local-path="/Users/alice/report.pdf"'));
+  assert.ok(html.includes('data-ag-local-path="~/Downloads/demo.png"'));
+  assert.ok(html.includes('data-ag-local-path="file:///Users/alice/a.txt"'));
+  assert.ok(!html.includes('data-ag-local-path="/summarize"'));
+  assert.ok(!html.includes('data-ag-local-path="https://example.com"'));
+
+  // XSS safety in markdown local path
+  const xssHtml = md.renderMarkdown('[click](/Users/alice/" onclick="alert(1))');
+  assert.ok(!xssHtml.includes('onclick="alert(1)"'));
+
+  // resolveLocalPathTarget tests with temp workspace
+  const os = require('node:os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-open-path-'));
+  try {
+    const docFile = path.join(root, 'notes.md');
+    const shFile = path.join(root, 'run.sh');
+    fs.writeFileSync(docFile, '# hi');
+    fs.writeFileSync(shFile, '#!/bin/sh\necho hi\n');
+
+    const okDoc = resolveLocalPathTarget(docFile);
+    assert.equal(okDoc.ok, true);
+    assert.equal(okDoc.mode, 'open');
+    assert.equal(okDoc.isExec, false);
+
+    const okFileUrl = resolveLocalPathTarget(require('node:url').pathToFileURL(docFile).href);
+    assert.equal(okFileUrl.ok, true);
+    assert.equal(okFileUrl.path, docFile);
+
+    const okRel = resolveLocalPathTarget('notes.md:12:4', { workspaceFolders: [root] });
+    assert.equal(okRel.ok, true);
+    assert.equal(okRel.path, docFile);
+
+    const okExec = resolveLocalPathTarget(shFile);
+    assert.equal(okExec.ok, true);
+    assert.equal(okExec.mode, 'reveal');
+    assert.equal(okExec.isExec, true);
+
+    const okReveal = resolveLocalPathTarget(docFile, { reveal: true });
+    assert.equal(okReveal.ok, true);
+    assert.equal(okReveal.mode, 'reveal');
+
+    const missing = resolveLocalPathTarget(path.join(root, 'nope.txt'));
+    assert.equal(missing.ok, false);
+    assert.equal(missing.errorCode, 'not_found');
+
+    const sens = resolveLocalPathTarget(path.join(os.homedir(), '.ssh', 'id_rsa'));
+    assert.equal(sens.ok, false);
+    assert.equal(sens.errorCode, 'blocked');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
 
 

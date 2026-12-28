@@ -671,3 +671,145 @@ test('downloads, icons, built-in window clip-path, trash multi-select, and draft
   assert.match(relYml, /uses:\s*softprops\/action-gh-release@v2[\s\S]*?draft:\s*true/, 'release workflow publishes as Draft first');
 });
 
+test('windows: _layoutViewsNow keeps stationary web views frozen while another window is dragging or resizing', () => {
+  const vm = require('node:vm');
+  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const start = winRenSrc.indexOf('function _layoutViewsNow(');
+  const end = winRenSrc.indexOf('\nfunction rectsOverlap(', start);
+  assert.ok(start > 0 && end > start, '_layoutViewsNow found');
+
+  const frozenIds = [];
+  const unfrozenIds = [];
+  const hiddenIds = [];
+  const makeWin = (id, z, rect, extra = {}) => ({
+    id,
+    kind: 'web',
+    minimized: false,
+    closing: false,
+    _closingPrep: false,
+    dragging: false,
+    resizing: false,
+    animating: false,
+    frozen: false,
+    tabs: [{ id }],
+    el: {
+      style: { zIndex: String(z) },
+      classList: { contains: () => false },
+      getBoundingClientRect: () => rect,
+      querySelector: sel => (sel === '.winbody' ? { getBoundingClientRect: () => rect } : null),
+    },
+    ...extra,
+  });
+
+  // Two non-overlapping windows: w1 (z=30) is being dragged with thumb ready, w2 (z=25) is stationary
+  const w1 = makeWin(1, 30, { left: 20, top: 60, right: 420, bottom: 560, width: 400, height: 500 }, { dragging: true, _dragThumbReady: true });
+  const w2 = makeWin(2, 25, { left: 600, top: 60, right: 1100, bottom: 560, width: 500, height: 500 });
+  const ctx = vm.createContext({
+    DOCK_SAFE: 88,
+    innerHeight: 900,
+    Math,
+    Map,
+    window: {},
+    $: () => null,
+    document: { querySelector: () => null, querySelectorAll: () => [] },
+    windows: new Map([['w1', w1], ['w2', w2]]),
+    positionAlertsHost: () => {},
+    calcAiPipLayout: () => ({ pips: [], totalRightWidth: 0 }),
+    rectsOverlap: (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top,
+    rectContains: () => false,
+    freezeWin: (w) => { frozenIds.push(w.id); w.frozen = true; },
+    unfreezeWin: (w) => { unfrozenIds.push(w.id); w.frozen = false; },
+    api: {
+      winOrder: () => {},
+      winBounds: (id, b) => { if (b === null) hiddenIds.push(id); },
+      edgeTarget: () => {},
+      setSystemAppActive: () => {},
+    },
+  });
+  vm.runInContext(winRenSrc.slice(start, end) + '\n_layoutViewsNow();', ctx);
+
+  assert.ok(hiddenIds.includes(1), 'dragging window keeps its native WebContentsView hidden while thumb is shown');
+  assert.ok(frozenIds.includes(2), 'stationary web window must stay frozen during drag even before rects overlap');
+  assert.ok(!unfrozenIds.includes(2), 'stationary web window must NOT be unfrozen mid-drag');
+
+  // Also verify resizeWindow freezes other visible web windows on pointerdown
+  const rszStart = winRenSrc.indexOf('function resizeWindow(');
+  const rszEnd = winRenSrc.indexOf('\nlet _layoutViewsRaf=0;', rszStart);
+  assert.ok(rszStart > 0 && rszEnd > rszStart, 'resizeWindow found');
+  assert.ok(winRenSrc.slice(rszStart, rszEnd).includes('freezeWin(o,true)'), 'resizeWindow freezes other web windows on resize start');
+});
+
+test('windows: _layoutViewsNow freezes web views overlapped by open context submenus (.ctx-sub)', () => {
+  const vm = require('node:vm');
+  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const start = winRenSrc.indexOf('function _layoutViewsNow(');
+  const end = winRenSrc.indexOf('\nfunction rectsOverlap(', start);
+  assert.ok(start > 0 && end > start, '_layoutViewsNow found');
+
+  const frozenIds = [];
+  const unfrozenIds = [];
+  const webWin = {
+    id: 7,
+    kind: 'web',
+    minimized: false,
+    closing: false,
+    _closingPrep: false,
+    dragging: false,
+    resizing: false,
+    animating: false,
+    frozen: false,
+    tabs: [{ id: 7 }],
+    el: {
+      style: { zIndex: '25' },
+      classList: { contains: () => false },
+      getBoundingClientRect: () => ({ left: 420, top: 60, right: 1120, bottom: 720, width: 700, height: 660 }),
+      querySelector: sel => (sel === '.winbody' ? { getBoundingClientRect: () => ({ left: 420, top: 104, right: 1120, bottom: 720, width: 700, height: 616 }) } : null),
+    },
+  };
+
+  // Level-1 #ctx.open is on the left desktop (0..220), NOT overlapping webWin (420..1120);
+  // Level-2 .ctx-sub opens to the right (224..460), overlapping webWin's left edge.
+  const ctxMainEl = { getBoundingClientRect: () => ({ left: 14, top: 120, right: 220, bottom: 420, width: 206, height: 300 }) };
+  const ctxSubEl = { getBoundingClientRect: () => ({ left: 224, top: 180, right: 460, bottom: 440, width: 236, height: 260 }) };
+
+  const ctx = vm.createContext({
+    DOCK_SAFE: 88,
+    innerHeight: 900,
+    Math,
+    Map,
+    window: {},
+    $: sel => (sel === '#ctx.open' ? ctxMainEl : null),
+    document: {
+      querySelector: () => null,
+      querySelectorAll: sel => (sel.includes('.ctx-sub') ? [ctxSubEl] : []),
+    },
+    windows: new Map([['w7', webWin]]),
+    positionAlertsHost: () => {},
+    calcAiPipLayout: () => ({ pips: [], totalRightWidth: 0 }),
+    rectsOverlap: (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top,
+    rectContains: () => false,
+    freezeWin: (w) => { frozenIds.push(w.id); w.frozen = true; },
+    unfreezeWin: (w) => { unfrozenIds.push(w.id); w.frozen = false; },
+    api: {
+      winOrder: () => {},
+      winBounds: () => {},
+      edgeTarget: () => {},
+      setSystemAppActive: () => {},
+    },
+  });
+  vm.runInContext(winRenSrc.slice(start, end) + '\n_layoutViewsNow();', ctx);
+
+  assert.ok(frozenIds.includes(7), 'web window overlapped only by .ctx-sub must be frozen');
+  assert.ok(!unfrozenIds.includes(7), 'web window overlapped by .ctx-sub must not be unfrozen');
+
+  // Verify app.js triggers layoutViews() when opening/closing submenus
+  const buildStart = appSrc.indexOf('function buildCtxList(');
+  const buildEnd = appSrc.indexOf('\nfunction ctxMenu(', buildStart);
+  assert.ok(buildStart > 0 && buildEnd > buildStart, 'buildCtxList found');
+  const buildBody = appSrc.slice(buildStart, buildEnd);
+  assert.ok(buildBody.includes('if(closed)layoutViews();'), 'closing sibling submenus refreshes view layout');
+  assert.ok(buildBody.includes("sub.classList.add('show');layoutViews();"), 'opening submenu refreshes view layout');
+  assert.ok(buildBody.includes("sub.classList.remove('show');layoutViews();"), 'closing submenu on pointerleave refreshes view layout');
+});
+

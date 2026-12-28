@@ -1131,6 +1131,9 @@ function resizeWindow(key){
       W.resizing=true;
       W.el.classList.add('resizing');
       if(W.kind==='web'&&W.id)api.winBounds(W.id,null);
+      windows.forEach(o=>{
+        if(o!==W&&o.kind==='web'&&o.id&&!o.minimized&&!o.closing&&!o.frozen)freezeWin(o,true);
+      });
       let predTimer=null,lastPredW=ow,rszRaf=0,lastEv=null,curW=ow,curH=oh,curL=ox,curT=oy;
       const autoTh=Math.min(720,Math.max(460,Number(store?.settings?.autoMobileWidth)||560));
       const st0=W.kind==='web'&&W.id?winState.find(x=>x.id===W.id):null;
@@ -1240,8 +1243,9 @@ function _layoutViewsNow(){
   const modalOpen=!!document.querySelector('.modal.open');
   const floatRects=[
     ...['#sh-drop.show','#eng-drop.show','#green-pop.show','#ctx.open','#folder-pop.open','#desk-editbar.show','#muse-onboard-bubble.show'].map(sel=>$(sel)).filter(Boolean),
+    ...document.querySelectorAll('#ctx.open .ctx-it.sub-open > .ctx-sub, #ctx.open .ctx-sub.show'),
     ...document.querySelectorAll('#panvo-alerts .panvo-alert'),
-  ].map(el=>el.getBoundingClientRect());
+  ].map(el=>el.getBoundingClientRect()).filter(r=>r.width>0&&r.height>0);
   const drawerAvoid=window.panvoAiDrawer?.getAvoidRect?.();
   const dockEl=$('#dock');
   const dockTop=dockEl?dockEl.getBoundingClientRect().top:innerHeight-DOCK_SAFE;
@@ -1256,6 +1260,7 @@ function _layoutViewsNow(){
   const winRects=new Map();
   sorted.forEach(([,w])=>{winRects.set(w,{z:+w.el.style.zIndex,rect:w.el.getBoundingClientRect()});});
   api.winOrder(sorted.filter(([,w])=>w.kind==='web'&&w.id).map(([,w])=>w.id));
+  const draggingOrResizing=sorted.some(([,w])=>w.dragging||w.resizing);
   const isFloatingAiPip=o=>!!(o&&o.kind==='web'&&o.aiManaged&&o.aiPip&&o.aiLocation!=='drawer'&&!o.animating&&!o.dragging&&!o.resizing);
   windows.forEach(W=>{
     if(W.kind!=='web'||!W.id)return;
@@ -1263,6 +1268,7 @@ function _layoutViewsNow(){
     if(W.aiManaged&&W.aiLocation==='drawer'){api.winBounds(W.id,null);return}
     if(W._flipCapturing)return;
     if(W.resizing||W.animating||W._pipFlipping||W._glideActive||W._sweepFrozen||(W.dragging&&W._dragThumbReady!==false)){api.winBounds(W.id,null);return}
+    if(draggingOrResizing&&!W.dragging&&!W.resizing){freezeWin(W,true);return}
     if(overlayOpen||modalOpen||((W.focusMode||W.fullscreen)&&W.el.classList.contains('focus-reveal'))){freezeWin(W,true);return}
     (W.tabs||[]).forEach(tab=>{if(tab.id!==W.id)api.winBounds(tab.id,null)});
     const r=W.el.querySelector('.winbody').getBoundingClientRect();

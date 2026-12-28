@@ -50,13 +50,16 @@ function buildCtxList(arr,isSub){
       :(meta.kbd?`<span class="ctx-kbd">${esc(meta.kbd)}</span>`:'');
     row.innerHTML=`${leadHtml}<span class="ctx-lbl">${esc(meta.label)}</span>${trailHtml}`;
     const closeSiblingSubs=()=>{
+      let closed=false;
       row.parentElement?.querySelectorAll(':scope > .ctx-it.sub-open').forEach(r=>{
         if(r!==row){
+          closed=true;
           r.classList.remove('sub-open');
           r.querySelectorAll('.sub-open').forEach(x=>x.classList.remove('sub-open'));
           r.querySelectorAll('.ctx-sub.show').forEach(x=>x.classList.remove('show'));
         }
       });
+      if(closed)layoutViews();
     };
     if(isSubmenu){
       const sub=document.createElement('div');
@@ -76,11 +79,12 @@ function buildCtxList(arr,isSub){
         const sw=sub.offsetWidth||200,sh=sub.offsetHeight||160;
         if(rr.right+sw+10>innerWidth)sub.classList.add('flip-l');
         if(rr.top+sh+12>innerHeight)sub.classList.add('flip-u');
-        if(!wasOpen){sub.classList.remove('show');requestAnimationFrame(()=>{if(row.classList.contains('sub-open'))sub.classList.add('show')});}
+        layoutViews();
+        if(!wasOpen){sub.classList.remove('show');requestAnimationFrame(()=>{if(row.classList.contains('sub-open')){sub.classList.add('show');layoutViews();}});}
       });
       row.addEventListener('pointerleave',ev=>{
         if(ev.relatedTarget&&row.contains(ev.relatedTarget))return;
-        ctxSubCloseT=setTimeout(()=>{row.classList.remove('sub-open');sub.classList.remove('show');},130);
+        ctxSubCloseT=setTimeout(()=>{row.classList.remove('sub-open');sub.classList.remove('show');layoutViews();},130);
       });
     }else{
       row.addEventListener('pointerenter',()=>{
@@ -139,7 +143,7 @@ function ctxMenu(e,items,above,anchorEl){
   ctx.style.left=Math.round(x)+'px';
   ctx.style.top=Math.round(y)+'px';
   ctxOpenPos={x:ox,y:oy};
-  requestAnimationFrame(()=>{if(ctx.classList.contains('open'))ctx.classList.add('show')});
+  requestAnimationFrame(()=>{if(ctx.classList.contains('open')){ctx.classList.add('show');layoutViews();}});
   layoutViews();
   ctxDocMove=ev=>{
     if(!ctxOpenPos)return;

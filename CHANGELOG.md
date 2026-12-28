@@ -5,6 +5,17 @@ All notable changes to **Panvo** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.13] - 2026-12-28
+
+### Added
+- **Built-in AI Local Execution Tools**: Added opt-in `agent_run_shell`, `agent_run_code` (JavaScript / Python / Shell), and `agent_workspace_file` (`read` / `write` / `list` / `stat`) tools for Panvo AI with risk classification (`low` / `medium` / `high`), sensitive-path hard guards (including symlink resolution), secret scrubbing, and session-scoped approval grants.
+- **Unified Liquid Glass Dual-Channel Approval UI & Trace Badges**: Unified local execution approvals and browser MCP approvals across both the top-right native overlay and inline chat approval cards with bidirectional sync and Panvo Liquid Glass styling; added approval decision badges and concrete action summaries to ThoughtChain execution records.
+
+### Fixed
+- **Window Drag / Resize Z-Order Occlusion**: Fixed an issue where dragging or resizing a window could let another stationary window's native `WebContentsView` paint over it; background web views now stay frozen throughout active drag/resize sessions.
+- **Context Submenu Occlusion**: Included open context submenus (`.ctx-sub`) in floating overlay collision rects and re-ran `layoutViews()` on submenu open/close so nested right-click menus are never covered by underlying web windows.
+- **macOS Release Packaging**: Switched the macOS Release workflow runner to `macos-15-intel` with an `arm64` architecture `lipo` guard and explicit ad-hoc signing to ensure reliable Apple Silicon builds.
+
 ## [1.0.12] - 2026-12-28
 
 ### Added

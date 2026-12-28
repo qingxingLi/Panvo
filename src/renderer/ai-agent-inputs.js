@@ -44,6 +44,67 @@
     return `screenshot-${stamp}${idx > 0 ? `-${idx + 1}` : ''}.${ext}`;
   }
 
+  const MAX_VISION_IMAGE_EDGE = 1600;
+  const IMAGE_COMPRESS_THRESHOLD_BYTES = 350 * 1024;
+  const THUMB_MAX_EDGE = 240;
+
+  function compressImageDataUrl(dataUrl, mimeType = '') {
+    return new Promise((resolve) => {
+      const fallback = { dataUrl, thumbUrl: '' };
+      if (!dataUrl || typeof Image === 'undefined' || typeof document === 'undefined') {
+        resolve(fallback);
+        return;
+      }
+      const isGif = /image\/gif/i.test(mimeType) || /^data:image\/gif/i.test(dataUrl);
+      const img = new Image();
+      img.onerror = () => resolve(fallback);
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth || img.width || 0;
+          const h = img.naturalHeight || img.height || 0;
+          if (!w || !h) { resolve(fallback); return; }
+
+          let outUrl = dataUrl;
+          const approxBytes = Math.floor(dataUrl.length * 0.75);
+          if (!isGif && (w > MAX_VISION_IMAGE_EDGE || h > MAX_VISION_IMAGE_EDGE || approxBytes > IMAGE_COMPRESS_THRESHOLD_BYTES)) {
+            const scale = Math.min(1, MAX_VISION_IMAGE_EDGE / Math.max(w, h));
+            const tw = Math.max(1, Math.round(w * scale));
+            const th = Math.max(1, Math.round(h * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = tw;
+            canvas.height = th;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, tw, th);
+              const compressed = canvas.toDataURL('image/jpeg', 0.85);
+              if (compressed && compressed.length < dataUrl.length) {
+                outUrl = compressed;
+              }
+            }
+          }
+
+          let thumbUrl = '';
+          const tScale = Math.min(1, THUMB_MAX_EDGE / Math.max(w, h));
+          const thumbW = Math.max(1, Math.round(w * tScale));
+          const thumbH = Math.max(1, Math.round(h * tScale));
+          const tCanvas = document.createElement('canvas');
+          tCanvas.width = thumbW;
+          tCanvas.height = thumbH;
+          const tCtx = tCanvas.getContext('2d');
+          if (tCtx) {
+            tCtx.drawImage(img, 0, 0, thumbW, thumbH);
+            const tUrl = tCanvas.toDataURL('image/jpeg', 0.72);
+            if (tUrl && tUrl.length <= 49152) thumbUrl = tUrl;
+          }
+          resolve({ dataUrl: outUrl, thumbUrl });
+        } catch {
+          resolve(fallback);
+        }
+      };
+      img.src = dataUrl;
+    });
+  }
+
   function readSingleFile(file, idx, fromPaste = false, onUnsupportedFile = null) {
     return new Promise((resolve) => {
       if (!file) { resolve(null); return; }
@@ -56,12 +117,15 @@
       const reader = new FileReader();
       reader.onerror = () => resolve(null);
       if (isImg) {
-        reader.onload = () => {
+        reader.onload = async () => {
+          const rawUrl = String(reader.result || '');
+          const { dataUrl, thumbUrl } = await compressImageDataUrl(rawUrl, file.type || '');
           resolve({
             name: fromPaste ? normalizeImageName(file, idx) : (file.name || normalizeImageName(file, idx)),
             kind: 'image',
             size: file.size || 0,
-            dataUrl: String(reader.result || ''),
+            dataUrl,
+            ...(thumbUrl ? { thumbUrl } : {}),
           });
         };
         reader.readAsDataURL(file);
@@ -323,6 +387,193 @@
     };
   }
 
+  function folderBasenameFromPath(p) {
+    const clean = String(p || '').replace(/[\\/]+$/, '');
+    if (!clean) return String(p || '');
+    const parts = clean.split(/[\\/]/);
+    return parts[parts.length - 1] || clean;
+  }
+
+  function createFolderPicker({ popEl, api, ui, tr, escHtml, getSelectedFolders, onChange, onToggleOpen, onToast }) {
+    let open = false;
+    let recentFolders = [];
+    let searchQuery = '';
+
+    function getSelectedList() {
+      const list = typeof getSelectedFolders === 'function' ? getSelectedFolders() : [];
+      return Array.isArray(list) ? list.filter(x => typeof x === 'string' && x) : [];
+    }
+
+    function getDisplayItems() {
+      const selected = getSelectedList();
+      const map = new Map();
+      for (const item of recentFolders) {
+        if (item && item.path) map.set(item.path, item);
+      }
+      for (const p of selected) {
+        if (!map.has(p)) {
+          map.set(p, {
+            path: p,
+            name: folderBasenameFromPath(p),
+            displayPath: p,
+            exists: true,
+          });
+        }
+      }
+      const all = [...map.values()];
+      const q = searchQuery.trim().toLowerCase();
+      if (!q) return all;
+      return all.filter(it =>
+        String(it.name || '').toLowerCase().includes(q)
+        || String(it.displayPath || '').toLowerCase().includes(q)
+        || String(it.path || '').toLowerCase().includes(q)
+      );
+    }
+
+    function renderListOnly() {
+      if (!popEl || !open) return;
+      const listEl = popEl.querySelector('.ag-folder-list');
+      if (!listEl) return;
+      const U = typeof ui === 'function' ? ui() : window.PanvoAgentUI;
+      const selectedSet = new Set(getSelectedList());
+      const items = getDisplayItems();
+      if (!items.length) {
+        const emptyMsg = searchQuery.trim() ? tr('agent.folderNoMatch') : tr('agent.folderEmpty');
+        listEl.innerHTML = `<div class="ag-folder-empty">${escHtml(emptyMsg)}</div>`;
+        return;
+      }
+      listEl.innerHTML = items.map((f) => {
+        const active = selectedSet.has(f.path);
+        const titleStr = f.path || f.displayPath || f.name;
+        return `<div class="ag-folder-item${active ? ' active' : ''}" role="option" aria-selected="${active ? 'true' : 'false'}" data-ag-folder-path="${escHtml(f.path)}" title="${escHtml(titleStr)}">
+          <span class="ag-folder-ico">${U?.uiIcon?.('folder') || ''}</span>
+          <span class="ag-folder-meta">
+            <span class="ag-folder-name">${escHtml(f.name || folderBasenameFromPath(f.path))}</span>
+            <span class="ag-folder-path">${escHtml(f.displayPath || f.path)}</span>
+          </span>
+          <span class="ag-folder-check">${U?.uiIcon?.('check') || ''}</span>
+          <button type="button" class="ag-folder-rm" data-ag-folder-rm="${escHtml(f.path)}" title="${escHtml(tr('agent.folderRemoveRecent'))}">${U?.uiIcon?.('close') || ''}</button>
+        </div>`;
+      }).join('');
+    }
+
+    function close() {
+      if (!open) return;
+      open = false;
+      searchQuery = '';
+      if (popEl) {
+        popEl.classList.remove('open');
+        popEl.innerHTML = '';
+      }
+      onToggleOpen?.(false);
+    }
+
+    function renderShell() {
+      if (!popEl) return;
+      if (!open) {
+        popEl.classList.remove('open');
+        popEl.innerHTML = '';
+        return;
+      }
+      const U = typeof ui === 'function' ? ui() : window.PanvoAgentUI;
+      popEl.innerHTML = `
+        <div class="ag-folder-search">
+          ${U?.uiIcon?.('search') || ''}
+          <input type="search" class="ag-folder-search-in" data-ag-folder-search="1" value="${escHtml(searchQuery)}" placeholder="${escHtml(tr('agent.folderSearchPlaceholder'))}" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="ag-folder-list" role="listbox" aria-multiselectable="true"></div>
+        <div class="ag-folder-footer">
+          <button type="button" class="ag-folder-add-btn" data-ag-folder-add="1">${U?.uiIcon?.('upload') || ''}<span>${escHtml(tr('agent.folderAddNew'))}</span></button>
+        </div>
+      `;
+      popEl.classList.add('open');
+      renderListOnly();
+    }
+
+    async function toggle() {
+      if (open) {
+        close();
+        return;
+      }
+      const res = await api?.agentListRecentFolders?.().catch(() => null);
+      recentFolders = Array.isArray(res?.folders) ? res.folders : [];
+      searchQuery = '';
+      open = true;
+      renderShell();
+      onToggleOpen?.(true);
+      setTimeout(() => popEl?.querySelector('[data-ag-folder-search]')?.focus(), 20);
+    }
+
+    if (popEl && popEl.dataset.folderPickerWired !== '1') {
+      popEl.dataset.folderPickerWired = '1';
+      popEl.addEventListener('input', (ev) => {
+        const inp = ev.target?.closest?.('[data-ag-folder-search]');
+        if (!inp) return;
+        searchQuery = String(inp.value || '');
+        renderListOnly();
+      });
+      popEl.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const rmBtn = ev.target?.closest?.('[data-ag-folder-rm]');
+        if (rmBtn) {
+          const targetPath = rmBtn.dataset.agFolderRm || '';
+          if (!targetPath) return;
+          const res = await api?.agentRemoveRecentFolder?.(targetPath).catch(() => null);
+          if (Array.isArray(res?.folders)) {
+            recentFolders = res.folders;
+          } else {
+            recentFolders = recentFolders.filter(f => f.path !== targetPath);
+          }
+          const cur = getSelectedList();
+          if (cur.includes(targetPath)) {
+            onChange?.(cur.filter(p => p !== targetPath));
+          }
+          renderListOnly();
+          return;
+        }
+        const addBtn = ev.target?.closest?.('[data-ag-folder-add]');
+        if (addBtn) {
+          addBtn.disabled = true;
+          try {
+            const res = await api?.agentPickFolders?.().catch(() => null);
+            if (Array.isArray(res?.recentFolders)) {
+              recentFolders = res.recentFolders;
+            }
+            if (Array.isArray(res?.blocked) && res.blocked.length) {
+              onToast?.(tr('agent.folderBlockedToast', { path: res.blocked[0].path || '' }));
+            }
+            if (res?.ok && !res.canceled && Array.isArray(res.added) && res.added.length) {
+              const cur = getSelectedList();
+              const addedPaths = res.added.map(it => it.path).filter(Boolean);
+              const merged = [...new Set([...addedPaths, ...cur])];
+              onChange?.(merged);
+            }
+          } finally {
+            addBtn.disabled = false;
+          }
+          renderListOnly();
+          return;
+        }
+        const row = ev.target?.closest?.('[data-ag-folder-path]');
+        if (row) {
+          const p = row.dataset.agFolderPath || '';
+          if (!p) return;
+          const cur = getSelectedList();
+          const next = cur.includes(p) ? cur.filter(x => x !== p) : [p, ...cur];
+          onChange?.(next);
+          renderListOnly();
+        }
+      });
+    }
+
+    return {
+      isOpen: () => open,
+      toggle,
+      close,
+      refresh: renderListOnly,
+    };
+  }
+
   function buildConversationMarkdown({ title, messages = [], model = '', assistantName = 'Panvo AI' } = {}) {
     const list = Array.isArray(messages) ? messages : [];
     if (!list.length) return '';
@@ -376,6 +627,8 @@
     readFilesAsAttachments,
     bindPasteAndDrop,
     createPagePicker,
+    createFolderPicker,
+    folderBasenameFromPath,
     buildConversationMarkdown,
   };
 

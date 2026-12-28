@@ -1407,6 +1407,7 @@ function createMcpManager(deps) {
         taskId,
         winId,
         toolName: toolName || null,
+        clientId: client.clientId || '',
         clientName: client.name,
         reason,
         label,

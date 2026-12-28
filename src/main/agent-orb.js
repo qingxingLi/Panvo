@@ -661,12 +661,16 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       try { panelView?.webContents?.send('agent-panel-sync', { open: panelVisible, tiled: panelTiled }); } catch {}
     } else if (action === 'open-settings') {
       try { ctx.sendMain?.('agent-open-settings'); } catch {}
-    } else if (action === 'drag-start' && panelView && !panelTiled && ctx.win && !ctx.win.isDestroyed()) {
+    } else if (action === 'drag-start' && panelView && ctx.win && !ctx.win.isDestroyed()) {
       stopDragTimer();
+      activeDragWasTiled = panelTiled;
+      if (panelTiled) {
+        panelTiled = false;
+        try { panelView?.webContents?.send('agent-panel-sync', { open: panelVisible, tiled: panelTiled }); } catch {}
+      }
       const startCursor = screen.getCursorScreenPoint();
       const startBounds = panelView.getBounds();
       activeDragStartBounds = { ...startBounds };
-      activeDragWasTiled = panelTiled;
       activeDragTimer = setInterval(() => {
         if (!panelView || !panelVisible || !ctx.win || ctx.win.isDestroyed()) { stopDragTimer(); return; }
         const cur = screen.getCursorScreenPoint();
