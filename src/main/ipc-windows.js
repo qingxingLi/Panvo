@@ -4,11 +4,13 @@ const path = require('path');
 const fs = require('fs');
 const { sanitizePopHtml } = require('./utils');
 const { rootDomainOf } = require('../shared/site-key');
+const { AI_PARTITION } = require('./mcp');
+const { clearMuseHudTimer } = require('./muse-hud');
 const { isLocalCmdUrl, isLocalCmdLoopbackUrl } = require('./local-cmd');
 const { AUDIO_THROTTLE_GRACE_MS, isTabAudioProtected } = require('./tab-sleep');
 const logger = require('./logger');
 
-function resolveAuthSyncPlan(rawUrl) {
+function resolveAuthSwitchTarget(rawUrl) {
   const str = String(rawUrl || '').trim();
   if (!str) return { ok: false, errorCode: 'invalid_url' };
   let u;
@@ -16,9 +18,8 @@ function resolveAuthSyncPlan(rawUrl) {
   if (u.protocol !== 'http:' && u.protocol !== 'https:') {
     return { ok: false, errorCode: 'invalid_url' };
   }
-  const primaryRoot = rootDomainOf(u.href);
-  if (!primaryRoot) return { ok: false, errorCode: 'invalid_url' };
-  const domains = new Set([primaryRoot]);
+  const primaryDomain = rootDomainOf(u.href);
+  if (!primaryDomain) return { ok: false, errorCode: 'invalid_url' };
   let continueUrl = '';
   for (const param of ['continue', 'redirect_uri', 'next', 'return_to', 'returnUrl']) {
     const val = u.searchParams.get(param);
@@ -26,96 +27,96 @@ function resolveAuthSyncPlan(rawUrl) {
     try {
       const cu = new URL(val);
       if (cu.protocol === 'http:' || cu.protocol === 'https:') {
-        const cr = rootDomainOf(cu.href);
-        if (cr) domains.add(cr);
-        if (!continueUrl) continueUrl = cu.href;
+        continueUrl = cu.href;
+        break;
       }
     } catch {}
   }
-  if (primaryRoot === 'google.com' || primaryRoot === 'youtube.com' || primaryRoot === 'gmail.com') {
-    domains.add('google.com');
-    domains.add('googleusercontent.com');
-    domains.add('gstatic.com');
-  }
   const isGoogleLogin = u.hostname.toLowerCase() === 'accounts.google.com';
   const targetUrl = (isGoogleLogin && continueUrl) ? continueUrl : u.href;
-  const loginUrl = targetUrl;
   return {
     ok: true,
-    domains: [...domains],
-    primaryDomain: primaryRoot,
+    primaryDomain,
     targetUrl,
-    continueUrl,
-    loginUrl,
   };
 }
 
-function cookieMatchesDomains(cookieDomain, domains) {
-  const cd = String(cookieDomain || '').trim().toLowerCase().replace(/^\./, '');
-  if (!cd || !Array.isArray(domains) || !domains.length) return false;
-  return domains.some((d) => {
-    const clean = String(d || '').trim().toLowerCase().replace(/^\./, '');
-    return clean && (cd === clean || cd.endsWith('.' + clean));
-  });
-}
+function rebindAiWindowSession(ctx, id, nextPartition, targetUrl) {
+  const oldTab = ctx.wins.get(id);
+  const oldWc = oldTab?.view?.webContents;
+  if (!oldTab || !oldTab.aiManaged || !oldWc || oldWc.isDestroyed()) {
+    return { ok: false, errorCode: 'not_ai_window' };
+  }
+  const origPart = oldTab._origAiPartition || oldTab.aiPartition || AI_PARTITION;
+  const snap = {
+    aiOwnerClientId: oldTab.aiOwnerClientId,
+    aiOwnerClientName: oldTab.aiOwnerClientName,
+    aiOwnerColor: oldTab.aiOwnerColor,
+    aiAlias: oldTab.aiAlias,
+    aiPip: !!oldTab.aiPip,
+    aiLocation: oldTab.aiLocation,
+    aiRendering: oldTab.aiRendering,
+    humanTakeover: !!oldTab.humanTakeover,
+    bounds: oldTab.bounds ? { ...oldTab.bounds } : null,
+    visible: !!oldTab.visible,
+    aiNormalZoom: oldTab.aiNormalZoom,
+    aiAutoFit: oldTab.aiAutoFit,
+  };
 
-async function syncCookiesBetweenSessions(srcSession, dstSession, domains) {
-  if (!srcSession?.cookies || !dstSession?.cookies || !Array.isArray(domains) || !domains.length) {
-    return { ok: false, needLogin: true, count: 0 };
-  }
-  const all = await srcSession.cookies.get({});
-  const nowSec = Date.now() / 1000;
-  const matched = (Array.isArray(all) ? all : []).filter((c) => {
-    if (!c || !c.name || c.value === undefined || c.value === null) return false;
-    if (Number.isFinite(c.expirationDate) && c.expirationDate > 0 && c.expirationDate <= nowSec) return false;
-    return cookieMatchesDomains(c.domain, domains);
+  // Tear down old WebContentsView in-place without invoking mcpManager.onWindowClosed(id)
+  clearTimeout(oldTab.autoModeTimer);
+  clearTimeout(oldTab.fitTimer);
+  clearTimeout(oldTab.fitTimer2);
+  clearTimeout(oldTab._authCloseTimer);
+  clearTimeout(oldTab._aiZoomFallbackTimer);
+  clearTimeout(oldTab._aiPipZoomTimer);
+  clearTimeout(oldTab._loadWatchTimer);
+  clearTimeout(oldTab._detachGatewayTimer);
+  clearTimeout(oldTab._bgSampleTimer);
+  clearTimeout(oldTab._bgSampleTimer2);
+  clearMuseHudTimer(oldTab);
+  oldTab._closed = true;
+  if (oldTab.wcId) ctx.winsByWcId?.delete?.(oldTab.wcId);
+  try { if (oldWc.debugger?.isAttached?.()) oldWc.debugger.detach(); } catch {}
+  try { if (ctx.win && !ctx.win.isDestroyed() && oldTab.view) ctx.win.contentView.removeChildView(oldTab.view); } catch {}
+  try { oldWc.removeAllListeners(); oldWc.close?.(); } catch {}
+
+  ctx.createWin(targetUrl, '', id, false, '', {
+    aiManaged: true,
+    partition: nextPartition,
+    initialBounds: snap.bounds || undefined,
   });
-  if (!matched.length) {
-    return { ok: false, needLogin: true, count: 0 };
+  const nextTab = ctx.wins.get(id);
+  if (!nextTab) return { ok: false, errorCode: 'rebind_failed' };
+
+  nextTab.aiOwnerClientId = snap.aiOwnerClientId;
+  nextTab.aiOwnerClientName = snap.aiOwnerClientName;
+  nextTab.aiOwnerColor = snap.aiOwnerColor;
+  nextTab.aiAlias = snap.aiAlias;
+  nextTab.aiPip = snap.aiPip;
+  nextTab.aiLocation = snap.aiLocation;
+  nextTab.aiRendering = snap.aiRendering;
+  nextTab.humanTakeover = snap.humanTakeover;
+  nextTab.aiNormalZoom = snap.aiNormalZoom;
+  nextTab.aiAutoFit = snap.aiAutoFit;
+  nextTab.aiPartition = nextPartition;
+  nextTab._origAiPartition = origPart;
+  nextTab.aiSharedPersonalSession = nextPartition === ctx.PARTITION;
+
+  if (snap.visible && nextTab.view) {
+    nextTab.visible = true;
+    try { nextTab.view.setVisible(true); } catch {}
+    try { nextTab.view.webContents?.focus?.(); } catch {}
   }
-  let copied = 0;
-  let failed = 0;
-  const VALID_SAMESITE = new Set(['no_restriction', 'lax', 'strict']);
-  for (const c of matched) {
-    try {
-      const name = String(c.name);
-      const isHostPrefix = name.startsWith('__Host-');
-      const isSecurePrefix = name.startsWith('__Secure-');
-      const rawDom = String(c.domain || '').trim();
-      const host = rawDom.replace(/^\./, '');
-      if (!host) continue;
-      const secure = Boolean(c.secure || isHostPrefix || isSecurePrefix);
-      const pathStr = isHostPrefix ? '/' : (String(c.path || '/') || '/');
-      const url = `${secure ? 'https' : 'http'}://${host}${pathStr.startsWith('/') ? pathStr : '/' + pathStr}`;
-      const details = {
-        url,
-        name,
-        value: String(c.value),
-        path: pathStr,
-        secure,
-        httpOnly: Boolean(c.httpOnly),
-      };
-      if (!isHostPrefix && rawDom.startsWith('.')) {
-        details.domain = rawDom;
-      }
-      if (Number.isFinite(c.expirationDate) && c.expirationDate > nowSec) {
-        details.expirationDate = c.expirationDate;
-      }
-      const ss = String(c.sameSite || '').toLowerCase();
-      if (VALID_SAMESITE.has(ss) && (ss !== 'no_restriction' || secure)) {
-        details.sameSite = ss;
-      }
-      await dstSession.cookies.set(details);
-      copied += 1;
-    } catch {
-      failed += 1;
-    }
-  }
-  try { await dstSession.cookies.flushStore?.(); } catch {}
-  if (copied === 0) {
-    return { ok: false, needLogin: true, count: 0, failed };
-  }
-  return { ok: true, count: copied, failed };
+  ctx.lastWinOrderKey = '';
+  try { ctx.sendMain?.('relayout'); } catch {}
+  try { ctx.sendState?.(); } catch {}
+  return {
+    ok: true,
+    shared: nextTab.aiSharedPersonalSession,
+    partition: nextPartition,
+    targetUrl,
+  };
 }
 
 function registerWindowsIpc(ctx) {
@@ -217,7 +218,7 @@ function registerWindowsIpc(ctx) {
     try { return await ctx.mcpManager.restoreActiveAiWindows(); }
     catch (err) { return { ok: false, error: String(err?.message || err), windows: [] }; }
   });
-  ipcMain.handle('mcp:sync-personal-auth', async (e, winId) => {
+  ipcMain.handle('mcp:sync-personal-auth', async (e, winId, opts = {}) => {
     ctx.assertMainSender(e);
     const id = Number(winId);
     const t = ctx.wins.get(id);
@@ -226,28 +227,34 @@ function registerWindowsIpc(ctx) {
       return { ok: false, errorCode: 'not_ai_window' };
     }
     const curUrl = (() => { try { return wc.getURL() || t.url || ''; } catch { return t.url || ''; } })();
-    const plan = resolveAuthSyncPlan(curUrl);
+    const plan = resolveAuthSwitchTarget(curUrl);
     if (!plan.ok) return { ok: false, errorCode: 'invalid_url' };
-    const srcSession = session.fromPartition(ctx.PARTITION);
-    const dstSession = wc.session;
-    if (!srcSession || !dstSession || srcSession === dstSession) {
-      return { ok: false, errorCode: 'same_session' };
-    }
-    const res = await syncCookiesBetweenSessions(srcSession, dstSession, plan.domains);
-    if (!res.ok) {
-      if (res.needLogin && ctx.win && !ctx.win.isDestroyed()) {
-        ctx.win.webContents.send('open-window', { url: plan.loginUrl });
+    const alreadyShared = Boolean(t.aiSharedPersonalSession);
+    if (!alreadyShared) {
+      const confirmTitle = String(opts?.confirmTitle || 'Mount Personal Session');
+      const confirmMessage = String(opts?.confirmMessage || '').replace(/\{domain\}/g, plan.primaryDomain);
+      const confirmDetail = String(opts?.confirmDetail || '');
+      const allowLabel = String(opts?.allowLabel || 'Allow');
+      const cancelLabel = String(opts?.cancelLabel || 'Cancel');
+      const r = await dialog.showMessageBox(ctx.win, {
+        type: 'question',
+        buttons: [allowLabel, cancelLabel],
+        defaultId: 0,
+        cancelId: 1,
+        title: confirmTitle,
+        message: confirmMessage || confirmTitle,
+        detail: confirmDetail,
+        noLink: true,
+      });
+      if (r.response !== 0) {
+        return { ok: false, canceled: true, shared: false, domain: plan.primaryDomain };
       }
-      return { ok: false, needLogin: !!res.needLogin, domain: plan.primaryDomain, loginUrl: plan.loginUrl };
+      const res = rebindAiWindowSession(ctx, id, ctx.PARTITION, plan.targetUrl);
+      return { ...res, domain: plan.primaryDomain };
     }
-    try {
-      if (plan.continueUrl && plan.targetUrl === plan.continueUrl) {
-        wc.loadURL(plan.continueUrl).catch(() => {});
-      } else {
-        wc.reload();
-      }
-    } catch {}
-    return { ok: true, count: res.count, domain: plan.primaryDomain };
+    const origPart = t._origAiPartition || AI_PARTITION;
+    const res = rebindAiWindowSession(ctx, id, origPart, plan.targetUrl);
+    return { ...res, domain: plan.primaryDomain };
   });
   ipcMain.on('desktop:focus', () => {
     try {
@@ -1058,6 +1065,6 @@ function registerWindowsIpc(ctx) {
 
 module.exports = {
   registerWindowsIpc,
-  resolveAuthSyncPlan,
-  syncCookiesBetweenSessions,
+  resolveAuthSwitchTarget,
+  rebindAiWindowSession,
 };

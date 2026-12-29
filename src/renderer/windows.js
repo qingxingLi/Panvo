@@ -150,12 +150,19 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
     if(!W.id||typeof api?.mcpSyncPersonalAuth!=='function')return;
     aiAuthBtn.disabled=true;
     try{
-      const res=await api.mcpSyncPersonalAuth(W.id);
+      const res=await api.mcpSyncPersonalAuth(W.id,{
+        confirmTitle:t('win.tb.aiMountAuthConfirmTitle'),
+        confirmMessage:t('win.tb.aiMountAuthConfirmMsg',{domain:'{domain}'}),
+        confirmDetail:t('win.tb.aiMountAuthConfirmDetail'),
+        allowLabel:t('win.tb.aiMountAuthAllow'),
+        cancelLabel:t('win.tb.aiMountAuthCancel'),
+      });
       if(res?.ok){
-        toast(t('win.tb.aiSyncAuthOk',{domain:res.domain||'',count:res.count||0}));
-      }else if(res?.needLogin){
-        toast(t('win.tb.aiSyncAuthNeedLogin',{domain:res.domain||''}));
-      }else{
+        const shared=!!res.shared;
+        aiAuthBtn.classList.toggle('active',shared);
+        aiAuthBtn.title=t(shared?'win.tb.aiMountAuthActiveTitle':'win.tb.aiSyncAuthTitle');
+        toast(t(shared?'win.tb.aiMountAuthOn':'win.tb.aiMountAuthOff',{domain:res.domain||''}));
+      }else if(!res?.canceled){
         toast(t('win.tb.aiSyncAuthFail'));
       }
     }catch{

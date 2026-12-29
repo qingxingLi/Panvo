@@ -184,7 +184,7 @@ contextBridge.exposeInMainWorld('api', {
   mcpSetLocation: (winId, location, desktopBounds, opts) => ipcRenderer.invoke('mcp:set-location', winId, location, desktopBounds, opts),
   mcpBatchLocation: (winIds, location) => ipcRenderer.invoke('mcp:batch-location', winIds, location),
   mcpRestoreActive: () => ipcRenderer.invoke('mcp:restore-active'),
-  mcpSyncPersonalAuth: winId => ipcRenderer.invoke('mcp:sync-personal-auth', winId),
+  mcpSyncPersonalAuth: (winId, opts) => ipcRenderer.invoke('mcp:sync-personal-auth', winId, opts),
   museStatus: () => ipcRenderer.invoke('muse:status'),
   museUpdate: patch => ipcRenderer.invoke('muse:update', patch),
   museAction: (action, payload) => ipcRenderer.invoke('muse:action', action, payload),

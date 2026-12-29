@@ -2600,60 +2600,87 @@ test('two-stage barge-in verification, adaptive hysteresis VAD thresholds, silen
   assert.equal(voiceSrc.includes('[agent-voice] barge-in triggered'), false, 'temporary barge-in triggered console noise must be removed');
 });
 
-test('personal-to-AI site auth sync: domain plan, __Host- cookie hygiene, domain isolation, and needLogin fallback', async () => {
+test('personal-to-AI session mount: target URL resolution, in-place partition rebind without cookie cloning, and toggle back', () => {
   const { installElectronMock } = require('./_electron-mock');
   installElectronMock();
-  const { resolveAuthSyncPlan, syncCookiesBetweenSessions } = require('../src/main/ipc-windows');
+  const { resolveAuthSwitchTarget, rebindAiWindowSession } = require('../src/main/ipc-windows');
   const preloadSrc = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
   const winRendererSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
 
-  // 1. Google OAuth page extracts continue target and expands Google auth domains
-  const gPlan = resolveAuthSyncPlan('https://accounts.google.com/v3/signin?continue=https%3A%2F%2Fcolab.research.google.com%2F');
+  // 1. Google OAuth page resolves continue target; non-http rejected
+  const gPlan = resolveAuthSwitchTarget('https://accounts.google.com/v3/signin?continue=https%3A%2F%2Fcolab.research.google.com%2F');
   assert.equal(gPlan.ok, true);
   assert.equal(gPlan.primaryDomain, 'google.com');
   assert.equal(gPlan.targetUrl, 'https://colab.research.google.com/');
-  assert.ok(gPlan.domains.includes('google.com') && gPlan.domains.includes('googleusercontent.com'));
+  assert.equal(resolveAuthSwitchTarget('about:blank').ok, false);
 
-  // 2. Non-http URLs rejected
-  assert.equal(resolveAuthSyncPlan('about:blank').ok, false);
-  assert.equal(resolveAuthSyncPlan('chrome-extension://abc/index.html').ok, false);
-
-  // 3. Only matched domain cookies are copied; unrelated site cookies are never leaked; __Host- omits domain
-  const written = [];
-  let flushed = false;
-  const srcSession = {
-    cookies: {
-      get: async () => [
-        { name: 'SID', value: 'sid_val', domain: '.google.com', path: '/', secure: true, httpOnly: true, sameSite: 'no_restriction' },
-        { name: '__Host-GAPS', value: 'gaps_val', domain: 'accounts.google.com', path: '/', secure: true, httpOnly: true },
-        { name: 'OTHER_SITE', value: 'secret_other', domain: '.bank.example.com', path: '/', secure: true, httpOnly: true },
-        { name: 'EXPIRED', value: 'old', domain: '.google.com', path: '/', expirationDate: 1000 },
-      ],
+  // 2. In-place session rebind preserves winId & AI metadata and toggles cleanly between personal and isolated partitions
+  const wins = new Map();
+  let removedView = false;
+  let closedOldWc = false;
+  let detachedCdp = false;
+  const oldView = {
+    webContents: {
+      id: 10,
+      isDestroyed: () => false,
+      debugger: { isAttached: () => true, detach: () => { detachedCdp = true; } },
+      removeAllListeners: () => {},
+      close: () => { closedOldWc = true; },
     },
   };
-  const dstSession = {
-    cookies: {
-      set: async (details) => { written.push(details); },
-      flushStore: async () => { flushed = true; },
+  wins.set(7, {
+    view: oldView,
+    wcId: 10,
+    aiManaged: true,
+    aiOwnerClientId: 'panvo_agent',
+    aiAlias: 'colab',
+    aiPartition: 'persist:cayo_prof_ai_panvo_agent',
+    bounds: { x: 10, y: 20, width: 800, height: 600 },
+    visible: true,
+  });
+  const fakeCtx = {
+    PARTITION: 'persist:cayo_default',
+    wins,
+    winsByWcId: new Map([[10, wins.get(7)]]),
+    win: { isDestroyed: () => false, contentView: { removeChildView: () => { removedView = true; } } },
+    createWin: (url, _hint, reuseId, _incog, _prof, opts) => {
+      const nextView = {
+        setVisible: () => {},
+        webContents: { id: 11, isDestroyed: () => false, focus: () => {}, removeAllListeners: () => {}, close: () => {} },
+      };
+      wins.set(reuseId, {
+        view: nextView,
+        wcId: 11,
+        url,
+        aiManaged: !!opts?.aiManaged,
+        bounds: opts?.initialBounds || null,
+        visible: false,
+      });
+      return reuseId;
     },
+    sendMain: () => {},
+    sendState: () => {},
   };
-  const syncRes = await syncCookiesBetweenSessions(srcSession, dstSession, gPlan.domains);
-  assert.equal(syncRes.ok, true);
-  assert.equal(syncRes.count, 2);
-  assert.equal(flushed, true);
-  assert.equal(written.some((c) => c.name === 'OTHER_SITE'), false, 'unrelated domain cookies must never be synced');
-  assert.equal(written.some((c) => c.name === 'EXPIRED'), false, 'expired cookies must be skipped');
-  const hostCookie = written.find((c) => c.name === '__Host-GAPS');
-  assert.ok(hostCookie && hostCookie.domain === undefined && hostCookie.secure === true && hostCookie.path === '/');
 
-  // 4. Empty personal cookies -> needLogin: true so user can sign in via normal personal window first
-  const emptyRes = await syncCookiesBetweenSessions({ cookies: { get: async () => [] } }, dstSession, ['example.com']);
-  assert.equal(emptyRes.ok, false);
-  assert.equal(emptyRes.needLogin, true);
+  const mounted = rebindAiWindowSession(fakeCtx, 7, fakeCtx.PARTITION, gPlan.targetUrl);
+  assert.equal(mounted.ok, true);
+  assert.equal(mounted.shared, true);
+  assert.equal(removedView, true);
+  assert.equal(closedOldWc, true);
+  assert.equal(detachedCdp, true);
+  assert.equal(wins.get(7).aiPartition, 'persist:cayo_default');
+  assert.equal(wins.get(7)._origAiPartition, 'persist:cayo_prof_ai_panvo_agent');
+  assert.equal(wins.get(7).aiAlias, 'colab');
 
-  // 5. Preload & AI window titlebar wiring
+  // Toggle back to original isolated AI partition
+  const restored = rebindAiWindowSession(fakeCtx, 7, wins.get(7)._origAiPartition, gPlan.targetUrl);
+  assert.equal(restored.ok, true);
+  assert.equal(restored.shared, false);
+  assert.equal(wins.get(7).aiPartition, 'persist:cayo_prof_ai_panvo_agent');
+
+  // 3. Preload & AI window titlebar wiring
   assert.ok(preloadSrc.includes('mcpSyncPersonalAuth'), 'preload must expose mcpSyncPersonalAuth');
-  assert.ok(winRendererSrc.includes('wt-ai-auth') && winRendererSrc.includes('mcpSyncPersonalAuth'), 'AI window titlebar must wire Sync Login button');
+  assert.ok(winRendererSrc.includes('wt-ai-auth') && winRendererSrc.includes('mcpSyncPersonalAuth'), 'AI window titlebar must wire personal session mount button');
 });
 
 test('local STT memory hygiene: on-demand warmup (not on panel boot) and idle server unload timer', async () => {
