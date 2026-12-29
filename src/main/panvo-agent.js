@@ -18,6 +18,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
+const logger = require('./logger');
+const { summarizeToolArgs, appendRunTrace, createStuckDetector, readRecentTraces } = require('./agent-trace');
 let _electron = {};
 try { _electron = require('electron'); } catch {}
 const { app, dialog, ipcMain, net, safeStorage, session, shell } = _electron;
@@ -39,6 +41,7 @@ const { createAgentVoiceManager } = require('./agent-voice');
 const { VOICE_CLOUD_PRESETS, resolveCloudSttTarget, createVoiceTtsManager } = require('./agent-voice-tts');
 const { createLocalSttManager } = require('./agent-voice-stt-local');
 const { EXEC_AGENT_TOOLS, EXEC_AGENT_TOOL_NAMES, checkSensitivePath, createAgentExecManager } = require('./agent-exec');
+const { validateSafePageScript, buildSafeScriptWrapper, distillStepsFromTrace, createPlaybookManager } = require('./agent-playbook');
 
 const AGENT_CLIENT_ID = 'panvo_agent';
 const AGENT_PROFILE_ID = 'ai_panvo_agent';
@@ -174,6 +177,21 @@ const INTERNAL_AGENT_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'agent_get_recent_traces',
+      description: 'Inspect recent Panvo AI tool-chain execution trace logs (step counts, duration, repeated calls, snapshot spins, errors, and per-step tool call details). Use this whenever the user asks why a previous run took many steps, asks for a tool-usage postmortem/reflection, or wants to see what tools were actually called.',
+      parameters: {
+        type: 'object',
+        properties: {
+          limit: { type: 'integer', description: 'Number of recent runs to return (1-10, default 5).' },
+          includeSteps: { type: 'boolean', description: 'Include per-step tool call details for the latest 2 runs (default true).' },
+          onlyCurrentSession: { type: 'boolean', description: 'Filter traces to the current conversation session only (default false).' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'agent_get_memory',
       description: 'Read the user\'s current persistent long-term memory Markdown document before updating or reorganizing it.',
       parameters: { type: 'object', properties: {} },
@@ -192,6 +210,83 @@ const INTERNAL_AGENT_TOOLS = [
           reason: { type: 'string', description: 'Short summary of why memory was updated.' },
         },
         required: ['content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_page_run',
+      description: 'Execute a short, read/DOM-safe JavaScript snippet inside an AI-managed window (static sandbox blocks cookies, storage, fetch/XHR/WebSocket, eval/Function, clipboard, and window.open). Use for structured DOM extraction or multi-step in-page checks when AX snapshots or browser_batch are insufficient. Returns JSON-serializable result (capped at 16KB).',
+      parameters: {
+        type: 'object',
+        properties: {
+          winId: { type: ['integer', 'string'], description: 'AI window ID or alias.' },
+          script: { type: 'string', description: 'JavaScript body (use `return ...` to return JSON-serializable data; max 8000 chars).' },
+          timeoutMs: { type: 'integer', description: 'Optional timeout in ms (default 5000, max 15000).' },
+        },
+        required: ['winId', 'script'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_list_playbooks',
+      description: 'List saved reusable browser playbooks (distilled from prior successful runs) with optional URL/keyword matching.',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: 'Optional URL to rank matching playbooks.' },
+          query: { type: 'string', description: 'Optional keyword filter.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_save_playbook',
+      description: 'Save a reusable browser playbook from the last successful run (omit steps) or from an explicit list of replayable MCP steps. Sensitive values are automatically redacted.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Short descriptive name for the playbook.' },
+          description: { type: 'string', description: 'Optional 1-sentence description.' },
+          steps: { type: 'array', description: 'Optional explicit array of { tool, args } steps; omit to distill from the latest successful run.' },
+          overwrite: { type: 'boolean', description: 'Overwrite existing playbook with same name (default true).' },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_replay_playbook',
+      description: 'Replay a saved browser playbook by id or name through normal MCP permission checks.',
+      parameters: {
+        type: 'object',
+        properties: {
+          idOrName: { type: 'string', description: 'Playbook id or name.' },
+          winId: { type: ['integer', 'string'], description: 'Optional existing AI window ID/alias to run in.' },
+          vars: { type: 'object', description: 'Optional template variable map (e.g. { "input": "hello" }).' },
+        },
+        required: ['idOrName'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_delete_playbook',
+      description: 'Delete a saved browser playbook by id or name.',
+      parameters: {
+        type: 'object',
+        properties: {
+          idOrName: { type: 'string', description: 'Playbook id or name.' },
+        },
+        required: ['idOrName'],
       },
     },
   },
@@ -217,6 +312,7 @@ const SYSTEM_PROMPT = [
   '13. Anti-bot / Shadow DOM stop-loss: If `browser_snapshot` returns `antiBotSuspected: true`, a `capabilityWarning`, or `elementCount: 0` while `textPreview` is non-empty, stop retrying snapshots or reloading the page. Switch immediately to `browser_screenshot` + coordinate click, or request manual takeover. If the same control or form field fails or shows no state change 2 times in a row (e.g., region picker, autocomplete item, obstructed button), stop trying workarounds and call `browser_request_takeover` for that single step.',
   '14. Post-click verification & fuzzy search: Before claiming to open/resize a window, verify its current `mode`/size via `browser_list_windows`. After clicking critical navigation or detail buttons, check `pageChanges.urlChanged` and `url` in the tool response to confirm the page actually navigated and stayed there. If a colloquial product name yields no search results, try broader brand/model keywords or ask the user to confirm from the visible list.',
   '15. Clear progress communication & honesty: On multi-step tasks, open with ONE short sentence acknowledging the request before the first tool call. During intermediate tool-calling steps, keep any note to 1 concise factual sentence reporting only newly verified changes (never repeat unverified prior form states and never fabricate user confirmations). These intermediate notes live in the ThoughtChain; when finished, write ONE crisp, standalone final answer summarizing verified results and exact blockers.',
+  '16. Self-audit & phased reflection: Whenever the user asks about a previous run\'s step count, inefficiency, errors, or tool-chain summary, call `agent_get_recent_traces` directly instead of guessing or re-running browser actions. During long tasks, obey any `[Execution Checkpoint — Pause & Reflect]` system prompt immediately: summarize verified facts collected so far, never re-navigate to already-visited URLs, and finish as soon as you have enough information.',
 ].join('\n');
 
 function buildOpenAiToolsFromMcp(toolDefs = []) {
@@ -433,10 +529,12 @@ function createAgentOrchestrator({
   getApiKey,
   getMemoryText = () => '',
   getSkillsText = () => '',
+  getAiWindows = () => [],
   getToolDefinitions,
   callMcpTool,
   callInternalTool = null,
   emitEvent = () => {},
+  onRunComplete = null,
   streamImpl = streamChatCompletion,
   toolTimeoutMs = DEFAULT_TOOL_TIMEOUT_MS,
   batchToolTimeoutMs = BATCH_TOOL_TIMEOUT_MS,
@@ -496,7 +594,12 @@ function createAgentOrchestrator({
       ? `\n\n[Connected Local Folders]\nThe user has selected the following local folder(s) for this conversation:\n${normalizedFolders.map(f => `- ${f}`).join('\n')}\nPerform all local shell, script, and file operations strictly inside these selected folder(s). The default working directory (cwd) is "${normalizedFolders[0]}", and relative file paths resolve against it.`
       : '';
     const voiceSection = buildVoiceRuntimeSection(cfg, { voiceCallActive });
-    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${voiceSection}${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${skillsSection}${localExecSection}${foldersSection}`;
+    const rawAiWins = (() => { try { return Array.isArray(getAiWindows?.()) ? getAiWindows() : []; } catch { return []; } })();
+    const usableAiWins = rawAiWins.filter(w => w && w.winId != null && (!w.ownerClientId || w.ownerClientId === AGENT_CLIENT_ID));
+    const aiWinsSection = usableAiWins.length
+      ? `\n\n[Active AI Windows Already Open]\nYou already have the following open AI browser window(s) (including any window transferred to you by the user, with existing login/session state preserved):\n${usableAiWins.map(w => `- winId=${w.winId}${w.alias ? ` (alias="${w.alias}")` : ''}: ${w.url || 'about:blank'}${w.title ? ` — ${String(w.title).slice(0, 80)}` : ''}${w.ownerClientName ? ` [owner: ${w.ownerClientName}]` : ' [unclaimed]'}`).join('\n')}\nIMPORTANT: If your target site or task matches one of these already-open windows, reuse it directly by passing its \`winId\` to \`browser_snapshot\`, \`browser_navigate\`, or interaction tools instead of opening a new window or asking the user to log in again.`
+      : '';
+    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${voiceSection}${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${skillsSection}${aiWinsSection}${localExecSection}${foldersSection}`;
     const messages = [{ role: 'system', content: SYSTEM_PROMPT + runtimeInfo }];
     for (const m of (historyMessages || [])) {
       if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
@@ -553,6 +656,10 @@ function createAgentOrchestrator({
     let toolStepsSinceBubble = 0;
     let step = 0;
 
+    const runStartedAt = Date.now();
+    let runFinalStatus = 'done';
+    let runFinalError = '';
+    const stuckDetector = createStuckDetector({ phaseInterval: 12, cooldownSteps: 4 });
     emitEvent({ type: 'start', sessionId, runId, model: cfg.model, provider: cfg.provider });
 
     try {
@@ -771,6 +878,7 @@ function createAgentOrchestrator({
             step,
             toolCallId: tc.id,
             name: tc.name,
+            argsSummary: summarizeToolArgs(tc.name, tc.args || {}),
             winId: resolvedWinId,
             ok: toolOk,
             brief,
@@ -779,6 +887,7 @@ function createAgentOrchestrator({
             durationMs,
           };
           stepsTrace.push(traceItem);
+          stuckDetector.record(traceItem);
           emitEvent({ type: 'tool_end', sessionId, runId, ...traceItem });
 
           messages.push({
@@ -807,11 +916,30 @@ function createAgentOrchestrator({
         }
 
         toolStepsSinceBubble += res.toolCalls.length;
+
+        const stuckCheck = stuckDetector.check(step);
+        if (stuckCheck.triggered && stuckCheck.promptHint) {
+          emitEvent({
+            type: 'stuck_checkpoint',
+            sessionId,
+            runId,
+            step,
+            severity: stuckCheck.severity,
+            reasons: stuckCheck.reasons,
+            totalCalls: stuckCheck.totalCalls,
+          });
+          messages.push({
+            role: 'user',
+            _syntheticStuckReflection: true,
+            content: stuckCheck.promptHint,
+          });
+        }
       }
 
 
     } catch (err) {
       if (ac.signal.aborted) {
+        runFinalStatus = 'stopped';
         emitEvent({ type: 'stopped', sessionId, runId, step, steps: stepsTrace });
         return { ok: false, stopped: true, step, content: fullAssistantText, steps: stepsTrace };
       }
@@ -820,10 +948,27 @@ function createAgentOrchestrator({
         ? '模型请求意外中断或超时，请重试'
         : scrubSecretFromText(err?.message || '模型调用失败', apiKey);
       const errCode = isUnexpectedAbort ? 'network' : (err?.errorCode || 'api_error');
+      runFinalStatus = 'error';
+      runFinalError = errMsg;
       emitEvent({ type: 'error', sessionId, runId, step, errorCode: errCode, error: errMsg, steps: stepsTrace });
       return { ok: false, errorCode: errCode, error: errMsg, step, content: fullAssistantText, steps: stepsTrace };
     } finally {
       activeRuns.delete(runId);
+      if (ac.signal.aborted && runFinalStatus === 'done') runFinalStatus = 'stopped';
+      try {
+        onRunComplete?.({
+          runId,
+          sessionId,
+          provider: cfg.provider,
+          model: cfg.model,
+          status: runFinalStatus,
+          totalSteps: step,
+          durationMs: Date.now() - runStartedAt,
+          userPrompt: userMessage,
+          finalError: runFinalError,
+          steps: stepsTrace,
+        });
+      } catch { /* trace logging must never break agent runs */ }
     }
   }
 
@@ -1276,6 +1421,18 @@ function initPanvoAgent(ctx) {
     }
   };
 
+  const playbookManager = createPlaybookManager({
+    filePath: (() => {
+      try {
+        const ud = app.getPath('userData');
+        return ud ? path.join(ud, 'agent-playbooks.json') : null;
+      } catch {
+        return null;
+      }
+    })(),
+  });
+  let lastDistilledRun = null;
+
   const execManager = createAgentExecManager({
     getUserDataDir: () => { try { return app.getPath('userData'); } catch { return ''; } },
     emitEvent: emitAgentEvent,
@@ -1303,7 +1460,17 @@ function initPanvoAgent(ctx) {
     getApiKey: () => decryptApiKey(getRawAgentConfig().encryptedApiKey, safeStorage),
     getMemoryText: () => loadMemoryText(),
     getSkillsText: () => skillsManager.getEnabledSkillsPrompt(),
+    getAiWindows: () => ctx.mcpManager?.getStatus?.()?.aiWindows || [],
     getToolDefinitions: () => ctx.mcpManager?.TOOL_DEFINITIONS || [],
+    onRunComplete: (rec) => {
+      appendRunTrace(logger.getLogDir?.(), rec);
+      if (rec && rec.status === 'completed' && Array.isArray(rec.toolSteps) && rec.toolSteps.length >= 2) {
+        const distilled = distillStepsFromTrace(rec.toolSteps);
+        if (distilled.steps.length >= 1) {
+          lastDistilledRun = { ...distilled, sourceRunId: rec.runId || '', savedAt: Date.now() };
+        }
+      }
+    },
     callMcpTool: async (toolName, args) => {
       if (!ctx.mcpManager || typeof ctx.mcpManager.handleToolCall !== 'function') {
         throw new Error('Panvo MCP manager is unavailable');
@@ -1344,6 +1511,15 @@ function initPanvoAgent(ctx) {
         const sessionData = readConversationFromSessions(loadSessions(), args.sessionId, { maxMessages: args.maxMessages });
         if (!sessionData) return { ok: false, error: 'Conversation not found' };
         return { ok: true, session: sessionData };
+      }
+
+      if (toolName === 'agent_get_recent_traces') {
+        const res = readRecentTraces(logger.getLogDir?.(), {
+          limit: args.limit,
+          includeSteps: args.includeSteps !== false,
+          sessionId: args.onlyCurrentSession ? String(args._sessionId || '') : '',
+        });
+        return res;
       }
 
       if (toolName === 'agent_get_memory') {
@@ -1465,6 +1641,141 @@ function initPanvoAgent(ctx) {
           durationMs: Date.now() - t0,
         });
         return out;
+      }
+
+      if (toolName === 'agent_page_run') {
+        const t0 = Date.now();
+        const clientCtx = buildAgentClientContext();
+        const check = validateSafePageScript(args.script);
+        if (!check.ok) {
+          ctx.mcpManager?.recordBridgeAudit?.({
+            clientId: clientCtx.clientId,
+            clientName: clientCtx.name,
+            profileId: clientCtx.profileId,
+            partition: clientCtx.partition,
+            winId: args.winId ?? null,
+            tool: toolName,
+            summary: 'Safe JS blocked',
+            status: 'error',
+            error: check.error,
+            durationMs: Date.now() - t0,
+          });
+          return { ok: false, error: check.error };
+        }
+        const winsMap = ctx.wins;
+        const rawId = args.winId;
+        let targetWin = null;
+        let resolvedId = null;
+        if (winsMap && typeof winsMap.get === 'function') {
+          const asNum = Number(rawId);
+          if (Number.isFinite(asNum) && winsMap.has(asNum)) {
+            resolvedId = asNum;
+            targetWin = winsMap.get(asNum);
+          } else {
+            const key = String(rawId || '').trim().toLowerCase();
+            for (const [wid, tw] of winsMap.entries()) {
+              if (tw?.aiManaged && tw.aiAlias && String(tw.aiAlias).trim().toLowerCase() === key) {
+                resolvedId = wid;
+                targetWin = tw;
+                break;
+              }
+            }
+          }
+        }
+        if (!targetWin) return { ok: false, error: `Window "${rawId}" not found.` };
+        if (!targetWin.aiManaged) return { ok: false, error: 'CONTAINER_ISOLATION: agent_page_run only operates on AI-managed windows.' };
+        if (targetWin.humanTakeover) return { ok: false, error: 'PRIVACY_LOCKED: Window is under human takeover.' };
+        const ownerId = targetWin.aiOwnerClientId;
+        if (ownerId && ownerId !== clientCtx.clientId) {
+          return { ok: false, error: `WINDOW_OWNED_BY_OTHER: Window #${resolvedId} is owned by another AI client.` };
+        }
+        const wc = targetWin.view?.webContents;
+        if (!wc || wc.isDestroyed()) return { ok: false, error: `Window #${resolvedId} WebContents is destroyed.` };
+        const timeoutMs = Math.min(15000, Math.max(500, Number(args.timeoutMs) || 5000));
+        let timer = null;
+        try {
+          const execPromise = wc.executeJavaScript(buildSafeScriptWrapper(check.code), true);
+          const timeoutPromise = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`SCRIPT_TIMEOUT: exceeded ${timeoutMs}ms`)), timeoutMs);
+            if (timer.unref) timer.unref();
+          });
+          const res = await Promise.race([execPromise, timeoutPromise]);
+          ctx.mcpManager?.recordBridgeAudit?.({
+            clientId: clientCtx.clientId,
+            clientName: clientCtx.name,
+            profileId: clientCtx.profileId,
+            partition: clientCtx.partition,
+            winId: resolvedId,
+            tool: toolName,
+            summary: `Safe JS (${check.code.length} chars)`,
+            status: 'ok',
+            durationMs: Date.now() - t0,
+          });
+          return { ...res, winId: resolvedId };
+        } catch (err) {
+          const errMsg = String(err?.message || err).slice(0, 240);
+          ctx.mcpManager?.recordBridgeAudit?.({
+            clientId: clientCtx.clientId,
+            clientName: clientCtx.name,
+            profileId: clientCtx.profileId,
+            partition: clientCtx.partition,
+            winId: resolvedId,
+            tool: toolName,
+            summary: `Safe JS failed (${check.code.length} chars)`,
+            status: 'error',
+            error: errMsg,
+            durationMs: Date.now() - t0,
+          });
+          return { ok: false, error: errMsg, winId: resolvedId };
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+
+      if (toolName === 'agent_list_playbooks') {
+        if (args.url || args.query) {
+          return { ok: true, matches: playbookManager.findMatchingPlaybooks(args.url || '', args.query || ''), total: playbookManager.size() };
+        }
+        return { ok: true, playbooks: playbookManager.listPlaybooks() };
+      }
+
+      if (toolName === 'agent_save_playbook') {
+        const useSteps = Array.isArray(args.steps) && args.steps.length ? args.steps : (lastDistilledRun?.steps || []);
+        const res = playbookManager.savePlaybook({
+          name: args.name,
+          description: args.description || '',
+          steps: useSteps,
+          startUrl: args.startUrl || lastDistilledRun?.startUrl || '',
+          sourceRunId: lastDistilledRun?.sourceRunId || '',
+          overwrite: args.overwrite !== false,
+        });
+        if (!res.ok) return res;
+        return {
+          ok: true,
+          id: res.playbook.id,
+          name: res.playbook.name,
+          stepCount: res.playbook.steps.length,
+          vars: res.playbook.vars,
+          urlPattern: res.playbook.urlPattern,
+          updated: !!res.updated,
+        };
+      }
+
+      if (toolName === 'agent_replay_playbook') {
+        return await playbookManager.replayPlaybook(args.idOrName, {
+          winId: args.winId ?? null,
+          vars: args.vars && typeof args.vars === 'object' ? args.vars : {},
+          callMcpTool: async (tName, tArgs) => {
+            if (!ctx.mcpManager || typeof ctx.mcpManager.handleToolCall !== 'function') {
+              throw new Error('Panvo MCP manager is unavailable');
+            }
+            return await ctx.mcpManager.handleToolCall(tName, tArgs, buildAgentClientContext());
+          },
+        });
+      }
+
+      if (toolName === 'agent_delete_playbook') {
+        return playbookManager.deletePlaybook(args.idOrName);
       }
 
       return { ok: false, error: `Unknown internal tool: ${toolName}` };

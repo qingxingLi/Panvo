@@ -2664,7 +2664,18 @@
       "mobileTitle": "Mobile browsing mode active",
       "mobile": "Mobile",
       "readerTitle": "Reader mode active",
-      "reader": "Reader"
+      "reader": "Reader",
+      "aiTitleClick": "AI Isolated Container Window ({label}) — click to convert to personal or transfer to another AI",
+      "convertPersonal": "Convert to Personal Container",
+      "transferAi": "Transfer to Another AI",
+      "noOtherAi": "No other AI clients configured",
+      "releaseOwner": "Release AI Ownership",
+      "masterToken": "Master Token",
+      "convertedPersonal": "Converted to personal container: {name}",
+      "transferredAi": "Transferred to {name}",
+      "releasedOwner": "Released AI window ownership",
+      "convertFailed": "Failed to convert to personal container",
+      "transferFailed": "Failed to transfer AI ownership"
     },
     "cws": {
       "installing": "Installing…",

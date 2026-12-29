@@ -168,7 +168,8 @@ function createWindowSurface(deps) {
     if (wasFocused && !hasFocusedExtPopup?.()) {
       try {
         const mw = getMainWin?.();
-        if (mw && !mw.isDestroyed() && mw.webContents && !mw.webContents.isDestroyed()) {
+        const mwFocused = !!(mw && !mw.isDestroyed() && (typeof mw.isFocused !== 'function' || mw.isFocused()));
+        if (mwFocused && mw.webContents && !mw.webContents.isDestroyed()) {
           mw.webContents.focus();
         }
       } catch {}
@@ -184,21 +185,28 @@ function createWindowSurface(deps) {
         if (typeof wc.setBackgroundThrottling === 'function') wc.setBackgroundThrottling(false);
       } catch {}
     }
-    const mw = getMainWin?.();
-    if (mw && !mw.isDestroyed() && mw.contentView && typeof mw.contentView.addChildView === 'function') {
-      try {
-        if (opts.silent) mw.contentView.addChildView(t.view, 0);
-        else mw.contentView.addChildView(t.view);
-      } catch {
-        try { mw.contentView.addChildView(t.view); } catch {}
+    const doWake = () => {
+      const mw = getMainWin?.();
+      if (mw && !mw.isDestroyed() && mw.contentView && typeof mw.contentView.addChildView === 'function') {
+        try {
+          if (opts.silent) mw.contentView.addChildView(t.view, 0);
+          else mw.contentView.addChildView(t.view);
+        } catch {
+          try { mw.contentView.addChildView(t.view); } catch {}
+        }
       }
+      try {
+        if (typeof t.view.setVisible === 'function') t.view.setVisible(true);
+      } catch {}
+      t.visible = true;
+      try { raiseSystemOverlays?.(); } catch {}
+      t.aiRendering = true;
+    };
+    if (opts.silent && typeof deps.preserveFocusAcrossOverlayOp === 'function') {
+      deps.preserveFocusAcrossOverlayOp(doWake, wc);
+    } else {
+      doWake();
     }
-    try {
-      if (typeof t.view.setVisible === 'function') t.view.setVisible(true);
-    } catch {}
-    t.visible = true;
-    try { raiseSystemOverlays?.(); } catch {}
-    t.aiRendering = true;
   }
 
   function initAiWindowSurface(t, opts = {}) {
@@ -269,7 +277,8 @@ function createWindowSurface(deps) {
     } else {
       clampedBounds = t.aiDesktopBounds ? clampDesktopBounds(t.aiDesktopBounds, getViewportSize()) : null;
       if (clampedBounds) t.aiDesktopBounds = clampedBounds;
-      applyWake(t, { silent: false });
+      const keepSilent = !opts.fromRenderer && !t.humanTakeover && t.aiPip !== false;
+      applyWake(t, { silent: keepSilent });
     }
 
     if (opts.emit !== false) {

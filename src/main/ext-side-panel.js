@@ -339,9 +339,15 @@ function initExtSidePanel(ctx, state) {
     state.extShellView = view;
     try { view.setBackgroundColor('#00000000'); } catch {}
     view.setBorderRadius(0);
-    view.setVisible(false);
-    ctx.win.contentView.addChildView(view);
     const swc = view.webContents;
+    ctx.registerNonFocusableOverlayWc?.(swc);
+    swc.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(swc); });
+    const mountShell = () => {
+      view.setVisible(false);
+      ctx.win.contentView.addChildView(view);
+    };
+    if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(mountShell, swc);
+    else mountShell();
     swc.on('will-navigate', (ev, navUrl) => {
       const target = String(navUrl || '');
       if (target.startsWith('panvo-ext://close')) {
@@ -721,6 +727,10 @@ function initExtSidePanel(ctx, state) {
     const toRect = b ? state.hooks.getExtAvatarBounds?.(b) : null;
     const focusUnderlying = () => {
       try {
+        if (typeof ctx.restoreUserFocusTarget === 'function') {
+          ctx.restoreUserFocusTarget(null, viewRef?.webContents);
+          return;
+        }
         const ft = ctx.focusedId ? ctx.wins.get(ctx.focusedId) : null;
         const fwc = ft?.view?.webContents;
         if (fwc && !fwc.isDestroyed()) fwc.focus();
@@ -736,19 +746,27 @@ function initExtSidePanel(ctx, state) {
     }
     const av = state.hooks.ensureExtAvatarView?.();
     if (av) {
-      state.hooks.updateExtAvatarImage?.();
-      if (!isMuseActive) state.hooks.pushMuseOrbStatus?.();
-      state.hooks.positionExtAvatar?.();
-      try { ctx.win.contentView.addChildView(av); } catch {}
+      const prepAv = () => {
+        state.hooks.updateExtAvatarImage?.();
+        if (!isMuseActive) state.hooks.pushMuseOrbStatus?.();
+        state.hooks.positionExtAvatar?.();
+        try { ctx.win.contentView.addChildView(av); } catch {}
+      };
+      if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(prepAv, av.webContents);
+      else prepAv();
     }
     const commitMinimize = () => {
       if (!state.extPopupMinimized || state.extPopupView !== viewRef) return;
       try { viewRef.setVisible(false); } catch {}
       try { state.extShellView?.setVisible(false); } catch {}
       if (av && !av.webContents.isDestroyed()) {
-        state.hooks.positionExtAvatar?.();
-        try { ctx.win.contentView.addChildView(av); } catch {}
-        try { av.setVisible(true); } catch {}
+        const showAv = () => {
+          state.hooks.positionExtAvatar?.();
+          try { ctx.win.contentView.addChildView(av); } catch {}
+          try { av.setVisible(true); } catch {}
+        };
+        if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(showAv, av.webContents);
+        else showAv();
       }
       focusUnderlying();
     };
@@ -1216,7 +1234,7 @@ function initExtSidePanel(ctx, state) {
       };
     }
     const reveal = () => {
-      if (state.extPopupPrewarmed || shown || state.extPopupView !== view || !ctx.win || ctx.win.isDestroyed()) return;
+      if (state.extPopupPrewarmed || state.extPopupMinimized || shown || state.extPopupView !== view || !ctx.win || ctx.win.isDestroyed()) return;
       if (!curW) place(initW, initH, true);
       shown = true;
       if (!bindCmdChannel && wc && !wc.isDestroyed()) {
@@ -1237,32 +1255,48 @@ function initExtSidePanel(ctx, state) {
       try { view.webContents.focus(); } catch {}
     };
     const pwc = view.webContents;
+    pwc.on('focus', () => {
+      if (state.extPopupMinimized || state.extPopupPrewarmed) {
+        ctx.bounceFocusFromNonFocusableWc?.(pwc);
+      }
+    });
     if (isMuse) { try { pwc.setBackgroundThrottling(false); } catch {} }
     if (useHostShell && state.extShellView && !state.extShellView.webContents.isDestroyed()) {
       state.extShellView.setVisible(false);
     }
-    ctx.win.contentView.addChildView(view);
-    place(initW, initH, true);
-    if (isMuse && prewarm) {
-      // Off-screen visible prewarm keeps Chromium's compositor active for the cross-origin muse.ai iframe
-      // so panel.ready and Gateway attachment complete in the background before the user opens Muse.
-      view.setVisible(true);
-    } else {
-      view.setVisible(false);
-    }
+    const mountInitialView = () => {
+      ctx.win.contentView.addChildView(view);
+      place(initW, initH, true);
+      if (isMuse && prewarm) {
+        // Off-screen visible prewarm keeps Chromium's compositor active for the cross-origin muse.ai iframe
+        // so panel.ready and Gateway attachment complete in the background before the user opens Muse.
+        view.setVisible(true);
+      } else {
+        view.setVisible(false);
+      }
+    };
+    if (prewarm && ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(mountInitialView, pwc);
+    else mountInitialView();
     const museOrbAllowed = typeof ctx.isMuseAssistantEnabled === 'function'
       ? ctx.isMuseAssistantEnabled(ctx.getMuseConfig?.(), extId)
       : Boolean(ctx.getMuseConfig?.().configured);
     if (isMuse && prewarm && museOrbAllowed) {
       const av = state.hooks.ensureExtAvatarView?.();
       if (av) {
-        state.hooks.updateExtAvatarImage?.();
-        state.hooks.positionExtAvatar?.();
-        try { ctx.win.contentView.addChildView(av); } catch {}
-        try { av.setVisible(true); } catch {}
+        const mountAv = () => {
+          state.hooks.updateExtAvatarImage?.();
+          state.hooks.positionExtAvatar?.();
+          try { ctx.win.contentView.addChildView(av); } catch {}
+          try { av.setVisible(true); } catch {}
+        };
+        if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(mountAv, av.webContents);
+        else mountAv();
       }
       state.hooks.beginMuseMinimizeTracking?.({ prewarm: true });
       state.hooks.startMuseOrbPoll?.(view);
+      // Pre-create hidden museAlertView during startup prewarm so its first WebContentsView
+      // creation never happens lazily while the user is typing in another tab.
+      try { ctx.ensureMuseAlertView?.(); } catch {}
     }
     const isMuseFrameUrl = u => /^https?:\/\/([^/]+\.)?(muse\.ai|museai\.com)(\/|$)/i.test(String(u || ''));
     const isCmdChannelReadyUrl = u => isLocalCmdUrl(u) || isLocalCmdLoopbackUrl(u);
@@ -2713,10 +2747,10 @@ function initExtSidePanel(ctx, state) {
     return [state.extShellView, state.extPopupFrameView, state.extPopupView, state.extAvatarView].filter(Boolean);
   }
   function hasFocusedExtPopup() {
-    return !!(state.extPopupView && !state.extPopupView.webContents.isDestroyed() && state.extPopupView.webContents.isFocused());
+    return !!(state.extPopupView && !state.extPopupMinimized && !state.extPopupPrewarmed && !state.extPopupView.webContents.isDestroyed() && state.extPopupView.webContents.isFocused());
   }
   function focusExtPopupIfAlive() {
-    if (state.extPopupView && !state.extPopupView.webContents.isDestroyed()) {
+    if (state.extPopupView && !state.extPopupMinimized && !state.extPopupPrewarmed && !state.extPopupView.webContents.isDestroyed()) {
       try { state.extPopupView.webContents.focus(); } catch {}
     }
   }
@@ -2745,7 +2779,12 @@ function initExtSidePanel(ctx, state) {
     state.extPopupMinimized = false;
     state.extPopupPrewarmed = false;
     for (const v of [state.extShellView, state.extPopupFrameView, state.extPopupView, state.extAvatarView, state.extMorphView, ctx.cmdChannelView]) {
-      if (v && !v.webContents.isDestroyed()) { try { v.webContents.destroy(); } catch {} }
+      if (!v) continue;
+      if (typeof v.isDestroyed === 'function') {
+        try { if (!v.isDestroyed()) v.destroy(); } catch {}
+      } else if (v.webContents && !v.webContents.isDestroyed()) {
+        try { v.webContents.destroy(); } catch {}
+      }
     }
     state.extShellView = null;
     state.extPopupFrameView = null;

@@ -1102,6 +1102,7 @@ api.onMcpEvent?.(d=>{
       if(d.title&&ew.id===d.winId)ew.title=d.title;
       if(!ew.siteKey&&aiSiteKey)ew.siteKey=aiSiteKey;
       if(d.alias!==undefined)ew.aiAlias=d.alias||'';
+      if(d.ownerClientId!==undefined)ew.aiOwnerClientId=d.ownerClientId||'';
       if(d.ownerClientName!==undefined)ew.aiOwnerClientName=d.ownerClientName||'';
       if(d.ownerColor!==undefined)ew.aiOwnerColor=d.ownerColor||'';
       ew.aiLocation=loc;
@@ -1140,10 +1141,10 @@ api.onMcpEvent?.(d=>{
     const initPr=aiPipRect();
     const normW=Math.min(1200,Math.max(760,innerWidth-48));
     const normH=Math.min(800,Math.max(520,innerHeight-140));
-    const W=makeWindow(key,{title:d.title||t('app.ai.collabWin'),kind:'web',url:d.url||'about:blank',width:wantPip?initPr.width:normW,height:wantPip?initPr.height:normH,noFocus:wantPip,onOpenDone:()=>{if(W.aiPip)reflowAiPipWindows();else layoutViews();}});
+    const W=makeWindow(key,{title:d.title||t('app.ai.collabWin'),kind:'web',url:d.url||'about:blank',width:wantPip?initPr.width:normW,height:wantPip?initPr.height:normH,noFocus:true,onOpenDone:()=>{if(W.aiPip)reflowAiPipWindows();else layoutViews();}});
     W.id=d.winId;W.aiManaged=true;W.detached=true;W.aiPip=wantPip;W.pinned=false;W.dockUrl=d.url||'';W.siteKey=aiSiteKey;
     W.aiLocation=loc;
-    W.aiAlias=d.alias||'';W.aiOwnerClientName=d.ownerClientName||'';W.aiOwnerColor=d.ownerColor||'';
+    W.aiAlias=d.alias||'';W.aiOwnerClientId=d.ownerClientId||'';W.aiOwnerClientName=d.ownerClientName||'';W.aiOwnerColor=d.ownerColor||'';
     W.tabs=[{id:d.winId,url:d.url||'',title:d.title||t('app.ai.collabWin'),favicon:''}];
     W.el.classList.add('is-ai');
     if(wantPip)W.el.classList.add('ai-pip');
@@ -1191,6 +1192,7 @@ api.onMcpEvent?.(d=>{
     if(entry){
       const [,ew]=entry;
       if(d.alias!==undefined)ew.aiAlias=d.alias||'';
+      if(d.ownerClientId!==undefined)ew.aiOwnerClientId=d.ownerClientId||'';
       if(d.ownerClientName!==undefined)ew.aiOwnerClientName=d.ownerClientName||'';
       if(d.ownerColor!==undefined)ew.aiOwnerColor=d.ownerColor||'';
       if(d.recording!==undefined){ew.aiRecording=!!d.recording;ew.el.classList.toggle('is-recording',ew.aiRecording);}

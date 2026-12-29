@@ -2660,7 +2660,18 @@
       "mobileTitle": "当前处于手机浏览模式",
       "mobile": "手机",
       "readerTitle": "当前处于阅读模式",
-      "reader": "阅读"
+      "reader": "阅读",
+      "aiTitleClick": "AI 隔离容器协同窗口（{label}），点击切换为个人容器或转给其它 AI",
+      "convertPersonal": "转为个人容器",
+      "transferAi": "转给其它 AI",
+      "noOtherAi": "暂无其它已配置的 AI",
+      "releaseOwner": "释放 AI 归属",
+      "masterToken": "主令牌",
+      "convertedPersonal": "已转为个人容器：{name}",
+      "transferredAi": "已转交给 {name}",
+      "releasedOwner": "已释放 AI 窗口归属",
+      "convertFailed": "切换为个人容器失败",
+      "transferFailed": "切换 AI 归属失败"
     },
     "cws": {
       "installing": "安装中…",

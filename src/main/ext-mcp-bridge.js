@@ -489,9 +489,18 @@ function registerExtMcpBridge(ctx) {
     const runCdp = async () => {
       if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
       const mStr = String(method);
-      return mStr.startsWith('Input.')
-        ? await withAiCdpInputBypass(wc, () => wc.debugger.sendCommand(mStr, commandParams || {}), { allowWheel: mStr === 'Input.dispatchMouseEvent' && commandParams?.type === 'mouseWheel' })
-        : await wc.debugger.sendCommand(mStr, commandParams || {});
+      const isBgAiTab = Boolean(resolved.t?.aiManaged && (resolved.t.aiPip || resolved.t.aiLocation === 'drawer'));
+      if (mStr === 'Page.bringToFront' && (isCmdChannel || isBgAiTab)) {
+        return {};
+      }
+      const execCmd = () => (mStr.startsWith('Input.')
+        ? withAiCdpInputBypass(wc, () => wc.debugger.sendCommand(mStr, commandParams || {}), { allowWheel: mStr === 'Input.dispatchMouseEvent' && commandParams?.type === 'mouseWheel' })
+        : wc.debugger.sendCommand(mStr, commandParams || {}));
+      const needsFocusGuard = (isCmdChannel || isBgAiTab) && (mStr.startsWith('Input.') || mStr === 'Page.navigate' || mStr === 'Page.reload' || mStr === 'DOM.focus');
+      if (needsFocusGuard && ctx.withOverlayFocusPreservedAsync) {
+        return await ctx.withOverlayFocusPreservedAsync(execCmd, wc);
+      }
+      return await execCmd();
     };
 
     try {

@@ -419,6 +419,8 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     });
     orbView.setBackgroundColor('#00000000');
     try { orbView.setBorderRadius?.(19); } catch {}
+    ctx.registerNonFocusableOverlayWc?.(orbView.webContents);
+    orbView.webContents.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(orbView?.webContents); });
     orbView.webContents.on('will-navigate', (ev, navUrl) => {
       const target = String(navUrl || '');
       if (target.startsWith('panvo-agent://orb-drag-start')) {
@@ -562,14 +564,21 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
       orbVisible = true;
       const ob = getOrbBounds();
       console.info('[agent-orb] syncViews showOrb', { ob, orbReady });
-      try {
-        ctx.win.contentView.addChildView(ov);
-        ov.setVisible(true);
-        ov.setBounds(ob);
-        try { ov.setBorderRadius?.(19); } catch {}
-      } catch (err) {
-        console.error('[agent-orb] showOrb failed:', err?.message || err);
-      }
+      const mountOrb = () => {
+        try {
+          const children = ctx.win.contentView.children || [];
+          if (!wasOrbVisible || !children.includes(ov)) {
+            ctx.win.contentView.addChildView(ov);
+          }
+          if (!wasOrbVisible) ov.setVisible(true);
+          ov.setBounds(ob);
+          try { ov.setBorderRadius?.(19); } catch {}
+        } catch (err) {
+          console.error('[agent-orb] showOrb failed:', err?.message || err);
+        }
+      };
+      if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(mountOrb, ov.webContents);
+      else mountOrb();
       pushOrbState();
       if (!wasOrbVisible && orbReady && isAlive(ov)) {
         ov.webContents.executeJavaScript('window.__panvoAgentOrbPop?.()').catch(() => {});

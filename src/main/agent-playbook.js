@@ -1,0 +1,468 @@
+'use strict';
+
+// Panvo Agent Playbook Engine (Step 3)
+// 1. Safe in-page JS orchestration guard (`validateSafePageScript` + `buildSafeScriptWrapper`)
+// 2. Post-success run distillation (`distillStepsFromTrace`) with secret redaction
+// 3. Persistent playbook store (`0600` mode) & permission-preserving replay via MCP tool calls
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { normalizePathPrefix } = require('./mcp-action-cache');
+const { substituteVars } = require('./mcp-recorder');
+
+const MAX_SCRIPT_CHARS = 8000;
+const MAX_RESULT_BYTES = 12000;
+const MAX_PLAYBOOKS = 100;
+const MAX_PLAYBOOK_STEPS = 40;
+
+const UNSAFE_JS_PATTERNS = [
+  { re: /\bdocument\s*\.\s*cookie\b/i, reason: 'cookie access (document.cookie) is blocked' },
+  { re: /\b(?:localStorage|sessionStorage|indexedDB)\b/i, reason: 'browser storage access is blocked' },
+  { re: /\bfetch\s*\(/i, reason: 'outbound fetch() is blocked in safe page script' },
+  { re: /\bXMLHttpRequest\b/i, reason: 'XMLHttpRequest is blocked in safe page script' },
+  { re: /\bWebSocket\b/i, reason: 'WebSocket is blocked in safe page script' },
+  { re: /\bEventSource\b/i, reason: 'EventSource is blocked in safe page script' },
+  { re: /\bnavigator\s*\.\s*sendBeacon\b/i, reason: 'sendBeacon is blocked in safe page script' },
+  { re: /\bnavigator\s*\.\s*clipboard\b/i, reason: 'clipboard access is blocked in safe page script' },
+  { re: /\b(?:eval|Function)\s*\(/i, reason: 'dynamic code evaluation (eval/Function) is blocked' },
+  { re: /\bimport\s*\(/i, reason: 'dynamic import() is blocked' },
+  { re: /\bwindow\s*\.\s*open\s*\(/i, reason: 'window.open() is blocked' },
+  { re: /\bglobalThis\s*\[\s*['"](?:fetch|eval|Function|XMLHttpRequest)/i, reason: 'obfuscated global access is blocked' },
+  { re: /\bdocument\s*\.\s*write(?:ln)?\s*\(/i, reason: 'document.write() is blocked' },
+];
+
+const SECRET_TEXT_PATTERNS = [
+  /sk-[a-zA-Z0-9_-]{16,}/,
+  /panvo_[a-zA-Z0-9_-]{12,}/,
+  /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|bearer\s+)[=:\s]+\S{6,}/i,
+];
+
+const REPLAYABLE_TOOLS = new Set([
+  'browser_open',
+  'browser_navigate',
+  'browser_click',
+  'browser_type',
+  'browser_paste',
+  'browser_key',
+  'browser_scroll',
+  'browser_wait',
+  'browser_batch',
+]);
+
+function validateSafePageScript(script) {
+  const code = String(script ?? '').trim();
+  if (!code) return { ok: false, error: 'SCRIPT_EMPTY: script must be a non-empty string.' };
+  if (code.length > MAX_SCRIPT_CHARS) {
+    return { ok: false, error: `SCRIPT_TOO_LARGE: script length ${code.length} exceeds limit of ${MAX_SCRIPT_CHARS} chars.` };
+  }
+  for (const rule of UNSAFE_JS_PATTERNS) {
+    if (rule.re.test(code)) {
+      return { ok: false, error: `SCRIPT_UNSAFE: ${rule.reason}.` };
+    }
+  }
+  return { ok: true, code };
+}
+
+function buildSafeScriptWrapper(code) {
+  return `(async () => {
+    const __res = await (async (fetch, XMLHttpRequest, WebSocket, EventSource, localStorage, sessionStorage, indexedDB, open) => {
+      ${code}
+    })(undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined);
+    if (__res === undefined) return { ok: true, truncated: false, value: null };
+    if (typeof __res === 'string') {
+      if (__res.length > ${MAX_RESULT_BYTES}) {
+        return { ok: true, truncated: true, originalLength: __res.length, value: __res.slice(0, ${MAX_RESULT_BYTES}) };
+      }
+      return { ok: true, truncated: false, value: __res };
+    }
+    let json;
+    try {
+      json = JSON.stringify(__res);
+    } catch (err) {
+      return { ok: false, error: 'SCRIPT_RESULT_NOT_SERIALIZABLE: ' + String(err && err.message ? err.message : err) };
+    }
+    if (json === undefined) return { ok: true, truncated: false, value: null };
+    if (json.length > ${MAX_RESULT_BYTES}) {
+      return { ok: true, truncated: true, originalLength: json.length, value: json.slice(0, ${MAX_RESULT_BYTES}) };
+    }
+    return { ok: true, truncated: false, value: JSON.parse(json) };
+  })()`;
+}
+
+function isSensitiveText(val) {
+  const s = String(val ?? '');
+  if (!s) return false;
+  return SECRET_TEXT_PATTERNS.some((re) => re.test(s));
+}
+
+function extractHostAndPath(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    return {
+      host: u.hostname.toLowerCase().replace(/^www\./, ''),
+      pathPrefix: normalizePathPrefix(u.pathname || '/'),
+    };
+  } catch {
+    return { host: '', pathPrefix: '/' };
+  }
+}
+
+function normalizeStepArgs(tool, args) {
+  if (!args || typeof args !== 'object') return null;
+  const out = {};
+  if (tool === 'browser_open' || tool === 'browser_navigate') {
+    if (!args.url || typeof args.url !== 'string') return null;
+    if (/^data:|^javascript:|^file:/i.test(args.url)) return null;
+    out.url = args.url;
+    if (args.alias) out.alias = String(args.alias).slice(0, 40);
+    return out;
+  }
+  if (tool === 'browser_click') {
+    if (args.selector) out.selector = String(args.selector).slice(0, 200);
+    else if (args.query) out.query = String(args.query).slice(0, 120);
+    else if (typeof args.x === 'number' && typeof args.y === 'number') {
+      out.x = Math.round(args.x);
+      out.y = Math.round(args.y);
+    } else return null;
+    if (args.button) out.button = String(args.button);
+    if (args.clickCount) out.clickCount = Number(args.clickCount);
+    return out;
+  }
+  if (tool === 'browser_type' || tool === 'browser_paste') {
+    if (args.sensitive === true || isSensitiveText(args.text)) {
+      return {
+        ...(args.selector ? { selector: String(args.selector).slice(0, 200) } : {}),
+        ...(args.query ? { query: String(args.query).slice(0, 120) } : {}),
+        text: '{{input}}',
+        redacted: true,
+        ...(args.clear ? { clear: true } : {}),
+        ...(args.submit ? { submit: true } : {}),
+      };
+    }
+    if (args.selector) out.selector = String(args.selector).slice(0, 200);
+    if (args.query) out.query = String(args.query).slice(0, 120);
+    out.text = String(args.text ?? '').slice(0, 2000);
+    if (args.clear) out.clear = true;
+    if (args.submit) out.submit = true;
+    return out;
+  }
+  if (tool === 'browser_key') {
+    if (!args.key) return null;
+    out.key = String(args.key).slice(0, 40);
+    if (Array.isArray(args.modifiers) && args.modifiers.length) out.modifiers = args.modifiers.map(String).slice(0, 4);
+    return out;
+  }
+  if (tool === 'browser_scroll') {
+    if (args.to) out.to = String(args.to);
+    if (typeof args.deltaY === 'number') out.deltaY = Math.round(args.deltaY);
+    if (typeof args.deltaX === 'number') out.deltaX = Math.round(args.deltaX);
+    if (!out.to && out.deltaY === undefined && out.deltaX === undefined) out.deltaY = 500;
+    return out;
+  }
+  if (tool === 'browser_wait') {
+    if (args.selector) out.selector = String(args.selector).slice(0, 200);
+    if (args.text) out.text = String(args.text).slice(0, 120);
+    if (args.urlIncludes) out.urlIncludes = String(args.urlIncludes).slice(0, 120);
+    if (typeof args.ms === 'number') out.ms = Math.min(10000, Math.max(50, Math.round(args.ms)));
+    if (!Object.keys(out).length) return null;
+    return out;
+  }
+  return null;
+}
+
+function distillStepsFromTrace(toolSteps = []) {
+  const steps = [];
+  let startUrl = '';
+  for (const item of (Array.isArray(toolSteps) ? toolSteps : [])) {
+    if (!item || item.ok === false || item.status === 'error') continue;
+    const tool = String(item.tool || item.name || '').trim();
+    if (!REPLAYABLE_TOOLS.has(tool)) continue;
+    const args = item.args && typeof item.args === 'object' ? item.args : null;
+    if (!args) continue;
+
+    if (tool === 'browser_batch' && Array.isArray(args.steps)) {
+      for (const bStep of args.steps) {
+        if (!bStep || !bStep.action) continue;
+        const mappedTool = `browser_${bStep.action}`;
+        if (!REPLAYABLE_TOOLS.has(mappedTool)) continue;
+        const normArgs = normalizeStepArgs(mappedTool, bStep);
+        if (!normArgs) continue;
+        if (!startUrl && normArgs.url) startUrl = normArgs.url;
+        steps.push({ tool: mappedTool, args: normArgs });
+        if (steps.length >= MAX_PLAYBOOK_STEPS) break;
+      }
+    } else {
+      const normArgs = normalizeStepArgs(tool, args);
+      if (!normArgs) continue;
+      if (!startUrl && normArgs.url) startUrl = normArgs.url;
+      steps.push({ tool, args: normArgs });
+    }
+    if (steps.length >= MAX_PLAYBOOK_STEPS) break;
+  }
+
+  const vars = new Set();
+  for (const s of steps) {
+    const raw = JSON.stringify(s.args);
+    const matches = raw.match(/\{\{([a-zA-Z0-9_]+)\}\}/g) || [];
+    for (const m of matches) vars.add(m.slice(2, -2));
+  }
+  const { host, pathPrefix } = extractHostAndPath(startUrl);
+  return {
+    steps,
+    vars: [...vars],
+    startUrl,
+    host,
+    pathPrefix,
+  };
+}
+
+function applyVarsDeep(obj, vars = {}) {
+  if (typeof obj === 'string') return substituteVars(obj, vars);
+  if (Array.isArray(obj)) return obj.map((v) => applyVarsDeep(v, vars));
+  if (obj && typeof obj === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(obj)) out[k] = applyVarsDeep(v, vars);
+    return out;
+  }
+  return obj;
+}
+
+function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS } = {}) {
+  let playbooks = [];
+
+  function load() {
+    if (!filePath) return;
+    try {
+      if (!fs.existsSync(filePath)) return;
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (raw && raw.version === 1 && Array.isArray(raw.playbooks)) {
+        playbooks = raw.playbooks.filter((p) => p && typeof p.id === 'string' && Array.isArray(p.steps));
+      }
+    } catch {
+      playbooks = [];
+    }
+  }
+
+  function persist() {
+    if (!filePath) return false;
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      const tmp = `${filePath}.${process.pid}.tmp`;
+      const data = JSON.stringify({ version: 1, updatedAt: Date.now(), playbooks }, null, 2);
+      fs.writeFileSync(tmp, data, { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmp, filePath);
+      if (process.platform !== 'win32') {
+        try { fs.chmodSync(filePath, 0o600); } catch {}
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function listPlaybooks() {
+    return playbooks.map((p) => ({
+      id: p.id,
+      name: p.name,
+      description: p.description || '',
+      host: p.host || '',
+      pathPrefix: p.pathPrefix || '/',
+      urlPattern: p.urlPattern || '',
+      stepCount: p.steps.length,
+      vars: Array.isArray(p.vars) ? p.vars : [],
+      successCount: p.successCount || 0,
+      failCount: p.failCount || 0,
+      lastRunAt: p.lastRunAt || null,
+      updatedAt: p.updatedAt || p.createdAt,
+    }));
+  }
+
+  function getPlaybook(idOrName) {
+    const key = String(idOrName || '').trim().toLowerCase();
+    if (!key) return null;
+    return playbooks.find((p) => p.id.toLowerCase() === key || p.name.toLowerCase() === key) || null;
+  }
+
+  function savePlaybook(input = {}) {
+    const name = String(input.name || '').trim().slice(0, 80);
+    if (!name) return { ok: false, error: 'Playbook name is required.' };
+    const rawSteps = Array.isArray(input.steps) ? input.steps : [];
+    const cleanSteps = [];
+    for (const s of rawSteps) {
+      if (!s || !REPLAYABLE_TOOLS.has(s.tool)) continue;
+      const normArgs = normalizeStepArgs(s.tool, s.args);
+      if (!normArgs) continue;
+      cleanSteps.push({ tool: s.tool, args: normArgs });
+      if (cleanSteps.length >= MAX_PLAYBOOK_STEPS) break;
+    }
+    if (!cleanSteps.length) return { ok: false, error: 'No valid replayable steps to save.' };
+
+    const vars = new Set();
+    for (const s of cleanSteps) {
+      const matches = JSON.stringify(s.args).match(/\{\{([a-zA-Z0-9_]+)\}\}/g) || [];
+      for (const m of matches) vars.add(m.slice(2, -2));
+    }
+    const { host, pathPrefix } = extractHostAndPath(input.startUrl || cleanSteps.find((s) => s.args?.url)?.args?.url || '');
+    const now = Date.now();
+    const existingIdx = playbooks.findIndex((p) => p.name.toLowerCase() === name.toLowerCase());
+    if (existingIdx >= 0 && input.overwrite !== false) {
+      const prev = playbooks[existingIdx];
+      playbooks[existingIdx] = {
+        ...prev,
+        description: String(input.description ?? prev.description ?? '').trim().slice(0, 240),
+        host: input.host || host || prev.host,
+        pathPrefix: input.pathPrefix || pathPrefix || prev.pathPrefix,
+        urlPattern: input.urlPattern || (host ? `${host}${pathPrefix}` : prev.urlPattern),
+        steps: cleanSteps,
+        vars: [...vars],
+        updatedAt: now,
+      };
+      persist();
+      return { ok: true, updated: true, playbook: playbooks[existingIdx] };
+    }
+
+    const id = 'pb_' + crypto.randomBytes(6).toString('hex');
+    const rec = {
+      id,
+      name,
+      description: String(input.description || '').trim().slice(0, 240),
+      host: input.host || host,
+      pathPrefix: input.pathPrefix || pathPrefix,
+      urlPattern: input.urlPattern || (host ? `${host}${pathPrefix}` : ''),
+      steps: cleanSteps,
+      vars: [...vars],
+      successCount: 0,
+      failCount: 0,
+      createdAt: now,
+      updatedAt: now,
+      lastRunAt: null,
+      ...(input.sourceRunId ? { sourceRunId: String(input.sourceRunId) } : {}),
+    };
+    playbooks.unshift(rec);
+    if (playbooks.length > maxPlaybooks) playbooks.length = maxPlaybooks;
+    persist();
+    return { ok: true, created: true, playbook: rec };
+  }
+
+  function deletePlaybook(idOrName) {
+    const key = String(idOrName || '').trim().toLowerCase();
+    const idx = playbooks.findIndex((p) => p.id.toLowerCase() === key || p.name.toLowerCase() === key);
+    if (idx < 0) return { ok: false, error: `Playbook "${idOrName}" not found.` };
+    const [removed] = playbooks.splice(idx, 1);
+    persist();
+    return { ok: true, deleted: removed.id, name: removed.name };
+  }
+
+  function findMatchingPlaybooks(url = '', hint = '') {
+    const { host, pathPrefix } = extractHostAndPath(url);
+    const q = String(hint || '').trim().toLowerCase();
+    return playbooks
+      .map((p) => {
+        let score = 0;
+        if (host && p.host === host) {
+          score += 5;
+          if (p.pathPrefix && pathPrefix.startsWith(p.pathPrefix)) score += 3;
+        }
+        if (q) {
+          const hay = `${p.name} ${p.description || ''} ${p.urlPattern || ''}`.toLowerCase();
+          if (hay.includes(q)) score += 4;
+        }
+        return { p, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || (b.p.successCount - a.p.successCount))
+      .slice(0, 5)
+      .map(({ p }) => ({
+        id: p.id,
+        name: p.name,
+        description: p.description,
+        urlPattern: p.urlPattern,
+        stepCount: p.steps.length,
+        vars: p.vars,
+      }));
+  }
+
+  async function replayPlaybook(idOrName, { winId = null, vars = {}, callMcpTool } = {}) {
+    const pb = getPlaybook(idOrName);
+    if (!pb) return { ok: false, error: `Playbook "${idOrName}" not found.` };
+    if (typeof callMcpTool !== 'function') return { ok: false, error: 'MCP tool caller unavailable.' };
+
+    const missingVars = (pb.vars || []).filter((v) => vars[v] === undefined || vars[v] === null);
+    if (missingVars.length) {
+      return { ok: false, error: `MISSING_VARS: Playbook "${pb.name}" requires variable(s): ${missingVars.join(', ')}` };
+    }
+
+    let curWinId = winId;
+    const results = [];
+    let failedAt = null;
+    for (let i = 0; i < pb.steps.length; i++) {
+      const step = pb.steps[i];
+      const stepArgs = applyVarsDeep(step.args, vars);
+      if (step.tool !== 'browser_open' && curWinId != null && stepArgs.winId === undefined) {
+        stepArgs.winId = curWinId;
+      }
+      try {
+        const res = await callMcpTool(step.tool, stepArgs);
+        if (res?.isError) {
+          const errText = res?.content?.[0]?.text || 'Tool returned error';
+          results.push({ index: i, tool: step.tool, ok: false, error: String(errText).slice(0, 200) });
+          failedAt = i;
+          break;
+        }
+        if (step.tool === 'browser_open') {
+          try {
+            const parsed = JSON.parse(res?.content?.[0]?.text || '{}');
+            if (parsed.winId != null) curWinId = parsed.winId;
+          } catch {}
+        }
+        results.push({ index: i, tool: step.tool, ok: true });
+      } catch (err) {
+        results.push({ index: i, tool: step.tool, ok: false, error: String(err?.message || err).slice(0, 200) });
+        failedAt = i;
+        break;
+      }
+    }
+
+    const ok = failedAt === null;
+    pb.lastRunAt = Date.now();
+    if (ok) pb.successCount = (pb.successCount || 0) + 1;
+    else pb.failCount = (pb.failCount || 0) + 1;
+    persist();
+
+    return {
+      ok,
+      playbookId: pb.id,
+      name: pb.name,
+      winId: curWinId,
+      completedSteps: results.filter((r) => r.ok).length,
+      totalSteps: pb.steps.length,
+      ...(failedAt !== null ? { failedStepIndex: failedAt } : {}),
+      results,
+    };
+  }
+
+  load();
+
+  return {
+    listPlaybooks,
+    getPlaybook,
+    savePlaybook,
+    deletePlaybook,
+    findMatchingPlaybooks,
+    replayPlaybook,
+    distillStepsFromTrace,
+    persist,
+    size: () => playbooks.length,
+  };
+}
+
+module.exports = {
+  MAX_SCRIPT_CHARS,
+  MAX_RESULT_BYTES,
+  validateSafePageScript,
+  buildSafeScriptWrapper,
+  isSensitiveText,
+  distillStepsFromTrace,
+  createPlaybookManager,
+};

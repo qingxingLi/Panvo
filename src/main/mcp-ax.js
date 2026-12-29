@@ -74,14 +74,29 @@ function propVal(props, name) {
 }
 
 const NOISE_IMG_NAMES = new Set(['image', 'img', 'icon', 'avatar', 'photo', 'picture', 'logo']);
+const CHROME_LANDMARK_ROLES = new Set(['navigation', 'banner', 'contentinfo', 'complementary']);
+const MAIN_LANDMARK_ROLES = new Set(['main', 'dialog', 'alertdialog', 'article']);
 
 function buildAxTreeFromCdp(nodes, maxNodes = 250, excludedBackendIds = null, options = {}) {
   if (!Array.isArray(nodes) || !nodes.length) return null;
   const interactiveOnly = options.interactiveOnly === true;
   const startRefIndex = Math.max(0, Number(options.startRefIndex) || 0);
   const maxRepeat = Math.max(2, Number(options.maxRepeat) || 18);
+  const frameId = options.frameId ? String(options.frameId) : '';
+  const frameLabel = options.frameLabel ? String(options.frameLabel) : '';
   const byId = new Map();
-  for (const n of nodes) byId.set(n.nodeId, n);
+  let hasMainLandmark = false;
+  for (const n of nodes) {
+    byId.set(n.nodeId, n);
+    if (!hasMainLandmark && !n.ignored) {
+      const r = String(n.role?.value || '').toLowerCase();
+      if (MAIN_LANDMARK_ROLES.has(r)) hasMainLandmark = true;
+    }
+  }
+  // When a page has a <main>/dialog landmark, cap navigation/banner/footer chrome nodes
+  // so a huge top menu bar cannot starve primary page controls.
+  const chromeBudget = (hasMainLandmark && maxNodes >= 40) ? Math.max(20, Math.floor(maxNodes * 0.35)) : maxNodes;
+  let chromeUsed = 0;
 
   const elements = [];
   const refMap = new Map();
@@ -91,36 +106,45 @@ function buildAxTreeFromCdp(nodes, maxNodes = 250, excludedBackendIds = null, op
   const repeatCounts = new Map();
   const repeatSummaryIdx = new Map();
 
-  function walk(nodeId, depth) {
+  function walk(nodeId, depth, inChrome = false, inMain = false, inEditable = false) {
     if (elements.length >= maxNodes) return;
     const node = byId.get(nodeId);
     if (excludedBackendIds && node?.backendDOMNodeId && excludedBackendIds.has(node.backendDOMNodeId)) return;
     if (!node || node.ignored) {
       if (node && Array.isArray(node.childIds)) {
-        for (const cid of node.childIds) walk(cid, depth);
+        for (const cid of node.childIds) walk(cid, depth, inChrome, inMain, inEditable);
       }
       return;
     }
 
     const role = String(node.role?.value || '').trim();
-    const roleLower = role.toLowerCase();
-    const name = String(node.name?.value || '').replace(/\s+/g, ' ').trim();
+    const rawRoleLower = role.toLowerCase();
+    const editable = propVal(node.properties, 'editable');
+    const isEditableRaw = editable === 'richtext' || editable === 'plaintext';
+    const isEditableNode = isEditableRaw && !inEditable;
+    const roleLower = (isEditableNode && !INTERACTIVE_ROLES.has(rawRoleLower)) ? 'textbox' : rawRoleLower;
+    const rawName = String(node.name?.value || '').replace(/\s+/g, ' ').trim();
+    const name = rawName || (isEditableNode && frameLabel ? frameLabel : '');
     const value = node.value?.value != null ? String(node.value.value).replace(/\s+/g, ' ').trim() : '';
     const desc = String(node.description?.value || '').replace(/\s+/g, ' ').trim();
-    const isInteractive = INTERACTIVE_ROLES.has(roleLower);
+    const nextInMain = inMain || MAIN_LANDMARK_ROLES.has(roleLower);
+    const nextInChrome = !nextInMain && (inChrome || CHROME_LANDMARK_ROLES.has(roleLower));
+    const isInteractive = INTERACTIVE_ROLES.has(roleLower) || isEditableNode;
     const isStructural = !interactiveOnly && STRUCTURAL_ROLES.has(roleLower);
     const backendDOMNodeId = node.backendDOMNodeId || null;
 
     let emitted = false;
     const isNoisyImg = roleLower === 'img' && (!name || NOISE_IMG_NAMES.has(name.toLowerCase()) || name.length <= 1);
-    if ((isInteractive || (isStructural && name)) && !isNoisyImg) {
+    const overChromeBudget = nextInChrome && chromeUsed >= chromeBudget;
+    if ((isInteractive || (isStructural && name)) && !isNoisyImg && !overChromeBudget) {
+      if (nextInChrome) chromeUsed++;
       const repKey = `${roleLower}|${name.toLowerCase()}|${value}`;
       const seenCount = (repeatCounts.get(repKey) || 0) + 1;
       repeatCounts.set(repKey, seenCount);
       if (seenCount > maxRepeat) {
         prunedCount++;
         const extra = seenCount - maxRepeat;
-        const indent = '  '.repeat(Math.min(depth, 6));
+        const indent = '  '.repeat(Math.min(depth + (frameLabel ? 1 : 0), 6));
         const namePart = name ? ` ${JSON.stringify(name.slice(0, 60))}` : '';
         const summaryLine = `${indent}... (+${extra} similar ${roleLower}${namePart} pruned)`;
         if (repeatSummaryIdx.has(repKey)) {
@@ -157,11 +181,13 @@ function buildAxTreeFromCdp(nodes, maxNodes = 250, excludedBackendIds = null, op
         selected: selected !== undefined ? selected : undefined,
         focused: focused || undefined,
         level: level !== undefined ? level : undefined,
+        ...(frameId ? { frameId } : {}),
+        ...(frameLabel ? { frame: frameLabel } : {}),
       };
       elements.push(entry);
       refMap.set(ref, entry);
 
-      const indent = '  '.repeat(Math.min(depth, 6));
+      const indent = '  '.repeat(Math.min(depth + (frameLabel ? 1 : 0), 6));
       const attrs = [];
       if (level) attrs.push(`level=${level}`);
       if (value) attrs.push(`value=${JSON.stringify(value.slice(0, 60))}`);
@@ -179,11 +205,12 @@ function buildAxTreeFromCdp(nodes, maxNodes = 250, excludedBackendIds = null, op
 
     if (Array.isArray(node.childIds)) {
       const nextDepth = emitted ? depth + 1 : depth;
-      for (const cid of node.childIds) walk(cid, nextDepth);
+      const nextInEditable = inEditable || isEditableRaw;
+      for (const cid of node.childIds) walk(cid, nextDepth, nextInChrome, nextInMain, nextInEditable);
     }
   }
 
-  walk(nodes[0].nodeId, 0);
+  walk(nodes[0].nodeId, 0, false, false);
   return { elements, refMap, treeText: lines.join('\n'), lastRefIndex: refIdx, prunedCount };
 }
 
@@ -440,42 +467,82 @@ async function captureDomFallback(wc, maxNodesOrOpts = 250) {
       window.__panvoDomRefs.clear();
     }
 
-    const baseSel = 'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="searchbox"],[role="combobox"],[role="option"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[contenteditable="true"]';
+    const baseSel = 'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="searchbox"],[role="combobox"],[role="option"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"]';
     const sel = interactiveOnly ? baseSel : (baseSel + ',h1,h2,h3,[role="heading"],[role="dialog"],[role="alertdialog"]');
-    const queryAllDeep = (startRoot, s, depth = 0, outArr = []) => {
+    const iframeTexts = [];
+    let iframeCounter = 0;
+    const queryAllDeep = (startRoot, s, depth = 0, outArr = [], ox = 0, oy = 0, frameLabel = '') => {
       if (!startRoot || depth > 6 || outArr.length >= maxN * 4) return outArr;
+      if (startRoot.tagName === 'IFRAME' && depth < 3) {
+        try {
+          const fr = startRoot.getBoundingClientRect();
+          if (fr.width >= 20 && fr.height >= 20) {
+            const fDoc = startRoot.contentDocument;
+            if (fDoc && fDoc.body) {
+              iframeCounter++;
+              const fLbl = String(startRoot.getAttribute('title') || startRoot.getAttribute('aria-label') || startRoot.id || startRoot.name || ('iframe#' + iframeCounter)).replace(/\\s+/g, ' ').trim().slice(0, 40);
+              if (includeText && !queryTokens.length && iframeTexts.length < 4) {
+                const ft = String(fDoc.body.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 1200);
+                if (ft) iframeTexts.push('[iframe ' + fLbl + '] ' + ft);
+              }
+              queryAllDeep(fDoc, s, depth + 1, outArr, ox + fr.left, oy + fr.top, fLbl);
+            }
+          }
+        } catch {}
+        return outArr;
+      }
       try {
         const direct = startRoot.querySelectorAll(s);
-        for (let i = 0; i < direct.length; i++) outArr.push(direct[i]);
+        for (let i = 0; i < direct.length; i++) outArr.push({ el: direct[i], ox, oy, frameLabel });
         const all = startRoot.querySelectorAll('*');
         for (let i = 0; i < all.length; i++) {
           const n = all[i];
-          if (n.shadowRoot && !(n.closest && n.closest('#__panvo_muse_hud,[data-panvo-hud]'))) {
-            queryAllDeep(n.shadowRoot, s, depth + 1, outArr);
+          if (n.closest && n.closest('#__panvo_muse_hud,[data-panvo-hud]')) continue;
+          if (n.shadowRoot) {
+            queryAllDeep(n.shadowRoot, s, depth + 1, outArr, ox, oy, frameLabel);
+          } else if (n.tagName === 'IFRAME' && depth < 3) {
+            queryAllDeep(n, s, depth, outArr, ox, oy, frameLabel);
           }
         }
       } catch {}
       return outArr;
     };
-    const els = queryAllDeep(root, sel);
+    const rawItems = queryAllDeep(root, sel);
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
-    const out = [];
-    for (const el of els) {
+    const candidates = [];
+    const candLimit = maxN * 3;
+    let occlusionChecks = 0;
+    const describeCover = (hit) => {
+      if (!hit || hit.nodeType !== 1) return '';
+      const role = hit.getAttribute('role') || hit.tagName.toLowerCase();
+      const lbl = (hit.getAttribute('aria-label') || hit.id || (typeof hit.className === 'string' ? hit.className.split(/\\s+/).slice(0, 2).join('.') : '') || '').replace(/\\s+/g, ' ').trim().slice(0, 36);
+      return lbl ? (role + ' ' + lbl) : role;
+    };
+    for (let idx = 0; idx < rawItems.length && candidates.length < candLimit; idx++) {
+      const { el, ox, oy, frameLabel } = rawItems[idx];
       if (el.closest && el.closest('#__panvo_muse_hud,[data-panvo-hud]')) continue;
-      if (out.length >= maxN) break;
       const r = el.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) continue;
-      if (viewportOnly && (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw)) continue;
-      const cs = getComputedStyle(el);
+      const topLeft = r.left + ox;
+      const topTop = r.top + oy;
+      const topRight = r.right + ox;
+      const topBottom = r.bottom + oy;
+      const inViewport = topBottom > 0 && topTop < vh && topRight > 0 && topLeft < vw;
+      if (viewportOnly && !inViewport) continue;
+      const winView = el.ownerDocument?.defaultView || window;
+      const cs = winView.getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.01) continue;
       const tag = el.tagName.toLowerCase();
+      const ceAttr = String(el.getAttribute('contenteditable') || '').toLowerCase();
+      const isCe = ceAttr === 'true' || ceAttr === 'plaintext-only' || (el.hasAttribute && el.hasAttribute('contenteditable') && ceAttr === '') || (tag === 'body' && String(el.ownerDocument?.designMode || '').toLowerCase() === 'on');
       const role = (el.getAttribute('role') || (
         tag === 'a' ? 'link' :
         tag === 'button' ? 'button' :
         tag === 'textarea' ? 'textbox' :
         tag === 'select' ? 'combobox' :
         tag === 'input' ? (el.type === 'checkbox' ? 'checkbox' : el.type === 'radio' ? 'radio' : (el.type === 'submit' || el.type === 'button' ? 'button' : 'textbox')) :
+        isCe ? 'textbox' :
         /^h[1-6]$/.test(tag) ? 'heading' : 'generic'
       )).toLowerCase();
       const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.getAttribute('data-placeholder') || el.title || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
@@ -487,10 +554,47 @@ async function captureDomFallback(wc, maxNodesOrOpts = 250) {
         }
         if (!allMatch) continue;
       }
-      let css = tag;
+      const inMain = !!(el.closest && el.closest('main,[role="main"],article,[role="dialog"],[role="alertdialog"],dialog[open]'));
+      const inChrome = !inMain && !!(el.closest && el.closest('header,footer,nav,[role="navigation"],[role="banner"],[role="contentinfo"],aside,[role="complementary"]'));
+      const prio = inViewport ? (inMain ? 0 : (inChrome ? 2 : 1)) : (inMain ? 3 : 4);
+      const isInter = role !== 'heading' && role !== 'dialog' && role !== 'alertdialog';
+      let occluded = false;
+      let occludedBy = '';
+      if (inViewport && isInter && occlusionChecks < 120) {
+        const ownerDoc = el.ownerDocument || document;
+        const localCx = r.left + r.width / 2;
+        const localCy = r.top + r.height / 2;
+        const localVw = winView.innerWidth || vw;
+        const localVh = winView.innerHeight || vh;
+        if (localCx > 1 && localCy > 1 && localCx < localVw - 1 && localCy < localVh - 1 && typeof ownerDoc.elementFromPoint === 'function') {
+          occlusionChecks++;
+          try {
+            const hit = ownerDoc.elementFromPoint(localCx, localCy);
+            if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) {
+              const isHud = !!(hit.closest && hit.closest('#__panvo_muse_hud,[data-panvo-hud]'));
+              const isLabelFor = hit.tagName === 'LABEL' && el.id && hit.getAttribute('for') === el.id;
+              if (!isHud && !isLabelFor) {
+                occluded = true;
+                occludedBy = describeCover(hit);
+              }
+            }
+          } catch {}
+        }
+      }
+      candidates.push({ idx, prio, el, ox, oy, frameLabel, r, topLeft, topTop, inViewport, tag, role, name, isCe, occluded, occludedBy });
+    }
+    let chosen = candidates;
+    if (candidates.length > maxN) {
+      chosen = candidates.slice().sort((a, b) => (a.prio - b.prio) || (a.idx - b.idx)).slice(0, maxN).sort((a, b) => a.idx - b.idx);
+    }
+    const out = [];
+    for (let i = 0; i < chosen.length; i++) {
+      const c = chosen[i];
+      const el = c.el;
+      let css = c.tag;
       if (el.id) css = '#' + CSS.escape(el.id);
       else if (el.getAttribute('data-testid')) css = '[data-testid="' + el.getAttribute('data-testid').replace(/"/g, '\\\\"') + '"]';
-      else if (el.name) css = tag + '[name="' + el.name.replace(/"/g, '\\\\"') + '"]';
+      else if (el.name) css = c.tag + '[name="' + el.name.replace(/"/g, '\\\\"') + '"]';
       const domRefId = gen + '_' + out.length;
       window.__panvoDomRefs.set(domRefId, el);
       const ariaPressed = el.getAttribute('aria-pressed');
@@ -499,23 +603,31 @@ async function captureDomFallback(wc, maxNodesOrOpts = 250) {
       const ariaExpanded = el.getAttribute('aria-expanded');
       out.push({
         domRefId,
-        role,
-        tag,
+        role: c.role,
+        tag: c.tag,
         type: el.type || '',
-        isSubmit: (tag === 'button' && (!el.type || el.type === 'submit')) || (tag === 'input' && el.type === 'submit'),
-        name,
-        value: (tag === 'input' || tag === 'textarea' || tag === 'select') ? String(el.value || '').slice(0, 100) : undefined,
-        checked: (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) ? !!el.checked : (ariaChecked === 'true' ? true : (ariaChecked === 'false' ? false : undefined)),
+        isSubmit: (c.tag === 'button' && (!el.type || el.type === 'submit')) || (c.tag === 'input' && el.type === 'submit'),
+        name: c.name,
+        value: (c.tag === 'input' || c.tag === 'textarea' || c.tag === 'select') ? String(el.value || '').slice(0, 100) : (c.isCe ? String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120) : undefined),
+        checked: (c.tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) ? !!el.checked : (ariaChecked === 'true' ? true : (ariaChecked === 'false' ? false : undefined)),
         pressed: ariaPressed === 'true' ? true : (ariaPressed === 'false' ? false : (ariaPressed || undefined)),
         selected: ariaSelected === 'true' ? true : (ariaSelected === 'false' ? false : undefined),
         expanded: ariaExpanded === 'true' ? true : (ariaExpanded === 'false' ? false : undefined),
         disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
+        inViewport: c.inViewport,
+        occluded: c.occluded || undefined,
+        occludedBy: c.occludedBy || undefined,
+        frame: c.frameLabel || undefined,
         selector: css,
-        rect: { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), w: Math.round(r.width), h: Math.round(r.height) },
+        rect: { x: Math.round(c.topLeft + c.r.width / 2), y: Math.round(c.topTop + c.r.height / 2), w: Math.round(c.r.width), h: Math.round(c.r.height) },
       });
     }
     const textRoot = root === document ? document.body : root;
-    const text = (includeText && !queryTokens.length) ? (textRoot?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 6000) : '';
+    let text = (includeText && !queryTokens.length) ? (textRoot?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 5200) : '';
+    if (includeText && !queryTokens.length && iframeTexts.length) {
+      text = (text ? text + '\\n\\n' : '') + iframeTexts.join('\\n\\n');
+      text = text.slice(0, 6000);
+    }
     return {
       title: document.title || '',
       url: location.href,
@@ -544,6 +656,8 @@ async function captureDomFallback(wc, maxNodesOrOpts = 250) {
     if (entry.expanded !== undefined) attrs.push(`expanded=${entry.expanded}`);
     if (entry.selected) attrs.push('selected');
     if (entry.disabled) attrs.push('disabled');
+    if (entry.occluded) attrs.push(entry.occludedBy ? `occluded by ${JSON.stringify(entry.occludedBy)}` : 'occluded');
+    if (entry.frame) attrs.push(`iframe=${JSON.stringify(entry.frame)}`);
     const attrPart = attrs.length ? ` (${attrs.join(', ')})` : '';
     lines.push(`- ${entry.role} ${JSON.stringify(entry.name || '')}${attrPart} [ref=${ref}]`);
   });
@@ -808,34 +922,145 @@ async function captureAxSnapshot(wc, cdpSend, options = {}) {
         return Promise.all([
           cdpSend('Accessibility.getFullAXTree'),
           collectHudBackendNodeIds(cdpSend),
+          cdpSend('Page.getFrameTree').catch(() => null),
         ]);
       })();
       const timed = await withSoftTimeout(axPromise, axTimeoutMs, null);
       if (timed) {
-        const [axRes, excludedIds] = timed;
+        const [axRes, excludedIds, frameTreeRes] = timed;
         const built = buildAxTreeFromCdp(axRes?.nodes, maxNodes, excludedIds, { interactiveOnly, startRefIndex: 0, maxRepeat: options.maxRepeat });
         if (built && built.elements.length > 0) {
+          const mergedElements = built.elements.slice();
+          const mergedRefMap = new Map(built.refMap);
+          const treeBlocks = [built.treeText];
+          let curRefIdx = built.lastRefIndex;
+          let totalPruned = built.prunedCount || 0;
+          let frameCount = 0;
+          const childFrames = [];
+          const collectFrames = (node) => {
+            if (!node || typeof node !== 'object') return;
+            const kids = Array.isArray(node.childFrames) ? node.childFrames : [];
+            for (const kid of kids) {
+              if (childFrames.length >= 6) break;
+              const f = kid?.frame;
+              const fu = String(f?.url || '').trim();
+              if (f?.id && (!fu || /^https?:\/\//i.test(fu) || fu === 'about:blank' || fu === 'about:srcdoc')) {
+                childFrames.push(f);
+              }
+              collectFrames(kid);
+            }
+          };
+          if (frameTreeRes?.frameTree) collectFrames(frameTreeRes.frameTree);
+          const remainingBudget = maxNodes - mergedElements.length;
+          if (childFrames.length > 0 && remainingBudget >= 8) {
+            const subResults = await withSoftTimeout(
+              Promise.all(childFrames.map(f => cdpSend('Accessibility.getFullAXTree', { frameId: f.id }).then(r => ({ frame: f, nodes: r?.nodes })).catch(() => null))),
+              Math.min(1000, Math.floor(axTimeoutMs * 0.4)),
+              []
+            );
+            for (const sub of (Array.isArray(subResults) ? subResults : [])) {
+              if (!sub || !Array.isArray(sub.nodes) || !sub.nodes.length) continue;
+              const budget = maxNodes - mergedElements.length;
+              if (budget < 4) break;
+              let label = String(sub.frame.name || '').trim();
+              if (!label) {
+                const rawFu = String(sub.frame.url || '').trim();
+                if (!rawFu || rawFu === 'about:blank' || rawFu === 'about:srcdoc') {
+                  label = rawFu || `frame:${String(sub.frame.id).slice(0, 12)}`;
+                } else {
+                  try {
+                    const u = new URL(rawFu);
+                    label = (u.host + u.pathname).slice(0, 48);
+                  } catch { label = rawFu.slice(0, 48); }
+                }
+              }
+              const subBuilt = buildAxTreeFromCdp(sub.nodes, budget, excludedIds, {
+                interactiveOnly,
+                startRefIndex: curRefIdx,
+                maxRepeat: options.maxRepeat,
+                frameId: sub.frame.id,
+                frameLabel: label,
+              });
+              if (subBuilt && subBuilt.elements.length > 0) {
+                frameCount++;
+                curRefIdx = subBuilt.lastRefIndex;
+                totalPruned += subBuilt.prunedCount || 0;
+                for (const el of subBuilt.elements) {
+                  mergedElements.push(el);
+                  mergedRefMap.set(el.ref, el);
+                }
+                treeBlocks.push(`[iframe: ${label}]\n${subBuilt.treeText}`);
+              }
+            }
+          }
           let pageText = '';
+          let overlayWarning = '';
           if (includeText && typeof wc.executeJavaScript === 'function') {
             try {
-              pageText = await wc.executeJavaScript(
-                `(document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 6000)`,
-                true
-              );
+              const probe = await withSoftTimeout(wc.executeJavaScript(`(() => {
+                let text = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 5200);
+                try {
+                  const iframes = document.querySelectorAll('iframe');
+                  const fTexts = [];
+                  for (let i = 0; i < iframes.length && fTexts.length < 4; i++) {
+                    const f = iframes[i];
+                    const fr = f.getBoundingClientRect();
+                    if (fr.width < 20 || fr.height < 20) continue;
+                    try {
+                      const ft = (f.contentDocument?.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 1200);
+                      if (ft) {
+                        const lbl = String(f.getAttribute('title') || f.getAttribute('aria-label') || f.id || f.name || ('iframe#' + (i + 1))).trim().slice(0, 40);
+                        fTexts.push('[iframe ' + lbl + '] ' + ft);
+                      }
+                    } catch {}
+                  }
+                  if (fTexts.length) text = (text ? text + '\\n\\n' : '') + fTexts.join('\\n\\n');
+                } catch {}
+                text = text.slice(0, 6000);
+                let blocker = '';
+                try {
+                  const vw = window.innerWidth || 1280;
+                  const vh = window.innerHeight || 800;
+                  const hit = document.elementFromPoint(Math.floor(vw / 2), Math.floor(vh / 2));
+                  if (hit && !(hit.closest && hit.closest('#__panvo_muse_hud,[data-panvo-hud]'))) {
+                    let cur = hit;
+                    for (let d = 0; d < 6 && cur && cur !== document.body; d++, cur = cur.parentElement) {
+                      const cs = getComputedStyle(cur);
+                      const zi = parseInt(cs.zIndex, 10) || 0;
+                      if ((cs.position === 'fixed' || cs.position === 'sticky') && zi >= 100) {
+                        const r = cur.getBoundingClientRect();
+                        if (r.width >= vw * 0.35 && r.height >= vh * 0.25) {
+                          const role = cur.getAttribute('role') || cur.tagName.toLowerCase();
+                          const lbl = (cur.getAttribute('aria-label') || cur.id || '').slice(0, 40);
+                          blocker = lbl ? (role + ' ' + lbl) : role;
+                          break;
+                        }
+                      }
+                    }
+                  }
+                } catch {}
+                return { text, blocker };
+              })()`, true), 250, null);
+              if (probe && typeof probe === 'object') {
+                pageText = String(probe.text || '');
+                if (probe.blocker) overlayWarning = `页面中央检测到高层级浮层遮挡（${probe.blocker}），若点击目标失败请先关闭弹窗或遮罩`;
+              }
             } catch {}
           }
           result = {
             title: typeof wc.getTitle === 'function' ? wc.getTitle() : '',
             url: typeof wc.getURL === 'function' ? wc.getURL() : '',
-            elements: built.elements,
-            refMap: built.refMap,
-            treeText: built.treeText,
+            elements: mergedElements,
+            refMap: mergedRefMap,
+            treeText: treeBlocks.join('\n'),
             text: includeText ? pageText : undefined,
             source: 'cdp-ax',
             scope: 'full',
             scopedToModal: false,
-            lastRefIndex: built.lastRefIndex,
-            ...(built.prunedCount > 0 ? { prunedCount: built.prunedCount } : {}),
+            lastRefIndex: curRefIdx,
+            ...(frameCount > 0 ? { frameCount } : {}),
+            ...(overlayWarning ? { overlayWarning } : {}),
+            ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
           };
         }
       }
@@ -1047,7 +1272,17 @@ async function resolveRefPoint(wc, cdpSend, refEntry) {
         try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
         const r = el.getBoundingClientRect();
         if (r.width <= 0 && r.height <= 0) return null;
-        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+        let ox = 0, oy = 0;
+        try {
+          let w = el.ownerDocument && el.ownerDocument.defaultView;
+          while (w && w !== window && w.frameElement) {
+            const fr = w.frameElement.getBoundingClientRect();
+            ox += fr.left;
+            oy += fr.top;
+            w = w.parent;
+          }
+        } catch {}
+        return { x: Math.round(ox + r.x + r.width / 2), y: Math.round(oy + r.y + r.height / 2) };
       })()`, true);
       if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
         return { ...pt, resolvedVia: 'dom-ref' };

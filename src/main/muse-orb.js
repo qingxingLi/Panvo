@@ -804,11 +804,15 @@ function initMuseOrb(ctx, state) {
     const py = Math.max(minY, Math.min(maxY, Math.round(rawY)));
     return { x: px, y: py, width: w, height: h };
   }
+  let lastExtAvatarBoundsKey = '';
   function positionExtAvatar() {
     const orbView = getActiveOrbView();
     if (!orbView || !ctx.win || ctx.win.isDestroyed()) return;
     const b = ctx.win.getContentBounds();
     const rect = getExtAvatarBounds(b);
+    const key = `${rect.x},${rect.y},${rect.width},${rect.height}`;
+    if (key === lastExtAvatarBoundsKey) return;
+    lastExtAvatarBoundsKey = key;
     orbView.setBounds(rect);
   }
   function stopExtAvatarDrag(commit = true) {
@@ -1039,10 +1043,17 @@ function initMuseOrb(ctx, state) {
     state.extAvatarView = view;
     try { view.setBackgroundColor('#00000000'); } catch {}
     view.setBorderRadius(state.MUSE_ORB_RADIUS);
-    view.setVisible(false);
-    ctx.win.contentView.addChildView(view);
-    ensureExtMorphView();
     const awc = view.webContents;
+    ctx.registerNonFocusableOverlayWc?.(awc);
+    awc.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(awc); });
+    const mountAvatar = () => {
+      view.setVisible(false);
+      ctx.win.contentView.addChildView(view);
+    };
+    if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(mountAvatar, awc);
+    else mountAvatar();
+    lastExtAvatarBoundsKey = '';
+    ensureExtMorphView();
     awc.on('will-navigate', (ev, navUrl) => {
       const target = String(navUrl || '');
       if (target.startsWith('panvo-ext://avatar-drag-start')) {
@@ -1243,9 +1254,15 @@ function initMuseOrb(ctx, state) {
     entry.ready = false;
     syncLegacyMorphMirror(entry);
     try { view.setBackgroundColor('#00000000'); } catch {}
-    try { view.setBounds({ x: 0, y: 0, width: 1, height: 1 }); } catch {}
-    view.setVisible(false);
-    ctx.win.contentView.addChildView(view);
+    ctx.registerNonFocusableOverlayWc?.(view.webContents);
+    view.webContents.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(view.webContents); });
+    const mountMorph = () => {
+      try { view.setBounds({ x: 0, y: 0, width: 1, height: 1 }); } catch {}
+      view.setVisible(false);
+      ctx.win.contentView.addChildView(view);
+    };
+    if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(mountMorph, view.webContents);
+    else mountMorph();
     const mwc = view.webContents;
     mwc.once('did-finish-load', () => {
       if (entry.view === view) {
@@ -1337,9 +1354,13 @@ function initMuseOrb(ctx, state) {
       const b = ctx.win.getContentBounds();
       const dur = dir === 'open' ? 310 : 270;
       try {
-        mv.setBounds({ x: 0, y: 0, width: Math.max(1, b.width), height: Math.max(1, b.height) });
-        ctx.win.contentView.addChildView(mv);
-        mv.setVisible(true);
+        const showMorph = () => {
+          mv.setBounds({ x: 0, y: 0, width: Math.max(1, b.width), height: Math.max(1, b.height) });
+          ctx.win.contentView.addChildView(mv);
+          mv.setVisible(true);
+        };
+        if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(showMorph, mv.webContents);
+        else showMorph();
       } catch {
         commit();
         return;

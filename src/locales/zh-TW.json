@@ -2660,7 +2660,18 @@
       "mobileTitle": "目前處於手機瀏覽模式",
       "mobile": "手機",
       "readerTitle": "目前處於閱讀模式",
-      "reader": "閱讀"
+      "reader": "閱讀",
+      "aiTitleClick": "AI 隔離容器協同視窗（{label}），點擊切換為個人容器或轉給其它 AI",
+      "convertPersonal": "轉為個人容器",
+      "transferAi": "轉給其它 AI",
+      "noOtherAi": "暫無其它已配置的 AI",
+      "releaseOwner": "釋放 AI 歸屬",
+      "masterToken": "主權杖",
+      "convertedPersonal": "已轉為個人容器：{name}",
+      "transferredAi": "已轉交給 {name}",
+      "releasedOwner": "已釋放 AI 視窗歸屬",
+      "convertFailed": "切換為個人容器失敗",
+      "transferFailed": "切換 AI 歸屬失敗"
     },
     "cws": {
       "installing": "安裝中…",

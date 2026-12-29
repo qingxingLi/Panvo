@@ -396,10 +396,12 @@ function initWindows(ctx) {
     const initNativeBg = savedThemeColor || (nativeTheme.shouldUseDarkColors ? '#18191d' : '#ffffff');
     t._lastNativeBg = initNativeBg;
     try { view.setBackgroundColor(initNativeBg); } catch {}
-    try { ctx.win.contentView.addChildView(view, 0); } catch { ctx.win.contentView.addChildView(view); }
-    ctx.lastWinOrderKey = '';
-    raiseSystemOverlays();
     view.setVisible(false);
+    preserveFocusAcrossOverlayOp(() => {
+      try { ctx.win.contentView.addChildView(view, 0); } catch { ctx.win.contentView.addChildView(view); }
+      ctx.lastWinOrderKey = '';
+      raiseSystemOverlays();
+    }, wc);
     if (opts?.initialBounds && opts.initialBounds.width >= 200 && opts.initialBounds.height >= 160) {
       const ib = {
         x: Math.round(opts.initialBounds.x || 0),
@@ -1279,13 +1281,26 @@ function initWindows(ctx) {
       }
     });
     wc.on('focus', () => {
-      if (!t.visible || t._closed || t._closing || t.hiddenGateway) return;
-      if (t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) return;
+      if (t._closed || t._closing || t.hiddenGateway) return;
+      if (t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) {
+        if (!t.humanTakeover && !isCdpInputActive(wc) && isMainWindowForeground()) {
+          setImmediate(() => {
+            try {
+              if (!t.aiManaged || t.humanTakeover || isCdpInputActive(wc) || wc.isDestroyed() || !wc.isFocused?.()) return;
+              if (!isMainWindowForeground()) return;
+              restoreUserFocusTarget(null, wc);
+            } catch {}
+          });
+        }
+        return;
+      }
+      if (!t.visible) return;
       const now = Date.now();
       if (now - (t._hiddenAt || 0) < 350) return;
       if (now - (t._focusFromRendererAt || 0) < 500) return;
       const recentClick = now - (t._lastMouseDownAt || 0) < 400;
       if (ctx.focusedId !== id && !recentClick) return;
+      ctx._lastUserFocusWc = wc;
       if (recentClick) closePopView();
       if (ctx.chromeExts && !isMuseGatewayLocked() && !t.incognito && !t.aiManaged && !String(t.url || '').startsWith('chrome-extension://')) {
         try { ctx.chromeExts.selectTab(wc); } catch {}
@@ -1392,13 +1407,16 @@ function initWindows(ctx) {
       ctx.closeUnpinnedExtPopup?.();
     }
     try { ctx.mcpManager?.onWindowClosed?.(id); } catch {}
-    try { if (ctx.win && !ctx.win.isDestroyed() && t.view) ctx.win.contentView.removeChildView(t.view); } catch {}
-    try {
-      if (t.view?.webContents && !t.view.webContents.isDestroyed()) {
-        t.view.webContents.removeAllListeners();
-        t.view.webContents.close();
-      }
-    } catch {}
+    const viewWc = t.view?.webContents || null;
+    preserveFocusAcrossOverlayOp(() => {
+      try { if (ctx.win && !ctx.win.isDestroyed() && t.view) ctx.win.contentView.removeChildView(t.view); } catch {}
+      try {
+        if (viewWc && !viewWc.isDestroyed()) {
+          viewWc.removeAllListeners();
+          viewWc.close();
+        }
+      } catch {}
+    }, viewWc);
     t.view = null;
     if (ctx.focusedId === id) ctx.focusedId = ctx.wins.size ? [...ctx.wins.keys()][ctx.wins.size - 1] : null;
     if (!t.aiManaged && closedKey && ctx.win && !ctx.win.isDestroyed()) {
@@ -2124,6 +2142,132 @@ function initWindows(ctx) {
     scheduleOverlayRecycle('popView', 30000, () => !ctx.popOpenState);
   }
 
+  function isMainWindowForeground() {
+    if (!ctx.win || ctx.win.isDestroyed()) return false;
+    if (typeof ctx.win.isFocused === 'function') return !!ctx.win.isFocused();
+    return true;
+  }
+
+  const nonFocusableOverlayWcs = new WeakSet();
+  function registerNonFocusableOverlayWc(wc) {
+    if (wc && typeof wc === 'object') nonFocusableOverlayWcs.add(wc);
+  }
+  function isNonFocusableAlertWc(wc) {
+    if (!wc) return false;
+    if (nonFocusableOverlayWcs.has(wc)) return true;
+    if (ctx.museAlertView?.webContents === wc) return true;
+    if (ctx.aiAlertView?.webContents === wc) return true;
+    if (ctx.hudView?.webContents === wc) return true;
+    if (ctx.edgeView?.webContents === wc) return true;
+    if (ctx.cmdChannelView?.webContents === wc) return true;
+    return false;
+  }
+  function bounceFocusFromNonFocusableWc(wc) {
+    if (!wc || wc.isDestroyed?.()) return;
+    setImmediate(() => {
+      try {
+        if (!wc || wc.isDestroyed?.() || !wc.isFocused?.()) return;
+        restoreUserFocusTarget(null, wc);
+      } catch {}
+    });
+  }
+
+  function captureActiveUserFocusWc(excludeWc = null) {
+    try {
+      if (!isMainWindowForeground()) return null;
+      const agentWc = ctx.getAgentPanelWebContents?.();
+      if (agentWc && agentWc !== excludeWc && !agentWc.isDestroyed() && agentWc.isFocused?.()) {
+        ctx._lastUserFocusWc = agentWc;
+        return agentWc;
+      }
+      for (const mv of (ctx.getMuseOverlayViews?.() || [])) {
+        const mwc = mv?.webContents;
+        if (!mwc || mwc === excludeWc || mwc.isDestroyed() || isNonFocusableAlertWc(mwc)) continue;
+        if (typeof mv.getVisible === 'function' && !mv.getVisible()) continue;
+        if (mwc.isFocused?.()) {
+          ctx._lastUserFocusWc = mwc;
+          return mwc;
+        }
+      }
+      for (const [, tab] of ctx.wins.entries()) {
+        const twc = tab?.view?.webContents;
+        if (!twc || twc === excludeWc || twc.isDestroyed() || tab._closed) continue;
+        if (tab.aiManaged && (tab.aiPip || tab.aiLocation === 'drawer') && !tab.humanTakeover) continue;
+        if (twc.isFocused?.()) {
+          ctx._lastUserFocusWc = twc;
+          return twc;
+        }
+      }
+      const mwc = ctx.win?.webContents;
+      if (mwc && mwc !== excludeWc && !mwc.isDestroyed() && mwc.isFocused?.()) {
+        ctx._lastUserFocusWc = mwc;
+        return mwc;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  function restoreUserFocusTarget(prevWc = null, excludeWc = null) {
+    try {
+      if (!isMainWindowForeground()) return;
+      if (ctx.hasFocusedExtPopup?.()) return;
+      let target = prevWc;
+      if (!target || target === excludeWc || isNonFocusableAlertWc(target) || target.isDestroyed?.()) {
+        const cached = ctx._lastUserFocusWc;
+        if (cached && cached !== excludeWc && !isNonFocusableAlertWc(cached) && !cached.isDestroyed?.()) {
+          target = cached;
+        } else {
+          const ft = ctx.focusedId ? ctx.wins.get(ctx.focusedId) : null;
+          const fwc = ft && !ft._closed && ft.visible && !ft.aiManaged ? ft.view?.webContents : null;
+          target = (fwc && !fwc.isDestroyed()) ? fwc : ctx.win?.webContents;
+        }
+      }
+      if (!target || target === excludeWc || target.isDestroyed?.()) return;
+      if (typeof target.isFocused === 'function' && target.isFocused()) return;
+      target.focus();
+    } catch {}
+  }
+
+  function preserveFocusAcrossOverlayOp(fn, excludeWc = null) {
+    const prevWc = captureActiveUserFocusWc(excludeWc);
+    const res = fn();
+    if (prevWc && isMainWindowForeground()) {
+      const checkAndRestore = () => {
+        try {
+          if (!isMainWindowForeground() || prevWc.isDestroyed?.()) return;
+          if (typeof prevWc.isFocused === 'function' && !prevWc.isFocused()) {
+            prevWc.focus();
+          }
+        } catch {}
+      };
+      checkAndRestore();
+      setImmediate(checkAndRestore);
+    }
+    return res;
+  }
+
+  async function withOverlayFocusPreservedAsync(fn, excludeWc = null) {
+    const prevWc = captureActiveUserFocusWc(excludeWc);
+    try {
+      return await fn();
+    } finally {
+      if (prevWc && isMainWindowForeground()) {
+        const checkAndRestore = () => {
+          try {
+            if (!isMainWindowForeground() || prevWc.isDestroyed?.()) return;
+            if (typeof prevWc.isFocused === 'function' && !prevWc.isFocused()) {
+              prevWc.focus();
+            }
+          } catch {}
+        };
+        checkAndRestore();
+        setImmediate(checkAndRestore);
+      }
+    }
+  }
+
   function raiseSystemOverlays() {
     if (!ctx.win || ctx.win.isDestroyed()) return;
     const overlays = [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ...(ctx.getAgentOverlayViews?.() || []), ctx.switcherView, ctx.hudView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView].filter(Boolean);
@@ -2142,29 +2286,36 @@ function initWindows(ctx) {
       prevIdx = idx;
     }
     if (alreadyOrdered) return;
-    const museOverlaySet = new Set(ctx.getMuseOverlayViews?.() || []);
     const hadExtFocus = !!ctx.hasFocusedExtPopup?.();
-    const extIsAboveNonOverlay = hadExtFocus && [...museOverlaySet].every(v => {
+    // Never disturb already-mounted interactive overlays (Muse drawer, AI assistant panel)
+    // that are already above all webpage views, so macOS IME/NSResponder is never reset.
+    const protectedSet = new Set([
+      ...(ctx.getMuseOverlayViews?.() || []),
+      ...(ctx.getAgentOverlayViews?.() || []),
+    ]);
+    const hasProtectedAbove = [...protectedSet].some(v => {
       const i = children.indexOf(v);
-      return i === -1 || i > highestNonOverlay;
+      return i > highestNonOverlay;
     });
-    if (extIsAboveNonOverlay) {
-      // Keep already-mounted Muse overlay views undisturbed so macOS IME/NSResponder isn't reset.
-      let insertPos = highestNonOverlay + 1;
-      for (const v of overlays) {
-        if (museOverlaySet.has(v)) continue;
-        const curIdx = children.indexOf(v);
-        if (curIdx > highestNonOverlay) continue;
-        const targetIdx = (curIdx >= 0 && curIdx < insertPos) ? Math.max(0, insertPos - 1) : insertPos;
-        try { ctx.win.contentView.addChildView(v, targetIdx); } catch { try { ctx.win.contentView.addChildView(v); } catch {} }
-        if (curIdx < 0) insertPos++;
+    preserveFocusAcrossOverlayOp(() => {
+      if (hasProtectedAbove) {
+        let insertPos = highestNonOverlay + 1;
+        for (const v of overlays) {
+          if (protectedSet.has(v) && children.indexOf(v) > highestNonOverlay) continue;
+          if (typeof v.getVisible === 'function' && !v.getVisible() && children.indexOf(v) > highestNonOverlay) continue;
+          const curIdx = children.indexOf(v);
+          if (curIdx > highestNonOverlay) continue;
+          const targetIdx = (curIdx >= 0 && curIdx < insertPos) ? Math.max(0, insertPos - 1) : insertPos;
+          try { ctx.win.contentView.addChildView(v, targetIdx); } catch { try { ctx.win.contentView.addChildView(v); } catch {} }
+          if (curIdx < 0) insertPos++;
+        }
+        return;
       }
-      return;
-    }
-    for (const v of overlays) {
-      if (process.platform === 'win32' && typeof v.getVisible === 'function' && !v.getVisible()) continue;
-      try { ctx.win.contentView.addChildView(v); } catch {}
-    }
+      for (const v of overlays) {
+        if (typeof v.getVisible === 'function' && !v.getVisible()) continue;
+        try { ctx.win.contentView.addChildView(v); } catch {}
+      }
+    });
     if (hadExtFocus) ctx.focusExtPopupIfAlive?.();
   }
 
@@ -2743,9 +2894,11 @@ function initWindows(ctx) {
     ctx.lastMuseAlertPayload = payload;
     ctx.museAlertShownAt = Date.now();
     ctx.museAlertVisible = true;
-    positionMuseAlertView();
-    raiseSystemOverlays();
-    try { v.setVisible(true); } catch {}
+    preserveFocusAcrossOverlayOp(() => {
+      positionMuseAlertView();
+      raiseSystemOverlays();
+      try { v.setVisible(true); } catch {}
+    }, v.webContents);
     if (ctx.museAlertReady) pushMuseAlertToDom(payload);
     scheduleMuseAlertAutoHide();
     return true;
@@ -2783,8 +2936,14 @@ function initWindows(ctx) {
     if (ctx.museAlertView && ctx.museAlertView.webContents && !ctx.museAlertView.webContents.isDestroyed()) return ctx.museAlertView;
     ctx.museAlertView = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
     ctx.museAlertView.setBackgroundColor('#00000000');
-    ctx.win.contentView.addChildView(ctx.museAlertView);
-    ctx.museAlertView.setVisible(false);
+    const alertWc = ctx.museAlertView.webContents;
+    registerNonFocusableOverlayWc(alertWc);
+    alertWc.on('focus', () => { bounceFocusFromNonFocusableWc(alertWc); });
+    preserveFocusAcrossOverlayOp(() => {
+      try { ctx.museAlertView.setBounds({ x: 0, y: 0, width: 1, height: 1 }); } catch {}
+      ctx.museAlertView.setVisible(false);
+      ctx.win.contentView.addChildView(ctx.museAlertView);
+    }, alertWc);
     ctx.museAlertReady = false;
     ctx.museAlertQueue = [];
     ctx.museAlertHover = false;
@@ -2919,6 +3078,14 @@ function initWindows(ctx) {
       };
     </script></body></html>`;
     const awc = ctx.museAlertView.webContents;
+    awc.on('focus', () => {
+      // Notification toast has no text input; immediately bounce focus back so typing is never interrupted.
+      setImmediate(() => {
+        try {
+          if (!awc.isDestroyed() && awc.isFocused?.()) restoreUserFocusTarget(null, awc);
+        } catch {}
+      });
+    });
     const dispatchMuseAlertAction = (act, source = 'muse') => {
       if (act === 'close') {
         hideMuseAlertOverlay({ immediate: false });
@@ -3186,7 +3353,7 @@ function initWindows(ctx) {
     }
   }
 
-  Object.assign(ctx, { winsByWcId, cancelBgThrottle, scheduleBgThrottle, cancelOverlayRecycle, scheduleOverlayRecycle, startEdgeGuideLoop, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, markTabHiddenGateway, closeWin, reloadWinContents, setZoom, createWindow, openDevToolsForWebContents, syncDevToolsExtensions, buildDevToolsExtensionInfos, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep, matchAccelerator });
+  Object.assign(ctx, { winsByWcId, cancelBgThrottle, scheduleBgThrottle, cancelOverlayRecycle, scheduleOverlayRecycle, startEdgeGuideLoop, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, markTabHiddenGateway, closeWin, reloadWinContents, setZoom, createWindow, openDevToolsForWebContents, syncDevToolsExtensions, buildDevToolsExtensionInfos, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, preserveFocusAcrossOverlayOp, withOverlayFocusPreservedAsync, restoreUserFocusTarget, captureActiveUserFocusWc, registerNonFocusableOverlayWc, bounceFocusFromNonFocusableWc, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep, matchAccelerator });
 }
 
 module.exports = { initWindows, resolveWinWindowIcon, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml, classifyWindowOpen, formatLinkPreviewUrl, estimateLinkPreviewWidth, shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay, createMuseUnreadTracker, diffMuseAppendedMessages };

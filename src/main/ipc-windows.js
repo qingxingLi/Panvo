@@ -154,6 +154,66 @@ function registerWindowsIpc(ctx) {
   ipcMain.handle('mcp:update-client', (e, id, patch) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.updateClient(id, patch) : { ok: false }; });
   ipcMain.handle('mcp:delete-client', (e, id) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.deleteClient(id) : { ok: false }; });
   ipcMain.handle('mcp:release-owner', (e, winId) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.releaseWindowOwnership(winId) : { ok: false }; });
+  ipcMain.handle('mcp:transfer-owner', (e, winId, targetClientId) => {
+    ctx.assertMainSender(e);
+    return ctx.mcpManager ? ctx.mcpManager.transferWindowOwnership(winId, targetClientId) : { ok: false };
+  });
+  ipcMain.handle('mcp:convert-to-personal', (e, winId, profileId) => {
+    ctx.assertMainSender(e);
+    const id = Number(winId);
+    const oldTab = ctx.wins.get(id);
+    const oldWc = oldTab?.view?.webContents;
+    if (!oldTab || !oldTab.aiManaged || !oldWc || oldWc.isDestroyed()) {
+      return { ok: false, errorCode: 'not_ai_window' };
+    }
+    const rawProfId = String(profileId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    let cleanProfId = '';
+    if (rawProfId) {
+      const prof = (ctx.store?.profiles || []).find(p => p && p.id === rawProfId);
+      if (prof && prof.kind !== 'ai' && prof.id !== 'muse' && prof.id !== 'ai_default') {
+        cleanProfId = prof.id;
+      }
+    }
+    const targetUrl = (() => {
+      try { return oldWc.getURL() || oldTab.url || 'about:blank'; } catch { return oldTab.url || 'about:blank'; }
+    })();
+    const snap = {
+      bounds: oldTab.bounds ? { ...oldTab.bounds } : null,
+      visible: !!oldTab.visible,
+    };
+    clearTimeout(oldTab.autoModeTimer);
+    clearTimeout(oldTab.fitTimer);
+    clearTimeout(oldTab.fitTimer2);
+    clearTimeout(oldTab._authCloseTimer);
+    clearTimeout(oldTab._aiZoomFallbackTimer);
+    clearTimeout(oldTab._aiPipZoomTimer);
+    clearTimeout(oldTab._loadWatchTimer);
+    clearTimeout(oldTab._detachGatewayTimer);
+    clearTimeout(oldTab._bgSampleTimer);
+    clearTimeout(oldTab._bgSampleTimer2);
+    clearMuseHudTimer(oldTab);
+    oldTab._closed = true;
+    if (oldTab.wcId) ctx.winsByWcId?.delete?.(oldTab.wcId);
+    try { ctx.mcpManager?.onWindowClosed?.(id); } catch {}
+    try { if (oldWc.debugger?.isAttached?.()) oldWc.debugger.detach(); } catch {}
+    try { if (ctx.win && !ctx.win.isDestroyed() && oldTab.view) ctx.win.contentView.removeChildView(oldTab.view); } catch {}
+    try { oldWc.removeAllListeners(); oldWc.close?.(); } catch {}
+
+    ctx.createWin(targetUrl, '', id, false, cleanProfId, {
+      initialBounds: snap.bounds || undefined,
+    });
+    const nextTab = ctx.wins.get(id);
+    if (!nextTab) return { ok: false, errorCode: 'rebind_failed' };
+    if (snap.visible && nextTab.view) {
+      nextTab.visible = true;
+      try { nextTab.view.setVisible(true); } catch {}
+      try { nextTab.view.webContents?.focus?.(); } catch {}
+    }
+    ctx.lastWinOrderKey = '';
+    try { ctx.sendMain?.('relayout'); } catch {}
+    try { ctx.sendState?.(); } catch {}
+    return { ok: true, winId: id, profileId: cleanProfId, url: targetUrl };
+  });
   ipcMain.handle('mcp:approval-resolve', (e, id, decision, opts) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.resolveApproval(id, decision, opts) : { ok: false }; });
   ipcMain.handle('mcp:audit-logs', (e, filter) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.getAuditLogs(filter) : []; });
   ipcMain.handle('mcp:pick-download-dir', async (e) => {
@@ -317,6 +377,9 @@ function registerWindowsIpc(ctx) {
         try { ctx.chromeExts.selectTab(t.view.webContents); } catch {}
       }
       t._focusFromRendererAt = Date.now();
+      if (!t.aiManaged && t.view?.webContents && !t.view.webContents.isDestroyed()) {
+        ctx._lastUserFocusWc = t.view.webContents;
+      }
       t.view?.webContents?.focus();
       if (t.notifyCount) { t.notifyCount = 0; ctx.recomputeSiteBadge(t.siteKey); }
     } else if (ctx.win && !ctx.win.isDestroyed()) {
@@ -988,17 +1051,21 @@ function registerWindowsIpc(ctx) {
       lastWinOrderIds.filter(x => x !== topId).every((x, i) => x === list[i]);
     ctx.lastWinOrderKey = key;
     lastWinOrderIds = list.slice();
-    if (isSingleRaise) {
-      const t = ctx.wins.get(topId);
-      if (t && t.view && !t._closed && !t._closing && !t.hiddenGateway) ctx.win.contentView.addChildView(t.view);
+    const runReorder = () => {
+      if (isSingleRaise) {
+        const t = ctx.wins.get(topId);
+        if (t && t.view && !t._closed && !t._closing && !t.hiddenGateway) ctx.win.contentView.addChildView(t.view);
+        raiseOverlays();
+        return;
+      }
+      for (const id of list) {
+        const t = ctx.wins.get(id);
+        if (t && t.view && !t._closed && !t._closing && !t.hiddenGateway) ctx.win.contentView.addChildView(t.view);
+      }
       raiseOverlays();
-      return;
-    }
-    for (const id of list) {
-      const t = ctx.wins.get(id);
-      if (t && t.view && !t._closed && !t._closing && !t.hiddenGateway) ctx.win.contentView.addChildView(t.view);
-    }
-    raiseOverlays();
+    };
+    if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(runReorder);
+    else runReorder();
   });
   ipcMain.on('find:open', (e, id, bounds) => {
     if (!id) return;

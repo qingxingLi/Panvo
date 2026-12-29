@@ -341,8 +341,14 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     slot.avatarView = view;
     try { view.setBackgroundColor('#00000000'); } catch {}
     view.setBorderRadius(ORB_RADIUS);
-    view.setVisible(false);
-    ctx.win.contentView.addChildView(view);
+    ctx.registerNonFocusableOverlayWc?.(view.webContents);
+    view.webContents.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(view.webContents); });
+    const mountSlotOrb = () => {
+      view.setVisible(false);
+      ctx.win.contentView.addChildView(view);
+    };
+    if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(mountSlotOrb, view.webContents);
+    else mountSlotOrb();
     morphHooks?.ensureExtMorphView?.(slot.extId);
     const wc = view.webContents;
     wc.on('will-navigate', (ev, navUrl) => {
@@ -379,8 +385,12 @@ function initAiAssistantDock(ctx, morphHooks = null) {
       try { slot.contentView?.setVisible(false); } catch {}
       if (orb && !orb.webContents.isDestroyed()) {
         layoutSlot(slot);
-        try { ctx.win.contentView.addChildView(orb); } catch {}
-        try { orb.setVisible(true); } catch {}
+        const showSlotOrb = () => {
+          try { ctx.win.contentView.addChildView(orb); } catch {}
+          try { orb.setVisible(true); } catch {}
+        };
+        if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(showSlotOrb, orb.webContents);
+        else showSlotOrb();
       }
       if (!opts.instant) focusUnderlyingWindow();
     };
@@ -638,8 +648,15 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     slot.contentView = content;
     content.setBorderRadius(14);
     try { content.setBackgroundColor('#00000000'); } catch {}
-    content.setVisible(false);
-    ctx.win.contentView.addChildView(content);
+    content.webContents.on('focus', () => {
+      if (slot.minimized) ctx.bounceFocusFromNonFocusableWc?.(content.webContents);
+    });
+    const mountSlotContent = () => {
+      content.setVisible(false);
+      ctx.win.contentView.addChildView(content);
+    };
+    if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(mountSlotContent, content.webContents);
+    else mountSlotContent();
     const cwc = content.webContents;
     try { cwc.setBackgroundThrottling(false); } catch {}
     try { cwc.setZoomFactor(slot.compact ? 0.86 : 1.0); } catch {}

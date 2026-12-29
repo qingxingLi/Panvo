@@ -421,12 +421,25 @@ function initAiAlertsOverlay(ctx) {
       },
     });
     v.setBackgroundColor('#00000000');
-    ctx.win.contentView.addChildView(v);
-    v.setVisible(false);
+    const wc = v.webContents;
+    ctx.registerNonFocusableOverlayWc?.(wc);
+    const mountAlert = () => {
+      v.setVisible(false);
+      ctx.win.contentView.addChildView(v);
+    };
+    if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(mountAlert, wc);
+    else mountAlert();
     ctx.aiAlertView = v;
     ready = false;
 
-    const wc = v.webContents;
+    wc.on('focus', () => {
+      // Approval/alert overlay has buttons only (no text inputs); return keyboard focus to active user input.
+      setImmediate(() => {
+        try {
+          if (!wc.isDestroyed() && wc.isFocused?.()) ctx.restoreUserFocusTarget?.(null, wc);
+        } catch {}
+      });
+    });
     wc.on('console-message', (e) => {
       const msg = String(e?.message || '');
       if (!msg.startsWith('__PANVO_AI_ALERT__:')) return;
@@ -490,9 +503,16 @@ function initAiAlertsOverlay(ctx) {
       const h = Math.min(Math.max(120, lastHeight), Math.max(140, ch - TOP_MARGIN - 24));
       const x = Math.max(12, cw - w - RIGHT_MARGIN);
       const y = TOP_MARGIN;
-      ctx.aiAlertView.setBounds({ x, y, width: w, height: h });
-      ctx.aiAlertView.setVisible(true);
-      ctx.raiseSystemOverlays?.();
+      const showCard = () => {
+        ctx.aiAlertView.setBounds({ x, y, width: w, height: h });
+        ctx.aiAlertView.setVisible(true);
+        ctx.raiseSystemOverlays?.();
+      };
+      if (typeof ctx.preserveFocusAcrossOverlayOp === 'function') {
+        ctx.preserveFocusAcrossOverlayOp(showCard, ctx.aiAlertView.webContents);
+      } else {
+        showCard();
+      }
     } catch {}
   }
 

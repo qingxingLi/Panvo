@@ -133,9 +133,15 @@ function initHudOverlay(ctx) {
     const hv = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
     hv.setBackgroundColor('#00000000');
     ctx.hudView = hv;
-    ctx.win.contentView.addChildView(hv);
-    hv.setVisible(false);
-    ctx.raiseSystemOverlays?.();
+    ctx.registerNonFocusableOverlayWc?.(hv.webContents);
+    hv.webContents.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(hv.webContents); });
+    const mountHud = () => {
+      hv.setVisible(false);
+      ctx.win.contentView.addChildView(hv);
+      ctx.raiseSystemOverlays?.();
+    };
+    if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(mountHud, hv.webContents);
+    else mountHud();
     hv.webContents.once('did-finish-load', () => {
       if (ctx.hudView !== hv || hv.webContents.isDestroyed()) return;
       ctx.hudReady = true;
@@ -194,7 +200,9 @@ function initHudOverlay(ctx) {
     if (!ctx.hudVisible || modeChanged) ctx.raiseSystemOverlays?.();
     if (!ctx.hudVisible) {
       ctx.hudVisible = true;
-      try { hv.setVisible(true); } catch {}
+      const showHud = () => { try { hv.setVisible(true); } catch {} };
+      if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(showHud, hv.webContents);
+      else showHud();
     }
   }
 

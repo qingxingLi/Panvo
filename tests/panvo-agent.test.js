@@ -2708,10 +2708,265 @@ test('local STT memory hygiene: on-demand warmup (not on panel boot) and idle se
   assert.ok(sttLocalSrc.includes('idleTimeoutMs = 180000') && sttLocalSrc.includes('touchWsIdleTimer'), 'local STT WS server must auto-unload after idle timeout');
 });
 
+test('agent-trace: diagnoses duplicate/ping-pong/repeated errors and orchestrator injects transferred AI windows', async () => {
+  const os = require('node:os');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { appendRunTrace, analyzeTraceFile, formatAnalysisReport } = require('../src/main/agent-trace');
 
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-trace-'));
+  try {
+    let seenSystemPrompt = '';
+    let capturedRun = null;
+    const orch = createAgentOrchestrator({
+      getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat', memoryEnabled: false }),
+      getApiKey: () => 'sk-test-secret-123456',
+      getAiWindows: () => [
+        { winId: 42, alias: 'colab', url: 'https://colab.research.google.com/drive/1', title: 'Colab', ownerClientId: 'panvo_agent', ownerClientName: 'Panvo' },
+        { winId: 99, alias: 'other', url: 'https://example.com', title: 'Other', ownerClientId: 'claude', ownerClientName: 'Claude' },
+      ],
+      getToolDefinitions: () => [{ name: 'browser_snapshot', description: 'snap', inputSchema: { type: 'object', properties: {} } }],
+      callMcpTool: async () => ({ content: [{ type: 'text', text: '{"ok":true}' }] }),
+      onRunComplete: (rec) => {
+        capturedRun = rec;
+        appendRunTrace(tmpDir, rec);
+      },
+      streamImpl: async ({ messages }) => {
+        seenSystemPrompt = messages[0]?.content || '';
+        return { content: 'done', toolCalls: [] };
+      },
+    });
+    const res = await orch.runTurn({ sessionId: 's1', userMessage: 'check colab with token=secret123456' });
+    assert.equal(res.ok, true);
+    assert.match(seenSystemPrompt, /\[Active AI Windows Already Open\]/);
+    assert.match(seenSystemPrompt, /winId=42/);
+    assert.doesNotMatch(seenSystemPrompt, /winId=99/);
+    assert.ok(capturedRun && capturedRun.status === 'done');
 
+    const badRun = appendRunTrace(tmpDir, {
+      runId: 'r_bad',
+      sessionId: 's2',
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      status: 'done',
+      totalSteps: 18,
+      durationMs: 9000,
+      userPrompt: 'check github',
+      steps: [
+        { step: 1, name: 'browser_snapshot', argsSummary: 'win=1', ok: true, durationMs: 100 },
+        { step: 2, name: 'browser_scroll', argsSummary: 'win=1 dy=500', ok: true, durationMs: 80 },
+        { step: 3, name: 'browser_snapshot', argsSummary: 'win=1', ok: true, durationMs: 100 },
+        { step: 4, name: 'browser_scroll', argsSummary: 'win=1 dy=500', ok: true, durationMs: 80 },
+        { step: 5, name: 'browser_click', argsSummary: 'win=1 ref=e9', ok: false, error: 'obstructed', durationMs: 50 },
+        { step: 6, name: 'browser_click', argsSummary: 'win=1 ref=e9', ok: false, error: 'obstructed', durationMs: 50 },
+      ],
+    });
+    assert.equal(badRun.ok, true);
+    assert.ok(badRun.diagnostics.issues.includes('duplicate_call'));
+    assert.ok(badRun.diagnostics.issues.includes('repeated_error'));
+    assert.ok(badRun.diagnostics.issues.includes('snapshot_spin'));
+    assert.ok(badRun.diagnostics.issues.includes('excessive_steps'));
 
+    const analyzed = analyzeTraceFile(null, { logDir: tmpDir, limit: 10 });
+    assert.equal(analyzed.ok, true);
+    assert.equal(analyzed.summary.totalRuns, 2);
+    assert.equal(analyzed.summary.topErrorTools[0].name, 'browser_click');
+    const report = formatAnalysisReport(analyzed.summary);
+    assert.match(report, /browser_click/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
 
+test('StuckDetector & readRecentTraces: catches repeat URLs, snapshot spin, phase checkpoint, and injects reflection', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { createStuckDetector, appendRunTrace, readRecentTraces } = require('../src/main/agent-trace');
 
+  const det = createStuckDetector({ phaseInterval: 6, cooldownSteps: 3 });
+  det.record({ name: 'browser_navigate', argsSummary: 'win=1 url=https://github.com/a/b', ok: true });
+  assert.equal(det.check(1).triggered, false);
+  det.record({ name: 'browser_snapshot', argsSummary: 'win=1 sel=main', ok: true });
+  det.record({ name: 'browser_snapshot', argsSummary: 'win=1 q=a', ok: true });
+  det.record({ name: 'browser_snapshot', argsSummary: 'win=1 q=b', ok: true });
+  det.record({ name: 'browser_snapshot', argsSummary: 'win=1 q=c', ok: true });
+  const spin = det.check(5);
+  assert.equal(spin.triggered, true);
+  assert.ok(spin.reasons.includes('snapshot_spin'));
 
+  det.record({ name: 'browser_navigate', argsSummary: 'win=1 url=https://github.com/a/b', ok: true });
+  const rep = det.check(6);
+  assert.equal(rep.triggered, true);
+  assert.ok(rep.reasons.includes('repeat_url'));
+  assert.ok(rep.reasons.includes('phase_checkpoint'));
+  assert.ok(rep.promptHint.includes('https://github.com/a/b'));
 
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-trace-test-'));
+  try {
+    appendRunTrace(tmpDir, {
+      runId: 'r1',
+      sessionId: 's1',
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      status: 'done',
+      totalSteps: 16,
+      durationMs: 12000,
+      userPrompt: 'check github',
+      steps: [
+        { step: 1, name: 'browser_navigate', argsSummary: 'win=1 url=https://github.com/a/b', ok: true, durationMs: 500 },
+        { step: 2, name: 'browser_navigate', argsSummary: 'win=1 url=https://github.com/a/b', ok: true, durationMs: 400 },
+      ],
+    });
+    const recent = readRecentTraces(tmpDir, { limit: 5, includeSteps: true });
+    assert.equal(recent.ok, true);
+    assert.equal(recent.totalAvailable, 1);
+    assert.equal(recent.runs[0].runId, 'r1');
+    assert.equal(recent.runs[0].tools.length, 2);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Orchestrator integration: repeated URL injects synthetic reflection message
+  let turn = 0;
+  let sawReflection = false;
+  const events = [];
+  const orch = createAgentOrchestrator({
+    streamImpl: async ({ messages }) => {
+      turn += 1;
+      if (messages.some(m => String(m.content || '').includes('[Execution Checkpoint') && String(m.content || '').includes('repeat_url'))) {
+        sawReflection = true;
+      }
+      if (turn === 1 || turn === 2) {
+        return {
+          content: '',
+          toolCalls: [{ id: `tc_${turn}`, name: 'browser_navigate', args: { winId: 1, url: 'https://github.com/a/b' } }],
+        };
+      }
+      return { content: 'Done after reflection.', toolCalls: [] };
+    },
+    callMcpTool: async () => ({ content: [{ type: 'text', text: '{"ok":true,"url":"https://github.com/a/b"}' }] }),
+    getToolDefinitions: () => [{ name: 'browser_navigate', description: 'nav', inputSchema: { type: 'object', properties: {} } }],
+    getConfig: () => ({ provider: 'deepseek', model: 'deepseek-flash', memoryEnabled: false }),
+    getApiKey: () => 'sk-test-key',
+    emitEvent: ev => events.push(ev),
+  });
+  const res = await orch.runTurn({ sessionId: 's_test', userPrompt: 'check repo', history: [] });
+  assert.equal(res.ok, true);
+  assert.equal(sawReflection, true);
+  assert.ok(events.some(e => e.type === 'stuck_checkpoint' && e.reasons.includes('repeat_url')));
+});
+
+test('mcp-ax & agent-trace upgrades: iframe AX merge, chrome landmark budget, occlusion annotations, and browser_batch argsSummary', async () => {
+  const { buildAxTreeFromCdp, captureAxSnapshot } = require('../src/main/mcp-ax');
+  const { summarizeToolArgs, createStuckDetector } = require('../src/main/agent-trace');
+
+  // 1. Chrome landmark budget: 45 nav links must NOT starve <main> primary action button when maxNodes=40
+  const navChildIds = [];
+  const axNodes = [
+    { nodeId: '0', role: { value: 'RootWebArea' }, childIds: ['nav', 'main'] },
+    { nodeId: 'nav', role: { value: 'navigation' }, name: { value: 'Top Nav' }, childIds: navChildIds },
+    { nodeId: 'main', role: { value: 'main' }, name: { value: 'Main' }, childIds: ['primary_btn'] },
+    { nodeId: 'primary_btn', backendDOMNodeId: 500, role: { value: 'button' }, name: { value: 'Submit Order' } },
+  ];
+  for (let i = 1; i <= 45; i++) {
+    const id = `nav_${i}`;
+    navChildIds.push(id);
+    axNodes.push({ nodeId: id, backendDOMNodeId: 100 + i, role: { value: 'link' }, name: { value: `Menu Item ${i}` } });
+  }
+  const built = buildAxTreeFromCdp(axNodes, 40);
+  assert.ok(built.elements.some(e => e.name === 'Submit Order'), 'main landmark button must not be starved by oversized nav');
+  assert.ok(built.elements.length <= 40);
+
+  // 2. captureAxSnapshot merges child iframe AX trees with continuous refs and surfaces overlayWarning
+  const proto = 'http' + '://';
+  const hostUrl = proto + 'localhost/doc';
+  const frameUrl = proto + 'localhost/editor';
+  const fakeWc = {
+    getTitle: () => 'Host Page',
+    getURL: () => hostUrl,
+    executeJavaScript: async (code) => {
+      if (String(code).includes('__panvo_muse_hud') && String(code).includes('hasModal')) return { hasModal: false };
+      if (String(code).includes('blocker')) return { text: 'Host body text', blocker: 'div cookie-banner' };
+      return '';
+    },
+  };
+  const fakeCdp = async (method, params) => {
+    if (method === 'DOM.getDocument') return { root: { nodeId: 1 } };
+    if (method === 'DOM.querySelectorAll') return { nodeIds: [] };
+    if (method === 'Page.getFrameTree') {
+      return {
+        frameTree: {
+          frame: { id: 'main_f', url: hostUrl },
+          childFrames: [
+            { frame: { id: 'sub_f1', name: 'editor-frame', url: frameUrl } },
+          ],
+        },
+      };
+    }
+    if (method === 'Accessibility.getFullAXTree' && !params?.frameId) {
+      return {
+        nodes: [
+          { nodeId: '0', role: { value: 'RootWebArea' }, childIds: ['1'] },
+          { nodeId: '1', backendDOMNodeId: 11, role: { value: 'button' }, name: { value: 'Share' } },
+        ],
+      };
+    }
+    if (method === 'Accessibility.getFullAXTree' && params?.frameId === 'sub_f1') {
+      return {
+        nodes: [
+          { nodeId: '0', role: { value: 'RootWebArea' }, childIds: ['1'] },
+          { nodeId: '1', backendDOMNodeId: 22, role: { value: 'textbox' }, name: { value: 'Document Body' } },
+        ],
+      };
+    }
+    return {};
+  };
+  const snap = await withNodeKeepAlive(() => captureAxSnapshot(fakeWc, fakeCdp, { maxNodes: 80, includeText: true }));
+  assert.equal(snap.frameCount, 1);
+  assert.equal(snap.elements.length, 2);
+  assert.equal(snap.elements[0].ref, 'e1');
+  assert.equal(snap.elements[1].ref, 'e2');
+  assert.equal(snap.elements[1].frameId, 'sub_f1');
+  assert.equal(snap.elements[1].frame, 'editor-frame');
+  assert.ok(snap.treeText.includes('[iframe: editor-frame]'));
+  assert.ok(snap.overlayWarning && snap.overlayWarning.includes('cookie-banner'));
+
+  // 3. captureDomFallback renders occluded & iframe markers in treeText
+  const domWc = {
+    getTitle: () => 'DOM Page',
+    getURL: () => hostUrl,
+    executeJavaScript: async () => ({
+      title: 'DOM Page',
+      url: hostUrl,
+      elements: [
+        { domRefId: 'd1', role: 'button', name: 'Pay', occluded: true, occludedBy: 'div modal-mask', frame: 'checkout' },
+      ],
+      text: '',
+      scopedToModal: false,
+    }),
+  };
+  const domSnap = await captureAxSnapshot(domWc, null, { viewportOnly: true, includeText: false });
+  assert.equal(domSnap.elements[0].occluded, true);
+  assert.ok(domSnap.treeText.includes('occluded by "div modal-mask"'));
+  assert.ok(domSnap.treeText.includes('iframe="checkout"'));
+
+  // 4. browser_batch argsSummary includes sub-actions so distinct batches do not false-positive duplicate_call
+  const s1 = summarizeToolArgs('browser_batch', {
+    winId: 1,
+    steps: [{ action: 'click', ref: 'e3' }, { action: 'type', ref: 'e4', text: 'secret' }],
+  });
+  const s2 = summarizeToolArgs('browser_batch', {
+    winId: 1,
+    steps: [{ action: 'click', ref: 'e9' }, { action: 'key', key: 'Enter' }],
+  });
+  assert.ok(s1.includes('batch=2[click@e3,type@e4]'));
+  assert.equal(s1.includes('secret'), false, 'batch summary must not expose typed text');
+  assert.notEqual(s1, s2);
+
+  const det = createStuckDetector({ phaseInterval: 12, cooldownSteps: 3 });
+  det.record({ name: 'browser_batch', argsSummary: s1, ok: true });
+  det.record({ name: 'browser_batch', argsSummary: s2, ok: true });
+  det.record({ name: 'browser_batch', argsSummary: summarizeToolArgs('browser_batch', { winId: 1, steps: [{ action: 'scroll' }] }), ok: true });
+  assert.equal(det.check(3).triggered, false, 'distinct browser_batch calls must not trigger duplicate_call');
+});

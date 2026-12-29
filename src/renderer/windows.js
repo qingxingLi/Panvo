@@ -1670,6 +1670,7 @@ function setAiPipMode(W,isPip,fromUser=true,opts=null){
     }
     bumpWinZ(W);
     windows.forEach(w=>w.el.classList.toggle('focused',w===W));
+    if(fromUser!==false)api.focusWin?.(W.id);
     dismissAiAlertsForWin(W.id);
     const pipLay=calcAiPipLayout();
     const rightMargin=pipLay.pips.length&&innerWidth-pipLay.totalRightWidth-32>=640?(pipLay.totalRightWidth+14):12;
@@ -1945,6 +1946,72 @@ function getProfiles(){
   return store.profiles;
 }
 function findProfile(id){return id?getProfiles().find(p=>p.id===id)||null:null}
+async function convertAiWindowToPersonal(W,profileId,profName){
+  if(!W||!W.aiManaged||!api?.mcpConvertToPersonal)return;
+  const r=await api.mcpConvertToPersonal(W.id,profileId||'').catch(()=>null);
+  if(!r?.ok){toast(t('win.badge.convertFailed'));return;}
+  W.aiManaged=false;W.aiPip=false;W.aiOwnerClientId='';W.aiOwnerClientName='';W.aiOwnerColor='';
+  W.aiAlias='';W.aiRecording=false;W.aiWaitingUser=false;W.aiLocation='desktop';W.profileId=r.profileId||'';
+  if(W.el){
+    W.el.classList.remove('is-ai','ai-pip','is-recording','is-waiting-user','in-drawer');
+    const hud=W.el.querySelector('.ai-pip-hud');if(hud)hud.remove();
+  }
+  syncWebWindows();renderDock();layoutViews();
+  window.panvoAiDrawer?.syncFromWindows?.();
+  toast(t('win.badge.convertedPersonal',{name:profName||t('win.profile.defaultSession')}));
+}
+async function openAiBadgeMenu(e,W,anchorEl){
+  if(!W||!W.aiManaged)return;
+  const status=await api?.mcpStatus?.().catch(()=>null);
+  const winEntry=(status?.aiWindows||[]).find(x=>Number(x.winId)===Number(W.id))||null;
+  const curOwnerId=W.aiOwnerClientId||winEntry?.ownerClientId||'';
+  const profs=getProfiles().filter(p=>p&&p.kind!=='ai'&&p.id!=='muse'&&p.id!=='ai_default');
+  const personalItems=[
+    [t('win.profile.defaultSession'),()=>convertAiWindowToPersonal(W,'',t('win.profile.defaultSession')),'globe'],
+    ...profs.map(p=>[p.name,()=>convertAiWindowToPersonal(W,p.id,p.name),'users']),
+  ];
+  const seen=new Set();
+  const aiTargets=[];
+  const pushTarget=(id,name)=>{
+    const cid=String(id||'').trim();
+    if(!cid||seen.has(cid)||cid===curOwnerId)return;
+    seen.add(cid);
+    aiTargets.push({id:cid,name:name||cid});
+  };
+  pushTarget('default',t('win.badge.masterToken'));
+  pushTarget('panvo_agent','Panvo');
+  for(const c of (status?.clients||[])){
+    if(c&&c.id)pushTarget(c.id,c.name||c.id);
+  }
+  const transferSub=aiTargets.length
+    ?aiTargets.map(c=>[c.name,async()=>{
+      const r=await api?.mcpTransferOwner?.(W.id,c.id).catch(()=>null);
+      if(!r?.ok){toast(t('win.badge.transferFailed'));return;}
+      W.aiOwnerClientId=r.ownerClientId||c.id;
+      W.aiOwnerClientName=r.ownerClientName||c.name;
+      if(r.ownerColor)W.aiOwnerColor=r.ownerColor;
+      syncWebWindows();renderDock();
+      window.panvoAiDrawer?.syncFromWindows?.();
+      toast(t('win.badge.transferredAi',{name:W.aiOwnerClientName}));
+    },'bot'])
+    :[[t('win.badge.noOtherAi'),null,'']];
+  const items=[
+    [t('win.badge.convertPersonal'),personalItems,'user'],
+    [t('win.badge.transferAi'),transferSub,'bot'],
+  ];
+  if(curOwnerId){
+    items.push('-');
+    items.push([t('win.badge.releaseOwner'),async()=>{
+      const r=await api?.mcpReleaseOwner?.(W.id).catch(()=>null);
+      if(!r?.ok){toast(t('win.badge.transferFailed'));return;}
+      W.aiOwnerClientId='';W.aiOwnerClientName='';W.aiOwnerColor='';
+      syncWebWindows();renderDock();
+      window.panvoAiDrawer?.syncFromWindows?.();
+      toast(t('win.badge.releasedOwner'));
+    },'unlock']);
+  }
+  ctxMenu(e,items,false,anchorEl);
+}
 function buildProfileMenuItems(url,title){
   const profs=getProfiles();
   return [
@@ -2109,8 +2176,10 @@ function wireWebWindow(key,W){
     const tabOv=wrap.querySelector('.tab-ov-btn');
     if(tabOv)tabOv.onclick=e=>{e.stopPropagation();api.closeExtPopup?.();openWinPop(W,'tabs');};
   }
-  compact.addEventListener('pointerdown',e=>{if(e.target.closest('[data-close-tid],[data-mute-tid]'))e.stopPropagation()});
+  compact.addEventListener('pointerdown',e=>{if(e.target.closest('[data-close-tid],[data-mute-tid],[data-ai-badge]'))e.stopPropagation()});
   compact.onclick=e=>{
+    const aiBadgeEl=e.target.closest('[data-ai-badge]');
+    if(aiBadgeEl){e.stopPropagation();openAiBadgeMenu(e,W,aiBadgeEl);return}
     const muteBtn=e.target.closest('[data-mute-tid]');
     if(muteBtn){e.stopPropagation();api.muteTab(+muteBtn.dataset.muteTid);return}
     const closeBtn=e.target.closest('[data-close-tid]');
@@ -2230,7 +2299,7 @@ function syncWebWindows(){
       const profColor=prof?.color||'#007aff';
       const profBadge=prof?`<span class="mode-badge mb-prof" style="background:${esc(profColor)}18;color:${esc(profColor)}" title="${esc(t('win.badge.profileTitle',{name:prof.name}))}">${svg('user',11)}</span>`:'';
       const aiLabel=(aiOwner||t('win.badge.aiDefault'))+(aiAlias?' · '+aiAlias:'');
-      const aiBadge=aiManaged?`<span class="mode-badge mb-ai" title="${esc(t('win.badge.aiTitle',{label:aiLabel}))}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg><span class="mb-txt">${esc(aiLabel)}</span></span>`:'';
+      const aiBadge=aiManaged?`<span class="mode-badge mb-ai" data-ai-badge="1" role="button" tabindex="0" title="${esc(t('win.badge.aiTitleClick',{label:aiLabel}))}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg><span class="mb-txt">${esc(aiLabel)}</span></span>`:'';
       const waitBadge=W.aiWaitingUser?`<span class="mode-badge mb-wait" title="${esc(t('win.badge.aiWaitTitle'))}"><span class="mb-txt">${esc(t('win.badge.aiWait'))}</span></span>`:'';
       const recBadge=W.aiRecording?`<span class="mode-badge mb-rec" title="${esc(t('win.badge.recTitle'))}"><span class="mb-txt">${esc(t('win.badge.rec'))}</span></span>`:'';
       const modeBadges=(incog?`<span class="mode-badge mb-incog" title="${esc(t('win.badge.incogTitle'))}">${svg('shield',11)}<span class="mb-txt">${esc(t('win.badge.incog'))}</span></span>`:'')

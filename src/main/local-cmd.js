@@ -1825,7 +1825,11 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     }
     const before = await capturePageFingerprint(target.wc, pt.x, pt.y);
     try {
-      await cdpMouseClick(target.wc, pt.x, pt.y);
+      if (ctx.withOverlayFocusPreservedAsync) {
+        await ctx.withOverlayFocusPreservedAsync(() => cdpMouseClick(target.wc, pt.x, pt.y), target.wc);
+      } else {
+        await cdpMouseClick(target.wc, pt.x, pt.y);
+      }
     } catch (e) {
       return { ...makeJsonPage(false, { ok: false, error: 'CLICK_FAILED', message: String(e?.message || e) }), winId: target.id, auditTool: 'browser_click', summary: '[local-cmd] /page/click 失败' };
     }
@@ -1870,19 +1874,26 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     const gate = await checkTargetWritePerm(ctx, target, 'Input.insertText', `Muse 请求在窗口 #${target.id} 输入文本（${textVal.length} 字）${submit ? '并提交' : ''}`, 'browser_type', '/page/type', null, { forceAsk: reqConfirmType });
     if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, 'type');
-    if (ref || selector) {
-      const pt = await resolveClickTarget(target.wc, target.id, { ref, selector });
-      if (pt) {
-        await cdpMouseClick(target.wc, pt.x, pt.y);
-        await new Promise((r) => setTimeout(r, 60));
+    const doType = async () => {
+      if (ref || selector) {
+        const pt = await resolveClickTarget(target.wc, target.id, { ref, selector });
+        if (pt) {
+          await cdpMouseClick(target.wc, pt.x, pt.y);
+          await new Promise((r) => setTimeout(r, 60));
+        }
       }
-    }
-    if (clear) {
-      await target.wc.executeJavaScript(`(() => { const a = document.activeElement; if (a && 'value' in a) a.value = ''; })()`, false).catch(() => {});
-    }
-    await cdpInsertText(target.wc, textVal);
-    if (submit) {
-      await cdpPressKey(target.wc, 'Enter');
+      if (clear) {
+        await target.wc.executeJavaScript(`(() => { const a = document.activeElement; if (a && 'value' in a) a.value = ''; })()`, false).catch(() => {});
+      }
+      await cdpInsertText(target.wc, textVal);
+      if (submit) {
+        await cdpPressKey(target.wc, 'Enter');
+      }
+    };
+    if (ctx.withOverlayFocusPreservedAsync) {
+      await ctx.withOverlayFocusPreservedAsync(doType, target.wc);
+    } else {
+      await doType();
     }
     return {
       ...makeJsonPage(true, { ok: true, id: target.id, typedLength: textVal.length, submitted: submit }),
@@ -1901,7 +1912,11 @@ async function handleLocalCmd(ctx, rawUrl, opts = {}) {
     const gate = await checkTargetWritePerm(ctx, target, 'Input.dispatchKeyEvent', `Muse 请求在窗口 #${target.id} 按下按键 ${key}`, 'browser_key', '/page/key', null, { forceAsk: reqConfirmKey });
     if (gate.denied) return gate.response;
     showMuseHud(ctx, target.t, 'key', key);
-    await cdpPressKey(target.wc, key);
+    if (ctx.withOverlayFocusPreservedAsync) {
+      await ctx.withOverlayFocusPreservedAsync(() => cdpPressKey(target.wc, key), target.wc);
+    } else {
+      await cdpPressKey(target.wc, key);
+    }
     return { ...makeJsonPage(true, { ok: true, id: target.id, key }), winId: target.id, auditTool: 'browser_key', summary: `[local-cmd] /page/key #${target.id} (${key})` };
   }
 

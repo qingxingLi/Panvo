@@ -2338,6 +2338,7 @@ test('MCP audit hardening: pre-ask validation, screenshot fallback, snapshot cac
       setZoomFactor: () => {},
       loadURL: async () => {},
       capturePage: async () => ({
+        getSize: () => ({ width: 800, height: 600 }),
         toPNG: () => Buffer.from('PNG_FALLBACK_BYTES'),
         toJPEG: () => Buffer.from('JPG_FALLBACK_BYTES'),
       }),
@@ -3690,6 +3691,7 @@ test('Desktop -> Drawer bug fixes: PiP bounds/zoom restore, takeover auto-resolv
     once: () => {},
     removeListener: () => {},
     capturePage: async () => ({
+      getSize: () => ({ width: 1280, height: 800 }),
       toPNG: () => Buffer.from('FALLBACK_PNG'),
       toJPEG: () => Buffer.from('FALLBACK_JPG'),
     }),

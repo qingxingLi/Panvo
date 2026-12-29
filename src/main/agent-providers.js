@@ -607,6 +607,27 @@ async function readSseStream(body, onEvent, opts = {}) {
   }
 }
 
+const TRANSIENT_HTTP_STATUSES = new Set([500, 502, 503, 504]);
+const TRANSIENT_RETRY_DELAYS_MS = [600, 1500];
+
+function sleepWithAbort(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(makeAbortError()); return; }
+    let timer = null;
+    const onAbort = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      reject(makeAbortError());
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    timer = setTimeout(() => {
+      timer = null;
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+}
+
 async function streamChatCompletion({
   config,
   apiKey = '',
@@ -617,6 +638,7 @@ async function streamChatCompletion({
   fetchImpl = globalThis.fetch,
   connectTimeoutMs = DEFAULT_STREAM_CONNECT_TIMEOUT_MS,
   streamIdleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+  retryDelaysMs = TRANSIENT_RETRY_DELAYS_MS,
 }) {
   const cfg = normalizeAgentConfig(config);
   const preset = getPreset(cfg.provider);
@@ -669,43 +691,50 @@ async function streamChatCompletion({
     }
   }
 
-  const reqAc = new AbortController();
-  let timedOutConnect = false;
-  const onOuterAbort = () => reqAc.abort();
-  if (signal) {
-    if (signal.aborted) throw makeAbortError();
-    signal.addEventListener('abort', onOuterAbort, { once: true });
-  }
-  const connectTimer = (Number.isFinite(connectTimeoutMs) && connectTimeoutMs > 0)
-    ? setTimeout(() => { timedOutConnect = true; reqAc.abort(); }, connectTimeoutMs)
-    : null;
-  if (connectTimer && typeof connectTimer.unref === 'function') connectTimer.unref();
-
+  const delays = Array.isArray(retryDelaysMs) ? retryDelaysMs : [];
   let resp;
-  try {
-    resp = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(reqBody),
-      signal: reqAc.signal,
-    });
-  } catch (err) {
-    if (signal?.aborted) throw makeAbortError();
-    if (timedOutConnect) {
-      const e = new Error(`模型连接超时（>${Math.round(connectTimeoutMs / 1000)}s），请检查网络或服务状态`);
-      e.errorCode = 'network';
-      throw e;
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    const reqAc = new AbortController();
+    let timedOutConnect = false;
+    const onOuterAbort = () => reqAc.abort();
+    if (signal) {
+      if (signal.aborted) throw makeAbortError();
+      signal.addEventListener('abort', onOuterAbort, { once: true });
     }
-    const c = classifyProviderError(0, '', err);
-    const e = new Error(scrubSecretFromText(c.message, apiKey));
-    e.errorCode = c.errorCode;
-    throw e;
-  } finally {
-    if (connectTimer) clearTimeout(connectTimer);
-    if (signal) signal.removeEventListener('abort', onOuterAbort);
-  }
+    const connectTimer = (Number.isFinite(connectTimeoutMs) && connectTimeoutMs > 0)
+      ? setTimeout(() => { timedOutConnect = true; reqAc.abort(); }, connectTimeoutMs)
+      : null;
+    if (connectTimer && typeof connectTimer.unref === 'function') connectTimer.unref();
 
-  if (!resp.ok) {
+    try {
+      resp = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(reqBody),
+        signal: reqAc.signal,
+      });
+    } catch (err) {
+      if (signal?.aborted) throw makeAbortError();
+      if (timedOutConnect) {
+        const e = new Error(`模型连接超时（>${Math.round(connectTimeoutMs / 1000)}s），请检查网络或服务状态`);
+        e.errorCode = 'network';
+        throw e;
+      }
+      const c = classifyProviderError(0, '', err);
+      const e = new Error(scrubSecretFromText(c.message, apiKey));
+      e.errorCode = c.errorCode;
+      throw e;
+    } finally {
+      if (connectTimer) clearTimeout(connectTimer);
+      if (signal) signal.removeEventListener('abort', onOuterAbort);
+    }
+
+    if (resp.ok) break;
+    if (TRANSIENT_HTTP_STATUSES.has(resp.status) && attempt < delays.length) {
+      try { await resp.text(); } catch {}
+      await sleepWithAbort(delays[attempt], signal);
+      continue;
+    }
     let bodyText = '';
     try { bodyText = await resp.text(); } catch {}
     const c = classifyProviderError(resp.status, bodyText);

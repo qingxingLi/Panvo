@@ -175,6 +175,8 @@ contextBridge.exposeInMainWorld('api', {
   mcpUpdateClient: (id, patch) => ipcRenderer.invoke('mcp:update-client', id, patch),
   mcpDeleteClient: id => ipcRenderer.invoke('mcp:delete-client', id),
   mcpReleaseOwner: winId => ipcRenderer.invoke('mcp:release-owner', winId),
+  mcpTransferOwner: (winId, targetClientId) => ipcRenderer.invoke('mcp:transfer-owner', winId, targetClientId),
+  mcpConvertToPersonal: (winId, profileId) => ipcRenderer.invoke('mcp:convert-to-personal', winId, profileId),
   mcpResolveApproval: (id, decision, opts) => ipcRenderer.invoke('mcp:approval-resolve', id, decision, opts),
   mcpAuditLogs: filter => ipcRenderer.invoke('mcp:audit-logs', filter),
   mcpPickDownloadDir: () => ipcRenderer.invoke('mcp:pick-download-dir'),

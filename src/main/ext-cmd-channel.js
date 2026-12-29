@@ -6,7 +6,7 @@ const logger = require('./logger');
  * 通过共享 state 读取当前侧边栏弹窗视图状态，不强依赖特定扩展。
  */
 function initExtCmdChannel(ctx, state) {
-  const { WebContentsView } = require('electron');
+  const { BrowserWindow } = require('electron');
   const {
     CMD_HOST,
     isLocalCmdUrl,
@@ -29,7 +29,15 @@ function initExtCmdChannel(ctx, state) {
       return ctx.cmdChannelView;
     }
     if (!ctx.win || ctx.win.isDestroyed()) return null;
-    const view = new WebContentsView({
+    // Host hidden Gateway in a separate non-focusable, hidden BrowserWindow so Chromium
+    // navigations / CDP commands on cmd-channel can NEVER steal NSWindow firstResponder
+    // or fire blur on user tabs inside ctx.win.
+    const view = new BrowserWindow({
+      show: false,
+      focusable: false,
+      skipTaskbar: true,
+      width: 800,
+      height: 600,
       webPreferences: {
         partition: ctx.PARTITION,
         contextIsolation: true,
@@ -44,10 +52,8 @@ function initExtCmdChannel(ctx, state) {
     ctx.installLanCertTrust(cwc.session);
     ctx.installNetAdBlock(cwc.session);
     try { cwc.setBackgroundThrottling(false); } catch {}
-    view.setVisible(false);
-    view.setBounds({ x: 0, y: 0, width: 800, height: 600 });
-    try { ctx.win.contentView.addChildView(view, 0); } catch { try { ctx.win.contentView.addChildView(view); } catch {} }
-    ctx.raiseSystemOverlays?.();
+    ctx.registerNonFocusableOverlayWc?.(cwc);
+    cwc.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(cwc); });
     cwc.on('will-navigate', (ev, navUrl) => {
       if (isLocalCmdUrl(navUrl) || isLocalCmdLoopbackUrl(navUrl)) return;
       ev.preventDefault();
@@ -179,12 +185,14 @@ function initExtCmdChannel(ctx, state) {
       }
     } catch {}
     try {
-      if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(old);
-    } catch {}
-    try {
-      if (owc && !owc.isDestroyed()) {
-        owc.removeAllListeners();
-        owc.close();
+      if (typeof old.isDestroyed === 'function') {
+        if (!old.isDestroyed()) old.destroy();
+      } else {
+        if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(old);
+        if (owc && !owc.isDestroyed()) {
+          owc.removeAllListeners();
+          owc.close();
+        }
       }
     } catch {}
   }
@@ -203,13 +211,17 @@ function initExtCmdChannel(ctx, state) {
         }
       } catch {}
       try {
-        if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(old);
+        if (owc && !owc.isDestroyed() && owc.debugger?.isAttached?.()) owc.debugger.detach();
       } catch {}
       try {
-        if (owc && !owc.isDestroyed()) {
-          if (owc.debugger?.isAttached?.()) owc.debugger.detach();
-          owc.removeAllListeners();
-          owc.close();
+        if (typeof old.isDestroyed === 'function') {
+          if (!old.isDestroyed()) old.destroy();
+        } else {
+          if (ctx.win && !ctx.win.isDestroyed()) ctx.win.contentView.removeChildView(old);
+          if (owc && !owc.isDestroyed()) {
+            owc.removeAllListeners();
+            owc.close();
+          }
         }
       } catch {}
     }
