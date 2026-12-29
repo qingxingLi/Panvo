@@ -43,6 +43,25 @@ function isAntiBotChallengeFrame() {
 
 const SKIP_CHALLENGE_PATCH = isAntiBotChallengeFrame();
 
+function isHighRiskAuthFrame() {
+  try {
+    const host = String(window.location?.hostname || '').toLowerCase();
+    return (
+      host === 'accounts.google.com'
+      || host === 'accounts.youtube.com'
+      || host === 'appleid.apple.com'
+      || host === 'idmsa.apple.com'
+      || host === 'login.microsoftonline.com'
+      || host === 'login.live.com'
+      || host === 'auth.openai.com'
+      || host === 'auth0.openai.com'
+    );
+  } catch {}
+  return false;
+}
+
+const SKIP_AUTH_UI_HOOKS = SKIP_CHALLENGE_PATCH || isHighRiskAuthFrame();
+
 if (!SKIP_CHALLENGE_PATCH) {
   try {
     contextBridge.exposeInMainWorld('__panvoTr', {
@@ -146,8 +165,8 @@ if (!SKIP_CHALLENGE_PATCH && process.platform === 'darwin') {
   } catch {}
 }
 
-// 网页划词快问悬浮胶囊（Shadow DOM 隔离，仅在 http/https 页面且非反自动化验证帧内启用）
-if (!SKIP_CHALLENGE_PATCH) {
+// 网页划词快问悬浮胶囊（Shadow DOM 隔离，仅在 http/https 页面且非反自动化验证/高风险登录帧内启用）
+if (!SKIP_AUTH_UI_HOOKS) {
   (() => {
     try {
       if (!/^https?:$/i.test(String(window.location?.protocol || ''))) return;
@@ -355,8 +374,8 @@ if (!SKIP_CHALLENGE_PATCH) {
   })();
 }
 
-// macOS 触控板双指左右滑动：前进 / 后退（带边缘滑入过渡动画，仅在 http/https 页面且非反自动化验证帧内启用）
-if (!SKIP_CHALLENGE_PATCH && process.platform === 'darwin') {
+// macOS 触控板双指左右滑动：前进 / 后退（带边缘滑入过渡动画，仅在 http/https 页面且非反自动化验证/高风险登录帧内启用）
+if (!SKIP_AUTH_UI_HOOKS && process.platform === 'darwin') {
   (() => {
     try {
       if (!/^https?:$/i.test(String(window.location?.protocol || ''))) return;

@@ -275,6 +275,7 @@ function createLocalSttManager({
   emitProgress = () => {},
   platform = process.platform,
   arch = process.arch,
+  idleTimeoutMs = 180000,
 } = {}) {
   let installingModelId = '';
   let wsServerProc = null;
@@ -283,6 +284,25 @@ function createLocalSttManager({
   let wsReadyPromise = null;
   let wsWarnedFallback = false;
   let wsFailedUntil = 0;
+  let wsIdleTimer = null;
+
+  function clearWsIdleTimer() {
+    if (wsIdleTimer) {
+      clearTimeout(wsIdleTimer);
+      wsIdleTimer = null;
+    }
+  }
+
+  function touchWsIdleTimer() {
+    clearWsIdleTimer();
+    const waitMs = Number(idleTimeoutMs);
+    if (!Number.isFinite(waitMs) || waitMs <= 0 || !wsServerProc) return;
+    wsIdleTimer = setTimeout(() => {
+      wsIdleTimer = null;
+      stopServer();
+    }, waitMs);
+    if (typeof wsIdleTimer.unref === 'function') wsIdleTimer.unref();
+  }
 
   function getRootDir() {
     const base = String(getUserDataDir?.() || '').trim();
@@ -332,6 +352,7 @@ function createLocalSttManager({
   }
 
   function stopServer() {
+    clearWsIdleTimer();
     const proc = wsServerProc;
     wsServerProc = null;
     wsServerPort = 0;
@@ -611,6 +632,7 @@ function createLocalSttManager({
     try {
       await readyPromise;
       wsFailedUntil = 0;
+      touchWsIdleTimer();
       return port;
     } catch (err) {
       stopServer();
@@ -626,6 +648,7 @@ function createLocalSttManager({
     const decoded = decodePcm16Wav(buf);
     if (!decoded) throw new Error('Unsupported WAV format for websocket STT');
     const port = await ensureWsServerReady(ctx);
+    touchWsIdleTimer();
     const frame = buildWsFrame(decoded.sampleRate, decoded.samples);
 
     return await new Promise((resolve, reject) => {

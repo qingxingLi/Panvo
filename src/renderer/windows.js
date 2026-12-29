@@ -71,8 +71,9 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
        </div>
      </div>
      <div class="win-tools">
-       <button class="tbtn wt-ai-pip" title="${esc(t('win.tb.aiHandbackTitle'))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>${esc(t('win.tb.aiHandback'))}</span></button>
        <div class="wt-util-pill" role="group">
+         <button class="tbtn wt-ai-pip" title="${esc(t('win.tb.aiHandbackTitle'))}" aria-label="${esc(t('win.tb.aiHandback'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></button>
+         <button class="tbtn wt-ai-auth" title="${esc(t('win.tb.aiSyncAuthTitle'))}" aria-label="${esc(t('win.tb.aiSyncAuth'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg></button>
          <button class="tbtn zbtn wt-zoom" title="${esc(t('win.tb.zoomTitle'))}"><span class="zval">100%</span></button>
          <button class="tbtn wt-incog" title="${esc(t('win.tb.incognitoBtn'))}">${svg('shield',14)}</button>
          <button class="tbtn wt-focus" title="${esc(t('win.tb.exitFocusTitle',{key:api?.platform==='win32'?'Ctrl+Shift+F':'⇧⌘F'}))}">${svg('eye-off',14)}</button>
@@ -143,6 +144,26 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
     el.classList.remove('animating');el.style.transform='';el.style.opacity='';W.animating=false;W.anim=null;onOpenDone&&onOpenDone(W);layoutViews();
   }
   el.addEventListener('pointerdown',e=>{if(e.target?.closest?.('.light.r'))return;if(W.aiManaged&&W.aiPip){if(e.target?.closest?.('.ai-pip-hud'))return;setAiPipMode(W,false,true);}if(!W.el.classList.contains('focused'))focusWindow(key)},true);
+  const aiAuthBtn=el.querySelector('.wt-ai-auth');
+  if(aiAuthBtn)aiAuthBtn.onclick=async e=>{
+    e.stopPropagation();
+    if(!W.id||typeof api?.mcpSyncPersonalAuth!=='function')return;
+    aiAuthBtn.disabled=true;
+    try{
+      const res=await api.mcpSyncPersonalAuth(W.id);
+      if(res?.ok){
+        toast(t('win.tb.aiSyncAuthOk',{domain:res.domain||'',count:res.count||0}));
+      }else if(res?.needLogin){
+        toast(t('win.tb.aiSyncAuthNeedLogin',{domain:res.domain||''}));
+      }else{
+        toast(t('win.tb.aiSyncAuthFail'));
+      }
+    }catch{
+      toast(t('win.tb.aiSyncAuthFail'));
+    }finally{
+      aiAuthBtn.disabled=false;
+    }
+  };
   const aiPipBtn=el.querySelector('.wt-ai-pip');
   if(aiPipBtn)aiPipBtn.onclick=e=>{e.stopPropagation();setAiPipMode(W,true,true)};
   el.querySelector('.light.r').onclick=e=>{e.stopPropagation();closeWindow(key)};
@@ -1634,8 +1655,12 @@ function setAiPipMode(W,isPip,fromUser=true,opts=null){
     window.panvoAiDrawer?.toggleDrawer?.(false);
     W.aiPip=false;W.pinned=false;
     W.el.classList.remove('ai-pip','pinned');
-    const pipLbl=W.el.querySelector('.wt-ai-pip span');
-    if(pipLbl&&!W.aiWaitingUser)pipLbl.textContent=t('win.ai.collapsePip');
+    const pipBtn=W.el.querySelector('.wt-ai-pip');
+    if(pipBtn&&!W.aiWaitingUser){
+      const lbl=t('win.ai.collapsePip');
+      pipBtn.title=lbl;
+      pipBtn.setAttribute('aria-label',lbl);
+    }
     bumpWinZ(W);
     windows.forEach(w=>w.el.classList.toggle('focused',w===W));
     dismissAiAlertsForWin(W.id);
@@ -2282,7 +2307,7 @@ function syncWinToolbarOverflow(W){
   const lightsW=tb.querySelector('.lights')?.offsetWidth||54;
   const navW=navPill.offsetWidth||54;
   const aiPipEl=tb.querySelector('.wt-ai-pip');
-  const aiPipW=(aiPipEl&&getComputedStyle(aiPipEl).display!=='none')?(aiPipEl.offsetWidth+6):0;
+  const aiPipW=(aiPipEl&&!aiPipEl.closest('.wt-util-pill')&&getComputedStyle(aiPipEl).display!=='none')?(aiPipEl.offsetWidth+6):0;
   const usableTbW=Math.max(120,tbW-tbPad);
   let maxRightW;
   let multiWrap=null,multiStrip=null,multiAllTabsW=0,multiTabCount=0;

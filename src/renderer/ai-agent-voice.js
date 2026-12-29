@@ -1831,6 +1831,14 @@
       return true;
     }
 
+    function warmupLocalSttIfNeeded() {
+      if (localSttReady && typeof api.agentVoiceLocalSttWarmup === 'function') {
+        try {
+          Promise.resolve(api.agentVoiceLocalSttWarmup({ locale: getLocale() })).catch(() => {});
+        } catch {}
+      }
+    }
+
     async function toggleDictation() {
       if (state.mode === 'call') {
         await stopAll();
@@ -1857,6 +1865,7 @@
       stopSpeaking(false);
       state.mode = 'dictating';
       state.muted = false;
+      warmupLocalSttIfNeeded();
       await startListeningTurn();
     }
 
@@ -1868,6 +1877,7 @@
       stopSpeaking(false);
       state.mode = 'call';
       state.muted = false;
+      warmupLocalSttIfNeeded();
       await startListeningTurn();
     }
 
@@ -2051,11 +2061,6 @@
             sttHasNativeHelper = caps.hasNativeHelper !== false;
             cloudSttAvailable = Boolean(caps.cloudSttAvailable);
             localSttReady = Boolean(caps.localSttReady);
-            if (localSttReady && typeof api.agentVoiceLocalSttWarmup === 'function') {
-              try {
-                Promise.resolve(api.agentVoiceLocalSttWarmup({ locale: getLocale() })).catch(() => {});
-              } catch {}
-            }
             emitState();
           }
           return caps;

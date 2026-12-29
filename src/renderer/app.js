@@ -1178,8 +1178,11 @@ api.onMcpEvent?.(d=>{
     if(entry){
       const ew=entry[1];
       ew.aiTakeoverActive=!!d.active;
-      const lbl=ew.el.querySelector('.wt-ai-pip span');
-      if(lbl)lbl.textContent=d.active?t('win.tb.aiHandback'):t('win.ai.collapsePip');
+      const pipBtn=ew.el.querySelector('.wt-ai-pip');
+      if(pipBtn){
+        pipBtn.title=d.active?t('win.tb.aiHandbackTitle'):t('win.ai.collapsePip');
+        pipBtn.setAttribute('aria-label',d.active?t('win.tb.aiHandback'):t('win.ai.collapsePip'));
+      }
     }
     return;
   }

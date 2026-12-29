@@ -2600,6 +2600,89 @@ test('two-stage barge-in verification, adaptive hysteresis VAD thresholds, silen
   assert.equal(voiceSrc.includes('[agent-voice] barge-in triggered'), false, 'temporary barge-in triggered console noise must be removed');
 });
 
+test('personal-to-AI site auth sync: domain plan, __Host- cookie hygiene, domain isolation, and needLogin fallback', async () => {
+  const { installElectronMock } = require('./_electron-mock');
+  installElectronMock();
+  const { resolveAuthSyncPlan, syncCookiesBetweenSessions } = require('../src/main/ipc-windows');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
+  const winRendererSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+
+  // 1. Google OAuth page extracts continue target and expands Google auth domains
+  const gPlan = resolveAuthSyncPlan('https://accounts.google.com/v3/signin?continue=https%3A%2F%2Fcolab.research.google.com%2F');
+  assert.equal(gPlan.ok, true);
+  assert.equal(gPlan.primaryDomain, 'google.com');
+  assert.equal(gPlan.targetUrl, 'https://colab.research.google.com/');
+  assert.ok(gPlan.domains.includes('google.com') && gPlan.domains.includes('googleusercontent.com'));
+
+  // 2. Non-http URLs rejected
+  assert.equal(resolveAuthSyncPlan('about:blank').ok, false);
+  assert.equal(resolveAuthSyncPlan('chrome-extension://abc/index.html').ok, false);
+
+  // 3. Only matched domain cookies are copied; unrelated site cookies are never leaked; __Host- omits domain
+  const written = [];
+  let flushed = false;
+  const srcSession = {
+    cookies: {
+      get: async () => [
+        { name: 'SID', value: 'sid_val', domain: '.google.com', path: '/', secure: true, httpOnly: true, sameSite: 'no_restriction' },
+        { name: '__Host-GAPS', value: 'gaps_val', domain: 'accounts.google.com', path: '/', secure: true, httpOnly: true },
+        { name: 'OTHER_SITE', value: 'secret_other', domain: '.bank.example.com', path: '/', secure: true, httpOnly: true },
+        { name: 'EXPIRED', value: 'old', domain: '.google.com', path: '/', expirationDate: 1000 },
+      ],
+    },
+  };
+  const dstSession = {
+    cookies: {
+      set: async (details) => { written.push(details); },
+      flushStore: async () => { flushed = true; },
+    },
+  };
+  const syncRes = await syncCookiesBetweenSessions(srcSession, dstSession, gPlan.domains);
+  assert.equal(syncRes.ok, true);
+  assert.equal(syncRes.count, 2);
+  assert.equal(flushed, true);
+  assert.equal(written.some((c) => c.name === 'OTHER_SITE'), false, 'unrelated domain cookies must never be synced');
+  assert.equal(written.some((c) => c.name === 'EXPIRED'), false, 'expired cookies must be skipped');
+  const hostCookie = written.find((c) => c.name === '__Host-GAPS');
+  assert.ok(hostCookie && hostCookie.domain === undefined && hostCookie.secure === true && hostCookie.path === '/');
+
+  // 4. Empty personal cookies -> needLogin: true so user can sign in via normal personal window first
+  const emptyRes = await syncCookiesBetweenSessions({ cookies: { get: async () => [] } }, dstSession, ['example.com']);
+  assert.equal(emptyRes.ok, false);
+  assert.equal(emptyRes.needLogin, true);
+
+  // 5. Preload & AI window titlebar wiring
+  assert.ok(preloadSrc.includes('mcpSyncPersonalAuth'), 'preload must expose mcpSyncPersonalAuth');
+  assert.ok(winRendererSrc.includes('wt-ai-auth') && winRendererSrc.includes('mcpSyncPersonalAuth'), 'AI window titlebar must wire Sync Login button');
+});
+
+test('local STT memory hygiene: on-demand warmup (not on panel boot) and idle server unload timer', async () => {
+  const voiceRenderer = require('../src/renderer/ai-agent-voice');
+  const sttLocalSrc = fs.readFileSync(path.join(__dirname, '../src/main/agent-voice-stt-local.js'), 'utf8');
+
+  let warmupCalls = 0;
+  const ctrl = voiceRenderer.createVoiceController({
+    api: {
+      onAgentVoiceEvent: () => () => {},
+      agentVoiceCapabilities: async () => ({ ok: true, sttSupported: true, localSttReady: true }),
+      agentVoiceLocalSttWarmup: async () => { warmupCalls += 1; return { ok: true }; },
+      agentVoiceStart: async () => ({ ok: true, sessionId: 1 }),
+      agentVoiceStop: async () => ({ ok: true }),
+    },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(warmupCalls, 0, 'opening AI panel must NOT eagerly load 230MB local STT model into RAM');
+
+  await ctrl.toggleCall();
+  assert.equal(warmupCalls, 1, 'starting voice call must warm up local STT on demand');
+  await ctrl.stopAll();
+  ctrl.destroy();
+
+  assert.ok(sttLocalSrc.includes('idleTimeoutMs = 180000') && sttLocalSrc.includes('touchWsIdleTimer'), 'local STT WS server must auto-unload after idle timeout');
+});
+
+
+
 
 
 
