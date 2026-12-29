@@ -479,6 +479,48 @@ function registerWindowsIpc(ctx) {
     t._allowCrossNavUntil = Date.now() + 2500;
     t.view.webContents.navigationHistory.goForward();
   });
+  ipcMain.on('nav:swipe-gesture', (e, payload) => {
+    if (process.platform !== 'darwin') return;
+    if (ctx.store?.settings?.macSwipeNav === false) return;
+    const dir = payload?.dir;
+    if (dir !== 'back' && dir !== 'forward') return;
+    const t = ctx.winsByWcId?.get(e.sender?.id) || ctx.wins.get(ctx.focusedId);
+    const wc = t?.view?.webContents;
+    if (!t || !wc || wc.isDestroyed()) return;
+    const now = Date.now();
+    if (t._lastSwipeNavAt && now - t._lastSwipeNavAt < 650) return;
+    t._lastSwipeNavAt = now;
+    if (dir === 'back' && wc.navigationHistory.canGoBack()) {
+      t._allowCrossNavUntil = now + 2500;
+      wc.navigationHistory.goBack();
+    } else if (dir === 'forward' && wc.navigationHistory.canGoForward()) {
+      t._allowCrossNavUntil = now + 2500;
+      wc.navigationHistory.goForward();
+    }
+  });
+  ipcMain.on('nav:drag-switch', (e, payload) => {
+    if (process.platform !== 'darwin') return;
+    if (!ctx.win || ctx.win.isDestroyed()) return;
+    const mode = ctx.store?.settings?.macThreeFingerSwipe || 'switch-window';
+    if (mode === 'off') return;
+    const phase = payload?.phase;
+    const step = Number(payload?.step) || 0;
+    if (phase === 'start' || phase === 'commit' || phase === 'cancel') {
+      try { logger.info('gesture', 'drag-switch', { phase, step, mode }); } catch {}
+    }
+    if (mode === 'history') {
+      if (phase === 'start') {
+        const dir = payload?.dir;
+        if (dir === 'prev' || dir === 'next') {
+          ctx._handleThreeFingerSwipe?.(dir === 'prev' ? 'left' : 'right', 'drag');
+        }
+      }
+      return;
+    }
+    if (phase === 'start' || phase === 'move' || phase === 'commit' || phase === 'cancel') {
+      ctx.win.webContents.send('menu-action', `switch-drag:${phase}:${step}`);
+    }
+  });
   ipcMain.on('win:reload', (e, id) => { ctx.reloadWinContents(id, false); });
   ipcMain.on('win:stop', (e, id) => { const wc = ctx.wins.get(id)?.view?.webContents; if (wc && !wc.isDestroyed()) wc.stop(); });
   ipcMain.on('win:mute', (e, id, muted) => {

@@ -2095,7 +2095,7 @@ test('Windows cloud STT reuse: resolveCloudSttTarget, OpenAI/Fish transcribeClou
   assert.equal(t1.provider, 'openai');
   assert.equal(t1.apiKey, 'sk-voice-oa-111');
 
-  // 2. Falls back to LLM OpenAI key when voiceCloudProvider is MiniMax/Doubao (no STT endpoint)
+  // 2. Uses MiniMax when voiceCloudProvider is minimax and key is configured; falls back to LLM OpenAI key when active voice key is empty
   const t2 = resolveCloudSttTarget({
     provider: 'openai',
     baseUrl: 'https://proxy.example.com/v1',
@@ -2104,9 +2104,20 @@ test('Windows cloud STT reuse: resolveCloudSttTarget, OpenAI/Fish transcribeClou
     voiceCloudKeys: { minimax: { encryptedApiKey: 'ENC:mm-key' } },
   }, fakeDecrypt);
   assert.equal(t2.ok, true);
-  assert.equal(t2.provider, 'openai');
-  assert.equal(t2.baseUrl, 'https://proxy.example.com/v1');
-  assert.equal(t2.apiKey, 'sk-llm-oa-222');
+  assert.equal(t2.provider, 'minimax');
+  assert.equal(t2.apiKey, 'mm-key');
+
+  const t2Fallback = resolveCloudSttTarget({
+    provider: 'openai',
+    baseUrl: 'https://proxy.example.com/v1',
+    encryptedApiKey: 'ENC:sk-llm-oa-222',
+    voiceCloudProvider: 'minimax',
+    voiceCloudKeys: {},
+  }, fakeDecrypt);
+  assert.equal(t2Fallback.ok, true);
+  assert.equal(t2Fallback.provider, 'openai');
+  assert.equal(t2Fallback.baseUrl, 'https://proxy.example.com/v1');
+  assert.equal(t2Fallback.apiKey, 'sk-llm-oa-222');
 
   // 3. Falls back to Fish Audio voice key when no OpenAI key exists
   const t3 = resolveCloudSttTarget({
@@ -2163,6 +2174,149 @@ test('Windows cloud STT reuse: resolveCloudSttTarget, OpenAI/Fish transcribeClou
   assert.ok(mainAgentSrc.includes("ipcMain.handle('agent:voice-stt-transcribe'"), 'main must register agent:voice-stt-transcribe');
   assert.ok(mainAgentSrc.includes('cloudSttAvailable'), 'capabilities must expose cloudSttAvailable');
   assert.ok(voiceSrc.includes('startCloudSttTurn') && voiceSrc.includes('finishCloudSttAndSubmit'), 'renderer must include cloud STT recorder flow');
+});
+
+test('Windows cloud STT: Doubao flash ASR, MiniMax asr-1.0, 16kHz WAV encoder, and dynamic capability refresh', async () => {
+  const {
+    DOUBAO_LEGACY_BASE_URL,
+    DOUBAO_TTS3_BASE_URL,
+    resolveCloudSttTarget,
+    transcribeCloudStt,
+  } = require('../src/main/agent-voice-tts');
+  const voiceRenderer = require('../src/renderer/ai-agent-voice');
+  const fakeDecrypt = (enc) => String(enc || '').replace(/^ENC:/, '');
+
+  // 1. resolveCloudSttTarget picks Doubao (forced to openspeech host) and MiniMax (asr-1.0)
+  const tDoubao = resolveCloudSttTarget({
+    voiceCloudProvider: 'doubao',
+    voiceCloudBaseUrl: DOUBAO_TTS3_BASE_URL,
+    voiceCloudKeys: { doubao: { encryptedApiKey: 'ENC:db-asr-key' } },
+  }, fakeDecrypt);
+  assert.equal(tDoubao.ok, true);
+  assert.equal(tDoubao.provider, 'doubao');
+  assert.equal(tDoubao.baseUrl, DOUBAO_LEGACY_BASE_URL);
+  assert.equal(tDoubao.model, 'volc.bigasr.auc_turbo');
+
+  const tMiniMax = resolveCloudSttTarget({
+    voiceCloudProvider: 'minimax',
+    voiceCloudBaseUrl: 'https://api.minimax.cn',
+    voiceCloudKeys: { minimax: { encryptedApiKey: 'ENC:mm-asr-key' } },
+  }, fakeDecrypt);
+  assert.equal(tMiniMax.ok, true);
+  assert.equal(tMiniMax.provider, 'minimax');
+  assert.equal(tMiniMax.model, 'asr-1.0');
+
+  // 2. Fallback ordering when active provider has no key
+  const tFallbackDb = resolveCloudSttTarget({
+    provider: 'deepseek',
+    voiceCloudProvider: 'openai',
+    voiceCloudKeys: { doubao: { encryptedApiKey: 'ENC:db-fallback' } },
+  }, fakeDecrypt);
+  assert.equal(tFallbackDb.ok, true);
+  assert.equal(tFallbackDb.provider, 'doubao');
+  assert.equal(tFallbackDb.apiKey, 'db-fallback');
+
+  // 3. Doubao Flash ASR request shape, headers, response parsing, and 20000003 silence handling
+  const dbRes = await transcribeCloudStt({
+    provider: 'doubao',
+    baseUrl: DOUBAO_TTS3_BASE_URL,
+    model: 'volc.bigasr.auc_turbo',
+    audioBase64: Buffer.from('FAKE_WAV').toString('base64'),
+    mimeType: 'audio/wav',
+    apiKey: 'db-key-test',
+    fetchImpl: async (url, init) => {
+      assert.equal(url, `${DOUBAO_LEGACY_BASE_URL}/api/v3/auc/bigmodel/recognize/flash`);
+      assert.equal(init.method, 'POST');
+      assert.equal(init.headers['X-Api-Key'], 'db-key-test');
+      assert.equal(init.headers['X-Api-Resource-Id'], 'volc.bigasr.auc_turbo');
+      assert.equal(init.headers['X-Api-Sequence'], '-1');
+      assert.ok(init.headers['X-Api-Request-Id']);
+      const body = JSON.parse(init.body);
+      assert.equal(body.user.uid, 'panvo');
+      assert.equal(body.request.model_name, 'bigmodel');
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (k) => (String(k).toLowerCase() === 'x-api-status-code' ? '20000000' : '') },
+        json: async () => ({ result: { text: '豆包识别成功' } }),
+      };
+    },
+  });
+  assert.equal(dbRes.ok, true);
+  assert.equal(dbRes.text, '豆包识别成功');
+
+  const dbSilent = await transcribeCloudStt({
+    provider: 'doubao',
+    audioBase64: Buffer.from('SILENCE_WAV').toString('base64'),
+    mimeType: 'audio/wav',
+    apiKey: 'db-key-test',
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: (k) => (String(k).toLowerCase() === 'x-api-status-code' ? '20000003' : '') },
+      json: async () => ({}),
+    }),
+  });
+  assert.equal(dbSilent.ok, true);
+  assert.equal(dbSilent.text, '');
+
+  // 4. MiniMax asr-1.0 multipart request & base_resp handling
+  const mmRes = await transcribeCloudStt({
+    provider: 'minimax',
+    baseUrl: 'https://api.minimax.cn',
+    model: 'asr-1.0',
+    audioBase64: Buffer.from('FAKE_WAV').toString('base64'),
+    mimeType: 'audio/wav',
+    apiKey: 'mm-key-test',
+    fetchImpl: async (url, init) => {
+      assert.equal(url, 'https://api.minimax.cn/v1/speech_to_text');
+      assert.equal(init.method, 'POST');
+      assert.equal(init.headers.Authorization, 'Bearer mm-key-test');
+      assert.ok(init.body instanceof FormData);
+      assert.equal(init.body.get('model'), 'asr-1.0');
+      assert.equal(init.body.get('response_format'), 'json');
+      return { ok: true, status: 200, json: async () => ({ base_resp: { status_code: 0 }, text: 'MiniMax 识别成功' }) };
+    },
+  });
+  assert.equal(mmRes.ok, true);
+  assert.equal(mmRes.text, 'MiniMax 识别成功');
+
+  // 5. 16kHz mono PCM16 WAV encoder header & resampling
+  const fake48k = new Float32Array(4800);
+  for (let i = 0; i < fake48k.length; i++) fake48k[i] = Math.sin((2 * Math.PI * 440 * i) / 48000) * 0.5;
+  const wav = voiceRenderer.encodePcm16Wav([fake48k], 48000, 16000);
+  const dv = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  assert.equal(String.fromCharCode(wav[0], wav[1], wav[2], wav[3]), 'RIFF');
+  assert.equal(String.fromCharCode(wav[8], wav[9], wav[10], wav[11]), 'WAVE');
+  assert.equal(dv.getUint16(20, true), 1); // PCM
+  assert.equal(dv.getUint16(22, true), 1); // mono
+  assert.equal(dv.getUint32(24, true), 16000); // sampleRate
+  assert.equal(dv.getUint16(34, true), 16); // bitsPerSample
+  assert.equal(wav.byteLength, 44 + 1600 * 2);
+
+  // 6. Dynamic capability refresh on config update and before startListeningTurn
+  let capCalls = 0;
+  let configCb = null;
+  let cloudReady = false;
+  const ctrl = voiceRenderer.createVoiceController({
+    api: {
+      onAgentVoiceEvent: () => () => {},
+      onAgentConfigUpdated: (cb) => { configCb = cb; return () => { configCb = null; }; },
+      agentVoiceCapabilities: async () => {
+        capCalls += 1;
+        return { ok: true, sttSupported: true, hasNativeHelper: false, cloudSttAvailable: cloudReady };
+      },
+      agentVoiceStart: async () => ({ ok: true, sessionId: 1 }),
+      agentVoiceStop: async () => ({ ok: true }),
+    },
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(capCalls, 1);
+  cloudReady = true;
+  configCb();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(capCalls, 2);
+  ctrl.destroy();
 });
 
 test('local folder multi-selector wiring: preload IPCs, main handlers, inputs picker, sidebar pill, and polish CSS', () => {
@@ -2339,6 +2493,114 @@ test('local path rendering in markdown & safe resolveLocalPathTarget', () => {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('agent-voice: Windows async SpeechHypothesized/SpeechRecognized events and bounded stdoutBuf NDJSON cap', async () => {
+  const { EventEmitter } = require('node:events');
+  const {
+    MAX_STDOUT_BUF_CHARS,
+    buildWindowsSpeechScript,
+    createAgentVoiceManager,
+  } = require('../src/main/agent-voice');
+
+  // 1. Windows PowerShell script must use non-blocking RecognizeAsync + SpeechHypothesized (partial) / SpeechRecognized (final)
+  const ps = buildWindowsSpeechScript('zh-CN');
+  assert.ok(ps.includes('RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)'), 'Windows STT must use RecognizeAsync(Multiple)');
+  assert.ok(ps.includes('SpeechHypothesized') && ps.includes('type = "partial"'), 'SpeechHypothesized must emit partial');
+  assert.ok(ps.includes('SpeechRecognized') && ps.includes('type = "final"'), 'SpeechRecognized must emit final');
+  assert.ok(!ps.includes('TimeSpan(0,0,12)'), 'Windows STT must not use blocking 12s synchronous Recognize() loop');
+
+  // 2. stdoutBuf cap: dirty data without newline must be dropped without unbounded growth, and subsequent valid NDJSON after \n must still parse
+  const fakeProc = new EventEmitter();
+  fakeProc.stdout = new EventEmitter();
+  fakeProc.stderr = new EventEmitter();
+  fakeProc.stdin = null;
+  fakeProc.exitCode = null;
+  fakeProc.killed = false;
+  fakeProc.kill = () => {
+    fakeProc.killed = true;
+    fakeProc.exitCode = 0;
+    fakeProc.emit('exit', 0);
+  };
+
+  const events = [];
+  const mgr = createAgentVoiceManager({
+    platform: 'win32',
+    spawnImpl: () => fakeProc,
+    emitEvent: (ev) => events.push(ev),
+  });
+
+  const started = await mgr.start({ locale: 'zh-CN' });
+  assert.equal(started.ok, true);
+
+  // Feed oversized dirty chunks without any newline (> MAX_STDOUT_BUF_CHARS)
+  const chunkA = 'x'.repeat(Math.floor(MAX_STDOUT_BUF_CHARS * 0.7));
+  fakeProc.stdout.emit('data', Buffer.from(chunkA));
+  fakeProc.stdout.emit('data', Buffer.from(chunkA));
+  fakeProc.stdout.emit('data', Buffer.from('still-dirty-without-newline'));
+  // Terminate the dirty line with \n, followed by valid NDJSON events
+  fakeProc.stdout.emit('data', Buffer.from('tail-dirty\n{"type":"partial","text":"你好"}\n{"type":"final","text":"你好世界"}\n'));
+
+  const partials = events.filter((e) => e.type === 'partial');
+  const finals = events.filter((e) => e.type === 'final');
+  assert.equal(partials.length, 1);
+  assert.equal(partials[0].text, '你好');
+  assert.equal(finals.length, 1);
+  assert.equal(finals[0].text, '你好世界');
+
+  mgr.stop();
+});
+
+test('two-stage barge-in verification, adaptive hysteresis VAD thresholds, silence trimming, and single-pipeline AudioWorklet', () => {
+  const voiceRenderer = require('../src/renderer/ai-agent-voice');
+  const voiceSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-voice.js'), 'utf8');
+
+  // 1. Two-stage SenseVoice transcript filter: rejects single-char glitches/fillers, accepts stop keywords & >=2 chars
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('').accept, false);
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('...').accept, false);
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('啊').accept, false);
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('嗯。').accept, false);
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('嗯嗯').accept, false);
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('的').accept, false);
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('a').accept, false);
+
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('停').accept, true);
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('等！').accept, true);
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('stop').accept, true);
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('停一下').accept, true);
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('测试一下').accept, true);
+  assert.equal(voiceRenderer.evaluateBargeInTranscript('hello').accept, true);
+
+  // 2. Adaptive thresholds maintain hysteresis (vadStartRms > vadEndRms) and scale with noise floor
+  const quietTh = voiceRenderer.computeAdaptiveThresholds(0.002);
+  const noisyTh = voiceRenderer.computeAdaptiveThresholds(0.02);
+  assert.ok(quietTh.vadStartRms > quietTh.vadEndRms, 'quiet hysteresis must have start > end');
+  assert.ok(noisyTh.vadStartRms > noisyTh.vadEndRms, 'noisy hysteresis must have start > end');
+  assert.ok(noisyTh.vadStartRms > quietTh.vadStartRms, 'VAD start threshold must rise with ambient noise floor');
+  assert.ok(noisyTh.bargeCandidateRms > quietTh.bargeCandidateRms, 'barge candidate threshold must rise with noise floor');
+
+  // 3. trimPcmSilence removes long leading/trailing silence while preserving consonant lead/tail padding
+  const sr = 16000;
+  const silentLead = new Float32Array(sr); // 1.0s silence
+  const speechSeg = new Float32Array(Math.floor(sr * 0.4)); // 0.4s speech
+  for (let i = 0; i < speechSeg.length; i++) speechSeg[i] = 0.2 * Math.sin((2 * Math.PI * 500 * i) / sr);
+  const silentTail = new Float32Array(sr); // 1.0s silence
+  const trimmed = voiceRenderer.trimPcmSilence([silentLead, speechSeg, silentTail], sr, {
+    rmsThreshold: 0.02,
+    leadPadSec: 0.14,
+    tailPadSec: 0.16,
+  });
+  const totalTrimmedLen = trimmed.reduce((acc, c) => acc + c.length, 0);
+  // Original = 2.4s (38400); trimmed should be ~0.7s (11200), well above 0.4s speech and well below 2.4s raw
+  assert.ok(totalTrimmedLen >= Math.floor(sr * 0.65) && totalTrimmedLen <= Math.floor(sr * 0.8), `unexpected trimmed length ${totalTrimmedLen}`);
+
+  // 4. Single-pipeline AudioWorklet wiring & cleanup of temporary diagnostic logs
+  assert.ok(voiceSrc.includes('AudioWorkletNode') && voiceSrc.includes('panvo-pcm-capture'), 'must use AudioWorkletNode for zero-glitch capture');
+  assert.ok(voiceSrc.includes('runTwoStageBargeInVerify'), 'must wire two-stage SenseVoice barge-in confirmation');
+  assert.equal(voiceSrc.includes('[agent-voice] barge-diag'), false, 'temporary barge-diag console noise must be removed');
+  assert.equal(voiceSrc.includes('[agent-voice] barge-in triggered'), false, 'temporary barge-in triggered console noise must be removed');
+});
+
+
 
 
 

@@ -16,11 +16,10 @@
     <button class="at-btn" id="at-winmgr" title="窗口管理" data-i18n-title="topbar.windowManager"></button>
     <button class="at-btn" id="at-ai-agent" title="AI 个人助理" data-i18n-title="topbar.aiAgent"></button>
     <button class="at-btn" id="at-ai-drawer" title="AI 抽屉" data-i18n-title="topbar.aiDrawer"></button>
-    <button class="at-btn" id="at-store" title="Panvo 商店" data-i18n-title="topbar.store"></button>
+    <button class="at-btn" id="at-history" title="历史记录" data-i18n-title="desktop.dock.history"></button>
     <button class="at-btn" id="at-downloads" title="下载管理" data-i18n-title="topbar.downloads"></button>
     <button class="at-btn" id="at-settings" title="设置" data-i18n-title="topbar.settings"></button>
     <span class="at-sep"></span>
-    <button class="at-btn" id="at-widgets" title="管理桌面小组件" data-i18n-title="topbar.widgets"></button>
     <button class="at-btn" id="at-wall" title="切换必应壁纸" data-i18n-title="topbar.wallpaper"></button>
     <button class="at-btn" id="at-theme" title="切换白天/黑夜模式" data-i18n-title="topbar.theme"></button>
     <span class="at-clock" id="at-clock"></span>
@@ -69,8 +68,17 @@
   <div class="lpgrid" id="lp-grid"></div>
 </div></div>
 
-<div class="modal" id="editmodal"><div class="box"><h3 data-i18n="html.editBookmarkTitle">编辑书签</h3>
-<input id="edit-name" placeholder="名称" data-i18n-placeholder="html.namePlaceholder"><input id="edit-url" placeholder="网址" data-i18n-placeholder="html.urlPlaceholder">
+<div class="modal" id="editmodal"><div class="box"><h3 id="edit-title" data-i18n="html.editBookmarkTitle">编辑书签</h3>
+<div class="edit-bm-head">
+  <div class="edit-bm-prev" id="edit-icon-prev"></div>
+  <button type="button" class="btn ghost edit-bm-icbtn" id="edit-icon-btn" data-i18n="html.editChangeIcon">更换图标</button>
+</div>
+<label class="edit-bm-field"><span class="edit-bm-lbl" data-i18n="html.editNameLabel">名称</span><input id="edit-name" placeholder="名称" data-i18n-placeholder="html.namePlaceholder"></label>
+<label class="edit-bm-field"><span class="edit-bm-lbl" data-i18n="html.editDomainLabel">域名 / 网址</span><input id="edit-url" placeholder="网址" data-i18n-placeholder="html.urlPlaceholder"></label>
+<div class="edit-bm-field">
+  <div class="edit-bm-cat-head"><span class="edit-bm-lbl" data-i18n="html.editCategoryLabel">分类</span><span class="edit-bm-cat-status" id="edit-cat-status"></span></div>
+  <select id="edit-cat" class="edit-bm-select"></select>
+</div>
 <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:13px">
 <button class="btn ghost" id="edit-cancel" data-i18n="common.cancel">取消</button><button class="btn" id="edit-save" data-i18n="common.save">保存</button></div></div></div>
 <div class="modal" id="iconmodal"><div class="box" style="width:540px;max-width:calc(100vw - 40px)">
@@ -226,6 +234,7 @@
 <div id="green-pop"></div>
 <div id="panvo-alerts" aria-live="polite"></div>
 <script src="shared/site-key.js"></script>
+<script src="shared/site-classifier.js"></script>
 <script src="shared/i18n-core.js"></script>
 <script src="renderer/core.js"></script>
 <script src="renderer/desktop.js"></script>

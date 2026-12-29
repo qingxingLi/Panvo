@@ -420,7 +420,12 @@
           });
         }
       }
-      const all = [...map.values()];
+      const selectedSet = new Set(selected);
+      const all = [...map.values()].sort((a, b) => {
+        const aSel = selectedSet.has(a.path) ? 0 : 1;
+        const bSel = selectedSet.has(b.path) ? 0 : 1;
+        return aSel - bSel;
+      });
       const q = searchQuery.trim().toLowerCase();
       if (!q) return all;
       return all.filter(it =>
@@ -536,8 +541,8 @@
           addBtn.disabled = true;
           try {
             const res = await api?.agentPickFolders?.().catch(() => null);
-            if (Array.isArray(res?.recentFolders)) {
-              recentFolders = res.recentFolders;
+            if (Array.isArray(res?.folders)) {
+              recentFolders = res.folders;
             }
             if (Array.isArray(res?.blocked) && res.blocked.length) {
               onToast?.(tr('agent.folderBlockedToast', { path: res.blocked[0].path || '' }));

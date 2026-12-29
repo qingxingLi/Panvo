@@ -59,6 +59,8 @@
 1. 前往 [Panvo GitHub 仓库](https://github.com/qingxingLi/panvo) 的 **Releases** 页面，下载安装版（**`Panvo-Setup-*-win-x64.exe`** / **`arm64`**）或免安装便携包（**`.zip`**）及对应 `.sha256` 校验文件。
 2. 运行安装程序（或解压便携包）即可启动 **Panvo**。*（首次运行如遇 Windows SmartScreen 未签名提示，点击 **更多信息 → 仍要运行** 即可。）*
 
+> **平台能力差异说明（语音识别 STT）**：macOS 内置原生 `SFSpeechRecognizer` helper，支持低延迟流式增量转写、实时音量电平检测与 `AVAudioEngine` 热保活；Windows 端系统级兜底使用 `System.Speech`（基于 `RecognizeAsync` 的 SAPI 5 桌面听写引擎），在识别准确度、首字延迟和实时流式粒度上仍弱于 macOS。Windows 用户如需接近 macOS 的语音助手体验，建议在 AI 设置中配置云端语音 Key（如 OpenAI / Fish），Panvo 会自动优先走云端 STT。
+
 ### 首次打开说明（无苹果开发者证书）
 
 > **重要提示**：Panvo 为个人维护的非商业免费项目（源码可见），目前**没有购买苹果开发者证书（Apple Developer ID），也未经过苹果公证（Notarization）**。将应用拖入「应用程序」后首次双击，macOS Gatekeeper 会弹出 **“无法验证开发者”** 或 **“Panvo.app 已损坏，无法打开，你应该将它移到废纸篓”** —— 这是未签名 / 临时签名应用的正常系统拦截，**并非安装包损坏**。

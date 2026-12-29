@@ -1633,7 +1633,26 @@ body.dark .ag-ap-btn.is-pri{background:#0a84ff;border-color:rgba(96,165,250,.55)
   gap:5px;max-width:100%;padding-inline:10px 8px;
 }
 .ag-folder-btn-lbl{
-  display:inline-block;max-width:132px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  flex:1;min-width:0;max-width:152px;white-space:nowrap;overflow:hidden;position:relative;
+}
+.ag-folder-btn-lbl-txt{
+  display:inline-block;white-space:nowrap;transform:translateX(0);will-change:transform;
+}
+.ag-folder-btn-lbl.overflow{
+  -webkit-mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%);
+  mask-image:linear-gradient(90deg,#000 0%,#000 calc(100% - 14px),transparent 100%);
+}
+.ag-folder-pill:hover .ag-folder-btn-lbl.overflow{
+  -webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%);
+  mask-image:linear-gradient(90deg,transparent 0%,#000 8px,#000 calc(100% - 8px),transparent 100%);
+}
+.ag-folder-pill:hover .ag-folder-btn-lbl.overflow .ag-folder-btn-lbl-txt{
+  animation:ag-folder-marquee var(--marquee-dur,4s) linear infinite;
+}
+@keyframes ag-folder-marquee{
+  0%,14%{transform:translateX(0)}
+  72%,86%{transform:translateX(calc(-1 * var(--marquee-dist,0px)))}
+  100%{transform:translateX(0)}
 }
 .ag-folder-btn-chev{
   display:inline-flex;align-items:center;justify-content:center;flex:none;
@@ -1641,9 +1660,11 @@ body.dark .ag-ap-btn.is-pri{background:#0a84ff;border-color:rgba(96,165,250,.55)
 }
 .ag-folder-pill.open .ag-folder-btn-chev{transform:rotate(180deg);opacity:1}
 .ag-folder-pill.active{
+  padding-inline:10px;
   color:#0066d6;border-color:rgba(0,122,255,.32);
   background:linear-gradient(180deg,rgba(240,247,255,.96),rgba(229,241,255,.88));
 }
+.ag-folder-pill.active .ag-folder-btn-chev{display:none}
 body.dark .ag-folder-pill.active{
   color:#93c5fd;border-color:rgba(96,165,250,.42);
   background:linear-gradient(180deg,rgba(30,58,108,.56),rgba(23,44,84,.48));
@@ -1760,7 +1781,7 @@ body.dark .ag-folder-add-btn{color:#f1f5f9}
 body.dark .ag-folder-add-btn:hover:not(:disabled){background:rgba(10,132,255,.20);color:#93c5fd}
 
 @media (prefers-reduced-motion:reduce){
-  .ag-folder-pop.open{animation:none!important}
+  .ag-folder-pop.open,.ag-folder-pill:hover .ag-folder-btn-lbl.overflow .ag-folder-btn-lbl-txt{animation:none!important}
   .ag-folder-btn-chev,.ag-folder-item,.ag-folder-check,.ag-folder-rm,.ag-folder-add-btn{transition:none!important}
 }
 

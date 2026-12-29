@@ -7,6 +7,7 @@ let mcpCfgMode='stdio';
 let notifyOpenKey='';
 let setSearchQuery='';
 const _isWinPlatform=typeof api!=='undefined'&&api?.platform==='win32';
+const _isMacPlatform=typeof api!=='undefined'&&api?.platform==='darwin';
 const SHORTCUT_DEFS=[
   ['cmd-palette','settings.shortcuts.items.cmd-palette','CmdOrCtrl+K'],
   ['focus-address','settings.shortcuts.items.focus-address','CmdOrCtrl+L'],
@@ -415,6 +416,40 @@ function settingsPane(){
           </div>
         </div>
       </div>
+      ${_isMacPlatform?`
+      <div class="set-sec">${esc(t('settings.general.secTrackpadGestures'))}</div>
+      <div class="setgroup">
+        <div class="setrow">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${esc(t('settings.general.macSwipeNavLabel'))}</span>
+            <span class="set-sub">${esc(t('settings.general.macSwipeNavSub'))}</span>
+          </div><div class="sp"></div>
+          <div class="set-ctl"><div class="gswitch ${s.macSwipeNav!==false?'on':''}" id="sw-mac-swipe-nav" role="switch" aria-checked="${s.macSwipeNav!==false}"><i></i></div></div>
+        </div>
+        <div class="setrow">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${esc(t('settings.general.macThreeFingerLabel'))}</span>
+            <span class="set-sub">${esc(t('settings.general.macThreeFingerSub'))}</span>
+          </div><div class="sp"></div>
+          <div class="set-ctl">
+            <select class="set-sel" id="set-mac-three-swipe">
+              <option value="switch-window"${(!s.macThreeFingerSwipe||s.macThreeFingerSwipe==='switch-window')?' selected':''}>${esc(t('settings.general.macThreeFingerSwitch'))}</option>
+              <option value="history"${s.macThreeFingerSwipe==='history'?' selected':''}>${esc(t('settings.general.macThreeFingerHistory'))}</option>
+              <option value="off"${s.macThreeFingerSwipe==='off'?' selected':''}>${esc(t('settings.general.macThreeFingerOff'))}</option>
+            </select>
+          </div>
+        </div>
+        <div class="setrow">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${esc(t('settings.general.macAxRowLabel'))}</span>
+            <span class="set-sub">${esc(t('settings.general.macAxRowSub'))}</span>
+          </div><div class="sp"></div>
+          <div class="set-ctl" style="gap:8px">
+            <span class="perm-st sys" id="pst-mac-ax">${esc(t('common.checking'))}</span>
+            <button type="button" class="btn sm pri" id="btn-mac-ax-enable">${esc(t('settings.general.macAxEnableBtn'))}</button>
+          </div>
+        </div>
+      </div>`:''}
       <div class="set-sec">${esc(t('settings.general.secDataShortcuts'))}</div>
       <div class="setgroup">
         <div class="setrow link" id="set-open-lp">

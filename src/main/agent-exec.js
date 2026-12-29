@@ -27,12 +27,12 @@ const EXEC_AGENT_TOOLS = [
   {
     name: 'agent_run_shell',
     description:
-      'Execute a local shell command in an arbitrary working directory on the user machine. Always requires user approval (or session grant for non-high-risk commands) and blocks access to sensitive credential/system paths.',
+      'Execute a local shell command strictly inside the selected workspace folder(s) for this conversation. Always requires user approval (or session grant for non-high-risk commands) and blocks access to sensitive credential/system paths.',
     parameters: {
       type: 'object',
       properties: {
         command: { type: 'string', description: 'Shell command to execute' },
-        cwd: { type: 'string', description: 'Working directory (supports ~; defaults to home directory)' },
+        cwd: { type: 'string', description: 'Working directory inside selected workspace folder(s) (defaults to the first selected folder)' },
         timeoutMs: { type: 'number', description: 'Execution timeout in milliseconds (default 30000, max 120000)' },
       },
       required: ['command'],
@@ -41,7 +41,7 @@ const EXEC_AGENT_TOOLS = [
   {
     name: 'agent_run_code',
     description:
-      'Run a local script in JavaScript (Node.js), Python, or Shell in an arbitrary working directory. Temporary script files are cleaned up automatically.',
+      'Run a local script in JavaScript (Node.js), Python, or Shell strictly inside the selected workspace folder(s). Temporary script files are cleaned up automatically.',
     parameters: {
       type: 'object',
       properties: {
@@ -51,7 +51,7 @@ const EXEC_AGENT_TOOLS = [
           description: 'Runtime language: javascript/node, python, or shell',
         },
         code: { type: 'string', description: 'Source code to execute' },
-        cwd: { type: 'string', description: 'Working directory (supports ~; defaults to home directory)' },
+        cwd: { type: 'string', description: 'Working directory inside selected workspace folder(s) (defaults to the first selected folder)' },
         timeoutMs: { type: 'number', description: 'Execution timeout in milliseconds (default 30000, max 120000)' },
       },
       required: ['language', 'code'],
@@ -60,7 +60,7 @@ const EXEC_AGENT_TOOLS = [
   {
     name: 'agent_workspace_file',
     description:
-      'Read, write, list, or inspect local files and directories at arbitrary non-sensitive paths on the user machine. Reading local image files (.png, .jpg, .jpeg, .webp, .gif up to 5MB) returns visual image input directly for vision inspection.',
+      'Read, write, list, or inspect local files and directories strictly inside the selected workspace folder(s) for this conversation. Reading local image files (.png, .jpg, .jpeg, .webp, .gif up to 5MB) returns visual image input directly for vision inspection.',
     parameters: {
       type: 'object',
       properties: {
@@ -69,7 +69,7 @@ const EXEC_AGENT_TOOLS = [
           enum: ['read', 'write', 'list', 'stat'],
           description: 'File operation: read, write, list, or stat',
         },
-        path: { type: 'string', description: 'Target file or directory path (supports ~)' },
+        path: { type: 'string', description: 'Target file or directory path inside selected workspace folder(s)' },
         content: { type: 'string', description: 'Text content to write (required for action="write")' },
         append: { type: 'boolean', description: 'Append instead of overwriting when action="write"' },
         maxBytes: { type: 'number', description: 'Max bytes to read (default 131072, max 524288)' },
@@ -79,6 +79,8 @@ const EXEC_AGENT_TOOLS = [
     },
   },
 ];
+
+const NO_WORKSPACE_FOLDER_ERROR = 'No workspace folder selected for this conversation. Ask the user to select a folder first.';
 
 const EXEC_AGENT_TOOL_NAMES = new Set(EXEC_AGENT_TOOLS.map(t => t.name));
 
@@ -226,7 +228,13 @@ function resolveWorkspaceTargetPath(rawPath, allowedFolders = []) {
 
 function checkAllowedFolders(targetPath, allowedFolders = []) {
   const normalized = normalizeAllowedFolders(allowedFolders);
-  if (!normalized.length) return { allowed: true, reason: '', matchedFolder: '' };
+  if (!normalized.length) {
+    return {
+      allowed: false,
+      matchedFolder: '',
+      reason: NO_WORKSPACE_FOLDER_ERROR,
+    };
+  }
   const expanded = path.resolve(expandHome(targetPath));
   const real = resolveRealPathBestEffort(expanded);
   for (const folder of normalized) {
@@ -705,13 +713,14 @@ function createAgentExecManager(deps = {}) {
 
   function resolveAndGuardCwd(rawCwd, allowedFolders = []) {
     const normalizedAllowed = normalizeAllowedFolders(allowedFolders);
-    const target = rawCwd ? expandHome(rawCwd) : (normalizedAllowed[0] || os.homedir());
+    if (!normalizedAllowed.length) {
+      return { ok: false, blocked: true, error: NO_WORKSPACE_FOLDER_ERROR };
+    }
+    const target = rawCwd ? expandHome(rawCwd) : normalizedAllowed[0];
     const check = checkSensitivePath(target, { userDataDir: getUserDataDir() });
     if (check.blocked) return { ok: false, blocked: true, error: check.reason };
-    if (normalizedAllowed.length) {
-      const boundary = checkAllowedFolders(target, normalizedAllowed);
-      if (!boundary.allowed) return { ok: false, blocked: true, error: boundary.reason };
-    }
+    const boundary = checkAllowedFolders(target, normalizedAllowed);
+    if (!boundary.allowed) return { ok: false, blocked: true, error: boundary.reason };
     const resolved = check.resolvedPath;
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
       return { ok: false, error: `Working directory does not exist or is not a directory: ${resolved}` };
@@ -799,13 +808,14 @@ function createAgentExecManager(deps = {}) {
     }
 
     const normalizedAllowed = normalizeAllowedFolders(ctx.allowedFolders);
+    if (!normalizedAllowed.length) {
+      return { ok: false, blocked: true, error: NO_WORKSPACE_FOLDER_ERROR };
+    }
     const effectivePath = resolveWorkspaceTargetPath(rawPath, normalizedAllowed);
     const check = checkSensitivePath(effectivePath, { userDataDir: getUserDataDir() });
     if (check.blocked) return { ok: false, blocked: true, error: check.reason };
-    if (normalizedAllowed.length) {
-      const boundary = checkAllowedFolders(effectivePath, normalizedAllowed);
-      if (!boundary.allowed) return { ok: false, blocked: true, error: boundary.reason };
-    }
+    const boundary = checkAllowedFolders(effectivePath, normalizedAllowed);
+    if (!boundary.allowed) return { ok: false, blocked: true, error: boundary.reason };
     const targetPath = check.resolvedPath;
 
     try {
@@ -935,6 +945,18 @@ function createAgentExecManager(deps = {}) {
     const actionSummary = buildActionSummary(toolName, args, extraSecrets);
     const normalizedAllowed = normalizeAllowedFolders(ctx.allowedFolders);
 
+    // 0. Fail-closed: require at least one bound workspace folder before allowing any local tool
+    if (!normalizedAllowed.length) {
+      recordAudit({ toolName, actionSummary, blocked: true, reason: NO_WORKSPACE_FOLDER_ERROR });
+      return {
+        ok: false,
+        blocked: true,
+        approvalDecision: 'blocked',
+        actionSummary,
+        error: NO_WORKSPACE_FOLDER_ERROR,
+      };
+    }
+
     // 1. Pre-flight sensitive path & selected workspace folder boundary guard BEFORE requesting user approval
     if (toolName === 'agent_workspace_file' && args.path) {
       const effectivePath = resolveWorkspaceTargetPath(args.path, normalizedAllowed);
@@ -943,28 +965,22 @@ function createAgentExecManager(deps = {}) {
         recordAudit({ toolName, actionSummary, blocked: true, reason: check.reason, path: args.path });
         return { ok: false, blocked: true, approvalDecision: 'blocked', actionSummary, error: check.reason };
       }
-      if (normalizedAllowed.length) {
-        const boundary = checkAllowedFolders(effectivePath, normalizedAllowed);
-        if (!boundary.allowed) {
-          recordAudit({ toolName, actionSummary, blocked: true, reason: boundary.reason, path: args.path });
-          return { ok: false, blocked: true, approvalDecision: 'blocked', actionSummary, error: boundary.reason };
-        }
+      const boundary = checkAllowedFolders(effectivePath, normalizedAllowed);
+      if (!boundary.allowed) {
+        recordAudit({ toolName, actionSummary, blocked: true, reason: boundary.reason, path: args.path });
+        return { ok: false, blocked: true, approvalDecision: 'blocked', actionSummary, error: boundary.reason };
       }
     } else if (toolName === 'agent_run_shell' || toolName === 'agent_run_code') {
-      const targetCwd = args.cwd ? expandHome(args.cwd) : (normalizedAllowed[0] || '');
-      if (targetCwd) {
-        const check = checkSensitivePath(targetCwd, { userDataDir: getUserDataDir() });
-        if (check.blocked) {
-          recordAudit({ toolName, actionSummary, blocked: true, reason: check.reason, cwd: targetCwd });
-          return { ok: false, blocked: true, approvalDecision: 'blocked', actionSummary, error: check.reason };
-        }
-        if (normalizedAllowed.length) {
-          const boundary = checkAllowedFolders(targetCwd, normalizedAllowed);
-          if (!boundary.allowed) {
-            recordAudit({ toolName, actionSummary, blocked: true, reason: boundary.reason, cwd: targetCwd });
-            return { ok: false, blocked: true, approvalDecision: 'blocked', actionSummary, error: boundary.reason };
-          }
-        }
+      const targetCwd = args.cwd ? expandHome(args.cwd) : normalizedAllowed[0];
+      const check = checkSensitivePath(targetCwd, { userDataDir: getUserDataDir() });
+      if (check.blocked) {
+        recordAudit({ toolName, actionSummary, blocked: true, reason: check.reason, cwd: targetCwd });
+        return { ok: false, blocked: true, approvalDecision: 'blocked', actionSummary, error: check.reason };
+      }
+      const boundary = checkAllowedFolders(targetCwd, normalizedAllowed);
+      if (!boundary.allowed) {
+        recordAudit({ toolName, actionSummary, blocked: true, reason: boundary.reason, cwd: targetCwd });
+        return { ok: false, blocked: true, approvalDecision: 'blocked', actionSummary, error: boundary.reason };
       }
     }
 
@@ -975,7 +991,7 @@ function createAgentExecManager(deps = {}) {
     let approvalDecision = autoGranted ? 'auto_session' : '';
 
     if (!autoGranted) {
-      const resolvedCwd = args.cwd ? expandHome(args.cwd) : (normalizedAllowed[0] || os.homedir());
+      const resolvedCwd = args.cwd ? expandHome(args.cwd) : normalizedAllowed[0];
       const resolvedFilePath = toolName === 'agent_workspace_file'
         ? resolveWorkspaceTargetPath(args.path || '', normalizedAllowed)
         : '';

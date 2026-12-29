@@ -59,6 +59,8 @@
 1. Open the **Releases** tab on the [Panvo GitHub repository](https://github.com/qingxingLi/panvo) and download the installer (**`Panvo-Setup-*-win-x64.exe`** / **`arm64`**) or portable archive (**`.zip`**) along with its `.sha256` checksum.
 2. Run the installer (or extract the portable ZIP) and launch **Panvo**. *(On first launch, Windows SmartScreen may show an unsigned-app notice; click **More info → Run anyway**.)*
 
+> **Platform parity note (Voice STT)**: macOS ships a native `SFSpeechRecognizer` helper with low-latency streaming partials, live RMS metering, and warm `AVAudioEngine` keep-alive. On Windows, the built-in system fallback uses `System.Speech` (SAPI 5 desktop dictation via `RecognizeAsync`), whose accuracy, latency, and streaming granularity are noticeably weaker than macOS; for the best voice experience on Windows, configure a Cloud STT key (e.g. OpenAI / Fish) in AI Settings so Panvo automatically uses Cloud STT instead of `System.Speech`.
+
 ### First Launch (No Apple Developer Certificate — How to Open)
 
 > **Important**: Panvo is an independent personal project (source-available, free for personal & non-commercial use) and is currently distributed **without an Apple Developer ID certificate or Apple notarization** (signed ad-hoc). On first launch, macOS Gatekeeper will block it with a warning such as *"Apple could not verify Panvo.app"* or *"Panvo.app is damaged and can't be opened"* — this is normal for unsigned/ad-hoc macOS builds and does **not** mean the file is corrupted.

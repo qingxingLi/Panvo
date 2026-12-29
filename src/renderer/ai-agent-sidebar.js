@@ -211,7 +211,6 @@
 
   function renderDesktopPill() {
     syncOrbVoiceState(true);
-    document.querySelector('#at-ai-agent')?.classList.toggle('active', state.enabled);
   }
 
   function getHost() {
@@ -855,11 +854,13 @@
       const folders = Array.isArray(state.workspaceFolders) ? state.workspaceFolders : [];
       folderBtn.classList.toggle('active', folders.length > 0);
       const lbl = folderBtn.querySelector('.ag-folder-btn-lbl');
-      if (lbl) {
+      const lblTxt = lbl?.querySelector('.ag-folder-btn-lbl-txt');
+      if (lbl && lblTxt) {
         const base = (p) => window.PanvoAgentInputs?.folderBasenameFromPath?.(p) || p;
-        if (!folders.length) lbl.textContent = tr('agent.folderBtn');
-        else if (folders.length === 1) lbl.textContent = base(folders[0]);
-        else lbl.textContent = `${base(folders[0])} +${folders.length - 1}`;
+        if (!folders.length) lblTxt.textContent = tr('agent.folderBtn');
+        else if (folders.length === 1) lblTxt.textContent = base(folders[0]);
+        else lblTxt.textContent = `${base(folders[0])} +${folders.length - 1}`;
+        requestAnimationFrame(syncFolderLabelOverflow);
       }
       folderBtn.title = folders.length
         ? `${tr('agent.folderCountTitle', { count: folders.length })}\n${folders.join('\n')}`
@@ -1366,8 +1367,30 @@
     }
   }
 
+  let folderPickerRef = null;
+
+  function syncFolderLabelOverflow() {
+    const host = getHost();
+    const lbl = host?.querySelector('#ag-folder-btn .ag-folder-btn-lbl');
+    const lblTxt = lbl?.querySelector('.ag-folder-btn-lbl-txt');
+    if (!lbl || !lblTxt) return;
+    const dist = Math.ceil(lblTxt.scrollWidth - lbl.clientWidth);
+    const isOver = dist > 1;
+    lbl.classList.toggle('overflow', isOver);
+    if (isOver) {
+      const shift = dist + 6;
+      const dur = Math.max(3.2, Math.min(12, shift / 28 + 1.8));
+      lbl.style.setProperty('--marquee-dist', shift + 'px');
+      lbl.style.setProperty('--marquee-dur', dur.toFixed(2) + 's');
+    } else {
+      lbl.style.removeProperty('--marquee-dist');
+      lbl.style.removeProperty('--marquee-dur');
+    }
+  }
+
   function startNewChat() {
     if (state.running) return;
+    folderPickerRef?.close?.();
     state.currentSessionId = '';
     state.messages = [];
     state.openStepsMap = {};
@@ -1457,7 +1480,7 @@
                 <div class="ag-upload-pop" id="ag-page-picker-pop" style="width:260px;max-width:100%;left:0;right:auto;padding:6px;"></div>
               </div>
               <div class="ag-folder-picker-wrap">
-                <button type="button" class="ag-tool-btn ag-float-pill ag-folder-pill" id="ag-folder-btn" title="${escHtml(tr('agent.folderBtnTitle'))}">${U.uiIcon('folder')}<span class="ag-folder-btn-lbl">${escHtml(tr('agent.folderBtn'))}</span><span class="ag-folder-btn-chev">${U.uiIcon('chevronDown')}</span></button>
+                <button type="button" class="ag-tool-btn ag-float-pill ag-folder-pill" id="ag-folder-btn" title="${escHtml(tr('agent.folderBtnTitle'))}">${U.uiIcon('folder')}<span class="ag-folder-btn-lbl"><span class="ag-folder-btn-lbl-txt">${escHtml(tr('agent.folderBtn'))}</span></span><span class="ag-folder-btn-chev">${U.uiIcon('chevronDown')}</span></button>
                 <div class="ag-folder-pop" id="ag-folder-picker-pop"></div>
               </div>
             </div>
@@ -1640,6 +1663,7 @@
         return null;
       });
       if (res?.ok && res.session) {
+        folderPickerRef?.close?.();
         state.currentSessionId = res.session.id;
         state.messages = Array.isArray(res.session.messages) ? res.session.messages : [];
         syncWorkspaceFolders(Array.isArray(res.session.workspaceFolders) ? res.session.workspaceFolders : [], false);
@@ -1863,6 +1887,8 @@
       },
       onToast: (msg) => { if (typeof toast === 'function') toast(msg); },
     });
+    folderPickerRef = folderPicker;
+    window.addEventListener('resize', syncFolderLabelOverflow);
 
     const slashCtrl = window.PanvoAgentSlash?.createSlashController({
       input,
@@ -2624,7 +2650,13 @@
     });
     getHost()?.querySelector('#ag-call-mute-btn')?.addEventListener('click', () => voiceCtrl?.toggleMute?.());
     getHost()?.querySelector('#ag-call-hangup-btn')?.addEventListener('click', () => voiceCtrl?.stopAll?.());
-    getHost()?.querySelector('#ag-call-interrupt-btn')?.addEventListener('click', () => voiceCtrl?.interruptNow?.());
+    getHost()?.querySelector('#ag-call-interrupt-btn')?.addEventListener('click', () => {
+      const handled = voiceCtrl?.interruptNow?.();
+      if (!handled) {
+        voiceCtrl?.stopSpeaking?.();
+        if (state.running) handleSendOrStop({ forceStop: true });
+      }
+    });
     window.addEventListener('beforeunload', () => voiceCtrl?.stopAll?.());
     let initialized = false;
     const syncOnce = async () => {
@@ -2676,6 +2708,13 @@
         }
         refreshModels().catch(() => {});
       });
+    });
+    api.onAgentInjectQuote?.((payload) => {
+      const text = String(payload?.text || '').replace(/\s*\r?\n\s*/g, ' ').trim().slice(0, 2000);
+      if (!text) return;
+      state.quotedText = text;
+      renderSenderArea();
+      setTimeout(() => getHost()?.querySelector('#ag-input')?.focus(), 80);
     });
   }
 

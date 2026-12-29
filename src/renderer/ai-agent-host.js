@@ -29,7 +29,6 @@
     if (res?.config) {
       hostState.config = res.config;
       hostState.enabled = res.config.enabled !== false;
-      document.querySelector('#at-ai-agent')?.classList.toggle('active', hostState.enabled);
     }
     return hostState.config;
   }
@@ -48,7 +47,6 @@
     api.onAgentHostState?.((st) => {
       hostState.enabled = Boolean(st?.enabled);
       hostState.open = Boolean(st?.open);
-      document.querySelector('#at-ai-agent')?.classList.toggle('active', hostState.enabled);
     });
     api.onAgentOpenSettings?.(() => openAgentSettings());
     api.onAgentNotifyReply?.(() => {

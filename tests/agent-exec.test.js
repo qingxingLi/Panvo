@@ -112,6 +112,7 @@ test('execManager: allow_once, allow_session scoping, deny, and high-risk protec
     const pDeny = mgr.executeTool('agent_run_shell', { command: 'echo should_not_run', cwd: tmp }, {
       sessionId: 'sess-1',
       runId: 'run-1',
+      allowedFolders: [tmp],
     });
     const req1 = events.find(e => e.type === 'exec_approval_requested');
     assert.ok(req1 && req1.approvalId);
@@ -126,6 +127,7 @@ test('execManager: allow_once, allow_session scoping, deny, and high-risk protec
     const pOnce = mgr.executeTool('agent_run_shell', { command: 'echo once_ok', cwd: tmp }, {
       sessionId: 'sess-1',
       runId: 'run-2',
+      allowedFolders: [tmp],
     });
     const req2 = events.find(e => e.type === 'exec_approval_requested');
     assert.ok(req2);
@@ -139,6 +141,7 @@ test('execManager: allow_once, allow_session scoping, deny, and high-risk protec
     const pSessA = mgr.executeTool('agent_run_shell', { command: 'echo sess_a1', cwd: tmp }, {
       sessionId: 'sess-1',
       runId: 'run-3',
+      allowedFolders: [tmp],
     });
     const req3 = events.find(e => e.type === 'exec_approval_requested');
     assert.ok(req3);
@@ -152,6 +155,7 @@ test('execManager: allow_once, allow_session scoping, deny, and high-risk protec
     const outSessA2 = await mgr.executeTool('agent_run_shell', { command: 'echo sess_a2', cwd: tmp }, {
       sessionId: 'sess-1',
       runId: 'run-4',
+      allowedFolders: [tmp],
     });
     assert.equal(outSessA2.ok, true);
     assert.match(outSessA2.stdout, /sess_a2/);
@@ -162,6 +166,7 @@ test('execManager: allow_once, allow_session scoping, deny, and high-risk protec
     const pHigh = mgr.executeTool('agent_run_shell', { command: 'rm -rf ' + path.join(tmp, 'nonexistent'), cwd: tmp }, {
       sessionId: 'sess-1',
       runId: 'run-5',
+      allowedFolders: [tmp],
     });
     const reqHigh = events.find(e => e.type === 'exec_approval_requested');
     assert.ok(reqHigh, 'High-risk command must still request approval');
@@ -177,6 +182,7 @@ test('execManager: allow_once, allow_session scoping, deny, and high-risk protec
     const pSessB = mgr.executeTool('agent_run_shell', { command: 'echo sess_b', cwd: tmp }, {
       sessionId: 'sess-2',
       runId: 'run-6',
+      allowedFolders: [tmp],
     });
     const reqB = events.find(e => e.type === 'exec_approval_requested');
     assert.ok(reqB, 'Different session must not inherit grants');
@@ -189,6 +195,7 @@ test('execManager: allow_once, allow_session scoping, deny, and high-risk protec
     const pAfterClear = mgr.executeTool('agent_run_shell', { command: 'echo after_clear', cwd: tmp }, {
       sessionId: 'sess-1',
       runId: 'run-7',
+      allowedFolders: [tmp],
     });
     const reqClear = events.find(e => e.type === 'exec_approval_requested');
     assert.ok(reqClear, 'Cleared session must prompt again');
@@ -217,7 +224,7 @@ test('execManager: agent_run_code (javascript) and agent_workspace_file (write/r
       language: 'javascript',
       code: 'console.log(21 * 2);',
       cwd: tmp,
-    }, { sessionId: 's-code', runId: 'r-code' });
+    }, { sessionId: 's-code', runId: 'r-code', allowedFolders: [tmp] });
     assert.equal(codeOut.ok, true);
     assert.match(codeOut.stdout, /42/);
 
@@ -226,27 +233,27 @@ test('execManager: agent_run_code (javascript) and agent_workspace_file (write/r
       action: 'write',
       path: targetFile,
       content: 'hello panvo',
-    }, { sessionId: 's-file', runId: 'r-file-1' });
+    }, { sessionId: 's-file', runId: 'r-file-1', allowedFolders: [tmp] });
     assert.equal(writeOut.ok, true);
 
     const readOut = await mgr.executeTool('agent_workspace_file', {
       action: 'read',
       path: targetFile,
-    }, { sessionId: 's-file', runId: 'r-file-2' });
+    }, { sessionId: 's-file', runId: 'r-file-2', allowedFolders: [tmp] });
     assert.equal(readOut.ok, true);
     assert.equal(readOut.content, 'hello panvo');
 
     const statOut = await mgr.executeTool('agent_workspace_file', {
       action: 'stat',
       path: targetFile,
-    }, { sessionId: 's-file', runId: 'r-file-3' });
+    }, { sessionId: 's-file', runId: 'r-file-3', allowedFolders: [tmp] });
     assert.equal(statOut.ok, true);
     assert.equal(statOut.isFile, true);
 
     const listOut = await mgr.executeTool('agent_workspace_file', {
       action: 'list',
       path: path.join(tmp, 'sub'),
-    }, { sessionId: 's-file', runId: 'r-file-4' });
+    }, { sessionId: 's-file', runId: 'r-file-4', allowedFolders: [tmp] });
     assert.equal(listOut.ok, true);
     assert.ok(listOut.entries.some(e => e.name === 'hello.txt'));
 
@@ -254,7 +261,7 @@ test('execManager: agent_run_code (javascript) and agent_workspace_file (write/r
     const blockedOut = await mgr.executeTool('agent_workspace_file', {
       action: 'read',
       path: '~/.ssh/id_rsa',
-    }, { sessionId: 's-file', runId: 'r-file-5' });
+    }, { sessionId: 's-file', runId: 'r-file-5', allowedFolders: [tmp] });
     assert.equal(blockedOut.ok, false);
     assert.match(blockedOut.error || '', /blocked|sensitive/i);
   } finally {
@@ -274,6 +281,7 @@ test('execManager: cancelPendingForRun unblocks waiting approvals cleanly', asyn
     const p = mgr.executeTool('agent_run_shell', { command: 'echo pending', cwd: tmp }, {
       sessionId: 's-cancel',
       runId: 'r-cancel-1',
+      allowedFolders: [tmp],
     });
     assert.ok(events.some(e => e.type === 'exec_approval_requested'));
     mgr.cancelPendingForRun('r-cancel-1');
@@ -286,8 +294,10 @@ test('execManager: cancelPendingForRun unblocks waiting approvals cleanly', asyn
   }
 });
 
-test('orchestrator gates EXEC_AGENT_TOOLS strictly on localExecEnabled', async () => {
+test('orchestrator gates EXEC_AGENT_TOOLS strictly on localExecEnabled AND bound workspaceFolders', async () => {
+  const tmp = makeTempDir('panvo-orch-gate-');
   const seenToolLists = [];
+  const seenSystemPrompts = [];
   let internalCallArgs = null;
 
   let localExecEnabled = false;
@@ -304,10 +314,11 @@ test('orchestrator gates EXEC_AGENT_TOOLS strictly on localExecEnabled', async (
       internalCallArgs = { name, args, ctx };
       return { ok: true, stdout: 'hi\n', exitCode: 0 };
     },
-    streamImpl: async ({ tools, onDelta }) => {
+    streamImpl: async ({ messages, tools, onDelta }) => {
       const names = (tools || []).map(t => t.function?.name).filter(Boolean);
       seenToolLists.push(names);
-      if (seenToolLists.length === 2 && names.includes('agent_run_shell')) {
+      seenSystemPrompts.push(String(messages?.[0]?.content || ''));
+      if (seenToolLists.length === 3 && names.includes('agent_run_shell')) {
         return {
           content: '',
           toolCalls: [{ id: 'call_exec_1', name: 'agent_run_shell', args: { command: 'echo hi' } }],
@@ -318,24 +329,36 @@ test('orchestrator gates EXEC_AGENT_TOOLS strictly on localExecEnabled', async (
     },
   });
 
-  // 1. Disabled by default: EXEC_AGENT_TOOLS must not be sent
-  await orch.runTurn({ runId: 'r1', sessionId: 's1', userMessage: 'hello', historyMessages: [] });
-  for (const name of EXEC_AGENT_TOOL_NAMES) {
-    assert.equal(seenToolLists[0].includes(name), false);
-  }
+  try {
+    // 1. Disabled by default: EXEC_AGENT_TOOLS must not be sent
+    await orch.runTurn({ runId: 'r1', sessionId: 's1', userMessage: 'hello', historyMessages: [], workspaceFolders: [tmp] });
+    for (const name of EXEC_AGENT_TOOL_NAMES) {
+      assert.equal(seenToolLists[0].includes(name), false);
+    }
 
-  // 2. Enabled: EXEC_AGENT_TOOLS must be sent and routed with sessionId/runId/signal
-  localExecEnabled = true;
-  const res = await orch.runTurn({ runId: 'r2', sessionId: 's2', userMessage: 'run echo hi', historyMessages: [] });
-  assert.equal(res.ok, true);
-  assert.equal(EXEC_AGENT_TOOLS.length, 3);
-  for (const name of EXEC_AGENT_TOOL_NAMES) {
-    assert.equal(seenToolLists[1].includes(name), true);
+    // 2. Enabled, but NO folder selected for this conversation: EXEC_AGENT_TOOLS must STILL not be sent (fail-closed)
+    localExecEnabled = true;
+    await orch.runTurn({ runId: 'r2', sessionId: 's2', userMessage: 'list downloads', historyMessages: [], workspaceFolders: [] });
+    for (const name of EXEC_AGENT_TOOL_NAMES) {
+      assert.equal(seenToolLists[1].includes(name), false);
+    }
+    assert.ok(seenSystemPrompts[1].includes('[Local Execution — No Folder Selected]'));
+
+    // 3. Enabled AND folder selected: EXEC_AGENT_TOOLS must be sent and routed with sessionId/runId/signal/allowedFolders
+    const res = await orch.runTurn({ runId: 'r3', sessionId: 's3', userMessage: 'run echo hi', historyMessages: [], workspaceFolders: [tmp] });
+    assert.equal(res.ok, true);
+    assert.equal(EXEC_AGENT_TOOLS.length, 3);
+    for (const name of EXEC_AGENT_TOOL_NAMES) {
+      assert.equal(seenToolLists[2].includes(name), true);
+    }
+    assert.equal(internalCallArgs?.name, 'agent_run_shell');
+    assert.equal(internalCallArgs?.ctx?.sessionId, 's3');
+    assert.equal(internalCallArgs?.ctx?.runId, 'r3');
+    assert.deepEqual(internalCallArgs?.ctx?.allowedFolders, [tmp]);
+    assert.ok(internalCallArgs?.ctx?.signal);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
-  assert.equal(internalCallArgs?.name, 'agent_run_shell');
-  assert.equal(internalCallArgs?.ctx?.sessionId, 's2');
-  assert.equal(internalCallArgs?.ctx?.runId, 'r2');
-  assert.ok(internalCallArgs?.ctx?.signal);
 });
 
 test('execManager: allowedFolders scopes default cwd, relative workspace paths, multi-folder access, and blocks outside/symlink escapes pre-flight', async () => {
@@ -364,8 +387,31 @@ test('execManager: allowedFolders scopes default cwd, relative workspace paths, 
     // Direct helper checks
     assert.equal(isPathInside(path.join(dirA, 'foo.txt'), dirA), true);
     assert.equal(isPathInside(outside, dirA), false);
+    assert.equal(checkAllowedFolders(path.join(dirA, 'foo.txt'), []).allowed, false);
     assert.equal(checkAllowedFolders(path.join(dirB, 'sub', 'a.txt'), allowed).allowed, true);
     assert.equal(checkAllowedFolders(path.join(outside, 'secret.txt'), allowed).allowed, false);
+
+    // 0. Empty allowedFolders blocks pre-flight without emitting approval request
+    events.length = 0;
+    const noFolderShell = await mgr.executeTool('agent_run_shell', { command: 'pwd' }, {
+      sessionId: 's-scope',
+      runId: 'r-scope-0a',
+      allowedFolders: [],
+    });
+    assert.equal(noFolderShell.ok, false);
+    assert.equal(noFolderShell.blocked, true);
+    assert.match(noFolderShell.error || '', /No workspace folder selected/i);
+    const noFolderFile = await mgr.executeTool('agent_workspace_file', {
+      action: 'list',
+      path: dirA,
+    }, {
+      sessionId: 's-scope',
+      runId: 'r-scope-0b',
+      allowedFolders: [],
+    });
+    assert.equal(noFolderFile.ok, false);
+    assert.equal(noFolderFile.blocked, true);
+    assert.equal(events.filter((e) => e.type === 'exec_approval_requested').length, 0);
 
     // 1. Omitted cwd defaults to allowedFolders[0] (dirA) both in approval payload and execution
     events.length = 0;

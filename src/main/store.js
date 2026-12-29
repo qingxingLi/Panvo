@@ -116,6 +116,8 @@ function initStore(ctx) {
     try { ctx.store = JSON.parse(fs.readFileSync(ctx.dataFile(), 'utf8')); } catch { ctx.store = null; }
     if (!ctx.store) ctx.store = { bookmarks: defaultBookmarks(), history: [], downloads: [], settings: { search: 'bing', theme: 'system', bingIdx: 0, dockSize: 54, permissionsAllow: true, iconStyle: 'adaptive', weatherCity: '' }, dockPins: [], trash: [], sitePrefs: {}, chromeExtensions: [], widgets: null, todos: [], gridLayout: {} };
     ctx.store.trash = ctx.store.trash || []; ctx.store.dockPins = ctx.store.dockPins || [];
+    ctx.store.sysDockHidden = Array.isArray(ctx.store.sysDockHidden) ? ctx.store.sysDockHidden.filter(id => id !== 'downloads' && id !== 'trash') : [];
+    ctx.store.sysDesktop = Array.isArray(ctx.store.sysDesktop) ? ctx.store.sysDesktop : [];
     ctx.store.downloads = Array.isArray(ctx.store.downloads) ? ctx.store.downloads : [];
     ctx.store.downloads.forEach(d => {
       if (d && (d.state === 'progressing' || d.state === 'paused')) {

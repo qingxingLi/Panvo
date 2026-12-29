@@ -598,7 +598,9 @@ function starWindow(id){
     save();renderDesktop();renderDock();syncWebWindows();toast(t('winPop.toast.unstarred'));
     return;
   }
-  store.bookmarks.push({id:'b'+Date.now(),title:st.title||st.url,url:st.url,onDesktop:true,addedAt:Date.now()});
+  const bm={id:'b'+Date.now(),title:st.title||st.url,url:st.url,onDesktop:true,addedAt:Date.now()};
+  if(typeof editBookmark==='function'){editBookmark(bm,true,{star:true});return;}
+  store.bookmarks.push(bm);
   save();renderDesktop();renderDock();syncWebWindows();toast(t('winPop.toast.starred'));
 }
 

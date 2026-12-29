@@ -29,26 +29,58 @@ function resolveMacHelperPath(baseDir = __dirname) {
   return '';
 }
 
+const MAX_STDOUT_BUF_CHARS = 64 * 1024;
+
 function buildWindowsSpeechScript(locale) {
   const culture = normalizeSpeechLocale(locale);
   return [
     '$ErrorActionPreference = "Stop"',
+    '$rec = $null',
     'try {',
     '  Add-Type -AssemblyName System.Speech',
     `  $ci = New-Object System.Globalization.CultureInfo("${culture}")`,
     '  try { $rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine($ci) } catch { $rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine }',
     '  $rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))',
+    '  try { $rec.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(600) } catch {}',
+    '  try { $rec.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromMilliseconds(800) } catch {}',
     '  $rec.SetInputToDefaultAudioDevice()',
     '  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+    '  Register-ObjectEvent -InputObject $rec -EventName SpeechHypothesized -SourceIdentifier "PanvoHyp" | Out-Null',
+    '  Register-ObjectEvent -InputObject $rec -EventName SpeechRecognized -SourceIdentifier "PanvoRec" | Out-Null',
+    '  Register-ObjectEvent -InputObject $rec -EventName RecognizeCompleted -SourceIdentifier "PanvoDone" | Out-Null',
+    '  $rec.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)',
     '  $ready = @{ type = "ready"; locale = $rec.RecognizerInfo.Culture.Name } | ConvertTo-Json -Compress',
     '  Write-Output $ready',
     '  [Console]::Out.Flush()',
     '  while ($true) {',
-    '    $res = $rec.Recognize((New-Object TimeSpan(0,0,12)))',
-    '    if ($res -ne $null -and $res.Text) {',
-    '      $ev = @{ type = "partial"; text = $res.Text } | ConvertTo-Json -Compress',
-    '      Write-Output $ev',
-    '      [Console]::Out.Flush()',
+    '    $evt = Wait-Event -Timeout 1',
+    '    if ($null -eq $evt) { continue }',
+    '    try {',
+    '      $src = $evt.SourceIdentifier',
+    '      if ($src -eq "PanvoHyp") {',
+    '        $txt = $evt.SourceEventArgs.Result.Text',
+    '        if ($txt) {',
+    '          $ev = @{ type = "partial"; text = $txt } | ConvertTo-Json -Compress',
+    '          Write-Output $ev',
+    '          [Console]::Out.Flush()',
+    '        }',
+    '      } elseif ($src -eq "PanvoRec") {',
+    '        $txt = $evt.SourceEventArgs.Result.Text',
+    '        if ($txt) {',
+    '          $ev = @{ type = "final"; text = $txt } | ConvertTo-Json -Compress',
+    '          Write-Output $ev',
+    '          [Console]::Out.Flush()',
+    '        }',
+    '      } elseif ($src -eq "PanvoDone") {',
+    '        if ($evt.SourceEventArgs.Error) {',
+    '          $err = @{ type = "error"; code = "recognition_error"; message = $evt.SourceEventArgs.Error.Message } | ConvertTo-Json -Compress',
+    '          Write-Output $err',
+    '          [Console]::Out.Flush()',
+    '          break',
+    '        }',
+    '      }',
+    '    } finally {',
+    '      Remove-Event -EventIdentifier $evt.EventIdentifier -ErrorAction SilentlyContinue',
     '    }',
     '  }',
     '} catch {',
@@ -56,6 +88,14 @@ function buildWindowsSpeechScript(locale) {
     '  Write-Output $err',
     '  [Console]::Out.Flush()',
     '  exit 1',
+    '} finally {',
+    '  try { Unregister-Event -SourceIdentifier "PanvoHyp" -ErrorAction SilentlyContinue } catch {}',
+    '  try { Unregister-Event -SourceIdentifier "PanvoRec" -ErrorAction SilentlyContinue } catch {}',
+    '  try { Unregister-Event -SourceIdentifier "PanvoDone" -ErrorAction SilentlyContinue } catch {}',
+    '  if ($null -ne $rec) {',
+    '    try { $rec.RecognizeAsyncCancel() } catch {}',
+    '    try { $rec.Dispose() } catch {}',
+    '  }',
     '}',
   ].join('\n');
 }
@@ -246,17 +286,45 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
     let maxRms = 0;
     let levelFrames = 0;
     let stderrTail = '';
+    let stdoutOverflow = false;
     console.info(`[agent-voice] start sid=${sid} locale=${locale} engine=${caps.engine} keepAlive=${keepAlive}`);
 
     proc.stdout?.on('data', (chunk) => {
       if (proc !== activeProc) return;
       const curSid = activeSessionId;
-      stdoutBuf += String(chunk || '');
+      let text = String(chunk || '');
+      if (!text) return;
+
+      if (stdoutOverflow) {
+        const nl = text.indexOf('\n');
+        if (nl === -1) return;
+        stdoutOverflow = false;
+        text = text.slice(nl + 1);
+        if (!text) return;
+      }
+
+      if (stdoutBuf.length + text.length > MAX_STDOUT_BUF_CHARS) {
+        const firstNl = text.indexOf('\n');
+        if (firstNl === -1) {
+          console.warn(`[agent-voice] stdout exceeded ${MAX_STDOUT_BUF_CHARS} chars without newline; dropping dirty buffer (sid=${curSid})`);
+          stdoutBuf = '';
+          stdoutOverflow = true;
+          return;
+        }
+        if (stdoutBuf.length + firstNl > MAX_STDOUT_BUF_CHARS) {
+          console.warn(`[agent-voice] stdout line exceeded ${MAX_STDOUT_BUF_CHARS} chars; dropping oversized line (sid=${curSid})`);
+          stdoutBuf = '';
+          text = text.slice(firstNl + 1);
+          if (!text) return;
+        }
+      }
+
+      stdoutBuf += text;
       let nl = stdoutBuf.indexOf('\n');
       while (nl !== -1) {
         const line = stdoutBuf.slice(0, nl).trim();
         stdoutBuf = stdoutBuf.slice(nl + 1);
-        if (line) {
+        if (line && line.length <= MAX_STDOUT_BUF_CHARS) {
           try {
             const ev = JSON.parse(line);
             if (ev && typeof ev === 'object') {
@@ -279,6 +347,11 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
           } catch {}
         }
         nl = stdoutBuf.indexOf('\n');
+      }
+      if (stdoutBuf.length > MAX_STDOUT_BUF_CHARS) {
+        console.warn(`[agent-voice] stdout trailing buffer exceeded ${MAX_STDOUT_BUF_CHARS} chars without newline; dropping dirty buffer (sid=${curSid})`);
+        stdoutBuf = '';
+        stdoutOverflow = true;
       }
     });
 
@@ -349,7 +422,9 @@ function createAgentVoiceManager({ emitEvent = () => {}, platform = process.plat
 }
 
 module.exports = {
+  MAX_STDOUT_BUF_CHARS,
   normalizeSpeechLocale,
   resolveMacHelperPath,
+  buildWindowsSpeechScript,
   createAgentVoiceManager,
 };

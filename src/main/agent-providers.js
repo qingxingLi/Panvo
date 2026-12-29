@@ -102,6 +102,8 @@ const DEFAULT_AGENT_CONFIG = {
   assistantAvatarPoster: '',
   personaPreset: 'balanced',
   customSystemPrompt: '',
+  enabled: true,
+  orbEnabled: true,
   memoryEnabled: true,
   streamingEffect: true,
   autoAttachPage: false,
@@ -196,6 +198,8 @@ function normalizeAgentConfig(raw = {}) {
   const validPersonas = new Set(['balanced', 'researcher', 'coder', 'concise']);
   const personaPreset = validPersonas.has(src.personaPreset) ? src.personaPreset : DEFAULT_AGENT_CONFIG.personaPreset;
   const customSystemPrompt = String(src.customSystemPrompt || '').trim().slice(0, 2000);
+  const enabled = src.enabled !== undefined ? Boolean(src.enabled) : DEFAULT_AGENT_CONFIG.enabled;
+  const orbEnabled = src.orbEnabled !== undefined ? Boolean(src.orbEnabled) : DEFAULT_AGENT_CONFIG.orbEnabled;
   const memoryEnabled = src.memoryEnabled !== undefined ? Boolean(src.memoryEnabled) : DEFAULT_AGENT_CONFIG.memoryEnabled;
   const streamingEffect = src.streamingEffect !== undefined ? Boolean(src.streamingEffect) : DEFAULT_AGENT_CONFIG.streamingEffect;
   const autoAttachPage = src.autoAttachPage !== undefined ? Boolean(src.autoAttachPage) : DEFAULT_AGENT_CONFIG.autoAttachPage;
@@ -246,6 +250,8 @@ function normalizeAgentConfig(raw = {}) {
     assistantAvatarPoster,
     personaPreset,
     customSystemPrompt,
+    enabled,
+    orbEnabled,
     memoryEnabled,
     streamingEffect,
     autoAttachPage,
@@ -284,6 +290,8 @@ function toPublicAgentConfig(raw = {}) {
     assistantAvatarPoster: cfg.assistantAvatarPoster,
     personaPreset: cfg.personaPreset,
     customSystemPrompt: cfg.customSystemPrompt,
+    enabled: cfg.enabled,
+    orbEnabled: cfg.orbEnabled,
     memoryEnabled: cfg.memoryEnabled,
     streamingEffect: cfg.streamingEffect,
     autoAttachPage: cfg.autoAttachPage,

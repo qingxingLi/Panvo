@@ -4,10 +4,11 @@
 // Mirrors Muse's WebContentsView overlay architecture so both the floating AI window
 // and the minimized orb pill float cleanly above full-width live web pages with zero flicker.
 
+const fs = require('node:fs');
 const path = require('node:path');
 let _electron = {};
 try { _electron = require('electron'); } catch {}
-const { WebContentsView, ipcMain, screen } = _electron;
+const { WebContentsView, ipcMain, screen, app } = _electron;
 const { ORB_MARQUEE_CSS, ORB_MARQUEE_SCRIPT, rectsOverlap, clampOrbCoords, startOrbScreenDrag } = require('./orb-shared');
 
 const ORB_W = 108;
@@ -188,7 +189,7 @@ function buildOrbHtml() {
   </body></html>`);
 }
 
-function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
+function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
   let orbView = null;
   let orbVisible = false;
   let orbReady = false;
@@ -197,7 +198,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
   let panelVisible = false;
   let panelReady = false;
   let panelTiled = false;
-  let enabled = true;
+  let enabled = getConfig?.()?.enabled !== false;
   let unreadCount = 0;
   let busy = false;
   let dimmed = false;
@@ -210,6 +211,41 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
   let orbDragged = false;
   let hidePanelTimer = null;
   let lastOpenAt = 0;
+  let pendingQuote = '';
+  const quickAskTplCache = new Map();
+
+  function resolveQuickAskLabel(cfg) {
+    const rawLang = String(ctx.store?.settings?.language || '').trim();
+    const locale = rawLang && rawLang !== 'system' ? rawLang : String(app?.getLocale?.() || 'zh-CN');
+    const low = locale.toLowerCase();
+    let lang = 'zh-CN';
+    if (low.startsWith('zh-tw') || low.startsWith('zh-hk') || low.startsWith('zh-mo') || low.includes('hant')) {
+      lang = 'zh-TW';
+    } else if (low.startsWith('en')) {
+      lang = 'en-US';
+    }
+    let tpl = quickAskTplCache.get(lang);
+    if (!tpl) {
+      try {
+        const raw = fs.readFileSync(path.join(__dirname, '..', 'locales', `${lang}.json`), 'utf8');
+        const parsed = JSON.parse(raw);
+        tpl = String(parsed?.agent?.quickAskPill || '');
+      } catch {
+        tpl = '';
+      }
+      if (!tpl) tpl = lang === 'en-US' ? 'Ask {name}' : (lang === 'zh-TW' ? '問問 {name}' : '问问 {name}');
+      quickAskTplCache.set(lang, tpl);
+    }
+    const name = String(cfg?.assistantName || 'Panvo').trim() || 'Panvo';
+    return tpl.replace(/\{name\}/g, name);
+  }
+
+  function flushPendingQuote() {
+    if (!pendingQuote || !panelReady || !isAlive(panelView)) return;
+    const text = pendingQuote;
+    pendingQuote = '';
+    try { panelView.webContents.send('agent-inject-quote', { text }); } catch {}
+  }
 
   function clearHideTimer() {
     if (hidePanelTimer) {
@@ -427,6 +463,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       console.info('[agent-orb] panelView did-finish-load', { panelVisible, panelTiled });
       if (panelVisible && isAlive(panelView)) {
         try { panelView.webContents.send('agent-panel-sync', { open: true, tiled: panelTiled, anim: 'enter' }); } catch {}
+        flushPendingQuote();
         try { panelView.webContents.focus(); } catch {}
       }
     });
@@ -493,8 +530,9 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
 
   function syncViews() {
     if (!ctx.win || ctx.win.isDestroyed()) return;
+    const orbEnabled = getConfig?.()?.orbEnabled !== false;
     const showPanel = enabled && panelVisible;
-    const showOrb = enabled && !panelVisible;
+    const showOrb = enabled && !panelVisible && orbEnabled;
 
     if (showPanel) {
       clearHideTimer();
@@ -556,11 +594,13 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
     }
     clearHideTimer();
     enabled = true;
+    onSetEnabled?.(true);
     panelVisible = true;
     unreadCount = 0;
     lastOpenAt = Date.now();
     console.info('[agent-orb] openPanel', { enabled, panelVisible });
     syncViews();
+    flushPendingQuote();
     try { panelView?.webContents?.focus(); } catch {}
   }
 
@@ -593,6 +633,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
 
   function closeAll() {
     console.info('[agent-orb] closeAll');
+    onSetEnabled?.(false);
     hidePanelWithAnim(false);
   }
 
@@ -749,10 +790,10 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       activeDragStartBounds = null;
       if (panelView) savePanelBounds(panelView.getBounds());
     } else if (action === 'refresh-config') {
-      pushOrbState();
+      ctx.syncAgentOrb?.();
       try { panelView?.webContents?.send('agent-config-updated'); } catch {}
     } else if (action === 'get-state') {
-      syncViews();
+      ctx.syncAgentOrb?.();
     }
   });
 
@@ -772,6 +813,27 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
       };
     }
     pushOrbState();
+  });
+
+  ipcMain.removeHandler?.('agent:quick-ask-meta');
+  ipcMain.handle?.('agent:quick-ask-meta', () => {
+    const cfg = getConfig?.() || {};
+    return {
+      enabled: cfg.enabled !== false,
+      label: resolveQuickAskLabel(cfg),
+    };
+  });
+
+  ipcMain.on?.('agent:quick-ask', (_e, payload) => {
+    const text = String(payload?.text || '').replace(/\s*\r?\n\s*/g, ' ').trim().slice(0, 2000);
+    if (!text) return;
+    if (isKeyMissing?.()) {
+      try { ctx.sendMain?.('agent-open-settings'); } catch {}
+      return;
+    }
+    pendingQuote = text;
+    openPanel();
+    flushPendingQuote();
   });
 
   ipcMain.on('orb:sys-app-active', (e, active) => {
@@ -814,7 +876,18 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing } = {}) {
   ctx.getAgentPanelWebContents = () => (panelView && panelView.webContents && !panelView.webContents.isDestroyed() ? panelView.webContents : null);
   ctx.openAgentPanel = openPanel;
   ctx.onAgentOrbEvent = onAgentEvent;
-  ctx.syncAgentOrb = () => syncViews();
+  ctx.syncAgentOrb = () => {
+    const nextEnabled = getConfig?.()?.enabled !== false;
+    if (nextEnabled !== enabled) {
+      enabled = nextEnabled;
+      if (!enabled) {
+        stopDragTimer();
+        hidePanelWithAnim(false);
+        return;
+      }
+    }
+    syncViews();
+  };
   ctx.syncAgentUiPrefs = () => {
     try {
       if (isAlive(panelView)) panelView.webContents.send('agent-config-updated');

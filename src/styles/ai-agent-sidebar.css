@@ -2,10 +2,6 @@
 /* Panvo Built-in AI Personal Assistant — Ant Design X (RICH Paradigm) + Traffic-Light Liquid Glass */
 #at-ai-agent{position:relative}
 #at-ai-agent .ag-robot-svg,#at-ai-agent .ag-custom-av-img{width:18px;height:18px;border-radius:5px}
-#app-topbar #at-ai-agent.active{background:rgba(255,255,255,.94);color:var(--acc,#007aff);box-shadow:0 2px 6px rgba(0,0,0,.18),inset 0 1px 0 #fff}
-#app-topbar #at-ai-agent.active:hover{background:#fff}
-body.dark #app-topbar #at-ai-agent.active{background:rgba(255,255,255,.92);color:#007aff;box-shadow:0 2px 8px rgba(0,0,0,.35),inset 0 1px 0 #fff}
-body.dark #app-topbar #at-ai-agent.active:hover{background:#fff}
 
 /* Standalone Native WebContentsView Panel Document */
 html:has(body.ag-panel-doc),body.ag-panel-doc{

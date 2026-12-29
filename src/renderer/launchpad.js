@@ -35,27 +35,48 @@ function lpCustomCats(){
   if(!Array.isArray(store.settings.customCategories))store.settings.customCategories=[];
   return store.settings.customCategories;
 }
-let _storeHostCatMap=null,_storeHostCatLen=-1;
+let _storeHostCatMap=null,_storeRootCatMap=null,_storeHostCatLen=-1;
 function getStoreHostCat(url){
   if(!Array.isArray(storeData)||!url)return '';
-  if(!_storeHostCatMap||_storeHostCatLen!==storeData.length){
-    _storeHostCatMap=new Map();_storeHostCatLen=storeData.length;
-    storeData.forEach(s=>{const h=s?.url?hostKeyOf(s.url):'';if(h&&s.categoryName&&!_storeHostCatMap.has(h))_storeHostCatMap.set(h,s.categoryName)});
+  if(!_storeHostCatMap||!_storeRootCatMap||_storeHostCatLen!==storeData.length){
+    _storeHostCatMap=new Map();_storeRootCatMap=new Map();_storeHostCatLen=storeData.length;
+    storeData.forEach(s=>{
+      if(!s?.url||!s.categoryName)return;
+      const h=hostKeyOf(s.url);
+      if(h&&!_storeHostCatMap.has(h))_storeHostCatMap.set(h,s.categoryName);
+      const r=(typeof rootDomainOf==='function'?rootDomainOf(s.url):'');
+      if(r&&!_storeRootCatMap.has(r))_storeRootCatMap.set(r,s.categoryName);
+    });
   }
   const h=hostKeyOf(url);
-  return h?(_storeHostCatMap.get(h)||''):'';
+  if(h&&_storeHostCatMap.has(h))return _storeHostCatMap.get(h);
+  const r=(typeof rootDomainOf==='function'?rootDomainOf(url):'');
+  if(r&&_storeRootCatMap.has(r))return _storeRootCatMap.get(r);
+  return '';
 }
-function smartClassifyBookmark(b){
-  const text=`${b?.title||''} ${b?.url||''}`;
+function smartClassifyBookmark(b,meta){
+  const storeCat=getStoreHostCat(b?.url);
+  const cls=window.PanvoSiteClassifier;
+  if(cls&&typeof cls.classifySite==='function'){
+    return cls.classifySite({
+      url:b?.url||'',
+      title:b?.title||meta?.title||'',
+      siteName:meta?.siteName||'',
+      description:meta?.description||'',
+      keywords:meta?.keywords||'',
+      ogType:meta?.ogType||'',
+      storeCat,
+    });
+  }
+  const text=`${b?.title||''} ${b?.url||''} ${meta?.description||''} ${meta?.keywords||''}`;
   for(const r of LP_CAT_RULES){if(r.re.test(text))return r.cat}
-  const cn=getStoreHostCat(b?.url);
-  if(cn){
-    if(/AI|开发|编程|设计|代码/i.test(cn))return 'AI 与开发'; // i18n-ignore
-    if(/办公|效率|文档|学习|翻译/i.test(cn))return '效率与办公'; // i18n-ignore
-    if(/影音|视频|音乐|娱乐|游戏|动漫/i.test(cn))return '影音娱乐'; // i18n-ignore
-    if(/搜索|资讯|社区|新闻|阅读/i.test(cn))return '搜索与资讯'; // i18n-ignore
-    if(/购物|生活|出行|电商/i.test(cn))return '购物与生活'; // i18n-ignore
-    if(/云盘|网盘|工具|存储|NAS/i.test(cn))return '云盘与工具'; // i18n-ignore
+  if(storeCat){
+    if(/AI|开发|编程|设计|代码/i.test(storeCat))return 'AI 与开发'; // i18n-ignore
+    if(/办公|效率|文档|学习|翻译/i.test(storeCat))return '效率与办公'; // i18n-ignore
+    if(/影音|视频|音乐|娱乐|游戏|动漫/i.test(storeCat))return '影音娱乐'; // i18n-ignore
+    if(/搜索|资讯|社区|新闻|阅读/i.test(storeCat))return '搜索与资讯'; // i18n-ignore
+    if(/购物|生活|出行|电商/i.test(storeCat))return '购物与生活'; // i18n-ignore
+    if(/云盘|网盘|工具|存储|NAS/i.test(storeCat))return '云盘与工具'; // i18n-ignore
   }
   return '其他'; // i18n-ignore
 }
@@ -318,11 +339,16 @@ function scanLaunchpadDuplicates(){
     else seen.set(norm,b);
   });
   if(!dupIds.length){
-    lpDiagMsg='';lpDiagDeadIds=[];updateLpDiagBar();
-    toast(t('launchpad.health.noDups'));
+    lpDiagDeadIds=[];
+    lpDiagMsg=t('launchpad.health.noDups');
+    updateLpDiagBar();
+    toast(lpDiagMsg);
     return;
   }
-  lpCat='__all__';
+  const hasPubDup=scope.some(b=>dupIds.includes(b.id)&&!b.private);
+  lpCat=hasPubDup?'__all__':(lpPrivacyUnlocked?'__private__':'__all__');
+  const sInp=$('#lp-search');
+  if(sInp&&sInp.value){sInp.value='';sInp.closest('.lg-search')?.classList.remove('hasval');}
   lpSelected=new Set(dupIds);
   lpDiagDeadIds=[];
   lpDiagMsg=t('launchpad.health.dupsDiag',{count:dupIds.length});
@@ -435,16 +461,17 @@ function renderLaunchpadCats(){
     }
   });
 }
+let lpSuppressOverlayClickUntil=0;
 function attachLaunchpadItemDrag(el,b){
   el.addEventListener('pointerdown',e=>{
     if(e.button!==0||e.target.closest('.lp-del,.lp-chk'))return;
     const sx=e.clientX,sy=e.clientY;
-    let canDrag=lpEditMode,active=false,ghost=null,overItem=null,dropAfter=false,overCat=null;
+    let canDrag=lpEditMode,active=false,enteredByPress=false,ghost=null,overItem=null,dropAfter=false,overCat=null;
     const pressT=lpEditMode?null:setTimeout(()=>{
-      canDrag=true;lpDragMoved=true;
+      canDrag=true;enteredByPress=true;lpDragMoved=true;
+      lpSuppressOverlayClickUntil=Date.now()+600;
       setLpEditMode(true);
       toast(t('launchpad.edit.enterHint'));
-      setTimeout(()=>{if(!active)lpDragMoved=false},260);
     },420);
     const clearIndicators=()=>{
       $('#lp-grid')?.querySelectorAll('.lpitem').forEach(x=>x.classList.remove('drop-l','drop-r'));
@@ -501,24 +528,27 @@ function attachLaunchpadItemDrag(el,b){
       el.classList.remove('dragging');
       const dragIds=ghost?._dragIds||[b.id];
       if(ghost){ghost.remove();ghost=null}
-      if(active){
-        if(overCat){
-          moveBookmarksToCategory(dragIds,overCat);
-        }else if(overItem){
-          const dragSet=new Set(dragIds);
-          if(!dragSet.has(overItem)){
-            const moving=store.bookmarks.filter(x=>dragSet.has(x.id));
-            const rest=store.bookmarks.filter(x=>!dragSet.has(x.id));
-            let ti=rest.findIndex(x=>x.id===overItem);
-            if(ti>=0){
-              if(dropAfter)ti++;
-              rest.splice(ti,0,...moving);
-              store.bookmarks=rest;
-              save();renderLaunchpad($('#lp-search')?.value.trim()||'',true);
+      if(active||enteredByPress){
+        lpSuppressOverlayClickUntil=Date.now()+360;
+        if(active){
+          if(overCat){
+            moveBookmarksToCategory(dragIds,overCat);
+          }else if(overItem){
+            const dragSet=new Set(dragIds);
+            if(!dragSet.has(overItem)){
+              const moving=store.bookmarks.filter(x=>dragSet.has(x.id));
+              const rest=store.bookmarks.filter(x=>!dragSet.has(x.id));
+              let ti=rest.findIndex(x=>x.id===overItem);
+              if(ti>=0){
+                if(dropAfter)ti++;
+                rest.splice(ti,0,...moving);
+                store.bookmarks=rest;
+                save();renderLaunchpad($('#lp-search')?.value.trim()||'',true);
+              }
             }
           }
         }
-        setTimeout(()=>lpDragMoved=false,60);
+        setTimeout(()=>{lpDragMoved=false;},80);
       }
     };
     addEventListener('pointermove',move);
@@ -648,20 +678,31 @@ function renderLaunchpad(q,noAnim=false){
   g.innerHTML='';
   if(lpIconObs){lpIconObs.disconnect();lpIconObs=null}
   const frag=document.createDocumentFragment();
-  const sys=[[t('system.titles.store'),'store',()=>{showOverlay(null);openSystem('store')}],
-             [t('system.titles.widgets'),'layout-panel-left',()=>{showOverlay(null);openSystem('widgets')}],
-             [t('system.titles.settings'),'settings',()=>{showOverlay(null);openSystem('settings')}],
-             [t('system.titles.history'),'history',()=>{showOverlay(null);openSystem('history')}],
-             [t('system.titles.downloads'),'download',()=>{showOverlay(null);openSystem('downloads')}],
-             [t('system.titles.trash'),'trash-2',()=>{showOverlay(null);openSystem('trash')}]];
-  sys.forEach(([title,icon,fn])=>{
+  const sys=[['store',t('system.titles.store'),'store',()=>{showOverlay(null);openSystem('store')}],
+             ['widgets',t('system.titles.widgets'),'layout-panel-left',()=>{showOverlay(null);openSystem('widgets')}],
+             ['settings',t('system.titles.settings'),'settings',()=>{showOverlay(null);openSystem('settings')}],
+             ['history',t('system.titles.history'),'history',()=>{showOverlay(null);openSystem('history')}],
+             ['downloads',t('system.titles.downloads'),'download',()=>{showOverlay(null);openSystem('downloads')}],
+             ['trash',t('system.titles.trash'),'trash-2',()=>{showOverlay(null);openSystem('trash')}]];
+  sys.forEach(([sid,title,icon,fn])=>{
     const el=document.createElement('div');
     el.className='lpitem';
     el.title=title;
     el.dataset.lpSys='1';
+    el.dataset.lpSysid=sid;
     el.dataset.lpSearch=title.toLowerCase();
     el.innerHTML=`${tileHTML(title,null,icon)}<span>${esc(title)}</span>`;
     el.onclick=()=>{if(lpEditMode)return;fn()};
+    el.oncontextmenu=e=>{
+      e.preventDefault();e.stopPropagation();
+      const onDesk=typeof isSysOnDesktop==='function'&&isSysOnDesktop(sid);
+      const canDock=typeof SYS_LEFT!=='undefined'&&SYS_LEFT.some(x=>x.id===sid)&&!(typeof SYS_DOCK_LOCKED!=='undefined'&&SYS_DOCK_LOCKED.has(sid));
+      const inDock=canDock&&typeof isSysInDock==='function'&&isSysInDock(sid);
+      const items=[[t('desktop.menu.open'),()=>{fn()}],'-'];
+      items.push([t(onDesk?'launchpad.ctx.removeFromDesktop':'launchpad.ctx.addToDesktop'),()=>{if(typeof setSysOnDesktop==='function')setSysOnDesktop(sid,!onDesk)},'monitor']);
+      if(canDock)items.push([t(inDock?'launchpad.ctx.removeFromDock':'launchpad.ctx.addToDock'),()=>{if(typeof setSysInDock==='function')setSysInDock(sid,!inDock)},'pin']);
+      ctxMenu(e,items);
+    };
     frag.appendChild(el);
   });
   const bms=lpPrivacyUnlocked?store.bookmarks:store.bookmarks.filter(b=>!b.private);
@@ -1640,7 +1681,10 @@ async function renderStoreApp(body,forceReload=false){
   if(typeof translateDOM==='function')translateDOM(body);
 }
 document.querySelectorAll('.overlay').forEach(o=>o.addEventListener('click',e=>{
-  if(e.target.closest('.lpitem,.card,.cat,.lg-search,.clr,input,h2,.lp-cats,.lp-acts,.lp-editbar,.lp-privbar,.lp-diagbar,.lp-pill,.lp-act-btn'))return;
+  if(e.target.closest('.lpitem,.card,.cat,.lg-search,.clr,input,h2,.lp-cats,.lp-acts,.lp-editbar,.lp-privbar,.lp-diagbar,.lp-pill,.lp-act-btn,#ctx,.modal'))return;
+  if($('#ctx')?.classList.contains('open')||document.querySelector('.modal.open'))return;
+  if(window._ctxClosedAt&&Date.now()-window._ctxClosedAt<320)return;
+  if(o.id==='launchpad'&&(Date.now()<lpSuppressOverlayClickUntil||lpDragMoved))return;
   if(o.id==='launchpad'&&lpEditMode){setLpEditMode(false);return}
   showOverlay(null);
 }));

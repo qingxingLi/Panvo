@@ -1820,11 +1820,56 @@ function initWindows(ctx) {
       } catch { ev.preventDefault(); }
     });
     ctx.win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    let lastThreeFingerSwipeAt = 0;
+    const handleThreeFingerSwipe = (dir, source) => {
+      if (process.platform !== 'darwin') return;
+      if (dir !== 'left' && dir !== 'right') return;
+      const now = Date.now();
+      if (now - lastThreeFingerSwipeAt < 300) return;
+      lastThreeFingerSwipeAt = now;
+      const mode = ctx.store?.settings?.macThreeFingerSwipe || 'switch-window';
+      try { logger.info('gesture', 'swipe', { dir, source, mode }); } catch {}
+      if (mode === 'off') return;
+      if (mode === 'history') {
+        const wc = ctx.wins.get(ctx.focusedId)?.view?.webContents;
+        if (!wc || wc.isDestroyed()) return;
+        if (dir === 'right' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+        if (dir === 'left' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+        return;
+      }
+      if (!ctx.win || ctx.win.isDestroyed()) return;
+      if (dir === 'right') ctx.win.webContents.send('menu-action', 'switch-win-step-prev');
+      else if (dir === 'left') ctx.win.webContents.send('menu-action', 'switch-win-step-next');
+    };
+    ctx._handleThreeFingerSwipe = handleThreeFingerSwipe;
     if (process.platform === 'darwin') {
       try {
         const dragGuard = require(path.join(SRC_DIR, 'native', 'perch_mac_drag_guard.node'));
         ctx.macDragGuard = dragGuard;
         dragGuard.install(ctx.win.getNativeWindowHandle(), 32);
+        if (typeof dragGuard.installSwipeMonitor === 'function') {
+          const ok = dragGuard.installSwipeMonitor((dir) => handleThreeFingerSwipe(dir, 'native'));
+          try { logger.info('gesture', 'native-swipe-monitor', { ok: !!ok }); } catch {}
+        }
+        if (typeof dragGuard.installMtSwipeMonitor === 'function') {
+          const initMode = ctx.store?.settings?.macThreeFingerSwipe || 'switch-window';
+          const mtRes = dragGuard.installMtSwipeMonitor((ev) => {
+            if (!ev || !ev.phase || !ctx.win || ctx.win.isDestroyed()) return;
+            const mode = ctx.store?.settings?.macThreeFingerSwipe || 'switch-window';
+            if (mode === 'off') return;
+            const step = Number(ev.step) || 0;
+            if (ev.phase === 'start' || ev.phase === 'commit' || ev.phase === 'cancel') {
+              try { logger.info('gesture', 'mt-swipe', { phase: ev.phase, step, mode }); } catch {}
+            }
+            if (mode === 'history') {
+              if (ev.phase === 'start') handleThreeFingerSwipe(step > 0 ? 'right' : 'left', 'mt');
+              return;
+            }
+            ctx.win.webContents.send('menu-action', `switch-drag:${ev.phase}:${step}`);
+          });
+          dragGuard.setMtSwipeState?.(ctx.win.isFocused(), initMode !== 'off');
+          try { logger.info('gesture', 'mt-swipe-monitor', mtRes || {}); } catch {}
+        }
       } catch (e) { console.error('[perch_mac_drag_guard]', e.message); }
     }
     ctx.win.on('resize', () => {
@@ -1869,6 +1914,7 @@ function initWindows(ctx) {
     });
     ctx.rendererExternalUrlReady = false;
     ctx.win.on('blur', () => {
+      try { ctx.macDragGuard?.setMtSwipeState?.(false, (ctx.store?.settings?.macThreeFingerSwipe || 'switch-window') !== 'off'); } catch {}
       unregisterWinSwGlobal();
       ctx.stopExtDrags?.();
       hideLinkPreview(true);
@@ -1885,7 +1931,11 @@ function initWindows(ctx) {
         }
       }
     });
-    ctx.win.on('focus', () => { syncWinSwGlobal(); if (ctx.edgeTarget && !edgeGuideTimer) startEdgeGuideLoop(); });
+    ctx.win.on('focus', () => {
+      try { ctx.macDragGuard?.setMtSwipeState?.(true, (ctx.store?.settings?.macThreeFingerSwipe || 'switch-window') !== 'off'); } catch {}
+      syncWinSwGlobal();
+      if (ctx.edgeTarget && !edgeGuideTimer) startEdgeGuideLoop();
+    });
     ctx.win.on('close', (ev) => {
       ctx.handleWinClose?.(ev);
     });
@@ -1893,8 +1943,14 @@ function initWindows(ctx) {
       ctx.ensureWinTray?.();
     }
     if (process.platform === 'win32') syncWinSwGlobal();
-    app.once?.('will-quit', () => { unregisterWinSwGlobal(); winModWatch.dispose(); });
+    app.once?.('will-quit', () => {
+      try { ctx.macDragGuard?.uninstallMtSwipeMonitor?.(); } catch {}
+      unregisterWinSwGlobal();
+      winModWatch.dispose();
+    });
     ctx.win.on('closed', () => {
+      try { ctx.macDragGuard?.uninstallMtSwipeMonitor?.(); } catch {}
+      try { ctx.macDragGuard?.uninstallSwipeMonitor?.(); } catch {}
       unregisterWinSwGlobal();
       winModWatch.dispose();
       ctx.rendererExternalUrlReady = false;
@@ -1976,9 +2032,7 @@ function initWindows(ctx) {
       }
     });
     ctx.win.on('swipe', (e, dir) => {
-      const wc = ctx.wins.get(ctx.focusedId)?.view.webContents; if (!wc) return;
-      if (dir === 'right') wc.navigationHistory.goBack();
-      if (dir === 'left') wc.navigationHistory.goForward();
+      handleThreeFingerSwipe(dir, 'electron');
     });
   }
 

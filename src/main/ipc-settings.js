@@ -6,6 +6,7 @@ const os = require('os');
 const { execFile } = require('child_process');
 const { rootDomainOf } = require('../shared/site-key');
 const { decodeHtmlEntities, escapeHtmlAttr, parseNetscapeBookmarksHtml } = require('./bookmarks-io');
+const { extractMetaFromHtml } = require('../shared/site-classifier');
 
 const SRC_DIR = path.join(__dirname, '..');
 
@@ -42,6 +43,7 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
     screen: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
     files: 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
     notifications: 'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
+    accessibility: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
   };
   const WIN_PRIVACY_PANES = {
     localNetwork: 'ms-settings:network',
@@ -111,6 +113,7 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
         calendar: 'system',
         notifications: 'system',
         files: 'system',
+        accessibility: 'unsupported',
       };
     }
     const media = k => {
@@ -132,6 +135,7 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
       calendar,
       notifications: ctx.isMac ? 'system' : 'unsupported',
       files: ctx.isMac ? 'system' : 'unsupported',
+      accessibility: ctx.isMac && ctx.macDragGuard?.checkAccessibility ? (ctx.macDragGuard.checkAccessibility(false) ? 'granted' : 'denied') : 'unsupported',
     };
   });
   ipcMain.handle('sys:perms:request', async (e, kind) => {
@@ -426,6 +430,9 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
     if (patch && patch.settings && ('fontSize' in patch.settings || 'fontFamily' in patch.settings)) ctx.broadcastWebTypography();
     if (patch && patch.settings && 'language' in patch.settings) { ctx.applyWebLanguage(); ctx.buildMenu(); ctx.rebuildWinTrayMenu?.(); ctx.syncMuseLanguage?.(); ctx.syncAgentUiPrefs?.(); }
     if (patch && patch.settings && 'winCloseAction' in patch.settings) ctx.rebuildWinTrayMenu?.();
+    if (patch && patch.settings && 'macThreeFingerSwipe' in patch.settings) {
+      try { ctx.macDragGuard?.setMtSwipeState?.(!!ctx.win?.isFocused?.(), (ctx.store.settings.macThreeFingerSwipe || 'switch-window') !== 'off'); } catch {}
+    }
     if (patch && ((patch.settings && 'notifications' in patch.settings) || 'notifySites' in patch)) ctx.broadcastBadges(true);
     if (changedExtKeys.length) {
       for (const t of ctx.wins.values()) ctx.applySiteExtensions(t);
@@ -526,6 +533,19 @@ function registerSettingsIpc(ctx, { fetchBuf }) {
   }
   let healthChecking = false;
   ipcMain.handle('store-data', () => mergedStoreCatalog());
+  ipcMain.handle('site:fetch-meta', async (e, rawUrl) => {
+    ctx.assertMainSender(e);
+    const s = String(rawUrl || '').trim();
+    if (!/^https?:\/\//i.test(s)) return { ok: false };
+    try {
+      const buf = await fetchBuf(s, 3500);
+      if (!buf || !buf.length) return { ok: false };
+      const html = buf.toString('utf8', 0, Math.min(buf.length, 262144));
+      return { ok: true, meta: extractMetaFromHtml(html) };
+    } catch {
+      return { ok: false };
+    }
+  });
   ipcMain.handle('store:check-health', async (e, urls) => {
     if (healthChecking) return { ok: false, error: '正在检测中，请稍候' };
     const list = [...new Set((Array.isArray(urls) ? urls : []).filter(Boolean))];

@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('api', {
   getProxyStatus: () => ipcRenderer.invoke('proxy:status'),
   refreshProxy: () => ipcRenderer.invoke('proxy:refresh'),
   storeData: () => ipcRenderer.invoke('store-data'),
+  fetchSiteMeta: (url) => ipcRenderer.invoke('site:fetch-meta', url),
   storeCheckHealth: urls => ipcRenderer.invoke('store:check-health', urls),
   storeClearHealth: () => ipcRenderer.invoke('store:clear-health'),
   storeRemoveSite: url => ipcRenderer.invoke('store:remove-site', url),
@@ -202,6 +203,7 @@ contextBridge.exposeInMainWorld('api', {
   agentSaveConfig: patch => ipcRenderer.invoke('agent:save-config', patch),
   agentSaveAvatarMedia: payload => ipcRenderer.invoke('agent:save-avatar-media', payload),
   agentClearKey: () => ipcRenderer.invoke('agent:clear-key'),
+  agentResetDefaults: (opts) => ipcRenderer.invoke('agent:reset-defaults', opts),
   agentTestConnection: override => ipcRenderer.invoke('agent:test-connection', override),
   agentListModels: override => ipcRenderer.invoke('agent:list-models', override),
   agentListSessions: () => ipcRenderer.invoke('agent:list-sessions'),
@@ -244,6 +246,11 @@ contextBridge.exposeInMainWorld('api', {
   agentVoiceLocalDelete: voiceId => ipcRenderer.invoke('agent:voice-local-delete', voiceId),
   agentVoiceSynthesize: payload => ipcRenderer.invoke('agent:voice-tts-synthesize', payload),
   agentVoiceTranscribe: payload => ipcRenderer.invoke('agent:voice-stt-transcribe', payload),
+  agentVoiceLocalSttStatus: () => ipcRenderer.invoke('agent:voice-local-stt-status'),
+  agentVoiceLocalSttInstall: modelId => ipcRenderer.invoke('agent:voice-local-stt-install', modelId),
+  agentVoiceLocalSttDelete: modelId => ipcRenderer.invoke('agent:voice-local-stt-delete', modelId),
+  agentVoiceLocalSttWarmup: payload => ipcRenderer.invoke('agent:voice-local-stt-warmup', payload),
+  agentVoiceLocalSttTranscribe: payload => ipcRenderer.invoke('agent:voice-local-stt-transcribe', payload),
   agentSyncOrb: payload => ipcRenderer.send('agent:sync-orb', payload),
   agentPanelAction: (action, data) => ipcRenderer.send('agent:panel-action', action, data),
   setSystemAppActive: active => ipcRenderer.send('orb:sys-app-active', Boolean(active)),
@@ -256,6 +263,11 @@ contextBridge.exposeInMainWorld('api', {
     const h = () => fn();
     ipcRenderer.on('agent-config-updated', h);
     return () => ipcRenderer.removeListener('agent-config-updated', h);
+  },
+  onAgentInjectQuote: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('agent-inject-quote', h);
+    return () => ipcRenderer.removeListener('agent-inject-quote', h);
   },
   onAgentHostState: fn => {
     const h = (_e, d) => fn(d);
@@ -286,6 +298,11 @@ contextBridge.exposeInMainWorld('api', {
     const h = (_e, d) => fn(d);
     ipcRenderer.on('agent-voice-download-progress', h);
     return () => ipcRenderer.removeListener('agent-voice-download-progress', h);
+  },
+  onAgentVoiceSttDownloadProgress: fn => {
+    const h = (_e, d) => fn(d);
+    ipcRenderer.on('agent-voice-stt-download-progress', h);
+    return () => ipcRenderer.removeListener('agent-voice-stt-download-progress', h);
   },
   checkUpdate: opts => ipcRenderer.invoke('app:check-update', opts),
   getUpdateState: () => ipcRenderer.invoke('app:update-state'),

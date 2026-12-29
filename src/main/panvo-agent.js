@@ -23,6 +23,7 @@ try { _electron = require('electron'); } catch {}
 const { app, dialog, ipcMain, net, safeStorage, session, shell } = _electron;
 const {
   PROVIDER_PRESETS,
+  DEFAULT_AGENT_CONFIG,
   normalizeAgentConfig,
   toPublicAgentConfig,
   encryptApiKey,
@@ -36,6 +37,7 @@ const { initAgentOrb } = require('./agent-orb');
 const { createAgentSkillsManager } = require('./agent-skills');
 const { createAgentVoiceManager } = require('./agent-voice');
 const { VOICE_CLOUD_PRESETS, resolveCloudSttTarget, createVoiceTtsManager } = require('./agent-voice-tts');
+const { createLocalSttManager } = require('./agent-voice-stt-local');
 const { EXEC_AGENT_TOOLS, EXEC_AGENT_TOOL_NAMES, checkSensitivePath, createAgentExecManager } = require('./agent-exec');
 
 const AGENT_CLIENT_ID = 'panvo_agent';
@@ -467,10 +469,11 @@ function createAgentOrchestrator({
       ),
     ].slice(0, 20);
 
+    const localExecActive = cfg.localExecEnabled && normalizedFolders.length > 0;
     const tools = [
       ...buildOpenAiToolsFromMcp(getToolDefinitions?.() || []),
       ...(typeof callInternalTool === 'function' ? INTERNAL_AGENT_TOOLS : []),
-      ...(typeof callInternalTool === 'function' && cfg.localExecEnabled
+      ...(typeof callInternalTool === 'function' && localExecActive
         ? EXEC_AGENT_TOOLS.map(fn => ({ type: 'function', function: fn }))
         : []),
     ];
@@ -484,9 +487,11 @@ function createAgentOrchestrator({
       : '';
     const skillsText = String(getSkillsText?.() || '').trim();
     const skillsSection = skillsText ? `\n\n[Installed Skills]\n${skillsText}` : '';
-    const localExecSection = cfg.localExecEnabled
-      ? '\n\n[Local Execution Enabled]\nYou can use `agent_run_shell`, `agent_run_code` (javascript/python/shell), and `agent_workspace_file` (read/write/list/stat) on any user-accessible directory. Every call goes through inline chat approval and main-process sensitive-path protection. Always prefer concise, reversible commands and explain clearly if the user denies an action.'
-      : '';
+    const localExecSection = localExecActive
+      ? '\n\n[Local Execution Enabled]\nYou can use `agent_run_shell`, `agent_run_code` (javascript/python/shell), and `agent_workspace_file` (read/write/list/stat) strictly inside the connected local folder(s) listed below. Every call goes through inline chat approval and main-process boundary & sensitive-path protection. Always prefer concise, reversible commands and explain clearly if the user denies an action.'
+      : (cfg.localExecEnabled
+        ? '\n\n[Local Execution — No Folder Selected]\nLocal execution is enabled, but no local folder is bound to this conversation yet. You do NOT have access to any local files or commands until the user selects a folder from the folder button in the chat toolbar. If the user asks to inspect, edit, or run commands on local files, briefly ask them to select the target folder first.'
+        : '');
     const foldersSection = normalizedFolders.length
       ? `\n\n[Connected Local Folders]\nThe user has selected the following local folder(s) for this conversation:\n${normalizedFolders.map(f => `- ${f}`).join('\n')}\nPerform all local shell, script, and file operations strictly inside these selected folder(s). The default working directory (cwd) is "${normalizedFolders[0]}", and relative file paths resolve against it.`
       : '';
@@ -665,7 +670,7 @@ function createAgentOrchestrator({
           let brief = '';
           let approvalDecision = '';
 
-          const isExecTool = cfg.localExecEnabled && EXEC_AGENT_TOOL_NAMES.has(tc.name);
+          const isExecTool = localExecActive && EXEC_AGENT_TOOL_NAMES.has(tc.name);
           if ((INTERNAL_AGENT_TOOL_NAMES.has(tc.name) || isExecTool) && typeof callInternalTool === 'function') {
             try {
               const effectiveTimeout = isExecTool
@@ -1244,6 +1249,18 @@ function initPanvoAgent(ctx) {
     },
   });
 
+  const localSttManager = createLocalSttManager({
+    getUserDataDir: () => { try { return app.getPath('userData'); } catch { return ''; } },
+    fetchImpl: skillsFetchImpl,
+    emitProgress: (prog) => {
+      try { ctx.sendMain?.('agent-voice-stt-download-progress', prog); } catch {}
+      try {
+        const pwc = ctx.getAgentPanelWebContents?.();
+        if (pwc && !pwc.isDestroyed()) pwc.send('agent-voice-stt-download-progress', prog);
+      } catch {}
+    },
+  });
+
   const emitAgentEvent = (ev) => {
     try { ctx.sendMain?.('agent-event', ev); } catch {}
     try {
@@ -1506,6 +1523,11 @@ function initPanvoAgent(ctx) {
     if (typeof patch.assistantAvatarPoster === 'string') next.assistantAvatarPoster = patch.assistantAvatarPoster;
     if (typeof patch.personaPreset === 'string') next.personaPreset = patch.personaPreset;
     if (typeof patch.customSystemPrompt === 'string') next.customSystemPrompt = patch.customSystemPrompt;
+    if (patch.enabled !== undefined) next.enabled = Boolean(patch.enabled);
+    if (patch.orbEnabled !== undefined) next.orbEnabled = Boolean(patch.orbEnabled);
+    if (patch.enabled === false) {
+      orchestrator.stopRun();
+    }
     if (patch.memoryEnabled !== undefined) next.memoryEnabled = Boolean(patch.memoryEnabled);
     if (patch.localExecEnabled !== undefined) next.localExecEnabled = Boolean(patch.localExecEnabled);
     if (patch.streamingEffect !== undefined) next.streamingEffect = Boolean(patch.streamingEffect);
@@ -1545,6 +1567,7 @@ function initPanvoAgent(ctx) {
       next.keyHint = enc.keyHint;
     }
     const saved = saveRawAgentConfig(next);
+    notifySkillsUpdated();
     try { ctx.syncAgentOrb?.(); } catch {}
     return { ok: true, config: toPublicAgentConfig(saved) };
   });
@@ -1604,6 +1627,63 @@ function initPanvoAgent(ctx) {
     const nextKeys = { ...(cur.providerKeys || {}) };
     delete nextKeys[cur.provider];
     const saved = saveRawAgentConfig({ ...cur, providerKeys: nextKeys, encryptedApiKey: '', keyHint: '' });
+    try { ctx.syncAgentOrb?.(); } catch {}
+    return { ok: true, config: toPublicAgentConfig(saved) };
+  });
+
+  ipcMain.handle('agent:reset-defaults', (e, opts = {}) => {
+    assertAgentSender(e);
+    const sel = opts && typeof opts === 'object' ? opts : {};
+    const cur = getRawAgentConfig();
+    const next = {
+      ...cur,
+      providerKeys: { ...(cur.providerKeys || {}) },
+      voiceCloudKeys: { ...(cur.voiceCloudKeys || {}) },
+    };
+    let skillsChanged = false;
+    if (sel.memory === true) {
+      saveMemoryText('');
+      skillsChanged = true;
+    }
+    if (sel.skills === true) {
+      const allSkills = skillsManager.listSkills();
+      if (allSkills.length) {
+        skillsManager.deleteSkillsBatch(allSkills.map(s => s.id).filter(Boolean));
+      }
+      skillsChanged = true;
+    }
+    if (sel.persona === true) {
+      next.personaPreset = DEFAULT_AGENT_CONFIG.personaPreset;
+      next.customSystemPrompt = '';
+      next.memoryEnabled = DEFAULT_AGENT_CONFIG.memoryEnabled;
+    }
+    if (sel.historyAndUserData === true) {
+      execManager.clearSessionGrants();
+      saveSessions([]);
+      saveRecentFolders([]);
+      next.assistantName = DEFAULT_AGENT_CONFIG.assistantName;
+      next.assistantAvatar = DEFAULT_AGENT_CONFIG.assistantAvatar;
+      next.assistantAvatarPoster = '';
+      try {
+        const userDir = app.getPath('userData');
+        for (const f of fs.readdirSync(userDir)) {
+          if (/^panvo-agent-avatar-[a-zA-Z0-9_-]+\.(mp4|webm|mov|gif|webp|png|jpe?g)$/i.test(f)) {
+            try { fs.unlinkSync(path.join(userDir, f)); } catch {}
+          }
+        }
+      } catch {}
+      skillsChanged = true;
+    }
+    if (sel.disableAndClearApi === true) {
+      next.enabled = false;
+      next.providerKeys = {};
+      next.encryptedApiKey = '';
+      next.keyHint = '';
+      next.voiceCloudKeys = {};
+      orchestrator.stopRun();
+    }
+    const saved = saveRawAgentConfig(next);
+    if (skillsChanged) notifySkillsUpdated();
     try { ctx.syncAgentOrb?.(); } catch {}
     return { ok: true, config: toPublicAgentConfig(saved) };
   });
@@ -2127,12 +2207,71 @@ function initPanvoAgent(ctx) {
     assertAgentSender(e);
     const caps = voiceManager.getCapabilities();
     const sttTarget = resolveCloudSttTarget(getRawAgentConfig(), (enc) => decryptApiKey(enc, safeStorage));
+    const localSttStatus = localSttManager.getLocalStatus();
     return {
       ok: true,
       ...caps,
       cloudSttAvailable: Boolean(sttTarget.ok),
       cloudSttProvider: sttTarget.ok ? sttTarget.provider : '',
+      localSttSupported: Boolean(localSttStatus.supported),
+      localSttReady: Boolean(localSttStatus.ready),
     };
+  });
+
+  ipcMain.handle('agent:voice-local-stt-status', (e) => {
+    assertAgentSender(e);
+    return localSttManager.getLocalStatus();
+  });
+
+  ipcMain.handle('agent:voice-local-stt-install', async (e, modelId) => {
+    assertAgentSender(e);
+    const res = await localSttManager.installLocalModel(modelId);
+    if (res?.ok) notifySkillsUpdated();
+    return res;
+  });
+
+  ipcMain.handle('agent:voice-local-stt-delete', (e, modelId) => {
+    assertAgentSender(e);
+    const res = localSttManager.deleteLocalModel(modelId);
+    notifySkillsUpdated();
+    return res;
+  });
+
+  if (app && typeof app.once === 'function') {
+    app.once('before-quit', () => {
+      try { localSttManager.stopServer?.(); } catch {}
+    });
+  }
+
+  ipcMain.handle('agent:voice-local-stt-warmup', async (e, payload = {}) => {
+    assertAgentSender(e);
+    const t0 = Date.now();
+    const res = await localSttManager.warmup({
+      locale: payload?.locale || 'zh-CN',
+      modelId: payload?.modelId || 'sense-voice-int8',
+    });
+    if (res?.ok && !res?.alreadyWarm) {
+      console.info(`[agent-voice-stt-local] warmup ok ms=${Date.now() - t0}`);
+    } else if (res && !res.ok && res.error) {
+      console.warn(`[agent-voice-stt-local] warmup failed ms=${Date.now() - t0} err=${String(res.error).slice(0, 200)}`);
+    }
+    return res;
+  });
+
+  ipcMain.handle('agent:voice-local-stt-transcribe', async (e, payload = {}) => {
+    assertAgentSender(e);
+    const t0 = Date.now();
+    const res = await localSttManager.transcribeLocal({
+      audioBase64: payload?.audioBase64 || '',
+      locale: payload?.locale || 'zh-CN',
+      modelId: payload?.modelId || 'sense-voice-int8',
+      wsOnly: Boolean(payload?.wsOnly),
+    });
+    const audioBytes = Math.floor(String(payload?.audioBase64 || '').length * 0.75);
+    const modeSuffix = res?.mode ? ` mode=${res.mode}` : '';
+    const errSuffix = res?.ok ? '' : ` code=${res?.errorCode || ''} err=${String(res?.error || '').slice(0, 200)}`;
+    console.info(`[agent-voice-stt-local]${modeSuffix} bytes=${audioBytes} ok=${Boolean(res?.ok)} len=${String(res?.text || '').length} ms=${Date.now() - t0}${errSuffix}`);
+    return res;
   });
 
   ipcMain.handle('agent:voice-stt-transcribe', async (e, payload = {}) => {
@@ -2150,7 +2289,9 @@ function initPanvoAgent(ctx) {
       audioBase64: payload?.audioBase64 || '',
       mimeType: payload?.mimeType || 'audio/webm',
     });
-    console.info(`[agent-voice-stt] provider=${sttTarget.provider} ok=${Boolean(res?.ok)} len=${String(res?.text || '').length} ms=${Date.now() - t0}`);
+    const audioBytes = Math.floor(String(payload?.audioBase64 || '').length * 0.75);
+    const errSuffix = res?.ok ? '' : ` status=${res?.status || 0} apiStatus=${res?.apiStatus || ''} code=${res?.errorCode || ''} err=${String(res?.error || '').slice(0, 200)}`;
+    console.info(`[agent-voice-stt] provider=${sttTarget.provider} mime=${String(payload?.mimeType || 'audio/webm').split(';')[0]} bytes=${audioBytes} ok=${Boolean(res?.ok)} len=${String(res?.text || '').length} ms=${Date.now() - t0}${errSuffix}`);
     return res;
   });
 
@@ -2196,6 +2337,7 @@ function initPanvoAgent(ctx) {
     const nextVoiceKeys = { ...(cur.voiceCloudKeys || {}) };
     delete nextVoiceKeys[cur.voiceCloudProvider];
     const saved = saveRawAgentConfig({ ...cur, voiceCloudKeys: nextVoiceKeys });
+    notifySkillsUpdated();
     return { ok: true, config: toPublicAgentConfig(saved) };
   });
 
@@ -2267,6 +2409,12 @@ function initPanvoAgent(ctx) {
     isKeyMissing: () => {
       const c = toPublicAgentConfig(getRawAgentConfig());
       return c.keyRequired !== false && !c.hasApiKey;
+    },
+    onSetEnabled: (val) => {
+      const cur = getRawAgentConfig();
+      const nextEnabled = Boolean(val);
+      if (cur.enabled === nextEnabled) return;
+      saveRawAgentConfig({ ...cur, enabled: nextEnabled });
     },
   });
 

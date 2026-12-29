@@ -85,6 +85,10 @@
             <button type="button" class="btn sm" id="ag-cfg-testbtn">${escHtml(tr('agent.testConnection'))}</button>
           </div>
         </div>
+        <div class="setrow">
+          <span class="set-lbl">${escHtml(tr('agent.orbEnabledLabel'))}</span><div class="sp"></div>
+          <div class="set-ctl"><div class="gswitch on" id="ag-cfg-orb-enabled" role="switch" aria-checked="true"><i></i></div></div>
+        </div>
         <div class="setrow" id="ag-cfg-voice-quick-row" style="display:none">
           <div class="set-lbl-col">
             <span class="set-lbl" id="ag-cfg-voice-quick-title"></span>
@@ -239,6 +243,17 @@
             <span class="set-val" id="ag-cfg-voice-rate-val" style="min-width:38px;text-align:right">1.05×</span>
           </div>
         </div>
+        <div class="setrow" id="ag-cfg-voice-local-stt-row">
+          <div class="set-lbl-col" style="min-width:0;flex:1">
+            <span class="set-lbl">${escHtml(tr('agent.voiceLocalSttLabel'))}</span>
+            <span class="set-sub" id="ag-cfg-voice-local-stt-sub">${escHtml(tr('agent.voiceLocalSttPromptSub', { size: 265 }))}</span>
+          </div>
+          <div class="sp"></div>
+          <div class="set-ctl" style="gap:6px">
+            <button type="button" class="btn pri sm" id="ag-cfg-voice-local-stt-install">${escHtml(tr('agent.voiceLocalInstallBtn'))}</button>
+            <button type="button" class="btn danger sm" id="ag-cfg-voice-local-stt-del" style="display:none">${escHtml(tr('agent.voiceLocalDeleteBtn'))}</button>
+          </div>
+        </div>
       </div>
 
       <div class="set-sec">${escHtml(tr('agent.configBehaviorSection'))}</div>
@@ -270,6 +285,14 @@
           <div class="set-ctl"><kbd id="ag-cfg-sc-kbd">${escHtml(formatAccelDisplay(scVal))}</kbd><span class="chev">${svg('chevron-right', 15)}</span></div>
         </div>
       </div>
+
+      <div class="set-sec" style="color:var(--danger,#e5484d)">${escHtml(tr('agent.resetOptionsTitle'))}</div>
+      <div class="setgroup">
+        <div class="setrow">
+          <span class="set-lbl" style="color:var(--danger,#e5484d)">${escHtml(tr('agent.resetOptionsTitle'))}</span><div class="sp"></div>
+          <div class="set-ctl"><button type="button" class="btn danger sm" id="ag-cfg-reset-options">${escHtml(tr('agent.resetOptionsBtn'))}</button></div>
+        </div>
+      </div>
     </div>`;
   }
 
@@ -280,6 +303,8 @@
     const liveVoiceCloudOverlay = {};
     let localVoiceStatus = null;
     let localDownloadProgress = null;
+    let localSttStatus = null;
+    let localSttProgress = null;
     let personaDefaults = {};
     let liveModels = null;
     let lastAgentCfg = null;
@@ -400,6 +425,44 @@
       if (!main.isConnected || !res?.ok) return;
       localVoiceStatus = res;
       syncLocalVoiceUI(lastAgentCfg || {});
+    };
+
+    const syncLocalSttUI = () => {
+      const sub = main.querySelector('#ag-cfg-voice-local-stt-sub');
+      const installBtn = main.querySelector('#ag-cfg-voice-local-stt-install');
+      const delBtn = main.querySelector('#ag-cfg-voice-local-stt-del');
+      if (!sub || !installBtn) return;
+      const models = Array.isArray(localSttStatus?.models) ? localSttStatus.models : [];
+      const activeModel = models[0] || null;
+      const isInstalling = Boolean(localSttProgress && ['runtime', 'model', 'extracting'].includes(localSttProgress.stage));
+      const needRuntimeMB = localSttStatus && !localSttStatus.runtimeInstalled ? Number(localSttStatus.runtimeSizeMB || 35) : 0;
+      const totalMB = Number(activeModel?.sizeMB || 230) + needRuntimeMB;
+      if (isInstalling) {
+        const pct = Number(localSttProgress.percent || 0);
+        const stageKey = localSttProgress.stage === 'extracting'
+          ? 'agent.voiceLocalSttExtracting'
+          : (localSttProgress.stage === 'runtime' ? 'agent.voiceLocalSttDownloadingRuntime' : 'agent.voiceLocalSttDownloadingModel');
+        sub.textContent = tr(stageKey, { percent: pct });
+      } else if (localSttStatus?.ready || activeModel?.ready) {
+        sub.textContent = tr('agent.voiceLocalSttReadySub');
+      } else if (localSttStatus && localSttStatus.supported === false) {
+        sub.textContent = tr('agent.voiceLocalSttUnsupported');
+      } else {
+        sub.textContent = tr('agent.voiceLocalSttPromptSub', { size: totalMB });
+      }
+      installBtn.style.display = (localSttStatus?.ready || activeModel?.ready) ? 'none' : '';
+      installBtn.disabled = isInstalling || (localSttStatus?.supported === false);
+      installBtn.textContent = isInstalling
+        ? tr('agent.voiceLocalInstallingBtn', { percent: Number(localSttProgress?.percent || 0) })
+        : tr('agent.voiceLocalInstallBtn');
+      if (delBtn) delBtn.style.display = activeModel?.installed && !isInstalling ? '' : 'none';
+    };
+
+    const refreshLocalSttStatus = async () => {
+      const res = await api.agentVoiceLocalSttStatus?.().catch(() => null);
+      if (!main.isConnected || !res?.ok) return;
+      localSttStatus = res;
+      syncLocalSttUI();
     };
 
     const isDoubaoV3Model = (m) => /3\.0|v3|tts-3/i.test(String(m || ''));
@@ -977,6 +1040,7 @@
       const streamSw = main.querySelector('#ag-cfg-stream');
       const autoSw = main.querySelector('#ag-cfg-autoattach');
       const localExecSw = main.querySelector('#ag-cfg-local-exec');
+      const orbEnabledSw = main.querySelector('#ag-cfg-orb-enabled');
       const voiceSpeakSw = main.querySelector('#ag-cfg-voice-speak');
       const voiceAutoSendSw = main.querySelector('#ag-cfg-voice-autosend');
       const tRng = main.querySelector('#ag-cfg-temp');
@@ -999,6 +1063,11 @@
         const on = Boolean(cfg.localExecEnabled);
         localExecSw.classList.toggle('on', on);
         localExecSw.setAttribute('aria-checked', String(on));
+      }
+      if (orbEnabledSw) {
+        const on = cfg.orbEnabled !== false;
+        orbEnabledSw.classList.toggle('on', on);
+        orbEnabledSw.setAttribute('aria-checked', String(on));
       }
       if (voiceSpeakSw) {
         const on = Boolean(cfg.voiceAutoSpeak);
@@ -1364,6 +1433,7 @@
         refreshVoiceCloudCatalog({ silent: true });
       }
       refreshLocalVoiceStatus();
+      refreshLocalSttStatus();
       refreshMemoryUI();
       refreshSkillsUI();
     }).catch(() => {});
@@ -1386,6 +1456,26 @@
         }
       });
       window._panvoAgVoiceProgUnsub = offProg;
+    }
+
+    if (window._panvoAgVoiceSttProgUnsub) {
+      try { window._panvoAgVoiceSttProgUnsub(); } catch {}
+      window._panvoAgVoiceSttProgUnsub = null;
+    }
+    if (typeof api.onAgentVoiceSttDownloadProgress === 'function') {
+      const offSttProg = api.onAgentVoiceSttDownloadProgress((prog) => {
+        if (!main.isConnected) {
+          offSttProg?.();
+          if (window._panvoAgVoiceSttProgUnsub === offSttProg) window._panvoAgVoiceSttProgUnsub = null;
+          return;
+        }
+        localSttProgress = prog || null;
+        syncLocalSttUI();
+        if (prog?.stage === 'done') {
+          refreshLocalSttStatus();
+        }
+      });
+      window._panvoAgVoiceSttProgUnsub = offSttProg;
     }
 
     if (window._panvoAgSettingsCfgUnsub) {
@@ -1588,6 +1678,65 @@
     main.querySelector('#ag-cfg-local-exec')?.addEventListener('click', () => {
       saveAgentPatch({ localExecEnabled: !lastAgentCfg?.localExecEnabled }, true);
     });
+    main.querySelector('#ag-cfg-orb-enabled')?.addEventListener('click', () => {
+      saveAgentPatch({ orbEnabled: !(lastAgentCfg?.orbEnabled !== false) }, true);
+    });
+    main.querySelector('#ag-cfg-reset-options')?.addEventListener('click', () => {
+      const mkRow = (id, label, danger = false) => `
+        <label style="display:flex;align-items:center;gap:10px;padding:7px 2px;cursor:pointer;font-size:13px;color:${danger ? 'var(--danger,#e5484d)' : 'var(--fg)'}">
+          <input type="checkbox" id="${id}" style="width:15px;height:15px;accent-color:var(--danger,#e5484d);cursor:pointer">
+          <span>${escHtml(label)}</span>
+        </label>`;
+      window.openSettingsSheet?.({
+        title: tr('agent.resetOptionsTitle'),
+        bodyHtml: `<div style="display:flex;flex-direction:column;gap:2px">
+          ${mkRow('sheet-rst-disable', tr('agent.resetOptDisableAndClearApi'), true)}
+          ${mkRow('sheet-rst-memory', tr('agent.resetOptMemory'))}
+          ${mkRow('sheet-rst-skills', tr('agent.resetOptSkills'))}
+          ${mkRow('sheet-rst-persona', tr('agent.resetOptPersona'))}
+          ${mkRow('sheet-rst-history', tr('agent.resetOptHistoryAndUserData'))}
+        </div>`,
+        footHtml: `
+          <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.cancel'))}</button>
+          <button type="button" class="btn danger sm" id="sheet-ag-reset-confirm" disabled>${escHtml(tr('agent.resetConfirmBtn'))}</button>`,
+        onMount: (sheetEl, close) => {
+          const confirmBtn = sheetEl.querySelector('#sheet-ag-reset-confirm');
+          const boxes = ['#sheet-rst-disable', '#sheet-rst-memory', '#sheet-rst-skills', '#sheet-rst-persona', '#sheet-rst-history']
+            .map(sel => sheetEl.querySelector(sel))
+            .filter(Boolean);
+          const syncBtn = () => {
+            if (confirmBtn) confirmBtn.disabled = !boxes.some(cb => cb.checked);
+          };
+          boxes.forEach(cb => cb.addEventListener('change', syncBtn));
+          confirmBtn?.addEventListener('click', async () => {
+            const opts = {
+              disableAndClearApi: Boolean(sheetEl.querySelector('#sheet-rst-disable')?.checked),
+              memory: Boolean(sheetEl.querySelector('#sheet-rst-memory')?.checked),
+              skills: Boolean(sheetEl.querySelector('#sheet-rst-skills')?.checked),
+              persona: Boolean(sheetEl.querySelector('#sheet-rst-persona')?.checked),
+              historyAndUserData: Boolean(sheetEl.querySelector('#sheet-rst-history')?.checked),
+            };
+            const r = await api.agentResetDefaults?.(opts).catch(() => null);
+            if (r?.ok && r.config) {
+              syncAgentCfgUI(r.config);
+              if (opts.disableAndClearApi) {
+                liveModels = null;
+                Object.keys(liveVoiceCloudOverlay).forEach(k => delete liveVoiceCloudOverlay[k]);
+                const resEl = main.querySelector('#ag-cfg-testres');
+                if (resEl) { resEl.style.color = ''; resEl.textContent = ''; }
+              }
+              if (opts.memory) await refreshMemoryUI();
+              if (opts.skills) await refreshSkillsUI();
+              window.panvoAgentSidebar?.refreshConfig?.();
+              if (typeof toast === 'function') toast(tr('agent.resetDoneToast'));
+            } else if (typeof toast === 'function') {
+              toast(r?.error || tr('settings.actions.saveFailed'));
+            }
+            close();
+          });
+        },
+      });
+    });
     main.querySelector('#ag-cfg-voice-speak')?.addEventListener('click', () => {
       saveAgentPatch({ voiceAutoSpeak: !lastAgentCfg?.voiceAutoSpeak }, true);
     });
@@ -1639,6 +1788,30 @@
         else await refreshLocalVoiceStatus();
         syncLocalVoiceUI(lastAgentCfg || {});
         if (typeof toast === 'function') toast(tr('agent.voiceLocalDeletedToast'));
+      }
+    });
+    main.querySelector('#ag-cfg-voice-local-stt-install')?.addEventListener('click', async () => {
+      localSttProgress = { modelId: 'sense-voice-int8', stage: 'runtime', percent: 0 };
+      syncLocalSttUI();
+      const res = await api.agentVoiceLocalSttInstall?.('sense-voice-int8').catch(err => ({ ok: false, error: err?.message || String(err) }));
+      localSttProgress = null;
+      if (res?.ok) {
+        if (res.status) localSttStatus = res.status;
+        else await refreshLocalSttStatus();
+        syncLocalSttUI();
+        if (typeof toast === 'function') toast(tr('agent.voiceLocalSttInstalledToast'));
+      } else {
+        syncLocalSttUI();
+        if (typeof toast === 'function') toast(tr('agent.voiceLocalSttInstallFailed', { error: res?.error || 'Network error' }));
+      }
+    });
+    main.querySelector('#ag-cfg-voice-local-stt-del')?.addEventListener('click', async () => {
+      const res = await api.agentVoiceLocalSttDelete?.('sense-voice-int8').catch(() => null);
+      if (res?.ok) {
+        if (res.status) localSttStatus = res.status;
+        else await refreshLocalSttStatus();
+        syncLocalSttUI();
+        if (typeof toast === 'function') toast(tr('agent.voiceLocalSttDeletedToast'));
       }
     });
     const buildDoubaoModelChangePatch = (nextModel) => {

@@ -222,19 +222,19 @@ function buildWidgetEl(w){
       ()=>setWidgetSize(w,s.k)
     ]);
     const extra=[];
-    if(w.id==='weather')extra.push([t('desktop.widget.editWeather'),()=>openWeatherSettings(w)]);
-    if(w.id==='clock')extra.push([t('desktop.widget.syncCalendar'),()=>refreshCalendar(true)]);
-    if(w.id==='workspace')extra.push([t('desktop.widget.editWorkspace'),()=>openWorkspaceManager(w)]);
+    if(w.id==='weather')extra.push([t('desktop.widget.editWeather'),()=>openWeatherSettings(w),'sliders-horizontal']);
+    if(w.id==='clock')extra.push([t('desktop.widget.syncCalendar'),()=>refreshCalendar(true),'rotate-cw']);
+    if(w.id==='workspace')extra.push([t('desktop.widget.editWorkspace'),()=>openWorkspaceManager(w),'layers']);
     ctxMenu(e,[
       ...szItems,
       ...(extra.length?['-',...extra]:[]),
       '-',
-      [t('desktop.widget.addWidget'),WIDGET_DEFS.map(d=>[d.name,()=>addWidgetInstance(d.id)])],
-      [t('desktop.widget.editLayout'),()=>{setJiggle(true);toast(t('desktop.widget.toastEditMode'))}],
-      [t('desktop.widget.removeFromDesktop'),()=>removeWidgetInstance(w)],
-      [t('desktop.widget.resetGrid'),()=>{store.gridLayout={};store.widgets=defaultWidgets();save();renderDesktop();refreshAllWeathers(false);toast(t('desktop.widget.toastGridReset'))}],
+      [t('desktop.widget.addWidget'),WIDGET_DEFS.map(d=>[d.name,()=>addWidgetInstance(d.id)]),'plus'],
+      [t('desktop.widget.editLayout'),()=>{setJiggle(true);toast(t('desktop.widget.toastEditMode'))},'move'],
+      [t('desktop.widget.removeFromDesktop'),()=>removeWidgetInstance(w),'minus'],
+      [t('desktop.widget.resetGrid'),()=>{store.gridLayout={};store.widgets=defaultWidgets();save();renderDesktop();refreshAllWeathers(false);toast(t('desktop.widget.toastGridReset'))},'rotate-ccw'],
       '-',
-      [t('desktop.widget.manageWidgets'),()=>openWidgetManager()],
+      [t('desktop.widget.manageWidgets'),()=>openWidgetManager(),'layout-grid'],
     ]);
   };
   return card;
@@ -290,6 +290,7 @@ function reflowDesktopIcons(opts){
   };
   const rawEntries=[
     ...store.desktopFolders.map((f,i)=>({key:'f:'+f.id,label:f.name||'',isFolder:true,ord:getOrder('f:'+f.id),idx:i,ref:f})),
+    ...(store.sysDesktop||[]).map((id,i)=>{const s=sysAppMeta(id);return s?{key:'s:'+id,label:s.title||'',isFolder:false,isSys:true,ord:getOrder('s:'+id),idx:500+i,ref:id}:null}).filter(Boolean),
     ...store.bookmarks.filter(b=>b.onDesktop&&!b.private&&!inFolderIds.has(b.id)).map((b,i)=>({key:'b:'+b.id,label:b.title||'',isFolder:false,ord:getOrder('b:'+b.id),idx:1000+i,ref:b}))
   ];
   const seenKeys=new Set();
@@ -297,13 +298,13 @@ function reflowDesktopIcons(opts){
   if(byName){
     entries.sort((a,b)=>(a.isFolder!==b.isFolder?(a.isFolder?-1:1):a.label.localeCompare(b.label,'zh-CN')));
     store.desktopFolders=entries.filter(e=>e.isFolder).map(e=>e.ref);
-    const sortedDesk=entries.filter(e=>!e.isFolder).map(e=>e.ref);
+    const sortedDesk=entries.filter(e=>!e.isFolder&&!e.isSys).map(e=>e.ref);
     const sortedSet=new Set(sortedDesk.map(b=>b.id));
     store.bookmarks=[...sortedDesk,...store.bookmarks.filter(b=>!sortedSet.has(b.id))];
   }else{
     entries.sort((a,b)=>a.ord!==b.ord?a.ord-b.ord:a.idx-b.idx);
   }
-  Object.keys(store.gridLayout).forEach(k=>{if(k.startsWith('b:')||k.startsWith('f:'))delete store.gridLayout[k]});
+  Object.keys(store.gridLayout).forEach(k=>{if(k.startsWith('b:')||k.startsWith('f:')||k.startsWith('s:'))delete store.gridLayout[k]});
   entries.forEach(e=>{
     const pos=findNearestFreeSlot(occ,cols,rows,0,0,1,1,true);
     if(!pos)return;
@@ -505,10 +506,10 @@ function renderFolderPopBody(folderOrId,focusName){
     it.oncontextmenu=e=>{
       e.preventDefault();e.stopPropagation();
       ctxMenu(e,[
-        [t('desktop.menu.open'),()=>{closeFolderPop();openWeb(b.url,b.title)}],
-        [t('desktop.menu.openNewWindow'),()=>{closeFolderPop();openWeb(b.url,b.title,true,null,null,false,{newWindow:true})}],
+        [t('desktop.menu.open'),()=>{closeFolderPop();openWeb(b.url,b.title)},'external-link'],
+        [t('desktop.menu.openNewWindow'),()=>{closeFolderPop();openWeb(b.url,b.title,true,null,null,false,{newWindow:true})},'app-window'],
         '-',
-        [t('desktop.folder.moveOut'),()=>{removeItemFromFolder(fid,b.id);toast(t('desktop.folder.toastMovedOut',{title:b.title}))},'external-link'],
+        [t('desktop.folder.moveOut'),()=>{removeItemFromFolder(fid,b.id);toast(t('desktop.folder.toastMovedOut',{title:b.title}))},'arrow-right'],
         [t('desktop.menu.moveToTrash'),()=>{confirmDlg(t('desktop.menu.moveToTrash'),t('desktop.menu.trashConfirm',{title:b.title}),()=>{removeItemFromFolder(fid,b.id);store.trash.unshift({...b,trashedAt:Date.now(),trashSource:'desktop'});store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);delete store.gridLayout['b:'+b.id];reflowDesktopIcons();save();renderDesktop(true);renderDock();toast(t('desktop.menu.toastTrashed',{title:b.title}));})},'trash-2'],
       ]);
     };
@@ -615,6 +616,7 @@ function resetDesktopLayout(){
 }
 function clearDesktop(){
   (store.bookmarks||[]).forEach(b=>{b.onDesktop=false});
+  store.sysDesktop=[];
   store.desktopFolders=[];
   store.gridLayout={};
   store.widgets=[];
@@ -705,6 +707,43 @@ function renderDesktop(animate){
     };
     d.appendChild(el);
   });
+  (store.sysDesktop||[]).forEach(sid=>{
+    const sys=sysAppMeta(sid);if(!sys)return;
+    const key='s:'+sid;
+    const saved=resolveSavedSlot(store.gridLayout[key],1,cols);
+    const pos=saved
+      ?findNearestFreeSlot(occ,cols,rows,saved.col,saved.row,1,1,false)
+      :findNearestFreeSlot(occ,cols,rows,0,0,1,1,true);
+    if(!pos)return;
+    markArea(occ,pos.col,pos.row,1,1,key);
+    const item={key,kind:'sysicon',sysId:sid,col:pos.col,row:pos.row,w:1,h:1};
+    placed.set(key,item);
+    const el=document.createElement('div');
+    el.className='icon is-sys';
+    el.dataset.sid=sid;el.dataset.gkey=key;
+    el.style.gridColumn=`${pos.col+1} / span 1`;
+    el.style.gridRow=`${pos.row+1} / span 1`;
+    el.innerHTML=`<div class="badge" title="${esc(t('desktop.menu.removeFromDesktop'))}">${svg('minus',13)}</div><div class="tile-wrap">${tileHTML(sys.title,null,sys.icon)}</div><span>${esc(sys.title)}</span>`;
+    el.onclick=()=>{
+      if(dragMoved||document.body.classList.contains('jiggle'))return;
+      sys.fn(el);
+    };
+    attachGridItemDrag(el,item);
+    el.querySelector('.badge').onclick=e=>{e.stopPropagation();setSysOnDesktop(sid,false);};
+    el.oncontextmenu=e=>{
+      e.preventDefault();e.stopPropagation();
+      const canPinDock=SYS_LEFT.some(x=>x.id===sid)&&!SYS_DOCK_LOCKED.has(sid);
+      const inDock=canPinDock&&isSysInDock(sid);
+      ctxMenu(e,[
+        [t('desktop.menu.open'),()=>sys.fn(el),'external-link'],
+        ...(canPinDock?[[t(inDock?'launchpad.ctx.removeFromDock':'desktop.menu.pinToDock'),()=>setSysInDock(sid,!inDock),'pin']]:[]),
+        '-',
+        [t('desktop.menu.editLayout'),()=>{setJiggle(true);toast(t('desktop.menu.toastEditIcon'))},'move'],
+        [t('desktop.menu.removeFromDesktop'),()=>setSysOnDesktop(sid,false),'minus'],
+      ]);
+    };
+    d.appendChild(el);
+  });
   store.bookmarks.filter(b=>b.onDesktop&&!b.private&&!inFolderIds.has(b.id)).forEach(b=>{
     const key='b:'+b.id;
     const saved=resolveSavedSlot(store.gridLayout[key],1,cols);
@@ -735,15 +774,16 @@ function renderDesktop(animate){
     el.oncontextmenu=e=>{e.preventDefault();
       const sk=siteKeyOf(b.url),bgOn=!!(sk&&badgeBgSites[sk]);
       ctxMenu(e,[
-      [t('desktop.menu.open'),()=>openWeb(b.url,b.title)],[t('desktop.menu.openNewWindow'),()=>openWeb(b.url,b.title,true,null,null,false,{newWindow:true})],
+      [t('desktop.menu.open'),()=>openWeb(b.url,b.title),'external-link'],
+      [t('desktop.menu.openNewWindow'),()=>openWeb(b.url,b.title,true,null,null,false,{newWindow:true}),'app-window'],
       [t('desktop.menu.multiAccount'),buildProfileMenuItems(b.url,b.title),'users'],
-      [t('desktop.menu.pinToDock'),()=>{if(!store.dockPins.includes(b.id))store.dockPins.push(b.id);save();renderDock()}],
-      [bgOn?t('desktop.menu.bgBadgeOn'):t('desktop.menu.bgBadgeOff'),()=>toggleBgBadgeFor(b.url,b.title)],'-',
-      [t('desktop.menu.edit'),()=>editBookmark(b)],
-      [t('desktop.menu.changeIcon'),()=>openIconPicker(b)],
-      [t('desktop.menu.editLayout'),()=>{setJiggle(true);toast(t('desktop.menu.toastEditIcon'))}],'-',
-      [t('desktop.menu.removeFromDesktop'),()=>{b.onDesktop=false;delete store.gridLayout[key];reflowDesktopIcons();save();renderDesktop(true)}],
-      [t('desktop.menu.moveToTrash'),()=>{store.trash.unshift({...b,trashedAt:Date.now(),trashSource:'desktop'});store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);delete store.gridLayout[key];reflowDesktopIcons();save();renderDesktop(true);renderDock()}],
+      [t('desktop.menu.pinToDock'),()=>{if(!store.dockPins.includes(b.id))store.dockPins.push(b.id);save();renderDock()},'pin'],
+      [bgOn?t('desktop.menu.bgBadgeOn'):t('desktop.menu.bgBadgeOff'),()=>toggleBgBadgeFor(b.url,b.title),'bell'],'-',
+      [t('desktop.menu.edit'),()=>editBookmark(b),'pencil'],
+      [t('desktop.menu.changeIcon'),()=>openIconPicker(b),'image'],
+      [t('desktop.menu.editLayout'),()=>{setJiggle(true);toast(t('desktop.menu.toastEditIcon'))},'move'],'-',
+      [t('desktop.menu.removeFromDesktop'),()=>{b.onDesktop=false;delete store.gridLayout[key];reflowDesktopIcons();save();renderDesktop(true)},'minus'],
+      [t('desktop.menu.moveToTrash'),()=>{store.trash.unshift({...b,trashedAt:Date.now(),trashSource:'desktop'});store.bookmarks=store.bookmarks.filter(x=>x.id!==b.id);delete store.gridLayout[key];reflowDesktopIcons();save();renderDesktop(true);renderDock()},'trash-2'],
     ])};
     d.appendChild(el);
   });
@@ -1039,8 +1079,51 @@ async function toggleBgBadgeFor(url,title){
   syncDesktopBadges();renderDock();
   toast(t(r.enabled?'desktop.badge.enabled':'desktop.badge.disabled',{name:title||r.siteKey}));
 }
+const SYS_DOCK_LOCKED=new Set(['downloads','trash']);
+function sysAppMeta(id){
+  return SYS_LEFT.find(x=>x.id===id)||SYS_RIGHT.find(x=>x.id===id)||(typeof SYSTEM!=='undefined'&&SYSTEM[id]?{id,title:SYSTEM[id].title,icon:SYSTEM[id].icon,fn:el=>openSystem(id,el)}:null);
+}
+function isSysInDock(id){
+  if(SYS_DOCK_LOCKED.has(id))return true;
+  return !(store?.sysDockHidden||[]).includes(id);
+}
+function setSysInDock(id,on){
+  if(SYS_DOCK_LOCKED.has(id))return;
+  store.sysDockHidden=Array.isArray(store.sysDockHidden)?store.sysDockHidden:[];
+  if(on)store.sysDockHidden=store.sysDockHidden.filter(x=>x!==id);
+  else if(!store.sysDockHidden.includes(id))store.sysDockHidden.push(id);
+  save();renderDock();
+  const s=sysAppMeta(id);
+  if(s)toast(t(on?'desktop.dock.toastPinned':'launchpad.ctx.removedDock',{title:s.title}));
+}
+function isSysOnDesktop(id){
+  return (store?.sysDesktop||[]).includes(id);
+}
+function setSysOnDesktop(id,on){
+  store.sysDesktop=Array.isArray(store.sysDesktop)?store.sysDesktop:[];
+  if(on){
+    if(!store.sysDesktop.includes(id))store.sysDesktop.push(id);
+  }else{
+    store.sysDesktop=store.sysDesktop.filter(x=>x!==id);
+    if(store.gridLayout)delete store.gridLayout['s:'+id];
+  }
+  reflowDesktopIcons();save();renderDesktop(true);
+  const s=sysAppMeta(id);
+  if(s)toast(t(on?'launchpad.ctx.addedDesktop':'launchpad.ctx.removedDesktop',{title:s.title}));
+}
 function dockItems(){
-  const sysLeft=SYS_LEFT.map(s=>({...s,key:'sysbtn:'+s.id,running:windows.has('sys:'+s.id),badge:0}));
+  const sysLeft=SYS_LEFT.filter(s=>isSysInDock(s.id)).map(s=>{
+    const isRun=windows.has('sys:'+s.id);
+    const onDesk=isSysOnDesktop(s.id);
+    const menu=[
+      [t('desktop.menu.open'),()=>s.fn()],
+      ...(isRun?[[t('desktop.dock.minimize'),()=>minimizeWindow('sys:'+s.id)],[t('desktop.dock.closeWindow'),()=>closeWindow('sys:'+s.id)]]:[]),
+      '-',
+      [t(onDesk?'launchpad.ctx.removeFromDesktop':'launchpad.ctx.addToDesktop'),()=>setSysOnDesktop(s.id,!onDesk),'monitor'],
+      ...(!SYS_DOCK_LOCKED.has(s.id)?[[t('desktop.dock.unpin'),()=>setSysInDock(s.id,false),'pin']]:[]),
+    ];
+    return {...s,key:'sysbtn:'+s.id,running:isRun,badge:0,menu};
+  });
   const pinned=(store.dockPins||[]).map(id=>store.bookmarks.find(b=>b.id===id&&!b.private)).filter(Boolean)
     .map(b=>{const bk=siteKeyOf(b.url),bgOn=!!(bk&&badgeBgSites[bk]);
       const matchEntry=[...windows.entries()].find(([,w])=>w.kind==='web'&&!w.closing&&!w.profileId&&!w.aiManaged&&(w.url===b.url||(bk&&winAppKeyOf(w)===bk)));
@@ -1087,19 +1170,36 @@ function dockItems(){
               [t('desktop.menu.pinToDock'),()=>pinSiteToDock(iconUrl,bm?.title||st?.title||w.title)],
               [bgOn?t('desktop.menu.bgBadgeOn'):t('desktop.menu.bgBadgeOff'),()=>toggleBgBadgeFor(iconUrl,bm?.title||st?.title||w.title)],'-',
               [t('desktop.dock.closeWindow'),()=>closeWindow(k)]]};});
-  const dockedSysIds=new Set([...SYS_LEFT,...SYS_RIGHT].map(s=>s.id));
+  const dockedSysIds=new Set([...SYS_LEFT.filter(s=>isSysInDock(s.id)),...SYS_RIGHT].map(s=>s.id));
   const runningSys=[...windows.entries()].filter(([k,w])=>k.startsWith('sys:')&&!w.closing&&!dockedSysIds.has(k.slice(4))&&SYSTEM[k.slice(4)])
-    .map(([k])=>{const sid=k.slice(4),s=SYSTEM[sid];return {
+    .map(([k])=>{const sid=k.slice(4),s=SYSTEM[sid];
+      const canPinDock=SYS_LEFT.some(x=>x.id===sid)&&!SYS_DOCK_LOCKED.has(sid);
+      const onDesk=isSysOnDesktop(sid);
+      return {
       key:'sysbtn:'+sid,title:s.title,icon:s.icon,badge:0,running:true,canPin:false,
       fn:()=>toggleWindow(k),
-      menu:[[t('desktop.dock.showWindow'),()=>showWindow(k)],[t('desktop.dock.minimize'),()=>minimizeWindow(k)],'-',[t('desktop.dock.closeWindow'),()=>closeWindow(k)]]
+      menu:[
+        [t('desktop.dock.showWindow'),()=>showWindow(k)],
+        [t('desktop.dock.minimize'),()=>minimizeWindow(k)],
+        '-',
+        [t(onDesk?'launchpad.ctx.removeFromDesktop':'launchpad.ctx.addToDesktop'),()=>setSysOnDesktop(sid,!onDesk),'monitor'],
+        ...(canPinDock?[[t('desktop.menu.pinToDock'),()=>setSysInDock(sid,true),'pin']]:[]),
+        '-',
+        [t('desktop.dock.closeWindow'),()=>closeWindow(k)]
+      ]
     };});
   const runningAll=[...runningSys,...running];
   const dlActive=(store.downloads||[]).filter(d=>d.state==='progressing').length;
   const trashCnt=(store.trash||[]).length;
-  const sysRight=SYS_RIGHT.map(s=>({...s,key:'sysbtn:'+s.id,running:windows.has('sys:'+s.id),
-    badge:s.id==='downloads'?(dlActive||0):0,
-    menu:s.id==='trash'&&trashCnt?[[t('desktop.dock.openTrash'),()=>openSystem('trash')],[t('desktop.dock.emptyTrash'),()=>confirmDlg(t('desktop.dock.emptyTrash'),t('desktop.dock.emptyTrashConfirm',{count:trashCnt}),()=>{store.trash=[];save();renderDock();if(windows.has('sys:trash'))fillSystem('trash');toast(t('desktop.dock.toastTrashEmptied'))})]]:null}));
+  const sysRight=SYS_RIGHT.map(s=>{
+    const onDesk=isSysOnDesktop(s.id);
+    const baseMenu=s.id==='trash'&&trashCnt
+      ?[[t('desktop.dock.openTrash'),()=>openSystem('trash')],[t('desktop.dock.emptyTrash'),()=>confirmDlg(t('desktop.dock.emptyTrash'),t('desktop.dock.emptyTrashConfirm',{count:trashCnt}),()=>{store.trash=[];save();renderDock();if(windows.has('sys:trash'))fillSystem('trash');toast(t('desktop.dock.toastTrashEmptied'))})]]
+      :[[t('desktop.menu.open'),()=>openSystem(s.id)]];
+    return {...s,key:'sysbtn:'+s.id,running:windows.has('sys:'+s.id),
+      badge:s.id==='downloads'?(dlActive||0):0,
+      menu:[...baseMenu,'-',[t(onDesk?'launchpad.ctx.removeFromDesktop':'launchpad.ctx.addToDesktop'),()=>setSysOnDesktop(s.id,!onDesk),'monitor']]};
+  });
   const out=[...sysLeft,...pinned];
   if(runningAll.length)out.push({sep:'sep:1'},...runningAll);
   out.push({sep:'sep:2'},...sysRight);

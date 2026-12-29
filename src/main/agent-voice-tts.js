@@ -612,50 +612,71 @@ async function fetchCloudProviderLiveCatalog({
   }
 }
 
-const CLOUD_STT_PROVIDERS = new Set(['openai', 'fish']);
+const CLOUD_STT_PROVIDERS = new Set(['openai', 'fish', 'doubao', 'minimax']);
+
+function buildCloudSttTarget(provider, cfg, apiKey) {
+  const preset = getVoiceCloudPreset(provider);
+  if (provider === 'openai') {
+    return {
+      ok: true,
+      provider: 'openai',
+      baseUrl: String(cfg?.voiceCloudProvider === 'openai' && cfg?.voiceCloudBaseUrl
+        ? cfg.voiceCloudBaseUrl
+        : (cfg?.provider === 'openai' && cfg?.baseUrl ? cfg.baseUrl : preset.baseUrl)).trim(),
+      model: 'whisper-1',
+      apiKey,
+    };
+  }
+  if (provider === 'doubao') {
+    return {
+      ok: true,
+      provider: 'doubao',
+      baseUrl: DOUBAO_LEGACY_BASE_URL,
+      model: 'volc.bigasr.auc_turbo',
+      apiKey,
+    };
+  }
+  if (provider === 'minimax') {
+    return {
+      ok: true,
+      provider: 'minimax',
+      baseUrl: String(cfg?.voiceCloudProvider === 'minimax' && cfg?.voiceCloudBaseUrl
+        ? cfg.voiceCloudBaseUrl
+        : preset.baseUrl).trim(),
+      model: 'asr-1.0',
+      apiKey,
+    };
+  }
+  return {
+    ok: true,
+    provider: 'fish',
+    baseUrl: String(cfg?.voiceCloudProvider === 'fish' && cfg?.voiceCloudBaseUrl
+      ? cfg.voiceCloudBaseUrl
+      : preset.baseUrl).trim(),
+    model: '',
+    apiKey,
+  };
+}
 
 function resolveCloudSttTarget(cfg = {}, decryptFn = () => '') {
   const voiceProvider = String(cfg?.voiceCloudProvider || '').trim();
   if (CLOUD_STT_PROVIDERS.has(voiceProvider)) {
     const enc = cfg?.voiceCloudKeys?.[voiceProvider]?.encryptedApiKey || '';
     const key = enc ? String(decryptFn(enc) || '').trim() : '';
-    if (key) {
-      const preset = getVoiceCloudPreset(voiceProvider);
-      return {
-        ok: true,
-        provider: voiceProvider,
-        baseUrl: String(cfg?.voiceCloudBaseUrl || preset.baseUrl || '').trim(),
-        model: voiceProvider === 'openai' ? 'whisper-1' : '',
-        apiKey: key,
-      };
-    }
+    if (key) return buildCloudSttTarget(voiceProvider, cfg, key);
   }
   const llmOpenAiEnc = cfg?.providerKeys?.openai?.encryptedApiKey
     || (cfg?.provider === 'openai' ? cfg?.encryptedApiKey : '');
   const llmOpenAiKey = llmOpenAiEnc ? String(decryptFn(llmOpenAiEnc) || '').trim() : '';
-  if (llmOpenAiKey) {
-    const preset = getVoiceCloudPreset('openai');
-    return {
-      ok: true,
-      provider: 'openai',
-      baseUrl: cfg?.provider === 'openai' && cfg?.baseUrl ? String(cfg.baseUrl).trim() : preset.baseUrl,
-      model: 'whisper-1',
-      apiKey: llmOpenAiKey,
-    };
+  if (llmOpenAiKey) return buildCloudSttTarget('openai', cfg, llmOpenAiKey);
+
+  for (const fallbackProvider of ['fish', 'doubao', 'minimax']) {
+    if (fallbackProvider === voiceProvider) continue;
+    const enc = cfg?.voiceCloudKeys?.[fallbackProvider]?.encryptedApiKey || '';
+    const key = enc ? String(decryptFn(enc) || '').trim() : '';
+    if (key) return buildCloudSttTarget(fallbackProvider, cfg, key);
   }
-  const fishEnc = cfg?.voiceCloudKeys?.fish?.encryptedApiKey || '';
-  const fishKey = fishEnc ? String(decryptFn(fishEnc) || '').trim() : '';
-  if (fishKey) {
-    const preset = getVoiceCloudPreset('fish');
-    return {
-      ok: true,
-      provider: 'fish',
-      baseUrl: preset.baseUrl,
-      model: '',
-      apiKey: fishKey,
-    };
-  }
-  return { ok: false, errorCode: 'no_stt_key', error: 'No cloud STT API key configured (OpenAI or Fish Audio)' };
+  return { ok: false, errorCode: 'no_stt_key', error: 'No cloud STT API key configured (OpenAI, Fish Audio, Doubao, or MiniMax)' };
 }
 
 function mimeTypeToAudioExt(mimeType) {
@@ -693,22 +714,59 @@ async function transcribeCloudStt({
   const langCode = /^en/i.test(String(locale || '')) ? 'en' : 'zh';
 
   let endpoint = '';
-  const headers = { Authorization: `Bearer ${key}` };
-  const form = new FormData();
-  const blob = new Blob([buf], { type: cleanMime });
+  let headers = {};
+  let body = null;
+  const effectiveModel = provider === 'doubao'
+    ? (String(model || 'volc.bigasr.auc_turbo').trim() || 'volc.bigasr.auc_turbo')
+    : (provider === 'minimax'
+      ? (String(model || 'asr-1.0').trim() || 'asr-1.0')
+      : (String(model || (provider === 'openai' ? 'whisper-1' : '')).trim()));
 
-  if (provider === 'fish') {
-    const rootBase = cleanBase.replace(/\/v1\/(?:tts|asr)$/i, '');
-    endpoint = `${rootBase}/v1/asr`;
-    form.append('audio', blob, `speech.${ext}`);
-    form.append('language', langCode);
-    form.append('ignore_timestamps', 'true');
-  } else {
-    const rootBase = cleanBase.replace(/\/audio\/(?:speech|transcriptions)$/i, '');
-    endpoint = `${rootBase}/audio/transcriptions`;
+  if (provider === 'doubao') {
+    const rootBase = (!cleanBase || /voice\.cn-beijing\.volces\.com/i.test(cleanBase))
+      ? DOUBAO_LEGACY_BASE_URL
+      : cleanBase.replace(/\/api\/v3\/.*$/i, '');
+    endpoint = `${rootBase}/api/v3/auc/bigmodel/recognize/flash`;
+    headers = {
+      'Content-Type': 'application/json',
+      'X-Api-Key': key,
+      'X-Api-Resource-Id': effectiveModel,
+      'X-Api-Request-Id': crypto.randomUUID(),
+      'X-Api-Sequence': '-1',
+    };
+    body = JSON.stringify({
+      user: { uid: 'panvo' },
+      audio: { data: cleanB64 },
+      request: { model_name: 'bigmodel' },
+    });
+  } else if (provider === 'minimax') {
+    const rootBase = cleanBase.replace(/\/v1\/(?:t2a_v2|speech_to_text)$/i, '');
+    endpoint = `${rootBase}/v1/speech_to_text`;
+    headers = { Authorization: `Bearer ${key}` };
+    const form = new FormData();
+    const blob = new Blob([buf], { type: cleanMime });
+    form.append('model', effectiveModel);
     form.append('file', blob, `speech.${ext}`);
-    form.append('model', String(model || 'whisper-1').trim() || 'whisper-1');
-    form.append('language', langCode);
+    form.append('response_format', 'json');
+    body = form;
+  } else {
+    headers = { Authorization: `Bearer ${key}` };
+    const form = new FormData();
+    const blob = new Blob([buf], { type: cleanMime });
+    if (provider === 'fish') {
+      const rootBase = cleanBase.replace(/\/v1\/(?:tts|asr)$/i, '');
+      endpoint = `${rootBase}/v1/asr`;
+      form.append('audio', blob, `speech.${ext}`);
+      form.append('language', langCode);
+      form.append('ignore_timestamps', 'true');
+    } else {
+      const rootBase = cleanBase.replace(/\/audio\/(?:speech|transcriptions)$/i, '');
+      endpoint = `${rootBase}/audio/transcriptions`;
+      form.append('file', blob, `speech.${ext}`);
+      form.append('model', effectiveModel || 'whisper-1');
+      form.append('language', langCode);
+    }
+    body = form;
   }
 
   if (!/^https?:\/\//i.test(endpoint)) {
@@ -722,22 +780,68 @@ async function transcribeCloudStt({
     const resp = await fetchImpl(endpoint, {
       method: 'POST',
       headers,
-      body: form,
+      body,
       signal: ac.signal,
     });
     if (!resp.ok) {
       const bodyText = await resp.text().catch(() => '');
-      const classified = classifyProviderError(resp.status, bodyText);
+      const apiStatus = String(resp.headers?.get?.('x-api-status-code') || '').trim();
+      const apiMsg = String(resp.headers?.get?.('x-api-message') || '').trim();
+      const detail = apiMsg || bodyText;
+      const classified = classifyProviderError(resp.status, detail);
+      const errText = scrubSecretFromText(classified.message, key);
+      try {
+        console.warn('[agent-voice-stt] cloud HTTP error:', {
+          provider,
+          status: resp.status,
+          apiStatus,
+          apiMsg: scrubSecretFromText(apiMsg, key).slice(0, 160),
+          body: scrubSecretFromText(bodyText, key).slice(0, 240),
+        });
+      } catch {}
       return {
         ok: false,
         errorCode: classified.errorCode,
         status: resp.status,
-        error: scrubSecretFromText(classified.message, key),
+        ...(apiStatus ? { apiStatus } : {}),
+        error: errText,
       };
     }
+    if (provider === 'doubao') {
+      const apiStatus = String(resp.headers?.get?.('x-api-status-code') || '').trim();
+      if (apiStatus === '20000003') {
+        return { ok: true, text: '', provider: 'doubao', model: effectiveModel };
+      }
+      if (apiStatus && apiStatus !== '20000000') {
+        const apiMsg = String(resp.headers?.get?.('x-api-message') || '').trim();
+        const errText = scrubSecretFromText(`[${apiStatus}] ${apiMsg || 'Doubao ASR error'}`, key);
+        try {
+          console.warn('[agent-voice-stt] doubao api error:', { apiStatus, apiMsg: scrubSecretFromText(apiMsg, key).slice(0, 160) });
+        } catch {}
+        return {
+          ok: false,
+          errorCode: 'api_error',
+          apiStatus,
+          error: errText,
+        };
+      }
+    }
     const json = await resp.json().catch(() => null);
+    if (provider === 'minimax') {
+      const statusCode = json?.base_resp?.status_code;
+      if (typeof statusCode === 'number' && statusCode !== 0) {
+        const statusMsg = String(json?.base_resp?.status_msg || 'MiniMax ASR error');
+        return { ok: false, errorCode: 'api_error', error: scrubSecretFromText(`[${statusCode}] ${statusMsg}`, key) };
+      }
+      const text = String(json?.text || json?.data?.text || '').trim();
+      return { ok: true, text, provider: 'minimax', model: effectiveModel };
+    }
+    if (provider === 'doubao') {
+      const text = String(json?.result?.text || json?.text || '').trim();
+      return { ok: true, text, provider: 'doubao', model: effectiveModel };
+    }
     const text = String(json?.text || '').trim();
-    return { ok: true, text, provider, model: model || '' };
+    return { ok: true, text, provider, model: effectiveModel };
   } catch (err) {
     const isTimeout = err?.name === 'AbortError';
     const c = isTimeout

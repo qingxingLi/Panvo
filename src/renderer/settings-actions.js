@@ -442,6 +442,76 @@ function wireSettingsPane(body){
     swDlAsk.setAttribute('aria-checked',String(store.settings.downloadAsk));
     save();
   };
+  const swMacSwipeNav=main.querySelector('#sw-mac-swipe-nav');
+  if(swMacSwipeNav)swMacSwipeNav.onclick=()=>{
+    store.settings.macSwipeNav=!(store.settings.macSwipeNav!==false);
+    swMacSwipeNav.classList.toggle('on',store.settings.macSwipeNav);
+    swMacSwipeNav.setAttribute('aria-checked',String(store.settings.macSwipeNav));
+    save();
+  };
+  const openMacAxPrompt=()=>{
+    if(typeof window.openSettingsSheet!=='function')return;
+    window.openSettingsSheet({
+      title:t('settings.general.macAxPromptTitle'),
+      bodyHtml:`<div style="padding:2px 2px 6px;font-size:13px;line-height:1.6;color:var(--fg)">${esc(t('settings.general.macAxPromptBody'))}</div>`,
+      footHtml:`<button type="button" class="btn sm" data-sheet-close>${esc(t('settings.general.macAxPromptLater'))}</button><button type="button" class="btn pri sm" id="sheet-ax-open">${esc(t('settings.general.macAxPromptOpen'))}</button>`,
+      onMount:(modal,close)=>{
+        modal.querySelector('#sheet-ax-open')?.addEventListener('click',async()=>{
+          await api.requestSysPerm?.('accessibility').catch(()=>null);
+          close();
+          toast(t('settings.actions.openedOsSettings',{os:'macOS'}));
+        });
+      },
+    });
+  };
+  const macAxBtn=main.querySelector('#btn-mac-ax-enable');
+  const macAxSt=main.querySelector('#pst-mac-ax');
+  if(macAxBtn||macAxSt){
+    const syncMacAx=async()=>{
+      if(macAxSt&&!macAxSt.isConnected)return;
+      const p=await api.getSysPerms?.().catch(()=>null);
+      if(macAxSt&&!macAxSt.isConnected)return;
+      const granted=p?.accessibility==='granted';
+      if(macAxSt){
+        macAxSt.textContent=t(granted?'settings.actions.permGranted':'settings.actions.permNotEnabled');
+        macAxSt.className='perm-st '+(granted?'ok':'warn');
+      }
+      if(macAxBtn){
+        macAxBtn.textContent=t(granted?'settings.permissions.openSettings':'settings.general.macAxEnableBtn');
+        macAxBtn.classList.toggle('pri',!granted);
+      }
+    };
+    syncMacAx();
+    const onMacAxFocus=()=>{
+      if(macAxSt&&!macAxSt.isConnected){
+        window.removeEventListener('focus',onMacAxFocus);
+        return;
+      }
+      if(document.visibilityState!=='hidden')syncMacAx();
+    };
+    if(window._panvoMacAxFocusCleanup){window._panvoMacAxFocusCleanup();window._panvoMacAxFocusCleanup=null;}
+    window.addEventListener('focus',onMacAxFocus);
+    window._panvoMacAxFocusCleanup=()=>window.removeEventListener('focus',onMacAxFocus);
+    if(macAxBtn)macAxBtn.onclick=async()=>{
+      const p=await api.getSysPerms?.().catch(()=>null);
+      if(p?.accessibility==='granted'){
+        await api.requestSysPerm?.('accessibility').catch(()=>null);
+        toast(t('settings.actions.openedOsSettings',{os:'macOS'}));
+        return;
+      }
+      openMacAxPrompt();
+    };
+  }
+  const macThreeSwipeSel=main.querySelector('#set-mac-three-swipe');
+  if(macThreeSwipeSel)macThreeSwipeSel.onchange=async()=>{
+    const val=macThreeSwipeSel.value||'switch-window';
+    store.settings.macThreeFingerSwipe=val;
+    save();
+    if(val!=='off'&&api?.platform==='darwin'){
+      const p=await api.getSysPerms?.().catch(()=>null);
+      if(p&&p.accessibility==='denied')openMacAxPrompt();
+    }
+  };
   const langSel=main.querySelector('#set-lang');
   const langRestartRow=main.querySelector('#set-lang-restart-row');
   const langRelaunchBtn=main.querySelector('#set-lang-relaunch');

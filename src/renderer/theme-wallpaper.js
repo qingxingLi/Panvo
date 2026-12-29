@@ -340,14 +340,12 @@ function initAppTopbar(){
   if(winMin){winMin.innerHTML='<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2"><line x1="1" y1="5" x2="9" y2="5"/></svg>';winMin.onclick=()=>api?.appWin?.('min');}
   if(winMax){winMax.innerHTML='<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="1.5" y="1.5" width="7" height="7" rx="1"/></svg>';winMax.onclick=()=>api?.appWin?.('max');}
   if(winCls){winCls.innerHTML='<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.25"><line x1="1.5" y1="1.5" x2="8.5" y2="8.5"/><line x1="8.5" y1="1.5" x2="1.5" y2="8.5"/></svg>';winCls.onclick=()=>api?.appWin?.('close');}
-  const sb=$('#at-store');
-  if(sb){sb.innerHTML=svg('store',13);sb.onclick=()=>openSystem('store',sb)}
+  const hb=$('#at-history');
+  if(hb){hb.innerHTML=svg('history',13);hb.onclick=()=>openSystem('history',hb)}
   const db=$('#at-downloads');
   if(db){db.innerHTML=svg('download',13);db.onclick=()=>openSystem('downloads',db)}
   const stb=$('#at-settings');
   if(stb){stb.innerHTML=svg('settings',13);stb.onclick=()=>openSystem('settings',stb)}
-  const wgb=$('#at-widgets');
-  if(wgb){wgb.innerHTML=svg('layout-panel-left',13);wgb.onclick=()=>openWidgetManager()}
   const wb=$('#at-wall');
   if(wb){wb.innerHTML=svg('image',13);wb.onclick=()=>nextBingWallpaper()}
   const tb=$('#at-theme');
