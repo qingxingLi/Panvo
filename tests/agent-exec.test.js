@@ -43,7 +43,10 @@ test('checkSensitivePath blocks credential, system, userData, and symlink-escape
     assert.equal(checkSensitivePath('~/.ssh/id_rsa').blocked, true);
     assert.equal(checkSensitivePath('~/.aws/credentials').blocked, true);
     assert.equal(checkSensitivePath(path.join(tmp, '.env')).blocked, true);
-    assert.equal(checkSensitivePath('/etc/passwd').blocked, true);
+    const sysSensitivePath = process.platform === 'win32'
+      ? 'C:\\Windows\\System32\\drivers\\etc\\hosts'
+      : '/etc/passwd';
+    assert.equal(checkSensitivePath(sysSensitivePath).blocked, true);
     assert.equal(
       checkSensitivePath(path.join(fakeUserData, 'panvo-store.json'), { userDataDir: fakeUserData }).blocked,
       true
@@ -415,7 +418,8 @@ test('execManager: allowedFolders scopes default cwd, relative workspace paths, 
 
     // 1. Omitted cwd defaults to allowedFolders[0] (dirA) both in approval payload and execution
     events.length = 0;
-    const shellRes = await mgr.executeTool('agent_run_shell', { command: 'pwd' }, {
+    const cwdCmd = process.platform === 'win32' ? 'cd' : 'pwd';
+    const shellRes = await mgr.executeTool('agent_run_shell', { command: cwdCmd }, {
       sessionId: 's-scope',
       runId: 'r-scope-1',
       allowedFolders: allowed,

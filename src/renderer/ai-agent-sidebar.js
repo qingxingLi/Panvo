@@ -49,6 +49,8 @@
     turnSeq: 0,
     turnFinalizedSeq: 0,
     activeRunId: '',
+    activeDraftKey: '',
+    runs: new Map(),
     liveSteps: [],
     liveStepsOpen: false,
     liveThinkOpen: undefined,
@@ -74,6 +76,114 @@
   let callTimerId = 0;
   let lastOrbVoiceSyncAt = 0;
   let lastOrbVoiceKey = '';
+
+  function getCurrentRunKey() {
+    return state.currentSessionId || state.activeDraftKey || '';
+  }
+
+  function getRunForCurrentView() {
+    const key = getCurrentRunKey();
+    if (!key) return null;
+    return state.runs.get(key) || null;
+  }
+
+  function anyRunActive() {
+    for (const r of state.runs.values()) {
+      if (r && r.running) return true;
+    }
+    return false;
+  }
+
+  function isRunVisible(run) {
+    if (!run) return false;
+    const key = getCurrentRunKey();
+    if (!key) return false;
+    if (run.sessionId && run.sessionId === key) return true;
+    if (run.draftKey && run.draftKey === key) return true;
+    return false;
+  }
+
+  function syncViewFromCurrentRun() {
+    const run = getRunForCurrentView();
+    if (run && run.running) {
+      state.running = true;
+      state.stopping = Boolean(run.stopping);
+      state.activeRunId = run.runId || '';
+      state.queuedMessage = run.queuedMessage || null;
+      state.liveSteps = run.liveSteps;
+      state.liveStepsOpen = Boolean(run.liveStepsOpen);
+      state.liveThinkOpen = run.liveThinkOpen;
+      state.liveTakeover = run.liveTakeover;
+      state.liveApproval = run.liveApproval;
+      state.liveText = run.liveText || '';
+      state.liveError = run.liveError || '';
+    } else {
+      state.running = false;
+      state.stopping = false;
+      state.activeRunId = '';
+      state.queuedMessage = null;
+      state.liveSteps = [];
+      state.liveStepsOpen = false;
+      state.liveThinkOpen = undefined;
+      state.liveTakeover = null;
+      state.liveApproval = null;
+      state.liveText = '';
+      state.liveError = '';
+    }
+  }
+
+  function migrateRunSessionId(run, realSessionId) {
+    if (!run || !realSessionId) return;
+    const oldKey = run.sessionId || run.draftKey;
+    const wasViewingOld = Boolean(oldKey && getCurrentRunKey() === oldKey);
+    if (oldKey && oldKey !== realSessionId && state.runs.get(oldKey) === run) {
+      state.runs.delete(oldKey);
+    }
+    run.sessionId = realSessionId;
+    run.draftKey = '';
+    state.runs.set(realSessionId, run);
+    if (wasViewingOld) {
+      state.currentSessionId = realSessionId;
+      state.activeDraftKey = '';
+    }
+  }
+
+  function findRunByEvent(ev) {
+    if (!ev) return null;
+    if (ev.sessionId && state.runs.has(ev.sessionId)) {
+      return state.runs.get(ev.sessionId);
+    }
+    if (ev.runId) {
+      for (const r of state.runs.values()) {
+        if (r && r.runId === ev.runId) return r;
+      }
+    }
+    // Match a newly started draft run whose real sessionId/runId hasn't arrived yet
+    if (ev.type === 'start' || (!ev.sessionId && !ev.runId)) {
+      const pending = [];
+      for (const r of state.runs.values()) {
+        if (r && r.running && !r.runId && (r.draftKey || (ev.sessionId && r.sessionId === ev.sessionId))) {
+          pending.push(r);
+        }
+      }
+      if (pending.length === 1) return pending[0];
+    }
+    // For global approval events without sessionId/runId (e.g. MCP approval), prefer visible running run or unique active run
+    if (ev.type === 'mcp_approval_requested' || ev.type === 'mcp_approval_resolved' || ev.type === 'exec_approval_requested' || ev.type === 'exec_approval_resolved') {
+      const cur = getRunForCurrentView();
+      if (cur && cur.running) return cur;
+      const actives = [...state.runs.values()].filter(r => r && r.running);
+      if (actives.length === 1) return actives[0];
+    }
+    return null;
+  }
+
+  function clearRunStopTimer(run) {
+    if (run && run.stopFallbackTimer) {
+      clearTimeout(run.stopFallbackTimer);
+      run.stopFallbackTimer = 0;
+    }
+  }
 
   function formatCallDuration(ms) {
     const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
@@ -141,7 +251,7 @@
     lastOrbVoiceSyncAt = now;
     api.agentSyncOrb?.({
       unreadCount: state.unreadCount,
-      busy: state.running,
+      busy: anyRunActive(),
       voiceCall: {
         active: Boolean(vc.active),
         phase: vc.phase || 'idle',
@@ -986,30 +1096,48 @@
     }
   }
 
-  function forceFinalizeStoppedTurn(expectedTurn) {
+  function forceFinalizeStoppedTurn(target) {
+    const run = (target && typeof target === 'object')
+      ? target
+      : [...state.runs.values()].find(r => r && r.turnSeq === target) || getRunForCurrentView();
     clearStopFallbackTimer();
-    clearStreamingSchedulers();
-    if (!state.running) return;
-    if (expectedTurn && expectedTurn !== state.turnSeq) return;
-    state.running = false;
-    state.stopping = false;
-    state.activeRunId = '';
-    state.liveTakeover = null;
-    state.liveApproval = null;
-    if (state.turnFinalizedSeq !== state.turnSeq) {
-      state.turnFinalizedSeq = state.turnSeq;
+    clearRunStopTimer(run);
+    if (!run || !run.running) {
+      if (!state.running) return;
+      state.running = false;
+      state.stopping = false;
+      state.activeRunId = '';
+      renderBody();
+      return;
+    }
+    const visible = isRunVisible(run);
+    if (visible) clearStreamingSchedulers();
+    run.running = false;
+    run.stopping = false;
+    run.liveTakeover = null;
+    run.liveApproval = null;
+    const key = run.sessionId || run.draftKey;
+    if (key && state.runs.get(key) === run) state.runs.delete(key);
+    if (visible && !run.turnFinalized) {
+      run.turnFinalized = true;
+      state.turnFinalizedSeq = run.turnSeq;
       const nextIdx = state.messages.length;
       state.messages.push({
         role: 'assistant',
-        content: state.liveText || '',
-        steps: state.liveSteps.map(s => ({ ...s, running: false })),
+        content: run.liveText || '',
+        steps: run.liveSteps.map(s => ({ ...s, running: false })),
         stopped: true,
         ts: Date.now(),
       });
-      if (state.liveStepsOpen) state.openStepsMap[nextIdx] = true;
-      if (state.liveThinkOpen) state.openThinkMap[nextIdx] = true;
+      if (run.liveStepsOpen) state.openStepsMap[nextIdx] = true;
+      if (run.liveThinkOpen) state.openThinkMap[nextIdx] = true;
     }
-    renderBody();
+    if (visible) {
+      syncViewFromCurrentRun();
+      renderBody();
+    } else {
+      renderDesktopPill();
+    }
   }
 
   function formatPromptWithQuote(text, quotedText) {
@@ -1027,11 +1155,14 @@
     const curPages = state.attachedPages.length ? state.attachedPages : (state.attachedPage ? [state.attachedPage] : []);
     const curFiles = state.attachedFiles;
     if (!text && !curPages.length && !curFiles.length) return false;
-    state.queuedMessage = {
+    const queuedPayload = {
       text,
       pages: curPages.map(p => ({ ...p })),
       files: curFiles.map(f => ({ ...f })),
     };
+    const curRun = getRunForCurrentView();
+    if (curRun) curRun.queuedMessage = queuedPayload;
+    state.queuedMessage = queuedPayload;
     syncAttachedPages([]);
     state.attachedFiles = [];
     state.quotedText = '';
@@ -1044,15 +1175,17 @@
   }
 
   function interruptAndSendQueued() {
-    const q = state.queuedMessage;
+    const curRun = getRunForCurrentView();
+    const q = curRun?.queuedMessage || state.queuedMessage;
     if (!q) return;
+    if (curRun) curRun.queuedMessage = null;
     state.queuedMessage = null;
     renderSenderArea();
-    if (state.running) {
-      api.agentStop?.(state.activeRunId || '').catch(() => null);
-      forceFinalizeStoppedTurn(state.turnSeq);
+    if (curRun && curRun.running) {
+      api.agentStop?.(curRun.runId || '').catch(() => null);
+      forceFinalizeStoppedTurn(curRun);
       setTimeout(() => {
-        if (!state.running) handleSendOrStop({ directPayload: q });
+        if (!getRunForCurrentView()?.running) handleSendOrStop({ directPayload: q });
       }, 60);
       return;
     }
@@ -1061,8 +1194,12 @@
 
   async function handleSendOrStop(opts = {}) {
     const direct = opts?.directPayload || null;
-    if (state.running) {
+    const curRun = getRunForCurrentView();
+    const curRunning = Boolean(curRun && curRun.running);
+    const targetSessionOverride = opts?.sessionId ? String(opts.sessionId) : '';
+    if (curRunning && !targetSessionOverride) {
       if (direct) {
+        curRun.queuedMessage = direct;
         state.queuedMessage = direct;
         renderSenderArea();
         return;
@@ -1071,14 +1208,14 @@
         queueCurrentComposer();
         return;
       }
-      api.agentStop?.(state.activeRunId || '').catch(() => null);
-      if (!state.stopping) {
+      api.agentStop?.(curRun.runId || '').catch(() => null);
+      if (!curRun.stopping) {
+        curRun.stopping = true;
         state.stopping = true;
-        const stopTurn = state.turnSeq;
         renderHeaderAndStatus();
         renderSenderArea();
-        clearStopFallbackTimer();
-        stopFallbackTimer = setTimeout(() => forceFinalizeStoppedTurn(stopTurn), 650);
+        clearRunStopTimer(curRun);
+        curRun.stopFallbackTimer = setTimeout(() => forceFinalizeStoppedTurn(curRun), 650);
       }
       return;
     }
@@ -1161,23 +1298,40 @@
       })),
       ts: Date.now(),
     });
-    clearStopFallbackTimer();
     const myTurn = ++state.turnSeq;
-    state.running = true;
-    state.stopping = false;
-    state.liveSteps = [];
-    state.liveStepsOpen = false;
-    state.liveThinkOpen = undefined;
-    state.liveTakeover = null;
-    state.liveApproval = null;
-    state.liveText = '';
-    state.liveError = '';
-    renderHeaderAndStatus();
-    renderMessagesArea();
-    renderSenderArea();
+    const reqSessionId = targetSessionOverride || state.currentSessionId || '';
+    const draftKey = reqSessionId ? '' : `_pending_${myTurn}`;
+    if (draftKey) state.activeDraftKey = draftKey;
+    const myRun = {
+      runId: '',
+      sessionId: reqSessionId,
+      draftKey,
+      turnSeq: myTurn,
+      turnFinalized: false,
+      running: true,
+      stopping: false,
+      queuedMessage: null,
+      liveSteps: [],
+      liveStepsOpen: false,
+      liveThinkOpen: undefined,
+      liveTakeover: null,
+      liveApproval: null,
+      liveText: '',
+      liveError: '',
+      stopFallbackTimer: 0,
+    };
+    state.runs.set(reqSessionId || draftKey, myRun);
+    if (isRunVisible(myRun)) {
+      syncViewFromCurrentRun();
+      renderHeaderAndStatus();
+      renderMessagesArea();
+      renderSenderArea();
+    } else {
+      renderDesktopPill();
+    }
 
     const res = await api.agentSendMessage?.({
-      sessionId: state.currentSessionId || undefined,
+      sessionId: reqSessionId || undefined,
       editFromIndex: isEditResend ? opts.editFromIndex : undefined,
       text: promptText,
       attachedPage: pages[0] || null,
@@ -1187,15 +1341,9 @@
       voiceCallActive: Boolean(state.voiceCall?.active),
     }).catch(err => ({ ok: false, error: err?.message || 'Unknown error' }));
 
-    clearStopFallbackTimer();
-    if (myTurn !== state.turnSeq) return;
-
-    const alreadyFinalized = state.turnFinalizedSeq === myTurn;
-    state.running = false;
-    state.stopping = false;
-    state.activeRunId = '';
+    clearRunStopTimer(myRun);
     if (res?.sessionId) {
-      state.currentSessionId = res.sessionId;
+      migrateRunSessionId(myRun, res.sessionId);
       if (pages.length || files.length) {
         inMemoryTurnAttachments.set(`${res.sessionId}:${userOrdinal}`, {
           pages: pages.map(p => ({ ...p })),
@@ -1203,106 +1351,168 @@
         });
       }
     }
+    const stillVisible = isRunVisible(myRun);
+    const alreadyFinalized = myRun.turnFinalized;
+    myRun.running = false;
+    myRun.stopping = false;
+    const runKeyAfter = myRun.sessionId || myRun.draftKey;
+    if (runKeyAfter && state.runs.get(runKeyAfter) === myRun) state.runs.delete(runKeyAfter);
 
-    if (res?.sessionId) {
-      const sRes = await api.agentGetSession?.(res.sessionId).catch(() => null);
-      if (sRes?.ok && sRes.session && Array.isArray(sRes.session.messages)) {
-        state.messages = sRes.session.messages;
+    if (stillVisible) {
+      syncViewFromCurrentRun();
+      if (res?.sessionId) {
+        const sRes = await api.agentGetSession?.(res.sessionId).catch(() => null);
+        if (sRes?.ok && sRes.session && Array.isArray(sRes.session.messages)) {
+          state.messages = sRes.session.messages;
+        } else if (!alreadyFinalized) {
+          myRun.turnFinalized = true;
+          state.turnFinalizedSeq = myTurn;
+          state.messages.push({
+            role: 'assistant',
+            content: res.content || myRun.liveText || '',
+            steps: res.steps || myRun.liveSteps,
+            error: res.ok ? '' : (res.error || ''),
+            stopped: Boolean(res.stopped),
+            ts: Date.now(),
+          });
+        }
       } else if (!alreadyFinalized) {
+        myRun.turnFinalized = true;
         state.turnFinalizedSeq = myTurn;
         state.messages.push({
           role: 'assistant',
-          content: res.content || state.liveText || '',
-          steps: res.steps || state.liveSteps,
-          error: res.ok ? '' : (res.error || ''),
-          stopped: Boolean(res.stopped),
+          content: myRun.liveText || '',
+          steps: myRun.liveSteps,
+          error: res?.error || 'Request failed',
           ts: Date.now(),
         });
       }
-    } else if (!alreadyFinalized) {
-      state.turnFinalizedSeq = myTurn;
-      state.messages.push({
-        role: 'assistant',
-        content: state.liveText || '',
-        steps: state.liveSteps,
-        error: res?.error || 'Request failed',
-        ts: Date.now(),
-      });
-    }
-    const lastIdx = state.messages.length - 1;
-    if (lastIdx >= 0 && state.messages[lastIdx]?.role === 'assistant') {
-      if (state.liveStepsOpen) state.openStepsMap[lastIdx] = true;
-      if (state.liveThinkOpen) state.openThinkMap[lastIdx] = true;
-      voiceCtrl?.finishStreamingSpeech?.(state.messages[lastIdx]?.content || '');
+      const lastIdx = state.messages.length - 1;
+      if (lastIdx >= 0 && state.messages[lastIdx]?.role === 'assistant') {
+        if (myRun.liveStepsOpen) state.openStepsMap[lastIdx] = true;
+        if (myRun.liveThinkOpen) state.openThinkMap[lastIdx] = true;
+        voiceCtrl?.finishStreamingSpeech?.(state.messages[lastIdx]?.content || '');
+      } else {
+        voiceCtrl?.finishStreamingSpeech?.('');
+      }
+      await refreshSessions();
+      renderBody();
     } else {
-      voiceCtrl?.finishStreamingSpeech?.('');
+      await refreshSessions();
+      renderConversationsDrawer();
+      renderDesktopPill();
+      if (!alreadyFinalized && res?.ok && !res?.stopped && voiceCtrl?.getState?.()?.mode !== 'call') {
+        const name = state.config?.assistantName || tr('agent.title');
+        if (typeof toast === 'function') toast(tr('agent.notifyReplyReady', { name }));
+      }
     }
-    await refreshSessions();
-    renderBody();
-    if (!state.running && state.queuedMessage) {
-      const nextQ = state.queuedMessage;
-      state.queuedMessage = null;
-      renderSenderArea();
-      setTimeout(() => {
-        if (!state.running) handleSendOrStop({ directPayload: nextQ });
-      }, 80);
+    if (myRun.queuedMessage) {
+      const nextQ = myRun.queuedMessage;
+      myRun.queuedMessage = null;
+      const nextSid = myRun.sessionId || res?.sessionId || '';
+      if (stillVisible) {
+        state.queuedMessage = null;
+        renderSenderArea();
+        setTimeout(() => {
+          if (!getRunForCurrentView()?.running) handleSendOrStop({ directPayload: nextQ, sessionId: nextSid });
+        }, 80);
+      }
     }
   }
 
   function handleAgentEvent(ev) {
     if (!ev || !ev.type) return;
-    if (ev.type === 'start') {
-      state.activeRunId = ev.runId || '';
-      if (!state.stopping) {
-        state.running = true;
-        voiceCtrl?.beginStreamingSpeech?.();
-        renderHeaderAndStatus();
-        renderMessagesArea();
+    if (ev.type === 'manual_takeover_completed') {
+      const label = ev.title || ev.url || (ev.winId != null ? `#${ev.winId}` : '');
+      const prompt = tr('agent.manualTakeoverResumePrompt', { title: label });
+      const payload = { text: prompt, pages: [], files: [] };
+      const curRun = getRunForCurrentView();
+      if (curRun && curRun.running) {
+        curRun.queuedMessage = payload;
+        state.queuedMessage = payload;
         renderSenderArea();
+      } else {
+        handleSendOrStop({ directPayload: payload });
+      }
+      return;
+    }
+    const run = findRunByEvent(ev);
+    if (ev.type === 'start') {
+      if (!run) return;
+      if (ev.runId) run.runId = ev.runId;
+      if (ev.sessionId) migrateRunSessionId(run, ev.sessionId);
+      if (!run.stopping) {
+        run.running = true;
+        if (isRunVisible(run)) {
+          syncViewFromCurrentRun();
+          voiceCtrl?.beginStreamingSpeech?.();
+          renderHeaderAndStatus();
+          renderMessagesArea();
+          renderSenderArea();
+        } else {
+          renderDesktopPill();
+        }
       }
     } else if (ev.type === 'delta') {
-      if (!state.running || state.stopping) return;
-      state.liveText += String(ev.text || '');
-      if (!state.voiceCall.active) voiceCtrl?.feedStreamingSpeech?.(state.liveText);
-      if (state.voiceCall.active) updateCallCaptionText();
-      scheduleStreamingUpdate();
+      if (!run || !run.running || run.stopping) return;
+      run.liveText += String(ev.text || '');
+      if (isRunVisible(run)) {
+        state.liveText = run.liveText;
+        if (!state.voiceCall.active) voiceCtrl?.feedStreamingSpeech?.(state.liveText);
+        if (state.voiceCall.active) updateCallCaptionText();
+        scheduleStreamingUpdate();
+      }
     } else if (ev.type === 'delta_set') {
-      if (!state.running || state.stopping) return;
-      state.liveText = String(ev.text || '');
-      state.liveThinkOpen = undefined;
-      voiceCtrl?.syncStreamingSpeechCursor?.(state.liveText);
-      if (state.voiceCall.active) updateCallCaptionText();
-      updateStreamingBubble({ stepsChanged: false, textChanged: true });
+      if (!run || !run.running || run.stopping) return;
+      run.liveText = String(ev.text || '');
+      run.liveThinkOpen = undefined;
+      if (isRunVisible(run)) {
+        state.liveText = run.liveText;
+        state.liveThinkOpen = undefined;
+        voiceCtrl?.syncStreamingSpeechCursor?.(state.liveText);
+        if (state.voiceCall.active) updateCallCaptionText();
+        updateStreamingBubble({ stepsChanged: false, textChanged: true });
+      }
     } else if (ev.type === 'delta_reset') {
-      if (!state.running || state.stopping) return;
-      state.liveText = '';
-      state.liveThinkOpen = undefined;
-      voiceCtrl?.syncStreamingSpeechCursor?.('');
-      if (state.voiceCall.active) updateCallCaptionText();
-      updateStreamingBubble({ stepsChanged: false, textChanged: true });
+      if (!run || !run.running || run.stopping) return;
+      run.liveText = '';
+      run.liveThinkOpen = undefined;
+      if (isRunVisible(run)) {
+        state.liveText = '';
+        state.liveThinkOpen = undefined;
+        voiceCtrl?.syncStreamingSpeechCursor?.('');
+        if (state.voiceCall.active) updateCallCaptionText();
+        updateStreamingBubble({ stepsChanged: false, textChanged: true });
+      }
     } else if (ev.type === 'step_thought') {
-      if (!state.running || state.stopping) return;
+      if (!run || !run.running || run.stopping) return;
       const note = String(ev.text || '').trim();
       if (!note) return;
-      voiceCtrl?.discardQueuedStreamingSpeech?.();
-      state.liveSteps.push({
+      run.liveSteps.push({
         kind: 'thought',
         step: ev.step,
         text: note,
       });
-      updateStreamingBubble({ stepsChanged: true, textChanged: false });
+      if (isRunVisible(run)) {
+        state.liveSteps = run.liveSteps;
+        voiceCtrl?.discardQueuedStreamingSpeech?.();
+        updateStreamingBubble({ stepsChanged: true, textChanged: false });
+      }
     } else if (ev.type === 'tool_start') {
-      if (!state.running || state.stopping) return;
-      state.liveSteps.push({
+      if (!run || !run.running || run.stopping) return;
+      run.liveSteps.push({
         toolCallId: ev.toolCallId,
         name: ev.name,
         winId: ev.winId ?? null,
         running: true,
       });
-      updateStreamingBubble({ stepsChanged: true, textChanged: false });
+      if (isRunVisible(run)) {
+        state.liveSteps = run.liveSteps;
+        updateStreamingBubble({ stepsChanged: true, textChanged: false });
+      }
     } else if (ev.type === 'tool_end') {
-      if (!state.running || state.stopping) return;
-      const hit = state.liveSteps.find(x => x.toolCallId === ev.toolCallId);
+      if (!run || !run.running || run.stopping) return;
+      const hit = run.liveSteps.find(x => x.toolCallId === ev.toolCallId);
       if (hit) {
         hit.running = false;
         hit.ok = Boolean(ev.ok);
@@ -1312,50 +1522,59 @@
         if (ev.approvalDecision) hit.approvalDecision = ev.approvalDecision;
         hit.durationMs = ev.durationMs;
       }
-      updateStreamingBubble({ stepsChanged: true, textChanged: false });
+      if (isRunVisible(run)) {
+        state.liveSteps = run.liveSteps;
+        updateStreamingBubble({ stepsChanged: true, textChanged: false });
+      }
     } else if (ev.type === 'takeover_requested' || ev.type === 'takeover_pending') {
-      if (!state.running || state.stopping) return;
-      state.liveTakeover = {
+      if (!run || !run.running || run.stopping) return;
+      run.liveTakeover = {
         winId: ev.winId ?? null,
         takeoverId: ev.takeoverId || '',
         reason: ev.reason || '',
         resolving: false,
       };
-      updateStreamingBubble({ stepsChanged: true, textChanged: false });
+      if (isRunVisible(run)) {
+        state.liveTakeover = run.liveTakeover;
+        updateStreamingBubble({ stepsChanged: true, textChanged: false });
+      }
     } else if (ev.type === 'takeover_resolved') {
-      state.liveTakeover = null;
-      if (state.running && !state.stopping) {
-        updateStreamingBubble({ stepsChanged: true, textChanged: false });
-      }
-    } else if (ev.type === 'exec_approval_requested' || ev.type === 'mcp_approval_requested') {
-      if (state.running && !state.stopping) {
-        state.liveApproval = { ...ev, resolving: false };
-        updateStreamingBubble({ stepsChanged: true, textChanged: false });
-      }
-    } else if (ev.type === 'exec_approval_resolved' || ev.type === 'mcp_approval_resolved') {
-      if (!state.liveApproval || !ev.approvalId || state.liveApproval.approvalId === ev.approvalId) {
-        state.liveApproval = null;
-        if (state.running && !state.stopping) {
+      if (!run) return;
+      run.liveTakeover = null;
+      if (isRunVisible(run)) {
+        state.liveTakeover = null;
+        if (run.running && !run.stopping) {
           updateStreamingBubble({ stepsChanged: true, textChanged: false });
         }
       }
-    } else if (ev.type === 'stopped') {
-      forceFinalizeStoppedTurn(state.turnSeq);
-    } else if (ev.type === 'manual_takeover_completed') {
-      const label = ev.title || ev.url || (ev.winId != null ? `#${ev.winId}` : '');
-      const prompt = tr('agent.manualTakeoverResumePrompt', { title: label });
-      const payload = { text: prompt, pages: [], files: [] };
-      if (state.running) {
-        state.queuedMessage = payload;
-        renderSenderArea();
-      } else {
-        handleSendOrStop({ directPayload: payload });
+    } else if (ev.type === 'exec_approval_requested' || ev.type === 'mcp_approval_requested') {
+      if (!run || !run.running || run.stopping) return;
+      run.liveApproval = { ...ev, resolving: false };
+      if (isRunVisible(run)) {
+        state.liveApproval = run.liveApproval;
+        updateStreamingBubble({ stepsChanged: true, textChanged: false });
       }
+    } else if (ev.type === 'exec_approval_resolved' || ev.type === 'mcp_approval_resolved') {
+      if (!run) return;
+      if (!run.liveApproval || !ev.approvalId || run.liveApproval.approvalId === ev.approvalId) {
+        run.liveApproval = null;
+        if (isRunVisible(run)) {
+          state.liveApproval = null;
+          if (run.running && !run.stopping) {
+            updateStreamingBubble({ stepsChanged: true, textChanged: false });
+          }
+        }
+      }
+    } else if (ev.type === 'stopped') {
+      if (run) forceFinalizeStoppedTurn(run);
     } else if ((ev.type === 'done' || ev.type === 'error') && !state.open && state.enabled) {
-      state.running = false;
-      state.stopping = false;
-      state.liveTakeover = null;
-      state.liveApproval = null;
+      if (run) {
+        run.running = false;
+        run.stopping = false;
+        run.liveTakeover = null;
+        run.liveApproval = null;
+      }
+      if (isRunVisible(run)) syncViewFromCurrentRun();
       if (voiceCtrl?.getState?.()?.mode !== 'call') {
         state.unreadCount += 1;
         renderDesktopPill();
@@ -1389,17 +1608,16 @@
   }
 
   function startNewChat() {
-    if (state.running) return;
     folderPickerRef?.close?.();
     state.currentSessionId = '';
+    state.activeDraftKey = '';
     state.messages = [];
     state.openStepsMap = {};
     state.openThinkMap = {};
     syncAttachedPages([]);
     state.attachedFiles = [];
     syncWorkspaceFolders([], false);
-    state.liveTakeover = null;
-    state.liveApproval = null;
+    syncViewFromCurrentRun();
     state.editingMsgIdx = -1;
     state.editingDraft = '';
     state.historyOpen = false;
@@ -1665,10 +1883,12 @@
       if (res?.ok && res.session) {
         folderPickerRef?.close?.();
         state.currentSessionId = res.session.id;
+        state.activeDraftKey = '';
         state.messages = Array.isArray(res.session.messages) ? res.session.messages : [];
         syncWorkspaceFolders(Array.isArray(res.session.workspaceFolders) ? res.session.workspaceFolders : [], false);
         state.openStepsMap = {};
         state.openThinkMap = {};
+        syncViewFromCurrentRun();
         state.historyOpen = false;
         state.userScrolledUp = false;
         renderBody();
@@ -2304,10 +2524,13 @@
       const target = ev.target;
       if (!target || target.tagName !== 'DETAILS') return;
       if (target.closest?.('.ag-msg.assistant.live')) {
+        const curRun = getRunForCurrentView();
         if (target.classList.contains('ag-thought-chain')) {
           state.liveStepsOpen = Boolean(target.open);
+          if (curRun) curRun.liveStepsOpen = Boolean(target.open);
         } else if (target.classList.contains('ag-think')) {
           state.liveThinkOpen = Boolean(target.open);
+          if (curRun) curRun.liveThinkOpen = Boolean(target.open);
         }
         return;
       }
