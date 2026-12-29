@@ -244,10 +244,11 @@ function buildChromeClientHints(ua, opts = {}) {
 
 function applyClientHintsHeaders(requestHeaders, opts = {}) {
   const rawUrl = String(opts.url || '');
+  let host = '';
   if (rawUrl) {
     if (!/^https?:\/\//i.test(rawUrl)) return requestHeaders;
     try {
-      const host = new URL(rawUrl).hostname.toLowerCase();
+      host = new URL(rawUrl).hostname.toLowerCase();
       if (host === CMD_HOST || host === '127.0.0.1' || host === 'localhost') return requestHeaders;
     } catch {
       return requestHeaders;
@@ -262,14 +263,26 @@ function applyClientHintsHeaders(requestHeaders, opts = {}) {
     }
     headers[name] = value;
   };
+  const isGoogleAuthHost = host === 'accounts.google.com' || host === 'accounts.youtube.com';
   const uaKey = findKey('user-agent');
   let ua = uaKey ? String(headers[uaKey] || '') : String(opts.fallbackUa || '');
-  if (ua && /\b(?:Electron|panvo|(?:perch|cayo)-browser)\//i.test(ua)) {
+  if (isGoogleAuthHost) {
+    // Google 登录风控会拒绝「去掉 Electron/Panvo 后形似原生 Chrome」的清洗 UA（accounts.google.com/v3/signin/rejected）；
+    // 保留或补回原生 Electron/<ver> 标识并跳过 Sec-CH-UA 伪造，使 HTTP/JS 保持一致且通过登录校验。
+    const electronVer = String(opts.electronVersion || process.versions?.electron || '').trim();
+    if (ua && !/\b(?:Electron|panvo|(?:perch|cayo)-browser)\//i.test(ua) && electronVer) {
+      ua = /\s+Safari\//.test(ua)
+        ? ua.replace(/\s+(Safari\/)/, ` Electron/${electronVer} $1`)
+        : `${ua} Electron/${electronVer}`;
+      if (uaKey) headers[uaKey] = ua;
+      else setHeader('User-Agent', ua);
+    }
+  } else if (ua && /\b(?:Electron|panvo|(?:perch|cayo)-browser)\//i.test(ua)) {
     ua = ua.replace(/\s*Electron\/[^\s]+/g, '').replace(/\s*(?:panvo|(?:perch|cayo)-browser)\/[^\s]+/gi, '');
     if (uaKey) headers[uaKey] = ua;
   }
   const isHttpsOrUnspecified = !rawUrl || /^https:\/\//i.test(rawUrl);
-  if (isHttpsOrUnspecified) {
+  if (isHttpsOrUnspecified && !isGoogleAuthHost) {
     const hints = buildChromeClientHints(ua || opts.fallbackUa || '', opts);
     setHeader('Sec-CH-UA', hints.secChUa);
     setHeader('Sec-CH-UA-Mobile', hints.secChUaMobile);
@@ -364,7 +377,7 @@ function initSessions(ctx) {
       try { ses.setUserAgent(ctx.DESKTOP_UA); } catch {}
     }
     try {
-      ses.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'], types: ['mainFrame', 'subFrame', 'xhr'] }, (details, cb) => {
+      ses.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, cb) => {
         try {
           const requestHeaders = applyClientHintsHeaders(details.requestHeaders, {
             url: details.url,

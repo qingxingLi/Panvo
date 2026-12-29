@@ -62,7 +62,7 @@ function isHighRiskAuthFrame() {
 
 const SKIP_AUTH_UI_HOOKS = SKIP_CHALLENGE_PATCH || isHighRiskAuthFrame();
 
-if (!SKIP_CHALLENGE_PATCH) {
+if (!SKIP_AUTH_UI_HOOKS) {
   try {
     contextBridge.exposeInMainWorld('__panvoTr', {
       batch: (texts, tl) => ipcRenderer.invoke('panvo:translate-batch', { texts, tl }),
@@ -71,8 +71,8 @@ if (!SKIP_CHALLENGE_PATCH) {
 }
 
 // 跨平台对齐 JS 层 navigator.userAgentData 品牌与版本，与 HTTP Sec-CH-UA 请求头保持一致；
-// 反自动化验证框架内跳过任何原生 API 改写，避免触发验证失败。
-if (!SKIP_CHALLENGE_PATCH) {
+// 反自动化验证框架及高风险登录页（Google/Apple/Microsoft/OpenAI）跳过任何原生 API 改写，避免 BotGuard 拦截。
+if (!SKIP_CHALLENGE_PATCH && !isHighRiskAuthFrame()) {
   try {
     webFrame.executeJavaScript(`(() => {
       try {
@@ -93,17 +93,15 @@ if (!SKIP_CHALLENGE_PATCH) {
           { brand: 'Google Chrome', version: fullVersion },
           { brand: 'Not.A/Brand', version: '99.0.0.0' },
         ];
-        const proto = Object.getPrototypeOf(uad) || uad;
+        Object.defineProperty(uad, '__panvoUadPatched', { value: true, configurable: false, enumerable: false });
         Object.defineProperty(uad, 'brands', {
-          get: () => patchedBrands.map((b) => ({ ...b })),
+          get() { return patchedBrands.map((b) => ({ ...b })); },
           configurable: true,
         });
-        const origGetHigh = typeof uad.getHighEntropyValues === 'function'
-          ? uad.getHighEntropyValues.bind(uad)
-          : (typeof proto.getHighEntropyValues === 'function' ? proto.getHighEntropyValues.bind(uad) : null);
+        const origGetHigh = typeof uad.getHighEntropyValues === 'function' ? uad.getHighEntropyValues.bind(uad) : null;
         if (origGetHigh) {
           Object.defineProperty(uad, 'getHighEntropyValues', {
-            value: function(hints) {
+            value: function getHighEntropyValues(hints) {
               return Promise.resolve(origGetHigh(hints)).then((res) => {
                 const out = Object.assign({}, res || {});
                 const list = Array.isArray(hints) ? hints : [];
@@ -122,7 +120,6 @@ if (!SKIP_CHALLENGE_PATCH) {
             configurable: true,
           });
         }
-        Object.defineProperty(uad, '__panvoUadPatched', { value: true, configurable: false });
       } catch {}
     })()`).catch(() => {});
   } catch {}
@@ -130,39 +127,40 @@ if (!SKIP_CHALLENGE_PATCH) {
 
 // 在网页任何脚本执行前（document_start）运行：
 // macOS 上 Electron 无法为任意第三方网站弹出系统的 Passkey/Touch ID 安全窗口（Apple AuthenticationServices
-// 要求逐域名配置 associated-domains 权限）。在 macOS 上隐藏 PublicKeyCredential 并拦截 publicKey 调用，
-// 让微软/Google/GitHub 等站点直接走密码、邮箱验证码或 Authenticator 登录，避免无限卡在「正在打开安全窗口」。
-// 跳过 Cloudflare Turnstile / hCaptcha / reCAPTCHA 等反自动化验证框架，避免原生 API 改写触发验证失败。
+// 要求逐域名配置 associated-domains 权限）。main.js 已通过 --disable-blink-features=WebAuthentication
+// 在内核层关闭；此处仅在非高风险登录/反自动化验证帧且内核仍暴露 PublicKeyCredential 时兜底。
 if (!SKIP_CHALLENGE_PATCH && process.platform === 'darwin') {
-  try {
-    webFrame.executeJavaScript(`(() => {
-      try {
-        Object.defineProperty(window, 'PublicKeyCredential', {
-          value: undefined,
-          configurable: true,
-          writable: true,
-        });
-      } catch {
-        try { delete window.PublicKeyCredential; } catch {}
-      }
-      try {
-        if (navigator.credentials && !navigator.credentials.__panvoPasskeyGuard) {
-          navigator.credentials.__panvoPasskeyGuard = true;
-          for (const m of ['get', 'create']) {
-            const orig = navigator.credentials[m];
-            if (typeof orig === 'function') {
-              navigator.credentials[m] = function(opts) {
-                if (opts && opts.publicKey) {
-                  return Promise.reject(new DOMException('Passkey is not supported in this browser', 'NotAllowedError'));
-                }
-                return orig.apply(this, arguments);
-              };
+  if (!isHighRiskAuthFrame()) {
+    try {
+      webFrame.executeJavaScript(`(() => {
+        if (typeof window.PublicKeyCredential === 'undefined') return;
+        try {
+          Object.defineProperty(window, 'PublicKeyCredential', {
+            value: undefined,
+            configurable: true,
+            writable: true,
+          });
+        } catch {
+          try { delete window.PublicKeyCredential; } catch {}
+        }
+        try {
+          if (navigator.credentials) {
+            for (const m of ['get', 'create']) {
+              const orig = navigator.credentials[m];
+              if (typeof orig === 'function') {
+                navigator.credentials[m] = function(opts) {
+                  if (opts && opts.publicKey) {
+                    return Promise.reject(new DOMException('Passkey is not supported in this browser', 'NotAllowedError'));
+                  }
+                  return orig.apply(this, arguments);
+                };
+              }
             }
           }
-        }
-      } catch {}
-    })()`).catch(() => {});
-  } catch {}
+        } catch {}
+      })()`).catch(() => {});
+    } catch {}
+  }
 }
 
 // 网页划词快问悬浮胶囊（Shadow DOM 隔离，仅在 http/https 页面且非反自动化验证/高风险登录帧内启用）

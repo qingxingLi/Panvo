@@ -2446,6 +2446,13 @@ test('anti-bot & login compatibility (phase 1 + phase 2): Client Hints HTTPS sco
     assert.equal(httpPatched['Sec-CH-UA'], undefined, 'HTTP must not receive Sec-CH-UA');
     assert.equal(httpPatched['Sec-CH-UA-Platform'], undefined, 'HTTP must not receive Sec-CH-UA-Platform');
 
+    // Google auth hosts must keep/restore an Electron/<ver> token and skip Sec-CH-UA spoofing
+    const googlePatched = applyClientHintsHeaders({
+      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36',
+    }, { platform: 'darwin', electronVersion: '45.7.0', url: mkUrl(HTTPS, ['accounts', 'google', 'com'], '/v3/signin/identifier') });
+    assert.ok(googlePatched['User-Agent'].includes('Electron/45.7.0'), 'Google auth User-Agent must include Electron/<ver> token');
+    assert.equal(googlePatched['Sec-CH-UA'], undefined, 'Google auth must not forge Sec-CH-UA');
+
     // Anti-bot challenge URL detection
     assert.equal(isAntiBotChallengeUrl(mkUrl(HTTPS, ['challenges', 'cloudflare', 'com'], '/cdn-cgi/challenge-platform')), true);
     assert.equal(isAntiBotChallengeUrl(mkUrl(HTTPS, ['geo', 'captcha-delivery', 'com'], '/captcha/')), true);
