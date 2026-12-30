@@ -195,15 +195,16 @@ function initHudOverlay(ctx) {
         pendingRender = payload;
       }
     }
+    const wasVisible = !!ctx.hudVisible;
     const modeChanged = ctx.hudMode !== active.mode;
     ctx.hudMode = active.mode;
-    if (!ctx.hudVisible || modeChanged) ctx.raiseSystemOverlays?.();
-    if (!ctx.hudVisible) {
+    if (!wasVisible) {
       ctx.hudVisible = true;
       const showHud = () => { try { hv.setVisible(true); } catch {} };
       if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(showHud, hv.webContents);
       else showHud();
     }
+    if (!wasVisible || modeChanged) ctx.raiseSystemOverlays?.();
   }
 
   function showToastHud(payload) {
