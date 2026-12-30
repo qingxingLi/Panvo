@@ -406,14 +406,15 @@ test('PDCA P2 Anti-Pattern memory: high-threshold extraction, persistence, auto-
     ]);
     assert.equal(oneOff.discovered.length, 0, 'single transient failure must not create an anti-pattern');
 
-    // 2. >=2 consecutive ax_click failures/no-ops + coord_click recovery creates a high-confidence anti-pattern
+    // 2. >=2 consecutive ax_click failures/no-ops (even with neutral scroll in between) + coord_click recovery creates a high-confidence anti-pattern
     const mgr = createPlaybookManager({ filePath: tmpFile });
     const t0 = Date.now();
     const recRes = mgr.recordAntiPatternsFromRun({
       now: t0,
-      fallbackUrl: 'https://colab.research.google.com/drive/1',
+      fallbackUrl: 'https://www.colab.research.google.com/drive/1',
       toolSteps: [
         { tool: 'browser_click', ok: true, silentNoop: true, args: { ref: 'e1' } },
+        { tool: 'browser_scroll', ok: true, args: { dy: 200 } },
         { tool: 'browser_click', ok: false, args: { ref: 'e1' } },
         { tool: 'browser_click', ok: true, args: { x: 140, y: 260 } },
       ],
@@ -456,17 +457,16 @@ test('PDCA P2 Anti-Pattern memory: high-threshold extraction, persistence, auto-
     });
     assert.equal(capturedSystem.includes('[Domain Pitfalls (Learned)]'), false, 'non-matching domain gets zero pitfall bloat');
 
-    // 4. Auto-decay: clean success of ax_click decrements hits -> prunes obsolete anti-pattern
+    // 4. Auto-decay: a clean 2-step run (browser_open + ax_click) decrements hits -> prunes obsolete anti-pattern
     mgr2.recordAntiPatternsFromRun({
       now: t0 + 2000,
-      fallbackHost: 'colab.research.google.com',
+      fallbackHost: 'www.colab.research.google.com',
       toolSteps: [
+        { tool: 'browser_open', ok: true, args: { url: 'https://colab.research.google.com/drive/1' } },
         { tool: 'browser_click', ok: true, args: { ref: 'e2' } },
-        { tool: 'browser_click', ok: true, args: { ref: 'e3' } },
-        { tool: 'browser_key', ok: true, args: { key: 'Enter' } },
       ],
     });
-    assert.equal(mgr2.getAntiPatternsForHost('colab.research.google.com', 3, t0 + 3000).length, 0, 'obsolete anti-pattern must auto-decay when strategy recovers');
+    assert.equal(mgr2.getAntiPatternsForHost('colab.research.google.com', 3, t0 + 3000).length, 0, 'obsolete anti-pattern must auto-decay on clean 2-step run');
 
     // 5. 14-day TTL prunes stale entries
     mgr2.recordAntiPatternsFromRun({

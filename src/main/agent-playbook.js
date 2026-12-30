@@ -424,8 +424,8 @@ function hostFromUrlSafe(rawUrl) {
 }
 
 function extractAntiPatternsFromTrace(toolSteps = [], { fallbackHost = '', fallbackUrl = '' } = {}) {
-  if (!Array.isArray(toolSteps) || toolSteps.length < 3) return { discovered: [], recoveredStrategies: [] };
-  let curHost = String(fallbackHost || hostFromUrlSafe(fallbackUrl) || '').toLowerCase();
+  if (!Array.isArray(toolSteps) || toolSteps.length === 0) return { discovered: [], recoveredStrategies: [] };
+  let curHost = String(fallbackHost || hostFromUrlSafe(fallbackUrl) || '').toLowerCase().replace(/^www\./, '');
   const discovered = [];
   const seenKeys = new Set();
   const succeededByHost = new Map(); // host -> Set<strategy>
@@ -443,7 +443,8 @@ function extractAntiPatternsFromTrace(toolSteps = [], { fallbackHost = '', fallb
     const stepHost = hostFromUrlSafe(st.pageUrl || args.url || '');
     if (stepHost) curHost = stepHost;
     const strat = classifyInteractionStrategy(tool, args);
-    if (!strat || strat === 'visual_inspect' || !curHost) continue;
+    // Treat passive inspection and scroll/wait as neutral so they neither break a failure streak nor become a preferStrategy
+    if (!strat || strat === 'visual_inspect' || strat === 'scroll_or_wait' || !curHost) continue;
 
     const failedOrNoop = st.ok === false || st.silentNoop === true;
     if (failedOrNoop) {
@@ -460,7 +461,7 @@ function extractAntiPatternsFromTrace(toolSteps = [], { fallbackHost = '', fallb
       if (!succeededByHost.has(curHost)) succeededByHost.set(curHost, new Set());
       succeededByHost.get(curHost).add(strat);
       // Only record high-confidence structural recovery: >=2 consecutive fails/no-ops of strategy A followed by success of distinct strategy B on same host
-      if (failStreak >= 2 && failStrat && failHost === curHost && strat !== failStrat && strat !== 'scroll_or_wait') {
+      if (failStreak >= 2 && failStrat && failHost === curHost && strat !== failStrat) {
         const key = `${curHost}|${failStrat}|${strat}`;
         if (!seenKeys.has(key)) {
           seenKeys.add(key);
