@@ -481,6 +481,8 @@
     "pdcaPaidNotice": "該通道可能產生費用，可隨時改用內建瀏覽器（免費）",
     "pdcaAuthNotice": "該通道尚未驗證，已準備內建瀏覽器兜底",
     "pdcaSummaryLine": "{channel} · {ms}ms · {status}",
+    "routeStatsTitle": "網域通道統計",
+    "routeStatsLine": "{runs} 次 · 成功率 {rate}% · 均 {steps} 步 · P50 {p50}ms / P95 {p95}ms",
     "skillNewBtn": "新增",
     "skillImportBtn": "匯入檔案",
     "skillDeleteBtn": "刪除",

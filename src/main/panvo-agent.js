@@ -41,8 +41,9 @@ const { createAgentVoiceManager } = require('./agent-voice');
 const { VOICE_CLOUD_PRESETS, resolveCloudSttTarget, createVoiceTtsManager } = require('./agent-voice-tts');
 const { createLocalSttManager } = require('./agent-voice-stt-local');
 const { EXEC_AGENT_TOOLS, EXEC_AGENT_TOOL_NAMES, checkSensitivePath, createAgentExecManager } = require('./agent-exec');
+const { execFile } = require('child_process');
 const { validateSafePageScript, buildSafeScriptWrapper, distillStepsFromTrace, createPlaybookManager } = require('./agent-playbook');
-const { createAgentRouter } = require('./agent-router');
+const { createAgentRouter, DEFAULT_EXTERNAL_CHANNELS, buildExternalChannelsFromSkills } = require('./agent-router');
 
 const AGENT_CLIENT_ID = 'panvo_agent';
 const AGENT_PROFILE_ID = 'ai_panvo_agent';
@@ -677,6 +678,10 @@ function createAgentOrchestrator({
     let hasSilentNoop = false;
     let hasToolError = false;
     let hadTakeover = false;
+    let lastPageUrl = attachedPage?.url
+      || (Array.isArray(attachedPages) && attachedPages[0]?.url)
+      || (usableAiWins.find((w) => w && typeof w.url === 'string' && /^https?:/i.test(w.url))?.url)
+      || '';
 
     const runStartedAt = Date.now();
     let runFinalStatus = 'done';
@@ -900,9 +905,10 @@ function createAgentOrchestrator({
 
           const durationMs = Date.now() - t0;
           let stepSilentNoop = false;
+          let parsedRes = null;
           if (toolOk && toolText) {
             try {
-              const parsedRes = JSON.parse(toolText);
+              parsedRes = JSON.parse(toolText);
               if (tc.name === 'agent_replay_playbook' && parsedRes?.checkOutcome === 'warning') {
                 stepSilentNoop = true;
               } else if (parsedRes?.silentNoop === true || (parsedRes?.pageChanges && parsedRes.pageChanges.domChanged === false && !parsedRes.pageChanges.urlChanged && (tc.name === 'browser_click' || tc.name === 'browser_type' || tc.name === 'browser_paste'))) {
@@ -910,6 +916,25 @@ function createAgentOrchestrator({
               }
             } catch {}
           }
+          if (parsedRes && typeof parsedRes.url === 'string' && /^https?:/i.test(parsedRes.url)) {
+            lastPageUrl = parsedRes.url;
+          }
+          const resolvedTarget = parsedRes && (parsedRes.target || (typeof parsedRes.x === 'number' && typeof parsedRes.y === 'number'))
+            ? {
+                ...(parsedRes.target?.selector ? { selector: parsedRes.target.selector } : {}),
+                ...(parsedRes.target?.name ? { name: parsedRes.target.name } : {}),
+                ...(typeof parsedRes.x === 'number' && typeof parsedRes.y === 'number' ? { x: parsedRes.x, y: parsedRes.y } : {}),
+              }
+            : null;
+          const resolvedTargets = tc.name === 'browser_batch' && Array.isArray(parsedRes?.results)
+            ? parsedRes.results.map((r) => (r && (r.target || (typeof r.x === 'number' && typeof r.y === 'number'))
+                ? {
+                    ...(r.target?.selector ? { selector: r.target.selector } : {}),
+                    ...(r.target?.name ? { name: r.target.name } : {}),
+                    ...(typeof r.x === 'number' && typeof r.y === 'number' ? { x: r.x, y: r.y } : {}),
+                  }
+                : null))
+            : null;
           if (stepSilentNoop) hasSilentNoop = true;
           if (!toolOk) hasToolError = true;
           if (tc.name === 'browser_request_takeover') hadTakeover = true;
@@ -933,6 +958,9 @@ function createAgentOrchestrator({
             name: tc.name,
             ok: toolOk && !stepSilentNoop,
             args: tc.args && typeof tc.args === 'object' ? tc.args : {},
+            ...(resolvedTarget ? { resolvedTarget } : {}),
+            ...(resolvedTargets ? { resolvedTargets } : {}),
+            ...(parsedRes?.url && /^https?:/i.test(parsedRes.url) ? { pageUrl: parsedRes.url } : {}),
             silentNoop: stepSilentNoop,
           });
           stuckDetector.record(traceItem);
@@ -1032,6 +1060,7 @@ function createAgentOrchestrator({
           durationMs: totalDurationMs,
           routeChannel: routePlan?.channel || 'web_builtin',
           routeDomain: routePlan?.domain || '',
+          lastPageUrl,
           planLatencyMs,
           execLatencyMs: Math.max(0, totalDurationMs - planLatencyMs),
           checkOutcome,
@@ -1504,7 +1533,40 @@ function initPanvoAgent(ctx) {
       }
     })(),
   });
-  const agentRouter = createAgentRouter({ playbookManager });
+  const agentRouter = createAgentRouter({
+    playbookManager,
+    statsFilePath: (() => {
+      try {
+        const ud = app.getPath('userData');
+        return ud ? path.join(ud, 'agent-route-stats.json') : null;
+      } catch {
+        return null;
+      }
+    })(),
+    getExternalChannels: () => {
+      const skillChannels = buildExternalChannelsFromSkills(skillsManager.listSkills());
+      const cliEnabled = Boolean(getRawAgentConfig().localExecEnabled);
+      const cliChannels = cliEnabled ? DEFAULT_EXTERNAL_CHANNELS : [];
+      return [...skillChannels, ...cliChannels];
+    },
+    probeExternalChannel: async (ch) => {
+      if (!ch) return { available: false };
+      if (ch.fromSkill) {
+        return { available: true, authState: ch.authState || 'ready', estimatedCost: ch.estimatedCost || 'free' };
+      }
+      if (ch.channel === 'cli' && ch.binary) {
+        if (!getRawAgentConfig().localExecEnabled) return { available: false };
+        const installed = await new Promise((resolve) => {
+          execFile(ch.binary, ['--version'], { timeout: 1200, windowsHide: true }, (err) => {
+            resolve(!err);
+          });
+        });
+        if (!installed) return { available: false };
+        return { available: true, authState: ch.authState || 'ready', estimatedCost: ch.estimatedCost || 'free' };
+      }
+      return { available: true, authState: ch.authState || 'ready', estimatedCost: ch.estimatedCost || 'free' };
+    },
+  });
   let lastDistilledRun = null;
 
   const execManager = createAgentExecManager({
@@ -1553,7 +1615,9 @@ function initPanvoAgent(ctx) {
       const runSucceeded = rec && (rec.status === 'done' || rec.status === 'completed');
       const verifiedRun = runSucceeded && rec.checkOutcome === 'verified';
       if (verifiedRun && Array.isArray(rec.toolSteps) && rec.toolSteps.length >= 2) {
-        const distilled = distillStepsFromTrace(rec.toolSteps);
+        const fallbackUrl = rec.lastPageUrl || '';
+        const fallbackHost = rec.routeDomain || '';
+        const distilled = distillStepsFromTrace(rec.toolSteps, { fallbackUrl, fallbackHost });
         if (distilled.steps.length >= 1) {
           lastDistilledRun = { ...distilled, sourceRunId: rec.runId || '', savedAt: Date.now() };
         }
@@ -1565,6 +1629,8 @@ function initPanvoAgent(ctx) {
               userPrompt: rec.userPrompt || '',
               runId: rec.runId || '',
               minSteps: 2,
+              fallbackUrl,
+              fallbackHost,
             });
           } catch {}
         }

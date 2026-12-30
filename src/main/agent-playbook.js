@@ -154,9 +154,13 @@ function extractHostAndPath(rawUrl) {
   }
 }
 
-function normalizeStepArgs(tool, args) {
+function normalizeStepArgs(tool, args, resolved = null) {
   if (!args || typeof args !== 'object') return null;
   const out = {};
+  const resTarget = (resolved && typeof resolved === 'object' ? resolved : null)
+    || (args._resolvedTarget && typeof args._resolvedTarget === 'object' ? args._resolvedTarget : null);
+  const resolvedSel = resTarget?.selector ? String(resTarget.selector).slice(0, 200) : '';
+  const resolvedQuery = resTarget?.name ? String(resTarget.name).slice(0, 120) : '';
   if (tool === 'browser_open' || tool === 'browser_navigate') {
     if (!args.url || typeof args.url !== 'string') return null;
     if (/^data:|^javascript:|^file:/i.test(args.url)) return null;
@@ -167,27 +171,34 @@ function normalizeStepArgs(tool, args) {
   if (tool === 'browser_click') {
     if (args.selector) out.selector = String(args.selector).slice(0, 200);
     else if (args.query) out.query = String(args.query).slice(0, 120);
+    else if (resolvedSel) out.selector = resolvedSel;
+    else if (resolvedQuery) out.query = resolvedQuery;
     else if (typeof args.x === 'number' && typeof args.y === 'number') {
       out.x = Math.round(args.x);
       out.y = Math.round(args.y);
+    } else if (typeof resTarget?.x === 'number' && typeof resTarget?.y === 'number') {
+      out.x = Math.round(resTarget.x);
+      out.y = Math.round(resTarget.y);
     } else return null;
     if (args.button) out.button = String(args.button);
     if (args.clickCount) out.clickCount = Number(args.clickCount);
     return out;
   }
   if (tool === 'browser_type' || tool === 'browser_paste') {
+    const sel = args.selector ? String(args.selector).slice(0, 200) : resolvedSel;
+    const qry = args.query ? String(args.query).slice(0, 120) : (!sel ? resolvedQuery : '');
     if (args.sensitive === true || isSensitiveText(args.text)) {
       return {
-        ...(args.selector ? { selector: String(args.selector).slice(0, 200) } : {}),
-        ...(args.query ? { query: String(args.query).slice(0, 120) } : {}),
+        ...(sel ? { selector: sel } : {}),
+        ...(qry ? { query: qry } : {}),
         text: '{{input}}',
         redacted: true,
         ...(args.clear ? { clear: true } : {}),
         ...(args.submit ? { submit: true } : {}),
       };
     }
-    if (args.selector) out.selector = String(args.selector).slice(0, 200);
-    if (args.query) out.query = String(args.query).slice(0, 120);
+    if (sel) out.selector = sel;
+    if (qry) out.query = qry;
     out.text = String(args.text ?? '').slice(0, 2000);
     if (args.clear) out.clear = true;
     if (args.submit) out.submit = true;
@@ -217,7 +228,29 @@ function normalizeStepArgs(tool, args) {
   return null;
 }
 
-function distillStepsFromTrace(toolSteps = []) {
+function computeStepFingerprint(steps = []) {
+  const sig = (Array.isArray(steps) ? steps : []).map((s) => {
+    if (!s || !s.tool) return '';
+    const a = s.args && typeof s.args === 'object' ? s.args : {};
+    if (s.tool === 'browser_open' || s.tool === 'browser_navigate') {
+      const { host, pathPrefix } = extractHostAndPath(a.url || '');
+      return `${s.tool}:${host}${pathPrefix}`;
+    }
+    if (s.tool === 'browser_click') {
+      return `${s.tool}:${a.selector || a.query || (a.x != null ? `${Math.round(a.x / 20)}x${Math.round(a.y / 20)}` : '')}`;
+    }
+    if (s.tool === 'browser_type' || s.tool === 'browser_paste') {
+      return `${s.tool}:${a.selector || a.query || ''}:${a.submit ? '1' : '0'}`;
+    }
+    if (s.tool === 'browser_key') return `${s.tool}:${a.key || ''}`;
+    if (s.tool === 'browser_scroll') return `${s.tool}:${a.to || (a.deltaY > 0 ? 'down' : 'up')}`;
+    if (s.tool === 'browser_wait') return `${s.tool}:${a.selector || a.urlIncludes || a.text || 'ms'}`;
+    return s.tool;
+  }).filter(Boolean).join('|');
+  return crypto.createHash('sha1').update(sig || 'empty').digest('hex').slice(0, 6);
+}
+
+function distillStepsFromTrace(toolSteps = [], opts = {}) {
   const steps = [];
   let startUrl = '';
   for (const item of (Array.isArray(toolSteps) ? toolSteps : [])) {
@@ -228,23 +261,32 @@ function distillStepsFromTrace(toolSteps = []) {
     if (!args) continue;
 
     if (tool === 'browser_batch' && Array.isArray(args.steps)) {
-      for (const bStep of args.steps) {
+      const resolvedList = Array.isArray(item.resolvedTargets) ? item.resolvedTargets : [];
+      for (let idx = 0; idx < args.steps.length; idx++) {
+        const bStep = args.steps[idx];
         if (!bStep || !bStep.action) continue;
         const mappedTool = `browser_${bStep.action}`;
         if (!REPLAYABLE_TOOLS.has(mappedTool)) continue;
-        const normArgs = normalizeStepArgs(mappedTool, bStep);
+        const normArgs = normalizeStepArgs(mappedTool, bStep, resolvedList[idx] || null);
         if (!normArgs) continue;
         if (!startUrl && normArgs.url) startUrl = normArgs.url;
         steps.push({ tool: mappedTool, args: normArgs });
         if (steps.length >= MAX_PLAYBOOK_STEPS) break;
       }
     } else {
-      const normArgs = normalizeStepArgs(tool, args);
+      const normArgs = normalizeStepArgs(tool, args, item.resolvedTarget || null);
       if (!normArgs) continue;
       if (!startUrl && normArgs.url) startUrl = normArgs.url;
       steps.push({ tool, args: normArgs });
     }
+    if (!startUrl && item.pageUrl && /^https?:/i.test(item.pageUrl)) {
+      startUrl = item.pageUrl;
+    }
     if (steps.length >= MAX_PLAYBOOK_STEPS) break;
+  }
+
+  if (!startUrl && opts && typeof opts.fallbackUrl === 'string' && /^https?:/i.test(opts.fallbackUrl)) {
+    startUrl = opts.fallbackUrl;
   }
 
   const vars = new Set();
@@ -253,13 +295,16 @@ function distillStepsFromTrace(toolSteps = []) {
     const matches = raw.match(/\{\{([a-zA-Z0-9_]+)\}\}/g) || [];
     for (const m of matches) vars.add(m.slice(2, -2));
   }
-  const { host, pathPrefix } = extractHostAndPath(startUrl);
+  const parsed = extractHostAndPath(startUrl);
+  const host = parsed.host || String(opts?.fallbackHost || '').toLowerCase().replace(/^www\./, '').trim();
+  const pathPrefix = parsed.host ? parsed.pathPrefix : (opts?.fallbackPathPrefix || '/');
   return {
     steps,
     vars: [...vars],
     startUrl,
     host,
     pathPrefix,
+    stepFingerprint: computeStepFingerprint(steps),
   };
 }
 
@@ -355,6 +400,7 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
       for (const m of matches) vars.add(m.slice(2, -2));
     }
     const { host, pathPrefix } = extractHostAndPath(input.startUrl || cleanSteps.find((s) => s.args?.url)?.args?.url || '');
+    const stepFingerprint = input.stepFingerprint || computeStepFingerprint(cleanSteps);
     const now = Date.now();
     const existingIdx = playbooks.findIndex((p) => p.name.toLowerCase() === name.toLowerCase());
     if (existingIdx >= 0 && input.overwrite !== false) {
@@ -366,6 +412,7 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
         pathPrefix: input.pathPrefix || pathPrefix || prev.pathPrefix,
         urlPattern: input.urlPattern || (host ? `${host}${pathPrefix}` : prev.urlPattern),
         steps: cleanSteps,
+        stepFingerprint,
         vars: [...vars],
         degraded: false,
         consecutiveFailures: 0,
@@ -387,6 +434,7 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
       pathPrefix: input.pathPrefix || pathPrefix,
       urlPattern: input.urlPattern || (host ? `${host}${pathPrefix}` : ''),
       steps: cleanSteps,
+      stepFingerprint,
       vars: [...vars],
       successCount: Math.max(0, Number(input.initialSuccessCount) || 0),
       failCount: 0,
@@ -418,24 +466,32 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
   function findMatchingPlaybooks(url = '', hint = '') {
     const { host, pathPrefix } = extractHostAndPath(url);
     const q = String(hint || '').trim().toLowerCase();
+    const qTokens = q.split(/[\s,，。！？!?:/]+/).filter((w) => w.length >= 2).slice(0, 8);
     return playbooks
       .map((p) => {
         let score = 0;
+        let hintScore = 0;
         if (host && p.host === host) {
           score += 5;
           if (p.pathPrefix && pathPrefix.startsWith(p.pathPrefix)) score += 3;
         }
         if (q) {
           const hay = `${p.name} ${p.description || ''} ${p.urlPattern || ''}`.toLowerCase();
-          if (hay.includes(q)) score += 4;
+          if (hay.includes(q)) {
+            hintScore += 4;
+          } else if (qTokens.length) {
+            const hits = qTokens.filter((tok) => hay.includes(tok)).length;
+            if (hits > 0) hintScore += Math.min(4, hits * 2);
+          }
+          score += hintScore;
         }
         if (p.degraded) score = Math.max(0, score - 2);
-        return { p, score };
+        return { p, score, hintScore };
       })
       .filter((x) => x.score > 0)
       .sort((a, b) => Number(!!a.p.degraded) - Number(!!b.p.degraded) || b.score - a.score || ((b.p.successCount || 0) - (a.p.successCount || 0)))
       .slice(0, 5)
-      .map(({ p }) => ({
+      .map(({ p, hintScore }) => ({
         id: p.id,
         name: p.name,
         description: p.description,
@@ -448,36 +504,61 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
         failCount: p.failCount || 0,
         degraded: !!p.degraded,
         lastCheckOutcome: p.lastCheckOutcome || '',
+        hintScore,
       }));
   }
 
   function findL1Candidate(url = '', hint = '') {
     const matches = findMatchingPlaybooks(url, hint);
-    for (const m of matches) {
-      if (m.degraded) continue;
+    const healthyEligible = matches.filter((m) => {
+      if (m.degraded) return false;
       const total = (m.successCount || 0) + (m.failCount || 0);
-      if ((m.successCount || 0) < 2) continue;
+      if ((m.successCount || 0) < 2) return false;
       const failRate = total > 0 ? (m.failCount || 0) / total : 0;
-      if (failRate >= 0.2) continue;
-      return m;
+      return failRate < 0.2;
+    });
+    if (!healthyEligible.length) return null;
+    // When multiple distinct playbooks exist for the same host (e.g. SPA tasks),
+    // require a positive intent/hint match so unrelated tasks do not cross-trigger.
+    const sameHostCount = healthyEligible.filter((m) => m.host && m.host === healthyEligible[0].host).length;
+    if (sameHostCount > 1 && String(hint || '').trim()) {
+      const withHint = healthyEligible.find((m) => (m.hintScore || 0) > 0);
+      return withHint || null;
     }
-    return null;
+    return healthyEligible[0];
   }
 
-  function autoDistillAndSave({ toolSteps = [], userPrompt = '', runId = '', minSteps = 2 } = {}) {
-    const distilled = distillStepsFromTrace(toolSteps);
+  function autoDistillAndSave({
+    toolSteps = [],
+    userPrompt = '',
+    runId = '',
+    minSteps = 2,
+    fallbackUrl = '',
+    fallbackHost = '',
+    fallbackPathPrefix = '/',
+  } = {}) {
+    const distilled = distillStepsFromTrace(toolSteps, { fallbackUrl, fallbackHost, fallbackPathPrefix });
     if (!distilled.host || distilled.steps.length < Math.max(1, Number(minSteps) || 2)) {
       return { ok: false, skipped: true, reason: 'insufficient_reusable_steps' };
     }
-    const baseName = `auto:${distilled.host}${distilled.pathPrefix === '/' ? '' : distilled.pathPrefix}`.slice(0, 80);
+    const fp = distilled.stepFingerprint || computeStepFingerprint(distilled.steps);
+    const pathPart = distilled.pathPrefix === '/' ? '' : distilled.pathPrefix;
+    const baseName = `auto:${distilled.host}${pathPart}#${fp}`.slice(0, 80);
     const desc = String(userPrompt || '').replace(/\s+/g, ' ').trim().slice(0, 180)
       || `Auto-distilled flow for ${distilled.host}${distilled.pathPrefix}`;
-    const existing = playbooks.find((p) => p.name.toLowerCase() === baseName.toLowerCase());
+    // Only merge & increment successCount when host, pathPrefix, AND stepFingerprint match
+    const existing = playbooks.find((p) => (
+      p.autoDistilled
+      && p.host === distilled.host
+      && (p.pathPrefix || '/') === distilled.pathPrefix
+      && (p.stepFingerprint || computeStepFingerprint(p.steps)) === fp
+    )) || playbooks.find((p) => p.name.toLowerCase() === baseName.toLowerCase());
     const nextSuccess = existing ? (existing.successCount || 0) + 1 : 1;
     return savePlaybook({
-      name: baseName,
+      name: existing ? existing.name : baseName,
       description: desc,
       steps: distilled.steps,
+      stepFingerprint: fp,
       startUrl: distilled.startUrl,
       host: distilled.host,
       pathPrefix: distilled.pathPrefix,
@@ -607,6 +688,7 @@ module.exports = {
   buildSafeScriptWrapper,
   isSensitiveText,
   inspectReplayStepEffect,
+  computeStepFingerprint,
   distillStepsFromTrace,
   createPlaybookManager,
 };

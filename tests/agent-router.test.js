@@ -2,8 +2,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { createPlaybookManager } = require('../src/main/agent-playbook');
-const { createAgentRouter, scoreTaskComplexity } = require('../src/main/agent-router');
+const { createAgentRouter, scoreTaskComplexity, buildExternalChannelsFromSkills } = require('../src/main/agent-router');
 const { createStuckDetector } = require('../src/main/agent-trace');
 
 const HTTPS = 'https' + '://';
@@ -104,4 +107,54 @@ test('agent-trace: StuckDetector catches screenshot_empty_loop, silent_noop_loop
   const c3 = det3.check(2);
   assert.equal(c3.triggered, true);
   assert.ok(c3.reasons.includes('permission_denied_loop'));
+});
+
+test('agent-router: L2 unavailable probe falls back + caches, buildExternalChannelsFromSkills extracts channels, and domainStats persist to disk', async () => {
+  const statsFile = path.join(os.tmpdir(), `panvo-route-stats-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+  try {
+    const skillChannels = buildExternalChannelsFromSkills([
+      { id: 'sk1', name: 'Linear MCP', description: `Use MCP for ${HTTPS}linear.app issues`, enabled: true, content: 'mcp tool' },
+      { id: 'sk2', name: 'Disabled', description: `${HTTPS}disabled.app`, enabled: false, content: 'cli' },
+    ]);
+    assert.equal(skillChannels.length, 1);
+    assert.equal(skillChannels[0].channel, 'mcp');
+    assert.deepEqual(skillChannels[0].hosts, ['linear.app']);
+
+    let probeCalls = 0;
+    const router1 = createAgentRouter({
+      statsFilePath: statsFile,
+      getExternalChannels: () => [
+        { id: 'cli:missing', name: 'Missing CLI', channel: 'cli', binary: 'nonexistent', hosts: ['missing.example'], keywords: [] },
+        ...skillChannels,
+      ],
+      probeExternalChannel: async (ch) => {
+        probeCalls += 1;
+        if (ch.id === 'cli:missing') return { available: false };
+        return { available: true, authState: 'ready', estimatedCost: 'free' };
+      },
+    });
+
+    // Unavailable CLI falls back to web_builtin and caches unavailability
+    const rMiss1 = await router1.planRoute({ userPrompt: `Inspect ${HTTPS}missing.example` });
+    assert.equal(rMiss1.channel, 'web_builtin');
+    const rMiss2 = await router1.planRoute({ userPrompt: `Inspect ${HTTPS}missing.example` });
+    assert.equal(rMiss2.channel, 'web_builtin');
+    assert.equal(probeCalls, 1);
+
+    // Skill-derived MCP channel hits L2
+    const rSkill = await router1.planRoute({ userPrompt: `Check ${HTTPS}linear.app/team/ENG` });
+    assert.equal(rSkill.channel, 'mcp');
+    assert.equal(rSkill.targetRef, 'skill:sk1');
+
+    // Persist domainStats and reload in a fresh router instance
+    router1.recordOutcome({ domain: 'linear.app', channel: 'mcp', ok: true, checkOutcome: 'verified', durationMs: 210, steps: 1 });
+    assert.ok(fs.existsSync(statsFile));
+    const router2 = createAgentRouter({ statsFilePath: statsFile });
+    const reloaded = router2.getDomainStats('linear.app');
+    assert.equal(reloaded.length, 1);
+    assert.equal(reloaded[0].runs, 1);
+    assert.equal(reloaded[0].p50Ms, 210);
+  } finally {
+    fs.rmSync(statsFile, { force: true });
+  }
 });

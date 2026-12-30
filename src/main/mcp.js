@@ -3374,7 +3374,7 @@ function createMcpManager(deps) {
             clicked: true, winId: id, x, y, resolvedVia,
             ...(navigatedSameWindow ? { navigatedSameWindow: true, blankHref: blankLink.href } : {}),
             ...(clickFallback ? { clickFallback } : {}),
-            target: targetMeta ? { ref: targetMeta.ref || null, role: targetMeta.role, name: targetMeta.name } : null,
+            target: targetMeta ? { ref: targetMeta.ref || null, role: targetMeta.role, name: targetMeta.name, selector: targetMeta.selector || null } : null,
             url: wc.isDestroyed() ? '' : wc.getURL(),
             ...(occlusion?.occluded ? {
               warning: `目标坐标 (${x}, ${y}) 被 <${occlusion.occludedBy?.tag || 'element'}> 遮挡，点击可能未命中目标元素`,

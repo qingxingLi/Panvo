@@ -481,6 +481,8 @@
     "pdcaPaidNotice": "This channel may incur costs; built-in browser remains free",
     "pdcaAuthNotice": "Channel not authenticated; built-in browser fallback ready",
     "pdcaSummaryLine": "{channel} · {ms}ms · {status}",
+    "routeStatsTitle": "Domain Route Stats",
+    "routeStatsLine": "{runs} runs · {rate}% ok · {steps} avg steps · P50 {p50}ms / P95 {p95}ms",
     "skillNewBtn": "New",
     "skillImportBtn": "Import File",
     "skillDeleteBtn": "Delete",

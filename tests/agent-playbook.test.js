@@ -235,3 +235,44 @@ test('agent-playbook: autoDistillAndSave persists verified multi-step runs and p
     fs.rmSync(tmpFile, { force: true });
   }
 });
+
+test('agent-playbook: SPA same-host distinct tasks do not overwrite each other, and reused-window ref clicks distill via fallbackHost + resolvedTarget', () => {
+  const tmpFile = path.join(os.tmpdir(), `panvo-playbooks-spa-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+  try {
+    const mgr = createPlaybookManager({ filePath: tmpFile });
+    // Reused window (no browser_open/browser_navigate) + ref-based clicks enriched via resolvedTarget
+    const taskA = [
+      { tool: 'browser_click', ok: true, args: { ref: 'e12' }, resolvedTarget: { selector: '#create-issue', name: 'New Issue' } },
+      { tool: 'browser_type', ok: true, args: { ref: 'e15', text: 'Bug report' }, resolvedTarget: { selector: '#issue-title', name: 'Title' } },
+    ];
+    const taskB = [
+      { tool: 'browser_click', ok: true, args: { ref: 'e44' }, resolvedTarget: { selector: '#export-csv', name: 'Export CSV' } },
+      { tool: 'browser_click', ok: true, args: { ref: 'e45' }, resolvedTarget: { name: 'Confirm Export' } },
+    ];
+
+    const a1 = mgr.autoDistillAndSave({ toolSteps: taskA, userPrompt: 'Create issue', runId: 'r_a1', fallbackHost: 'spa.example' });
+    assert.equal(a1.ok, true);
+    assert.equal(a1.playbook.host, 'spa.example');
+    assert.equal(a1.playbook.steps.length, 2);
+    assert.equal(a1.playbook.steps[0].args.selector, '#create-issue');
+    assert.equal(a1.playbook.successCount, 1);
+
+    // Different task on the same SPA host & '/' path must create a separate playbook, NOT overwrite taskA or bump successCount to 2
+    const b1 = mgr.autoDistillAndSave({ toolSteps: taskB, userPrompt: 'Export CSV report', runId: 'r_b1', fallbackUrl: HTTPS + 'spa.example/' });
+    assert.equal(b1.ok, true);
+    assert.equal(b1.created, true);
+    assert.notEqual(b1.playbook.id, a1.playbook.id);
+    assert.equal(b1.playbook.successCount, 1);
+    assert.equal(b1.playbook.steps[1].args.query, 'Confirm Export');
+    assert.equal(mgr.size(), 2);
+
+    // Repeating taskA merges into taskA and bumps ONLY taskA's successCount to 2
+    const a2 = mgr.autoDistillAndSave({ toolSteps: taskA, userPrompt: 'Create issue', runId: 'r_a2', fallbackHost: 'spa.example' });
+    assert.equal(a2.updated, true);
+    assert.equal(a2.playbook.id, a1.playbook.id);
+    assert.equal(a2.playbook.successCount, 2);
+    assert.equal(mgr.size(), 2);
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
+});

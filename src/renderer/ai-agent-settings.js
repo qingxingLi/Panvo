@@ -725,13 +725,16 @@
     let latestSkillsList = [];
     let activeSkillsSheetRender = null;
     let latestPlaybooksList = [];
+    let latestDomainStats = [];
     let activePlaybooksSheetRender = null;
 
     const refreshPlaybooksUI = async () => {
       const r = await api.agentListPlaybooks?.().catch(() => null);
       if (!main.isConnected || !r?.ok) return [];
       const list = Array.isArray(r.playbooks) ? r.playbooks : [];
+      const stats = Array.isArray(r.domainStats) ? r.domainStats : [];
       latestPlaybooksList = list;
+      latestDomainStats = stats;
       const stat = main.querySelector('#ag-playbooks-stat');
       if (stat) {
         const healthyCnt = list.filter(x => x && !x.degraded).length;
@@ -740,9 +743,16 @@
           : tr('agent.playbooksEmpty');
       }
       if (typeof activePlaybooksSheetRender === 'function') {
-        activePlaybooksSheetRender(list);
+        activePlaybooksSheetRender(list, stats);
       }
       return list;
+    };
+
+    const formatRouteChannelLabel = (ch) => {
+      if (ch === 'playbook') return tr('agent.pdcaChannelPlaybook');
+      if (ch === 'mcp') return tr('agent.pdcaChannelMcp');
+      if (ch === 'cli') return tr('agent.pdcaChannelCli');
+      return tr('agent.pdcaChannelWeb');
     };
 
     const openPlaybooksManageSheet = async () => {
@@ -750,7 +760,12 @@
       await refreshPlaybooksUI();
       window.openSettingsSheet({
         title: tr('agent.playbooksManageTitle'),
-        bodyHtml: `<div class="ag-sk-list" id="ag-pb-sheet-list" style="display:flex;flex-direction:column;gap:8px;max-height:360px;overflow:auto"></div>`,
+        bodyHtml: `
+          <div class="ag-sk-list" id="ag-pb-sheet-list" style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow:auto"></div>
+          <div id="ag-pb-stats-wrap" style="display:none;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+            <div style="font-size:12px;font-weight:600;margin-bottom:6px">${escHtml(tr('agent.routeStatsTitle'))}</div>
+            <div id="ag-pb-stats-list" style="display:flex;flex-direction:column;gap:6px;max-height:150px;overflow:auto"></div>
+          </div>`,
         footHtml: `
           <span class="set-sub" id="ag-pb-sheet-stat" style="margin-right:auto"></span>
           <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.close'))}</button>`,
@@ -760,7 +775,9 @@
         onMount: (sheetEl) => {
           const listBox = sheetEl.querySelector('#ag-pb-sheet-list');
           const statEl = sheetEl.querySelector('#ag-pb-sheet-stat');
-          const renderList = (items = []) => {
+          const statsWrap = sheetEl.querySelector('#ag-pb-stats-wrap');
+          const statsBox = sheetEl.querySelector('#ag-pb-stats-list');
+          const renderList = (items = [], stats = []) => {
             if (!listBox) return;
             const healthyCnt = items.filter(x => x && !x.degraded).length;
             if (statEl) {
@@ -812,9 +829,29 @@
                 }
               });
             });
+            if (statsWrap && statsBox) {
+              const validStats = Array.isArray(stats) ? stats.filter(s => s && s.runs > 0) : [];
+              statsWrap.style.display = validStats.length ? '' : 'none';
+              statsBox.innerHTML = validStats.slice(0, 12).map((s) => {
+                const rate = Math.round((Number(s.successRate) || 0) * 100);
+                return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:11px">
+                  <div style="display:flex;align-items:center;gap:6px;min-width:0">
+                    <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(s.domain || '*')}</span>
+                    <span style="padding:1px 6px;border-radius:999px;background:rgba(99,102,241,0.12);color:#6366f1;flex-shrink:0">${escHtml(formatRouteChannelLabel(s.channel))}</span>
+                  </div>
+                  <span class="set-sub" style="flex-shrink:0">${escHtml(tr('agent.routeStatsLine', {
+                    runs: s.runs || 0,
+                    rate,
+                    steps: s.avgSteps || 0,
+                    p50: Math.round(s.p50Ms || 0),
+                    p95: Math.round(s.p95Ms || 0),
+                  }))}</span>
+                </div>`;
+              }).join('');
+            }
           };
           activePlaybooksSheetRender = renderList;
-          renderList(latestPlaybooksList);
+          renderList(latestPlaybooksList, latestDomainStats);
         },
       });
     };
