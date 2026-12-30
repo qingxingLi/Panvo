@@ -22,11 +22,13 @@ artifacts/
 
 # Local Backups & Tooling
 .backup-*/
+.cache/
 .workbuddy/
 __pycache__/
 *.pyc
 
 # Media, Third-Party Icons & Internal Notes (kept local, excluded from public repo)
+AI_RULES.md
 promo-assets/
 video/
 docs/
@@ -34,8 +36,7 @@ src/icons/*
 !src/icons/sys/
 build/*.png
 build/*.mp4
-build/AI协同.gif
-build/多窗口协同视频-17s起.gif
+build/*.gif
 scripts/render-*.py
 scripts/build-promo-video.py
 scripts/benchmark-*.js

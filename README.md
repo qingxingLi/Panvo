@@ -115,8 +115,8 @@ Modern work happens inside web apps, yet traditional browsers still trap everyth
       <sub><strong>Live Desktop Widgets</strong> — Clock, Weather, System Monitor, Media & To-Do</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./build/panvo-launchpad-demo.gif" alt="Panvo Launchpad & Desktop Animation Demo" width="100%" /><br />
-      <sub><strong>Fullscreen Launchpad & Desktop Apps (Live Demo)</strong> — Smooth macOS-style open/close animation</sub>
+      <img src="./build/panvo-launchpad.webp" alt="Panvo Launchpad & Desktop Apps" width="100%" /><br />
+      <sub><strong>Fullscreen Launchpad & Desktop Apps</strong> — Smooth macOS-style open/close animation</sub>
     </td>
   </tr>
 </table>
@@ -129,13 +129,9 @@ Modern work happens inside web apps, yet traditional browsers still trap everyth
 
 <table>
   <tr>
-    <td align="center" width="50%">
-      <img src="./build/panvo-tiling.webp" alt="Panvo Multi-Window Tiling" width="100%" /><br />
-      <sub><strong>Multi-Window Tiling</strong> — Side-by-side web apps with keyboard snapping</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="./build/panvo-multiwindow-demo.gif" alt="Panvo Multi-Window & Keyboard Switcher Demo" width="100%" /><br />
-      <sub><strong>Multi-Window & Keyboard Switcher (Live Demo)</strong> — Instant Dock & shortcut window switching</sub>
+    <td align="center" width="100%">
+      <img src="./build/panvo-tiling.webp" alt="Panvo Multi-Window Tiling & Keyboard Switcher" width="100%" /><br />
+      <sub><strong>Multi-Window Tiling & Keyboard Switcher</strong> — Side-by-side web apps with keyboard snapping and instant Dock / shortcut window switching</sub>
     </td>
   </tr>
 </table>
@@ -168,13 +164,9 @@ Panvo also includes a **zero-dependency local MCP server** bound to loopback (`1
 
 <table>
   <tr>
-    <td align="center" width="50%">
-      <img src="./build/panvo-ai-demo.gif" alt="Panvo AI Collaboration Live Demo" width="100%" /><br />
-      <sub><strong>Non-Intrusive AI Collaboration (Live Demo)</strong> — Drives the PiP container without hijacking your cursor</sub>
-    </td>
-    <td align="center" width="50%">
+    <td align="center" width="100%">
       <img src="./build/panvo-ai.webp" alt="Panvo AI Collaboration & MCP PiP Window" width="100%" /><br />
-      <sub><strong>Isolated AI Container & PiP Supervision</strong> — Instant Human Takeover with Privacy Lock</sub>
+      <sub><strong>Non-Intrusive AI Collaboration &amp; PiP Supervision</strong> — Drives the isolated AI container without hijacking your cursor, with instant Human Takeover and Privacy Lock</sub>
     </td>
   </tr>
 </table>

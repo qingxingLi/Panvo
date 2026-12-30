@@ -90,10 +90,13 @@ const PROTECTED_GUARDS = [
   },
 ];
 
-// 1. Verify AI_RULES.md exists and contains all required rule IDs
+// 1. Verify AI_RULES.md rule IDs when the internal red-line doc is present.
+//    AI_RULES.md is a local-only internal document (git-ignored, not published), so a
+//    fresh clone / CI checkout legitimately has no such file: skip only the doc check
+//    there and keep enforcing every code-level guard below.
 const rulesDoc = readText('AI_RULES.md');
 if (!rulesDoc) {
-  errors.push('[AI_RULES] 缺少根目录 AI_RULES.md 红线规范文档');
+  notes.push('[AI_RULES] AI_RULES.md 为本地内部文档（未随仓库发布），跳过红线编号校验');
 } else {
   for (const id of REQUIRED_RULE_IDS) {
     if (!rulesDoc.includes(id)) {

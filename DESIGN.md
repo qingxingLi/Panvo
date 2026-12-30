@@ -1,6 +1,6 @@
 # Panvo UI 设计规范（V2.1）
 
-> 本文档定义 **Panvo**（跨平台空间桌面 Web OS 浏览器）的视觉 Token、材质分层、标准组件、动效曲线、AI 交互护栏与连续曲率圆角（Squircle）规范。所有 UI 改动与新模块开发均以此为准，并配合 `AI_RULES.md` 与 `npm run smoke:visual` 持续演进。
+> 本文档定义 **Panvo**（跨平台空间桌面 Web OS 浏览器）的视觉 Token、材质分层、标准组件、动效曲线、AI 交互护栏与连续曲率圆角（Squircle）规范。所有 UI 改动与新模块开发均以此为准，并配合 `npm run smoke:visual` 持续演进。
 
 ## 1. 核心设计原则
 - **空间桌面优先（Spatial Desktop First）**：网页以独立窗口和桌面图标/文件夹形式存在，避免传统浏览器的厚重工具栏堆叠。
