@@ -632,7 +632,16 @@ function createMcpManager(deps) {
   }
 
   function getAiWin(winIdOrAlias, opts = {}) {
-    const id = resolveWinId(winIdOrAlias);
+    let id = resolveWinId(winIdOrAlias);
+    if (id === null && (winIdOrAlias === undefined || winIdOrAlias === null || winIdOrAlias === '')) {
+      const liveAiIds = [];
+      for (const [wid, tw] of wins.entries()) {
+        if (tw && tw.aiManaged && tw.view?.webContents && !tw.view.webContents.isDestroyed()) {
+          liveAiIds.push(wid);
+        }
+      }
+      if (liveAiIds.length === 1) id = liveAiIds[0];
+    }
     const t = id !== null ? wins.get(id) : null;
     if (!t) throw new Error(`Window "${winIdOrAlias}" not found.`);
     if (!t.aiManaged) throw new Error(`Window ${id} is a user window and cannot be accessed by AI (container isolation enforced).`);
@@ -1208,6 +1217,10 @@ function createMcpManager(deps) {
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
     try {
       const dbg = await ensureDebugger(wc);
+      if (!wc._panvoOverlayEnabled) {
+        await dbg.sendCommand('Overlay.enable');
+        wc._panvoOverlayEnabled = true;
+      }
       await dbg.sendCommand('Overlay.highlightRect', {
         x: Math.round(rect.x),
         y: Math.round(rect.y),
@@ -1478,16 +1491,20 @@ function createMcpManager(deps) {
     const cb = getClipboard();
     if (!snap || !cb) return;
     try {
-      const data = {};
-      if (snap.text) data.text = snap.text;
-      if (snap.html) data.html = snap.html;
-      if (snap.rtf) data.rtf = snap.rtf;
-      if (snap.image) data.image = snap.image;
-      if (Object.keys(data).length > 0 && typeof cb.write === 'function') {
-        cb.write(data);
+      // Electron 45+ may expose Promise-returning or Web-style clipboard.write; use explicit format writers safely.
+      let p = null;
+      if (snap.image && typeof cb.writeImage === 'function') {
+        p = cb.writeImage(snap.image);
+      } else if (snap.html && typeof cb.writeHTML === 'function') {
+        p = cb.writeHTML(snap.html);
+      } else if (snap.rtf && typeof cb.writeRTF === 'function') {
+        p = cb.writeRTF(snap.rtf);
+      } else if (snap.text && typeof cb.writeText === 'function') {
+        p = cb.writeText(snap.text);
       } else if (typeof cb.clear === 'function') {
-        cb.clear();
+        p = cb.clear();
       }
+      if (p && typeof p.catch === 'function') p.catch(() => {});
     } catch { /* ignore */ }
   }
 

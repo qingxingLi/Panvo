@@ -598,6 +598,7 @@
     "queuedHint": "Sends when done · Click to interrupt now",
     "queuedCancel": "Cancel queued",
     "manualTakeoverResumePrompt": "I have completed manual takeover on window \"{title}\". Please continue.",
+    "manualTakeoverWithNotePrompt": "Window \"{title}\" takeover done: {note}",
     "localExecLabel": "Allow local shell & code execution",
     "orbEnabledLabel": "Enable Desktop Avatar",
     "resetOptionsTitle": "Reset Options",

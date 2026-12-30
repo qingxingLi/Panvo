@@ -758,14 +758,31 @@
     const openPlaybooksManageSheet = async () => {
       if (typeof window.openSettingsSheet !== 'function') return;
       await refreshPlaybooksUI();
+      const fmtDuration = (ms) => {
+        const n = Math.round(Number(ms) || 0);
+        if (n >= 60000) return `${(n / 60000).toFixed(1)}m`;
+        if (n >= 1000) return `${(n / 1000).toFixed(1)}s`;
+        return `${n}ms`;
+      };
+      const cleanPbTitle = (pb) => {
+        const raw = String(pb.name || pb.id || '').trim();
+        if (raw.startsWith('auto:')) {
+          const stripped = raw.slice(5).replace(/#[0-9a-f]{4,}$/i, '').replace(/\/+$/, '');
+          return stripped || raw;
+        }
+        return raw;
+      };
       window.openSettingsSheet({
         title: tr('agent.playbooksManageTitle'),
         bodyHtml: `
-          <div class="ag-sk-list" id="ag-pb-sheet-list" style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow:auto"></div>
-          <div id="ag-pb-stats-wrap" style="display:none;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
-            <div style="font-size:12px;font-weight:600;margin-bottom:6px">${escHtml(tr('agent.routeStatsTitle'))}</div>
-            <div id="ag-pb-stats-list" style="display:flex;flex-direction:column;gap:6px;max-height:150px;overflow:auto"></div>
-          </div>`,
+          <div class="ag-sk-list" id="ag-pb-sheet-list" style="display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto;padding-right:2px"></div>
+          <details id="ag-pb-stats-wrap" style="display:none;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+            <summary style="font-size:12.5px;font-weight:600;cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;user-select:none">
+              <span>${escHtml(tr('agent.routeStatsTitle'))}</span>
+              <span class="set-sub" id="ag-pb-stats-cnt" style="font-size:11.5px;font-weight:400"></span>
+            </summary>
+            <div id="ag-pb-stats-list" style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow-y:auto;margin-top:8px;padding-right:2px"></div>
+          </details>`,
         footHtml: `
           <span class="set-sub" id="ag-pb-sheet-stat" style="margin-right:auto"></span>
           <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.close'))}</button>`,
@@ -776,6 +793,7 @@
           const listBox = sheetEl.querySelector('#ag-pb-sheet-list');
           const statEl = sheetEl.querySelector('#ag-pb-sheet-stat');
           const statsWrap = sheetEl.querySelector('#ag-pb-stats-wrap');
+          const statsCnt = sheetEl.querySelector('#ag-pb-stats-cnt');
           const statsBox = sheetEl.querySelector('#ag-pb-stats-list');
           const renderList = (items = [], stats = []) => {
             if (!listBox) return;
@@ -786,66 +804,64 @@
                 : tr('agent.playbooksEmpty');
             }
             if (!items.length) {
-              listBox.innerHTML = `<div class="set-sub" style="padding:18px 8px;text-align:center">${escHtml(tr('agent.playbooksEmpty'))}</div>`;
-              return;
-            }
-            listBox.innerHTML = items.map((pb) => {
-              const badgeTxt = pb.degraded ? tr('agent.playbookDegraded') : tr('agent.playbookHealthy');
-              const badgeStyle = pb.degraded
-                ? 'background:rgba(245,158,11,0.16);color:#d97706;'
-                : 'background:rgba(16,185,129,0.14);color:#059669;';
-              const autoBadge = pb.autoDistilled
-                ? `<span style="font-size:11px;padding:1px 6px;border-radius:999px;background:rgba(99,102,241,0.12);color:#6366f1;">${escHtml(tr('agent.playbookAutoTag'))}</span>`
-                : '';
-              const varsText = Array.isArray(pb.vars) && pb.vars.length
-                ? `<div class="set-sub" style="font-size:11px;opacity:.8">${escHtml(tr('agent.playbookVars', { vars: pb.vars.map(v => `{{${v}}}`).join(', ') }))}</div>`
-                : '';
-              const failReason = pb.lastFailureReason
-                ? `<div class="set-sub" style="font-size:11px;color:#d97706">${escHtml(pb.lastFailureReason)}</div>`
-                : '';
-              return `<div style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
-                <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:3px">
-                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                    <span style="font-weight:600;font-size:13px">${escHtml(pb.name || pb.id)}</span>
-                    <span style="font-size:11px;padding:1px 6px;border-radius:999px;${badgeStyle}">${escHtml(badgeTxt)}</span>
-                    ${autoBadge}
+              listBox.innerHTML = `<div class="set-sub" style="padding:24px 8px;text-align:center">${escHtml(tr('agent.playbooksEmpty'))}</div>`;
+            } else {
+              listBox.innerHTML = items.map((pb) => {
+                const title = cleanPbTitle(pb);
+                const badgeTxt = pb.degraded ? tr('agent.playbookDegraded') : tr('agent.playbookHealthy');
+                const dotColor = pb.degraded ? '#f59e0b' : '#10b981';
+                const badgeStyle = pb.degraded
+                  ? 'background:rgba(245,158,11,0.14);color:#d97706;'
+                  : 'background:rgba(16,185,129,0.12);color:#059669;';
+                const autoBadge = pb.autoDistilled
+                  ? `<span style="font-size:10.5px;padding:1px 6px;border-radius:999px;background:rgba(99,102,241,0.1);color:#6366f1;flex-shrink:0">${escHtml(tr('agent.playbookAutoTag'))}</span>`
+                  : '';
+                const failReason = pb.lastFailureReason
+                  ? `<div style="font-size:11px;color:#d97706;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(pb.lastFailureReason)}">${escHtml(pb.lastFailureReason)}</div>`
+                  : '';
+                return `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-card,transparent)">
+                  <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:4px">
+                    <div style="display:flex;align-items:center;gap:6px;min-width:0">
+                      <span style="width:6px;height:6px;border-radius:50%;background:${dotColor};flex-shrink:0"></span>
+                      <span style="font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0" title="${escHtml(pb.name || pb.id)}">${escHtml(title)}</span>
+                      <span style="font-size:10.5px;padding:1px 6px;border-radius:999px;flex-shrink:0;${badgeStyle}">${escHtml(badgeTxt)}</span>
+                      ${autoBadge}
+                    </div>
+                    <div class="set-sub" style="font-size:11.5px;opacity:.76;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(tr('agent.playbookStats', { ok: pb.successCount || 0, fail: pb.failCount || 0, steps: pb.stepCount || 0 }))}</div>
+                    ${failReason}
                   </div>
-                  ${pb.urlPattern ? `<div class="set-sub" style="font-size:11px;word-break:break-all">${escHtml(pb.urlPattern)}</div>` : ''}
-                  <div class="set-sub" style="font-size:11px">${escHtml(tr('agent.playbookStats', { ok: pb.successCount || 0, fail: pb.failCount || 0, steps: pb.stepCount || 0 }))}</div>
-                  ${varsText}
-                  ${failReason}
-                </div>
-                <button type="button" class="btn sm" data-pb-del="${escHtml(pb.id)}">${escHtml(tr('agent.skillDeleteBtn'))}</button>
-              </div>`;
-            }).join('');
-            listBox.querySelectorAll('[data-pb-del]').forEach((btn) => {
-              btn.addEventListener('click', async () => {
-                const pbId = btn.getAttribute('data-pb-del');
-                if (!pbId) return;
-                const res = await api.agentDeletePlaybook?.(pbId).catch(() => null);
-                if (res?.ok) {
-                  await refreshPlaybooksUI();
-                  if (typeof toast === 'function') toast(tr('agent.playbookDeletedToast', { name: res.name || pbId }));
-                }
+                  <button type="button" class="btn sm ghost" data-pb-del="${escHtml(pb.id)}" style="flex-shrink:0;padding:4px 10px;font-size:12px;color:#ef4444;border-color:rgba(239,68,68,0.22);background:rgba(239,68,68,0.06)">${escHtml(tr('agent.skillDeleteBtn'))}</button>
+                </div>`;
+              }).join('');
+              listBox.querySelectorAll('[data-pb-del]').forEach((btn) => {
+                btn.addEventListener('click', async () => {
+                  const pbId = btn.getAttribute('data-pb-del');
+                  if (!pbId) return;
+                  const res = await api.agentDeletePlaybook?.(pbId).catch(() => null);
+                  if (res?.ok) {
+                    await refreshPlaybooksUI();
+                    if (typeof toast === 'function') toast(tr('agent.playbookDeletedToast', { name: res.name || pbId }));
+                  }
+                });
               });
-            });
+            }
             if (statsWrap && statsBox) {
               const validStats = Array.isArray(stats) ? stats.filter(s => s && s.runs > 0) : [];
               statsWrap.style.display = validStats.length ? '' : 'none';
+              if (statsCnt) statsCnt.textContent = validStats.length ? `${validStats.length}` : '';
               statsBox.innerHTML = validStats.slice(0, 12).map((s) => {
                 const rate = Math.round((Number(s.successRate) || 0) * 100);
-                return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:11px">
-                  <div style="display:flex;align-items:center;gap:6px;min-width:0">
-                    <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(s.domain || '*')}</span>
-                    <span style="padding:1px 6px;border-radius:999px;background:rgba(99,102,241,0.12);color:#6366f1;flex-shrink:0">${escHtml(formatRouteChannelLabel(s.channel))}</span>
+                const domainLabel = String(s.domain || '*').trim() || '*';
+                return `<div style="display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--border);border-radius:10px">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0">
+                    <span style="font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0" title="${escHtml(domainLabel)}">${escHtml(domainLabel)}</span>
+                    <span style="font-size:10.5px;padding:1px 7px;border-radius:999px;background:rgba(99,102,241,0.12);color:#6366f1;flex-shrink:0">${escHtml(formatRouteChannelLabel(s.channel))}</span>
                   </div>
-                  <span class="set-sub" style="flex-shrink:0">${escHtml(tr('agent.routeStatsLine', {
-                    runs: s.runs || 0,
-                    rate,
-                    steps: s.avgSteps || 0,
-                    p50: Math.round(s.p50Ms || 0),
-                    p95: Math.round(s.p95Ms || 0),
-                  }))}</span>
+                  <div class="set-sub" style="display:flex;align-items:center;gap:10px;font-size:11px;opacity:.78;flex-wrap:wrap">
+                    <span>${escHtml(`${s.runs || 0}× · ${rate}%`)}</span>
+                    <span>${escHtml(`${Math.round(Number(s.avgSteps) || 0)} steps`)}</span>
+                    <span>${escHtml(`P50 ${fmtDuration(s.p50Ms)}`)}</span>
+                  </div>
                 </div>`;
               }).join('');
             }

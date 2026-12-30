@@ -39,6 +39,8 @@ build/多窗口协同视频-17s起.gif
 scripts/render-*.py
 scripts/build-promo-video.py
 scripts/benchmark-*.js
+scripts/run-win-vm.ps1
+scripts/run-win-vm.bat
 
 # Secrets, Env & Signing Certificates
 .env

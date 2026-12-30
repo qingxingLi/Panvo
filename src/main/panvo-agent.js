@@ -677,6 +677,7 @@ function createAgentOrchestrator({
     let toolStepsSinceBubble = 0;
     let step = 0;
     let hasSilentNoop = false;
+    let consecutiveSilentNoops = 0;
     let hasToolError = false;
     let hadTakeover = false;
     let lastPageUrl = attachedPage?.url
@@ -906,16 +907,31 @@ function createAgentOrchestrator({
 
           const durationMs = Date.now() - t0;
           let stepSilentNoop = false;
+          let explicitSilentNoop = false;
           let parsedRes = null;
           if (toolOk && toolText) {
             try {
               parsedRes = JSON.parse(toolText);
               if (tc.name === 'agent_replay_playbook' && parsedRes?.checkOutcome === 'warning') {
                 stepSilentNoop = true;
-              } else if (parsedRes?.silentNoop === true || (parsedRes?.pageChanges && parsedRes.pageChanges.domChanged === false && !parsedRes.pageChanges.urlChanged && (tc.name === 'browser_click' || tc.name === 'browser_type' || tc.name === 'browser_paste'))) {
+                explicitSilentNoop = true;
+              } else if (parsedRes?.silentNoop === true) {
+                stepSilentNoop = true;
+                explicitSilentNoop = true;
+              } else if (parsedRes?.pageChanges && parsedRes.pageChanges.domChanged === false && !parsedRes.pageChanges.urlChanged && (tc.name === 'browser_click' || tc.name === 'browser_type' || tc.name === 'browser_paste')) {
                 stepSilentNoop = true;
               }
             } catch {}
+          }
+          if (stepSilentNoop) {
+            consecutiveSilentNoops += 1;
+            // A single focus-click with domChanged:false is normal (e.g. clicking a code cell);
+            // flag run-level silent_noop only on explicit playbook warning or >=2 consecutive no-ops.
+            if (explicitSilentNoop || consecutiveSilentNoops >= 2) {
+              hasSilentNoop = true;
+            }
+          } else {
+            consecutiveSilentNoops = 0;
           }
           if (parsedRes && typeof parsedRes.url === 'string' && /^https?:/i.test(parsedRes.url)) {
             lastPageUrl = parsedRes.url;
@@ -936,7 +952,6 @@ function createAgentOrchestrator({
                   }
                 : null))
             : null;
-          if (stepSilentNoop) hasSilentNoop = true;
           if (!toolOk) hasToolError = true;
           if (tc.name === 'browser_request_takeover') hadTakeover = true;
 
@@ -1607,7 +1622,8 @@ function initPanvoAgent(ctx) {
         try { return new URL(String(rawUrl || '')).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; }
       };
       const runSucceeded = rec && (rec.status === 'done' || rec.status === 'completed');
-      const allowAutoDistill = runSucceeded && !rec.hasSilentNoop;
+      const isTakeoverResumePrompt = /^(?:我已完成对窗口「.+」的人工接管操作|我已完成對視窗「.+」的人工接管操作|I have completed (?:the )?manual takeover)/i.test(String(rec?.userPrompt || '').trim());
+      const allowAutoDistill = runSucceeded && !rec.hasSilentNoop && !isTakeoverResumePrompt;
       const fallbackUrl = rec?.lastPageUrl || '';
       const fallbackHost = rec?.routeDomain || extractHostSafe(fallbackUrl);
       let distilledHost = '';
@@ -2961,8 +2977,10 @@ function initPanvoAgent(ctx) {
           });
         }
       },
-      notifyManualTakeoverCompleted: ({ winId, title = '', url = '' } = {}) => {
-        const ev = { type: 'manual_takeover_completed', winId, title, url };
+      notifyManualTakeoverCompleted: ({ winId, title = '', url = '', note = '' } = {}) => {
+        const cleanNote = String(note || '').trim().slice(0, 1000);
+        if (!cleanNote) return;
+        const ev = { type: 'manual_takeover_completed', winId, title, url, note: cleanNote };
         try { ctx.sendMain?.('agent-event', ev); } catch {}
         try { ctx.getAgentPanelWebContents?.()?.send('agent-event', ev); } catch {}
       },

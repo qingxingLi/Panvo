@@ -107,6 +107,8 @@ const I18N = {
     pausedSuffix: '已暂停',
     takeover: '接管',
     done: '完成',
+    sendBtn: '发送',
+    notePlaceholder: '补充给 AI 的要求（选填）',
     hint: '点击接管控制权',
     actions: {
       open: '正在打开网页',
@@ -134,6 +136,8 @@ const I18N = {
     pausedSuffix: '已暫停',
     takeover: '接管',
     done: '完成',
+    sendBtn: '傳送',
+    notePlaceholder: '補充給 AI 的要求（選填）',
     hint: '點擊接管控制權',
     actions: {
       open: '正在開啟網頁',
@@ -161,6 +165,8 @@ const I18N = {
     pausedSuffix: ' is paused',
     takeover: 'Take over',
     done: 'Done',
+    sendBtn: 'Send',
+    notePlaceholder: 'Note for AI (optional)',
     hint: 'Click to take control',
     actions: {
       open: 'Opening page',
@@ -1513,6 +1519,8 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
     accent: meta.accentColor,
     avatar: meta.avatar,
     btnText: s.done,
+    sendBtnText: s.sendBtn,
+    notePlaceholder: s.notePlaceholder,
   };
   if (t && (t.aiPip || t.aiLocation === 'drawer')) {
     wc._panvoWatchShield = false;

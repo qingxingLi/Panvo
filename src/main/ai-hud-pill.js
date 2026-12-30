@@ -6,7 +6,10 @@ const PAD_X = 16;
 const PAD_TOP = 6;
 const PAD_BOTTOM = 16;
 const PILL_H = 40;
+const NOTE_GAP = 8;
+const NOTE_H = 38;
 const VIEW_H = PAD_TOP + PILL_H + PAD_BOTTOM;
+const TAKEOVER_VIEW_H = PAD_TOP + PILL_H + NOTE_GAP + NOTE_H + PAD_BOTTOM;
 
 function estimatePillWidth(state) {
   const title = String(state?.title || '');
@@ -18,10 +21,12 @@ function estimatePillWidth(state) {
     return w;
   };
   const titleW = measure(title, 14, 8.2);
-  const subW = Math.min(240, measure(sub, 13.2, 7.6));
+  const subW = state?.mode === 'takeover' ? 0 : Math.min(240, measure(sub, 13.2, 7.6));
   const btnW = Math.max(48, measure(btnText, 13.2, 7.8) + (state?.mode === 'takeover' ? 42 : 24));
   // avatar(26) + gaps(24) + padding(14) + title + sub + btn + buffer(16)
-  return Math.max(168, Math.ceil(26 + 24 + 14 + titleW + (sub ? subW + 8 : 0) + btnW + 16));
+  const pillW = Math.max(168, Math.ceil(26 + 24 + 14 + titleW + (subW ? subW + 8 : 0) + btnW + 16));
+  // In takeover mode reserve enough horizontal room for the below-pill expanding note input + send button.
+  return state?.mode === 'takeover' ? Math.max(pillW, 384) : pillW;
 }
 
 function isAiHudPillEligible(ctx, winId, state) {
@@ -44,14 +49,18 @@ function computeAiHudPillBounds(tBounds, state, measuredPillW) {
   const bw = Number(tBounds?.width) || 0;
   const bx = Number(tBounds?.x) || 0;
   const by = Number(tBounds?.y) || 0;
-  const maxViewW = Math.max(180, Math.min(560, Math.floor(bw - 16)));
+  const isTakeover = state?.mode === 'takeover';
+  const maxViewW = Math.max(180, Math.min(640, Math.floor(bw - 16)));
   const maxPillW = Math.max(148, maxViewW - PAD_X * 2);
-  const desiredPillW = measuredPillW && measuredPillW > 60 ? measuredPillW : estimatePillWidth(state);
+  const estW = estimatePillWidth(state);
+  const desiredPillW = isTakeover
+    ? Math.max(estW, measuredPillW && measuredPillW > 60 ? measuredPillW : 0)
+    : (measuredPillW && measuredPillW > 60 ? measuredPillW : estW);
   const pillW = Math.min(maxPillW, Math.max(148, Math.ceil(desiredPillW)));
   const viewW = Math.min(maxViewW, pillW + PAD_X * 2);
   const x = Math.round(bx + (bw - viewW) / 2);
   const y = Math.round(by + 8 - PAD_TOP);
-  return { x, y, width: viewW, height: VIEW_H };
+  return { x, y, width: viewW, height: isTakeover ? TAKEOVER_VIEW_H : VIEW_H };
 }
 
 const PILL_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -66,9 +75,17 @@ const PILL_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
   }
   body {
     display: flex;
-    align-items: flex-start;
-    justify-content: center;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
     padding: ${PAD_TOP}px ${PAD_X}px ${PAD_BOTTOM}px;
+    pointer-events: none;
+  }
+  #hud-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    max-width: 100%;
     pointer-events: none;
   }
   #pill {
@@ -168,6 +185,111 @@ const PILL_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
     padding: 0 14px 0 11px;
     background: #233378;
   }
+  #pill[data-mode="takeover"] #sub {
+    display: none !important;
+  }
+  #note-row {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    margin-top: ${NOTE_GAP}px;
+    max-width: 100%;
+    pointer-events: none;
+  }
+  #hud-stack[data-mode="takeover"] #note-row {
+    display: flex;
+  }
+  #note-bar {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    width: 214px;
+    max-width: 100%;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    background: rgba(14, 15, 18, 0.84);
+    backdrop-filter: blur(20px) saturate(1.7);
+    -webkit-backdrop-filter: blur(20px) saturate(1.7);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    transform: scale(1);
+    transition: width 260ms cubic-bezier(0.22, 1.18, 0.36, 1),
+      height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 240ms cubic-bezier(0.22, 1.24, 0.36, 1),
+      border-color 180ms ease,
+      background 180ms ease,
+      box-shadow 220ms ease;
+  }
+  #note-row.active #note-bar {
+    width: 266px;
+    height: 35px;
+    transform: scale(1.02);
+    background: rgba(12, 13, 17, 0.94);
+    border-color: rgba(56, 189, 248, 0.68);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36), 0 0 0 2.5px rgba(56, 189, 248, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  #note-in {
+    appearance: none;
+    border: 0;
+    outline: none;
+    background: transparent;
+    user-select: text;
+    -webkit-user-select: text;
+    width: 100%;
+    height: 100%;
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 12.5px;
+    line-height: 1;
+  }
+  #note-in::placeholder {
+    color: rgba(255, 255, 255, 0.52);
+  }
+  #note-send {
+    appearance: none;
+    border: 0;
+    outline: 0;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    flex: 0 0 auto;
+    height: 35px;
+    max-width: 0;
+    padding: 0;
+    margin-left: 0;
+    border-radius: 999px;
+    overflow: hidden;
+    white-space: nowrap;
+    background: linear-gradient(180deg, #1b88ff, #0070e6);
+    box-shadow: 0 6px 16px rgba(0, 116, 232, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    opacity: 0;
+    transform: scale(0.68) translateX(-10px);
+    pointer-events: none;
+    transition: max-width 260ms cubic-bezier(0.22, 1.24, 0.36, 1),
+      padding 240ms cubic-bezier(0.22, 1.24, 0.36, 1),
+      margin-left 240ms cubic-bezier(0.22, 1.24, 0.36, 1),
+      opacity 180ms ease,
+      transform 260ms cubic-bezier(0.34, 1.45, 0.64, 1),
+      filter 120ms ease;
+  }
+  #note-row.active #note-send {
+    max-width: 96px;
+    padding: 0 13px;
+    margin-left: 8px;
+    opacity: 1;
+    transform: scale(1) translateX(0);
+    pointer-events: auto;
+  }
+  #note-send:hover { filter: brightness(1.1); }
+  #note-send:active { transform: scale(0.95); }
+  #note-send svg { width: 13px; height: 13px; flex: 0 0 13px; }
   #chk {
     width: 14px;
     height: 14px;
@@ -183,17 +305,26 @@ const PILL_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
       background: none;
       color: #ffffffcc;
     }
+    #note-bar, #note-send { transition: none; }
   }
-</style></head><body><div id="pill" data-mode="operating"><img id="avatar" draggable="false" alt=""><div id="avatar-fb">A</div><span id="title"></span><span id="sub"></span><button id="btn" type="button"><svg id="chk" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.2 8.4L6.5 11.6L12.8 4.8" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="btn-txt"></span></button></div><script>
+</style></head><body><div id="hud-stack" data-mode="operating"><div id="pill" data-mode="operating"><img id="avatar" draggable="false" alt=""><div id="avatar-fb">A</div><span id="title"></span><span id="sub"></span><button id="btn" type="button"><svg id="chk" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.2 8.4L6.5 11.6L12.8 4.8" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="btn-txt"></span></button></div><div id="note-row"><div id="note-bar"><input id="note-in" type="text" maxlength="500" autocomplete="off" spellcheck="false"></div><button id="note-send" type="button"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 12.5V3.5M4.2 7.2L8 3.4L11.8 7.2" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="note-send-txt"></span></button></div></div><script>
   (() => {
+    const stack = document.getElementById('hud-stack');
     const pill = document.getElementById('pill');
     const img = document.getElementById('avatar');
     const fb = document.getElementById('avatar-fb');
     const titleEl = document.getElementById('title');
     const subEl = document.getElementById('sub');
+    const noteRow = document.getElementById('note-row');
+    const noteIn = document.getElementById('note-in');
+    const noteSend = document.getElementById('note-send');
+    const noteSendTxt = document.getElementById('note-send-txt');
     const btn = document.getElementById('btn');
     const btnTxt = document.getElementById('btn-txt');
     let curMode = 'operating';
+    let doneLabel = '';
+    let sendLabel = '';
+    let noteFocused = false;
     let lastReportedW = 0;
 
     img.addEventListener('error', () => {
@@ -204,7 +335,8 @@ const PILL_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
 
     const reportWidth = () => {
       requestAnimationFrame(() => {
-        const w = Math.ceil(pill.getBoundingClientRect().width);
+        const pw = Math.ceil(pill.getBoundingClientRect().width);
+        const w = curMode === 'takeover' ? Math.max(pw, 384) : pw;
         if (w > 40 && Math.abs(w - lastReportedW) >= 2) {
           lastReportedW = w;
           try { console.debug('__PANVO_AI_PILL_W__:' + w); } catch {}
@@ -212,19 +344,69 @@ const PILL_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
       });
     };
 
+    const syncNoteState = () => {
+      const hasNote = curMode === 'takeover' && Boolean(noteIn.value.trim());
+      noteRow.classList.toggle('active', curMode === 'takeover' && (noteFocused || hasNote));
+      btnTxt.textContent = doneLabel;
+      noteSendTxt.textContent = sendLabel || doneLabel;
+    };
+
+    const submitAction = () => {
+      const act = curMode === 'takeover' ? 'resume' : 'takeover';
+      if (act === 'resume') {
+        const note = String(noteIn.value || '').trim();
+        noteIn.value = '';
+        noteFocused = false;
+        noteIn.blur();
+        syncNoteState();
+        try { console.debug('__PANVO_AI_PILL_ACT_JSON__:' + JSON.stringify({ act, note })); } catch {}
+      } else {
+        try { console.debug('__PANVO_AI_PILL_ACT__:' + act); } catch {}
+      }
+    };
+
+    noteIn.addEventListener('focus', () => {
+      noteFocused = true;
+      syncNoteState();
+    });
+    noteIn.addEventListener('blur', () => {
+      noteFocused = false;
+      syncNoteState();
+    });
+    noteIn.addEventListener('input', syncNoteState);
+    noteIn.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        submitAction();
+      } else if (ev.key === 'Escape') {
+        noteIn.blur();
+      }
+    });
+
+    noteSend.addEventListener('mousedown', (ev) => {
+      ev.preventDefault();
+    });
+    noteSend.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      submitAction();
+    });
+
     btn.addEventListener('mousedown', (ev) => {
       ev.preventDefault();
     });
     btn.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      const act = curMode === 'takeover' ? 'resume' : 'takeover';
-      try { console.debug('__PANVO_AI_PILL_ACT__:' + act); } catch {}
+      submitAction();
     });
 
     window.__setPill = (p) => {
       const d = p || {};
+      const prevMode = curMode;
       curMode = d.mode === 'takeover' ? 'takeover' : 'operating';
+      stack.dataset.mode = curMode;
       pill.dataset.mode = curMode;
       pill.style.setProperty('--accent', d.accent || '#0074e8');
       const title = String(d.title || '');
@@ -237,7 +419,15 @@ const PILL_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
         subEl.textContent = '';
         subEl.style.display = 'none';
       }
-      btnTxt.textContent = String(d.btnText || '');
+      doneLabel = String(d.btnText || '');
+      sendLabel = String(d.sendBtnText || '');
+      if (d.notePlaceholder) noteIn.placeholder = String(d.notePlaceholder);
+      if (prevMode === 'takeover' && curMode !== 'takeover') {
+        noteIn.value = '';
+        noteFocused = false;
+        noteIn.blur();
+      }
+      syncNoteState();
       if (d.avatar) {
         if (img.getAttribute('src') !== d.avatar) img.src = d.avatar;
         img.alt = title;
@@ -330,13 +520,27 @@ function initAiHudPill(ctx) {
     pillViews.set(id, entry);
 
     ctx.registerNonFocusableOverlayWc?.(wc);
-    wc.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(wc); });
+    wc.on('focus', () => {
+      // Allow typing into the takeover inline note input; keep operating mode non-focusable.
+      if (pillStates.get(id)?.mode === 'takeover') return;
+      ctx.bounceFocusFromNonFocusableWc?.(wc);
+    });
     wc.on('will-navigate', (ev) => {
       ev.preventDefault();
     });
     wc.on('console-message', (ev, _level, message) => {
       const msg = typeof ev?.message === 'string' ? ev.message : String(message || '');
-      if (msg.startsWith('__PANVO_AI_PILL_ACT__:')) {
+      if (msg.startsWith('__PANVO_AI_PILL_ACT_JSON__:')) {
+        try {
+          const parsed = JSON.parse(msg.slice('__PANVO_AI_PILL_ACT_JSON__:'.length));
+          const act = String(parsed?.act || '').trim();
+          const note = typeof parsed?.note === 'string' ? parsed.note.trim().slice(0, 1000) : '';
+          if (act === 'takeover' || act === 'resume') {
+            const t = ctx.wins?.get?.(id);
+            try { t?._triggerHudAction?.(act, { note }); } catch {}
+          }
+        } catch {}
+      } else if (msg.startsWith('__PANVO_AI_PILL_ACT__:')) {
         const act = msg.slice('__PANVO_AI_PILL_ACT__:'.length).trim();
         if (act === 'takeover' || act === 'resume') {
           const t = ctx.wins?.get?.(id);
@@ -394,6 +598,8 @@ function initAiHudPill(ctx) {
         accent: String(state.accent || '#0074e8'),
         avatar: String(state.avatar || ''),
         btnText: String(state.btnText || ''),
+        sendBtnText: String(state.sendBtnText || ''),
+        notePlaceholder: String(state.notePlaceholder || ''),
       });
     } else {
       pillStates.delete(id);
@@ -408,7 +614,7 @@ function initAiHudPill(ctx) {
     const entry = ensurePillEntry(id);
     if (!entry) return;
     applyBounds(id, entry, st);
-    const sig = `${st.mode}|${st.title}|${st.sub}|${st.accent}|${st.btnText}|${st.avatar ? st.avatar.length : 0}`;
+    const sig = `${st.mode}|${st.title}|${st.sub}|${st.accent}|${st.btnText}|${st.sendBtnText}|${st.notePlaceholder}|${st.avatar ? st.avatar.length : 0}`;
     if (sig !== entry.lastSig) {
       entry.lastSig = sig;
       if (entry.ready) {

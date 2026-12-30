@@ -598,6 +598,7 @@
     "queuedHint": "任务结束后自动发送 · 点击立即插队",
     "queuedCancel": "取消排队",
     "manualTakeoverResumePrompt": "我已完成对窗口「{title}」的人工接管操作，请继续。",
+    "manualTakeoverWithNotePrompt": "窗口「{title}」接管完成：{note}",
     "localExecLabel": "允许执行本地命令与代码",
     "orbEnabledLabel": "启用桌面头像",
     "resetOptionsTitle": "重置选项",

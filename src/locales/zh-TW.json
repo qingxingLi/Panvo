@@ -598,6 +598,7 @@
     "queuedHint": "任務結束後自動傳送 · 點擊立即插隊",
     "queuedCancel": "取消排隊",
     "manualTakeoverResumePrompt": "我已完成對視窗「{title}」的人工接管操作，請繼續。",
+    "manualTakeoverWithNotePrompt": "視窗「{title}」接管完成：{note}",
     "localExecLabel": "允許執行本機指令與程式碼",
     "orbEnabledLabel": "啟用桌面頭像",
     "resetOptionsTitle": "重置選項",
