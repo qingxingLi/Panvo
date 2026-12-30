@@ -537,6 +537,7 @@ function registerWindowsIpc(ctx) {
       ctx.sendState();
       return;
     }
+    const widthChanged = !ob || ob.width !== nb.width;
     if (opts.thumb) t._veilThumb = String(opts.thumb);
     if (widthChanged || !ob || ob.height !== nb.height) t._needSettleVeil = true;
     const pref = ctx.getSitePref(t.siteKey);
