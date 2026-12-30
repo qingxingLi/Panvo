@@ -644,7 +644,7 @@ function registerWindowsIpc(ctx) {
     const useSettleVeil = Boolean(process.platform === 'win32' && wasHidden && !t.aiManaged && (t._needSettleVeil || sizeChangedFromVis) && nb.width >= 120 && nb.height >= 80);
     if (useSettleVeil) {
       t._needSettleVeil = false;
-      ctx.showResizeVeilView?.(nb, t._veilThumb || '', nextRadius, 220);
+      ctx.showResizeVeilView?.(id, nb, t._veilThumb || '', nextRadius, 750);
       ctx.applyInstantFit(t, nb.width);
     }
     if (wasHidden || wasPrewarmed || !ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
@@ -665,7 +665,7 @@ function registerWindowsIpc(ctx) {
       try { t.view.webContents.setBackgroundThrottling(false); } catch {}
       if (useSettleVeil) {
         clearTimeout(t.fitTimer);
-        t.fitTimer = setTimeout(() => ctx.applyAutoFit(t), 30);
+        t.fitTimer = setTimeout(() => { t.fitTimer = null; ctx.applyAutoFit(t); }, 30);
       }
     }
     t._lastVisW = nb.width;
@@ -1039,6 +1039,11 @@ function registerWindowsIpc(ctx) {
     if (process.platform !== 'win32') return;
     const t = ctx.winsByWcId?.get(e.sender.id);
     if (t && t.id != null) ctx.handleWinTopHover?.(t.id, payload);
+  });
+  ipcMain.on('web:viewport-settled', (e, payload) => {
+    if (process.platform !== 'win32' || !payload) return;
+    const t = ctx.winsByWcId?.get(e.sender.id);
+    if (t && t.id != null) ctx.notifyResizeVeilViewport?.(t.id, Number(payload.iw) || 0, Number(payload.ih) || 0);
   });
 
   ipcMain.on('switcher:show', (e, payload) => {

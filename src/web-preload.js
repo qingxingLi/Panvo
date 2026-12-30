@@ -630,5 +630,24 @@ if (process.platform === 'win32' && window === window.top) {
       if (y >= 0 && y <= 10) sendTopHover(true, y);
       else if (y > 10) sendTopHover(false, y);
     }, { capture: true, passive: true });
+    let settleRaf1 = 0;
+    let settleRaf2 = 0;
+    const reportViewportSettled = () => {
+      if (settleRaf1) cancelAnimationFrame(settleRaf1);
+      if (settleRaf2) cancelAnimationFrame(settleRaf2);
+      settleRaf1 = requestAnimationFrame(() => {
+        settleRaf1 = 0;
+        settleRaf2 = requestAnimationFrame(() => {
+          settleRaf2 = 0;
+          try {
+            ipcRenderer.send('web:viewport-settled', {
+              iw: Math.round(window.innerWidth || 0),
+              ih: Math.round(window.innerHeight || 0),
+            });
+          } catch {}
+        });
+      });
+    };
+    window.addEventListener('resize', reportViewportSettled, { passive: true });
   } catch {}
 }
