@@ -469,9 +469,32 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     return orbView;
   }
 
+  let panelShown = false;
+  let showPanelTimer = null;
+  let prewarmPanelTimer = null;
+  function clearShowPanelTimer() {
+    if (showPanelTimer) { clearTimeout(showPanelTimer); showPanelTimer = null; }
+  }
+  function revealPanelViewNow(pv) {
+    if (!panelVisible || !isAlive(pv) || !ctx.win || ctx.win.isDestroyed()) return;
+    try {
+      const pb = getPanelBounds();
+      try { pv.setBorderRadius?.(20); } catch {}
+      pv.setBounds(pb);
+      const children = ctx.win.contentView.children || [];
+      if (!children.includes(pv)) ctx.win.contentView.addChildView(pv);
+      pv.setVisible(true);
+      panelShown = true;
+      ctx.raiseSystemOverlays?.();
+      try { pv.webContents.focus(); } catch {}
+    } catch (err) {
+      console.error('[agent-orb] revealPanelViewNow failed:', err?.message || err);
+    }
+  }
   function ensurePanelView() {
     if (panelView && panelView.webContents && !panelView.webContents.isDestroyed()) return panelView;
     panelReady = false;
+    panelShown = false;
     panelView = new WebContentsView({
       webPreferences: {
         preload: path.join(__dirname, '..', 'preload.js'),
@@ -483,13 +506,24 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     });
     panelView.setBackgroundColor('#00000000');
     try { panelView.setBorderRadius?.(20); } catch {}
+    try { panelView.setVisible(false); } catch {}
+    if (ctx.win && !ctx.win.isDestroyed()) {
+      try {
+        panelView.setBounds(getPanelBounds());
+        ctx.win.contentView.addChildView(panelView);
+      } catch {}
+    }
     panelView.webContents.once('did-finish-load', () => {
       panelReady = true;
       console.info('[agent-orb] panelView did-finish-load', { panelVisible, panelTiled });
       if (panelVisible && isAlive(panelView)) {
         try { panelView.webContents.send('agent-panel-sync', { open: true, tiled: panelTiled, anim: 'enter' }); } catch {}
         flushPendingQuote();
-        try { panelView.webContents.focus(); } catch {}
+        clearShowPanelTimer();
+        showPanelTimer = setTimeout(() => {
+          showPanelTimer = null;
+          revealPanelViewNow(panelView);
+        }, 16);
       }
     });
     panelView.webContents.on('blur', () => {
@@ -520,8 +554,10 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     });
     panelView.webContents.on('render-process-gone', (_ev, details) => {
       console.error('[agent-orb] panelView render-process-gone', details);
+      clearShowPanelTimer();
       panelView = null;
       panelReady = false;
+      panelShown = false;
     });
     panelView.webContents.on('console-message', (ev, lvl, legacyMsg) => {
       const level = typeof ev?.level === 'number' ? ev.level : lvl;
@@ -529,8 +565,11 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
       if (level >= 2) console.warn('[agent-orb] panelView console:', msg);
     });
     panelView.webContents.once('destroyed', () => {
+      clearShowPanelTimer();
+      if (prewarmPanelTimer) { clearTimeout(prewarmPanelTimer); prewarmPanelTimer = null; }
       panelView = null;
       panelReady = false;
+      panelShown = false;
     });
     panelView.webContents.loadFile(path.join(__dirname, '..', 'agent-panel.html')).catch((err) => {
       console.error('[agent-orb] panelView loadFile failed:', err?.message || err);
@@ -561,24 +600,34 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
 
     if (showPanel) {
       clearHideTimer();
+      clearShowPanelTimer();
       const pv = ensurePanelView();
       const pb = getPanelBounds();
       console.info('[agent-orb] syncViews showPanel', { pb, panelReady });
       try {
-        ctx.win.contentView.addChildView(pv);
-        pv.setVisible(true);
-        pv.setBounds(pb);
         try { pv.setBorderRadius?.(20); } catch {}
-        try { pv.webContents.invalidate?.(); } catch {}
+        pv.setBounds(pb);
+        const children = ctx.win.contentView.children || [];
+        if (!children.includes(pv)) ctx.win.contentView.addChildView(pv);
       } catch (err) {
         console.error('[agent-orb] showPanel failed:', err?.message || err);
       }
       if (panelReady && isAlive(pv)) {
         try { pv.webContents.send('agent-panel-sync', { open: true, tiled: panelTiled, anim: 'enter' }); } catch {}
+        if (panelShown) {
+          revealPanelViewNow(pv);
+        } else {
+          // Give the renderer 1 frame to apply the enter animation start state before making the view visible (avoids stale-frame flash).
+          showPanelTimer = setTimeout(() => {
+            showPanelTimer = null;
+            revealPanelViewNow(pv);
+          }, 20);
+        }
       }
     } else if (isAlive(panelView) && !hidePanelTimer) {
+      clearShowPanelTimer();
+      panelShown = false;
       try { panelView.setVisible(false); } catch {}
-      try { ctx.win.contentView.removeChildView(panelView); } catch {}
     }
 
     if (showOrb) {
@@ -589,13 +638,13 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
       console.info('[agent-orb] syncViews showOrb', { ob, orbReady });
       const mountOrb = () => {
         try {
+          try { ov.setBorderRadius?.(19); } catch {}
+          ov.setBounds(ob);
           const children = ctx.win.contentView.children || [];
           if (!wasOrbVisible || !children.includes(ov)) {
             ctx.win.contentView.addChildView(ov);
           }
           if (!wasOrbVisible) ov.setVisible(true);
-          ov.setBounds(ob);
-          try { ov.setBorderRadius?.(19); } catch {}
         } catch (err) {
           console.error('[agent-orb] showOrb failed:', err?.message || err);
         }
@@ -605,6 +654,12 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
       pushOrbState();
       if (!wasOrbVisible && orbReady && isAlive(ov)) {
         ov.webContents.executeJavaScript('window.__panvoAgentOrbPop?.()').catch(() => {});
+      }
+      if (!panelView && !prewarmPanelTimer) {
+        prewarmPanelTimer = setTimeout(() => {
+          prewarmPanelTimer = null;
+          if (enabled && !panelView && ctx.win && !ctx.win.isDestroyed()) ensurePanelView();
+        }, 1200);
       }
     } else {
       orbVisible = false;
@@ -641,15 +696,16 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     enabled = nextEnabled;
     panelVisible = false;
     clearHideTimer();
+    clearShowPanelTimer();
     if (wasVisible && panelReady && isAlive(panelView)) {
       try { panelView.webContents.send('agent-panel-sync', { open: false, tiled: panelTiled, anim: 'exit' }); } catch {}
       try { ctx.sendMain?.('agent-host-state', { enabled, open: false }); } catch {}
       hidePanelTimer = setTimeout(() => {
         hidePanelTimer = null;
         if (panelVisible) return;
+        panelShown = false;
         if (isAlive(panelView)) {
           try { panelView.setVisible(false); } catch {}
-          try { ctx.win?.contentView?.removeChildView(panelView); } catch {}
         }
         syncViews();
       }, 175);
