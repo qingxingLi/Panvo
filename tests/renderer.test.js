@@ -898,9 +898,9 @@ test('windows: Windows fullscreen focus escape, F11/Esc shortcuts, top-edge dwel
   // 4. macOS-style out-above-top trigger (no center handle overlay) + flush slide/fade reveal + Escape exit
   const edgeStart = winMainSrc.indexOf('function startEdgeGuideLoop(');
   assert.ok(edgeStart > 0, 'startEdgeGuideLoop found');
-  const edgeBody = winMainSrc.slice(edgeStart, edgeStart + 2800);
+  const edgeBody = winMainSrc.slice(edgeStart, edgeStart + 4200);
   assert.ok(!winMainSrc.includes('focusHandleView'), 'center handle overlay removed');
-  assert.ok(edgeBody.includes('y >= wr.y - 12 && y <= wr.y + 20') && edgeBody.includes('y <= wr.y + 1 && y >= wr.y - 16'), 'Windows uses ~20px top cursor band while macOS triggers out above top edge');
+  assert.ok(winMainSrc.includes('function handleWinTopEdgeMove(') && winMainSrc.includes('y >= 0 && y <= 20') && edgeBody.includes('y <= wr.y + 1 && y >= wr.y - 16'), 'Windows uses local input-event ~20px top cursor band while macOS triggers out above top edge');
   assert.ok(edgeBody.includes('const dwellMs = 70;'), 'reveal dwell is snappy (70ms)');
   assert.ok(appSrc.includes('animateFocusBar(W,!!show);') && winRenSrc.includes('function animateFocusBar(W,show){'), 'focus-reveal drives titlebar and WebContentsView y synchronously via rAF without freezing');
   assert.ok(winMainSrc.includes("ctx.edgeTarget?.focusMode && ctx.edgeTarget.id === id") && winMainSrc.includes("ctx.win.webContents.send('menu-action', 'exit-focus-mode')"), 'Escape exits focus mode from webview on both macOS and Windows');

@@ -1399,6 +1399,9 @@ function initWindows(ctx) {
       } catch { return false; }
     };
     wc.on('input-event', (_e, ev) => {
+      if (process.platform === 'win32' && ev?.type === 'mouseMove' && t.visible && !t._closed && !ctx.htmlFsId && ctx.edgeTarget && ctx.edgeTarget.id === id && ctx.edgeTarget.focusMode && Number.isFinite(ev.y)) {
+        handleWinTopEdgeMove('web', id, ev.x, ev.y);
+      }
       if (t.visible && !t._closed && (ev?.type === 'mouseDown' || ev?.type === 'keyDown' || ev?.type === 'mouseWheel')) {
         t.lastActiveAt = Date.now();
       }
@@ -2208,6 +2211,9 @@ function initWindows(ctx) {
     });
     ctx.win.webContents.on('input-event', (_e, ev) => {
       if (ev?.type === 'mouseDown') ctx.dismissAgentPanelIfOutside?.();
+      if (process.platform === 'win32' && ev?.type === 'mouseMove' && !ctx.htmlFsId && ctx.edgeTarget?.focusMode && Number.isFinite(ev.y)) {
+        handleWinTopEdgeMove('shell', ctx.edgeTarget.id, ev.x, ev.y);
+      }
     });
     ctx.win.webContents.on('before-input-event', (e, input) => {
       if (input.type === 'keyUp') {
@@ -2644,6 +2650,60 @@ function initWindows(ctx) {
       </style><a href="perch://${dir}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg></a>`);
   }
   let edgeGuideTimer = null;
+  let winTopRevealTimer = null;
+  let winTopHideTimer = null;
+  function clearWinTopEdgeTimers() {
+    if (winTopRevealTimer) { clearTimeout(winTopRevealTimer); winTopRevealTimer = null; }
+    if (winTopHideTimer) { clearTimeout(winTopHideTimer); winTopHideTimer = null; }
+  }
+  function handleWinTopEdgeMove(source, targetId, x, y) {
+    if (process.platform !== 'win32' || ctx.htmlFsId) { clearWinTopEdgeTimers(); return; }
+    const et = ctx.edgeTarget;
+    if (!et || et.id !== targetId || !et.focusMode || !ctx.win || ctx.win.isDestroyed()) {
+      clearWinTopEdgeTimers();
+      return;
+    }
+    const wr = et.winRect || { x: 0, y: 0, width: 99999, height: 99999 };
+    const inTrigger = source === 'web'
+      ? (y >= 0 && y <= 20)
+      : (x >= wr.x - 8 && x <= wr.x + wr.width + 8 && y >= wr.y - 4 && y <= wr.y + 20);
+    const inBar = source === 'shell'
+      ? (x >= wr.x - 8 && x <= wr.x + wr.width + 8 && y >= wr.y - 8 && y <= wr.y + 52)
+      : (y < 10);
+    if (!et._revealed) {
+      if (winTopHideTimer) { clearTimeout(winTopHideTimer); winTopHideTimer = null; }
+      if (inTrigger) {
+        if (!winTopRevealTimer) {
+          winTopRevealTimer = setTimeout(() => {
+            winTopRevealTimer = null;
+            const cur = ctx.edgeTarget;
+            if (!cur || cur.id !== targetId || !cur.focusMode || cur._revealed || ctx.htmlFsId) return;
+            cur._revealed = true;
+            cur._topLeaveAt = 0;
+            try { ctx.win?.webContents?.send('focus-reveal', { id: cur.id, show: true }); } catch {}
+          }, 70);
+        }
+      } else if (winTopRevealTimer) {
+        clearTimeout(winTopRevealTimer);
+        winTopRevealTimer = null;
+      }
+    } else {
+      if (winTopRevealTimer) { clearTimeout(winTopRevealTimer); winTopRevealTimer = null; }
+      if (inBar || ctx.popOpenState) {
+        if (winTopHideTimer) { clearTimeout(winTopHideTimer); winTopHideTimer = null; }
+      } else if (!winTopHideTimer) {
+        winTopHideTimer = setTimeout(() => {
+          winTopHideTimer = null;
+          const cur = ctx.edgeTarget;
+          if (!cur || cur.id !== targetId || !cur._revealed || ctx.popOpenState) return;
+          cur._revealed = false;
+          cur._topHoverAt = 0;
+          cur._topLeaveAt = 0;
+          try { ctx.win?.webContents?.send('focus-reveal', { id: cur.id, show: false }); } catch {}
+        }, 160);
+      }
+    }
+  }
   function ensureEdgeView() {
     if (!ctx.win || ctx.win.isDestroyed()) return null;
     if (!ctx.edgeView) {
@@ -2669,6 +2729,7 @@ function initWindows(ctx) {
     startEdgeGuideLoop();
   }
   function stopEdgeGuideLoop() {
+    clearWinTopEdgeTimers();
     if (edgeGuideTimer) {
       clearInterval(edgeGuideTimer);
       edgeGuideTimer = null;
@@ -3066,35 +3127,55 @@ function initWindows(ctx) {
       if (needFocusTop) {
         const wr = ctx.edgeTarget.winRect;
         const isWin = process.platform === 'win32';
-        const winPadX = isWin ? 8 : 4;
-        const dwellMs = 70;
-        const leaveGraceMs = 160;
-        const inX = x >= wr.x - winPadX && x <= wr.x + wr.width + winPadX;
-        // Windows: trigger within ~1 cursor height (20px) at the top of the window; macOS: cursor moves out above the top edge.
-        const outAboveTop = isWin
-          ? (inX && y >= wr.y - 12 && y <= wr.y + 20)
-          : (inX && y <= wr.y + 1 && y >= wr.y - 16);
-        const inBar = inX && y >= wr.y - 16 && y <= wr.y + 52;
-        const now = Date.now();
-        if (outAboveTop && !ctx.edgeTarget._revealed) {
-          ctx.edgeTarget._topLeaveAt = 0;
-          if (!ctx.edgeTarget._topHoverAt) ctx.edgeTarget._topHoverAt = now;
-          if (now - ctx.edgeTarget._topHoverAt >= dwellMs) {
-            ctx.edgeTarget._revealed = true;
-            ctx.win.webContents.send('focus-reveal', { id: ctx.edgeTarget.id, show: true });
-          }
-        } else if (!outAboveTop && !ctx.edgeTarget._revealed) {
-          ctx.edgeTarget._topHoverAt = 0;
-        } else if (ctx.edgeTarget._revealed) {
-          if (inBar || ctx.popOpenState) {
-            ctx.edgeTarget._topLeaveAt = 0;
-          } else {
-            if (!ctx.edgeTarget._topLeaveAt) ctx.edgeTarget._topLeaveAt = now;
-            if (now - ctx.edgeTarget._topLeaveAt >= leaveGraceMs) {
-              ctx.edgeTarget._topHoverAt = 0;
+        if (isWin) {
+          // On Windows, top-edge reveal/hide is driven by exact local input-event coordinates (handleWinTopEdgeMove)
+          // to avoid getContentBounds() DWM/DPI offsets; here we only auto-hide if cursor leaves the OS window entirely.
+          if (ctx.edgeTarget._revealed && !ctx.popOpenState) {
+            const wb = ctx.win.getBounds();
+            const inOsWin = p.x >= wb.x && p.x <= wb.x + wb.width && p.y >= wb.y && p.y <= wb.y + wb.height;
+            const now = Date.now();
+            if (inOsWin) {
               ctx.edgeTarget._topLeaveAt = 0;
-              ctx.edgeTarget._revealed = false;
-              ctx.win.webContents.send('focus-reveal', { id: ctx.edgeTarget.id, show: false });
+            } else {
+              if (!ctx.edgeTarget._topLeaveAt) ctx.edgeTarget._topLeaveAt = now;
+              if (now - ctx.edgeTarget._topLeaveAt >= 160) {
+                ctx.edgeTarget._topHoverAt = 0;
+                ctx.edgeTarget._topLeaveAt = 0;
+                ctx.edgeTarget._revealed = false;
+                clearWinTopEdgeTimers();
+                ctx.win.webContents.send('focus-reveal', { id: ctx.edgeTarget.id, show: false });
+              }
+            }
+          }
+        } else {
+          const winPadX = 4;
+          const dwellMs = 70;
+          const leaveGraceMs = 160;
+          const inX = x >= wr.x - winPadX && x <= wr.x + wr.width + winPadX;
+          // macOS: cursor moves out above the top edge of the current window.
+          const outAboveTop = inX && y <= wr.y + 1 && y >= wr.y - 16;
+          const inBar = inX && y >= wr.y - 16 && y <= wr.y + 52;
+          const now = Date.now();
+          if (outAboveTop && !ctx.edgeTarget._revealed) {
+            ctx.edgeTarget._topLeaveAt = 0;
+            if (!ctx.edgeTarget._topHoverAt) ctx.edgeTarget._topHoverAt = now;
+            if (now - ctx.edgeTarget._topHoverAt >= dwellMs) {
+              ctx.edgeTarget._revealed = true;
+              ctx.win.webContents.send('focus-reveal', { id: ctx.edgeTarget.id, show: true });
+            }
+          } else if (!outAboveTop && !ctx.edgeTarget._revealed) {
+            ctx.edgeTarget._topHoverAt = 0;
+          } else if (ctx.edgeTarget._revealed) {
+            if (inBar || ctx.popOpenState) {
+              ctx.edgeTarget._topLeaveAt = 0;
+            } else {
+              if (!ctx.edgeTarget._topLeaveAt) ctx.edgeTarget._topLeaveAt = now;
+              if (now - ctx.edgeTarget._topLeaveAt >= leaveGraceMs) {
+                ctx.edgeTarget._topHoverAt = 0;
+                ctx.edgeTarget._topLeaveAt = 0;
+                ctx.edgeTarget._revealed = false;
+                ctx.win.webContents.send('focus-reveal', { id: ctx.edgeTarget.id, show: false });
+              }
             }
           }
         }
