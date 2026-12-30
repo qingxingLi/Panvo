@@ -572,14 +572,6 @@ function registerWindowsIpc(ctx) {
     if (t.aiManaged && t.aiInHost) {
       ctx.destroyAiHudPill?.(id, { clearState: true });
       if (ctx.linkPreviewOwnerId === id) ctx.hideLinkPreview?.(true, id);
-      if (t.aiLocation !== 'drawer' && t.aiPip && b && b.width >= 120 && b.height >= 80) {
-        t.aiDesktopBounds = {
-          x: Math.round(b.x || 0),
-          y: Math.round(b.y || 0),
-          width: Math.round(b.width),
-          height: Math.round(b.height),
-        };
-      }
       return;
     }
     if (t.aiManaged && t.aiLocation === 'drawer') {

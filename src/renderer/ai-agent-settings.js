@@ -135,8 +135,8 @@
 
       <div class="set-sec">${escHtml(tr('agent.skillsSection'))}</div>
       <div class="setgroup">
-        <div class="setrow">
-          <div class="set-lbl-col">
+        <div class="setrow link" id="ag-skills-manage-row" style="cursor:pointer">
+          <div class="set-lbl-col" style="min-width:0;flex:1">
             <span class="set-lbl">${escHtml(tr('agent.skillsInstalledLabel'))}</span>
             <span class="set-sub" id="ag-skills-stat">${escHtml(tr('agent.skillsEmpty'))}</span>
           </div>
@@ -144,9 +144,9 @@
           <div class="set-ctl" style="gap:6px">
             <button type="button" class="btn sm" id="ag-skill-new">${escHtml(tr('agent.skillNewBtn'))}</button>
             <button type="button" class="btn pri sm" id="ag-skill-import">${escHtml(tr('agent.skillImportBtn'))}</button>
+            <span class="chev">${svg('chevron-right', 15)}</span>
           </div>
         </div>
-        <div id="ag-skills-list"></div>
       </div>
 
       <div class="set-sec">${escHtml(tr('agent.voiceSection'))}</div>
@@ -712,27 +712,14 @@
       return src;
     };
 
-    const renderSingleSkillRow = (sk, indented = false) => {
-      const on = sk.enabled !== false;
-      const sub = sk.description || (!indented ? formatSkillSourceLabel(sk.source) : '') || '';
-      const rowStyle = indented ? ' style="padding-left:22px"' : '';
-      return `<div class="setrow" data-skill-row="${escHtml(sk.id)}"${rowStyle}>
-        <div class="set-lbl-col" style="min-width:0;flex:1">
-          <span class="set-lbl">${escHtml(sk.name)}</span>
-          ${sub ? `<span class="set-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(sub)}</span>` : ''}
-        </div>
-        <div class="sp"></div>
-        <div class="set-ctl" style="gap:8px">
-          <div class="gswitch${on ? ' on' : ''}" data-skill-toggle="${escHtml(sk.id)}" role="switch" aria-checked="${String(on)}"><i></i></div>
-          <button type="button" class="btn danger sm" data-skill-del="${escHtml(sk.id)}">${escHtml(tr('agent.skillDeleteBtn'))}</button>
-        </div>
-      </div>`;
-    };
+    let latestSkillsList = [];
+    let activeSkillsSheetRender = null;
 
     const refreshSkillsUI = async () => {
       const r = await api.agentListSkills?.().catch(() => null);
-      if (!main.isConnected || !r?.ok) return;
+      if (!main.isConnected || !r?.ok) return [];
       const list = Array.isArray(r.skills) ? r.skills : [];
+      latestSkillsList = list;
       const stat = main.querySelector('#ag-skills-stat');
       if (stat) {
         const enabledCnt = list.filter(x => x && x.enabled !== false).length;
@@ -740,183 +727,319 @@
           ? tr('agent.skillsCount', { total: list.length, enabled: enabledCnt })
           : tr('agent.skillsEmpty');
       }
-      const box = main.querySelector('#ag-skills-list');
-      if (!box) return;
-      if (!list.length) {
-        box.innerHTML = '';
-        return;
+      if (typeof activeSkillsSheetRender === 'function') {
+        activeSkillsSheetRender(list);
       }
+      return list;
+    };
 
-      // Group skills sharing the same repo/archive source prefix (when >= 2 skills)
-      const groupMap = new Map();
-      const order = [];
-      for (const sk of list) {
-        const key = getSkillGroupKey(sk);
-        if (key) {
-          if (!groupMap.has(key)) {
-            const grp = { type: 'group', key, items: [] };
-            groupMap.set(key, grp);
-            order.push(grp);
+    const importSkillFileAndRefresh = async () => {
+      const res = await api.agentInstallSkillFile?.().catch(() => null);
+      if (res?.canceled) return;
+      if (res?.ok) {
+        await refreshSkillsUI();
+        if (typeof toast === 'function') {
+          if (res.batch && Number(res.count) > 1) {
+            toast(tr('agent.skillInstalledBatchToast', { count: res.count }));
+          } else {
+            toast(tr('agent.skillInstalledToast', { name: res.skill?.name || '' }));
           }
-          groupMap.get(key).items.push(sk);
-        } else {
-          order.push({ type: 'single', skill: sk });
         }
+      } else if (typeof toast === 'function') {
+        toast(res?.error || tr('settings.actions.saveFailed'));
       }
+    };
 
-      box.innerHTML = order.map(entry => {
-        if (entry.type === 'single') return renderSingleSkillRow(entry.skill, false);
-        if (entry.items.length === 1) return renderSingleSkillRow(entry.items[0], false);
-        const grp = entry;
-        const isOpen = expandedSkillGroups.has(grp.key);
-        const enabledCnt = grp.items.filter(x => x && x.enabled !== false).length;
-        const anyOn = enabledCnt > 0;
-        const chevStyle = `display:inline-flex;transition:transform .18s ease;transform:rotate(${isOpen ? '90' : '0'}deg)`;
-        const childrenHtml = isOpen
-          ? `<div class="ag-skill-group-body" style="max-height:320px;overflow-y:auto;border-top:1px solid var(--line);background:var(--fill-subtle,rgba(128,128,128,.04))">${grp.items.map(sk => renderSingleSkillRow(sk, true)).join('')}</div>`
-          : '';
-        return `<div class="ag-skill-group" data-skill-group="${escHtml(grp.key)}">
-          <div class="setrow link" data-skill-group-header="${escHtml(grp.key)}" style="cursor:pointer">
-            <div class="set-lbl-col" style="min-width:0;flex:1">
-              <span class="set-lbl" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(grp.key)}</span>
-              <span class="set-sub">${escHtml(tr('agent.skillGroupSummary', { total: grp.items.length, enabled: enabledCnt }))}</span>
+    const openSkillsManageSheet = async () => {
+      if (typeof window.openSettingsSheet !== 'function') return;
+      await refreshSkillsUI();
+      let searchQuery = '';
+      let confirmingKey = ''; // 'skill:<id>' | 'group:<key>'
+      let mode = 'list'; // 'list' | 'new'
+
+      window.openSettingsSheet({
+        title: tr('agent.skillsInstalledLabel'),
+        bodyHtml: `
+          <div id="ag-sk-list-view">
+            <div class="ag-sk-toolbar">
+              <input class="ag-sk-search" id="ag-sk-search" type="search" placeholder="${escHtml(tr('agent.skillsSearchPlaceholder'))}">
+              <button type="button" class="btn sm" id="ag-sk-sheet-new">${escHtml(tr('agent.skillNewBtn'))}</button>
+              <button type="button" class="btn pri sm" id="ag-sk-sheet-import">${escHtml(tr('agent.skillImportBtn'))}</button>
             </div>
-            <div class="sp"></div>
-            <div class="set-ctl" style="gap:8px">
-              <div class="gswitch${anyOn ? ' on' : ''}" data-skill-group-toggle="${escHtml(grp.key)}" role="switch" aria-checked="${String(anyOn)}"><i></i></div>
-              <button type="button" class="btn danger sm" data-skill-group-del="${escHtml(grp.key)}">${escHtml(tr('agent.skillDeleteBtn'))}</button>
-              <span class="chev" style="${chevStyle}">${svg('chevron-right', 15)}</span>
-            </div>
+            <div class="ag-sk-list" id="ag-sk-sheet-list"></div>
           </div>
-          ${childrenHtml}
-        </div>`;
-      }).join('');
+          <div id="ag-sk-new-view" style="display:none;flex-direction:column;gap:10px">
+            <input class="set-in" id="sheet-skill-name" placeholder="${escHtml(tr('agent.skillNamePlaceholder'))}" style="width:100%;box-sizing:border-box">
+            <input class="set-in" id="sheet-skill-desc" placeholder="${escHtml(tr('agent.skillDescPlaceholder'))}" style="width:100%;box-sizing:border-box">
+            <textarea id="sheet-skill-body" placeholder="${escHtml(tr('agent.skillBodyPlaceholder'))}" style="min-height:200px"></textarea>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+              <button type="button" class="btn sm" id="ag-sk-new-cancel">${escHtml(tr('common.cancel'))}</button>
+              <button type="button" class="btn pri sm" id="ag-sk-new-save">${escHtml(tr('agent.skillInstallBtn'))}</button>
+            </div>
+          </div>`,
+        footHtml: `
+          <span class="set-sub" id="ag-sk-sheet-stat" style="margin-right:auto"></span>
+          <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.close'))}</button>`,
+        onClose: () => {
+          activeSkillsSheetRender = null;
+        },
+        onMount: (sheetEl) => {
+          sheetEl.classList.add('ag-skills-sheet');
+          const listView = sheetEl.querySelector('#ag-sk-list-view');
+          const newView = sheetEl.querySelector('#ag-sk-new-view');
+          const listBox = sheetEl.querySelector('#ag-sk-sheet-list');
+          const statEl = sheetEl.querySelector('#ag-sk-sheet-stat');
+          const searchIn = sheetEl.querySelector('#ag-sk-search');
+          const nameIn = sheetEl.querySelector('#sheet-skill-name');
+          const descIn = sheetEl.querySelector('#sheet-skill-desc');
+          const bodyIn = sheetEl.querySelector('#sheet-skill-body');
 
-      box.querySelectorAll('[data-skill-group-header]').forEach(hdr => {
-        hdr.addEventListener('click', (e) => {
-          if (e.target.closest('[data-skill-group-toggle], [data-skill-group-del]')) return;
-          const key = hdr.getAttribute('data-skill-group-header');
-          if (!key) return;
-          if (expandedSkillGroups.has(key)) expandedSkillGroups.delete(key);
-          else expandedSkillGroups.add(key);
-          refreshSkillsUI();
-        });
-      });
+          const setMode = (nextMode) => {
+            mode = nextMode;
+            if (listView) listView.style.display = mode === 'list' ? '' : 'none';
+            if (newView) newView.style.display = mode === 'new' ? 'flex' : 'none';
+            if (mode === 'new') setTimeout(() => nameIn?.focus(), 30);
+          };
 
-      box.querySelectorAll('[data-skill-group-toggle]').forEach(sw => {
-        sw.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          if (skillOpBusy) return;
-          const key = sw.getAttribute('data-skill-group-toggle');
-          const grp = groupMap.get(key);
-          if (!grp) return;
-          const nextOn = !sw.classList.contains('on');
-          skillOpBusy = true;
-          try {
-            const ids = grp.items.map(sk => sk.id).filter(Boolean);
-            await api.agentToggleSkill?.(ids, nextOn).catch(() => null);
-            await refreshSkillsUI();
-          } finally {
-            skillOpBusy = false;
-          }
-        });
-      });
+          const renderSingleRow = (sk, indented = false) => {
+            const on = sk.enabled !== false;
+            const sub = sk.description || (!indented ? formatSkillSourceLabel(sk.source) : '') || '';
+            const cKey = `skill:${sk.id}`;
+            const isConfirming = confirmingKey === cKey;
+            const delHtml = isConfirming
+              ? `<button type="button" class="btn sm" data-skill-del-cancel>${escHtml(tr('common.cancel'))}</button>
+                 <button type="button" class="btn danger sm" data-skill-del-ok="${escHtml(sk.id)}">${escHtml(tr('agent.skillConfirmDeleteBtn'))}</button>`
+              : `<button type="button" class="btn danger sm" data-skill-del="${escHtml(sk.id)}">${escHtml(tr('agent.skillDeleteBtn'))}</button>`;
+            return `<div class="ag-sk-row${indented ? ' is-child' : ''}" data-skill-row="${escHtml(sk.id)}">
+              <div class="ag-sk-info">
+                <span class="ag-sk-name" title="${escHtml(sk.name)}">${escHtml(sk.name)}</span>
+                ${sub ? `<span class="ag-sk-sub" title="${escHtml(sub)}">${escHtml(sub)}</span>` : ''}
+              </div>
+              <div class="ag-sk-acts">
+                <div class="gswitch${on ? ' on' : ''}" data-skill-toggle="${escHtml(sk.id)}" role="switch" aria-checked="${String(on)}"><i></i></div>
+                ${delHtml}
+                <span class="ag-sk-chev" aria-hidden="true"></span>
+              </div>
+            </div>`;
+          };
 
-      box.querySelectorAll('[data-skill-group-del]').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          if (skillOpBusy) return;
-          const key = btn.getAttribute('data-skill-group-del');
-          const grp = groupMap.get(key);
-          if (!grp) return;
-          const doDelGroup = async () => {
-            if (skillOpBusy) return;
-            skillOpBusy = true;
-            try {
-              const ids = grp.items.map(sk => sk.id).filter(Boolean);
-              const res = await api.agentDeleteSkill?.(ids).catch(() => null);
-              const deleted = res?.ok ? (Number(res.count) || ids.length) : 0;
-              expandedSkillGroups.delete(key);
+          const renderSheetList = (allList = latestSkillsList) => {
+            if (!listBox || !sheetEl.isConnected) return;
+            const enabledTotal = allList.filter(x => x && x.enabled !== false).length;
+            if (statEl) {
+              statEl.textContent = allList.length
+                ? tr('agent.skillsCount', { total: allList.length, enabled: enabledTotal })
+                : tr('agent.skillsEmpty');
+            }
+            const q = searchQuery.trim().toLowerCase();
+            const filtered = q
+              ? allList.filter(sk => {
+                  const hay = `${sk.name || ''} ${sk.description || ''} ${sk.source || ''}`.toLowerCase();
+                  return hay.includes(q);
+                })
+              : allList;
+
+            if (!allList.length) {
+              listBox.innerHTML = `<div class="ag-sk-empty">${escHtml(tr('agent.skillsEmpty'))}</div>`;
+              return;
+            }
+            if (!filtered.length) {
+              listBox.innerHTML = `<div class="ag-sk-empty">${escHtml(tr('agent.skillsNoMatch'))}</div>`;
+              return;
+            }
+
+            const groupMap = new Map();
+            const order = [];
+            for (const sk of filtered) {
+              const key = getSkillGroupKey(sk);
+              if (key) {
+                if (!groupMap.has(key)) {
+                  const grp = { type: 'group', key, items: [] };
+                  groupMap.set(key, grp);
+                  order.push(grp);
+                }
+                groupMap.get(key).items.push(sk);
+              } else {
+                order.push({ type: 'single', skill: sk });
+              }
+            }
+
+            listBox.innerHTML = order.map(entry => {
+              if (entry.type === 'single') return renderSingleRow(entry.skill, false);
+              if (entry.items.length === 1) return renderSingleRow(entry.items[0], false);
+              const grp = entry;
+              const isOpen = !!q || expandedSkillGroups.has(grp.key);
+              const enabledCnt = grp.items.filter(x => x && x.enabled !== false).length;
+              const anyOn = enabledCnt > 0;
+              const cKey = `group:${grp.key}`;
+              const isConfirming = confirmingKey === cKey;
+              const delHtml = isConfirming
+                ? `<button type="button" class="btn sm" data-skill-del-cancel>${escHtml(tr('common.cancel'))}</button>
+                   <button type="button" class="btn danger sm" data-skill-group-del-ok="${escHtml(grp.key)}">${escHtml(tr('agent.skillConfirmDeleteBtn'))}</button>`
+                : `<button type="button" class="btn danger sm" data-skill-group-del="${escHtml(grp.key)}">${escHtml(tr('agent.skillDeleteBtn'))}</button>`;
+              const childrenHtml = isOpen
+                ? `<div class="ag-sk-group-body">${grp.items.map(sk => renderSingleRow(sk, true)).join('')}</div>`
+                : '';
+              return `<div class="ag-sk-group" data-skill-group="${escHtml(grp.key)}">
+                <div class="ag-sk-row is-group" data-skill-group-header="${escHtml(grp.key)}">
+                  <div class="ag-sk-info">
+                    <span class="ag-sk-name" title="${escHtml(grp.key)}">${escHtml(grp.key)}</span>
+                    <span class="ag-sk-sub">${escHtml(tr('agent.skillGroupSummary', { total: grp.items.length, enabled: enabledCnt }))}</span>
+                  </div>
+                  <div class="ag-sk-acts">
+                    <div class="gswitch${anyOn ? ' on' : ''}" data-skill-group-toggle="${escHtml(grp.key)}" role="switch" aria-checked="${String(anyOn)}"><i></i></div>
+                    ${delHtml}
+                    <span class="ag-sk-chev${isOpen ? ' open' : ''}">${svg('chevron-right', 14)}</span>
+                  </div>
+                </div>
+                ${childrenHtml}
+              </div>`;
+            }).join('');
+
+            listBox.querySelectorAll('[data-skill-group-header]').forEach(hdr => {
+              hdr.addEventListener('click', (e) => {
+                if (e.target.closest('[data-skill-group-toggle], [data-skill-group-del], [data-skill-group-del-ok], [data-skill-del-cancel]')) return;
+                const key = hdr.getAttribute('data-skill-group-header');
+                if (!key) return;
+                if (expandedSkillGroups.has(key)) expandedSkillGroups.delete(key);
+                else expandedSkillGroups.add(key);
+                renderSheetList();
+              });
+            });
+
+            listBox.querySelectorAll('[data-skill-group-toggle]').forEach(sw => {
+              sw.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                if (skillOpBusy) return;
+                const key = sw.getAttribute('data-skill-group-toggle');
+                const grp = groupMap.get(key);
+                if (!grp) return;
+                const nextOn = !sw.classList.contains('on');
+                skillOpBusy = true;
+                try {
+                  const ids = grp.items.map(sk => sk.id).filter(Boolean);
+                  await api.agentToggleSkill?.(ids, nextOn).catch(() => null);
+                  await refreshSkillsUI();
+                } finally {
+                  skillOpBusy = false;
+                }
+              });
+            });
+
+            listBox.querySelectorAll('[data-skill-toggle]').forEach(sw => {
+              sw.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                if (skillOpBusy) return;
+                const id = sw.getAttribute('data-skill-toggle');
+                const nextOn = !sw.classList.contains('on');
+                skillOpBusy = true;
+                try {
+                  const res = await api.agentToggleSkill?.(id, nextOn).catch(() => null);
+                  if (res?.ok) await refreshSkillsUI();
+                } finally {
+                  skillOpBusy = false;
+                }
+              });
+            });
+
+            listBox.querySelectorAll('[data-skill-del]').forEach(btn => {
+              btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                confirmingKey = `skill:${btn.getAttribute('data-skill-del')}`;
+                renderSheetList();
+              });
+            });
+
+            listBox.querySelectorAll('[data-skill-group-del]').forEach(btn => {
+              btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                confirmingKey = `group:${btn.getAttribute('data-skill-group-del')}`;
+                renderSheetList();
+              });
+            });
+
+            listBox.querySelectorAll('[data-skill-del-cancel]').forEach(btn => {
+              btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                confirmingKey = '';
+                renderSheetList();
+              });
+            });
+
+            listBox.querySelectorAll('[data-skill-del-ok]').forEach(btn => {
+              btn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                if (skillOpBusy) return;
+                const id = btn.getAttribute('data-skill-del-ok');
+                confirmingKey = '';
+                skillOpBusy = true;
+                try {
+                  const res = await api.agentDeleteSkill?.(id).catch(() => null);
+                  if (res?.ok) {
+                    await refreshSkillsUI();
+                    if (typeof toast === 'function') toast(tr('agent.skillDeletedToast'));
+                  }
+                } finally {
+                  skillOpBusy = false;
+                }
+              });
+            });
+
+            listBox.querySelectorAll('[data-skill-group-del-ok]').forEach(btn => {
+              btn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                if (skillOpBusy) return;
+                const key = btn.getAttribute('data-skill-group-del-ok');
+                const grp = groupMap.get(key);
+                if (!grp) return;
+                confirmingKey = '';
+                skillOpBusy = true;
+                try {
+                  const ids = grp.items.map(sk => sk.id).filter(Boolean);
+                  const res = await api.agentDeleteSkill?.(ids).catch(() => null);
+                  const deleted = res?.ok ? (Number(res.count) || ids.length) : 0;
+                  expandedSkillGroups.delete(key);
+                  await refreshSkillsUI();
+                  if (deleted > 0 && typeof toast === 'function') {
+                    toast(tr('agent.skillGroupDeletedToast', { count: deleted }));
+                  }
+                } finally {
+                  skillOpBusy = false;
+                }
+              });
+            });
+          };
+
+          activeSkillsSheetRender = renderSheetList;
+          renderSheetList(latestSkillsList);
+
+          searchIn?.addEventListener('input', () => {
+            searchQuery = searchIn.value || '';
+            confirmingKey = '';
+            renderSheetList();
+          });
+          sheetEl.querySelector('#ag-sk-sheet-new')?.addEventListener('click', () => {
+            if (nameIn) nameIn.value = '';
+            if (descIn) descIn.value = '';
+            if (bodyIn) bodyIn.value = '';
+            setMode('new');
+          });
+          sheetEl.querySelector('#ag-sk-new-cancel')?.addEventListener('click', () => setMode('list'));
+          sheetEl.querySelector('#ag-sk-new-save')?.addEventListener('click', async () => {
+            const content = String(bodyIn?.value || '').trim();
+            const name = String(nameIn?.value || '').trim();
+            const description = String(descIn?.value || '').trim();
+            const res = await api.agentInstallSkillText?.({ name, description, content }).catch(() => null);
+            if (res?.ok) {
               await refreshSkillsUI();
-              if (deleted > 0 && typeof toast === 'function') {
-                toast(tr('agent.skillGroupDeletedToast', { count: deleted }));
-              }
-            } finally {
-              skillOpBusy = false;
+              if (typeof toast === 'function') toast(tr('agent.skillInstalledToast', { name: res.skill?.name || name }));
+              setMode('list');
+            } else if (typeof toast === 'function') {
+              toast(res?.error || tr('settings.actions.saveFailed'));
             }
-          };
-          if (typeof window.openSettingsSheet !== 'function') {
-            if (window.confirm(tr('agent.skillGroupDeleteConfirmDesc', { name: key, count: grp.items.length }))) doDelGroup();
-            return;
-          }
-          window.openSettingsSheet({
-            title: tr('agent.skillGroupDeleteConfirmTitle'),
-            bodyHtml: `<div style="font-size:13px;line-height:1.6;color:var(--fg)">${escHtml(tr('agent.skillGroupDeleteConfirmDesc', { name: key, count: grp.items.length }))}</div>`,
-            footHtml: `
-              <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.cancel'))}</button>
-              <button type="button" class="btn danger sm" id="sheet-skill-grp-del-confirm">${escHtml(tr('agent.skillDeleteBtn'))}</button>
-            `,
-            onMount: (sheetEl, close) => {
-              sheetEl.querySelector('#sheet-skill-grp-del-confirm')?.addEventListener('click', async () => {
-                await doDelGroup();
-                close();
-              });
-            },
           });
-        });
-      });
-
-      box.querySelectorAll('[data-skill-toggle]').forEach(sw => {
-        sw.addEventListener('click', async () => {
-          if (skillOpBusy) return;
-          const id = sw.getAttribute('data-skill-toggle');
-          const nextOn = !sw.classList.contains('on');
-          skillOpBusy = true;
-          try {
-            const res = await api.agentToggleSkill?.(id, nextOn).catch(() => null);
-            if (res?.ok) await refreshSkillsUI();
-          } finally {
-            skillOpBusy = false;
-          }
-        });
-      });
-      box.querySelectorAll('[data-skill-del]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          if (skillOpBusy) return;
-          const id = btn.getAttribute('data-skill-del');
-          const target = list.find(x => x.id === id);
-          const doDel = async () => {
-            if (skillOpBusy) return;
-            skillOpBusy = true;
-            try {
-              const res = await api.agentDeleteSkill?.(id).catch(() => null);
-              if (res?.ok) {
-                await refreshSkillsUI();
-                if (typeof toast === 'function') toast(tr('agent.skillDeletedToast'));
-              }
-            } finally {
-              skillOpBusy = false;
-            }
-          };
-          if (typeof window.openSettingsSheet !== 'function') {
-            if (window.confirm(tr('agent.skillDeleteConfirmDesc', { name: target?.name || '' }))) doDel();
-            return;
-          }
-          window.openSettingsSheet({
-            title: tr('agent.skillDeleteConfirmTitle'),
-            bodyHtml: `<div style="font-size:13px;line-height:1.6;color:var(--fg)">${escHtml(tr('agent.skillDeleteConfirmDesc', { name: target?.name || '' }))}</div>`,
-            footHtml: `
-              <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.cancel'))}</button>
-              <button type="button" class="btn danger sm" id="sheet-skill-del-confirm">${escHtml(tr('agent.skillDeleteBtn'))}</button>
-            `,
-            onMount: (sheetEl, close) => {
-              sheetEl.querySelector('#sheet-skill-del-confirm')?.addEventListener('click', async () => {
-                await doDel();
-                close();
-              });
-            },
-          });
-        });
+          sheetEl.querySelector('#ag-sk-sheet-import')?.addEventListener('click', importSkillFileAndRefresh);
+        },
       });
     };
 
@@ -1646,22 +1769,17 @@
       saveAgentPatch({ memoryEnabled: !(lastAgentCfg?.memoryEnabled !== false) }, true);
     });
     main.querySelector('#ag-cfg-view-memory')?.addEventListener('click', openMemorySheet);
-    main.querySelector('#ag-skill-new')?.addEventListener('click', openNewSkillSheet);
-    main.querySelector('#ag-skill-import')?.addEventListener('click', async () => {
-      const res = await api.agentInstallSkillFile?.().catch(() => null);
-      if (res?.canceled) return;
-      if (res?.ok) {
-        await refreshSkillsUI();
-        if (typeof toast === 'function') {
-          if (res.batch && Number(res.count) > 1) {
-            toast(tr('agent.skillInstalledBatchToast', { count: res.count }));
-          } else {
-            toast(tr('agent.skillInstalledToast', { name: res.skill?.name || '' }));
-          }
-        }
-      } else if (typeof toast === 'function') {
-        toast(res?.error || tr('settings.actions.saveFailed'));
-      }
+    main.querySelector('#ag-skills-manage-row')?.addEventListener('click', (e) => {
+      if (e.target.closest('#ag-skill-new, #ag-skill-import')) return;
+      openSkillsManageSheet();
+    });
+    main.querySelector('#ag-skill-new')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openNewSkillSheet();
+    });
+    main.querySelector('#ag-skill-import')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      importSkillFileAndRefresh();
     });
 
     const agTemp = main.querySelector('#ag-cfg-temp');

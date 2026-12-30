@@ -28,6 +28,10 @@ app.setName('Panvo');
 app.commandLine.appendSwitch('disable-blink-features', 'WebAuthentication,AutomationControlled');
 
 const isMac = process.platform === 'darwin';
+if (isMac && systemPreferences && typeof systemPreferences.setUserDefault === 'function') {
+  try { systemPreferences.setUserDefault('NSDisabledDictationMenuItem', 'boolean', true); } catch {}
+  try { systemPreferences.setUserDefault('NSDisabledCharacterPaletteMenuItem', 'boolean', true); } catch {}
+}
 const PARTITION = 'persist:main';
 function assertMainSender(e) {
   if (!ctx.win || ctx.win.isDestroyed() || !e || e.sender !== ctx.win.webContents) {

@@ -1201,6 +1201,8 @@ function initWindows(ctx) {
           return;
         }
       }
+      // Never route AI synthetic CDP keystrokes through Panvo host shortcuts.
+      if (t.aiManaged && isCdpInputActive(wc)) return;
       handleShortcut(e, input, id);
       if (!e.defaultPrevented && t.aiManaged && !t.humanTakeover && !isCdpInputActive(wc)) {
         if (!t.aiPip && input.type === 'keyDown') {
@@ -2625,7 +2627,7 @@ function initWindows(ctx) {
       ...(isMac ? [{ label: 'Panvo', submenu: [
         { label: M.about, click: act('about') },
         { type: 'separator' },
-        { label: M.settings, accelerator: 'CmdOrCtrl+,', click: act('settings') },
+        { label: M.settings, accelerator: 'CmdOrCtrl+,', click: () => { logger.info('shortcut', 'Application menu settings triggered', { focusedId: ctx.focusedId }); act('settings')(); } },
         { type: 'separator' },
         { role: 'hide', label: M.hide },
         { role: 'hideOthers', label: M.hideOthers },
@@ -2640,7 +2642,7 @@ function initWindows(ctx) {
         { label: M.closeAllWin || 'Close All Windows', accelerator: getShortcut('close-all-windows'), click: act('close-all-windows') },
         ...(!isMac ? [
           { type: 'separator' },
-          { label: M.settings, accelerator: 'CmdOrCtrl+,', click: act('settings') },
+          { label: M.settings, accelerator: 'CmdOrCtrl+,', click: () => { logger.info('shortcut', 'Application menu settings triggered', { focusedId: ctx.focusedId }); act('settings')(); } },
           { label: M.about, click: act('about') },
           { type: 'separator' },
           { role: 'quit', label: M.quit },

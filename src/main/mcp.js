@@ -796,14 +796,6 @@ function createMcpManager(deps) {
         windowSurface.syncHostPlacement(t);
       }
       if (hostedInPip) {
-        if (bounds && typeof bounds === 'object' && bounds.width >= 120 && bounds.height >= 80) {
-          t.aiDesktopBounds = {
-            x: Math.round(bounds.x || 0),
-            y: Math.round(bounds.y || 0),
-            width: Math.round(bounds.width),
-            height: Math.round(bounds.height),
-          };
-        }
         hideMuseHud(hudCtx, t);
         syncAiPipWheelGuard(t);
         releaseAiViewFocus(wc, true);
@@ -1400,6 +1392,14 @@ function createMcpManager(deps) {
     }));
   }
 
+  function nativeVkField(keyCode) {
+    // On macOS, CDP nativeVirtualKeyCode expects Carbon kVK_* hardware scan codes,
+    // NOT Windows VK / ASCII codes (e.g. '+'=43 is kVK_ANSI_Comma, '`'=96 is kVK_F5/Dictation,
+    // '6'/'7'=54/55 are kVK_RightCommand/kVK_Command). Omitting it on darwin lets Chromium
+    // derive the proper macOS key event from key/code/windowsVirtualKeyCode.
+    return process.platform === 'darwin' ? {} : { nativeVirtualKeyCode: keyCode };
+  }
+
   async function dispatchKey(wc, keySpec, modifiers = [], winId = null) {
     const dbg = await ensureDebugger(wc, winId);
     let mods = Array.isArray(modifiers) ? [...modifiers] : [];
@@ -1416,12 +1416,13 @@ function createMcpManager(deps) {
     const code = def ? def.code : (key.length === 1 && /[a-zA-Z]/.test(key) ? 'Key' + key.toUpperCase() : '');
     const keyCode = def ? def.keyCode : (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
     const text = def?.text || (key.length === 1 && !modMask ? key : undefined);
+    const nativeVk = nativeVkField(keyCode);
     await withAiFocusPreserved(wc, () => withAiCdpInputBypass(wc, async () => {
       await dbg.sendCommand('Input.dispatchKeyEvent', {
         type: text ? 'keyDown' : 'rawKeyDown',
         key, code,
         windowsVirtualKeyCode: keyCode,
-        nativeVirtualKeyCode: keyCode,
+        ...nativeVk,
         modifiers: modMask,
         ...(text ? { text, unmodifiedText: text } : {}),
       });
@@ -1429,7 +1430,7 @@ function createMcpManager(deps) {
         type: 'keyUp',
         key, code,
         windowsVirtualKeyCode: keyCode,
-        nativeVirtualKeyCode: keyCode,
+        ...nativeVk,
         modifiers: modMask,
       });
     }));
@@ -1567,26 +1568,29 @@ function createMcpManager(deps) {
   async function dispatchCharKey(dbg, ch) {
     if (ch === '\n' || ch === '\r') {
       const def = KEY_DEFS.Enter;
-      await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode, text: def.text, unmodifiedText: def.text });
-      await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode });
+      const nativeVk = nativeVkField(def.keyCode);
+      await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, ...nativeVk, text: def.text, unmodifiedText: def.text });
+      await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, ...nativeVk });
       return;
     }
     if (ch === '\t') {
       const def = KEY_DEFS.Tab;
-      await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode });
-      await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode });
+      const nativeVk = nativeVkField(def.keyCode);
+      await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, ...nativeVk });
+      await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, ...nativeVk });
       return;
     }
     const isAsciiLetter = ch.length === 1 && /[a-zA-Z]/.test(ch);
     const isAsciiDigit = ch.length === 1 && /[0-9]/.test(ch);
     const code = isAsciiLetter ? ('Key' + ch.toUpperCase()) : (isAsciiDigit ? ('Digit' + ch) : (ch === ' ' ? 'Space' : ''));
     const keyCode = (isAsciiLetter || isAsciiDigit || ch === ' ') ? ch.toUpperCase().charCodeAt(0) : 0;
+    const nativeVk = nativeVkField(keyCode);
     await dbg.sendCommand('Input.dispatchKeyEvent', {
       type: 'keyDown',
       key: ch,
       ...(code ? { code } : {}),
       windowsVirtualKeyCode: keyCode,
-      nativeVirtualKeyCode: keyCode,
+      ...nativeVk,
       text: ch,
       unmodifiedText: ch,
     });
@@ -1595,7 +1599,7 @@ function createMcpManager(deps) {
       key: ch,
       ...(code ? { code } : {}),
       windowsVirtualKeyCode: keyCode,
-      nativeVirtualKeyCode: keyCode,
+      ...nativeVk,
     });
   }
 
@@ -1650,12 +1654,13 @@ function createMcpManager(deps) {
           cb.writeText(text);
           const modMask = process.platform === 'darwin' ? MODIFIER_BITS.Meta : MODIFIER_BITS.Control;
           await withAiFocusPreserved(wc, () => withAiCdpInputBypass(wc, async () => {
+            const nativeVk = nativeVkField(86);
             await dbg.sendCommand('Input.dispatchKeyEvent', {
               type: 'rawKeyDown',
               key: 'v',
               code: 'KeyV',
               windowsVirtualKeyCode: 86,
-              nativeVirtualKeyCode: 86,
+              ...nativeVk,
               modifiers: modMask,
               commands: ['paste'],
             });
@@ -1664,7 +1669,7 @@ function createMcpManager(deps) {
               key: 'v',
               code: 'KeyV',
               windowsVirtualKeyCode: 86,
-              nativeVirtualKeyCode: 86,
+              ...nativeVk,
               modifiers: modMask,
             });
             await sleep(80);

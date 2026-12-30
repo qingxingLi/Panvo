@@ -55,8 +55,8 @@ function clampDesktopBounds(bounds, viewport) {
 
   const rawW = Math.round(Number(bounds.width) || 340);
   const rawH = Math.round(Number(bounds.height) || 240);
-  const width = Math.max(MIN_PIP_W, Math.min(availW, rawW));
-  const height = Math.max(MIN_PIP_H, Math.min(availH, rawH));
+  const width = Math.max(MIN_PIP_W, Math.min(availW, 420, rawW));
+  const height = Math.max(MIN_PIP_H, Math.min(availH, 480, rawH));
 
   const minX = EDGE_MARGIN;
   const maxX = Math.max(minX, vpW - width - EDGE_MARGIN);

@@ -9,7 +9,7 @@ const SRC_DIR = path.join(__dirname, '..');
 const LOCALES_DIR = path.join(SRC_DIR, 'locales');
 const PANEL_W = 368;
 const MAX_CARDS = 4;
-const TOP_MARGIN = 48;
+const TOP_MARGIN = 54;
 const RIGHT_MARGIN = 14;
 const NOTICE_AUTO_HIDE_MS = 8500;
 

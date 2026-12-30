@@ -1786,6 +1786,10 @@ function setAiPipCdpWheelBypass(wcOrTab, allow, opts = {}) {
   const prevWheelActive = prevWheel > 0;
   const nextWheelActive = nextWheel > 0;
 
+  if (prevInputActive !== nextInputActive && typeof wc.setIgnoreMenuShortcuts === 'function') {
+    try { wc.setIgnoreMenuShortcuts(nextInputActive); } catch {}
+  }
+
   if (allow && !prevInputActive && !prevWheelActive && wc._panvoPipGuarded === false && !wc._panvoWatchShield) {
     wc._panvoBypassSkipped = true;
     return Promise.resolve();

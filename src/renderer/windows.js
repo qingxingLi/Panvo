@@ -1385,8 +1385,9 @@ function aiPipRect(targetW){
   const cb=targetW&&targetW._customDesktopBounds;
   if(cb&&Number.isFinite(cb.x)&&Number.isFinite(cb.y)&&Number.isFinite(cb.width)&&Number.isFinite(cb.height)){
     const rightLim=Math.max(240,innerWidth-(lay.rightOffset||0)-12);
-    const maxH=Math.max(140,innerHeight-DOCK_SAFE-44);
-    const w=Math.max(150,Math.min(rightLim-12,Math.round(cb.width)));
+    const maxW=Math.min(420,rightLim-12);
+    const maxH=Math.min(480,Math.max(140,innerHeight-DOCK_SAFE-44));
+    const w=Math.max(150,Math.min(maxW,Math.round(cb.width)));
     const h=Math.max(120,Math.min(maxH,Math.round(cb.height)));
     const l=Math.max(12,Math.min(rightLim-w,Math.round(cb.x)));
     const t=Math.max(38,Math.min(innerHeight-DOCK_SAFE-h,Math.round(cb.y)));
@@ -1436,9 +1437,10 @@ function reflowAiPipWindows(opts){
       return;
     }
     const cb=p._customDesktopBounds;
-    if(cb&&Number.isFinite(cb.x)&&Number.isFinite(cb.y)&&Number.isFinite(cb.width)&&Number.isFinite(cb.height)){
+    if(cb&&Number.isFinite(cb.x)&&Number.isFinite(cb.y)&&Number.isFinite(cb.width)&&Number.isFinite(cb.height)&&cb.width<=420&&cb.height<=480){
       customPips.push(p);
     }else{
+      if(cb&&(cb.width>420||cb.height>480))p._customDesktopBounds=null;
       autoPips.push(p);
     }
   });
@@ -1446,8 +1448,8 @@ function reflowAiPipWindows(opts){
   const fallbackToGrid=[];
   customPips.forEach(p=>{
     const cb=p._customDesktopBounds;
-    const w=Math.max(150,Math.min(rightLim-12,Math.round(cb.width)));
-    const h=Math.max(120,Math.min(maxH,Math.round(cb.height)));
+    const w=Math.max(150,Math.min(420,rightLim-12,Math.round(cb.width)));
+    const h=Math.max(120,Math.min(480,maxH,Math.round(cb.height)));
     const l=Math.max(12,Math.min(rightLim-w,Math.round(cb.x)));
     const t=Math.max(38,Math.min(innerHeight-DOCK_SAFE-h,Math.round(cb.y)));
     const box=toBox(l,t,w,h);
