@@ -1366,7 +1366,8 @@ test('Regression 21: AI HUD prevents CDP-click takeover flicker and keeps sessio
   assert.ok(hudSrc.includes('cdpBypassReleaseTimers'), 'withAiCdpInputBypass must keep a short grace window before clearing .cdp-bypass');
 
   // 2. Bug #3 guards: handleMuseHudAction and hideMuseHud do NOT destroy t._museHudNonce, and resume always clears waiting badge
-  const actStart = winSrc.indexOf('const handleMuseHudAction = (hudAct, hudNonce) => {');
+  const actStart = winSrc.indexOf('const handleMuseHudAction = (hudAct, hudNonce');
+  assert.ok(actStart > 0, 'handleMuseHudAction definition must be found in src/main/windows.js');
   const actBlock = winSrc.slice(actStart, winSrc.indexOf("wc.on('console-message'", actStart));
   assert.ok(!actBlock.includes('t._museHudNonce = null;'), 'handleMuseHudAction must NOT destroy t._museHudNonce on click (prevents DOM/Main nonce desync)');
   assert.ok(actBlock.includes('if (t.humanTakeover) {'), 'handleMuseHudAction(takeover) must be idempotent');
