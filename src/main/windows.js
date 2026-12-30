@@ -965,6 +965,7 @@ function initWindows(ctx) {
       ctx.viewsHidden = false;
       closePopView();
       closeCtxMenuView();
+      closeAiDrawerView(false);
       closeFindView();
       stopThemeSweep();
       hideLinkPreview(true);
@@ -2144,11 +2145,11 @@ function initWindows(ctx) {
       ctx.museAlertQueue = [];
       if (ctx.themeSweepTimer) { clearTimeout(ctx.themeSweepTimer); ctx.themeSweepTimer = null; }
       ctx.aiAlertOverlay?.reset?.();
-      for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.ctxMenuView, ctx.pwdPromptView, ctx.switcherView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView]) {
+      for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.ctxMenuView, ctx.aiDrawerView, ctx.pwdPromptView, ctx.switcherView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView]) {
         try { if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close(); } catch {}
       }
-      ctx.edgeView = null; ctx.findView = null; ctx.popView = null; ctx.ctxMenuView = null; ctx.pwdPromptView = null; ctx.switcherView = null; ctx.museAlertView = null; ctx.aiAlertView = null; ctx.themeSweepView = null;
-      ctx.ctxMenuReady = false; ctx.ctxMenuOpen = false;
+      ctx.edgeView = null; ctx.findView = null; ctx.popView = null; ctx.ctxMenuView = null; ctx.aiDrawerView = null; ctx.pwdPromptView = null; ctx.switcherView = null; ctx.museAlertView = null; ctx.aiAlertView = null; ctx.themeSweepView = null;
+      ctx.ctxMenuReady = false; ctx.ctxMenuOpen = false; ctx.aiDrawerReady = false; ctx.aiDrawerOpen = false;
       ctx.switcherReady = false; ctx.museAlertReady = false; ctx.themeSweepReady = false; ctx.switcherVisible = false; ctx.switcherArmed = false; ctx.popOpenState = null; ctx.extPopupMeta = null;
       ctx.lastSwBoundsKey = ''; ctx.lastSwSig = '';
       ctx.museAlertVisible = false; ctx.lastMuseAlertPayload = null;
@@ -2433,7 +2434,7 @@ function initWindows(ctx) {
 
   function raiseSystemOverlays() {
     if (!ctx.win || ctx.win.isDestroyed()) return;
-    const overlays = [...(ctx.getAiHudPillViews?.() || []), ctx.edgeView, ctx.findView, ctx.popView, ctx.ctxMenuView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ...(ctx.getAgentOverlayViews?.() || []), ctx.switcherView, ctx.hudView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView].filter(Boolean);
+    const overlays = [...(ctx.getAiHudPillViews?.() || []), ctx.edgeView, ctx.findView, ctx.popView, ctx.aiDrawerView, ctx.ctxMenuView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ...(ctx.getAgentOverlayViews?.() || []), ctx.switcherView, ctx.hudView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView].filter(Boolean);
     if (!overlays.length) return;
     const overlaySet = new Set(overlays);
     const children = ctx.win.contentView.children || [];
@@ -2824,6 +2825,113 @@ function initWindows(ctx) {
     };
     if (ctx.ctxMenuReady) run();
     else cv.webContents.once('did-finish-load', run);
+  }
+
+  let _aiDrawerHideTimer = null;
+  function aiDrawerHTML() {
+    let drawerCss = '';
+    try { drawerCss = fs.readFileSync(path.join(SRC_DIR, 'styles', 'ai-drawer.css'), 'utf8'); } catch {}
+    return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><style>
+      *{box-sizing:border-box;user-select:none;-webkit-user-select:none}
+      html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif}
+      #backdrop{position:fixed;inset:0;background:transparent}
+      ${drawerCss}
+      body.platform-win #ai-drawer{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(248,250,254,.96)!important}
+      body.platform-win.dark #ai-drawer{background:rgba(28,32,44,.96)!important}
+    </style></head><body><div id="backdrop"></div><div id="ai-drawer" role="dialog"></div><script>
+      const drawer = document.getElementById('ai-drawer');
+      const backdrop = document.getElementById('backdrop');
+      const send = (obj) => { console.log('__PANVO_AID__:' + JSON.stringify(obj)); };
+      backdrop.addEventListener('pointerdown', (e) => { e.preventDefault(); send({ type: 'close' }); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); send({ type: 'close' }); } });
+      drawer.addEventListener('click', (e) => {
+        if (e.target.closest('#aid-close')) { e.stopPropagation(); send({ type: 'close' }); return; }
+        if (e.target.closest('#aid-batch-toggle')) { e.stopPropagation(); send({ type: 'batch' }); return; }
+        const closeBtn = e.target.closest('[data-aid-close]');
+        if (closeBtn) { e.stopPropagation(); send({ type: 'close-win', winId: closeBtn.getAttribute('data-aid-close') }); return; }
+        const card = e.target.closest('.aid-card');
+        if (card) { e.stopPropagation(); send({ type: 'expand', key: card.getAttribute('data-win-key') || '', winId: card.getAttribute('data-win-id') || '' }); }
+      });
+      window.__syncAiDrawer = (p) => {
+        document.body.classList.toggle('dark', !!p.dark);
+        document.body.classList.toggle('platform-win', !!p.isWin);
+        if (typeof p.html === 'string' && drawer.dataset.lastHtml !== p.html) {
+          drawer.dataset.lastHtml = p.html;
+          drawer.innerHTML = p.html;
+        }
+        if (p.open) {
+          requestAnimationFrame(() => drawer.classList.add('open'));
+        } else {
+          drawer.classList.remove('open');
+        }
+      };
+    </script></body></html>`);
+  }
+  function closeAiDrawerView(silent) {
+    clearTimeout(_aiDrawerHideTimer); _aiDrawerHideTimer = null;
+    const wasOpen = !!ctx.aiDrawerOpen;
+    ctx.aiDrawerOpen = false;
+    if (ctx.aiDrawerView && !ctx.aiDrawerView.webContents.isDestroyed()) {
+      ctx.aiDrawerView.webContents.executeJavaScript('window.__syncAiDrawer && window.__syncAiDrawer({ open: false })').catch(() => {});
+      _aiDrawerHideTimer = setTimeout(() => {
+        _aiDrawerHideTimer = null;
+        if (!ctx.aiDrawerOpen && ctx.aiDrawerView && !ctx.aiDrawerView.webContents.isDestroyed()) {
+          try { ctx.aiDrawerView.setVisible(false); } catch {}
+        }
+      }, 280);
+    }
+    if (!silent && wasOpen && ctx.win && !ctx.win.isDestroyed()) {
+      ctx.win.webContents.send('ai-drawer:action', { type: 'close' });
+    }
+    scheduleOverlayRecycle('aiDrawerView', 30000, () => !ctx.aiDrawerOpen, () => { ctx.aiDrawerReady = false; });
+  }
+  function ensureAiDrawerView() {
+    if (!ctx.win || ctx.win.isDestroyed()) return null;
+    if (!ctx.aiDrawerView) {
+      ctx.aiDrawerView = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
+      ctx.aiDrawerView.setBackgroundColor('#00000000');
+      ctx.win.contentView.addChildView(ctx.aiDrawerView);
+      ctx.aiDrawerView.setVisible(false);
+      ctx.aiDrawerReady = false;
+      ctx.aiDrawerView.webContents.on('did-finish-load', () => { ctx.aiDrawerReady = true; });
+      ctx.aiDrawerView.webContents.on('console-message', (ev, _level, legacyMsg) => {
+        const text = (ev && typeof ev === 'object' && typeof ev.message === 'string') ? ev.message : String(legacyMsg || '');
+        if (!text.startsWith('__PANVO_AID__:')) return;
+        let msg = null;
+        try { msg = JSON.parse(text.slice('__PANVO_AID__:'.length)); } catch { return; }
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'close') {
+          closeAiDrawerView(false);
+          return;
+        }
+        if (ctx.win && !ctx.win.isDestroyed()) {
+          ctx.win.webContents.send('ai-drawer:action', msg);
+        }
+      });
+      ctx.aiDrawerView.webContents.loadURL(aiDrawerHTML()).catch(warnErr('ai-drawer', 'loadURL failed'));
+    }
+    return ctx.aiDrawerView;
+  }
+  function syncAiDrawerView(payload) {
+    if (!ctx.win || ctx.win.isDestroyed() || !payload) return;
+    if (!payload.open) {
+      closeAiDrawerView(true);
+      return;
+    }
+    clearTimeout(_aiDrawerHideTimer); _aiDrawerHideTimer = null;
+    cancelOverlayRecycle('aiDrawerView');
+    const dv = ensureAiDrawerView();
+    if (!dv) return;
+    const cb = ctx.win.getContentBounds();
+    try { dv.setBounds({ x: 0, y: 0, width: Math.max(1, Math.round(cb.width)), height: Math.max(1, Math.round(cb.height)) }); } catch {}
+    const run = () => {
+      dv.webContents.executeJavaScript(`window.__syncAiDrawer && window.__syncAiDrawer(${JSON.stringify(payload)})`).catch(() => {});
+      try { dv.setVisible(true); } catch {}
+      ctx.aiDrawerOpen = true;
+      raiseSystemOverlays();
+    };
+    if (ctx.aiDrawerReady) run();
+    else dv.webContents.once('did-finish-load', run);
   }
 
   let _lastCopyToastAt = 0;
@@ -3781,7 +3889,7 @@ function initWindows(ctx) {
     }
   }
 
-  Object.assign(ctx, { winsByWcId, cancelBgThrottle, scheduleBgThrottle, cancelOverlayRecycle, scheduleOverlayRecycle, startEdgeGuideLoop, setWinFullscreenActive, openCtxMenuView, closeCtxMenuView, showCopyToast, cancelPendingCopyToast, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, markTabHiddenGateway, closeWin, reloadWinContents, setZoom, createWindow, openDevToolsForWebContents, syncDevToolsExtensions, buildDevToolsExtensionInfos, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, preserveFocusAcrossOverlayOp, withOverlayFocusPreservedAsync, restoreUserFocusTarget, captureActiveUserFocusWc, registerNonFocusableOverlayWc, bounceFocusFromNonFocusableWc, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep, matchAccelerator });
+  Object.assign(ctx, { winsByWcId, cancelBgThrottle, scheduleBgThrottle, cancelOverlayRecycle, scheduleOverlayRecycle, startEdgeGuideLoop, setWinFullscreenActive, openCtxMenuView, closeCtxMenuView, syncAiDrawerView, closeAiDrawerView, showCopyToast, cancelPendingCopyToast, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, markTabHiddenGateway, closeWin, reloadWinContents, setZoom, createWindow, openDevToolsForWebContents, syncDevToolsExtensions, buildDevToolsExtensionInfos, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, preserveFocusAcrossOverlayOp, withOverlayFocusPreservedAsync, restoreUserFocusTarget, captureActiveUserFocusWc, registerNonFocusableOverlayWc, bounceFocusFromNonFocusableWc, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep, matchAccelerator });
 }
 
 module.exports = { initWindows, resolveWinWindowIcon, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml, classifyWindowOpen, formatLinkPreviewUrl, estimateLinkPreviewWidth, shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay, createMuseUnreadTracker, diffMuseAppendedMessages };

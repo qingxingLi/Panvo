@@ -140,6 +140,8 @@ contextBridge.exposeInMainWorld('api', {
   openCtxMenu: payload => ipcRenderer.send('ctx-menu:open', payload),
   closeCtxMenu: () => ipcRenderer.send('ctx-menu:close'),
   onCtxMenuAction: fn => ipcRenderer.on('ctx-menu:action', (_e, d) => fn(d)),
+  syncAiDrawerOverlay: payload => ipcRenderer.send('ai-drawer:sync', payload),
+  onAiDrawerOverlayAction: fn => ipcRenderer.on('ai-drawer:action', (_e, d) => fn(d)),
   showFile: p => ipcRenderer.send('show-file', p),
   downloadPause: id => ipcRenderer.invoke('download:pause', id),
   downloadResume: id => ipcRenderer.invoke('download:resume', id),

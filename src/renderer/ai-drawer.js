@@ -78,6 +78,17 @@
     return {left:innerWidth-w-12,right:innerWidth-12,top,bottom,width:w,height:h};
   }
 
+  function pushDrawerOverlay(html){
+    if(typeof api?.syncAiDrawerOverlay!=='function')return false;
+    api.syncAiDrawerOverlay({
+      open:drawerOpen,
+      dark:document.body.classList.contains('dark'),
+      isWin:api.platform==='win32',
+      html:typeof html==='string'?html:(getDrawerEl()?.innerHTML||''),
+    });
+    return true;
+  }
+
   function toggleDrawer(force){
     const next=typeof force==='boolean'?force:!drawerOpen;
     if(next===drawerOpen)return drawerOpen;
@@ -88,6 +99,13 @@
     const btn=getBtnEl();
     if(btn)btn.classList.toggle('active',drawerOpen);
     renderDrawer();
+    if(typeof api?.syncAiDrawerOverlay==='function'){
+      drawerClosing=false;
+      if(el)el.classList.remove('open');
+      pushDrawerOverlay();
+      if(typeof reflowAiPipWindows==='function')reflowAiPipWindows({animate:true});
+      return drawerOpen;
+    }
     if(drawerOpen){
       drawerClosing=false;
       if(typeof _layoutViewsNow==='function')_layoutViewsNow();
@@ -232,9 +250,13 @@
         </div>
       </div>
       <div class="aid-list" id="aid-list">${cardsHtml}</div>`;
-    if(el.dataset.lastHtml===nextHtml)return;
+    if(el.dataset.lastHtml===nextHtml){
+      if(drawerOpen)pushDrawerOverlay(nextHtml);
+      return;
+    }
     el.dataset.lastHtml=nextHtml;
     el.innerHTML=nextHtml;
+    if(drawerOpen)pushDrawerOverlay(nextHtml);
 
     el.querySelector('#aid-close')?.addEventListener('click',()=>toggleDrawer(false));
     el.querySelector('#aid-batch-toggle')?.addEventListener('click',async()=>{
@@ -578,6 +600,19 @@
         else if(ev.type==='open-ext-store-category')openStoreAiCategory();
         else if(ev.type==='mcp-config-copied'){
           if(typeof toast==='function')toast(getMcpCopiedToastText());
+        }
+      });
+    }
+    if(typeof api?.onAiDrawerOverlayAction==='function'){
+      api.onAiDrawerOverlayAction(msg=>{
+        if(!msg)return;
+        const el=getDrawerEl();
+        if(msg.type==='close'){if(drawerOpen)toggleDrawer(false);}
+        else if(msg.type==='batch'){el?.querySelector('#aid-batch-toggle')?.click();}
+        else if(msg.type==='close-win'&&msg.winId){
+          el?.querySelector(`[data-aid-close="${CSS.escape(String(msg.winId))}"]`)?.click();
+        }else if(msg.type==='expand'&&msg.key){
+          el?.querySelector(`.aid-card[data-win-key="${CSS.escape(String(msg.key))}"]`)?.click();
         }
       });
     }

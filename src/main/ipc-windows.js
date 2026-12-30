@@ -1100,6 +1100,9 @@ function registerWindowsIpc(ctx) {
   ipcMain.on('ctx-menu:close', () => {
     ctx.closeCtxMenuView?.(true);
   });
+  ipcMain.on('ai-drawer:sync', (_e, payload) => {
+    ctx.syncAiDrawerView?.(payload);
+  });
 
   let lastWinOrderIds = [];
   ipcMain.on('win:order', (e, ids) => {

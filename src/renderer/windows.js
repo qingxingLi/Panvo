@@ -1520,7 +1520,7 @@ function _layoutViewsNow(){
     ...document.querySelectorAll('#panvo-alerts .panvo-alert'),
   ].map(el=>el.getBoundingClientRect()).filter(r=>r.width>0&&r.height>0);
   const drawerAvoid=window.panvoAiDrawer?.getAvoidRect?.();
-  if(drawerAvoid&&drawerAvoid.width>0&&drawerAvoid.height>0)floatRects.push(drawerAvoid);
+  if(drawerAvoid&&drawerAvoid.width>0&&drawerAvoid.height>0&&typeof api?.syncAiDrawerOverlay!=='function')floatRects.push(drawerAvoid);
   const dockEl=$('#dock');
   const dockTop=dockEl?dockEl.getBoundingClientRect().top:innerHeight-DOCK_SAFE;
   const sorted=[...windows.entries()].filter(([,w])=>!w.minimized&&!w.closing&&!w._closingPrep&&!(w.aiManaged&&w.aiLocation==='drawer'))
