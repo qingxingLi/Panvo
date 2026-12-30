@@ -613,3 +613,25 @@ if (!SKIP_CHALLENGE_PATCH) {
     }
   } catch {}
 }
+
+if (process.platform === 'win32' && window === window.top) {
+  try {
+    let lastTopIn = false;
+    let lastTopSentAt = 0;
+    const sendTopHover = (inTop, y) => {
+      const now = Date.now();
+      if (inTop === lastTopIn && now - lastTopSentAt < (inTop ? 60 : 120)) return;
+      lastTopIn = inTop;
+      lastTopSentAt = now;
+      try { ipcRenderer.send('web:top-hover', { inTop: !!inTop, y: Math.round(y) }); } catch {}
+    };
+    window.addEventListener('mousemove', (e) => {
+      const y = e.clientY;
+      if (y >= 0 && y <= 20) sendTopHover(true, y);
+      else sendTopHover(false, y);
+    }, { capture: true, passive: true });
+    document.addEventListener('mouseleave', () => {
+      if (lastTopIn) sendTopHover(false, -1);
+    }, { passive: true });
+  } catch {}
+}

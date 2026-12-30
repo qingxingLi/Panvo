@@ -1017,6 +1017,11 @@ function registerWindowsIpc(ctx) {
     if (t?.aiManaged && !t.humanTakeover) return;
     ctx.showCopyToast?.('default');
   });
+  ipcMain.on('web:top-hover', (e, payload) => {
+    if (process.platform !== 'win32') return;
+    const t = ctx.winsByWcId?.get(e.sender.id);
+    if (t) ctx.handleWinTopHover?.(t.id, payload);
+  });
 
   ipcMain.on('switcher:show', (e, payload) => {
     if (!ctx.win || ctx.win.isDestroyed() || !payload) return;

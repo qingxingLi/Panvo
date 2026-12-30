@@ -2686,6 +2686,45 @@ function initWindows(ctx) {
     if (winTopRevealTimer) { clearTimeout(winTopRevealTimer); winTopRevealTimer = null; }
     if (winTopHideTimer) { clearTimeout(winTopHideTimer); winTopHideTimer = null; }
   }
+  function handleWinTopHover(targetId, payload) {
+    if (process.platform !== 'win32' || ctx.htmlFsId || !payload) { clearWinTopEdgeTimers(); return; }
+    const et = ctx.edgeTarget;
+    if (!et || et.id !== targetId || !et.focusMode || !ctx.win || ctx.win.isDestroyed()) {
+      clearWinTopEdgeTimers();
+      return;
+    }
+    const t = ctx.wins.get(targetId);
+    const wrY = Number(et.winRect?.y) || 0;
+    const barIsOpen = Boolean((t?.bounds?.y || 0) > wrY + 12);
+    if (payload.inTop && !barIsOpen) {
+      if (winTopHideTimer) { clearTimeout(winTopHideTimer); winTopHideTimer = null; }
+      if (!winTopRevealTimer) {
+        winTopRevealTimer = setTimeout(() => {
+          winTopRevealTimer = null;
+          const cur = ctx.edgeTarget;
+          if (!cur || cur.id !== targetId || !cur.focusMode || ctx.htmlFsId) return;
+          cur._revealed = true;
+          cur._topLeaveAt = 0;
+          try { ctx.win?.webContents?.send('focus-reveal', { id: cur.id, show: true }); } catch {}
+        }, 65);
+      }
+    } else if (!payload.inTop) {
+      if (winTopRevealTimer) { clearTimeout(winTopRevealTimer); winTopRevealTimer = null; }
+      if (barIsOpen && !ctx.popOpenState) {
+        if (!winTopHideTimer) {
+          winTopHideTimer = setTimeout(() => {
+            winTopHideTimer = null;
+            const cur = ctx.edgeTarget;
+            if (!cur || cur.id !== targetId || ctx.popOpenState) return;
+            cur._revealed = false;
+            cur._topHoverAt = 0;
+            cur._topLeaveAt = 0;
+            try { ctx.win?.webContents?.send('focus-reveal', { id: cur.id, show: false }); } catch {}
+          }, 150);
+        }
+      }
+    }
+  }
   function handleWinTopEdgeMove(source, targetId, x, y) {
     if (process.platform !== 'win32' || ctx.htmlFsId) { clearWinTopEdgeTimers(); return; }
     const et = ctx.edgeTarget;
@@ -4055,7 +4094,7 @@ function initWindows(ctx) {
     }
   }
 
-  Object.assign(ctx, { winsByWcId, cancelBgThrottle, scheduleBgThrottle, cancelOverlayRecycle, scheduleOverlayRecycle, startEdgeGuideLoop, setWinFullscreenActive, openCtxMenuView, closeCtxMenuView, syncAiDrawerView, closeAiDrawerView, showCopyToast, cancelPendingCopyToast, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, markTabHiddenGateway, closeWin, reloadWinContents, setZoom, createWindow, openDevToolsForWebContents, syncDevToolsExtensions, buildDevToolsExtensionInfos, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, preserveFocusAcrossOverlayOp, withOverlayFocusPreservedAsync, restoreUserFocusTarget, captureActiveUserFocusWc, registerNonFocusableOverlayWc, bounceFocusFromNonFocusableWc, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep, matchAccelerator });
+  Object.assign(ctx, { winsByWcId, cancelBgThrottle, scheduleBgThrottle, cancelOverlayRecycle, scheduleOverlayRecycle, startEdgeGuideLoop, handleWinTopHover, setWinFullscreenActive, openCtxMenuView, closeCtxMenuView, syncAiDrawerView, closeAiDrawerView, showCopyToast, cancelPendingCopyToast, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, markTabHiddenGateway, closeWin, reloadWinContents, setZoom, createWindow, openDevToolsForWebContents, syncDevToolsExtensions, buildDevToolsExtensionInfos, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, preserveFocusAcrossOverlayOp, withOverlayFocusPreservedAsync, restoreUserFocusTarget, captureActiveUserFocusWc, registerNonFocusableOverlayWc, bounceFocusFromNonFocusableWc, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep, matchAccelerator });
 }
 
 module.exports = { initWindows, resolveWinWindowIcon, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml, classifyWindowOpen, formatLinkPreviewUrl, estimateLinkPreviewWidth, shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay, createMuseUnreadTracker, diffMuseAppendedMessages };
