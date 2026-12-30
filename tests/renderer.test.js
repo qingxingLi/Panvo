@@ -900,7 +900,7 @@ test('windows: Windows fullscreen focus escape, F11/Esc shortcuts, top-edge dwel
   assert.ok(edgeStart > 0, 'startEdgeGuideLoop found');
   const edgeBody = winMainSrc.slice(edgeStart, edgeStart + 2800);
   assert.ok(!winMainSrc.includes('focusHandleView'), 'center handle overlay removed');
-  assert.ok(edgeBody.includes('const outAboveTop = inX && y <= wr.y + 1 && y >= wr.y - 36;'), 'triggers only when cursor moves out above the top edge of the current window');
+  assert.ok(edgeBody.includes('const outAboveTop = inX && y <= wr.y + 1 && y >= wr.y - 16;'), 'triggers only when cursor moves out above the top edge of the current window');
   assert.ok(edgeBody.includes('const dwellMs = 70;'), 'reveal dwell is snappy (70ms)');
   assert.ok(appSrc.includes('animateFocusBar(W,!!show);') && winRenSrc.includes('function animateFocusBar(W,show){'), 'focus-reveal drives titlebar and WebContentsView y synchronously via rAF without freezing');
   assert.ok(winMainSrc.includes("ctx.edgeTarget?.focusMode && ctx.edgeTarget.id === id") && winMainSrc.includes("ctx.win.webContents.send('menu-action', 'exit-focus-mode')"), 'Escape exits focus mode from webview on both macOS and Windows');

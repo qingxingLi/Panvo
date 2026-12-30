@@ -966,6 +966,7 @@ function initWindows(ctx) {
       closePopView();
       closeCtxMenuView();
       closeFindView();
+      stopThemeSweep();
       hideLinkPreview(true);
       ctx.destroyAllAiHudPills?.({ keepState: true });
       if (ctx.edgeView) ctx.edgeView.setVisible(false);
@@ -2136,10 +2137,11 @@ function initWindows(ctx) {
       ctx.museAlertQueue = [];
       if (ctx.themeSweepTimer) { clearTimeout(ctx.themeSweepTimer); ctx.themeSweepTimer = null; }
       ctx.aiAlertOverlay?.reset?.();
-      for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, ctx.switcherView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView]) {
+      for (const v of [ctx.edgeView, ctx.findView, ctx.popView, ctx.ctxMenuView, ctx.pwdPromptView, ctx.switcherView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView]) {
         try { if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close(); } catch {}
       }
-      ctx.edgeView = null; ctx.findView = null; ctx.popView = null; ctx.pwdPromptView = null; ctx.switcherView = null; ctx.museAlertView = null; ctx.aiAlertView = null; ctx.themeSweepView = null;
+      ctx.edgeView = null; ctx.findView = null; ctx.popView = null; ctx.ctxMenuView = null; ctx.pwdPromptView = null; ctx.switcherView = null; ctx.museAlertView = null; ctx.aiAlertView = null; ctx.themeSweepView = null;
+      ctx.ctxMenuReady = false; ctx.ctxMenuOpen = false;
       ctx.switcherReady = false; ctx.museAlertReady = false; ctx.themeSweepReady = false; ctx.switcherVisible = false; ctx.switcherArmed = false; ctx.popOpenState = null; ctx.extPopupMeta = null;
       ctx.lastSwBoundsKey = ''; ctx.lastSwSig = '';
       ctx.museAlertVisible = false; ctx.lastMuseAlertPayload = null;
@@ -2763,6 +2765,7 @@ function initWindows(ctx) {
     if (!silent && ctx.win && !ctx.win.isDestroyed()) {
       ctx.win.webContents.send('ctx-menu:action', { type: 'close', seq: seq || 0 });
     }
+    scheduleOverlayRecycle('ctxMenuView', 30000, () => !ctx.ctxMenuOpen, () => { ctx.ctxMenuReady = false; });
   }
   function ensureCtxMenuView() {
     if (!ctx.win || ctx.win.isDestroyed()) return null;
@@ -2796,6 +2799,7 @@ function initWindows(ctx) {
   }
   function openCtxMenuView(payload) {
     if (!ctx.win || ctx.win.isDestroyed() || !payload || !Array.isArray(payload.items)) return;
+    cancelOverlayRecycle('ctxMenuView');
     const cv = ensureCtxMenuView();
     if (!cv) return;
     const cb = ctx.win.getContentBounds();
@@ -2892,8 +2896,8 @@ function initWindows(ctx) {
         const leaveGraceMs = 160;
         const inX = x >= wr.x - winPadX && x <= wr.x + wr.width + winPadX;
         // Trigger like macOS native fullscreen: cursor moves out above the top edge of the current window (or hits y<=1 at screen top).
-        const outAboveTop = inX && y <= wr.y + 1 && y >= wr.y - 36;
-        const inBar = inX && y >= wr.y - 36 && y <= wr.y + 52;
+        const outAboveTop = inX && y <= wr.y + 1 && y >= wr.y - 16;
+        const inBar = inX && y >= wr.y - 16 && y <= wr.y + 52;
         const now = Date.now();
         if (outAboveTop && !ctx.edgeTarget._revealed) {
           ctx.edgeTarget._topLeaveAt = 0;

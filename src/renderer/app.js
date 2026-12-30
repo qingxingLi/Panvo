@@ -1820,7 +1820,12 @@ document.addEventListener('click',e=>{
     }
   }
   window.addEventListener('resize',onAppResize);
-  document.addEventListener('copy',()=>{toast(t('agent.actionCopied'));},true);
+  document.addEventListener('copy',()=>{
+    const ae=document.activeElement;
+    const hasInputSel=ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA')&&typeof ae.selectionStart==='number'&&ae.selectionStart!==ae.selectionEnd;
+    const hasDomSel=Boolean(window.getSelection?.()?.toString?.());
+    if(hasInputSel||hasDomSel)toast(t('agent.actionCopied'));
+  },true);
   setTimeout(()=>{api.mcpRestoreActive?.().catch(()=>{});},450);
   api.drainExternalUrls?.().then(urls=>{
     if(Array.isArray(urls)&&urls.length)urls.forEach((u,i)=>setTimeout(()=>openWeb(u,null,true),i*160));

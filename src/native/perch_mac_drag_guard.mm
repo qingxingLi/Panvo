@@ -120,6 +120,7 @@ static napi_value Install(napi_env env, napi_callback_info info) {
   if (!nsWin) { napi_get_boolean(env, false, &ret); return ret; }
 
   g_guardedWin = nsWin;
+  g_htmlFsView = nil;
   [nsWin setMovableByWindowBackground:NO];
 
   static dispatch_once_t onceToken;
@@ -129,12 +130,14 @@ static napi_value Install(napi_env env, napi_callback_info info) {
     swizzleOnClass(cls, @selector(setFrame:display:animate:), (IMP)swizzled_setFrame3, (IMP *)&g_origSetFrame3);
     swizzleOnClass(cls, @selector(setFrameOrigin:), (IMP)swizzled_setFrameOrigin, (IMP *)&g_origSetFrameOrigin);
   });
-  if (!g_fsResizeObs) {
-    g_fsResizeObs = [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResizeNotification
-      object:nsWin queue:nil usingBlock:^(NSNotification *note) {
-        syncHtmlFsViewFrame((NSWindow *)[note object]);
-      }];
+  if (g_fsResizeObs) {
+    [[NSNotificationCenter defaultCenter] removeObserver:g_fsResizeObs];
+    g_fsResizeObs = nil;
   }
+  g_fsResizeObs = [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResizeNotification
+    object:nsWin queue:nil usingBlock:^(NSNotification *note) {
+      syncHtmlFsViewFrame((NSWindow *)[note object]);
+    }];
 
   napi_get_boolean(env, true, &ret);
   return ret;
