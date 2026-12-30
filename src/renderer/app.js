@@ -1198,6 +1198,9 @@ api.onMcpEvent?.(d=>{
     const entry=findAiWin(d.winId);
     if(entry&&typeof updateAiPipPreview==='function'){
       updateAiPipPreview(entry[1],d.dataUrl);
+      if(entry[1].aiLocation==='drawer'&&window.panvoAiDrawer?.isOpen?.()){
+        window.panvoAiDrawer.syncFromWindows?.();
+      }
     }
     return;
   }

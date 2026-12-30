@@ -8,6 +8,47 @@
   let preCollapseDesktopIds=[]; // snapshot of desktop AI winIds before "全部收进抽屉"
   const pendingTakeoverWins=new Set();
   const workingHudText=new Map(); // winId -> string
+  const lastActivityByWin=new Map(); // winId -> { text, ts }
+  const thumbCapturing=new Set();
+
+  function formatRelativeAge(ts){
+    const diff=Math.max(0,Date.now()-Number(ts||0));
+    if(diff<60000)return t('aiDrawer.justNow');
+    const mins=Math.floor(diff/60000);
+    if(mins<60)return t('aiDrawer.minsAgo',{n:mins});
+    return t('aiDrawer.hoursAgo',{n:Math.floor(mins/60)});
+  }
+
+  function formatCardUrl(rawUrl){
+    const s=String(rawUrl||'').trim();
+    if(!s||s==='about:blank')return {host:'',display:t('aiDrawer.noUrl'),full:''};
+    try{
+      const u=new URL(s);
+      const host=u.hostname.replace(/^www\./,'');
+      const pathPart=(u.pathname&&u.pathname!=='/')?u.pathname:'';
+      const display=(host+pathPart).slice(0,52)+((host+pathPart).length>52?'…':'');
+      return {host,display,full:s};
+    }catch{
+      return {host:'',display:s.slice(0,52),full:s};
+    }
+  }
+
+  function refreshDrawerThumbnails(drawerItems){
+    if(!drawerOpen||typeof api==='undefined'||typeof api.capture!=='function')return;
+    const now=Date.now();
+    for(const {w} of drawerItems){
+      if(!w||w.id==null||thumbCapturing.has(w.id))continue;
+      if(w.thumb&&w._thumbAt&&(now-w._thumbAt)<8000)continue;
+      thumbCapturing.add(w.id);
+      api.capture(w.id,true).then(dataUrl=>{
+        if(dataUrl&&typeof dataUrl==='string'&&dataUrl.startsWith('data:image/')){
+          w.thumb=dataUrl;
+          w._thumbAt=Date.now();
+          if(drawerOpen)renderDrawer();
+        }
+      }).catch(()=>{}).finally(()=>{thumbCapturing.delete(w.id);});
+    }
+  }
 
   function getDrawerEl(){return document.getElementById('ai-drawer');}
   function getBtnEl(){return document.getElementById('at-ai-drawer');}
@@ -27,7 +68,7 @@
     if(!drawerOpen)return null;
     const el=getDrawerEl();
     if(!el||!el.classList.contains('open'))return null;
-    const w=el.offsetWidth||296;
+    const w=el.offsetWidth||324;
     const top=40,bottom=Math.max(top+200,innerHeight-86);
     return {left:innerWidth-w-12,right:innerWidth-12,top,bottom,width:w,height:bottom-top};
   }
@@ -109,22 +150,38 @@
           const st=statusMeta(w);
           const owner=w.aiOwnerClientName||t('aiDrawer.ownerFallback');
           const color=w.aiOwnerColor||'#06b6d4';
-          let hostFallback='';try{hostFallback=w.url?new URL(w.url).hostname.replace(/^www\./,''):''}catch{}
-          const title=(w.title&&w.title.trim())||hostFallback||t('aiDrawer.collabWinFallback');
+          const urlInfo=formatCardUrl(w.url);
+          const title=(w.title&&w.title.trim())||urlInfo.host||t('aiDrawer.collabWinFallback');
           const fav=w.favicon&&/^(https?:|data:|file:)/i.test(w.favicon)
             ? `<img class="aid-fav" src="${escFn(w.favicon)}" alt="">`
             : `<span class="aid-dot" style="background:${escFn(color)}"></span>`;
-          return `<div class="aid-card ${st.cls}${w._enteringDrawer?' is-entering':''}" data-win-id="${w.id}" data-win-key="${escFn(key)}">
+          const hasThumb=typeof w.thumb==='string'&&w.thumb.startsWith('data:image/');
+          const aliasTag=w.aiAlias?String(w.aiAlias).slice(0,18):`#${w.id}`;
+          const lastAct=lastActivityByWin.get(w.id);
+          const activityHtml=st.cls!=='working'&&lastAct&&lastAct.text
+            ? `<div class="aid-card-activity" title="${escFn(lastAct.text)}"><span class="aid-act-txt">${escFn(t('aiDrawer.lastActivity',{text:lastAct.text}))}</span><span class="aid-act-age">${escFn(formatRelativeAge(lastAct.ts))}</span></div>`
+            : '';
+          const previewHtml=hasThumb
+            ? `<div class="aid-card-preview">
+                <img class="aid-thumb" src="${escFn(w.thumb)}" alt="" draggable="false">
+                <span class="aid-preview-pill">${escFn(urlInfo.host||aliasTag)}</span>
+              </div>`
+            : '';
+          return `<div class="aid-card ${st.cls}${hasThumb?' has-preview':''}${w._enteringDrawer?' is-entering':''}" data-win-id="${w.id}" data-win-key="${escFn(key)}">
+            ${previewHtml}
             <div class="aid-card-top">
               <div class="aid-card-ic">${fav}</div>
               <div class="aid-card-meta">
                 <div class="aid-card-title" title="${escFn(title)}">${escFn(title)}</div>
-                <div class="aid-card-sub">
-                  <span class="aid-owner" style="--ai-c:${escFn(color)}">${escFn(owner)}</span>
-                  <span class="aid-status ${st.cls}">${escFn(st.label)}</span>
-                </div>
+                <div class="aid-card-url" title="${escFn(urlInfo.full||urlInfo.display)}">${escFn(urlInfo.display)}</div>
               </div>
             </div>
+            <div class="aid-card-sub">
+              <span class="aid-owner" style="--ai-c:${escFn(color)}">${escFn(owner)}</span>
+              <span class="aid-status ${st.cls}">${escFn(st.label)}</span>
+              <span class="aid-win-tag">${escFn(aliasTag)}</span>
+            </div>
+            ${activityHtml}
             <div class="aid-card-acts">
               <button type="button" class="aid-act danger" data-aid-close="${w.id}" title="${escFn(t('aiDrawer.closeWinTitle'))}">×</button>
             </div>
@@ -189,6 +246,8 @@
         api.mcpCloseAiWin?.(wid).catch(()=>{});
       });
     });
+
+    if(drawerOpen&&drawerItems.length)refreshDrawerThumbnails(drawerItems);
   }
 
   async function expandFromDrawer(winId,winKey){
@@ -361,8 +420,13 @@
   function onActionHud(d){
     if(!d||d.winId==null)return;
     const id=Number(d.winId);
-    if(d.active&&d.text)workingHudText.set(id,String(d.text).slice(0,22));
-    else workingHudText.delete(id);
+    if(d.active&&d.text){
+      const txt=String(d.text).slice(0,36);
+      workingHudText.set(id,txt);
+      lastActivityByWin.set(id,{text:txt,ts:Date.now()});
+    }else{
+      workingHudText.delete(id);
+    }
     if(drawerOpen)renderDrawer();
   }
 
@@ -382,6 +446,8 @@
     const id=Number(winId);
     pendingTakeoverWins.delete(id);
     workingHudText.delete(id);
+    lastActivityByWin.delete(id);
+    thumbCapturing.delete(id);
     window.panvoWinElements?.unregisterElement(id);
     preCollapseDesktopIds=preCollapseDesktopIds.filter(x=>x!==id);
     renderDrawer();

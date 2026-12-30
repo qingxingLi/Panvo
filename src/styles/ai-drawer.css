@@ -21,7 +21,7 @@ body.dark #app-topbar #at-ai-drawer.drag-over{background:rgba(255,255,255,.96);c
 
 /* Liquid Glass Drawer Container */
 #ai-drawer{
-  position:fixed;top:40px;right:12px;bottom:auto;max-height:calc(100vh - 126px);width:296px;max-width:calc(100vw - 24px);
+  position:fixed;top:40px;right:12px;bottom:auto;max-height:calc(100vh - 126px);width:324px;max-width:calc(100vw - 24px);
   z-index:268;display:flex;flex-direction:column;border-radius:22px;overflow:hidden;
   background:linear-gradient(155deg,rgba(255,255,255,.78) 0%,rgba(244,248,255,.70) 48%,rgba(255,255,255,.76) 100%);
   backdrop-filter:blur(36px) saturate(195%) brightness(1.04);
@@ -145,12 +145,31 @@ body.dark .aid-close-btn:hover{background:rgba(255,255,255,.2)}
   flex:0 1 auto;min-height:0;overflow-y:auto;padding:11px;display:flex;flex-direction:column;gap:9px;
 }
 .aid-card{
-  position:relative;flex:none;height:78px;padding:11px 12px;border-radius:16px;cursor:pointer;
-  display:flex;flex-direction:column;justify-content:center;
+  position:relative;flex:none;height:auto;padding:11px 12px;border-radius:16px;cursor:pointer;
+  display:flex;flex-direction:column;gap:8px;
   background:linear-gradient(155deg,rgba(255,255,255,.66),rgba(255,255,255,.34));
   border:1px solid rgba(255,255,255,.68);
   box-shadow:0 4px 14px rgba(15,23,42,.06),inset 0 1px 0 rgba(255,255,255,.88);
   transition:transform .16s cubic-bezier(.22,1,.36,1),border-color .16s ease,box-shadow .16s ease,background .16s ease;
+}
+.aid-card-preview{
+  position:relative;width:100%;height:132px;border-radius:11px;overflow:hidden;
+  background:rgba(15,23,42,.06);
+  border:1px solid rgba(15,23,42,.07);
+}
+body.dark .aid-card-preview{
+  background:rgba(0,0,0,.28);
+  border-color:rgba(255,255,255,.1);
+}
+.aid-thumb{
+  width:100%;height:100%;object-fit:cover;object-position:top center;display:block;
+}
+.aid-preview-pill{
+  position:absolute;left:7px;bottom:7px;max-width:calc(100% - 14px);
+  padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:600;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  background:rgba(15,23,42,.66);color:#f8fafc;
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
 }
 .aid-card.is-entering{opacity:0;pointer-events:none}
 .aid-card:hover{
@@ -180,9 +199,10 @@ body.dark .aid-card.waiting{
   background:linear-gradient(155deg,rgba(153,27,27,.38),rgba(127,29,29,.22));
 }
 
-.aid-card-top{display:flex;align-items:center;gap:10px;min-width:0;padding-right:24px}
+.aid-card-top{display:flex;align-items:flex-start;gap:10px;min-width:0;padding-right:26px}
+.aid-card.has-preview .aid-card-top{padding-right:0}
 .aid-card-ic{
-  width:32px;height:32px;border-radius:10px;flex:none;overflow:hidden;
+  width:30px;height:30px;border-radius:9px;flex:none;overflow:hidden;margin-top:1px;
   display:flex;align-items:center;justify-content:center;
   background:linear-gradient(180deg,rgba(255,255,255,.7),rgba(15,23,42,.05));
   border:1px solid rgba(255,255,255,.55);
@@ -193,13 +213,33 @@ body.dark .aid-card-ic{
   border-color:rgba(255,255,255,.14);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.14);
 }
-.aid-fav{width:19px;height:19px;object-fit:contain;border-radius:5px}
+.aid-fav{width:18px;height:18px;object-fit:contain;border-radius:5px}
 .aid-dot{width:10px;height:10px;border-radius:50%}
 .aid-card-meta{min-width:0;flex:1}
 .aid-card-title{
-  font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  font-size:12.5px;font-weight:600;line-height:1.35;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  word-break:break-word;
 }
-.aid-card-sub{display:flex;align-items:center;gap:6px;margin-top:3px;font-size:11px;min-width:0}
+.aid-card-url{
+  margin-top:2px;font-size:11px;opacity:.62;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+body.dark .aid-card-url{opacity:.72;color:#cbd5e1}
+.aid-card-sub{display:flex;align-items:center;gap:6px;font-size:11px;min-width:0;flex-wrap:wrap}
+.aid-win-tag{
+  margin-left:auto;padding:1px 6px;border-radius:6px;font-size:10.5px;font-weight:600;
+  background:rgba(15,23,42,.06);opacity:.72;white-space:nowrap;
+}
+body.dark .aid-win-tag{background:rgba(255,255,255,.1);color:#cbd5e1;opacity:.85}
+.aid-card-activity{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:5px 8px;border-radius:9px;font-size:11px;
+  background:rgba(15,23,42,.045);
+}
+body.dark .aid-card-activity{background:rgba(255,255,255,.07)}
+.aid-act-txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.84}
+.aid-act-age{flex-shrink:0;opacity:.58;font-size:10.5px}
 .aid-owner{
   padding:1px 7px;border-radius:999px;font-weight:600;white-space:nowrap;
   background:rgba(6,182,212,.14);color:var(--ai-c,#0891b2);
@@ -219,8 +259,13 @@ body.dark .aid-status.working{color:#67e8f9}
 body.dark .aid-status.waiting{color:#fca5a5}
 
 .aid-card-acts{
-  position:absolute;top:9px;right:9px;
+  position:absolute;top:10px;right:10px;z-index:2;
   display:flex;align-items:center;gap:4px;
+}
+.aid-card.has-preview .aid-card-acts{top:16px;right:16px}
+.aid-card.has-preview .aid-act{
+  background:rgba(15,23,42,.56);border-color:rgba(255,255,255,.28);color:#fff;opacity:.85;
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
 }
 .aid-act{
   width:22px;height:22px;padding:0;
