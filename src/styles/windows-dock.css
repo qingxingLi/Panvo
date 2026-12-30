@@ -447,7 +447,8 @@ body.dark .win.win-fs .titlebar{
  box-shadow:0 18px 44px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.2)}
 .win.win-fs .winbody{margin:0;border-radius:0;box-shadow:none;clip-path:none}
 .win.win-fs .rsz{display:none}
-.win.html-fs .titlebar{height:0;opacity:0;overflow:hidden;pointer-events:none}
+.win.html-fs .titlebar{height:0;opacity:0;overflow:hidden;pointer-events:none;transition:none!important}
+.win.html-fs-snap .titlebar{transition:none!important}
 .win.html-fs .winbody{margin:0;border-radius:0;box-shadow:none;clip-path:none}
 
 #snap-gx,#snap-gy{position:fixed;z-index:255;pointer-events:none;background:rgba(0,122,255,.55);opacity:0;transition:opacity .12s}

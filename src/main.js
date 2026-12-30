@@ -126,15 +126,26 @@ for (const arg of process.argv.slice(1)) {
 function exitHtmlFsInView(t) {
   const wc = t?.view?.webContents;
   if (!wc || wc.isDestroyed()) return;
-  wc.executeJavaScript(`(() => {
+  const js = `(() => {
     try {
       if (document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
         document.webkitExitFullscreen();
       }
+      document.querySelectorAll('video').forEach(v => {
+        try { if (v.webkitDisplayingFullscreen && v.webkitExitFullscreen) v.webkitExitFullscreen(); } catch {}
+      });
     } catch {}
-  })()`).catch(() => {});
+  })()`;
+  const frames = wc.mainFrame?.framesInSubtree;
+  if (Array.isArray(frames) && frames.length) {
+    for (const f of frames) {
+      try { f.executeJavaScript(js).catch(() => {}); } catch {}
+    }
+    return;
+  }
+  wc.executeJavaScript(js).catch(() => {});
 }
 
 try {

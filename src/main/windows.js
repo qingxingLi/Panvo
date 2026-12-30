@@ -294,20 +294,22 @@ function initWindows(ctx) {
     htmlFsWatchChecking = false;
   }
   function checkHtmlFsAlive(id, forceExitIfStillFs = false) {
-    if (!id || ctx.htmlFsId !== id || htmlFsWatchChecking) return;
+    if (!id || ctx.htmlFsId !== id) return;
+    if (!forceExitIfStillFs && htmlFsWatchChecking) return;
     const t = ctx.wins.get(id);
     const wc = t?.view?.webContents;
     if (!t || !wc || wc.isDestroyed()) { exitHtmlFullscreen(id, { reason: 'missing-view' }); return; }
+    if (forceExitIfStillFs) {
+      exitHtmlFullscreen(id, { exitDom: true, reason: 'force-exit' });
+      return;
+    }
     htmlFsWatchChecking = true;
     wc.executeJavaScript('Boolean(document.fullscreenElement || document.webkitFullscreenElement)')
       .then(inDomFs => {
         htmlFsWatchChecking = false;
         if (ctx.htmlFsId !== id) return;
-        if (!inDomFs && (Date.now() - htmlFsEnteredAt > 600 || forceExitIfStillFs)) {
+        if (!inDomFs && Date.now() - htmlFsEnteredAt > 600) {
           exitHtmlFullscreen(id, { reason: 'dom-fs-ended' });
-        } else if (inDomFs && forceExitIfStillFs) {
-          ctx.exitHtmlFsInView(t);
-          setTimeout(() => checkHtmlFsAlive(id, false), 180);
         }
       })
       .catch(() => { htmlFsWatchChecking = false; });
@@ -323,6 +325,11 @@ function initWindows(ctx) {
     const targetId = id || ctx.htmlFsId;
     if (!targetId) return;
     const wasActive = ctx.htmlFsId === targetId;
+    if (!wasActive && opts.reason === 'leave-html-full-screen') {
+      ctx.sendMain('html-fullscreen', { id: targetId, full: false, leavingWinFs: false });
+      ctx.sendMain('relayout');
+      return;
+    }
     if (wasActive || !id) {
       ctx.htmlFsId = null;
       clearHtmlFsTimers();
@@ -345,9 +352,11 @@ function initWindows(ctx) {
     if (leavingWinFs) {
       ctx.win.setFullScreen(false);
       setTimeout(() => ctx.sendMain('relayout'), 120);
+      setTimeout(() => ctx.sendMain('relayout'), 360);
     } else {
       ctx.sendMain('relayout');
       setTimeout(() => ctx.sendMain('relayout'), 120);
+      setTimeout(() => ctx.sendMain('relayout'), 360);
     }
   }
 
@@ -1816,8 +1825,8 @@ function initWindows(ctx) {
     const k = (input.key || '').toLowerCase(), wc = ctx.wins.get(id)?.view.webContents;
     const act = fn => { e.preventDefault(); fn(); };
     if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'escape') return act(() => { stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win.webContents.send('menu-action', 'switch-win-cancel'); });
-    if (ctx.htmlFsId === id && k === 'escape') {
-      setTimeout(() => checkHtmlFsAlive(id, true), 180);
+    if (ctx.htmlFsId && k === 'escape' && !input.shift && !input.alt && !input.meta && !input.control) {
+      return act(() => exitHtmlFullscreen(ctx.htmlFsId, { exitDom: true, reason: 'escape-key' }));
     }
     if (!ctx.htmlFsId && ctx.edgeTarget?.fullscreen && ctx.edgeTarget.id === id && k === 'escape' && !input.shift && !input.alt && !input.meta && !input.control) {
       return act(() => ctx.win.webContents.send('menu-action', 'exit-fullscreen'));
@@ -2005,6 +2014,7 @@ function initWindows(ctx) {
       ctx.winWasFullScreenBeforeHtmlFs = false;
       const targetFt = ctx.focusedId ? ctx.wins.get(ctx.focusedId) : null;
       ctx.exitHtmlFsInView(targetFt);
+      ctx.sendMain('html-fullscreen', { id: ctx.focusedId || 0, full: false, leavingWinFs: false });
       ctx.lastWinOrderKey = '';
       setTimeout(() => ctx.sendMain('relayout'), 60);
       setTimeout(() => ctx.sendMain('relayout'), 260);
@@ -2115,6 +2125,7 @@ function initWindows(ctx) {
       }
       if (input.type !== 'keyDown') return;
       const k = (input.key || '').toLowerCase();
+      if (ctx.htmlFsId && k === 'escape' && !input.shift && !input.alt && !input.meta && !input.control) { e.preventDefault(); exitHtmlFullscreen(ctx.htmlFsId, { exitDom: true, reason: 'escape-key' }); return; }
       if (k === 'f11' && !input.shift && !input.alt && !input.meta && !input.control) { e.preventDefault(); ctx.win.webContents.send('menu-action', 'toggle-fullscreen'); return; }
       if (isMuseDrawerShortcut(input)) { e.preventDefault(); toggleExtDrawer(); return; }
       if (ctx.handleExtInAppShortcut?.(input, ctx.focusedId)) { e.preventDefault(); return; }

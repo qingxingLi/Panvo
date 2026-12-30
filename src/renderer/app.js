@@ -1031,18 +1031,36 @@ api.onMinimizeWindow(id=>{const e=[...windows.entries()].find(([,w])=>w.id===id)
 api.onFocusAddress(id=>{const W=[...windows.values()].find(w=>w.id===id);
   if(W)expandAddr(W,true,true)});
 api.onOpenFind(id=>{const W=[...windows.values()].find(w=>w.id===id);if(W)openFindForWin(W)});
-let htmlFsExitGuardUntil=0;
+let htmlFsExitGuardUntil=0,htmlFsRelayoutT=null;
 api.onHtmlFullscreen(({id,full})=>{
   if(!full){
     htmlFsExitGuardUntil=Date.now()+700;
-    windows.forEach(w=>w.el?.classList?.remove('html-fs'));
+    const snapped=[];
+    windows.forEach(w=>{
+      if(!w.el?.classList)return;
+      if(w.el.classList.contains('html-fs')){
+        w.el.classList.add('html-fs-snap');
+        w.el.classList.remove('html-fs');
+        snapped.push(w.el);
+      }
+    });
+    if(snapped.length){
+      snapped.forEach(el=>{void el.offsetHeight;});
+      requestAnimationFrame(()=>{
+        snapped.forEach(el=>el.classList.remove('html-fs-snap'));
+        layoutViews();
+      });
+    }
     appResizing=false;
     document.body.classList.remove('resizing');
     layoutViews();
+    clearTimeout(htmlFsRelayoutT);
+    htmlFsRelayoutT=setTimeout(()=>layoutViews(),320);
     return;
   }
   const W=[...windows.values()].find(w=>w.kind==='web'&&(w.id===id||(w.tabs||[]).some(t=>t.id===id)));
   if(!W)return;
+  W.el.classList.remove('html-fs-snap');
   W.el.classList.add('html-fs');
 });
 api.onFocusReveal(({id,show})=>{

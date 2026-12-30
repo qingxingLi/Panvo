@@ -912,7 +912,28 @@ test('windows: Windows fullscreen focus escape, F11/Esc shortcuts, top-edge dwel
   const setFsIdx = exitFsBody.indexOf('ctx.win.setFullScreen(false)');
   assert.ok(sendIdx > 0 && setFsIdx > sendIdx, 'exitHtmlFullscreen notifies renderer before calling setFullScreen(false)');
   assert.ok(exitFsBody.includes('if (leavingWinFs) {'), 'exitHtmlFullscreen separates native fullscreen exit from normal relayout');
-  assert.ok(appSrc.includes('let htmlFsExitGuardUntil=0;') && appSrc.includes('htmlFsExitGuardUntil=Date.now()+700;'), 'renderer arms 700ms htmlFsExitGuardUntil on video fullscreen exit');
+  assert.ok(appSrc.includes('let htmlFsExitGuardUntil=0,htmlFsRelayoutT=null;') && appSrc.includes('htmlFsExitGuardUntil=Date.now()+700;'), 'renderer arms 700ms htmlFsExitGuardUntil on video fullscreen exit');
   assert.ok(appSrc.includes("const inHtmlFs=[...windows.values()].some(w=>w.el?.classList?.contains('html-fs'))||Date.now()<htmlFsExitGuardUntil;"), 'onAppResize skips body.resizing & viewsHidden(true) during video fullscreen exit transition');
+});
+
+test('windows: HTML5 video fullscreen exit snaps titlebar synchronously and Escape exits deterministically from any view', () => {
+  const cssSrc = fs.readFileSync(path.join(__dirname, '../src/styles/windows-dock.css'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const winMainSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+
+  // 1. Titlebar snaps synchronously to 44px on video fullscreen exit so WebContentsView never covers it
+  assert.ok(cssSrc.includes('.win.html-fs .titlebar{height:0;opacity:0;overflow:hidden;pointer-events:none;transition:none!important}'), 'html-fs disables titlebar transition');
+  assert.ok(cssSrc.includes('.win.html-fs-snap .titlebar{transition:none!important}'), 'html-fs-snap disables 280ms height transition when restoring titlebar');
+  assert.ok(appSrc.includes("w.el.classList.add('html-fs-snap');") && appSrc.includes('void el.offsetHeight;'), 'onHtmlFullscreen forces synchronous reflow before layoutViews');
+  assert.ok(appSrc.includes('htmlFsRelayoutT=setTimeout(()=>layoutViews(),320);'), 'onHtmlFullscreen schedules post-animation relayout');
+
+  // 2. Escape exits HTML5 video fullscreen deterministically from both webpage views and main shell
+  assert.ok(winMainSrc.includes("return act(() => exitHtmlFullscreen(ctx.htmlFsId, { exitDom: true, reason: 'escape-key' }));"), 'handleShortcut exits HTML5 fullscreen directly on Escape');
+  assert.ok(winMainSrc.includes("if (ctx.htmlFsId && k === 'escape' && !input.shift && !input.alt && !input.meta && !input.control) { e.preventDefault(); exitHtmlFullscreen(ctx.htmlFsId, { exitDom: true, reason: 'escape-key' }); return; }"), 'main shell before-input-event exits HTML5 fullscreen directly on Escape');
+  assert.ok(winMainSrc.includes("ctx.sendMain('html-fullscreen', { id: ctx.focusedId || 0, full: false, leavingWinFs: false });"), 'leave-full-screen fallback clears any lingering html-fs state');
+
+  // 3. exitHtmlFsInView traverses subframes and handles webkit video fullscreen
+  assert.ok(mainSrc.includes('wc.mainFrame?.framesInSubtree') && mainSrc.includes('webkitExitFullscreen'), 'exitHtmlFsInView exits fullscreen across subframes and video elements');
 });
 
