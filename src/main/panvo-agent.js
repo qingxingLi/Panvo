@@ -538,6 +538,7 @@ function createAgentOrchestrator({
   callMcpTool,
   callInternalTool = null,
   planRoute = null,
+  getDomainAntiPatterns = null,
   emitEvent = () => {},
   onRunComplete = null,
   streamImpl = streamChatCompletion,
@@ -619,7 +620,21 @@ function createAgentOrchestrator({
     const routeSection = routePlan && routePlan.channel && routePlan.channel !== 'web_builtin'
       ? `\n\n[PDCA Route Plan]\nchannel="${routePlan.channel}", targetRef="${routePlan.targetRef || ''}"${routePlan.targetName ? ` ("${routePlan.targetName}")` : ''}, complexity="${routePlan.complexity}", authState="${routePlan.authState}", estimatedCost="${routePlan.estimatedCost}", fallback="${routePlan.fallbackChannel || 'web_builtin'}".`
       : '';
-    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${voiceSection}${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${skillsSection}${aiWinsSection}${routeSection}${localExecSection}${foldersSection}`;
+    let pitfallSection = '';
+    if (typeof getDomainAntiPatterns === 'function') {
+      try {
+        const candidateUrl = attachedPage?.url || (Array.isArray(attachedPages) && attachedPages[0]?.url) || usableAiWins?.[0]?.url || '';
+        let targetHost = String(routePlan?.domain || '').trim().toLowerCase();
+        if (!targetHost && candidateUrl && /^https?:/i.test(candidateUrl)) {
+          try { targetHost = new URL(candidateUrl).hostname.toLowerCase().replace(/^www\./, ''); } catch {}
+        }
+        const pitfalls = targetHost ? getDomainAntiPatterns(targetHost, 3) : [];
+        if (Array.isArray(pitfalls) && pitfalls.length > 0) {
+          pitfallSection = `\n\n[Domain Pitfalls (Learned)]\n${pitfalls.map((ap) => `- ${ap.hint}`).join('\n')}`;
+        }
+      } catch {}
+    }
+    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${voiceSection}${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${skillsSection}${aiWinsSection}${routeSection}${pitfallSection}${localExecSection}${foldersSection}`;
     const messages = [{ role: 'system', content: SYSTEM_PROMPT + runtimeInfo }];
     for (const m of (historyMessages || [])) {
       if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
@@ -1653,6 +1668,7 @@ function initPanvoAgent(ctx) {
     getAiWindows: () => ctx.mcpManager?.getStatus?.()?.aiWindows || [],
     getToolDefinitions: () => ctx.mcpManager?.TOOL_DEFINITIONS || [],
     planRoute: (input) => agentRouter.planRoute(input),
+    getDomainAntiPatterns: (host, limit) => playbookManager.getAntiPatternsForHost(host, limit),
     onRunComplete: (rec) => {
       appendRunTrace(logger.getLogDir?.(), rec);
       const extractHostSafe = (rawUrl) => {
@@ -1683,6 +1699,15 @@ function initPanvoAgent(ctx) {
             });
           } catch {}
         }
+      }
+      if (rec && Array.isArray(rec.toolSteps) && rec.toolSteps.length >= 2) {
+        try {
+          playbookManager.recordAntiPatternsFromRun({
+            toolSteps: rec.toolSteps,
+            fallbackHost,
+            fallbackUrl,
+          });
+        } catch {}
       }
       if (rec) {
         const effectiveDomain = rec.routeDomain || extractHostSafe(rec.lastPageUrl) || distilledHost || '';

@@ -10,11 +10,15 @@ const path = require('path');
 const crypto = require('crypto');
 const { normalizePathPrefix } = require('./mcp-action-cache');
 const { substituteVars } = require('./mcp-recorder');
+const { classifyInteractionStrategy } = require('./agent-trace');
 
 const MAX_SCRIPT_CHARS = 8000;
 const MAX_RESULT_BYTES = 12000;
 const MAX_PLAYBOOKS = 100;
 const MAX_PLAYBOOK_STEPS = 40;
+const MAX_ANTI_PATTERNS = 60;
+const MAX_ANTI_PATTERNS_PER_HOST = 8;
+const ANTI_PATTERN_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 const UNSAFE_JS_PATTERNS = [
   { re: /\bdocument\s*\.\s*cookie\b/i, reason: 'cookie access (document.cookie) is blocked' },
@@ -404,8 +408,112 @@ function applyVarsDeep(obj, vars = {}) {
   return obj;
 }
 
+const STRATEGY_LABELS = {
+  ax_click: 'ax_click (ref/selector click)',
+  coord_click: 'coord_click (screenshot + x/y)',
+  type_or_paste: 'type_or_paste',
+  keyboard: 'keyboard (browser_key)',
+  select: 'select',
+  scroll_or_wait: 'scroll_or_wait',
+  dom_script: 'dom_script (agent_page_run/batch)',
+};
+
+function hostFromUrlSafe(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try { return new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; }
+}
+
+function extractAntiPatternsFromTrace(toolSteps = [], { fallbackHost = '', fallbackUrl = '' } = {}) {
+  if (!Array.isArray(toolSteps) || toolSteps.length < 3) return { discovered: [], recoveredStrategies: [] };
+  let curHost = String(fallbackHost || hostFromUrlSafe(fallbackUrl) || '').toLowerCase();
+  const discovered = [];
+  const seenKeys = new Set();
+  const succeededByHost = new Map(); // host -> Set<strategy>
+  const failedByHost = new Map(); // host -> Set<strategy>
+
+  let failStrat = '';
+  let failHost = '';
+  let failStreak = 0;
+
+  for (let i = 0; i < toolSteps.length; i++) {
+    const st = toolSteps[i];
+    if (!st) continue;
+    const tool = String(st.tool || st.name || '');
+    const args = st.args && typeof st.args === 'object' ? st.args : {};
+    const stepHost = hostFromUrlSafe(st.pageUrl || args.url || '');
+    if (stepHost) curHost = stepHost;
+    const strat = classifyInteractionStrategy(tool, args);
+    if (!strat || strat === 'visual_inspect' || !curHost) continue;
+
+    const failedOrNoop = st.ok === false || st.silentNoop === true;
+    if (failedOrNoop) {
+      if (!failedByHost.has(curHost)) failedByHost.set(curHost, new Set());
+      failedByHost.get(curHost).add(strat);
+      if (strat === failStrat && curHost === failHost) {
+        failStreak += 1;
+      } else {
+        failStrat = strat;
+        failHost = curHost;
+        failStreak = 1;
+      }
+    } else {
+      if (!succeededByHost.has(curHost)) succeededByHost.set(curHost, new Set());
+      succeededByHost.get(curHost).add(strat);
+      // Only record high-confidence structural recovery: >=2 consecutive fails/no-ops of strategy A followed by success of distinct strategy B on same host
+      if (failStreak >= 2 && failStrat && failHost === curHost && strat !== failStrat && strat !== 'scroll_or_wait') {
+        const key = `${curHost}|${failStrat}|${strat}`;
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          const avoidLbl = STRATEGY_LABELS[failStrat] || failStrat;
+          const prefLbl = STRATEGY_LABELS[strat] || strat;
+          discovered.push({
+            host: curHost,
+            avoidStrategy: failStrat,
+            preferStrategy: strat,
+            hint: `On ${curHost}, ${avoidLbl} failed/no-oped repeatedly; prefer ${prefLbl} instead.`,
+          });
+        }
+      }
+      failStrat = '';
+      failHost = '';
+      failStreak = 0;
+    }
+  }
+
+  // Strategies that succeeded cleanly on a host with ZERO failures/no-ops in this run (used for auto-decay)
+  const recoveredStrategies = [];
+  for (const [host, okSet] of succeededByHost.entries()) {
+    const badSet = failedByHost.get(host);
+    for (const strat of okSet) {
+      if (!badSet || !badSet.has(strat)) {
+        recoveredStrategies.push({ host, strategy: strat });
+      }
+    }
+  }
+  return { discovered, recoveredStrategies };
+}
+
 function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS } = {}) {
   let playbooks = [];
+  let antiPatterns = [];
+
+  function pruneAntiPatterns(now = Date.now()) {
+    antiPatterns = antiPatterns.filter((ap) => ap && ap.host && ap.avoidStrategy && ap.preferStrategy && (ap.hits || 0) > 0 && (now - (ap.lastSeenAt || 0) <= ANTI_PATTERN_TTL_MS));
+    // Enforce per-host cap (keep highest hits, then most recent)
+    const byHost = new Map();
+    for (const ap of antiPatterns) {
+      const h = ap.host.toLowerCase();
+      if (!byHost.has(h)) byHost.set(h, []);
+      byHost.get(h).push(ap);
+    }
+    const kept = [];
+    for (const list of byHost.values()) {
+      list.sort((a, b) => (b.hits - a.hits) || ((b.lastSeenAt || 0) - (a.lastSeenAt || 0)));
+      kept.push(...list.slice(0, MAX_ANTI_PATTERNS_PER_HOST));
+    }
+    kept.sort((a, b) => ((b.lastSeenAt || 0) - (a.lastSeenAt || 0)));
+    antiPatterns = kept.slice(0, MAX_ANTI_PATTERNS);
+  }
 
   function load() {
     if (!filePath) return;
@@ -415,8 +523,13 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
       if (raw && raw.version === 1 && Array.isArray(raw.playbooks)) {
         playbooks = raw.playbooks.filter((p) => p && typeof p.id === 'string' && Array.isArray(p.steps));
       }
+      if (raw && Array.isArray(raw.antiPatterns)) {
+        antiPatterns = raw.antiPatterns.filter((ap) => ap && typeof ap.id === 'string' && ap.host && ap.avoidStrategy && ap.preferStrategy);
+        pruneAntiPatterns();
+      }
     } catch {
       playbooks = [];
+      antiPatterns = [];
     }
   }
 
@@ -425,7 +538,7 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
     try {
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
       const tmp = `${filePath}.${process.pid}.tmp`;
-      const data = JSON.stringify({ version: 1, updatedAt: Date.now(), playbooks }, null, 2);
+      const data = JSON.stringify({ version: 1, updatedAt: Date.now(), playbooks, antiPatterns }, null, 2);
       fs.writeFileSync(tmp, data, { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(tmp, filePath);
       if (process.platform !== 'win32') {
@@ -435,6 +548,63 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
     } catch {
       return false;
     }
+  }
+
+  function recordAntiPatternsFromRun({ toolSteps = [], fallbackHost = '', fallbackUrl = '', now = Date.now() } = {}) {
+    const { discovered, recoveredStrategies } = extractAntiPatternsFromTrace(toolSteps, { fallbackHost, fallbackUrl });
+    let changed = false;
+
+    for (const item of discovered) {
+      const id = 'ap_' + crypto.createHash('sha1').update(`${item.host}|${item.avoidStrategy}|${item.preferStrategy}`).digest('hex').slice(0, 12);
+      const existing = antiPatterns.find((ap) => ap.id === id);
+      if (existing) {
+        existing.hits = Math.min(20, (existing.hits || 0) + 1);
+        existing.lastSeenAt = now;
+        existing.hint = item.hint;
+      } else {
+        antiPatterns.push({
+          id,
+          host: item.host,
+          avoidStrategy: item.avoidStrategy,
+          preferStrategy: item.preferStrategy,
+          hint: item.hint,
+          hits: 1,
+          createdAt: now,
+          lastSeenAt: now,
+        });
+      }
+      changed = true;
+    }
+
+    // Auto-decay obsolete pitfalls when the previously-avoided strategy now succeeds cleanly on that host
+    for (const rec of recoveredStrategies) {
+      for (const ap of antiPatterns) {
+        if (ap.host === rec.host && ap.avoidStrategy === rec.strategy) {
+          ap.hits = (ap.hits || 1) - 1;
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      pruneAntiPatterns(now);
+      persist();
+    }
+    return { added: discovered.length, total: antiPatterns.length };
+  }
+
+  function getAntiPatternsForHost(host, limit = 3, now = Date.now()) {
+    const target = String(host || '').trim().toLowerCase().replace(/^www\./, '');
+    if (!target) return [];
+    pruneAntiPatterns(now);
+    const matched = antiPatterns.filter((ap) => ap.host === target || target.endsWith('.' + ap.host));
+    matched.sort((a, b) => (b.hits - a.hits) || ((b.lastSeenAt || 0) - (a.lastSeenAt || 0)));
+    return matched.slice(0, Math.max(1, Math.min(5, Number(limit) || 3)));
+  }
+
+  function listAntiPatterns() {
+    pruneAntiPatterns();
+    return antiPatterns.map((ap) => ({ ...ap }));
   }
 
   function listPlaybooks() {
@@ -803,6 +973,9 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
     findL1Candidate,
     autoDistillAndSave,
     replayPlaybook,
+    recordAntiPatternsFromRun,
+    getAntiPatternsForHost,
+    listAntiPatterns,
     distillStepsFromTrace,
     persist,
     size: () => playbooks.length,
@@ -819,6 +992,7 @@ module.exports = {
   inspectReplayStepEffect,
   extractPreFlightExpectations,
   evaluatePreFlightAlignment,
+  extractAntiPatternsFromTrace,
   computeStepFingerprint,
   distillStepsFromTrace,
   createPlaybookManager,

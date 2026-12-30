@@ -392,3 +392,95 @@ test('PDCA P1 pre-flight state alignment: aborts replay on auth redirect or DOM 
     fs.rmSync(tmpFile, { force: true });
   }
 });
+
+test('PDCA P2 Anti-Pattern memory: high-threshold extraction, persistence, auto-decay, TTL, and targeted prompt injection', async () => {
+  const { extractAntiPatternsFromTrace, createPlaybookManager } = require('../src/main/agent-playbook');
+  const { createAgentOrchestrator } = require('../src/main/panvo-agent');
+  const tmpFile = path.join(os.tmpdir(), `panvo-pb-p2-${Date.now()}.json`);
+  try {
+    // 1. Single one-off failure must NOT be recorded as an anti-pattern
+    const oneOff = extractAntiPatternsFromTrace([
+      { tool: 'browser_click', ok: false, args: { ref: 'e1' }, pageUrl: 'https://colab.research.google.com/drive/1' },
+      { tool: 'browser_click', ok: true, args: { x: 100, y: 200 }, pageUrl: 'https://colab.research.google.com/drive/1' },
+      { tool: 'browser_key', ok: true, args: { key: 'Enter' }, pageUrl: 'https://colab.research.google.com/drive/1' },
+    ]);
+    assert.equal(oneOff.discovered.length, 0, 'single transient failure must not create an anti-pattern');
+
+    // 2. >=2 consecutive ax_click failures/no-ops + coord_click recovery creates a high-confidence anti-pattern
+    const mgr = createPlaybookManager({ filePath: tmpFile });
+    const t0 = Date.now();
+    const recRes = mgr.recordAntiPatternsFromRun({
+      now: t0,
+      fallbackUrl: 'https://colab.research.google.com/drive/1',
+      toolSteps: [
+        { tool: 'browser_click', ok: true, silentNoop: true, args: { ref: 'e1' } },
+        { tool: 'browser_click', ok: false, args: { ref: 'e1' } },
+        { tool: 'browser_click', ok: true, args: { x: 140, y: 260 } },
+      ],
+    });
+    assert.equal(recRes.added, 1);
+    assert.equal(recRes.total, 1);
+
+    // Persists across reload and matches ONLY target domain
+    const mgr2 = createPlaybookManager({ filePath: tmpFile });
+    const colabHits = mgr2.getAntiPatternsForHost('colab.research.google.com', 3, t0 + 1000);
+    assert.equal(colabHits.length, 1);
+    assert.equal(colabHits[0].avoidStrategy, 'ax_click');
+    assert.equal(colabHits[0].preferStrategy, 'coord_click');
+    assert.equal(mgr2.getAntiPatternsForHost('github.com', 3, t0 + 1000).length, 0, 'unrelated domain must receive 0 pitfalls');
+
+    // 3. Targeted prompt injection in createAgentOrchestrator
+    let capturedSystem = '';
+    const orch = createAgentOrchestrator({
+      getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat', apiKey: 'sk-test-123456' }),
+      getApiKey: () => 'sk-test-123456',
+      getToolDefinitions: () => [],
+      callMcpTool: async () => ({ content: [{ type: 'text', text: '{}' }] }),
+      getDomainAntiPatterns: (host, limit) => mgr2.getAntiPatternsForHost(host, limit, t0 + 1000),
+      streamImpl: async ({ messages }) => {
+        capturedSystem = String(messages[0]?.content || '');
+        return { content: 'ok', toolCalls: [] };
+      },
+    });
+    await orch.runTurn({
+      sessionId: 's-p2',
+      userPrompt: '运行单元格',
+      attachedPage: { winId: 1, url: 'https://colab.research.google.com/drive/1', title: 'Colab' },
+    });
+    assert.ok(capturedSystem.includes('[Domain Pitfalls (Learned)]') && capturedSystem.includes('coord_click'), 'matching domain gets targeted pitfall hint');
+
+    await orch.runTurn({
+      sessionId: 's-p2-other',
+      userPrompt: '查看仓库',
+      attachedPage: { winId: 2, url: 'https://github.com/org/repo', title: 'GitHub' },
+    });
+    assert.equal(capturedSystem.includes('[Domain Pitfalls (Learned)]'), false, 'non-matching domain gets zero pitfall bloat');
+
+    // 4. Auto-decay: clean success of ax_click decrements hits -> prunes obsolete anti-pattern
+    mgr2.recordAntiPatternsFromRun({
+      now: t0 + 2000,
+      fallbackHost: 'colab.research.google.com',
+      toolSteps: [
+        { tool: 'browser_click', ok: true, args: { ref: 'e2' } },
+        { tool: 'browser_click', ok: true, args: { ref: 'e3' } },
+        { tool: 'browser_key', ok: true, args: { key: 'Enter' } },
+      ],
+    });
+    assert.equal(mgr2.getAntiPatternsForHost('colab.research.google.com', 3, t0 + 3000).length, 0, 'obsolete anti-pattern must auto-decay when strategy recovers');
+
+    // 5. 14-day TTL prunes stale entries
+    mgr2.recordAntiPatternsFromRun({
+      now: t0,
+      fallbackHost: 'legacy.example.com',
+      toolSteps: [
+        { tool: 'browser_type', ok: false, args: { ref: 'e1', text: 'a' } },
+        { tool: 'browser_type', ok: false, args: { ref: 'e1', text: 'a' } },
+        { tool: 'browser_key', ok: true, args: { key: 'Enter' } },
+      ],
+    });
+    assert.equal(mgr2.getAntiPatternsForHost('legacy.example.com', 3, t0 + 1000).length, 1);
+    assert.equal(mgr2.getAntiPatternsForHost('legacy.example.com', 3, t0 + 15 * 24 * 60 * 60 * 1000).length, 0, 'entries older than 14 days must expire');
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
+});
