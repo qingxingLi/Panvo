@@ -869,9 +869,9 @@ function initWindows(ctx) {
           );
         } catch {}
         try { ctx.aiAlertOverlay?.dismissForWin?.(id); } catch {}
-        // Only send a follow-up chat message on manual takeover when the user explicitly wrote a note/instruction;
-        // clicking "Done" with an empty input hands back control silently without burning tokens.
-        if (!res?.ok && userNote && (!t.aiOwnerClientId || t.aiOwnerClientId === 'panvo_agent')) {
+        // Notify Panvo AI whenever manual takeover finishes (with or without a note) so it knows
+        // the user handed control back and can resume handling the window.
+        if (!res?.ok && (!t.aiOwnerClientId || t.aiOwnerClientId === 'panvo_agent')) {
           try {
             ctx.panvoAgent?.notifyManualTakeoverCompleted?.({
               winId: id,
@@ -1888,6 +1888,13 @@ function initWindows(ctx) {
     if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowleft') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-prev'));
     const swAccel = getShortcut('switch-window');
     const mod = process.platform === 'darwin' ? input.meta : input.control;
+    if (mod && !input.shift && !input.alt && k === 'c') {
+      const tab = ctx.wins.get(id);
+      if (!tab?.aiManaged || tab.humanTakeover) {
+        showCopyToast('default', { deferMs: 40 });
+      }
+      return;
+    }
     if (matchAccelerator(input, swAccel) || (swAccel && matchAccelerator({ ...input, shift: false }, swAccel) && input.shift) || isBackquoteSwitch(input, k)) {
       if (winSwRegisteredAccels.has(swAccel) && !isBackquoteSwitch(input, k)) return act(() => {});
       ctx.switcherArmed = true;
@@ -2186,6 +2193,10 @@ function initWindows(ctx) {
       const k = (input.key || '').toLowerCase();
       if (ctx.htmlFsId && k === 'escape' && !input.shift && !input.alt && !input.meta && !input.control) { e.preventDefault(); exitHtmlFullscreen(ctx.htmlFsId, { exitDom: true, reason: 'escape-key' }); return; }
       if (k === 'f11' && !input.shift && !input.alt && !input.meta && !input.control) { e.preventDefault(); ctx.win.webContents.send('menu-action', 'toggle-fullscreen'); return; }
+      const modKey = process.platform === 'darwin' ? input.meta : input.control;
+      if (modKey && !input.shift && !input.alt && k === 'c') {
+        showCopyToast('default', { deferMs: 40 });
+      }
       if (isMuseDrawerShortcut(input)) { e.preventDefault(); toggleExtDrawer(); return; }
       if (ctx.handleExtInAppShortcut?.(input, ctx.focusedId)) { e.preventDefault(); return; }
       if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'escape') { e.preventDefault(); stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win.webContents.send('menu-action', 'switch-win-cancel'); return; }

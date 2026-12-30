@@ -572,11 +572,44 @@ if (!SKIP_AUTH_UI_HOOKS && process.platform === 'darwin') {
   })();
 }
 
-// 用户在网页内执行复制（Cmd/Ctrl+C、右键复制、execCommand('copy')）时通知主进程弹出底部提示
+// 用户在网页内执行复制（Cmd/Ctrl+C、右键复制、execCommand('copy')、navigator.clipboard.writeText）时通知主进程弹出底部提示
 if (!SKIP_CHALLENGE_PATCH) {
   try {
     document.addEventListener('copy', () => {
       try { ipcRenderer.send('web:user-copied'); } catch {}
     }, true);
+    window.addEventListener('message', (ev) => {
+      if (ev.source === window && ev.data && ev.data.__panvoUserCopy === 1) {
+        try { ipcRenderer.send('web:user-copied'); } catch {}
+      }
+    });
+    if (!SKIP_AUTH_UI_HOOKS) {
+      webFrame.executeJavaScript(`(() => {
+        try {
+          const cb = navigator.clipboard;
+          if (!cb || cb.__panvoCopyHooked) return;
+          Object.defineProperty(cb, '__panvoCopyHooked', { value: true, configurable: false, enumerable: false });
+          const notify = () => { try { window.postMessage({ __panvoUserCopy: 1 }, '*'); } catch {} };
+          if (typeof cb.writeText === 'function') {
+            const origWT = cb.writeText.bind(cb);
+            cb.writeText = function (...args) {
+              const p = origWT(...args);
+              if (p && typeof p.then === 'function') p.then(notify, () => {});
+              else notify();
+              return p;
+            };
+          }
+          if (typeof cb.write === 'function') {
+            const origW = cb.write.bind(cb);
+            cb.write = function (...args) {
+              const p = origW(...args);
+              if (p && typeof p.then === 'function') p.then(notify, () => {});
+              else notify();
+              return p;
+            };
+          }
+        } catch {}
+      })()`).catch(() => {});
+    }
   } catch {}
 }
