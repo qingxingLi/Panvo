@@ -862,6 +862,7 @@ function cancelFocusBarAnim(W){
   if(!W)return;
   if(W._focusBarRaf){cancelAnimationFrame(W._focusBarRaf);W._focusBarRaf=0;}
   W._focusBarTarget=null;
+  W._focusBarP=0;
   W._focusBarShift=0;
   W._focusRevealing=false;
   W._focusClosing=false;
@@ -1581,7 +1582,7 @@ function _layoutViewsNow(){
       winRect:{x:wr.left,y:wr.top,width:wr.width,height:wr.height},
       focusMode:!!(Wc.focusMode||Wc.fullscreen),
       fullscreen:!!Wc.fullscreen,
-      revealed:!!(Wc._focusRevealing||Wc.el.classList.contains('focus-reveal')),
+      revealed:!!(Wc._focusRevealing||(!Wc._focusClosing&&Wc.el.classList.contains('focus-reveal'))),
     });return;
   }
   api.edgeTarget(null);

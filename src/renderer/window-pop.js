@@ -272,6 +272,7 @@ function closeWinPop(W){
     target.popMode=null;
     target.el.querySelectorAll('.wt-zoom,.wt-ext,.wt-prefs,.wt-overflow,.tab-ov-btn').forEach(b=>b.classList.remove('on'));
     if((target.focusMode||target.fullscreen)&&target.el.classList.contains('focus-reveal')){
+      if(typeof cancelFocusBarAnim==='function')cancelFocusBarAnim(target);
       target.el.classList.remove('focus-reveal');
       layoutViews();
     }

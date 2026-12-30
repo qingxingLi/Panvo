@@ -287,10 +287,23 @@ function initWindows(ctx) {
     t._bgThrottleTimer?.unref?.();
   }
   let htmlFsPollTimer = null;
+  let htmlFsFocusTimers = [];
   function clearHtmlFsTimers() {
     if (htmlFsPollTimer) { clearInterval(htmlFsPollTimer); htmlFsPollTimer = null; }
     if (htmlFsWatchTimer) { clearInterval(htmlFsWatchTimer); htmlFsWatchTimer = null; }
+    if (htmlFsFocusTimers.length) {
+      htmlFsFocusTimers.forEach(t => clearTimeout(t));
+      htmlFsFocusTimers = [];
+    }
     htmlFsWatchChecking = false;
+  }
+  function focusHtmlFsView(id) {
+    if (!id || ctx.htmlFsId !== id || !ctx.win || ctx.win.isDestroyed()) return;
+    const item = ctx.wins.get(id);
+    const targetWc = item?.view?.webContents;
+    if (!targetWc || targetWc.isDestroyed()) return;
+    try { if (!ctx.win.isFocused()) ctx.win.focus(); } catch {}
+    try { targetWc.focus(); } catch {}
   }
   function checkHtmlFsAlive(id, forceExitIfStillFs = false) {
     if (!id || ctx.htmlFsId !== id) return;
@@ -998,6 +1011,9 @@ function initWindows(ctx) {
         if (!t.visible) { t.view.setVisible(true); t.visible = true; }
       };
       applyFullBounds();
+      focusHtmlFsView(id);
+      htmlFsFocusTimers.push(setTimeout(() => focusHtmlFsView(id), 120));
+      htmlFsFocusTimers.push(setTimeout(() => focusHtmlFsView(id), 320));
       try { ctx.macDragGuard?.setHtmlFsAutoResize?.(true); } catch {}
       // Track macOS/Windows fullscreen transition frame-by-frame (16ms) so t.view never lags behind contentView's expanding height.
       let pollTicks = 0;
@@ -1418,6 +1434,7 @@ function initWindows(ctx) {
         return;
       }
       if (!t.visible) return;
+      if (ctx.edgeTarget && !edgeGuideTimer) startEdgeGuideLoop();
       const now = Date.now();
       if (now - (t._hiddenAt || 0) < 350) return;
       if (now - (t._focusFromRendererAt || 0) < 500) return;
@@ -2065,6 +2082,7 @@ function initWindows(ctx) {
         t.view.setBounds(nb);
         t.bounds = nb;
         if (!t.visible) { t.view.setVisible(true); t.visible = true; }
+        focusHtmlFsView(ctx.htmlFsId);
       }
     });
     ctx.win.on('leave-full-screen', () => {
@@ -2091,9 +2109,19 @@ function initWindows(ctx) {
       ctx.stopExtDrags?.();
       hideLinkPreview(true);
       closeCtxMenuView();
-      if (edgeGuideTimer) { clearInterval(edgeGuideTimer); edgeGuideTimer = null; }
       try { ctx.edgeView?.setVisible(false); } catch {}
       edgeDir = null;
+      setTimeout(() => {
+        if (!isMainWinOrChildFocused()) {
+          stopEdgeGuideLoop();
+          if (ctx.edgeTarget?._revealed) {
+            ctx.edgeTarget._revealed = false;
+            ctx.edgeTarget._topHoverAt = 0;
+            ctx.edgeTarget._topLeaveAt = 0;
+            try { ctx.win?.webContents?.send('focus-reveal', { id: ctx.edgeTarget.id, show: false }); } catch {}
+          }
+        }
+      }, 60);
       if (ctx.switcherArmed || ctx.switcherVisible) {
         stopSwitcherModWatch();
         ctx.switcherArmed = false;
@@ -2193,6 +2221,18 @@ function initWindows(ctx) {
       if (input.type !== 'keyDown') return;
       const k = (input.key || '').toLowerCase();
       if (ctx.htmlFsId && k === 'escape' && !input.shift && !input.alt && !input.meta && !input.control) { e.preventDefault(); exitHtmlFullscreen(ctx.htmlFsId, { exitDom: true, reason: 'escape-key' }); return; }
+      if (ctx.htmlFsId && (k === ' ' || input.code === 'Space') && !input.shift && !input.alt && !input.meta && !input.control) {
+        e.preventDefault();
+        focusHtmlFsView(ctx.htmlFsId);
+        const fsWc = ctx.wins.get(ctx.htmlFsId)?.view?.webContents;
+        if (fsWc && !fsWc.isDestroyed()) {
+          try {
+            fsWc.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+            fsWc.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+          } catch {}
+        }
+        return;
+      }
       if (k === 'f11' && !input.shift && !input.alt && !input.meta && !input.control) { e.preventDefault(); ctx.win.webContents.send('menu-action', 'toggle-fullscreen'); return; }
       const modKey = process.platform === 'darwin' ? input.meta : input.control;
       if (modKey && !input.shift && !input.alt && k === 'c') {
@@ -2975,18 +3015,33 @@ function initWindows(ctx) {
     syncMacTrafficLights();
   }
 
+  function isMainWinOrChildFocused() {
+    if (!ctx.win || ctx.win.isDestroyed()) return false;
+    if (ctx.win.isFocused()) return true;
+    try { if (ctx.win.webContents?.isFocused?.()) return true; } catch {}
+    for (const item of ctx.wins.values()) {
+      try {
+        if (item.visible && item.view?.webContents && !item.view.webContents.isDestroyed() && item.view.webContents.isFocused()) return true;
+      } catch {}
+    }
+    return false;
+  }
   let _lastEdgePx = NaN, _lastEdgePy = NaN;
   function startEdgeGuideLoop() {
     if (edgeGuideTimer) return;
-    if (!ctx.win || ctx.win.isDestroyed() || !ctx.edgeTarget || !ctx.win.isFocused()) return;
+    if (!ctx.win || ctx.win.isDestroyed() || !ctx.edgeTarget) return;
     const tickMs = process.platform === 'win32' ? 60 : 50;
     edgeGuideTimer = setInterval(() => {
-      if (!ctx.win || ctx.win.isDestroyed() || !ctx.edgeTarget || !ctx.win.isFocused()) {
+      if (!ctx.win || ctx.win.isDestroyed() || !ctx.edgeTarget) {
         try { ctx.edgeView?.setVisible(false); } catch {}
         edgeDir = null;
         _lastEdgePx = NaN;
         _lastEdgePy = NaN;
         stopEdgeGuideLoop();
+        return;
+      }
+      if (!isMainWinOrChildFocused()) {
+        if (edgeDir) { try { ctx.edgeView?.setVisible(false); } catch {} edgeDir = null; }
         return;
       }
       const t = ctx.wins.get(ctx.edgeTarget.id);
