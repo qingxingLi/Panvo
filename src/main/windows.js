@@ -845,6 +845,12 @@ function initWindows(ctx) {
         try { t.view?.setBorderRadius?.(t.aiPip ? 11 : 12); } catch {}
       }
     };
+    t._triggerHudAction = (act) => {
+      if (!t._museHudNonce) t._museHudNonce = crypto.randomBytes(16).toString('hex');
+      handleMuseHudAction(String(act || ''), t._museHudNonce);
+      return { ok: true };
+    };
+
     wc.on('console-message', (ev, _level, legacyMsg) => {
       const text = (ev && typeof ev === 'object' && typeof ev.message === 'string') ? ev.message : String(legacyMsg || '');
       if (!text.startsWith('__PANVO_HUD_ACT__:')) return;
@@ -1197,6 +1203,14 @@ function initWindows(ctx) {
       setTimeout(() => syncDevToolsExtensions(wc), 450);
     });
     wc.on('before-input-event', (e, input) => {
+      if (process.platform === 'darwin' && t.aiManaged && input.type === 'keyDown') {
+        const dk = String(input.key || '').toLowerCase();
+        const dc = String(input.code || '').toLowerCase();
+        if (dk === 'f5' || dk === 'dictation' || dc === 'f5') {
+          e.preventDefault();
+          return;
+        }
+      }
       handleShortcut(e, input, id);
       if (!e.defaultPrevented && t.aiManaged && !t.humanTakeover && !isCdpInputActive(wc)) {
         if (!t.aiPip && input.type === 'keyDown') {

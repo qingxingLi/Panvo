@@ -1398,6 +1398,75 @@ test('Regression 21: AI HUD prevents CDP-click takeover flicker and keeps sessio
   assert.equal(tab._museHudNonce, firstNonce, 'showMuseTakeoverHud must keep the same session nonce');
 });
 
+test('Regression 22: macOS Dictation guard and deep host-window AI HUD chrome integration', async () => {
+  const museHud = require('../src/main/muse-hud');
+  const mainJs = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+  const winMainJs = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
+  const ipcWinJs = fs.readFileSync(path.join(__dirname, '../src/main/ipc-windows.js'), 'utf8');
+  const preloadJs = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const winRenJs = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const dockCss = fs.readFileSync(path.join(__dirname, '../src/styles/windows-dock.css'), 'utf8');
+  const hudSrc = fs.readFileSync(path.join(__dirname, '../src/main/muse-hud.js'), 'utf8');
+
+  // 1. macOS Dictation guard
+  assert.ok(mainJs.includes("setUserDefault('NSDisabledDictationMenuItem', 'boolean', true)"), 'main.js must disable AppKit auto-injected Dictation menu item on macOS');
+  assert.ok(winMainJs.includes("if (dk === 'f5' || dk === 'dictation' || dc === 'f5')"), 'windows.js before-input-event must block F5/dictation keys on AI windows on macOS');
+
+  // 2. Direct host-to-main IPC wiring
+  assert.ok(ipcWinJs.includes("ipcMain.handle('mcp:hud-action'"), 'ipc-windows.js must expose mcp:hud-action');
+  assert.ok(preloadJs.includes("mcpHudAction: (winId, action) => ipcRenderer.invoke('mcp:hud-action', winId, action)"), 'preload.js must expose mcpHudAction');
+  assert.ok(winMainJs.includes('t._triggerHudAction = (act) => {'), 'windows.js must bind t._triggerHudAction');
+
+  // 3. Renderer host chrome & CSS wiring
+  assert.ok(appJs.includes("if(d.type==='ai-hud-state')") && appJs.includes('updateAiHostHud('), 'renderer/app.js must route ai-hud-state to updateAiHostHud');
+  assert.ok(winRenJs.includes('class="ai-host-hud"') && winRenJs.includes('function updateAiHostHud(') && winRenJs.includes('api.mcpHudAction('), 'renderer/windows.js must render and wire .ai-host-hud');
+  assert.ok(dockCss.includes('.win.is-ai.ai-hud-operating:not(.ai-pip)') && dockCss.includes('.ai-host-hud'), 'windows-dock.css must style host AI border and .ai-host-hud');
+  assert.ok(hudSrc.includes('.root[data-host-chrome="1"] .frame') && hudSrc.includes('.root[data-host-chrome="1"] .bar-wrap'), 'muse-hud.js must hide guest frame and bar-wrap when hostChrome is active');
+
+  // 4. Behavioral test: muse-hud emits ai-hud-state and passes hostChrome:true when ctx.win & ctx.wins are present
+  const hudEvents = [];
+  const injected = [];
+  const tab = {
+    id: 501,
+    aiManaged: true,
+    aiPip: false,
+    humanTakeover: false,
+    aiOwnerClientId: 'panvo_agent',
+    aiOwnerClientName: 'Panvo AI',
+    aiOwnerColor: '#0074e8',
+    view: {
+      webContents: {
+        isDestroyed: () => false,
+        executeJavaScript: async (code) => { injected.push(String(code || '')); },
+        mainFrame: { framesInSubtree: [] },
+      },
+    },
+  };
+  const wins = new Map([[501, tab]]);
+  const ctx = {
+    store: { settings: { language: 'zh-CN' } },
+    wins,
+    win: {
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        send: (_ch, payload) => hudEvents.push(payload),
+      },
+    },
+  };
+
+  museHud.showMuseHud(ctx, tab, { actionKey: 'click', detail: '点击单元格', watchOnly: true, holdMs: 0 });
+  assert.ok(injected.some(s => s.includes('"hostChrome":true')), 'showMuseHud must pass hostChrome:true when host window is available');
+  assert.ok(hudEvents.some(e => e.type === 'ai-hud-state' && e.winId === 501 && e.active === true && e.mode === 'operating'), 'showMuseHud must emit operating ai-hud-state to host');
+
+  museHud.showMuseTakeoverHud(ctx, tab, { reason: '人工编辑中' });
+  assert.ok(hudEvents.some(e => e.type === 'ai-hud-state' && e.winId === 501 && e.active === true && e.mode === 'takeover'), 'showMuseTakeoverHud must emit takeover ai-hud-state to host');
+
+  museHud.hideMuseHud(ctx, tab);
+  assert.ok(hudEvents.some(e => e.type === 'ai-hud-state' && e.winId === 501 && e.active === false && e.mode === 'idle'), 'hideMuseHud must emit idle ai-hud-state to host');
+});
+
 
 
 

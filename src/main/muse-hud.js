@@ -399,6 +399,10 @@ function buildInjectScript(payload) {
         --frame-w: 2px;
         --frame-color: #6e717866;
       }
+      .root[data-host-chrome="1"] .frame,
+      .root[data-host-chrome="1"] .bar-wrap {
+        display: none !important;
+      }
       .root[data-entering="1"] {
         animation: 220ms ease-out both panvoHudEnter;
       }
@@ -852,9 +856,11 @@ function buildInjectScript(payload) {
       const NOTCH_PAD_Y = 4;
 
       const classifyShieldPoint = (pt) => {
-        const nr = wrap.getBoundingClientRect();
-        if (pt.x >= nr.left - NOTCH_PAD_X && pt.x <= nr.right + NOTCH_PAD_X && pt.y >= nr.top - NOTCH_PAD_Y && pt.y <= nr.bottom + NOTCH_PAD_Y) {
-          return 'frame';
+        if (!root.hasAttribute('data-host-chrome')) {
+          const nr = wrap.getBoundingClientRect();
+          if (nr.width > 0 && pt.x >= nr.left - NOTCH_PAD_X && pt.x <= nr.right + NOTCH_PAD_X && pt.y >= nr.top - NOTCH_PAD_Y && pt.y <= nr.bottom + NOTCH_PAD_Y) {
+            return 'frame';
+          }
         }
         const rr = root.getBoundingClientRect();
         const dx = Math.min(pt.x - rr.left, rr.right - pt.x);
@@ -1094,6 +1100,8 @@ function buildInjectScript(payload) {
     state.watchOnly = !!(D.watchOnly && D.mode !== 'takeover');
     root.dataset.mode = state.mode;
     root.setAttribute('data-shape', shape);
+    if (D.hostChrome) root.setAttribute('data-host-chrome', '1');
+    else root.removeAttribute('data-host-chrome');
     if (state.watchOnly) {
       root.setAttribute('data-watch', '1');
     } else {
@@ -1288,6 +1296,30 @@ function installDebuggerCursorHook(wc) {
   };
 }
 
+function resolveWinId(ctx, t) {
+  if (!t || typeof t !== 'object') return null;
+  if (Number.isFinite(Number(t.id))) return Number(t.id);
+  if (ctx?.wins && typeof ctx.wins.entries === 'function') {
+    for (const [wid, item] of ctx.wins.entries()) {
+      if (item === t) return wid;
+    }
+  }
+  return null;
+}
+
+function emitHostHudState(ctx, t, payload) {
+  const winId = resolveWinId(ctx, t);
+  if (winId === null || winId === undefined) return false;
+  const mainWin = ctx?.win;
+  if (!mainWin || mainWin.isDestroyed?.() || !mainWin.webContents || mainWin.webContents.isDestroyed?.()) return false;
+  try {
+    mainWin.webContents.send('mcp-event', { type: 'ai-hud-state', winId, ...(payload || {}) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
   const { ctx, t } = normalizeCtxTab(a, b);
   if (!isAiHudEligible(ctx, t)) return;
@@ -1346,6 +1378,7 @@ function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
 
   if (t && t.aiPip) {
     wc._panvoWatchShield = false;
+    emitHostHudState(ctx, t, { active: false, mode: 'idle' });
     execInHudWorld(wc, buildDisposeHudScript());
     if (t.aiManaged) syncAiPipWheelGuard(t);
     return;
@@ -1354,13 +1387,19 @@ function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
     hudPendingSync.set(wc, { ctx, t });
     return;
   }
-  if (t && t.aiLocation === 'drawer' && t.aiRendering === false) return;
+  if (t && t.aiLocation === 'drawer' && t.aiRendering === false) {
+    emitHostHudState(ctx, t, { active: false, mode: 'idle' });
+    return;
+  }
   if (t && t.aiManaged && t.visible === false) return;
 
+  const hostChrome = !(actionOrOpts && typeof actionOrOpts === 'object' && actionOrOpts.hostChrome === false)
+    && Boolean(ctx?.win && !ctx.win.isDestroyed?.() && resolveWinId(ctx, t) !== null);
   const { expectedW, expectedH } = resolveExpectedHudViewport(t, actionOrOpts);
   const script = buildInjectScript({
     mode: 'operating',
     watchOnly: isWatchOnly,
+    hostChrome,
     isPip: false,
     expectedW,
     expectedH,
@@ -1374,6 +1413,18 @@ function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
     outerRadius: 12,
   });
   wc._panvoWatchShield = isWatchOnly;
+  if (hostChrome) {
+    emitHostHudState(ctx, t, {
+      active: true,
+      mode: 'operating',
+      title: meta.displayName,
+      sub,
+      accent: meta.accentColor,
+      avatar: meta.avatar,
+      btnText: s.takeover,
+      watchOnly: isWatchOnly,
+    });
+  }
   execInHudWorld(wc, script);
   if (t && t.aiManaged) syncAiPipWheelGuard(t);
 }
@@ -1401,6 +1452,7 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
 
   if (t && t.aiPip) {
     wc._panvoWatchShield = false;
+    emitHostHudState(ctx, t, { active: false, mode: 'idle' });
     execInHudWorld(wc, buildDisposeHudScript());
     syncAiPipWheelGuard(t);
     return;
@@ -1411,9 +1463,12 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
   }
   if (t && t.aiManaged && t.visible === false) return;
 
+  const hostChrome = opts.hostChrome !== false
+    && Boolean(ctx?.win && !ctx.win.isDestroyed?.() && resolveWinId(ctx, t) !== null);
   const { expectedW, expectedH } = resolveExpectedHudViewport(t, opts);
   const script = buildInjectScript({
     mode: 'takeover',
+    hostChrome,
     isPip: false,
     expectedW,
     expectedH,
@@ -1427,6 +1482,18 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
     outerRadius: 12,
   });
   wc._panvoWatchShield = false;
+  if (hostChrome) {
+    emitHostHudState(ctx, t, {
+      active: true,
+      mode: 'takeover',
+      title: s.inControl,
+      sub: pausedText,
+      accent: meta.accentColor,
+      avatar: meta.avatar,
+      btnText: s.done,
+      watchOnly: false,
+    });
+  }
   execInHudWorld(wc, script);
   syncAiPipWheelGuard(t);
 }
@@ -1441,6 +1508,7 @@ function hideMuseHud(a, b) {
   if (isMuse) {
     try { ctx?.setMuseOrbActivity?.(''); } catch {}
   }
+  emitHostHudState(ctx, t, { active: false, mode: 'idle' });
   const wc = getWebContents(t);
   if (!wc) return;
   hudPendingSync.delete(wc);
@@ -1738,6 +1806,7 @@ function syncMuseHudOnLoad(a, b) {
   if (t.aiManaged) syncAiPipWheelGuard(t);
   if (t.aiPip) {
     t.view.webContents._panvoWatchShield = false;
+    emitHostHudState(ctx, t, { active: false, mode: 'idle' });
     execInHudWorld(t.view.webContents, buildDisposeHudScript());
     return;
   }
@@ -1775,6 +1844,7 @@ function refreshAllMuseHuds(ctx, langOverride) {
     if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) continue;
     if (t.aiPip) {
       t.view.webContents._panvoWatchShield = false;
+      emitHostHudState(ctx, t, { active: false, mode: 'idle' });
       execInHudWorld(t.view.webContents, buildDisposeHudScript());
       continue;
     }

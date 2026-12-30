@@ -171,6 +171,7 @@ contextBridge.exposeInMainWorld('api', {
   mcpRegenToken: () => ipcRenderer.invoke('mcp:regen-token'),
   mcpClearData: partition => ipcRenderer.invoke('mcp:clear-data', partition),
   mcpTakeoverDone: (id, note, status) => ipcRenderer.invoke('mcp:takeover-done', id, note, status),
+  mcpHudAction: (winId, action) => ipcRenderer.invoke('mcp:hud-action', winId, action),
   mcpAddClient: payload => ipcRenderer.invoke('mcp:add-client', payload),
   mcpUpdateClient: (id, patch) => ipcRenderer.invoke('mcp:update-client', id, patch),
   mcpDeleteClient: id => ipcRenderer.invoke('mcp:delete-client', id),

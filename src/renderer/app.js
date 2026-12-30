@@ -1187,6 +1187,13 @@ api.onMcpEvent?.(d=>{
     }
     return;
   }
+  if(d.type==='ai-hud-state'){
+    const entry=findAiWin(d.winId);
+    if(entry&&typeof updateAiHostHud==='function'){
+      updateAiHostHud(entry[1],d);
+    }
+    return;
+  }
   if(d.type==='ai-window-updated'){
     const entry=findAiWin(d.winId);
     if(entry){

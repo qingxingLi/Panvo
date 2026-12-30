@@ -293,6 +293,9 @@ initPanvoAgent(ctx);
 initIpc(ctx);
 
 app.whenReady().then(async () => {
+  if (isMac && systemPreferences && typeof systemPreferences.setUserDefault === 'function') {
+    try { systemPreferences.setUserDefault('NSDisabledDictationMenuItem', 'boolean', true); } catch {}
+  }
   if (components && typeof components.whenReady === 'function') {
     components.whenReady().catch(() => {});
   }

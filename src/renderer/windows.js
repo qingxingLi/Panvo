@@ -71,6 +71,7 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
        </div>
      </div>
      <div class="win-tools">
+       <div class="ai-host-hud" hidden><span class="ai-hh-av-wrap"><img class="ai-hh-av" alt="" draggable="false"><span class="ai-hh-av-fb"></span></span><span class="ai-hh-meta"><span class="ai-hh-title"></span><span class="ai-hh-sub"></span></span><button type="button" class="ai-hh-btn"><svg class="ai-hh-chk" viewBox="0 0 16 16" fill="none"><path d="M3.2 8.4L6.5 11.6L12.8 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ai-hh-btn-txt"></span></button></div>
        <div class="wt-util-pill" role="group">
          <button class="tbtn wt-ai-pip" title="${esc(t('win.tb.aiHandbackTitle'))}" aria-label="${esc(t('win.tb.aiHandback'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg></button>
          <button class="tbtn wt-ai-auth" title="${esc(t('win.tb.aiSyncAuthTitle'))}" aria-label="${esc(t('win.tb.aiSyncAuth'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg></button>
@@ -173,6 +174,13 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
   };
   const aiPipBtn=el.querySelector('.wt-ai-pip');
   if(aiPipBtn)aiPipBtn.onclick=e=>{e.stopPropagation();setAiPipMode(W,true,true)};
+  const aiHostHudBtn=el.querySelector('.ai-hh-btn');
+  if(aiHostHudBtn)aiHostHudBtn.onclick=e=>{
+    e.stopPropagation();
+    if(!W.id||typeof api?.mcpHudAction!=='function')return;
+    const act=W.aiHostHudMode==='takeover'?'resume':'takeover';
+    api.mcpHudAction(W.id,act).catch(()=>{});
+  };
   el.querySelector('.light.r').onclick=e=>{e.stopPropagation();closeWindow(key)};
   el.querySelector('.light.y').onclick=e=>{e.stopPropagation();minimizeWindow(key)};
   const green=el.querySelector('.light.g');
@@ -1590,12 +1598,58 @@ async function animateAiPipFlip(W,to,done,opts){
     finishFlip();
   }
 }
+function updateAiHostHud(W,d){
+  if(!W||!W.el)return;
+  const el=W.el;
+  const hud=el.querySelector('.ai-host-hud');
+  const active=Boolean(d&&d.active&&W.aiManaged&&!W.aiPip);
+  const mode=active?(d.mode==='takeover'?'takeover':'operating'):'idle';
+  W.aiHostHudMode=mode;
+  el.classList.toggle('ai-hud-operating',active&&mode==='operating');
+  el.classList.toggle('ai-hud-takeover',active&&mode==='takeover');
+  if(active&&d.accent)el.style.setProperty('--ai-hud-accent',String(d.accent));
+  else el.style.removeProperty('--ai-hud-accent');
+  if(!hud)return;
+  if(!active){
+    hud.hidden=true;
+    delete hud.dataset.mode;
+    scheduleWinToolbarOverflow(W);
+    return;
+  }
+  hud.hidden=false;
+  hud.dataset.mode=mode;
+  const img=hud.querySelector('.ai-hh-av');
+  const fb=hud.querySelector('.ai-hh-av-fb');
+  if(img&&fb){
+    if(d.avatar){
+      if(img.getAttribute('src')!==d.avatar)img.src=d.avatar;
+      img.alt=d.title||'';
+      img.style.display='block';
+      fb.style.display='none';
+    }else{
+      img.style.display='none';
+      fb.textContent=String(d.title||'A').slice(0,1);
+      fb.style.display='flex';
+    }
+  }
+  const titleEl=hud.querySelector('.ai-hh-title');
+  if(titleEl)titleEl.textContent=d.title||'';
+  const subEl=hud.querySelector('.ai-hh-sub');
+  if(subEl){
+    subEl.textContent=d.sub||'';
+    subEl.style.display=d.sub?'':'none';
+  }
+  const btnTxt=hud.querySelector('.ai-hh-btn-txt');
+  if(btnTxt)btnTxt.textContent=d.btnText||'';
+  scheduleWinToolbarOverflow(W);
+}
 function setAiPipMode(W,isPip,fromUser=true,opts=null){
   if(!W||!W.aiManaged||W.closing)return;
   const targetPip=!!isPip;
   if(W.aiPip===targetPip&&W._aiModeReady)return;
   W._aiModeReady=true;
   if(targetPip){
+    updateAiHostHud(W,{active:false,mode:'idle'});
     if(!W.aiPip){
       const curW=W.el.offsetWidth||parseFloat(W.el.style.width)||0;
       const curH=W.el.offsetHeight||parseFloat(W.el.style.height)||0;
@@ -2043,6 +2097,7 @@ async function convertAiWindowToPersonal(W,profileId,profName){
   W.aiManaged=false;W.aiPip=false;W.aiOwnerClientId='';W.aiOwnerClientName='';W.aiOwnerColor='';
   W.aiAlias='';W.aiRecording=false;W.aiWaitingUser=false;W.aiLocation='desktop';W.profileId=r.profileId||'';
   if(W.el){
+    updateAiHostHud(W,{active:false,mode:'idle'});
     W.el.classList.remove('is-ai','ai-pip','is-recording','is-waiting-user','in-drawer');
     const hud=W.el.querySelector('.ai-pip-hud');if(hud)hud.remove();
   }
@@ -2474,6 +2529,8 @@ function syncWinToolbarOverflow(W){
   const navW=navPill.offsetWidth||54;
   const aiPipEl=tb.querySelector('.wt-ai-pip');
   const aiPipW=(aiPipEl&&!aiPipEl.closest('.wt-util-pill')&&getComputedStyle(aiPipEl).display!=='none')?(aiPipEl.offsetWidth+6):0;
+  const hostHudEl=tb.querySelector('.ai-host-hud');
+  const hostHudW=(hostHudEl&&!hostHudEl.hidden&&getComputedStyle(hostHudEl).display!=='none')?(hostHudEl.offsetWidth+6):0;
   const usableTbW=Math.max(120,tbW-tbPad);
   let maxRightW;
   let multiWrap=null,multiStrip=null,multiAllTabsW=0,multiTabCount=0;
@@ -2485,23 +2542,23 @@ function syncWinToolbarOverflow(W){
     const tabEls=multiStrip?[...multiStrip.querySelectorAll('.bg-tab')]:[];
     multiAllTabsW=tabEls.reduce((acc,el)=>acc+Math.ceil(el.offsetWidth||el.getBoundingClientRect().width)+5,8);
     const utilNaturalW=utilPill.offsetWidth;
-    const rightNaturalW=utilNaturalW+navW+aiPipW+6;
+    const rightNaturalW=utilNaturalW+navW+aiPipW+hostHudW+6;
     const contentW=Math.max(120,usableTbW-lightsW-28);
     if(multiAllTabsW+rightNaturalW<=contentW){
       maxRightW=rightNaturalW;
     }else{
       const minTabZoneW=Math.min(multiAllTabsW,Math.max(160,Math.min(280,Math.floor(contentW*0.56))));
-      maxRightW=Math.max(navW+aiPipW+36,contentW-minTabZoneW);
+      maxRightW=Math.max(navW+aiPipW+hostHudW+36,contentW-minTabZoneW);
     }
   }else{
     const pillEl=tb.querySelector('.sitepill');
     const rawPillW=pillEl&&!pillEl.classList.contains('open')?Math.ceil(pillEl.getBoundingClientRect().width||pillEl.offsetWidth||136):140;
     const pillW=Math.max(96,rawPillW);
     maxRightW=tbW<=720
-      ?Math.max(navW+aiPipW+36,usableTbW-lightsW-pillW-tbGap*2-4)
-      :Math.max(navW+aiPipW+36,Math.floor((usableTbW-Math.min(pillW,280)-tbGap*2)/2));
+      ?Math.max(navW+aiPipW+hostHudW+36,usableTbW-lightsW-pillW-tbGap*2-4)
+      :Math.max(navW+aiPipW+hostHudW+36,Math.floor((usableTbW-Math.min(pillW,280)-tbGap*2)/2));
   }
-  const maxUtilW=Math.max(32,maxRightW-navW-aiPipW-6);
+  const maxUtilW=Math.max(32,maxRightW-navW-aiPipW-hostHudW-6);
   // Build ordered collapse candidates (first to collapse -> last to collapse)
   const extPins=[...utilPill.querySelectorAll('.wt-ext-pin')].reverse();
   const fixedOrder=[
@@ -2547,7 +2604,7 @@ function syncWinToolbarOverflow(W){
     const tbLeft=tb.querySelector('.tb-left');
     const availTabAreaW=tbLeft
       ?Math.max(80,tbLeft.clientWidth-lightsW-10)
-      :Math.max(80,usableTbW-lightsW-(utilPill.offsetWidth+navW+aiPipW+6)-28);
+      :Math.max(80,usableTbW-lightsW-(utilPill.offsetWidth+navW+aiPipW+hostHudW+6)-28);
     const needsOverflow=multiTabCount>1&&multiAllTabsW>availTabAreaW;
     multiWrap.classList.toggle('tabs-overflow',needsOverflow);
     multiWrap.classList.toggle('overflow',needsOverflow);
