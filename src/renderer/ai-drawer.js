@@ -5,6 +5,9 @@
 //      (recording preCollapseDesktopIds) and restores ONLY those previously desktop-pinned windows.
 (function(){
   let drawerOpen=false;
+  let drawerClosing=false;
+  let drawerCloseT=null;
+  let drawerOpenGen=0;
   let preCollapseDesktopIds=[]; // snapshot of desktop AI winIds before "全部收进抽屉"
   const pendingTakeoverWins=new Set();
   const workingHudText=new Map(); // winId -> string
@@ -65,25 +68,50 @@
   }
 
   function getAvoidRect(){
-    if(!drawerOpen)return null;
+    if(!drawerOpen&&!drawerClosing)return null;
     const el=getDrawerEl();
-    if(!el||!el.classList.contains('open'))return null;
+    if(!el||(!drawerOpen&&!drawerClosing))return null;
     const w=el.offsetWidth||324;
-    const top=40,bottom=Math.max(top+200,innerHeight-86);
-    return {left:innerWidth-w-12,right:innerWidth-12,top,bottom,width:w,height:bottom-top};
+    const maxH=Math.max(200,innerHeight-126);
+    const h=Math.min(maxH,Math.max(120,el.offsetHeight||200));
+    const top=40,bottom=top+h;
+    return {left:innerWidth-w-12,right:innerWidth-12,top,bottom,width:w,height:h};
   }
 
   function toggleDrawer(force){
     const next=typeof force==='boolean'?force:!drawerOpen;
     if(next===drawerOpen)return drawerOpen;
+    clearTimeout(drawerCloseT);drawerCloseT=null;
     drawerOpen=next;
+    const gen=++drawerOpenGen;
     const el=getDrawerEl();
     const btn=getBtnEl();
-    if(el)el.classList.toggle('open',drawerOpen);
     if(btn)btn.classList.toggle('active',drawerOpen);
     renderDrawer();
+    if(drawerOpen){
+      drawerClosing=false;
+      if(typeof _layoutViewsNow==='function')_layoutViewsNow();
+      else if(typeof layoutViews==='function')layoutViews();
+      const pending=(typeof windows!=='undefined'?[...windows.values()].map(w=>w.freezing).filter(Boolean):[]);
+      const reveal=()=>{
+        if(drawerOpenGen!==gen||!drawerOpen)return;
+        if(el)requestAnimationFrame(()=>{if(drawerOpenGen===gen&&drawerOpen)el.classList.add('open');});
+      };
+      if(pending.length){
+        Promise.race([Promise.allSettled(pending),new Promise(r=>setTimeout(r,200))]).then(reveal);
+      }else{
+        reveal();
+      }
+    }else{
+      drawerClosing=true;
+      if(el)el.classList.remove('open');
+      drawerCloseT=setTimeout(()=>{
+        drawerCloseT=null;
+        drawerClosing=false;
+        if(!drawerOpen&&typeof layoutViews==='function')layoutViews();
+      },300);
+    }
     if(typeof reflowAiPipWindows==='function')reflowAiPipWindows({animate:true});
-    else if(typeof layoutViews==='function')layoutViews();
     return drawerOpen;
   }
 
@@ -248,6 +276,7 @@
     });
 
     if(drawerOpen&&drawerItems.length)refreshDrawerThumbnails(drawerItems);
+    if(drawerOpen&&typeof layoutViews==='function')layoutViews();
   }
 
   async function expandFromDrawer(winId,winKey){

@@ -994,7 +994,7 @@ test('Regression 16: AI window expand/collapse animations freeze overlapped fore
 
   const winSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
   assert.ok(winSrc.includes('const aiGhostAnimating=(window._aiGhostAnimCount||0)>0||sorted.some(([,w])=>w._pipFlipping);'), '_layoutViewsNow must respect _aiGhostAnimCount and _pipFlipping');
-  assert.ok(winSrc.includes('if((draggingOrResizing||aiGhostAnimating)&&!W.dragging&&!W.resizing){freezeWin(W,true);return}'), '_layoutViewsNow must keep overlapped foreground views frozen during AI window animations');
+  assert.ok(winSrc.includes('if((draggingOrResizing||aiGhostAnimating)&&!W.dragging&&!W.resizing){freezeWin(W,false);return}'), '_layoutViewsNow must keep overlapped foreground views frozen with HD snapshots during AI window animations');
   assert.ok(winSrc.includes("api?.platform==='win32'?120:280"), 'freezeOverlappedWebViews must wait long enough for capturePage + decode before hideWinNow');
   assert.ok(winSrc.includes('scale(${s.toFixed(4)})'), 'animateAiPipFlip must use uniform aspect-preserving scale');
   assert.ok(!winSrc.includes('scale(${sx.toFixed(4)},${sy.toFixed(4)})`},\n      {transform:\'translate3d(0,0,0) scale(1,1)\'}\n    ],{duration:260'), 'animateAiPipFlip must not use non-uniform squash scale');
