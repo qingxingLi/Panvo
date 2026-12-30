@@ -3049,19 +3049,32 @@ function initWindows(ctx) {
       html,body{width:100%;height:100%;overflow:hidden;background:transparent;pointer-events:none;user-select:none}
       #wrap{position:fixed;inset:0;overflow:hidden;opacity:1;background:linear-gradient(180deg,rgba(246,248,252,.9),rgba(234,238,248,.86))}
       body.dark #wrap{background:linear-gradient(180deg,rgba(32,34,42,.92),rgba(22,24,30,.88))}
-      #im{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top left;filter:blur(10px) saturate(1.08);transform:scale(1.03);display:none}
+      #im{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top left;filter:blur(18px) saturate(1.16);transform:scale(1.06);display:none}
       #im.has{display:block}
       #tint{position:absolute;inset:0;background:rgba(255,255,255,.16)}
       body.dark #tint{background:rgba(16,18,24,.22)}
     </style></head><body><div id="wrap"><img id="im" alt=""><div id="tint"></div></div><script>
-      window.__showVeil = (src, dark) => {
+      window.__showVeil = (src, dark) => new Promise((resolve) => {
         document.body.classList.toggle('dark', !!dark);
         const w = document.getElementById('wrap');
         const im = document.getElementById('im');
+        const done = () => requestAnimationFrame(() => resolve(true));
+        if (w) { w.style.transition = 'none'; w.style.opacity = '1'; }
         if (im) {
-          if (src) { im.src = src; im.classList.add('has'); }
-          else { im.removeAttribute('src'); im.classList.remove('has'); }
+          if (src) {
+            im.src = src;
+            im.classList.add('has');
+            if (typeof im.decode === 'function') im.decode().catch(() => {}).finally(done);
+            else done();
+            return;
+          }
+          im.removeAttribute('src');
+          im.classList.remove('has');
         }
+        done();
+      });
+      window.__resetVeil = () => {
+        const w = document.getElementById('wrap');
         if (w) { w.style.transition = 'none'; w.style.opacity = '1'; }
       };
       window.__fadeVeil = () => {
@@ -3099,6 +3112,7 @@ function initWindows(ctx) {
       _resizeVeilHideT = null;
       ctx.resizeVeilOpen = false;
       try { ctx.resizeVeilView?.setVisible(false); } catch {}
+      try { ctx.resizeVeilView?.webContents?.executeJavaScript('window.__resetVeil && window.__resetVeil()').catch(() => {}); } catch {}
     }, 110);
   }
   function notifyResizeVeilViewport(tabId, iw, ih) {
@@ -3115,27 +3129,49 @@ function initWindows(ctx) {
       hideResizeVeilView(false);
     }
   }
-  function showResizeVeilView(tabId, nb, thumb, radius = 12, maxHoldMs = 750) {
-    if (!ctx.win || ctx.win.isDestroyed() || !nb || nb.width < 80 || nb.height < 60) return;
+  function showResizeVeilView(tabId, nb, thumb, radius = 12, maxHoldMs = 750, onPainted = null) {
+    if (!ctx.win || ctx.win.isDestroyed() || !nb || nb.width < 80 || nb.height < 60) {
+      if (typeof onPainted === 'function') onPainted();
+      return;
+    }
     clearTimeout(_resizeVeilFadeT); _resizeVeilFadeT = null;
     clearTimeout(_resizeVeilHideT); _resizeVeilHideT = null;
     cancelOverlayRecycle('resizeVeilView');
     const vv = ensureResizeVeilView();
-    if (!vv) return;
+    if (!vv) {
+      if (typeof onPainted === 'function') onPainted();
+      return;
+    }
     const dark = !!nativeTheme.shouldUseDarkColors;
+    const myGen = (ctx._resizeVeilGen = (ctx._resizeVeilGen || 0) + 1);
     ctx._resizeVeilTarget = { tabId, w: nb.width, h: nb.height, shownAt: Date.now() };
     try { vv.setBorderRadius?.(radius); } catch {}
     try { vv.setBounds(nb); } catch {}
+    let released = false;
+    const releaseUnderlying = () => {
+      if (released) return;
+      released = true;
+      if (ctx._resizeVeilGen !== myGen) return;
+      if (typeof onPainted === 'function') onPainted();
+    };
     const paint = () => {
-      vv.webContents.executeJavaScript(`window.__showVeil && window.__showVeil(${JSON.stringify(String(thumb || ''))}, ${dark})`).catch(() => {});
-      try { ctx.win.contentView.addChildView(vv); } catch {}
-      try { vv.setVisible(true); } catch {}
-      ctx.resizeVeilOpen = true;
-      raiseSystemOverlays();
-      _resizeVeilFadeT = setTimeout(() => {
-        _resizeVeilFadeT = null;
-        hideResizeVeilView(false);
-      }, Math.max(260, Math.min(1000, Number(maxHoldMs) || 750)));
+      if (ctx._resizeVeilGen !== myGen || !ctx.win || ctx.win.isDestroyed()) return;
+      const paintDone = vv.webContents.executeJavaScript(`window.__showVeil ? window.__showVeil(${JSON.stringify(String(thumb || ''))}, ${dark}) : true`).catch(() => false);
+      Promise.race([paintDone, new Promise(r => setTimeout(r, 80))]).then(() => {
+        if (ctx._resizeVeilGen !== myGen || !ctx.win || ctx.win.isDestroyed()) return;
+        try { ctx.win.contentView.addChildView(vv); } catch {}
+        try { vv.setVisible(true); } catch {}
+        ctx.resizeVeilOpen = true;
+        raiseSystemOverlays();
+        // Reveal underlying WebContentsView on next tick strictly AFTER veil is visible & painted on top.
+        setTimeout(() => {
+          releaseUnderlying();
+          _resizeVeilFadeT = setTimeout(() => {
+            _resizeVeilFadeT = null;
+            hideResizeVeilView(false);
+          }, Math.max(260, Math.min(1000, Number(maxHoldMs) || 750)));
+        }, 16);
+      });
     };
     if (ctx.resizeVeilReady) paint();
     else vv.webContents.once('did-finish-load', paint);

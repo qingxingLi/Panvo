@@ -607,6 +607,7 @@ function registerWindowsIpc(ctx) {
       return;
     }
     if (!b || ctx.viewsHidden) {
+      t._pendingVeilRevealGen = (t._pendingVeilRevealGen || 0) + 1;
       if (t.aiManaged) ctx.destroyAiHudPill?.(id, { keepState: true });
       if (ctx.linkPreviewOwnerId === id) ctx.hideLinkPreview?.(true, id);
       if (ctx.viewsHidden && ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
@@ -644,8 +645,31 @@ function registerWindowsIpc(ctx) {
     const useSettleVeil = Boolean(process.platform === 'win32' && wasHidden && !t.aiManaged && (t._needSettleVeil || sizeChangedFromVis) && nb.width >= 120 && nb.height >= 80);
     if (useSettleVeil) {
       t._needSettleVeil = false;
-      ctx.showResizeVeilView?.(id, nb, t._veilThumb || '', nextRadius, 750);
-      ctx.applyInstantFit(t, nb.width);
+      t._pendingVeilRevealGen = (t._pendingVeilRevealGen || 0) + 1;
+      const revealGen = t._pendingVeilRevealGen;
+      t._lastVisW = nb.width;
+      t._lastVisH = nb.height;
+      ctx.showResizeVeilView?.(id, nb, t._veilThumb || '', nextRadius, 750, () => {
+        if (t._closed || t._closing || !t.view || t.view.webContents.isDestroyed() || t._pendingVeilRevealGen !== revealGen || ctx.viewsHidden) return;
+        ctx.applyInstantFit(t, nb.width);
+        t.view.setBounds(nb);
+        t.bounds = nb;
+        if (!ctx.htmlFsId && ctx.win && !ctx.win.isDestroyed() && !ctx.win.isFullScreen() && nb.width >= 100 && nb.height >= 80) {
+          t._lastWindowedBounds = { ...nb };
+        }
+        if (ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
+          ctx.followExtPopupBounds?.(id, nb);
+        }
+        ctx.cancelBgThrottle?.(t);
+        t.lastActiveAt = Date.now();
+        t.view.setVisible(true);
+        t.visible = true;
+        ctx.raiseSystemOverlays?.();
+        try { t.view.webContents.setBackgroundThrottling(false); } catch {}
+        clearTimeout(t.fitTimer);
+        t.fitTimer = setTimeout(() => { t.fitTimer = null; ctx.applyAutoFit(t); }, 30);
+      });
+      return;
     }
     if (wasHidden || wasPrewarmed || !ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
       t.view.setBounds(nb);
@@ -663,10 +687,6 @@ function registerWindowsIpc(ctx) {
       if (!wasPrewarmed) t.view.setVisible(true);
       t.visible = true;
       try { t.view.webContents.setBackgroundThrottling(false); } catch {}
-      if (useSettleVeil) {
-        clearTimeout(t.fitTimer);
-        t.fitTimer = setTimeout(() => { t.fitTimer = null; ctx.applyAutoFit(t); }, 30);
-      }
     }
     t._lastVisW = nb.width;
     t._lastVisH = nb.height;
