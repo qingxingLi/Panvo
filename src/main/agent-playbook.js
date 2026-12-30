@@ -50,6 +50,52 @@ const REPLAYABLE_TOOLS = new Set([
   'browser_batch',
 ]);
 
+const MUTATING_REPLAY_TOOLS = new Set([
+  'browser_click',
+  'browser_type',
+  'browser_paste',
+  'browser_key',
+]);
+
+const DEGRADE_FAILURE_THRESHOLD = 2;
+
+function inspectReplayStepEffect(tool, parsed) {
+  if (!MUTATING_REPLAY_TOOLS.has(tool)) return { silentNoop: false, reason: '' };
+  if (!parsed || typeof parsed !== 'object') return { silentNoop: false, reason: '' };
+  const pc = parsed.pageChanges && typeof parsed.pageChanges === 'object' ? parsed.pageChanges : null;
+  const domChanged = parsed.domChanged !== undefined ? parsed.domChanged : pc?.domChanged;
+  const urlChanged = parsed.urlChanged !== undefined ? parsed.urlChanged : pc?.urlChanged;
+  const activeTag = String(parsed.activeTag || parsed.activeElement || pc?.activeTag || '').toUpperCase();
+
+  if (parsed.silentNoop === true || parsed.noop === true) {
+    return { silentNoop: true, reason: String(parsed.reason || `${tool} reported silent_noop`) };
+  }
+  if (tool === 'browser_type' || tool === 'browser_paste') {
+    if (parsed.typed === false || parsed.pasted === false || parsed.inserted === false || parsed.valueChanged === false) {
+      return { silentNoop: true, reason: `${tool} did not modify target input value` };
+    }
+    if (domChanged === false && !urlChanged && parsed.pasted !== true && parsed.typed !== true) {
+      return { silentNoop: true, reason: `${tool} produced no DOM or value change` };
+    }
+    if (activeTag === 'BODY' && domChanged !== true && !urlChanged && parsed.pasted !== true && parsed.typed !== true) {
+      return { silentNoop: true, reason: `${tool} left focus on BODY with no DOM change` };
+    }
+    return { silentNoop: false, reason: '' };
+  }
+  if (tool === 'browser_click' || tool === 'browser_key') {
+    if (parsed.changed === false || parsed.valueChanged === false) {
+      return { silentNoop: true, reason: `${tool} reported no state change` };
+    }
+    if (domChanged === false && !urlChanged && parsed.changed !== true && !parsed.dialogOpened && !parsed.downloadStarted) {
+      return { silentNoop: true, reason: `${tool} produced no DOM or URL change (silent_noop)` };
+    }
+    if (activeTag === 'BODY' && domChanged === false && !urlChanged) {
+      return { silentNoop: true, reason: `${tool} left focus on BODY with no page change` };
+    }
+  }
+  return { silentNoop: false, reason: '' };
+}
+
 function validateSafePageScript(script) {
   const code = String(script ?? '').trim();
   if (!code) return { ok: false, error: 'SCRIPT_EMPTY: script must be a non-empty string.' };
@@ -273,6 +319,11 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
       vars: Array.isArray(p.vars) ? p.vars : [],
       successCount: p.successCount || 0,
       failCount: p.failCount || 0,
+      consecutiveFailures: p.consecutiveFailures || 0,
+      degraded: !!p.degraded,
+      lastCheckOutcome: p.lastCheckOutcome || '',
+      lastFailureReason: p.lastFailureReason || '',
+      autoDistilled: !!p.autoDistilled,
       lastRunAt: p.lastRunAt || null,
       updatedAt: p.updatedAt || p.createdAt,
     }));
@@ -316,6 +367,11 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
         urlPattern: input.urlPattern || (host ? `${host}${pathPrefix}` : prev.urlPattern),
         steps: cleanSteps,
         vars: [...vars],
+        degraded: false,
+        consecutiveFailures: 0,
+        lastFailureReason: '',
+        ...(input.autoDistilled !== undefined ? { autoDistilled: !!input.autoDistilled } : {}),
+        ...(input.initialSuccessCount ? { successCount: Math.max(prev.successCount || 0, Number(input.initialSuccessCount) || 0) } : {}),
         updatedAt: now,
       };
       persist();
@@ -332,8 +388,13 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
       urlPattern: input.urlPattern || (host ? `${host}${pathPrefix}` : ''),
       steps: cleanSteps,
       vars: [...vars],
-      successCount: 0,
+      successCount: Math.max(0, Number(input.initialSuccessCount) || 0),
       failCount: 0,
+      consecutiveFailures: 0,
+      degraded: false,
+      lastCheckOutcome: input.initialSuccessCount ? 'verified' : '',
+      lastFailureReason: '',
+      autoDistilled: !!input.autoDistilled,
       createdAt: now,
       updatedAt: now,
       lastRunAt: null,
@@ -368,22 +429,66 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
           const hay = `${p.name} ${p.description || ''} ${p.urlPattern || ''}`.toLowerCase();
           if (hay.includes(q)) score += 4;
         }
+        if (p.degraded) score = Math.max(0, score - 2);
         return { p, score };
       })
       .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score || (b.p.successCount - a.p.successCount))
+      .sort((a, b) => Number(!!a.p.degraded) - Number(!!b.p.degraded) || b.score - a.score || ((b.p.successCount || 0) - (a.p.successCount || 0)))
       .slice(0, 5)
       .map(({ p }) => ({
         id: p.id,
         name: p.name,
         description: p.description,
+        host: p.host || '',
+        pathPrefix: p.pathPrefix || '/',
         urlPattern: p.urlPattern,
         stepCount: p.steps.length,
         vars: p.vars,
+        successCount: p.successCount || 0,
+        failCount: p.failCount || 0,
+        degraded: !!p.degraded,
+        lastCheckOutcome: p.lastCheckOutcome || '',
       }));
   }
 
-  async function replayPlaybook(idOrName, { winId = null, vars = {}, callMcpTool } = {}) {
+  function findL1Candidate(url = '', hint = '') {
+    const matches = findMatchingPlaybooks(url, hint);
+    for (const m of matches) {
+      if (m.degraded) continue;
+      const total = (m.successCount || 0) + (m.failCount || 0);
+      if ((m.successCount || 0) < 2) continue;
+      const failRate = total > 0 ? (m.failCount || 0) / total : 0;
+      if (failRate >= 0.2) continue;
+      return m;
+    }
+    return null;
+  }
+
+  function autoDistillAndSave({ toolSteps = [], userPrompt = '', runId = '', minSteps = 2 } = {}) {
+    const distilled = distillStepsFromTrace(toolSteps);
+    if (!distilled.host || distilled.steps.length < Math.max(1, Number(minSteps) || 2)) {
+      return { ok: false, skipped: true, reason: 'insufficient_reusable_steps' };
+    }
+    const baseName = `auto:${distilled.host}${distilled.pathPrefix === '/' ? '' : distilled.pathPrefix}`.slice(0, 80);
+    const desc = String(userPrompt || '').replace(/\s+/g, ' ').trim().slice(0, 180)
+      || `Auto-distilled flow for ${distilled.host}${distilled.pathPrefix}`;
+    const existing = playbooks.find((p) => p.name.toLowerCase() === baseName.toLowerCase());
+    const nextSuccess = existing ? (existing.successCount || 0) + 1 : 1;
+    return savePlaybook({
+      name: baseName,
+      description: desc,
+      steps: distilled.steps,
+      startUrl: distilled.startUrl,
+      host: distilled.host,
+      pathPrefix: distilled.pathPrefix,
+      sourceRunId: runId,
+      autoDistilled: true,
+      initialSuccessCount: nextSuccess,
+      overwrite: true,
+    });
+  }
+
+  async function replayPlaybook(idOrName, { winId = null, vars = {}, callMcpTool, verifyStep = null } = {}) {
     const pb = getPlaybook(idOrName);
     if (!pb) return { ok: false, error: `Playbook "${idOrName}" not found.` };
     if (typeof callMcpTool !== 'function') return { ok: false, error: 'MCP tool caller unavailable.' };
@@ -395,6 +500,7 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
 
     let curWinId = winId;
     const results = [];
+    const warnings = [];
     let failedAt = null;
     for (let i = 0; i < pb.steps.length; i++) {
       const step = pb.steps[i];
@@ -410,13 +516,29 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
           failedAt = i;
           break;
         }
-        if (step.tool === 'browser_open') {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(res?.content?.[0]?.text || '{}');
+        } catch {}
+        if (step.tool === 'browser_open' && parsed && parsed.winId != null) {
+          curWinId = parsed.winId;
+        }
+        let effect = inspectReplayStepEffect(step.tool, parsed);
+        if (!effect.silentNoop && MUTATING_REPLAY_TOOLS.has(step.tool) && typeof verifyStep === 'function') {
           try {
-            const parsed = JSON.parse(res?.content?.[0]?.text || '{}');
-            if (parsed.winId != null) curWinId = parsed.winId;
+            const vRes = await verifyStep({ index: i, step, stepArgs, winId: curWinId, parsed });
+            if (vRes && vRes.changed === false) {
+              effect = { silentNoop: true, reason: String(vRes.reason || `${step.tool} post-check detected no change`) };
+            }
           } catch {}
         }
-        results.push({ index: i, tool: step.tool, ok: true });
+        if (effect.silentNoop) {
+          const warnEntry = { index: i, tool: step.tool, code: 'silent_noop', reason: effect.reason };
+          warnings.push(warnEntry);
+          results.push({ index: i, tool: step.tool, ok: true, silentNoop: true, warning: effect.reason });
+        } else {
+          results.push({ index: i, tool: step.tool, ok: true });
+        }
       } catch (err) {
         results.push({ index: i, tool: step.tool, ok: false, error: String(err?.message || err).slice(0, 200) });
         failedAt = i;
@@ -425,17 +547,35 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
     }
 
     const ok = failedAt === null;
+    const checkOutcome = !ok ? 'failed' : (warnings.length > 0 ? 'warning' : 'verified');
     pb.lastRunAt = Date.now();
-    if (ok) pb.successCount = (pb.successCount || 0) + 1;
-    else pb.failCount = (pb.failCount || 0) + 1;
+    pb.lastCheckOutcome = checkOutcome;
+    if (checkOutcome === 'verified') {
+      pb.successCount = (pb.successCount || 0) + 1;
+      pb.consecutiveFailures = 0;
+      pb.degraded = false;
+      pb.lastFailureReason = '';
+    } else {
+      pb.failCount = (pb.failCount || 0) + 1;
+      pb.consecutiveFailures = (pb.consecutiveFailures || 0) + 1;
+      pb.lastFailureReason = !ok
+        ? String(results[failedAt]?.error || 'step_failed').slice(0, 200)
+        : String(warnings[0]?.reason || 'silent_noop').slice(0, 200);
+      if (pb.consecutiveFailures >= DEGRADE_FAILURE_THRESHOLD) {
+        pb.degraded = true;
+      }
+    }
     persist();
 
     return {
       ok,
+      checkOutcome,
+      warnings,
+      degraded: !!pb.degraded,
       playbookId: pb.id,
       name: pb.name,
       winId: curWinId,
-      completedSteps: results.filter((r) => r.ok).length,
+      completedSteps: results.filter((r) => r.ok && !r.silentNoop).length,
       totalSteps: pb.steps.length,
       ...(failedAt !== null ? { failedStepIndex: failedAt } : {}),
       results,
@@ -450,6 +590,8 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
     savePlaybook,
     deletePlaybook,
     findMatchingPlaybooks,
+    findL1Candidate,
+    autoDistillAndSave,
     replayPlaybook,
     distillStepsFromTrace,
     persist,
@@ -460,9 +602,11 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
 module.exports = {
   MAX_SCRIPT_CHARS,
   MAX_RESULT_BYTES,
+  DEGRADE_FAILURE_THRESHOLD,
   validateSafePageScript,
   buildSafeScriptWrapper,
   isSensitiveText,
+  inspectReplayStepEffect,
   distillStepsFromTrace,
   createPlaybookManager,
 };

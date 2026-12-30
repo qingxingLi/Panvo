@@ -147,6 +147,16 @@
             <span class="chev">${svg('chevron-right', 15)}</span>
           </div>
         </div>
+        <div class="setrow link" id="ag-playbooks-manage-row" style="cursor:pointer">
+          <div class="set-lbl-col" style="min-width:0;flex:1">
+            <span class="set-lbl">${escHtml(tr('agent.playbooksLabel'))}</span>
+            <span class="set-sub" id="ag-playbooks-stat">${escHtml(tr('agent.playbooksEmpty'))}</span>
+          </div>
+          <div class="sp"></div>
+          <div class="set-ctl" style="gap:6px">
+            <span class="chev">${svg('chevron-right', 15)}</span>
+          </div>
+        </div>
       </div>
 
       <div class="set-sec">${escHtml(tr('agent.voiceSection'))}</div>
@@ -714,6 +724,100 @@
 
     let latestSkillsList = [];
     let activeSkillsSheetRender = null;
+    let latestPlaybooksList = [];
+    let activePlaybooksSheetRender = null;
+
+    const refreshPlaybooksUI = async () => {
+      const r = await api.agentListPlaybooks?.().catch(() => null);
+      if (!main.isConnected || !r?.ok) return [];
+      const list = Array.isArray(r.playbooks) ? r.playbooks : [];
+      latestPlaybooksList = list;
+      const stat = main.querySelector('#ag-playbooks-stat');
+      if (stat) {
+        const healthyCnt = list.filter(x => x && !x.degraded).length;
+        stat.textContent = list.length
+          ? tr('agent.playbooksCount', { total: list.length, healthy: healthyCnt })
+          : tr('agent.playbooksEmpty');
+      }
+      if (typeof activePlaybooksSheetRender === 'function') {
+        activePlaybooksSheetRender(list);
+      }
+      return list;
+    };
+
+    const openPlaybooksManageSheet = async () => {
+      if (typeof window.openSettingsSheet !== 'function') return;
+      await refreshPlaybooksUI();
+      window.openSettingsSheet({
+        title: tr('agent.playbooksManageTitle'),
+        bodyHtml: `<div class="ag-sk-list" id="ag-pb-sheet-list" style="display:flex;flex-direction:column;gap:8px;max-height:360px;overflow:auto"></div>`,
+        footHtml: `
+          <span class="set-sub" id="ag-pb-sheet-stat" style="margin-right:auto"></span>
+          <button type="button" class="btn sm" data-sheet-close>${escHtml(tr('common.close'))}</button>`,
+        onClose: () => {
+          activePlaybooksSheetRender = null;
+        },
+        onMount: (sheetEl) => {
+          const listBox = sheetEl.querySelector('#ag-pb-sheet-list');
+          const statEl = sheetEl.querySelector('#ag-pb-sheet-stat');
+          const renderList = (items = []) => {
+            if (!listBox) return;
+            const healthyCnt = items.filter(x => x && !x.degraded).length;
+            if (statEl) {
+              statEl.textContent = items.length
+                ? tr('agent.playbooksCount', { total: items.length, healthy: healthyCnt })
+                : tr('agent.playbooksEmpty');
+            }
+            if (!items.length) {
+              listBox.innerHTML = `<div class="set-sub" style="padding:18px 8px;text-align:center">${escHtml(tr('agent.playbooksEmpty'))}</div>`;
+              return;
+            }
+            listBox.innerHTML = items.map((pb) => {
+              const badgeTxt = pb.degraded ? tr('agent.playbookDegraded') : tr('agent.playbookHealthy');
+              const badgeStyle = pb.degraded
+                ? 'background:rgba(245,158,11,0.16);color:#d97706;'
+                : 'background:rgba(16,185,129,0.14);color:#059669;';
+              const autoBadge = pb.autoDistilled
+                ? `<span style="font-size:11px;padding:1px 6px;border-radius:999px;background:rgba(99,102,241,0.12);color:#6366f1;">${escHtml(tr('agent.playbookAutoTag'))}</span>`
+                : '';
+              const varsText = Array.isArray(pb.vars) && pb.vars.length
+                ? `<div class="set-sub" style="font-size:11px;opacity:.8">${escHtml(tr('agent.playbookVars', { vars: pb.vars.map(v => `{{${v}}}`).join(', ') }))}</div>`
+                : '';
+              const failReason = pb.lastFailureReason
+                ? `<div class="set-sub" style="font-size:11px;color:#d97706">${escHtml(pb.lastFailureReason)}</div>`
+                : '';
+              return `<div style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
+                <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:3px">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <span style="font-weight:600;font-size:13px">${escHtml(pb.name || pb.id)}</span>
+                    <span style="font-size:11px;padding:1px 6px;border-radius:999px;${badgeStyle}">${escHtml(badgeTxt)}</span>
+                    ${autoBadge}
+                  </div>
+                  ${pb.urlPattern ? `<div class="set-sub" style="font-size:11px;word-break:break-all">${escHtml(pb.urlPattern)}</div>` : ''}
+                  <div class="set-sub" style="font-size:11px">${escHtml(tr('agent.playbookStats', { ok: pb.successCount || 0, fail: pb.failCount || 0, steps: pb.stepCount || 0 }))}</div>
+                  ${varsText}
+                  ${failReason}
+                </div>
+                <button type="button" class="btn sm" data-pb-del="${escHtml(pb.id)}">${escHtml(tr('agent.skillDeleteBtn'))}</button>
+              </div>`;
+            }).join('');
+            listBox.querySelectorAll('[data-pb-del]').forEach((btn) => {
+              btn.addEventListener('click', async () => {
+                const pbId = btn.getAttribute('data-pb-del');
+                if (!pbId) return;
+                const res = await api.agentDeletePlaybook?.(pbId).catch(() => null);
+                if (res?.ok) {
+                  await refreshPlaybooksUI();
+                  if (typeof toast === 'function') toast(tr('agent.playbookDeletedToast', { name: res.name || pbId }));
+                }
+              });
+            });
+          };
+          activePlaybooksSheetRender = renderList;
+          renderList(latestPlaybooksList);
+        },
+      });
+    };
 
     const refreshSkillsUI = async () => {
       const r = await api.agentListSkills?.().catch(() => null);
@@ -1559,6 +1663,7 @@
       refreshLocalSttStatus();
       refreshMemoryUI();
       refreshSkillsUI();
+      refreshPlaybooksUI();
     }).catch(() => {});
 
     if (window._panvoAgVoiceProgUnsub) {
@@ -1772,6 +1877,9 @@
     main.querySelector('#ag-skills-manage-row')?.addEventListener('click', (e) => {
       if (e.target.closest('#ag-skill-new, #ag-skill-import')) return;
       openSkillsManageSheet();
+    });
+    main.querySelector('#ag-playbooks-manage-row')?.addEventListener('click', () => {
+      openPlaybooksManageSheet();
     });
     main.querySelector('#ag-skill-new')?.addEventListener('click', (e) => {
       e.stopPropagation();

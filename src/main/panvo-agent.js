@@ -42,6 +42,7 @@ const { VOICE_CLOUD_PRESETS, resolveCloudSttTarget, createVoiceTtsManager } = re
 const { createLocalSttManager } = require('./agent-voice-stt-local');
 const { EXEC_AGENT_TOOLS, EXEC_AGENT_TOOL_NAMES, checkSensitivePath, createAgentExecManager } = require('./agent-exec');
 const { validateSafePageScript, buildSafeScriptWrapper, distillStepsFromTrace, createPlaybookManager } = require('./agent-playbook');
+const { createAgentRouter } = require('./agent-router');
 
 const AGENT_CLIENT_ID = 'panvo_agent';
 const AGENT_PROFILE_ID = 'ai_panvo_agent';
@@ -313,6 +314,7 @@ const SYSTEM_PROMPT = [
   '14. Post-click verification & fuzzy search: Before claiming to open/resize a window, verify its current `mode`/size via `browser_list_windows`. After clicking critical navigation or detail buttons, check `pageChanges.urlChanged` and `url` in the tool response to confirm the page actually navigated and stayed there. If a colloquial product name yields no search results, try broader brand/model keywords or ask the user to confirm from the visible list.',
   '15. Clear progress communication & honesty: On multi-step tasks, open with ONE short sentence acknowledging the request before the first tool call. During intermediate tool-calling steps, keep any note to 1 concise factual sentence reporting only newly verified changes (never repeat unverified prior form states and never fabricate user confirmations). These intermediate notes live in the ThoughtChain; when finished, write ONE crisp, standalone final answer summarizing verified results and exact blockers.',
   '16. Self-audit & phased reflection: Whenever the user asks about a previous run\'s step count, inefficiency, errors, or tool-chain summary, call `agent_get_recent_traces` directly instead of guessing or re-running browser actions. During long tasks, obey any `[Execution Checkpoint — Pause & Reflect]` system prompt immediately: summarize verified facts collected so far, never re-navigate to already-visited URLs, and finish as soon as you have enough information.',
+  '17. PDCA & Playbook reuse loop: When `[PDCA Route Plan]` identifies a verified local Playbook (`channel="playbook"`), prefer replaying it via `agent_replay_playbook` with required variables rather than re-discovering the flow from scratch. If a replay returns `checkOutcome: "warning"` or `silent_noop`, never treat it as succeeded — inspect the page (`browser_snapshot` or read-only `agent_page_run`) and fall back to interactive execution. For structured read-only extraction or DOM polling, prefer a single `agent_page_run` call over multi-step screenshot loops; save newly verified repeatable workflows via `agent_save_playbook` when helpful.',
 ].join('\n');
 
 function buildOpenAiToolsFromMcp(toolDefs = []) {
@@ -533,6 +535,7 @@ function createAgentOrchestrator({
   getToolDefinitions,
   callMcpTool,
   callInternalTool = null,
+  planRoute = null,
   emitEvent = () => {},
   onRunComplete = null,
   streamImpl = streamChatCompletion,
@@ -599,7 +602,22 @@ function createAgentOrchestrator({
     const aiWinsSection = usableAiWins.length
       ? `\n\n[Active AI Windows Already Open]\nYou already have the following open AI browser window(s) (including any window transferred to you by the user, with existing login/session state preserved):\n${usableAiWins.map(w => `- winId=${w.winId}${w.alias ? ` (alias="${w.alias}")` : ''}: ${w.url || 'about:blank'}${w.title ? ` — ${String(w.title).slice(0, 80)}` : ''}${w.ownerClientName ? ` [owner: ${w.ownerClientName}]` : ' [unclaimed]'}`).join('\n')}\nIMPORTANT: If your target site or task matches one of these already-open windows, reuse it directly by passing its \`winId\` to \`browser_snapshot\`, \`browser_navigate\`, or interaction tools instead of opening a new window or asking the user to log in again.`
       : '';
-    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${voiceSection}${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${skillsSection}${aiWinsSection}${localExecSection}${foldersSection}`;
+    let routePlan = null;
+    if (typeof planRoute === 'function') {
+      try {
+        routePlan = await planRoute({
+          userPrompt: userMessage,
+          activeUrl: attachedPage?.url || (Array.isArray(attachedPages) && attachedPages[0]?.url) || '',
+          activeWindows: usableAiWins,
+        });
+      } catch {
+        routePlan = null;
+      }
+    }
+    const routeSection = routePlan && routePlan.channel && routePlan.channel !== 'web_builtin'
+      ? `\n\n[PDCA Route Plan]\nchannel="${routePlan.channel}", targetRef="${routePlan.targetRef || ''}"${routePlan.targetName ? ` ("${routePlan.targetName}")` : ''}, complexity="${routePlan.complexity}", authState="${routePlan.authState}", estimatedCost="${routePlan.estimatedCost}", fallback="${routePlan.fallbackChannel || 'web_builtin'}".`
+      : '';
+    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${voiceSection}${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${skillsSection}${aiWinsSection}${routeSection}${localExecSection}${foldersSection}`;
     const messages = [{ role: 'system', content: SYSTEM_PROMPT + runtimeInfo }];
     for (const m of (historyMessages || [])) {
       if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
@@ -647,6 +665,7 @@ function createAgentOrchestrator({
     }
 
     const stepsTrace = [];
+    const rawToolSteps = [];
     const PROGRESS_REPORT_INTERVAL_MS = 20000;
     const PROGRESS_REPORT_MIN_TOOLS = 8;
     let fullAssistantText = '';
@@ -655,12 +674,18 @@ function createAgentOrchestrator({
     let lastBubbleUpdateAt = Date.now();
     let toolStepsSinceBubble = 0;
     let step = 0;
+    let hasSilentNoop = false;
+    let hasToolError = false;
+    let hadTakeover = false;
 
     const runStartedAt = Date.now();
     let runFinalStatus = 'done';
     let runFinalError = '';
     const stuckDetector = createStuckDetector({ phaseInterval: 12, cooldownSteps: 4 });
-    emitEvent({ type: 'start', sessionId, runId, model: cfg.model, provider: cfg.provider });
+    emitEvent({ type: 'start', sessionId, runId, model: cfg.model, provider: cfg.provider, ...(routePlan ? { route: routePlan } : {}) });
+    if (routePlan) {
+      emitEvent({ type: 'pdca_route', sessionId, runId, route: routePlan });
+    }
 
     try {
       while (true) {
@@ -874,6 +899,21 @@ function createAgentOrchestrator({
           }
 
           const durationMs = Date.now() - t0;
+          let stepSilentNoop = false;
+          if (toolOk && toolText) {
+            try {
+              const parsedRes = JSON.parse(toolText);
+              if (tc.name === 'agent_replay_playbook' && parsedRes?.checkOutcome === 'warning') {
+                stepSilentNoop = true;
+              } else if (parsedRes?.silentNoop === true || (parsedRes?.pageChanges && parsedRes.pageChanges.domChanged === false && !parsedRes.pageChanges.urlChanged && (tc.name === 'browser_click' || tc.name === 'browser_type' || tc.name === 'browser_paste'))) {
+                stepSilentNoop = true;
+              }
+            } catch {}
+          }
+          if (stepSilentNoop) hasSilentNoop = true;
+          if (!toolOk) hasToolError = true;
+          if (tc.name === 'browser_request_takeover') hadTakeover = true;
+
           const traceItem = {
             step,
             toolCallId: tc.id,
@@ -881,12 +921,20 @@ function createAgentOrchestrator({
             argsSummary: summarizeToolArgs(tc.name, tc.args || {}),
             winId: resolvedWinId,
             ok: toolOk,
+            ...(stepSilentNoop ? { silentNoop: true } : {}),
             brief,
             error: toolError,
             ...(approvalDecision ? { approvalDecision } : {}),
             durationMs,
           };
           stepsTrace.push(traceItem);
+          rawToolSteps.push({
+            tool: tc.name,
+            name: tc.name,
+            ok: toolOk && !stepSilentNoop,
+            args: tc.args && typeof tc.args === 'object' ? tc.args : {},
+            silentNoop: stepSilentNoop,
+          });
           stuckDetector.record(traceItem);
           emitEvent({ type: 'tool_end', sessionId, runId, ...traceItem });
 
@@ -955,6 +1003,24 @@ function createAgentOrchestrator({
     } finally {
       activeRuns.delete(runId);
       if (ac.signal.aborted && runFinalStatus === 'done') runFinalStatus = 'stopped';
+      const totalDurationMs = Date.now() - runStartedAt;
+      const planLatencyMs = routePlan ? (Number(routePlan.planLatencyMs) || 0) : 0;
+      const checkOutcome = runFinalStatus !== 'done'
+        ? 'failed'
+        : ((hasSilentNoop || hasToolError) ? 'warning' : 'verified');
+      if (routePlan) {
+        try {
+          emitEvent({
+            type: 'pdca_summary',
+            sessionId,
+            runId,
+            route: routePlan,
+            checkOutcome,
+            durationMs: totalDurationMs,
+            toolCallCount: rawToolSteps.length,
+          });
+        } catch {}
+      }
       try {
         onRunComplete?.({
           runId,
@@ -963,10 +1029,17 @@ function createAgentOrchestrator({
           model: cfg.model,
           status: runFinalStatus,
           totalSteps: step,
-          durationMs: Date.now() - runStartedAt,
+          durationMs: totalDurationMs,
+          routeChannel: routePlan?.channel || 'web_builtin',
+          routeDomain: routePlan?.domain || '',
+          planLatencyMs,
+          execLatencyMs: Math.max(0, totalDurationMs - planLatencyMs),
+          checkOutcome,
+          hadTakeover,
           userPrompt: userMessage,
           finalError: runFinalError,
           steps: stepsTrace,
+          toolSteps: rawToolSteps,
         });
       } catch { /* trace logging must never break agent runs */ }
     }
@@ -1431,6 +1504,7 @@ function initPanvoAgent(ctx) {
       }
     })(),
   });
+  const agentRouter = createAgentRouter({ playbookManager });
   let lastDistilledRun = null;
 
   const execManager = createAgentExecManager({
@@ -1462,12 +1536,37 @@ function initPanvoAgent(ctx) {
     getSkillsText: () => skillsManager.getEnabledSkillsPrompt(),
     getAiWindows: () => ctx.mcpManager?.getStatus?.()?.aiWindows || [],
     getToolDefinitions: () => ctx.mcpManager?.TOOL_DEFINITIONS || [],
+    planRoute: (input) => agentRouter.planRoute(input),
     onRunComplete: (rec) => {
       appendRunTrace(logger.getLogDir?.(), rec);
-      if (rec && rec.status === 'completed' && Array.isArray(rec.toolSteps) && rec.toolSteps.length >= 2) {
+      if (rec) {
+        agentRouter.recordOutcome({
+          domain: rec.routeDomain || '',
+          channel: rec.routeChannel || 'web_builtin',
+          ok: rec.status === 'done' || rec.status === 'completed',
+          checkOutcome: rec.checkOutcome || 'verified',
+          durationMs: rec.durationMs || 0,
+          steps: rec.totalSteps || 0,
+          takeover: !!rec.hadTakeover,
+        });
+      }
+      const runSucceeded = rec && (rec.status === 'done' || rec.status === 'completed');
+      const verifiedRun = runSucceeded && rec.checkOutcome === 'verified';
+      if (verifiedRun && Array.isArray(rec.toolSteps) && rec.toolSteps.length >= 2) {
         const distilled = distillStepsFromTrace(rec.toolSteps);
         if (distilled.steps.length >= 1) {
           lastDistilledRun = { ...distilled, sourceRunId: rec.runId || '', savedAt: Date.now() };
+        }
+        // Automatically persist verified multi-step browser workflows to agent-playbooks.json
+        if (distilled.host && distilled.steps.length >= 2) {
+          try {
+            playbookManager.autoDistillAndSave({
+              toolSteps: rec.toolSteps,
+              userPrompt: rec.userPrompt || '',
+              runId: rec.runId || '',
+              minSteps: 2,
+            });
+          } catch {}
         }
       }
     },
@@ -1799,6 +1898,20 @@ function initPanvoAgent(ctx) {
       theme: ctx.store?.settings?.theme || 'auto',
       lang: ctx.store?.settings?.language || ctx.store?.settings?.lang || 'system',
     };
+  });
+
+  ipcMain.handle('agent:list-playbooks', (e) => {
+    assertAgentSender(e);
+    return {
+      ok: true,
+      playbooks: playbookManager.listPlaybooks(),
+      domainStats: agentRouter.getDomainStats(),
+    };
+  });
+
+  ipcMain.handle('agent:delete-playbook', (e, idOrName) => {
+    assertAgentSender(e);
+    return playbookManager.deletePlaybook(idOrName);
   });
 
   ipcMain.handle('agent:get-config', (e) => {

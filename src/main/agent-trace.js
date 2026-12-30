@@ -165,6 +165,10 @@ function appendRunTrace(logDir, payload = {}) {
       totalSteps,
       toolCallCount: tools.length,
       durationMs: Math.max(0, Number(payload.durationMs) || 0),
+      ...(payload.routeChannel ? { routeChannel: String(payload.routeChannel) } : {}),
+      ...(payload.planLatencyMs != null ? { planLatencyMs: Math.max(0, Number(payload.planLatencyMs) || 0) } : {}),
+      ...(payload.execLatencyMs != null ? { execLatencyMs: Math.max(0, Number(payload.execLatencyMs) || 0) } : {}),
+      ...(payload.checkOutcome ? { checkOutcome: String(payload.checkOutcome) } : {}),
       userPrompt: clip(logger.redactSensitive(payload.userPrompt || ''), 200),
       finalError: payload.finalError ? clip(logger.redactSensitive(payload.finalError), 200) : '',
       diagnostics,
@@ -316,6 +320,9 @@ function createStuckDetector(opts = {}) {
   let passiveStreak = 0;
   let consecutiveErrTool = '';
   let consecutiveErrCount = 0;
+  let screenshotEmptyStreak = 0;
+  let silentNoopStreak = 0;
+  let permissionDeniedStreak = 0;
   let lastTriggerStep = -999;
   let lastPhaseBucket = 0;
   let lastReasonsKey = '';
@@ -345,10 +352,26 @@ function createStuckDetector(opts = {}) {
         consecutiveErrTool = name;
         consecutiveErrCount = 1;
       }
+      const errStr = String(traceItem.error || '');
+      if (name === 'browser_screenshot' && /SCREENSHOT_EMPTY/i.test(errStr)) {
+        screenshotEmptyStreak += 1;
+      } else {
+        screenshotEmptyStreak = 0;
+      }
+      if (/(?:denied|forbidden|permission)/i.test(errStr)) {
+        permissionDeniedStreak += 1;
+      } else {
+        permissionDeniedStreak = 0;
+      }
     } else {
       consecutiveErrTool = '';
       consecutiveErrCount = 0;
+      screenshotEmptyStreak = 0;
+      permissionDeniedStreak = 0;
     }
+
+    if (traceItem.silentNoop === true) silentNoopStreak += 1;
+    else silentNoopStreak = 0;
 
     if (PASSIVE_TOOLS.has(name)) passiveStreak += 1;
     else passiveStreak = 0;
@@ -380,6 +403,21 @@ function createStuckDetector(opts = {}) {
       details.push(`Tool "${consecutiveErrTool}" failed ${consecutiveErrCount} times in a row.`);
     }
 
+    if (screenshotEmptyStreak >= 2) {
+      reasons.push('screenshot_empty_loop');
+      details.push(`browser_screenshot returned SCREENSHOT_EMPTY ${screenshotEmptyStreak} times in a row; switch to browser_snapshot or agent_page_run DOM/AX read-only verification instead of retrying screenshots.`);
+    }
+
+    if (silentNoopStreak >= 2) {
+      reasons.push('silent_noop_loop');
+      details.push(`${silentNoopStreak} consecutive interactive actions produced no DOM or state change (silent_noop). Re-inspect selectors/iframe focus or request manual takeover.`);
+    }
+
+    if (permissionDeniedStreak >= 2) {
+      reasons.push('permission_denied_loop');
+      details.push(`Tool calls were blocked by permission/policy ${permissionDeniedStreak} times in a row. Stop retrying blocked actions and inform the user.`);
+    }
+
     if (passiveStreak >= 4) {
       reasons.push('snapshot_spin');
       details.push(`${passiveStreak} consecutive read-only/passive calls (snapshot/scroll/wait/screenshot) without advancing the task.`);
@@ -404,7 +442,11 @@ function createStuckDetector(opts = {}) {
 
     const reasonsKey = reasons.join(',');
     const isPhase = reasons.includes('phase_checkpoint');
-    const isUrgent = reasons.includes('repeated_error') || reasons.includes('ping_pong');
+    const isUrgent = reasons.includes('repeated_error')
+      || reasons.includes('ping_pong')
+      || reasons.includes('screenshot_empty_loop')
+      || reasons.includes('silent_noop_loop')
+      || reasons.includes('permission_denied_loop');
     if (!isPhase && !isUrgent && (currentStep - lastTriggerStep) < cooldownSteps && reasonsKey === lastReasonsKey) {
       return { triggered: false, reasons: [], totalCalls, visitedUrls: visitedUrls.slice() };
     }

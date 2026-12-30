@@ -4269,8 +4269,17 @@ function createMcpManager(deps) {
               }
             }
             if (!wc.isDestroyed() && typeof wc.capturePage === 'function') {
-              logger.warn('mcp', 'Page.captureScreenshot timed out or failed after retry, falling back to capturePage', { winId: id, error: String(lastErr?.message || lastErr) });
+              const winMode = t.aiPip ? 'pip' : (t.aiLocation === 'drawer' ? 'drawer' : 'normal');
+              logger.warn('mcp', 'Page.captureScreenshot timed out or failed after retry, falling back to capturePage', {
+                winId: id,
+                mode: winMode,
+                error: String(lastErr?.message || lastErr),
+              });
               for (let capAttempt = 0; capAttempt < 2; capAttempt++) {
+                if (capAttempt > 0 && !wc.isDestroyed()) {
+                  try { if (typeof wc.invalidate === 'function') wc.invalidate(); } catch {}
+                  await new Promise(r => setTimeout(r, 180));
+                }
                 const img = await withMuseHudHidden(wc, () => wc.capturePage());
                 const imgSz = typeof img?.getSize === 'function' ? img.getSize() : { width: 0, height: 0 };
                 const buf = format === 'png' ? img.toPNG() : img.toJPEG(quality);
@@ -4279,11 +4288,14 @@ function createMcpManager(deps) {
                   perf.shotFallback = 'capturePage';
                   return { data: buf.toString('base64'), width: imgSz.width, height: imgSz.height };
                 }
-                if (capAttempt === 0 && !wc.isDestroyed()) {
-                  await new Promise(r => setTimeout(r, 180));
-                }
               }
-              throw new Error(`SCREENSHOT_EMPTY: Captured screenshot is empty (0x0) after retry for window #${id}.`);
+              logger.warn('mcp', 'SCREENSHOT_EMPTY after capturePage retry', {
+                winId: id,
+                mode: winMode,
+                shotFallback: 'capturePage',
+                captureMs: Date.now() - tShot,
+              });
+              throw new Error(`SCREENSHOT_EMPTY: Captured screenshot is empty (0x0) after retry for window #${id} (mode=${winMode}). Use browser_snapshot or agent_page_run for DOM/AX verification instead of retrying screenshots.`);
             }
             throw lastErr;
           };

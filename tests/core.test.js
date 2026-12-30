@@ -521,6 +521,7 @@ test('mcp: setAiWindowMode preserves humanTakeover and honors explicit takeover 
   };
   const wins = new Map([[42, tab]]);
   const store = { settings: { language: 'zh-CN', mcp: { enabled: true, port: 0, token: 'tok' } } };
+  const pillSyncs = [];
   const mcp = createMcpManager({
     wins,
     getMainWin: () => ({ isDestroyed: () => false, webContents: { isDestroyed: () => false, send: (ch, payload) => events.push([ch, payload]), focus: () => {} } }),
@@ -531,6 +532,8 @@ test('mcp: setAiWindowMode preserves humanTakeover and honors explicit takeover 
     normalizeInput: (u) => u,
     sendState: () => {},
     raiseSystemOverlays: () => {},
+    syncAiHudPill: (winId, payload) => pillSyncs.push({ winId, payload }),
+    destroyAiHudPill: () => {},
   });
 
   // 1) Explicit takeover from login/takeover popup enables humanTakeover and detaches debugger
@@ -540,15 +543,17 @@ test('mcp: setAiWindowMode preserves humanTakeover and honors explicit takeover 
   assert.equal(tab.humanTakeover, true);
   assert.equal(detachCount, 1);
   assert.ok(events.some(([ch, p]) => ch === 'mcp-event' && p.type === 'ai-takeover-state' && p.active === true));
-  assert.ok(executedScripts.some(s => s.includes('"mode":"takeover"') && s.includes('你已接管')));
+  assert.ok(events.some(([ch, p]) => ch === 'mcp-event' && p.type === 'ai-hud-state' && p.active === true && p.mode === 'takeover'));
+  assert.ok(pillSyncs.some(p => p.winId === 42 && p.payload?.mode === 'takeover' && p.payload?.title === '你已接管'));
 
   // 2) Subsequent normal-mode sync without pendingTakeovers must preserve humanTakeover = true
   executedScripts.length = 0;
+  pillSyncs.length = 0;
   const r2 = mcp.setAiWindowMode(42, 'normal', true);
   assert.equal(r2.ok, true);
   assert.equal(r2.privacyLocked, true);
   assert.equal(tab.humanTakeover, true);
-  assert.ok(executedScripts.some(s => s.includes('"mode":"takeover"') && s.includes('你已接管')));
+  assert.ok(pillSyncs.some(p => p.winId === 42 && p.payload?.mode === 'takeover' && p.payload?.title === '你已接管'));
   assert.ok(!executedScripts.some(s => s.includes('"mode":"operating"')));
 });
 
@@ -1627,6 +1632,7 @@ test('muse-hud: syncAiPipWheelGuard blocks both PiP and expanded watch-only AI w
     assert.ok(mainScripts.at(-1).includes('window.__panvoHudStore'));
     assert.ok(childScripts.at(-1).includes('window.__panvoAiPipAllowCdpWheel = false;'));
   });
+  await new Promise(r => setTimeout(r, 110));
   assert.ok(mainScripts.at(-1).includes('const inputActive = false;') && mainScripts.at(-1).includes('const wheelActive = false;'));
 
   // 4) CDP wheel bypass (allowWheel=true) temporarily enables wheelActive = true and restores false after
@@ -1636,6 +1642,7 @@ test('muse-hud: syncAiPipWheelGuard blocks both PiP and expanded watch-only AI w
     assert.ok(mainScripts.at(-1).includes('const inputActive = true;') && mainScripts.at(-1).includes('const wheelActive = true;'));
     assert.ok(childScripts.at(-1).includes('window.__panvoAiPipAllowCdpWheel = true;'));
   }, { allowWheel: true });
+  await new Promise(r => setTimeout(r, 110));
   assert.ok(mainScripts.at(-1).includes('const inputActive = false;') && mainScripts.at(-1).includes('const wheelActive = false;'));
 
   // 5) Human takeover unblocks main + child frames

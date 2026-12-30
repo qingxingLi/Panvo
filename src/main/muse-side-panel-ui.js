@@ -284,21 +284,24 @@ function buildSidePanelShellHTML({ dark, lang, shortcut, padTop = 8, padX = 14, 
       armSlowTimer();
       const hd = document.getElementById('hd');
       let dragging = false;
-      const endDrag = () => {
+      let dragDownAt = 0;
+      const endDrag = (isTransient = false) => {
         if (!dragging) return;
+        if (isTransient && Date.now() - dragDownAt < 180) return;
         dragging = false;
         location.href = 'panvo-ext://drag-end';
       };
       hd.addEventListener('pointerdown', e => {
         if (e.button !== 0 || e.target.closest('a,button,select,option')) return;
         dragging = true;
+        dragDownAt = Date.now();
         try { hd.setPointerCapture(e.pointerId); } catch {}
         location.href = 'panvo-ext://drag-start';
       });
-      hd.addEventListener('pointerup', endDrag);
-      hd.addEventListener('pointercancel', endDrag);
-      hd.addEventListener('lostpointercapture', endDrag);
-      window.addEventListener('blur', endDrag);
+      hd.addEventListener('pointerup', () => endDrag(false));
+      hd.addEventListener('pointercancel', () => endDrag(false));
+      hd.addEventListener('lostpointercapture', () => endDrag(true));
+      window.addEventListener('blur', () => endDrag(true));
     </script></body></html>`);
 }
 

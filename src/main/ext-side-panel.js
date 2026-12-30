@@ -268,7 +268,11 @@ function initExtSidePanel(ctx, state) {
     const hadDrag = Boolean(state.extDragOrigin);
     if (state.extDragTimer) { clearInterval(state.extDragTimer); state.extDragTimer = null; }
     state.extDragOrigin = null;
+    state.extDragPointerDown = false;
     if (hadDrag && state.extDrawerPos) saveExtDrawerPos(state.extDrawerPos);
+    if (hadDrag && state.extShellView && !state.extShellView.webContents.isDestroyed()) {
+      ctx.bounceFocusFromNonFocusableWc?.(state.extShellView.webContents);
+    }
   }
   function getExtShellLogicalBounds() {
     if (!state.extShellView || state.extShellView.webContents.isDestroyed()) return null;
@@ -341,7 +345,17 @@ function initExtSidePanel(ctx, state) {
     view.setBorderRadius(0);
     const swc = view.webContents;
     ctx.registerNonFocusableOverlayWc?.(swc);
-    swc.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(swc); });
+    swc.on('before-input-event', (_ev, input) => {
+      if (input?.type === 'mouseDown') state.extDragPointerDown = true;
+      else if (input?.type === 'mouseUp') state.extDragPointerDown = false;
+    });
+    swc.on('focus', () => {
+      if (state.extDragOrigin || state.extDragPointerDown) return;
+      setTimeout(() => {
+        if (state.extDragOrigin || state.extDragPointerDown || swc.isDestroyed()) return;
+        ctx.bounceFocusFromNonFocusableWc?.(swc);
+      }, 80);
+    });
     const mountShell = () => {
       view.setVisible(false);
       ctx.win.contentView.addChildView(view);

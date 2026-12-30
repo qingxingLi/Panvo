@@ -1,0 +1,283 @@
+'use strict';
+
+// Panvo AI PDCA Plan Pre-Router
+// 3-tier funnel (<= 2000ms total budget):
+//   L1: Local verified Playbook / domain cache (< 20ms)
+//   L2: External native channel registry (MCP / CLI / Skills, <= 1500ms hard timeout)
+//   L3: Built-in Panvo Web automation fallback
+
+const crypto = require('crypto');
+
+const PLAN_BUDGET_MS = 2000;
+const L2_PROBE_TIMEOUT_MS = 1500;
+const MAX_LATENCY_SAMPLES = 50;
+
+const HIGH_RISK_RE = /(?:pay|payment|checkout|purchase|buy\s+now|place\s+order|delete|remove\s+all|drop\s+table|transfer\s+money|wire|submit\s+order|付款|支付|下单|结账|购买|删除|清空|注销|转账|提交订单)/i;
+const LOW_COMPLEXITY_RE = /(?:read|extract|list|summarize|summary|check|inspect|get\s+title|open|search|look\s+up|find|查看|读取|提取|总结|汇总|打开|搜索|查一下|看看)/i;
+const MULTI_STEP_RE = /(?:fill|form|login|sign\s+in|upload|download|iframe|table|spreadsheet|batch|book|schedule|order|填写|表单|登录|上传|下载|批量|表格|预订|预约)/i;
+
+function extractHost(rawUrl) {
+  try {
+    return new URL(String(rawUrl || '')).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+function extractUrlsFromPrompt(text = '') {
+  const s = String(text || '');
+  const matches = s.match(/https?:\/\/[^\s<>"'`)\]]+/gi) || [];
+  return matches.map((u) => u.replace(/[.,;!?]+$/, ''));
+}
+
+function scoreTaskComplexity({ userPrompt = '', l1Match = null, l2Match = null } = {}) {
+  const prompt = String(userPrompt || '').trim();
+  const paidExternal = l2Match && (l2Match.estimatedCost === 'paid' || l2Match.authState === 'paid_required');
+  if (HIGH_RISK_RE.test(prompt) || paidExternal) {
+    return { complexity: 'high', silent: false };
+  }
+  if (l1Match && !l1Match.degraded) {
+    return { complexity: 'low', silent: true };
+  }
+  if (MULTI_STEP_RE.test(prompt)) {
+    return { complexity: 'medium', silent: false };
+  }
+  if (LOW_COMPLEXITY_RE.test(prompt) || prompt.length <= 60) {
+    return { complexity: 'low', silent: true };
+  }
+  return { complexity: 'medium', silent: false };
+}
+
+function withHardTimeout(promise, ms) {
+  let timer = null;
+  const timeoutP = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ __timedOut: true }), Math.max(10, Number(ms) || L2_PROBE_TIMEOUT_MS));
+    if (timer.unref) timer.unref();
+  });
+  return Promise.race([
+    Promise.resolve(promise).catch((err) => ({ __error: String(err?.message || err) })),
+    timeoutP,
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function percentile(sortedArr, p) {
+  if (!sortedArr.length) return 0;
+  const idx = Math.min(sortedArr.length - 1, Math.max(0, Math.floor(sortedArr.length * p)));
+  return sortedArr[idx];
+}
+
+function createAgentRouter({
+  playbookManager = null,
+  getExternalChannels = null,
+  probeExternalChannel = null,
+} = {}) {
+  const domainStats = new Map();
+
+  function makeRouteId() {
+    const d = new Date();
+    const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    return `rt_${ymd}_${crypto.randomBytes(3).toString('hex')}`;
+  }
+
+  function resolveTargetUrl(userPrompt = '', activeUrl = '', activeWindows = []) {
+    const promptUrls = extractUrlsFromPrompt(userPrompt);
+    if (promptUrls.length) return promptUrls[0];
+    if (activeUrl && /^https?:/i.test(activeUrl)) return activeUrl;
+    if (Array.isArray(activeWindows)) {
+      const hit = activeWindows.find((w) => w && typeof w.url === 'string' && /^https?:/i.test(w.url));
+      if (hit) return hit.url;
+    }
+    return '';
+  }
+
+  function matchExternalChannel(channels = [], targetHost = '', userPrompt = '') {
+    const q = String(userPrompt || '').toLowerCase();
+    let best = null;
+    let bestScore = 0;
+    for (const ch of channels) {
+      if (!ch || !ch.id) continue;
+      let score = 0;
+      const hosts = Array.isArray(ch.hosts) ? ch.hosts : [];
+      if (targetHost && hosts.some((h) => targetHost === String(h).toLowerCase() || targetHost.endsWith('.' + String(h).toLowerCase()))) {
+        score += 6;
+      }
+      const keywords = Array.isArray(ch.keywords) ? ch.keywords : [];
+      if (q && keywords.some((kw) => kw && q.includes(String(kw).toLowerCase()))) {
+        score += 4;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = ch;
+      }
+    }
+    return bestScore > 0 ? best : null;
+  }
+
+  async function planRoute({
+    userPrompt = '',
+    activeUrl = '',
+    activeWindows = [],
+    budgetMs = PLAN_BUDGET_MS,
+  } = {}) {
+    const t0 = Date.now();
+    const routeId = makeRouteId();
+    const targetUrl = resolveTargetUrl(userPrompt, activeUrl, activeWindows);
+    const domain = extractHost(targetUrl);
+
+    // L1: Local verified Playbook (< 20ms, zero network)
+    if (playbookManager && typeof playbookManager.findL1Candidate === 'function') {
+      const l1 = playbookManager.findL1Candidate(targetUrl, userPrompt);
+      if (l1) {
+        const { complexity, silent } = scoreTaskComplexity({ userPrompt, l1Match: l1 });
+        return {
+          routeId,
+          channel: 'playbook',
+          targetRef: l1.id,
+          targetName: l1.name,
+          domain: domain || l1.host || '',
+          complexity,
+          authState: 'ready',
+          estimatedCost: 'free',
+          silent,
+          planLatencyMs: Math.max(0, Date.now() - t0),
+          fallbackChannel: 'web_builtin',
+        };
+      }
+    }
+
+    // L2: External native channel registry (MCP / CLI) with hard <= 1500ms timeout
+    const channels = typeof getExternalChannels === 'function' ? (getExternalChannels() || []) : [];
+    const l2Candidate = Array.isArray(channels) && channels.length
+      ? matchExternalChannel(channels, domain, userPrompt)
+      : null;
+
+    if (l2Candidate) {
+      const elapsed = Date.now() - t0;
+      const remaining = Math.max(0, Math.min(L2_PROBE_TIMEOUT_MS, Number(budgetMs) - elapsed));
+      let authState = String(l2Candidate.authState || 'ready');
+      let estimatedCost = String(l2Candidate.estimatedCost || 'free');
+      let probeTimedOut = false;
+
+      const probeFn = typeof l2Candidate.probe === 'function'
+        ? () => l2Candidate.probe({ targetUrl, userPrompt })
+        : (typeof probeExternalChannel === 'function' ? () => probeExternalChannel(l2Candidate, { targetUrl, userPrompt }) : null);
+
+      if (probeFn && remaining > 20) {
+        const pRes = await withHardTimeout(probeFn(), remaining);
+        if (pRes && pRes.__timedOut) {
+          probeTimedOut = true;
+        } else if (pRes && !pRes.__error) {
+          if (pRes.authState) authState = String(pRes.authState);
+          if (pRes.estimatedCost) estimatedCost = String(pRes.estimatedCost);
+        } else {
+          probeTimedOut = true;
+        }
+      }
+
+      if (!probeTimedOut && (Date.now() - t0) <= Number(budgetMs)) {
+        const merged = { ...l2Candidate, authState, estimatedCost };
+        const { complexity, silent } = scoreTaskComplexity({ userPrompt, l2Match: merged });
+        return {
+          routeId,
+          channel: l2Candidate.channel === 'cli' ? 'cli' : 'mcp',
+          targetRef: String(l2Candidate.id),
+          targetName: String(l2Candidate.name || l2Candidate.id),
+          domain,
+          complexity,
+          authState,
+          estimatedCost,
+          silent: authState === 'ready' && estimatedCost === 'free' ? silent : false,
+          planLatencyMs: Math.max(0, Date.now() - t0),
+          fallbackChannel: 'web_builtin',
+        };
+      }
+    }
+
+    // L3: Built-in Panvo Web automation fallback
+    const { complexity, silent } = scoreTaskComplexity({ userPrompt });
+    return {
+      routeId,
+      channel: 'web_builtin',
+      targetRef: '',
+      targetName: '',
+      domain,
+      complexity,
+      authState: 'ready',
+      estimatedCost: 'free',
+      silent,
+      planLatencyMs: Math.max(0, Date.now() - t0),
+      fallbackChannel: 'web_builtin',
+    };
+  }
+
+  function recordOutcome({
+    domain = '',
+    channel = 'web_builtin',
+    ok = true,
+    checkOutcome = 'verified',
+    durationMs = 0,
+    steps = 0,
+    takeover = false,
+  } = {}) {
+    const key = `${String(domain || '*').toLowerCase()}|${String(channel || 'web_builtin')}`;
+    let cur = domainStats.get(key);
+    if (!cur) {
+      cur = {
+        domain: String(domain || '*').toLowerCase(),
+        channel: String(channel || 'web_builtin'),
+        runs: 0,
+        verified: 0,
+        warnings: 0,
+        failed: 0,
+        takeovers: 0,
+        totalSteps: 0,
+        latencies: [],
+      };
+      domainStats.set(key, cur);
+    }
+    cur.runs += 1;
+    if (checkOutcome === 'verified' && ok) cur.verified += 1;
+    else if (checkOutcome === 'warning') cur.warnings += 1;
+    else cur.failed += 1;
+    if (takeover) cur.takeovers += 1;
+    cur.totalSteps += Math.max(0, Number(steps) || 0);
+    cur.latencies.push(Math.max(0, Number(durationMs) || 0));
+    if (cur.latencies.length > MAX_LATENCY_SAMPLES) cur.latencies.shift();
+  }
+
+  function getDomainStats(domain = '') {
+    const filter = String(domain || '').toLowerCase();
+    const out = [];
+    for (const cur of domainStats.values()) {
+      if (filter && cur.domain !== filter) continue;
+      const sorted = cur.latencies.slice().sort((a, b) => a - b);
+      out.push({
+        domain: cur.domain,
+        channel: cur.channel,
+        runs: cur.runs,
+        successRate: cur.runs ? Number((cur.verified / cur.runs).toFixed(3)) : 0,
+        avgSteps: cur.runs ? Number((cur.totalSteps / cur.runs).toFixed(1)) : 0,
+        p50Ms: percentile(sorted, 0.5),
+        p95Ms: percentile(sorted, 0.95),
+        takeoverRate: cur.runs ? Number((cur.takeovers / cur.runs).toFixed(3)) : 0,
+      });
+    }
+    return out;
+  }
+
+  return {
+    planRoute,
+    recordOutcome,
+    getDomainStats,
+  };
+}
+
+module.exports = {
+  PLAN_BUDGET_MS,
+  L2_PROBE_TIMEOUT_MS,
+  extractUrlsFromPrompt,
+  scoreTaskComplexity,
+  createAgentRouter,
+};

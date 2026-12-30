@@ -502,6 +502,11 @@ function initWindows(ctx) {
         wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(warnErr('nav', 'errorPage loadURL failed'));
       });
     };
+    // Raise listener ceiling on tab WebContents so concurrent executeJavaScript / waitForPageLoad
+    // listeners on did-stop-loading do not trigger MaxListenersExceededWarning.
+    if (typeof wc.setMaxListeners === 'function') {
+      try { wc.setMaxListeners(30); } catch {}
+    }
     wc.on('did-stop-loading', () => {
       clearLoadWatch();
       t.loading = false;

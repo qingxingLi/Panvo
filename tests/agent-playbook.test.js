@@ -158,3 +158,80 @@ test('agent-playbook: persistence (0600), matching, variable check, and permissi
     fs.rmSync(tmpFile, { force: true });
   }
 });
+
+test('agent-playbook: Check detects silent_noop, prevents successCount increment, auto-degrades after 2 failures, and recovers on verified replay', async () => {
+  const tmpFile = path.join(os.tmpdir(), `panvo-playbooks-check-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+  try {
+    const mgr = createPlaybookManager({ filePath: tmpFile });
+    const saved = mgr.savePlaybook({
+      name: 'Iframe Click Flow',
+      steps: [
+        { tool: 'browser_open', args: { url: HTTPS + 'editor.local/demo' } },
+        { tool: 'browser_click', args: { selector: '#missing-btn' } },
+      ],
+    });
+    assert.equal(saved.ok, true);
+
+    // 1st replay: click returns ok:true from MCP but domChanged:false & urlChanged:false -> silent_noop warning
+    const noopTool = async (tool) => {
+      if (tool === 'browser_open') return { content: [{ type: 'text', text: JSON.stringify({ winId: 12 }) }] };
+      return { content: [{ type: 'text', text: JSON.stringify({ clicked: true, pageChanges: { domChanged: false, urlChanged: false } }) }] };
+    };
+    const r1 = await mgr.replayPlaybook(saved.playbook.id, { callMcpTool: noopTool });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.checkOutcome, 'warning');
+    assert.equal(r1.warnings.length, 1);
+    assert.equal(r1.warnings[0].code, 'silent_noop');
+    assert.equal(r1.degraded, false);
+    assert.equal(mgr.listPlaybooks()[0].successCount, 0);
+    assert.equal(mgr.listPlaybooks()[0].failCount, 1);
+
+    // 2nd consecutive silent_noop -> auto-degrades the playbook
+    const r2 = await mgr.replayPlaybook(saved.playbook.id, { callMcpTool: noopTool });
+    assert.equal(r2.checkOutcome, 'warning');
+    assert.equal(r2.degraded, true);
+    assert.equal(mgr.listPlaybooks()[0].degraded, true);
+    assert.equal(mgr.findL1Candidate(HTTPS + 'editor.local/demo', 'iframe'), null);
+
+    // Verified replay recovers from degraded state and increments successCount
+    const goodTool = async (tool) => {
+      if (tool === 'browser_open') return { content: [{ type: 'text', text: JSON.stringify({ winId: 12 }) }] };
+      return { content: [{ type: 'text', text: JSON.stringify({ clicked: true, pageChanges: { domChanged: true, urlChanged: false } }) }] };
+    };
+    const r3 = await mgr.replayPlaybook(saved.playbook.id, { callMcpTool: goodTool });
+    assert.equal(r3.checkOutcome, 'verified');
+    assert.equal(r3.degraded, false);
+    assert.equal(mgr.listPlaybooks()[0].successCount, 1);
+    assert.equal(mgr.listPlaybooks()[0].consecutiveFailures, 0);
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
+});
+
+test('agent-playbook: autoDistillAndSave persists verified multi-step runs and promotes L1 candidates', () => {
+  const tmpFile = path.join(os.tmpdir(), `panvo-playbooks-auto-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+  try {
+    const mgr = createPlaybookManager({ filePath: tmpFile });
+    const toolSteps = [
+      { tool: 'browser_open', ok: true, args: { url: HTTPS + 'books.toscrape.com/catalogue/page-1.html' } },
+      { tool: 'browser_click', ok: true, args: { selector: '.next a' } },
+    ];
+    const first = mgr.autoDistillAndSave({ toolSteps, userPrompt: 'Browse books', runId: 'run_1' });
+    assert.equal(first.ok, true);
+    assert.equal(first.playbook.autoDistilled, true);
+    assert.equal(first.playbook.successCount, 1);
+    // Not yet L1 candidate until successCount >= 2
+    assert.equal(mgr.findL1Candidate(HTTPS + 'books.toscrape.com/catalogue/page-2.html', 'books'), null);
+
+    // 2nd verified run promotes it to L1 candidate
+    const second = mgr.autoDistillAndSave({ toolSteps, userPrompt: 'Browse books', runId: 'run_2' });
+    assert.equal(second.ok, true);
+    assert.equal(second.updated, true);
+    assert.equal(second.playbook.successCount, 2);
+    const l1 = mgr.findL1Candidate(HTTPS + 'books.toscrape.com/catalogue/page-3.html', 'books');
+    assert.ok(l1);
+    assert.equal(l1.id, second.playbook.id);
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
+});

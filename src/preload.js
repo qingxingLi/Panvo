@@ -222,6 +222,8 @@ contextBridge.exposeInMainWorld('api', {
   agentInstallSkillText: payload => ipcRenderer.invoke('agent:install-skill-text', payload),
   agentToggleSkill: (id, enabled) => ipcRenderer.invoke('agent:toggle-skill', id, Boolean(enabled)),
   agentDeleteSkill: id => ipcRenderer.invoke('agent:delete-skill', id),
+  agentListPlaybooks: () => ipcRenderer.invoke('agent:list-playbooks'),
+  agentDeletePlaybook: idOrName => ipcRenderer.invoke('agent:delete-playbook', idOrName),
   agentFeedCurrentPage: () => ipcRenderer.invoke('agent:feed-current-page'),
   agentListFeedablePages: () => ipcRenderer.invoke('agent:list-feedable-pages'),
   agentFeedPages: winIds => ipcRenderer.invoke('agent:feed-pages', winIds),

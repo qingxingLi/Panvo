@@ -1763,8 +1763,9 @@ function forceReleaseCdpInputIgnore(wcOrTab) {
   wc._panvoBypassSkipped = false;
   wc._panvoCdpIgnoreActive = false;
   if (wc.debugger?.isAttached?.()) {
-    const rawSend = wc.debugger._panvoOrigSendCommand || wc.debugger.sendCommand.bind(wc.debugger);
-    return Promise.resolve(rawSend('Input.setIgnoreInputEvents', { ignore: false })).catch(() => {});
+    const rawSend = wc.debugger._panvoOrigSendCommand
+      || (typeof wc.debugger.sendCommand === 'function' ? wc.debugger.sendCommand.bind(wc.debugger) : null);
+    if (rawSend) return Promise.resolve(rawSend('Input.setIgnoreInputEvents', { ignore: false })).catch(() => {});
   }
   return Promise.resolve();
 }
@@ -1847,12 +1848,15 @@ async function withAiCdpInputBypass(wcOrTab, fn, opts = {}) {
 
   let enabledIgnore = false;
   if (wc && wc._panvoWatchShield === true && !wc._panvoCdpIgnoreActive && wc.debugger?.isAttached?.()) {
-    const rawSend = wc.debugger._panvoOrigSendCommand || wc.debugger.sendCommand.bind(wc.debugger);
-    try {
-      await rawSend('Input.setIgnoreInputEvents', { ignore: true });
-      wc._panvoCdpIgnoreActive = true;
-      enabledIgnore = true;
-    } catch {}
+    const rawSend = wc.debugger._panvoOrigSendCommand
+      || (typeof wc.debugger.sendCommand === 'function' ? wc.debugger.sendCommand.bind(wc.debugger) : null);
+    if (rawSend) {
+      try {
+        await rawSend('Input.setIgnoreInputEvents', { ignore: true });
+        wc._panvoCdpIgnoreActive = true;
+        enabledIgnore = true;
+      } catch {}
+    }
   }
 
   try {
@@ -1861,8 +1865,9 @@ async function withAiCdpInputBypass(wcOrTab, fn, opts = {}) {
     if (enabledIgnore && wc) {
       wc._panvoCdpIgnoreActive = false;
       if (!wc.isDestroyed() && wc.debugger?.isAttached?.()) {
-        const rawSend = wc.debugger._panvoOrigSendCommand || wc.debugger.sendCommand.bind(wc.debugger);
-        Promise.resolve(rawSend('Input.setIgnoreInputEvents', { ignore: false })).catch(() => {});
+        const rawSend = wc.debugger._panvoOrigSendCommand
+          || (typeof wc.debugger.sendCommand === 'function' ? wc.debugger.sendCommand.bind(wc.debugger) : null);
+        if (rawSend) Promise.resolve(rawSend('Input.setIgnoreInputEvents', { ignore: false })).catch(() => {});
       }
     }
     if (wc && !wc.isDestroyed()) {

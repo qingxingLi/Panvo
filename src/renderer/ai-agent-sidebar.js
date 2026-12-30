@@ -440,6 +440,64 @@
     });
   }
 
+  function formatPdcaChannelLabel(ch) {
+    if (ch === 'playbook') return tr('agent.pdcaChannelPlaybook');
+    if (ch === 'mcp') return tr('agent.pdcaChannelMcp');
+    if (ch === 'cli') return tr('agent.pdcaChannelCli');
+    return tr('agent.pdcaChannelWeb');
+  }
+
+  function renderPdcaStrip(run) {
+    const host = getHost();
+    const el = host?.querySelector('#ag-pdca-strip');
+    if (!el) return;
+    const route = run?.pdcaRoute || run?.pdcaSummary?.route || null;
+    if (!route) {
+      el.style.display = 'none';
+      el.innerHTML = '';
+      return;
+    }
+    const chLabel = formatPdcaChannelLabel(route.channel);
+    if (run?.pdcaSummary) {
+      const outcome = run.pdcaSummary.checkOutcome;
+      const statusTxt = outcome === 'failed'
+        ? tr('agent.pdcaFailed')
+        : (outcome === 'warning' ? tr('agent.pdcaWarning') : tr('agent.pdcaVerified'));
+      el.style.display = 'flex';
+      el.innerHTML = `<span style="opacity:.85">${escHtml(tr('agent.pdcaSummaryLine', {
+        channel: chLabel,
+        ms: Math.max(1, Math.round(run.pdcaSummary.durationMs || 0)),
+        status: statusTxt,
+      }))}</span>`;
+      return;
+    }
+    if (route.silent && route.authState === 'ready' && route.estimatedCost === 'free') {
+      el.style.display = 'none';
+      el.innerHTML = '';
+      return;
+    }
+    const stage = run?.pdcaStage || 'plan';
+    const order = ['plan', 'do', 'check', 'action'];
+    const curIdx = order.indexOf(stage);
+    const labels = [tr('agent.pdcaPlan'), tr('agent.pdcaDo'), tr('agent.pdcaCheck'), tr('agent.pdcaAction')];
+    const pills = order.map((k, idx) => {
+      const active = idx === curIdx;
+      const done = idx < curIdx;
+      const style = active
+        ? 'font-weight:600;color:var(--accent,#6366f1);'
+        : (done ? 'opacity:.9;' : 'opacity:.45;');
+      return `<span style="${style}">${escHtml(labels[idx])}</span>`;
+    }).join('<span style="opacity:.35">→</span>');
+    let noticeHtml = '';
+    if (route.estimatedCost === 'paid' || route.authState === 'paid_required') {
+      noticeHtml = `<span style="color:#d97706">· ${escHtml(tr('agent.pdcaPaidNotice'))}</span>`;
+    } else if (route.authState === 'missing_auth') {
+      noticeHtml = `<span style="color:#d97706">· ${escHtml(tr('agent.pdcaAuthNotice'))}</span>`;
+    }
+    el.style.display = 'flex';
+    el.innerHTML = `<span>${escHtml(chLabel)}</span><span style="opacity:.35">·</span>${pills}${noticeHtml}`;
+  }
+
   function renderHeaderAndStatus() {
     const host = getHost();
     if (!host) return;
@@ -1437,10 +1495,37 @@
       return;
     }
     const run = findRunByEvent(ev);
+    if (ev.type === 'pdca_route') {
+      if (run) {
+        run.pdcaRoute = ev.route || null;
+        run.pdcaStage = 'plan';
+        run.pdcaSummary = null;
+        if (isRunVisible(run)) renderPdcaStrip(run);
+      }
+      return;
+    }
+    if (ev.type === 'pdca_summary') {
+      if (run) {
+        run.pdcaSummary = {
+          route: ev.route || run.pdcaRoute || null,
+          checkOutcome: ev.checkOutcome || 'verified',
+          durationMs: Number(ev.durationMs) || 0,
+          toolCallCount: Number(ev.toolCallCount) || 0,
+        };
+        run.pdcaStage = 'action';
+        if (isRunVisible(run)) renderPdcaStrip(run);
+      }
+      return;
+    }
     if (ev.type === 'start') {
       if (!run) return;
       if (ev.runId) run.runId = ev.runId;
       if (ev.sessionId) migrateRunSessionId(run, ev.sessionId);
+      if (ev.route) {
+        run.pdcaRoute = ev.route;
+        run.pdcaStage = 'plan';
+        run.pdcaSummary = null;
+      }
       if (!run.stopping) {
         run.running = true;
         if (isRunVisible(run)) {
@@ -1500,6 +1585,7 @@
       }
     } else if (ev.type === 'tool_start') {
       if (!run || !run.running || run.stopping) return;
+      run.pdcaStage = 'do';
       run.liveSteps.push({
         toolCallId: ev.toolCallId,
         name: ev.name,
@@ -1508,10 +1594,12 @@
       });
       if (isRunVisible(run)) {
         state.liveSteps = run.liveSteps;
+        renderPdcaStrip(run);
         updateStreamingBubble({ stepsChanged: true, textChanged: false });
       }
     } else if (ev.type === 'tool_end') {
       if (!run || !run.running || run.stopping) return;
+      run.pdcaStage = 'check';
       const hit = run.liveSteps.find(x => x.toolCallId === ev.toolCallId);
       if (hit) {
         hit.running = false;
@@ -1702,6 +1790,7 @@
                 <div class="ag-folder-pop" id="ag-folder-picker-pop"></div>
               </div>
             </div>
+            <div class="ag-pdca-strip" id="ag-pdca-strip" style="display:none;padding:4px 12px 2px;font-size:11px;color:var(--text-sec,rgba(128,128,128,0.85));align-items:center;gap:6px;flex-wrap:wrap;"></div>
             <div class="ag-queued-bar" id="ag-queued-bar"></div>
             <div class="ag-sender" style="position:relative;">
               <div class="ag-suggestion-pop" id="ag-slash-pop"></div>
