@@ -1487,8 +1487,6 @@ api.onMcpEvent?.(d=>{
     });
     card.querySelector('[data-tk-done]')?.addEventListener('click',async()=>{
       await api.mcpTakeoverDone(d.id,t('app.ai.takeoverDoneReason'),'completed').catch(()=>{});
-      const entry=findAiWin(d.winId);
-      if(entry&&!entry[1].aiPip&&entry[1].aiLocation!=='drawer')setAiPipMode(entry[1],true);
       card.remove();layoutViews();
       toast(t('app.ai.takeoverDoneToast'));
     });

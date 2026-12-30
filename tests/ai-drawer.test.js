@@ -1563,6 +1563,56 @@ test('Plan A+ native floating pill: zero guest DOM in takeover, cross-world disp
   assert.ok(pillDestroyed.some(d => d.id === 602 && d.opts?.clearState === true), 'drawer AI window must destroy native pill');
 });
 
+test('AI takeover/handback/auth-sync/click regressions: unblock all worlds & CDP ignore, keep expanded on handback & timeout, preserve takeover on auth rebind, and desktop DOM click fallback', async () => {
+  const museHud = require('../src/main/muse-hud');
+  const winMainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'windows.js'), 'utf8');
+  const ipcWinSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ipc-windows.js'), 'utf8');
+  const mcpSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'mcp.js'), 'utf8');
+
+  // 1. Auth sync rebind clears stale operating pill state and restores takeover HUD immediately
+  assert.ok(ipcWinSrc.includes('humanTakeover: !!(oldTab.humanTakeover || ctx.mcpManager?.hasPendingTakeover?.(id))'), 'rebindAiWindowSession must preserve takeover including pending takeover');
+  assert.ok(ipcWinSrc.includes("ctx.destroyAiHudPill?.(id, { clearState: true });\n  oldTab._closed = true;"), 'rebindAiWindowSession must clear stale pill state');
+  assert.ok(ipcWinSrc.includes('if (nextTab.humanTakeover) {\n    showMuseTakeoverHud(ctx, nextTab);'), 'rebindAiWindowSession must immediately restore takeover HUD');
+
+  // 2. Handback & idle takeover timeout keep expanded AI windows in place (no auto-shrink to PiP)
+  assert.ok(winMainSrc.includes("resolveTakeoverByWinId?.(id, 'User completed manual action.', 'completed', { keepExpanded: true })"), 'resume must pass keepExpanded:true');
+  assert.ok(!winMainSrc.includes("ctx.win.webContents.send('mcp-event', { type: 'ai-window-mode', winId: id, mode: 'pip' });"), 'resume must not auto-minimize expanded AI window to PiP');
+  assert.ok(!mcpSrc.includes("emitToRenderer({ type: 'ai-window-mode', winId: id, mode: 'pip' });"), 'mcp takeover timeout/notify must not desync-shrink expanded window to PiP');
+
+  // 3. Desktop browser_click has DOM/pointer fallback wrapped in withAiCdpInputBypass
+  assert.ok(mcpSrc.includes('return withAiCdpInputBypass(wc, async () => {'), 'triggerDomClickFallback must run under withAiCdpInputBypass');
+  assert.ok(mcpSrc.includes("new PointerEvent('pointerdown'"), 'triggerDomClickFallback must dispatch pointer/mouse sequence for modal widgets');
+
+  // 4. Takeover force-releases Input.setIgnoreInputEvents({ ignore: false }) and unblocks both isolated & main worlds
+  const sentCdp = [];
+  const isoCalls = [];
+  const mainCalls = [];
+  const fakeWc = {
+    isDestroyed: () => false,
+    isLoading: () => false,
+    _panvoCdpIgnoreActive: true,
+    debugger: {
+      isAttached: () => true,
+      sendCommand: async (m, p) => { sentCdp.push({ m, p }); },
+    },
+    executeJavaScriptInIsolatedWorld: async (_w, arr) => { isoCalls.push(String(arr?.[0]?.code || '')); },
+    executeJavaScript: async (code) => { mainCalls.push(String(code || '')); },
+    mainFrame: {
+      isDestroyed: () => false,
+      executeJavaScript: async (code) => { mainCalls.push(String(code || '')); },
+      framesInSubtree: [],
+    },
+  };
+  await museHud.forceReleaseCdpInputIgnore(fakeWc);
+  assert.equal(fakeWc._panvoCdpIgnoreActive, false);
+  assert.ok(sentCdp.some(c => c.m === 'Input.setIgnoreInputEvents' && c.p?.ignore === false), 'forceReleaseCdpInputIgnore must send Input.setIgnoreInputEvents({ ignore: false })');
+
+  museHud.syncAiPipWheelGuard({ aiManaged: true, humanTakeover: true, aiPip: false, view: { webContents: fakeWc } });
+  assert.ok(isoCalls.some(c => c.includes('const BLOCK = false;')), 'unblock must run in isolated world');
+  assert.ok(mainCalls.some(c => c.includes('const BLOCK = false;')), 'unblock must also run in main world');
+});
+
+
 
 
 

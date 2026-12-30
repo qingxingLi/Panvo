@@ -5,7 +5,7 @@ const fs = require('fs');
 const { sanitizePopHtml } = require('./utils');
 const { rootDomainOf } = require('../shared/site-key');
 const { AI_PARTITION } = require('./mcp');
-const { clearMuseHudTimer, withMuseHudHidden, syncMuseHudOnLoad } = require('./muse-hud');
+const { clearMuseHudTimer, withMuseHudHidden, syncMuseHudOnLoad, showMuseTakeoverHud, syncAiPipWheelGuard } = require('./muse-hud');
 const { isLocalCmdUrl, isLocalCmdLoopbackUrl } = require('./local-cmd');
 const { AUDIO_THROTTLE_GRACE_MS, isTabAudioProtected } = require('./tab-sleep');
 const logger = require('./logger');
@@ -56,7 +56,7 @@ function rebindAiWindowSession(ctx, id, nextPartition, targetUrl) {
     aiPip: !!oldTab.aiPip,
     aiLocation: oldTab.aiLocation,
     aiRendering: oldTab.aiRendering,
-    humanTakeover: !!oldTab.humanTakeover,
+    humanTakeover: !!(oldTab.humanTakeover || ctx.mcpManager?.hasPendingTakeover?.(id)),
     bounds: oldTab.bounds ? { ...oldTab.bounds } : null,
     visible: !!oldTab.visible,
     aiNormalZoom: oldTab.aiNormalZoom,
@@ -75,7 +75,7 @@ function rebindAiWindowSession(ctx, id, nextPartition, targetUrl) {
   clearTimeout(oldTab._bgSampleTimer);
   clearTimeout(oldTab._bgSampleTimer2);
   clearMuseHudTimer(oldTab);
-  ctx.destroyAiHudPill?.(id, { keepState: true });
+  ctx.destroyAiHudPill?.(id, { clearState: true });
   oldTab._closed = true;
   if (oldTab.wcId) ctx.winsByWcId?.delete?.(oldTab.wcId);
   try { if (oldWc.debugger?.isAttached?.()) oldWc.debugger.detach(); } catch {}
@@ -108,6 +108,12 @@ function rebindAiWindowSession(ctx, id, nextPartition, targetUrl) {
     nextTab.visible = true;
     try { nextTab.view.setVisible(true); } catch {}
     try { nextTab.view.webContents?.focus?.(); } catch {}
+  }
+  syncAiPipWheelGuard(nextTab);
+  if (nextTab.humanTakeover) {
+    showMuseTakeoverHud(ctx, nextTab);
+  } else {
+    syncMuseHudOnLoad(ctx, nextTab);
   }
   ctx.lastWinOrderKey = '';
   try { ctx.sendMain?.('relayout'); } catch {}

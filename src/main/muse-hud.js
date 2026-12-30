@@ -56,9 +56,8 @@ function execInHudWorld(wc, code) {
   return canUseMainFrame ? mainFrame.executeJavaScript(code).catch(() => {}) : Promise.resolve();
 }
 
-function disposeHudInAllWorlds(wc) {
+function execInAllWorlds(wc, code) {
   if (!wc || wc.isDestroyed()) return Promise.resolve();
-  const code = buildDisposeHudScript();
   const tasks = [execInHudWorld(wc, code)];
   const mainFrame = wc.mainFrame;
   const canUseMainFrame = mainFrame
@@ -69,7 +68,12 @@ function disposeHudInAllWorlds(wc) {
   return Promise.all(tasks);
 }
 
-function execInChildFrames(wc, code) {
+function disposeHudInAllWorlds(wc) {
+  if (!wc || wc.isDestroyed()) return Promise.resolve();
+  return execInAllWorlds(wc, buildDisposeHudScript());
+}
+
+function execInChildFrames(wc, code, allWorlds = false) {
   if (!wc || wc.isDestroyed()) return Promise.resolve();
   const mainFrame = wc.mainFrame;
   const frames = Array.isArray(mainFrame?.framesInSubtree) ? mainFrame.framesInSubtree : [];
@@ -84,6 +88,9 @@ function execInChildFrames(wc, code) {
           if (typeof frame.isDestroyed === 'function' && frame.isDestroyed()) return;
           if (typeof frame.executeJavaScript === 'function') return frame.executeJavaScript(code).catch(() => {});
         }));
+        if (allWorlds && typeof frame.executeJavaScript === 'function') {
+          tasks.push(frame.executeJavaScript(code).catch(() => {}));
+        }
       } else if (typeof frame.executeJavaScript === 'function') {
         tasks.push(frame.executeJavaScript(code).catch(() => {}));
       }
@@ -1531,6 +1538,7 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
   const hostChrome = opts.hostChrome !== false
     && Boolean(ctx?.win && !ctx.win.isDestroyed?.() && winId !== null);
   wc._panvoWatchShield = false;
+  forceReleaseCdpInputIgnore(wc);
   if (hostChrome) {
     // Takeover renders purely via native floating pill + host window border; dispose all guest-page HUD DOM.
     disposeHudInAllWorlds(wc);
@@ -1756,8 +1764,34 @@ function syncAiPipWheelGuard(t) {
       });
     }
   })();`;
-  execInHudWorld(wc, mainCode);
-  execInChildFrames(wc, childCode);
+  if (block) {
+    execInHudWorld(wc, mainCode);
+    execInChildFrames(wc, childCode);
+  } else {
+    // When unblocking (e.g. human takeover), clear both isolated & main worlds in all frames
+    // so no fallback listener or #__panvo_ai_pip_shield__ can ever block user clicks.
+    execInAllWorlds(wc, mainCode);
+    execInChildFrames(wc, childCode, true);
+  }
+}
+
+function forceReleaseCdpInputIgnore(wcOrTab) {
+  const wc = getWebContents(wcOrTab);
+  if (!wc) return Promise.resolve();
+  const pending = cdpBypassReleaseTimers.get(wc);
+  if (pending) {
+    clearTimeout(pending.timer);
+    cdpBypassReleaseTimers.delete(wc);
+  }
+  cdpInputBypassDepth.delete(wc);
+  cdpWheelBypassDepth.delete(wc);
+  wc._panvoBypassSkipped = false;
+  wc._panvoCdpIgnoreActive = false;
+  if (wc.debugger?.isAttached?.()) {
+    const rawSend = wc.debugger._panvoOrigSendCommand || wc.debugger.sendCommand.bind(wc.debugger);
+    return Promise.resolve(rawSend('Input.setIgnoreInputEvents', { ignore: false })).catch(() => {});
+  }
+  return Promise.resolve();
 }
 
 function setAiPipCdpWheelBypass(wcOrTab, allow, opts = {}) {
@@ -1799,6 +1833,7 @@ function setAiPipCdpWheelBypass(wcOrTab, allow, opts = {}) {
     const blocked = rootEl?.dataset?.panvoAiBlockInput != null ? rootEl.dataset.panvoAiBlockInput === '1' : !!window.__panvoAiPipBlockInput;
     if (s) s.style.pointerEvents = inputActive ? 'none' : (blocked ? 'auto' : 'none');
     const hud = document.getElementById(${JSON.stringify(HUD_ID)});
+    if (hud) hud.style.pointerEvents = inputActive ? 'none' : '';
     const st = hud && window.__panvoHudStore && window.__panvoHudStore.get(hud);
     const root = (st && st.shadow ? st.shadow : hud?.shadowRoot)?.querySelector('.root');
     if (root) root.classList.toggle('cdp-bypass', inputActive);
@@ -1808,8 +1843,8 @@ function setAiPipCdpWheelBypass(wcOrTab, allow, opts = {}) {
     window.__panvoAiPipAllowCdpWheel = ${nextWheelActive ? 'true' : 'false'};
   })();`;
   return Promise.all([
-    execInHudWorld(wc, mainCode),
-    execInChildFrames(wc, childCode),
+    execInAllWorlds(wc, mainCode),
+    execInChildFrames(wc, childCode, true),
   ]);
 }
 
@@ -2022,6 +2057,7 @@ module.exports = {
   syncAiPipInputGuard: syncAiPipWheelGuard,
   setAiPipCdpWheelBypass,
   setAiCdpInputBypass: setAiPipCdpWheelBypass,
+  forceReleaseCdpInputIgnore,
   withAiCdpInputBypass,
   syncMuseHudOnLoad,
   refreshAllMuseHuds,

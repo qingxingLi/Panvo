@@ -1913,7 +1913,7 @@ function createMcpManager(deps) {
     }
   }
 
-  function resolveTakeover(takeoverId, note = 'User completed manual action.', status = 'completed', errorReason = null) {
+  function resolveTakeover(takeoverId, note = 'User completed manual action.', status = 'completed', errorReason = null, opts = {}) {
     const item = pendingTakeovers.get(takeoverId);
     if (!item) return { ok: false, error: 'Takeover request not found or already resolved.' };
     clearTimeout(item.timer);
@@ -1925,7 +1925,8 @@ function createMcpManager(deps) {
     const liveTitle = (wc && !wc.isDestroyed() && typeof wc.getTitle === 'function' ? wc.getTitle() : '') || t?.title || '';
     const annotations = Array.isArray(t?.aiPendingAnnotations) ? t.aiPendingAnnotations.splice(0) : [];
     if (t) { t.humanTakeover = false; hideMuseHud(hudCtx, t); syncAiPipWheelGuard(t); touchAiWin(t); }
-    const returnToDrawer = (item.locationBeforeTakeover === 'drawer' || t?.aiReturnLocation === 'drawer') && t && !t._closed;
+    const returnToDrawer = !opts?.keepExpanded && (item.locationBeforeTakeover === 'drawer' || t?.aiReturnLocation === 'drawer') && t && !t._closed;
+    if (opts?.keepExpanded && t) t.aiReturnLocation = null;
     if (returnToDrawer) {
       t.aiPip = true;
       try { t.view?.setBorderRadius?.(11); } catch {}
@@ -1945,10 +1946,10 @@ function createMcpManager(deps) {
     return { ok: true, status: finalStatus, returnedToDrawer: !!returnToDrawer };
   }
 
-  function resolveTakeoverByWinId(winId, note = 'User completed manual action.', status = 'completed') {
+  function resolveTakeoverByWinId(winId, note = 'User completed manual action.', status = 'completed', opts = {}) {
     const numId = Number(winId);
     for (const [tid, item] of pendingTakeovers.entries()) {
-      if (item && Number(item.winId) === numId) return resolveTakeover(tid, note, status);
+      if (item && Number(item.winId) === numId) return resolveTakeover(tid, note, status, null, opts);
     }
     return { ok: false };
   }
@@ -2069,42 +2070,55 @@ function createMcpManager(deps) {
     const domRefId = targetMeta?.domRefId;
     const backendNodeId = targetMeta?.backendDOMNodeId;
     const sel = selector || targetMeta?.selector || '';
-    if (domRefId) {
-      const res = await cdpEval(wc, `(() => {
-        const el = document.querySelector('[data-panvo-ref=' + ${JSON.stringify(JSON.stringify(String(domRefId)))} + ']');
-        if (!el) return { ok: false };
-        try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
-        if (typeof el.click === 'function') { el.click(); return { ok: true, method: 'dom-ref' }; }
-        return { ok: false };
-      })()`, false, id, 2000).catch(() => null);
-      if (res?.ok) return res;
-    }
-    if (backendNodeId) {
-      try {
-        const dbg = await ensureDebugger(wc, id);
-        const resolved = await sendCdpWithTimeout(dbg, 'DOM.resolveNode', { backendNodeId }, 2000);
-        const objectId = resolved?.object?.objectId;
-        if (objectId) {
-          const called = await sendCdpWithTimeout(dbg, 'Runtime.callFunctionOn', {
-            objectId,
-            functionDeclaration: 'function() { try { this.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch {} if (typeof this.click === "function") { this.click(); return true; } return false; }',
-            returnByValue: true,
-          }, 2000);
-          if (called?.result?.value === true) return { ok: true, method: 'backend-node' };
-        }
-      } catch { /* fallback to selector */ }
-    }
-    if (sel) {
-      const res = await cdpEval(wc, `(() => {
-        const el = document.querySelector(${JSON.stringify(sel)});
-        if (!el) return { ok: false };
-        try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
-        if (typeof el.click === 'function') { el.click(); return { ok: true, method: 'selector' }; }
-        return { ok: false };
-      })()`, false, id, 2000).catch(() => null);
-      if (res?.ok) return res;
-    }
-    return { ok: false };
+    const fireSyntheticClickJs = `function(el) {
+      if (!el) return false;
+      try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
+      const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const common = { bubbles: true, cancelable: true, composed: true, view: el.ownerDocument?.defaultView || window, clientX: cx, clientY: cy, button: 0, buttons: 1 };
+      try { if (typeof PointerEvent === 'function') el.dispatchEvent(new PointerEvent('pointerdown', { ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch {}
+      try { el.dispatchEvent(new MouseEvent('mousedown', common)); } catch {}
+      try { if (typeof PointerEvent === 'function') el.dispatchEvent(new PointerEvent('pointerup', { ...common, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch {}
+      try { el.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 })); } catch {}
+      if (typeof el.click === 'function') { el.click(); return true; }
+      try { el.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0 })); return true; } catch {}
+      return false;
+    }`;
+    return withAiCdpInputBypass(wc, async () => {
+      if (domRefId) {
+        const res = await cdpEval(wc, `(() => {
+          const el = document.querySelector('[data-panvo-ref=' + ${JSON.stringify(JSON.stringify(String(domRefId)))} + ']');
+          if (!el) return { ok: false };
+          return { ok: (${fireSyntheticClickJs})(el), method: 'dom-ref' };
+        })()`, false, id, 2000).catch(() => null);
+        if (res?.ok) return res;
+      }
+      if (backendNodeId) {
+        try {
+          const dbg = await ensureDebugger(wc, id);
+          const resolved = await sendCdpWithTimeout(dbg, 'DOM.resolveNode', { backendNodeId }, 2000);
+          const objectId = resolved?.object?.objectId;
+          if (objectId) {
+            const called = await sendCdpWithTimeout(dbg, 'Runtime.callFunctionOn', {
+              objectId,
+              functionDeclaration: `function() { return (${fireSyntheticClickJs})(this); }`,
+              returnByValue: true,
+            }, 2000);
+            if (called?.result?.value === true) return { ok: true, method: 'backend-node' };
+          }
+        } catch { /* fallback to selector */ }
+      }
+      if (sel) {
+        const res = await cdpEval(wc, `(() => {
+          const el = document.querySelector(${JSON.stringify(sel)});
+          if (!el) return { ok: false };
+          return { ok: (${fireSyntheticClickJs})(el), method: 'selector' };
+        })()`, false, id, 2000).catch(() => null);
+        if (res?.ok) return res;
+      }
+      return { ok: false };
+    });
   }
 
   async function readScrollState(wc, id) {
@@ -3233,10 +3247,8 @@ function createMcpManager(deps) {
           if (clickStillNavigating && !pageChanges.urlChanged) {
             pageChanges.navigating = true;
           }
-          // 抽屉休眠窗口中隐藏 WebContentsView 可能静默吞掉鼠标事件，无遮挡且无任何页面变化时触发一次 DOM click 兜底
+          // 若 CDP 坐标点击在无遮挡目标上未产生任何 URL/DOM 变化（如弹窗/iframe 控件或前台鼠标竞争），触发一次绕过遮罩的 DOM/pointer 事件兜底
           if (
-            t?.aiLocation === 'drawer' &&
-            !t.aiRendering &&
             !navigatedSameWindow &&
             !occlusion?.occluded &&
             (args.button || 'left') === 'left' &&
@@ -4409,12 +4421,20 @@ function createMcpManager(deps) {
             const liveTitle = (curWc && !curWc.isDestroyed() && typeof curWc.getTitle === 'function' ? curWc.getTitle() : '') || cur?.title || '';
             const annotations = Array.isArray(cur?.aiPendingAnnotations) ? cur.aiPendingAnnotations.splice(0) : [];
             if (onTimeout === 'return') {
-              if (cur) { cur.humanTakeover = false; hideMuseHud(hudCtx, cur); syncAiPipWheelGuard(cur); touchAiWin(cur); }
+              if (cur) { cur.humanTakeover = false; touchAiWin(cur); }
               if (locationBeforeTakeover === 'drawer' && cur && !cur._closed) {
                 cur.aiPip = true;
+                hideMuseHud(hudCtx, cur);
+                syncAiPipWheelGuard(cur);
                 windowSurface.setLocation(id, 'drawer');
-              } else {
-                emitToRenderer({ type: 'ai-window-mode', winId: id, mode: 'pip' });
+              } else if (cur && !cur._closed) {
+                // Keep expanded desktop window in place instead of shrinking to PiP out-of-sync with main state
+                if (!cur.aiPip && cur.aiLocation !== 'drawer') {
+                  showMuseHud(hudCtx, cur, { actionKey: 'default', watchOnly: true, holdMs: 0 });
+                } else {
+                  hideMuseHud(hudCtx, cur);
+                }
+                syncAiPipWheelGuard(cur);
               }
             }
             closeTakeoverNotification(takeoverId);
@@ -4452,8 +4472,7 @@ function createMcpManager(deps) {
             reason,
             title: t.title || '',
             onReturnToAi: () => {
-              const r = resolveTakeover(takeoverId, '用户通过系统通知完成接管并交还控制权');
-              if (!r?.returnedToDrawer) emitToRenderer({ type: 'ai-window-mode', winId: id, mode: 'pip' });
+              resolveTakeover(takeoverId, '用户通过系统通知完成接管并交还控制权', 'completed', null, { keepExpanded: true });
             },
           });
           sendState();
@@ -5534,6 +5553,7 @@ function createMcpManager(deps) {
     deleteClient: auth.deleteClient,
     releaseWindowOwnership,
     transferWindowOwnership,
+    hasPendingTakeover,
     resolveTakeover,
     resolveTakeoverByWinId,
     cancelTakeover: (id, note) => resolveTakeover(id, note || 'User cancelled takeover.', 'cancelled'),

@@ -8,7 +8,7 @@ const { AI_PARTITION } = require('./mcp');
 const { sanitizePopHtml } = require('./utils');
 const { normHostOf, rootDomainOf } = require('../shared/site-key');
 const { CMD_HOST, getLocalCmdBootTag, getLocalCmdBootAt, getLocalCmdPort, isLocalCmdUrl, isLocalCmdLoopbackUrl, getLocalCmdRedirectUrl, startLocalCmdServer } = require('./local-cmd');
-const { showMuseHud, showMuseTakeoverHud, hideMuseHud, flashMuseHudHint, syncAiPipWheelGuard, isCdpInputActive, syncMuseHudOnLoad, refreshAllMuseHuds, clearMuseHudTimer, getMuseAvatarDataUrl, resolveAvatarByKey } = require('./muse-hud');
+const { showMuseHud, showMuseTakeoverHud, hideMuseHud, flashMuseHudHint, syncAiPipWheelGuard, forceReleaseCdpInputIgnore, isCdpInputActive, syncMuseHudOnLoad, refreshAllMuseHuds, clearMuseHudTimer, getMuseAvatarDataUrl, resolveAvatarByKey } = require('./muse-hud');
 const logger = require('./logger');
 const { initWinFit } = require('./win-fit');
 const { initMuseDrawer, createMuseUnreadTracker, diffMuseAppendedMessages } = require('./muse-drawer');
@@ -794,12 +794,17 @@ function initWindows(ctx) {
       if (!t._museHudNonce || !hudNonce || hudNonce !== t._museHudNonce) return;
       if (hudAct === 'takeover') {
         if (t.humanTakeover) {
+          Promise.resolve(forceReleaseCdpInputIgnore(wc)).finally(() => {
+            try { if (wc && !wc.isDestroyed() && wc.debugger?.isAttached?.()) wc.debugger.detach(); } catch {}
+          });
           showMuseTakeoverHud(ctx, t);
           return;
         }
         t.humanTakeover = true;
         syncAiPipWheelGuard(t);
-        try { if (wc.debugger?.isAttached?.()) wc.debugger.detach(); } catch {}
+        Promise.resolve(forceReleaseCdpInputIgnore(wc)).finally(() => {
+          try { if (wc && !wc.isDestroyed() && wc.debugger?.isAttached?.()) wc.debugger.detach(); } catch {}
+        });
         if (t.aiManaged && t.aiPip) {
           try { ctx.mcpManager?.setAiWindowMode?.(id, 'normal', true); } catch {}
         }
@@ -815,10 +820,10 @@ function initWindows(ctx) {
       }
       if (hudAct === 'resume') {
         t.humanTakeover = false;
+        t.aiReturnLocation = null;
         let res = null;
-        try { res = ctx.mcpManager?.resolveTakeoverByWinId?.(id, 'User completed manual action.', 'completed'); } catch {}
+        try { res = ctx.mcpManager?.resolveTakeoverByWinId?.(id, 'User completed manual action.', 'completed', { keepExpanded: true }); } catch {}
         try { ctx.aiAlertOverlay?.dismissForWin?.(id); } catch {}
-        hideMuseHud(ctx, t);
         if (!t.aiOwnerClientId || t.aiOwnerClientId === 'panvo_agent') {
           try { ctx.panvoAgent?.notifyManualTakeoverCompleted?.({ winId: id, title: t.title || '', url: t.url || '' }); } catch {}
         }
@@ -828,22 +833,13 @@ function initWindows(ctx) {
           }
           ctx.win.webContents.send('mcp-event', { type: 'ai-takeover-state', winId: id, active: false });
         }
-        if (t.aiManaged && !t.aiPip && !res?.returnedToDrawer) {
-          if (t.aiReturnLocation === 'drawer') {
-            t.aiPip = true;
-            t.aiReturnLocation = null;
-            syncAiPipWheelGuard(t);
-            try { ctx.mcpManager?.windowSurface?.setLocation?.(id, 'drawer'); } catch {}
-          } else {
-            t.aiPip = true;
-            syncAiPipWheelGuard(t);
-            if (ctx.win && !ctx.win.isDestroyed()) {
-              ctx.win.webContents.send('mcp-event', { type: 'ai-window-mode', winId: id, mode: 'pip' });
-            }
-          }
+        // Keep expanded AI window in place after handback (do not auto-minimize to PiP/drawer)
+        if (t.aiManaged && !t.aiPip && t.aiLocation !== 'drawer') {
+          showMuseHud(ctx, t, { actionKey: 'default', watchOnly: true, holdMs: 0 });
         } else {
-          syncAiPipWheelGuard(t);
+          hideMuseHud(ctx, t);
         }
+        syncAiPipWheelGuard(t);
         try { t.view?.setBorderRadius?.(t.aiPip ? 11 : 12); } catch {}
       }
     };
