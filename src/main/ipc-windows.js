@@ -5,7 +5,7 @@ const fs = require('fs');
 const { sanitizePopHtml } = require('./utils');
 const { rootDomainOf } = require('../shared/site-key');
 const { AI_PARTITION } = require('./mcp');
-const { clearMuseHudTimer } = require('./muse-hud');
+const { clearMuseHudTimer, withMuseHudHidden, syncMuseHudOnLoad } = require('./muse-hud');
 const { isLocalCmdUrl, isLocalCmdLoopbackUrl } = require('./local-cmd');
 const { AUDIO_THROTTLE_GRACE_MS, isTabAudioProtected } = require('./tab-sleep');
 const logger = require('./logger');
@@ -340,6 +340,7 @@ function registerWindowsIpc(ctx) {
           if (t.visible) t.lastActiveAt = now;
           t._hiddenAt = now;
           t._lastMouseDownAt = 0;
+          t._offscreenPrewarm = false;
           t.view.setVisible(false);
           t.visible = false;
           if (detach && ctx.win && !ctx.win.isDestroyed()) {
@@ -549,7 +550,8 @@ function registerWindowsIpc(ctx) {
     if (t.aiManaged && t.aiLocation === 'drawer') {
       if (ctx.mcpManager?.windowSurface?.getWakeCount(id) > 0) return;
       if (ctx.linkPreviewOwnerId === id) ctx.hideLinkPreview?.(true, id);
-      if (t.visible) {
+      if (t.visible || t._offscreenPrewarm) {
+        t._offscreenPrewarm = false;
         try { t.view.setVisible(false); } catch {}
         t.visible = false;
       }
@@ -560,11 +562,12 @@ function registerWindowsIpc(ctx) {
       if (ctx.viewsHidden && ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
         ctx.closeUnpinnedExtPopup?.();
       }
-      if (t.visible) {
+      if (t.visible || t._offscreenPrewarm) {
         const now = Date.now();
         t.lastActiveAt = now;
         t._hiddenAt = now;
         t._lastMouseDownAt = 0;
+        t._offscreenPrewarm = false;
         t.view.setVisible(false);
         t.visible = false;
         // Keep recently hidden views warm briefly for Alt+Tab/Cmd+Tab switching, then throttle to save CPU/GPU.
@@ -580,19 +583,21 @@ function registerWindowsIpc(ctx) {
       ctx.applyInstantFit(t, nb.width);
     }
     const wasHidden = !t.visible;
-    if (wasHidden) {
-      ctx.cancelBgThrottle?.(t);
-      t.lastActiveAt = Date.now();
-      t.view.setVisible(true);
-      t.visible = true;
-      try { t.view.webContents.setBackgroundThrottling(false); } catch {}
-    }
-    if (wasHidden || !ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
+    const wasPrewarmed = !!t._offscreenPrewarm;
+    if (wasPrewarmed) t._offscreenPrewarm = false;
+    if (wasHidden || wasPrewarmed || !ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
       t.view.setBounds(nb);
       t.bounds = nb;
       if (ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
         ctx.followExtPopupBounds?.(id, nb);
       }
+    }
+    if (wasHidden) {
+      ctx.cancelBgThrottle?.(t);
+      t.lastActiveAt = Date.now();
+      if (!wasPrewarmed) t.view.setVisible(true);
+      t.visible = true;
+      try { t.view.webContents.setBackgroundThrottling(false); } catch {}
     }
     if (t.aiManaged) {
       const wc = t.view.webContents;
@@ -632,6 +637,7 @@ function registerWindowsIpc(ctx) {
         } catch {}
         if (wasHidden) {
           wc.executeJavaScript('try{window.dispatchEvent(new Event("resize"))}catch{}').catch(() => {});
+          syncMuseHudOnLoad(ctx, t);
         }
         clearTimeout(t.fitTimer);
         t.fitTimer = setTimeout(() => ctx.applyAutoFit(t), wasHidden ? 120 : 280);
@@ -1117,7 +1123,9 @@ function registerWindowsIpc(ctx) {
     if (fast && _captureActive >= _captureMax) return '';
     _captureActive++;
     try {
-      let img = await t.view.webContents.capturePage();
+      let img = t.aiManaged
+        ? await withMuseHudHidden(t, () => t.view.webContents.capturePage())
+        : await t.view.webContents.capturePage();
       if (img.isEmpty()) return '';
       if (fast) {
         const sz = img.getSize();

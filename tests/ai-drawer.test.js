@@ -1002,6 +1002,47 @@ test('Regression 16: AI window expand/collapse animations freeze overlapped fore
   const setPipBlock = winSrc.slice(setPipStart, setPipStart + 5800);
   assert.ok(setPipBlock.includes('freezeOverlappedWebViews'), 'setAiPipMode shrink must freeze overlapped foreground WebContentsViews');
   assert.ok(setPipBlock.includes('api.capture(W.id'), 'setAiPipMode shrink must capture fresh thumbnail before hiding WebContentsView');
+
+  // Top-left PiP-sized HUD flash guard: setAiWindowMode must apply bounds + zoom BEFORE mounting HUD,
+  // and muse-hud must hide normal-mode HUD until viewport resize commits.
+  const mcpSrc = fs.readFileSync(path.join(__dirname, '../src/main/mcp.js'), 'utf8');
+  const setModeStart = mcpSrc.indexOf('function setAiWindowMode(');
+  const setModeBlock = mcpSrc.slice(setModeStart, mcpSrc.indexOf("emitToRenderer({ type: 'ai-window-mode'", setModeStart));
+  const setBoundsIdx = setModeBlock.indexOf('t.view.setBounds(nb)');
+  const setZoomIdx = setModeBlock.indexOf('wc.setZoomFactor(targetZoom)');
+  const showHudIdx = setModeBlock.indexOf('showMuseHud(hudCtx, t,');
+  assert.ok(setBoundsIdx > 0 && setZoomIdx > setBoundsIdx && showHudIdx > setZoomIdx, 'setAiWindowMode(fromRenderer) must apply setBounds and setZoomFactor BEFORE mounting normal HUD');
+
+  const hudSrc = fs.readFileSync(path.join(__dirname, '../src/main/muse-hud.js'), 'utf8');
+  assert.ok(hudSrc.includes('@media (max-width: 459px), (max-height: 299px)') && hudSrc.includes('.root { display: none !important; }'), 'muse-hud.js must hide HUD via CSS media query on PiP-sized viewports');
+  assert.ok(hudSrc.includes('animation: 220ms ease-out both panvoHudEnter') && hudSrc.includes('A 16 16 0 0 0 0 1 Z'), 'muse-hud.js must use Muse-style CSS enter keyframes and tangent SVG ear fillets');
+  assert.ok(hudSrc.includes('if (t && t.aiManaged && t.visible === false) return;'), 'muse-hud.js must defer HUD injection while AI WebContentsView is hidden during expand animation');
+  assert.ok(!mcpSrc.includes('withMuseHudHidden(wc, () => captureAxSnapshot'), 'mcp.js must not hide/blink HUD during captureAxSnapshot');
+
+  // PiP mode must never mount HUD; win:capture must hide HUD before capturing shrink/minimize thumbnails.
+  const museHud = require('../src/main/muse-hud');
+  const pipScripts = [];
+  const pipTab = {
+    aiManaged: true,
+    aiPip: true,
+    humanTakeover: false,
+    aiOwnerClientId: 'panvo_agent',
+    aiOwnerClientName: 'Panvo AI',
+    view: {
+      webContents: {
+        isDestroyed: () => false,
+        executeJavaScript: async (code) => { pipScripts.push(String(code || '')); },
+        mainFrame: { framesInSubtree: [] },
+      },
+    },
+  };
+  museHud.showMuseHud({ store: { settings: { language: 'zh-CN' } } }, pipTab, { actionKey: 'click', detail: '测试' });
+  assert.equal(pipTab._museHudState.actionKey, 'click', 'showMuseHud must still record state for later normal-mode expansion');
+  assert.ok(pipScripts.some(s => s.includes('el.remove()')), 'showMuseHud in PiP mode must remove any stale HUD instead of injecting');
+  assert.ok(!pipScripts.some(s => s.includes('attachShadow')), 'showMuseHud in PiP mode must never mount HUD shadow DOM');
+
+  const ipcSrc = fs.readFileSync(path.join(__dirname, '../src/main/ipc-windows.js'), 'utf8');
+  assert.ok(ipcSrc.includes('withMuseHudHidden(t, () => t.view.webContents.capturePage())'), 'win:capture must wrap capturePage with withMuseHudHidden for AI windows');
 });
 
 test('Regression 17: Windows floating orb drag skips focus bounce while dragging/pointer-down and prevents transient blur/lostpointercapture from falsely opening panel', () => {
@@ -1024,4 +1065,339 @@ test('Regression 17: Windows floating orb drag skips focus bounce while dragging
   assert.ok(dockOrbJs.includes('if (slot.orbDragOrigin || slot.orbPointerDown) return;'), 'ai-assistant-dock.js focus handler must skip bounce during active drag or pointerDown');
   assert.ok(dockOrbJs.includes('panvo-asst://orb-drag-end?cancel=1'), 'ai-assistant-dock.js HTML must distinguish cancelled drag from click');
 });
+
+test('Regression 18: AI HUD takeover remains functional after capturePage race, background-idle unhide, and restart-restored windows', async () => {
+  const museHud = require('../src/main/muse-hud');
+  const scripts = [];
+  const tab = {
+    aiManaged: true,
+    aiPip: false,
+    humanTakeover: false,
+    aiOwnerClientId: 'panvo_agent',
+    aiOwnerClientName: 'Panvo AI',
+    bounds: { x: 0, y: 0, width: 1000, height: 700 },
+    view: {
+      webContents: {
+        isDestroyed: () => false,
+        executeJavaScript: async (code) => { scripts.push(String(code || '')); },
+        mainFrame: { framesInSubtree: [] },
+      },
+    },
+  };
+  const ctx = { store: { settings: { language: 'zh-CN' } } };
+  let releaseCapture;
+  const captureGate = new Promise(resolve => { releaseCapture = resolve; });
+  const hiddenPromise = museHud.withMuseHudHidden(tab, async () => {
+    // Simulate expand calling showMuseHud while win:capture still holds hudHiddenDepth > 0
+    museHud.showMuseHud(ctx, tab, { actionKey: 'default', watchOnly: true, holdMs: 0 });
+    assert.equal(tab._museHudNonce, undefined, 'showMuseHud must defer mount while withMuseHudHidden is active');
+    await captureGate;
+    return 'captured';
+  });
+  await new Promise(r => setTimeout(r, 10));
+  releaseCapture();
+  const res = await hiddenPromise;
+  assert.equal(res, 'captured');
+  assert.ok(tab._museHudNonce && typeof tab._museHudNonce === 'string', 'withMuseHudHidden finally must replay deferred HUD sync and allocate a valid takeover nonce');
+  assert.ok(scripts.some(s => s.includes(tab._museHudNonce) && s.includes('attachShadow')), 'replayed HUD script must inject matching nonce for takeover button');
+
+  const ipcSrc = fs.readFileSync(path.join(__dirname, '../src/main/ipc-windows.js'), 'utf8');
+  assert.ok(ipcSrc.includes('syncMuseHudOnLoad(ctx, t);'), 'win:bounds unhide must re-sync HUD and nonce for expanded AI windows');
+
+  const surfSrc = fs.readFileSync(path.join(__dirname, '../src/main/window-surface.js'), 'utf8');
+  assert.ok(surfSrc.includes("profileId: t.profileId || '',"), 'snapshotActiveAiWindows must persist profileId');
+
+  const mcpSrc = fs.readFileSync(path.join(__dirname, '../src/main/mcp.js'), 'utf8');
+  assert.ok(mcpSrc.includes("profileId: t.profileId || '',"), 'persistSavedAiWindows must persist profileId');
+  assert.ok(mcpSrc.includes("createWin(targetUrl, null, null, false, item.profileId || '',"), 'restored AI windows must pass saved profileId to createWin');
+  assert.ok((mcpSrc.match(/ownerClientId/g) || []).length >= 4, 'ai-window-opened events must preserve ownerClientId');
+});
+
+test('Regression 19: Muse Phase 1+2 HUD upgrades — click-anywhere takeover, cursor-following hint pill, Top-Layer popover, virtual AI cursor + 4x4 hole, and automatic CDP cursor/input-isolation hook', async () => {
+  const museHud = require('../src/main/muse-hud');
+  const hudSrc = fs.readFileSync(path.join(__dirname, '../src/main/muse-hud.js'), 'utf8');
+  const winSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
+
+  // 1. Phase 1 static checks: Top-Layer popover, smooth 0.52s morph & glow, hint pill, click-anywhere takeover, Escape + flashMuseHudHint
+  assert.ok(hudSrc.includes("host.setAttribute('popover', 'manual')") && hudSrc.includes('el.showPopover()'), 'HUD must mount on Top-Layer using popover=manual');
+  assert.ok(hudSrc.includes('new MutationObserver(') && hudSrc.includes('dialog:modal'), 'HUD must self-heal via MutationObserver and support dialog:modal');
+  assert.ok(hudSrc.includes('--morph: .52s;') && hudSrc.includes('--glow: drop-shadow('), 'HUD must use smooth 0.52s morph and dynamic accent glow');
+  assert.ok(hudSrc.includes("hint: '点击接管控制权'") && hudSrc.includes("hint: 'Click to take control'"), 'HUD must provide trilingual hint text');
+  assert.ok(hudSrc.includes('triggerTakeoverFromShield') && hudSrc.includes('classifyShieldPoint'), 'HUD shield must support click-anywhere takeover with notch/edge exclusion');
+  assert.ok(winSrc.includes('flashMuseHudHint') && winSrc.includes("k === 'escape' && !input.meta && !input.control && !input.alt && !input.shift && t._museHudNonce"), 'windows.js before-input-event must support Escape takeover and keyDown hint flash');
+
+  // 2. Phase 2 static checks: Muse virtual cursor SVG + 4x4px evenodd shield hole-punching
+  assert.ok(hudSrc.includes('M1.5 1.5L1.5 18.6L6.1 14.5L9.1 21.1L12.1 19.8L9.2 13.3L15.2 13.3Z'), 'HUD must include Muse virtual cursor SVG path');
+  assert.ok(hudSrc.includes('panvoCursorEnter') && hudSrc.includes('polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0,'), 'HUD must include cursor enter animation and 4x4px evenodd shield hole');
+
+  // 3. Behavioral test: withAiCdpInputBypass + installDebuggerCursorHook forwards mouse events to HUD setPointer and brackets Input.setIgnoreInputEvents
+  const hudExecs = [];
+  const cdpCalls = [];
+  const fakeWc = {
+    _panvoWatchShield: true,
+    _panvoPipGuarded: true,
+    isDestroyed: () => false,
+    executeJavaScriptInIsolatedWorld: async (_w, arr) => { hudExecs.push(String(arr?.[0]?.code || '')); },
+    executeJavaScript: async (code) => { hudExecs.push(String(code || '')); },
+    mainFrame: { framesInSubtree: [] },
+    debugger: {
+      isAttached: () => true,
+      sendCommand: async (method, params) => {
+        cdpCalls.push({ method, params });
+        return { ok: true };
+      },
+    },
+  };
+
+  await museHud.withAiCdpInputBypass(fakeWc, async () => {
+    await fakeWc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: 320, y: 240, button: 'left' });
+    await fakeWc.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 320, y: 240, button: 'left' });
+  });
+
+  // Verify Input.setIgnoreInputEvents lifecycle: true -> false (for press) -> true -> false (for release) -> true -> false (finally)
+  const ignoreEvents = cdpCalls.filter(c => c.method === 'Input.setIgnoreInputEvents').map(c => c.params.ignore);
+  assert.equal(ignoreEvents[0], true, 'withAiCdpInputBypass must enable Input.setIgnoreInputEvents on watch-shielded window');
+  assert.equal(ignoreEvents[ignoreEvents.length - 1], false, 'withAiCdpInputBypass must restore Input.setIgnoreInputEvents=false on exit');
+  assert.equal(fakeWc._panvoCdpIgnoreActive, false, '_panvoCdpIgnoreActive must be false after bypass completes');
+
+  // Verify virtual cursor pointer events were pushed to HUD isolated world
+  assert.ok(hudExecs.some(c => c.includes('st.setPointer') && c.includes('"kind":"down"') && c.includes('"x":320')), 'mousePressed must push down pointer event to virtual cursor');
+  assert.ok(hudExecs.some(c => c.includes('st.setPointer') && c.includes('"kind":"up"') && c.includes('"y":240')), 'mouseReleased must push up pointer event to virtual cursor');
+});
+
+test('Regression 20: Google Sheets / Canvas editor fixes — real clipboard paste with backup/restore, key-sequence typing on canvas_proxy, re-entrant batch focus preservation, and post-write verification', async () => {
+  const electron = require('electron');
+  const prevClipboard = electron.clipboard;
+  let clipText = 'user-original-clip';
+  const clipLog = [];
+  electron.clipboard = {
+    readText: () => clipText,
+    readHTML: () => '',
+    readRTF: () => '',
+    readImage: () => ({ isEmpty: () => true }),
+    writeText: (t) => { clipLog.push({ op: 'writeText', text: t }); clipText = String(t); },
+    write: (data) => { clipLog.push({ op: 'write', data }); clipText = String(data?.text || ''); },
+    clear: () => { clipLog.push({ op: 'clear' }); clipText = ''; },
+  };
+  delete require.cache[require.resolve('../src/main/mcp')];
+  const { createMcpManager: createFreshMcp } = require('../src/main/mcp');
+
+  try {
+    const fakeStore = {
+      settings: {
+        mcp: {
+          enabled: true,
+          port: 19531,
+          token: 'panvo_sheets_test_token_1234567890',
+          allowEval: false,
+          defaultWindowLocation: 'desktop',
+          savedAiWindows: [],
+          activeAiWindows: [],
+        },
+      },
+    };
+    const wins = new Map();
+    let mainWinFocusCalls = 0;
+    const cdpLog = [];
+    let editorMode = 'canvas_proxy';
+    let formulaText = '';
+    let inputVal = 'unchanged';
+    let aiFocused = false;
+
+    const fakeMainWin = {
+      isDestroyed: () => false,
+      isFocused: () => true,
+      isMinimized: () => false,
+      getContentBounds: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      contentView: { addChildView: () => {}, removeChildView: () => {} },
+      webContents: {
+        isDestroyed: () => false,
+        isFocused: () => !aiFocused,
+        send: () => {},
+        focus: () => { mainWinFocusCalls += 1; aiFocused = false; },
+      },
+    };
+
+    const mcp = createFreshMcp({
+      app: { getVersion: () => '1.0.13' },
+      wins,
+      getMainWin: () => fakeMainWin,
+      getStore: () => fakeStore,
+      saveStore: () => {},
+      raiseSystemOverlays: () => {},
+      createWin: (url) => {
+        const id = 888;
+        const wc = {
+          id,
+          isDestroyed: () => !wins.has(id),
+          isFocused: () => aiFocused,
+          getURL: () => url,
+          getTitle: () => '质量年度总结报告模板 - Sheets',
+          getZoomFactor: () => 1,
+          setZoomFactor: () => {},
+          setBackgroundThrottling: () => {},
+          loadURL: async () => {},
+          executeJavaScript: async () => ({ ok: true }),
+          on: () => {},
+          once: () => {},
+          removeListener: () => {},
+          debugger: {
+            isAttached: () => true,
+            attach: () => {},
+            detach: () => {},
+            on: () => {},
+            sendCommand: async (method, params) => {
+              cdpLog.push({ method, params, focusCallsSoFar: mainWinFocusCalls });
+              if (method === 'Input.dispatchMouseEvent' && params?.type === 'mousePressed') {
+                aiFocused = true;
+              }
+              if (method === 'Input.dispatchKeyEvent' && params?.type === 'keyDown' && params?.text) {
+                formulaText += params.text;
+              }
+              if (method === 'Input.dispatchKeyEvent' && params?.commands?.includes('paste')) {
+                formulaText = clipText;
+              }
+              if (method === 'Runtime.evaluate') {
+                const expr = String(params?.expression || '');
+                if (expr.includes('hasDocsProxy')) {
+                  if (editorMode === 'canvas_proxy') {
+                    return { result: { value: { kind: 'canvas_proxy', value: '', len: 0, formulaText, hasLargeCanvas: true } } };
+                  }
+                  return { result: { value: { kind: 'input', value: inputVal, len: inputVal.length, formulaText: null, hasLargeCanvas: false } } };
+                }
+                return { result: { value: { ok: true } } };
+              }
+              return {};
+            },
+          },
+        };
+        wins.set(id, {
+          id,
+          aiManaged: true,
+          aiPip: false,
+          humanTakeover: false,
+          url,
+          title: 'Sheets',
+          bounds: { x: 0, y: 0, width: 1200, height: 800 },
+          view: { webContents: wc, setBounds: () => {}, getBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }), setVisible: () => {} },
+        });
+        return id;
+      },
+      closeWin: (id) => wins.delete(id),
+      normalizeInput: s => s,
+      sendState: () => {},
+    });
+
+    const bot = mcp.addClient({ name: 'SheetsBot', scopes: ['read', 'interact'] });
+    const ctx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${bot.client.token}` } });
+    await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: 'browser_open', arguments: { url: HTTPS + 'sheets.local/test', alias: 'sheets', waitForLoad: false } },
+    }, ctx);
+
+    // 1. Real clipboard paste for TSV + backup/restore user clipboard
+    cdpLog.length = 0;
+    const pasteRes = await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: { name: 'browser_paste', arguments: { winId: 888, text: '指标\tQ1\n良率\t99.5%' } },
+    }, ctx);
+    const pasteOut = JSON.parse(pasteRes.result.content[0].text);
+    assert.equal(pasteOut.pasted, true);
+    assert.equal(pasteOut.method, 'clipboard_paste');
+    assert.equal(pasteOut.verified, true);
+    assert.ok(cdpLog.some(c => c.method === 'Input.dispatchKeyEvent' && c.params?.commands?.includes('paste')), 'browser_paste must dispatch native paste key command');
+    assert.equal(clipText, 'user-original-clip', 'user clipboard must be restored after browser_paste');
+
+    // 2. Canvas/Sheets batch: click -> type -> Tab -> type -> Enter keeps continuous focus & uses real keyDown/keyUp
+    cdpLog.length = 0;
+    formulaText = '';
+    mainWinFocusCalls = 0;
+    const batchRes = await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 3, method: 'tools/call',
+      params: {
+        name: 'browser_batch',
+        arguments: {
+          winId: 888,
+          stepDelayMs: 0,
+          steps: [
+            { action: 'click', x: 180, y: 260 },
+            { action: 'type', text: '季度' },
+            { action: 'key', key: 'Tab' },
+            { action: 'type', text: 'Q1' },
+            { action: 'key', key: 'Enter' },
+          ],
+        },
+      },
+    }, ctx);
+    const batchOut = JSON.parse(batchRes.result.content[0].text);
+    assert.equal(batchOut.ok, true);
+    assert.equal(batchOut.results[1].method, 'key_sequence', 'canvas_proxy typing must use real key_sequence');
+    assert.equal(batchOut.results[1].verified, true);
+    const typedKeys = cdpLog.filter(c => c.method === 'Input.dispatchKeyEvent' && c.params?.type === 'keyDown' && c.params?.text).map(c => c.params.text);
+    assert.ok(typedKeys.includes('季') && typedKeys.includes('度') && typedKeys.includes('Q') && typedKeys.includes('1'));
+    // Every CDP event inside the batch must have run BEFORE mainWinFocusCalls incremented
+    assert.ok(cdpLog.every(c => c.focusCallsSoFar === 0), 'withAiFocusPreserved must NOT steal focus away between batch steps');
+    assert.equal(mainWinFocusCalls, 1, 'focus should be restored exactly once after the entire browser_batch completes');
+
+    // 3. Post-write verification warns honestly when standard input value did not change
+    editorMode = 'input';
+    const silentRes = await mcp.handleJsonRpc({
+      jsonrpc: '2.0', id: 4, method: 'tools/call',
+      params: { name: 'browser_type', arguments: { winId: 888, text: 'hello' } },
+    }, ctx);
+    const silentOut = JSON.parse(silentRes.result.content[0].text);
+    assert.equal(silentOut.verified, false, 'unchanged input value must report verified: false');
+    assert.ok(typeof silentOut.warning === 'string' && silentOut.warning.length > 0, 'unchanged input must include a diagnostic warning');
+  } finally {
+    electron.clipboard = prevClipboard;
+    delete require.cache[require.resolve('../src/main/mcp')];
+  }
+});
+
+test('Regression 21: AI HUD prevents CDP-click takeover flicker and keeps session nonce stable so takeover/resume never gets stuck', async () => {
+  const museHud = require('../src/main/muse-hud');
+  const hudSrc = fs.readFileSync(path.join(__dirname, '../src/main/muse-hud.js'), 'utf8');
+  const winSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
+
+  // 1. Bug #2 guards: shield & button handlers ignore events during CDP bypass; no optimistic pill morph; grace release timer
+  assert.ok(hudSrc.includes("const isCdpBypass = () => (document.documentElement?.dataset?.panvoAiCdpBypass === '1' || !!window.__panvoAiCdpInputBypass || root.classList.contains('cdp-bypass'));"), 'HUD must check isCdpBypass inside isolated world');
+  assert.ok(hudSrc.includes('if (!ev.isTrusted || isCdpBypass()) return;'), 'shield/btn handlers must ignore CDP-synthesized clicks during bypass');
+  assert.ok(!hudSrc.includes("root.setAttribute('data-shape', 'pill');\n        emitHudAction('takeover');"), 'triggerTakeoverFromShield must not optimistically mutate shape to pill before main confirms');
+  assert.ok(hudSrc.includes('cdpBypassReleaseTimers'), 'withAiCdpInputBypass must keep a short grace window before clearing .cdp-bypass');
+
+  // 2. Bug #3 guards: handleMuseHudAction and hideMuseHud do NOT destroy t._museHudNonce, and resume always clears waiting badge
+  const actStart = winSrc.indexOf('const handleMuseHudAction = (hudAct, hudNonce) => {');
+  const actBlock = winSrc.slice(actStart, winSrc.indexOf("wc.on('console-message'", actStart));
+  assert.ok(!actBlock.includes('t._museHudNonce = null;'), 'handleMuseHudAction must NOT destroy t._museHudNonce on click (prevents DOM/Main nonce desync)');
+  assert.ok(actBlock.includes('if (t.humanTakeover) {'), 'handleMuseHudAction(takeover) must be idempotent');
+  assert.ok(actBlock.includes("ctx.aiAlertOverlay?.dismissForWin?.(id)"), 'handleMuseHudAction(resume) must dismiss native alert overlay');
+  assert.ok(actBlock.includes("type: 'takeover-resolved'"), 'handleMuseHudAction(resume) must clear waiting-user badge even if pendingTakeovers had no entry');
+
+  // 3. Behavioral check: nonce stays identical across showMuseHud -> hideMuseHud -> showMuseTakeoverHud
+  const tab = {
+    aiManaged: true,
+    aiPip: false,
+    humanTakeover: false,
+    aiOwnerClientId: 'panvo_agent',
+    aiOwnerClientName: 'Panvo AI',
+    view: {
+      webContents: {
+        isDestroyed: () => false,
+        executeJavaScript: async () => {},
+        mainFrame: { framesInSubtree: [] },
+      },
+    },
+  };
+  const ctx = { store: { settings: { language: 'zh-CN' } } };
+  museHud.showMuseHud(ctx, tab, { actionKey: 'click', watchOnly: true, holdMs: 0 });
+  const firstNonce = tab._museHudNonce;
+  assert.ok(firstNonce && typeof firstNonce === 'string');
+  museHud.hideMuseHud(ctx, tab);
+  assert.equal(tab._museHudNonce, firstNonce, 'hideMuseHud must preserve session nonce');
+  museHud.showMuseTakeoverHud(ctx, tab);
+  assert.equal(tab._museHudNonce, firstNonce, 'showMuseTakeoverHud must keep the same session nonce');
+});
+
+
+
 

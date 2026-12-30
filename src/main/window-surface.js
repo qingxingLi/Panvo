@@ -390,6 +390,7 @@ function createWindowSurface(deps) {
         clientId: t.aiOwnerClientId || 'default',
         clientName: t.aiOwnerClientName || '主令牌',
         partition: t.aiPartition || 'persist:cayo_ai_agent',
+        profileId: t.profileId || '',
         savedAt: Date.now(),
       });
     }

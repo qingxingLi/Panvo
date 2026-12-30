@@ -86,6 +86,7 @@ const I18N = {
     pausedSuffix: '已暂停',
     takeover: '接管',
     done: '完成',
+    hint: '点击接管控制权',
     actions: {
       open: '正在打开网页',
       snapshot: '正在读取页面内容',
@@ -112,6 +113,7 @@ const I18N = {
     pausedSuffix: '已暫停',
     takeover: '接管',
     done: '完成',
+    hint: '點擊接管控制權',
     actions: {
       open: '正在開啟網頁',
       snapshot: '正在讀取頁面內容',
@@ -138,6 +140,7 @@ const I18N = {
     pausedSuffix: ' is paused',
     takeover: 'Take over',
     done: 'Done',
+    hint: 'Click to take control',
     actions: {
       open: 'Opening page',
       snapshot: 'Reading page content',
@@ -320,34 +323,87 @@ function buildInjectScript(payload) {
       try { host.remove(); } catch {}
       host = null;
     }
+    const pickMountTarget = () => {
+      try {
+        const modals = document.querySelectorAll('dialog:modal');
+        if (modals.length > 0) return modals[modals.length - 1];
+      } catch {}
+      return document.documentElement || document.body;
+    };
+    const promotePopover = (el, st) => {
+      if (!el || !el.isConnected || el.hidden || (st && st.hiddenForShot)) return;
+      try {
+        if (typeof el.showPopover === 'function') {
+          if (typeof el.matches === 'function' && el.matches(':popover-open')) {
+            try { el.hidePopover(); } catch {}
+          }
+          el.showPopover();
+        }
+      } catch {}
+    };
     if (!host) {
       host = document.createElement('div');
       host.id = ID;
       host.setAttribute('data-panvo-hud', '1');
       host.setAttribute('aria-hidden', 'true');
-      host.style.cssText = 'position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important;margin:0!important;padding:0!important;border:0!important;background:transparent!important;';
-      rootEl.appendChild(host);
+      host.setAttribute('popover', 'manual');
+      host.style.cssText = 'all:initial!important;position:fixed!important;inset:0!important;width:auto!important;height:auto!important;z-index:2147483647!important;pointer-events:none!important;margin:0!important;padding:0!important;border:0!important;background:transparent!important;overflow:visible!important;';
+      const target = pickMountTarget();
+      if (target) target.appendChild(host);
+    } else {
+      host.hidden = false;
+      host.removeAttribute('hidden');
+      host.style.display = '';
+      if (!host.hasAttribute('popover')) host.setAttribute('popover', 'manual');
     }
     let state = store.get(host);
     if (!state) {
       const shadow = host.attachShadow({ mode: 'closed' });
-      state = { shadow, mode: 'operating', nonce: '' };
+      state = {
+        shadow,
+        mode: 'operating',
+        nonce: '',
+        watchOnly: false,
+        hiddenForShot: false,
+        disposed: false,
+        cleanups: [],
+      };
       store.set(host, state);
     }
+    state.hiddenForShot = false;
     const shadow = state.shadow;
     const shape = D.mode === 'takeover' ? 'pill' : 'notch';
     const accent = D.accent || '#0074e8';
     const css = \`
-      :host { all: initial; }
+      :host {
+        all: initial;
+        --ease: cubic-bezier(.22, 1, .36, 1);
+        --morph: .52s;
+        --frame-w: 6px;
+        --frame-color: #0b0b0c;
+        --bg: #0b0b0c;
+        --muted: #ffffffa8;
+      }
       .root {
         position: fixed;
         inset: 0;
         pointer-events: none;
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
         -webkit-font-smoothing: antialiased;
+        user-select: none;
         --accent: \${accent};
-        --bg: #0b0b0c;
-        --muted: #ffffffa8;
+        --glow-color: oklch(from var(--accent, #0074e8) max(l, .72) c h);
+        --glow: drop-shadow(0 0 2px color-mix(in srgb, var(--glow-color) 90%, transparent)) drop-shadow(0 0 12px color-mix(in srgb, var(--glow-color) 70%, transparent));
+      }
+      .root[data-shape="pill"] {
+        --frame-w: 2px;
+        --frame-color: #6e717866;
+      }
+      .root[data-entering="1"] {
+        animation: 220ms ease-out both panvoHudEnter;
+      }
+      @keyframes panvoHudEnter {
+        0% { opacity: 0; }
       }
       .frame {
         position: fixed;
@@ -356,36 +412,38 @@ function buildInjectScript(payload) {
         border-radius: var(--outer-r, 12px);
         overflow: hidden;
         clip-path: inset(0 round var(--outer-r, 12px));
+        filter: var(--glow);
+        transition: filter var(--morph) var(--ease);
+      }
+      .root[data-shape="pill"] .frame {
+        filter: drop-shadow(0 0 2px #0000) drop-shadow(0 0 12px #0000);
       }
       .bar {
         position: absolute;
-        background: var(--bg);
+        background: var(--frame-color);
         pointer-events: none;
+        transition: width var(--morph) var(--ease), height var(--morph) var(--ease), top var(--morph) var(--ease), left var(--morph) var(--ease), right var(--morph) var(--ease), bottom var(--morph) var(--ease), background-color var(--morph) var(--ease);
       }
-      .root[data-shape="notch"] .bar.top { top: 0; left: 0; right: 0; height: 6px; }
-      .root[data-shape="notch"] .bar.bottom { bottom: 0; left: 0; right: 0; height: 6px; }
-      .root[data-shape="notch"] .bar.left { top: 0; bottom: 0; left: 0; width: 6px; }
-      .root[data-shape="notch"] .bar.right { top: 0; bottom: 0; right: 0; width: 6px; }
-      .root[data-shape="pill"] .bar {
-        background: #6e717866;
-      }
-      .root[data-shape="pill"] .bar.top { top: 0; left: 0; right: 0; height: 2px; }
-      .root[data-shape="pill"] .bar.bottom { bottom: 0; left: 0; right: 0; height: 2px; }
-      .root[data-shape="pill"] .bar.left { top: 0; bottom: 0; left: 0; width: 2px; }
-      .root[data-shape="pill"] .bar.right { top: 0; bottom: 0; right: 0; width: 2px; }
+      .bar.top { top: 0; left: 0; right: 0; height: var(--frame-w); }
+      .bar.bottom { bottom: 0; left: 0; right: 0; height: var(--frame-w); }
+      .bar.left { top: 0; bottom: 0; left: 0; width: var(--frame-w); }
+      .bar.right { top: 0; bottom: 0; right: 0; width: var(--frame-w); }
 
       .fillet {
         position: absolute;
         width: 10px;
         height: 10px;
         pointer-events: none;
-        display: none;
+        opacity: 1;
+        transition: opacity .26s var(--ease), top var(--morph) var(--ease), left var(--morph) var(--ease), right var(--morph) var(--ease), bottom var(--morph) var(--ease);
       }
-      .root[data-shape="notch"] .fillet { display: block; }
-      .fillet.tl { top: 6px; left: 6px; background: radial-gradient(circle 10px at 100% 100%, transparent 9.5px, #0b0b0c 10px); }
-      .fillet.tr { top: 6px; right: 6px; background: radial-gradient(circle 10px at 0 100%, transparent 9.5px, #0b0b0c 10px); }
-      .fillet.br { bottom: 6px; right: 6px; background: radial-gradient(circle 10px at 0 0, transparent 9.5px, #0b0b0c 10px); }
-      .fillet.bl { bottom: 6px; left: 6px; background: radial-gradient(circle 10px at 100% 0, transparent 9.5px, #0b0b0c 10px); }
+      .root[data-shape="pill"] .fillet {
+        opacity: 0;
+      }
+      .fillet.tl { top: var(--frame-w); left: var(--frame-w); background: radial-gradient(circle 10px at 100% 100%, transparent 9.5px, #0b0b0c 10px); }
+      .fillet.tr { top: var(--frame-w); right: var(--frame-w); background: radial-gradient(circle 10px at 0 100%, transparent 9.5px, #0b0b0c 10px); }
+      .fillet.br { bottom: var(--frame-w); right: var(--frame-w); background: radial-gradient(circle 10px at 0 0, transparent 9.5px, #0b0b0c 10px); }
+      .fillet.bl { bottom: var(--frame-w); left: var(--frame-w); background: radial-gradient(circle 10px at 100% 0, transparent 9.5px, #0b0b0c 10px); }
 
       .shield {
         position: fixed;
@@ -396,15 +454,16 @@ function buildInjectScript(payload) {
       }
       .root[data-watch="1"] .shield {
         pointer-events: auto;
-        cursor: default;
+        cursor: pointer;
       }
       .root.cdp-bypass .shield {
         pointer-events: none !important;
       }
+
       .bar-wrap {
         position: fixed;
         left: 50%;
-        transform: translateX(-50%);
+        transform: translate3d(-50%, 0, 0);
         pointer-events: auto;
         z-index: 2;
         display: flex;
@@ -416,12 +475,14 @@ function buildInjectScript(payload) {
         white-space: nowrap;
         box-sizing: border-box;
         max-width: calc(100vw - 24px);
+        transition: top var(--morph) var(--ease), height var(--morph) var(--ease), padding var(--morph) var(--ease), border-radius var(--morph) var(--ease), box-shadow var(--morph) var(--ease);
       }
       .root[data-shape="notch"] .bar-wrap {
         top: 6px;
         height: 42px;
         border-radius: 0 0 18px 18px;
         padding: 0 10px 0 8px;
+        box-shadow: 0 0 0 0 #ffffff00, 0 0 0 #00000000;
       }
       .root[data-shape="pill"] .bar-wrap {
         top: 12px;
@@ -433,21 +494,23 @@ function buildInjectScript(payload) {
 
       .ear {
         position: absolute;
-        top: 0;
+        top: -1px;
         width: 17px;
         height: 17px;
         pointer-events: none;
-        display: none;
+        display: block;
+        overflow: visible;
+        transition: scale .18s var(--ease);
       }
-      .root[data-shape="notch"] .ear { display: block; }
-      .ear.left {
-        left: -16px;
-        background: radial-gradient(circle 16px at 0 100%, transparent 15.5px, #0b0b0c 16px);
+      .ear svg {
+        display: block;
+        width: 17px;
+        height: 17px;
       }
-      .ear.right {
-        right: -16px;
-        background: radial-gradient(circle 16px at 100% 100%, transparent 15.5px, #0b0b0c 16px);
-      }
+      .ear.left { left: -16px; transform-origin: 100% 0; }
+      .ear.right { right: -16px; transform-origin: 0 0; }
+      .root[data-shape="pill"] .ear { scale: 0; }
+      .root[data-shape="notch"] .ear { scale: 1; transition: scale .3s var(--ease) .12s; }
 
       .avatar {
         width: 26px;
@@ -542,14 +605,89 @@ function buildInjectScript(payload) {
         flex: 0 0 14px;
       }
 
-      @media (max-width: 460px) {
-        .root[data-shape="notch"] .bar-wrap { height: 36px; padding: 0 8px 0 6px; gap: 6px; border-radius: 0 0 15px 15px; }
-        .root[data-shape="pill"] .bar-wrap { top: 8px; height: 34px; padding: 0 5px 0 6px; gap: 6px; }
-        .avatar, .avatar-fallback { width: 22px; height: 22px; flex: 0 0 22px; }
-        .title { font-size: 12px; }
-        .activity { font-size: 11.5px; max-width: 115px; }
-        .root[data-shape="notch"] .btn { height: 22px; padding: 0 9px; font-size: 11.5px; }
-        .root[data-shape="pill"] .btn { height: 24px; padding: 0 10px 0 8px; font-size: 11.5px; }
+      .hint {
+        position: fixed;
+        top: 0;
+        left: 0;
+        z-index: 4;
+        pointer-events: none;
+        font: 500 12px/16px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        color: #fff;
+        white-space: nowrap;
+        background: #111112eb;
+        border-radius: 999px;
+        padding: 6px 11px;
+        opacity: 0;
+        transform: translate(-50%, 0);
+        transition: opacity .14s ease;
+        box-shadow: 0 0 0 1px #ffffff1f, 0 4px 14px #0000004d;
+      }
+      .root[data-hint="true"] .hint {
+        opacity: 1;
+      }
+
+      .cursor {
+        position: fixed;
+        top: 0;
+        left: 0;
+        z-index: 3;
+        pointer-events: none;
+        transition: translate 24ms linear;
+      }
+      .cursor[data-snap="true"] {
+        transition: none;
+      }
+      .cursor-arrow {
+        position: absolute;
+        top: 0;
+        left: 0;
+        transform-origin: 0 0;
+        opacity: 0;
+        transition: opacity .14s, scale .12s cubic-bezier(.33, 1, .68, 1);
+      }
+      .cursor[data-placed="true"][data-shown="true"] .cursor-arrow {
+        opacity: 1;
+        animation: .3s cubic-bezier(.33, 1, .68, 1) panvoCursorEnter;
+      }
+      .cursor[data-placed="true"][data-shown="true"][data-idle="true"] .cursor-arrow {
+        opacity: 0;
+        transition-duration: .32s, .12s;
+      }
+      .cursor[data-pressed="true"] .cursor-arrow {
+        scale: .7;
+        transition-duration: .14s, 0s;
+      }
+      .cursor-glyph {
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        overflow: visible;
+        filter: drop-shadow(0 1px 1.5px #00000052);
+      }
+      .cursor-glyph path {
+        fill: var(--accent, #0074e8);
+        stroke: #fff;
+        stroke-width: 1.6px;
+        stroke-linejoin: round;
+        transform: translate(-4.5px, -4.5px);
+      }
+      @keyframes panvoCursorEnter {
+        0% { transform: scale(1.3); }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :host { --morph: 0s; }
+        .root[data-entering="1"] { animation: none !important; }
+        .ear { transition-duration: .12s; transition-delay: 0s !important; }
+        .cursor { transition: none; }
+        .cursor .cursor-arrow { animation: none !important; scale: none !important; }
+        .cursor[data-placed="true"][data-shown="true"][data-pressed="true"] .cursor-arrow { opacity: .6; }
+      }
+      @media print {
+        .root { display: none !important; }
+      }
+      @media (max-width: 459px), (max-height: 299px) {
+        .root { display: none !important; }
       }
     \`;
 
@@ -576,9 +714,6 @@ function buildInjectScript(payload) {
 
       const shield = document.createElement('div');
       shield.className = 'shield';
-      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'selectstart', 'dragstart'].forEach(evtName => {
-        shield.addEventListener(evtName, (ev) => { ev.preventDefault(); ev.stopPropagation(); }, true);
-      });
       root.appendChild(shield);
 
       const frame = document.createElement('div');
@@ -595,15 +730,45 @@ function buildInjectScript(payload) {
       });
       root.appendChild(frame);
 
+      const cursorEl = document.createElement('div');
+      cursorEl.className = 'cursor';
+      cursorEl.dataset.placed = 'false';
+      cursorEl.dataset.shown = 'false';
+      cursorEl.dataset.pressed = 'false';
+      cursorEl.dataset.idle = 'false';
+      cursorEl.dataset.snap = 'false';
+      const cursorArrow = document.createElement('div');
+      cursorArrow.className = 'cursor-arrow';
+      const cursorSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      cursorSvg.setAttribute('class', 'cursor-glyph');
+      cursorSvg.setAttribute('width', '1');
+      cursorSvg.setAttribute('height', '1');
+      cursorSvg.setAttribute('aria-hidden', 'true');
+      const cursorPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      cursorPath.setAttribute('d', 'M1.5 1.5L1.5 18.6L6.1 14.5L9.1 21.1L12.1 19.8L9.2 13.3L15.2 13.3Z');
+      cursorSvg.appendChild(cursorPath);
+      cursorArrow.appendChild(cursorSvg);
+      cursorEl.appendChild(cursorArrow);
+      root.appendChild(cursorEl);
+
       const wrap = document.createElement('div');
       wrap.className = 'bar-wrap';
 
-      const earL = document.createElement('div');
-      earL.className = 'ear left';
-      const earR = document.createElement('div');
-      earR.className = 'ear right';
-      wrap.appendChild(earL);
-      wrap.appendChild(earR);
+      const makeEar = (side, d) => {
+        const ear = document.createElement('div');
+        ear.className = 'ear ' + side;
+        const esvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        esvg.setAttribute('viewBox', '0 0 17 17');
+        esvg.setAttribute('shape-rendering', 'geometricPrecision');
+        const ep = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        ep.setAttribute('d', d);
+        ep.setAttribute('fill', '#0b0b0c');
+        esvg.appendChild(ep);
+        ear.appendChild(esvg);
+        return ear;
+      };
+      wrap.appendChild(makeEar('left', 'M 0 0 L 17 0 L 17 17 L 16 17 A 16 16 0 0 0 0 1 Z'));
+      wrap.appendChild(makeEar('right', 'M 17 0 L 0 0 L 0 17 L 1 17 A 16 16 0 0 1 17 1 Z'));
 
       const img = document.createElement('img');
       img.className = 'avatar';
@@ -646,8 +811,15 @@ function buildInjectScript(payload) {
       const btnTxt = document.createElement('span');
       btnTxt.className = 'btn-txt';
       btn.appendChild(btnTxt);
+
+      const isCdpBypass = () => (document.documentElement?.dataset?.panvoAiCdpBypass === '1' || !!window.__panvoAiCdpInputBypass || root.classList.contains('cdp-bypass'));
+      const emitHudAction = (actName) => {
+        const st = store.get(host);
+        if (!st || !st.nonce) return;
+        try { console.debug('__PANVO_HUD_ACT__:' + actName + ':' + st.nonce); } catch {}
+      };
       const fireHudAction = (ev) => {
-        if (!ev.isTrusted) return;
+        if (!ev.isTrusted || isCdpBypass()) return;
         ev.preventDefault();
         ev.stopPropagation();
         const st = store.get(host);
@@ -657,24 +829,282 @@ function buildInjectScript(payload) {
         try { console.debug('__PANVO_HUD_ACT__:' + act + ':' + st.nonce); } catch {}
       };
       btn.addEventListener('pointerdown', (ev) => {
-        if (!ev.isTrusted || ev.button !== 0) return;
+        if (!ev.isTrusted || isCdpBypass() || ev.button !== 0) return;
         ev.stopPropagation();
       }, true);
       btn.addEventListener('click', fireHudAction, true);
       wrap.appendChild(btn);
 
+      const hintEl = document.createElement('div');
+      hintEl.className = 'hint';
       root.appendChild(wrap);
+      root.appendChild(hintEl);
       shadow.appendChild(root);
+
+      // Hint pill controller (Muse overlay.js 100ms hover delay, 30px Y offset, 1400ms key/wheel flash)
+      let hoverPos = null;
+      let hoverDelayTimer = null;
+      let flashTimer = null;
+      let hintVisible = false;
+      const EDGE_INSET = 10;
+      const CORNER_INSET = 22;
+      const NOTCH_PAD_X = 18;
+      const NOTCH_PAD_Y = 4;
+
+      const classifyShieldPoint = (pt) => {
+        const nr = wrap.getBoundingClientRect();
+        if (pt.x >= nr.left - NOTCH_PAD_X && pt.x <= nr.right + NOTCH_PAD_X && pt.y >= nr.top - NOTCH_PAD_Y && pt.y <= nr.bottom + NOTCH_PAD_Y) {
+          return 'frame';
+        }
+        const rr = root.getBoundingClientRect();
+        const dx = Math.min(pt.x - rr.left, rr.right - pt.x);
+        const dy = Math.min(pt.y - rr.top, rr.bottom - pt.y);
+        if (Math.min(dx, dy) < EDGE_INSET || (dx < CORNER_INSET && dy < CORNER_INSET)) return 'frame';
+        return 'page';
+      };
+
+      const positionHint = (pt) => {
+        const vw = window.innerWidth || 1200;
+        const vh = window.innerHeight || 800;
+        const hw = Math.max(60, (hintEl.offsetWidth || 120) / 2);
+        const hh = hintEl.offsetHeight || 28;
+        const x = Math.max(hw + 12, Math.min(vw - hw - 12, Math.round(pt.x)));
+        const rawY = Math.round(pt.y + 30);
+        const y = rawY + hh + 12 > vh ? Math.max(56, Math.round(pt.y - hh - 16)) : Math.max(56, rawY);
+        hintEl.style.translate = x + 'px ' + y + 'px';
+        root.dataset.hint = 'true';
+        hintVisible = true;
+      };
+
+      const hideHint = () => {
+        if (hoverDelayTimer) { clearTimeout(hoverDelayTimer); hoverDelayTimer = null; }
+        if (flashTimer) { clearTimeout(flashTimer); flashTimer = null; }
+        hoverPos = null;
+        if (hintVisible) {
+          hintVisible = false;
+          root.dataset.hint = 'false';
+        }
+      };
+
+      const flashHint = () => {
+        if (!state.watchOnly || state.mode === 'takeover' || state.disposed) return;
+        const pt = hoverPos || { x: (window.innerWidth || 1200) / 2, y: 40 };
+        positionHint(pt);
+        if (flashTimer) clearTimeout(flashTimer);
+        flashTimer = setTimeout(() => {
+          flashTimer = null;
+          if (!hoverPos) hideHint();
+        }, 1400);
+      };
+
+      const triggerTakeoverFromShield = () => {
+        if (!state.watchOnly || state.mode === 'takeover' || !state.nonce || isCdpBypass()) return;
+        hideHint();
+        emitHudAction('takeover');
+      };
+
+      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'selectstart', 'dragstart'].forEach(evtName => {
+        shield.addEventListener(evtName, (ev) => {
+          if (!ev.isTrusted || isCdpBypass()) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+        }, true);
+      });
+      shield.addEventListener('click', (ev) => {
+        if (!ev.isTrusted || isCdpBypass()) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.button !== 0) return;
+        const region = classifyShieldPoint({ x: ev.clientX, y: ev.clientY });
+        if (region === 'page') triggerTakeoverFromShield();
+      }, true);
+      shield.addEventListener('pointermove', (ev) => {
+        if (!ev.isTrusted || isCdpBypass() || !state.watchOnly || state.mode === 'takeover') return;
+        ev.stopPropagation();
+        const pt = { x: ev.clientX, y: ev.clientY };
+        const region = classifyShieldPoint(pt);
+        shield.style.cursor = region === 'page' ? 'pointer' : 'default';
+        if (region !== 'page') {
+          hideHint();
+          return;
+        }
+        hoverPos = pt;
+        if (hintVisible) {
+          positionHint(pt);
+        } else if (!hoverDelayTimer) {
+          hoverDelayTimer = setTimeout(() => {
+            hoverDelayTimer = null;
+            if (state.watchOnly && state.mode !== 'takeover' && hoverPos) {
+              positionHint(hoverPos);
+            }
+          }, 100);
+        }
+      }, true);
+      shield.addEventListener('pointerleave', () => {
+        hideHint();
+      }, true);
+
+      // Virtual AI cursor controller (Muse overlay.js 24ms translate, 150ms press hold, 1500ms idle fade)
+      let cursorPressedAt = 0;
+      let cursorReleaseTimer = null;
+      let cursorIdleTimer = null;
+      let cursorGen = 0;
+      let agentPointer = null;
+
+      const updateShieldHole = () => {
+        if (state.watchOnly && state.mode !== 'takeover' && agentPointer && Number.isFinite(agentPointer.x) && Number.isFinite(agentPointer.y)) {
+          const rx = Math.round(agentPointer.x);
+          const ry = Math.round(agentPointer.y);
+          const x1 = (rx - 2) + 'px';
+          const x2 = (rx + 2) + 'px';
+          const y1 = (ry - 2) + 'px';
+          const y2 = (ry + 2) + 'px';
+          shield.style.clipPath = 'polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ' + x1 + ' ' + y1 + ', ' + x2 + ' ' + y1 + ', ' + x2 + ' ' + y2 + ', ' + x1 + ' ' + y2 + ', ' + x1 + ' ' + y1 + ')';
+        } else {
+          shield.style.clipPath = '';
+        }
+      };
+
+      const bumpCursorIdle = () => {
+        cursorEl.dataset.idle = 'false';
+        if (cursorIdleTimer) clearTimeout(cursorIdleTimer);
+        cursorIdleTimer = setTimeout(() => {
+          cursorIdleTimer = null;
+          cursorEl.dataset.idle = 'true';
+        }, 1500);
+      };
+
+      const placeCursor = (pt, snap) => {
+        cursorEl.dataset.snap = String(snap || cursorEl.dataset.placed !== 'true');
+        cursorEl.style.translate = Math.round(pt.x) + 'px ' + Math.round(pt.y) + 'px';
+        cursorEl.dataset.placed = 'true';
+        agentPointer = { x: pt.x, y: pt.y };
+        updateShieldHole();
+      };
+
+      const setPointer = (events) => {
+        if (state.disposed || !Array.isArray(events) || !events.length) return;
+        for (const ev of events) {
+          if (!ev || !Number.isFinite(ev.x) || !Number.isFinite(ev.y)) continue;
+          const pt = { x: ev.x, y: ev.y };
+          if (ev.kind === 'move') {
+            placeCursor(pt, false);
+          } else if (ev.kind === 'down') {
+            placeCursor(pt, true);
+            if (cursorReleaseTimer) { clearTimeout(cursorReleaseTimer); cursorReleaseTimer = null; }
+            const gen = ++cursorGen;
+            cursorPressedAt = performance.now();
+            if (cursorEl.dataset.pressed === 'true') {
+              cursorEl.dataset.pressed = 'false';
+              requestAnimationFrame(() => requestAnimationFrame(() => {
+                if (cursorGen === gen) cursorEl.dataset.pressed = 'true';
+              }));
+            } else {
+              cursorEl.dataset.pressed = 'true';
+            }
+          } else if (ev.kind === 'up') {
+            placeCursor(pt, false);
+            if (cursorReleaseTimer) clearTimeout(cursorReleaseTimer);
+            const gen = cursorGen;
+            const remain = cursorPressedAt + 150 - performance.now();
+            const finish = () => {
+              cursorReleaseTimer = null;
+              if (cursorGen === gen) cursorEl.dataset.pressed = 'false';
+            };
+            if (remain <= 0) finish();
+            else cursorReleaseTimer = setTimeout(finish, remain);
+          }
+        }
+        bumpCursorIdle();
+      };
+
+      const setCursorShown = (shown) => {
+        cursorEl.dataset.shown = String(!!shown);
+        if (!shown) {
+          cursorEl.dataset.pressed = 'false';
+          agentPointer = null;
+          updateShieldHole();
+        }
+      };
+
+      // Self-healing MutationObserver & Top-Layer Popover re-assertion
+      const remount = () => {
+        if (state.disposed || state.hiddenForShot) return;
+        const target = pickMountTarget();
+        if (!target) return;
+        if (host.parentNode !== target) {
+          try { target.appendChild(host); } catch {}
+        }
+        promotePopover(host, state);
+      };
+
+      let observedDocEl = null;
+      const mo = new MutationObserver(() => {
+        if (state.disposed || state.hiddenForShot) return;
+        if (!host.isConnected) remount();
+        if (document.documentElement && document.documentElement !== observedDocEl) {
+          observedDocEl = document.documentElement;
+          try { mo.observe(observedDocEl, { childList: true }); } catch {}
+        }
+      });
+      try { mo.observe(document, { childList: true }); } catch {}
+      if (document.documentElement) {
+        observedDocEl = document.documentElement;
+        try { mo.observe(observedDocEl, { childList: true }); } catch {}
+      }
+      const onTopLayerChange = (ev) => {
+        if (state.disposed || state.hiddenForShot || ev.target === host) return;
+        if (typeof HTMLDialogElement !== 'undefined' && ev.target instanceof HTMLDialogElement) {
+          remount();
+        } else if (ev.type !== 'toggle' || ev.newState === 'open') {
+          promotePopover(host, state);
+        }
+      };
+      document.addEventListener('toggle', onTopLayerChange, true);
+      document.addEventListener('fullscreenchange', onTopLayerChange, true);
+      const onWinBlur = () => hideHint();
+      window.addEventListener('blur', onWinBlur);
+
+      state.hideHint = hideHint;
+      state.flashHint = flashHint;
+      state.setPointer = setPointer;
+      state.setCursorShown = setCursorShown;
+      state.updateShieldHole = updateShieldHole;
+      state.promotePopover = () => promotePopover(host, state);
+      state.dispose = () => {
+        if (state.disposed) return;
+        state.disposed = true;
+        hideHint();
+        if (cursorReleaseTimer) { clearTimeout(cursorReleaseTimer); cursorReleaseTimer = null; }
+        if (cursorIdleTimer) { clearTimeout(cursorIdleTimer); cursorIdleTimer = null; }
+        if (state.enterTimer) { clearTimeout(state.enterTimer); state.enterTimer = null; }
+        try { mo.disconnect(); } catch {}
+        document.removeEventListener('toggle', onTopLayerChange, true);
+        document.removeEventListener('fullscreenchange', onTopLayerChange, true);
+        window.removeEventListener('blur', onWinBlur);
+        try { if (typeof host.matches === 'function' && host.matches(':popover-open')) host.hidePopover(); } catch {}
+        try { host.remove(); } catch {}
+      };
     }
 
     root.style.setProperty('--accent', accent);
     root.style.setProperty('--outer-r', (D.outerRadius || 12) + 'px');
     state.mode = D.mode || 'operating';
     state.nonce = D.nonce || '';
+    state.watchOnly = !!(D.watchOnly && D.mode !== 'takeover');
     root.dataset.mode = state.mode;
     root.setAttribute('data-shape', shape);
-    if (D.watchOnly && D.mode !== 'takeover') root.setAttribute('data-watch', '1');
-    else root.removeAttribute('data-watch');
+    if (state.watchOnly) {
+      root.setAttribute('data-watch', '1');
+    } else {
+      root.removeAttribute('data-watch');
+      if (state.hideHint) state.hideHint();
+    }
+    if (state.setCursorShown) state.setCursorShown(state.watchOnly);
+    if (state.updateShieldHole) state.updateShieldHole();
+
+    const hintNode = root.querySelector('.hint');
+    if (hintNode && D.hintText) hintNode.textContent = D.hintText;
 
     const img = root.querySelector('.avatar');
     const fb = root.querySelector('.avatar-fallback');
@@ -707,11 +1137,29 @@ function buildInjectScript(payload) {
     if (chk) chk.style.display = D.mode === 'takeover' ? 'inline-block' : 'none';
     const btnTxt = root.querySelector('.btn-txt');
     if (btnTxt) btnTxt.textContent = D.btnText || '';
+
+    promotePopover(host, state);
+
+    if (!state.entered) {
+      state.entered = true;
+      root.style.visibility = '';
+      root.dataset.entering = '1';
+      const clearEnter = () => {
+        if (state.enterTimer) { clearTimeout(state.enterTimer); state.enterTimer = null; }
+        root.removeAttribute('data-entering');
+      };
+      root.addEventListener('animationend', (ev) => {
+        if (ev.animationName === 'panvoHudEnter') clearEnter();
+      }, { once: true });
+      state.enterTimer = setTimeout(clearEnter, 360);
+    }
+
     try {
       if (!styled) {
         const cs = getComputedStyle(root);
         if (cs && cs.position && cs.position !== 'fixed') {
-          host.remove();
+          if (state.dispose) state.dispose();
+          else host.remove();
           return;
         }
       }
@@ -719,12 +1167,125 @@ function buildInjectScript(payload) {
   })();`;
 }
 
+function buildDisposeHudScript() {
+  return `(() => {
+    const el = document.getElementById(${JSON.stringify(HUD_ID)});
+    if (!el) return;
+    const st = window.__panvoHudStore && window.__panvoHudStore.get(el);
+    if (st && typeof st.dispose === 'function') st.dispose();
+    else el.remove();
+  })();`;
+}
+
+function resolveExpectedHudViewport(t, opts) {
+  const ev = opts && typeof opts === 'object' ? opts.expectedViewport : null;
+  if (ev && Number(ev.width) > 0 && Number(ev.height) > 0) {
+    return { expectedW: Math.round(Number(ev.width)), expectedH: Math.round(Number(ev.height)) };
+  }
+  if (t && !t.aiPip && t.bounds && t.bounds.width >= 460 && t.bounds.height >= 300) {
+    const z = Number(t.effectiveZoom || t.zoom || 1) || 1;
+    return {
+      expectedW: Math.round(t.bounds.width / z),
+      expectedH: Math.round(t.bounds.height / z),
+    };
+  }
+  return { expectedW: 0, expectedH: 0 };
+}
+
 const hudHiddenDepth = new WeakMap();
+const hudPendingSync = new WeakMap();
+const hookedDebuggers = new WeakSet();
+const pointerFlushQueues = new WeakMap();
 
 function getWebContents(t) {
   const wc = t?.view?.webContents || (t && typeof t.executeJavaScript === 'function' ? t : null);
   if (!wc || wc.isDestroyed()) return null;
   return wc;
+}
+
+function pushMuseHudPointer(wcOrTab, events) {
+  const wc = getWebContents(wcOrTab);
+  if (!wc || !wc._panvoWatchShield) return;
+  const list = Array.isArray(events) ? events : (events ? [events] : []);
+  const valid = list.filter(e => e && Number.isFinite(e.x) && Number.isFinite(e.y));
+  if (!valid.length) return;
+
+  let q = pointerFlushQueues.get(wc);
+  if (!q) {
+    q = { items: [], timer: null };
+    pointerFlushQueues.set(wc, q);
+  }
+  for (const ev of valid) {
+    const prev = q.items[q.items.length - 1];
+    if (ev.kind === 'move' && prev && prev.kind === 'move') {
+      q.items[q.items.length - 1] = ev;
+    } else {
+      q.items.push(ev);
+    }
+  }
+  const flush = () => {
+    if (q.timer) { clearTimeout(q.timer); q.timer = null; }
+    if (!q.items.length || wc.isDestroyed()) { q.items.length = 0; return; }
+    const batch = q.items.splice(0, q.items.length);
+    const code = `(() => {
+      const el = document.getElementById(${JSON.stringify(HUD_ID)});
+      const st = el && window.__panvoHudStore && window.__panvoHudStore.get(el);
+      if (st && typeof st.setPointer === 'function') st.setPointer(${JSON.stringify(batch)});
+    })();`;
+    execInHudWorld(wc, code).catch(() => {});
+  };
+  const hasUrgent = valid.some(e => e.kind === 'down' || e.kind === 'up');
+  if (hasUrgent) {
+    flush();
+  } else if (!q.timer) {
+    q.timer = setTimeout(flush, 16);
+    if (q.timer.unref) q.timer.unref();
+  }
+}
+
+function flashMuseHudHint(wcOrTab) {
+  const wc = getWebContents(wcOrTab);
+  if (!wc || !wc._panvoWatchShield) return;
+  const code = `(() => {
+    const el = document.getElementById(${JSON.stringify(HUD_ID)});
+    const st = el && window.__panvoHudStore && window.__panvoHudStore.get(el);
+    if (st && typeof st.flashHint === 'function') st.flashHint();
+  })();`;
+  execInHudWorld(wc, code).catch(() => {});
+}
+
+function installDebuggerCursorHook(wc) {
+  const dbg = wc?.debugger;
+  if (!dbg || typeof dbg.sendCommand !== 'function' || hookedDebuggers.has(dbg)) return;
+  hookedDebuggers.add(dbg);
+  const origSendCommand = dbg.sendCommand.bind(dbg);
+  let syntheticInFlight = 0;
+  dbg._panvoOrigSendCommand = origSendCommand;
+  dbg.sendCommand = async function panvoHookedSendCommand(method, params, ...rest) {
+    if (method === 'Input.dispatchMouseEvent' && params && Number.isFinite(params.x) && Number.isFinite(params.y)) {
+      const kind = params.type === 'mousePressed' ? 'down' : (params.type === 'mouseReleased' ? 'up' : 'move');
+      try { pushMuseHudPointer(wc, [{ kind, x: params.x, y: params.y }]); } catch {}
+    }
+    const isSyntheticInput = method === 'Input.dispatchMouseEvent'
+      || method === 'Input.dispatchKeyEvent'
+      || method === 'Input.insertText';
+    const needUnignore = isSyntheticInput && wc._panvoCdpIgnoreActive === true;
+    if (!needUnignore) {
+      return origSendCommand(method, params, ...rest);
+    }
+    syntheticInFlight += 1;
+    if (syntheticInFlight === 1) {
+      try { await origSendCommand('Input.setIgnoreInputEvents', { ignore: false }); } catch {}
+    }
+    try {
+      return await origSendCommand(method, params, ...rest);
+    } finally {
+      syntheticInFlight = Math.max(0, syntheticInFlight - 1);
+      if (syntheticInFlight === 0 && wc._panvoCdpIgnoreActive === true && !wc.isDestroyed() && dbg.isAttached?.()) {
+        try { await origSendCommand('Input.setIgnoreInputEvents', { ignore: true }); } catch {}
+      }
+    }
+  };
 }
 
 function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
@@ -783,19 +1344,34 @@ function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
     try { ctx?.setMuseOrbActivity?.(detail || baseAction, holdMs > 0 ? holdMs : 7000); } catch {}
   }
 
-  if ((hudHiddenDepth.get(wc) || 0) > 0) return;
+  if (t && t.aiPip) {
+    wc._panvoWatchShield = false;
+    execInHudWorld(wc, buildDisposeHudScript());
+    if (t.aiManaged) syncAiPipWheelGuard(t);
+    return;
+  }
+  if ((hudHiddenDepth.get(wc) || 0) > 0) {
+    hudPendingSync.set(wc, { ctx, t });
+    return;
+  }
   if (t && t.aiLocation === 'drawer' && t.aiRendering === false) return;
+  if (t && t.aiManaged && t.visible === false) return;
 
+  const { expectedW, expectedH } = resolveExpectedHudViewport(t, actionOrOpts);
   const script = buildInjectScript({
     mode: 'operating',
     watchOnly: isWatchOnly,
+    isPip: false,
+    expectedW,
+    expectedH,
     nonce: ensureHudNonce(t),
     avatar: meta.avatar,
     accent: meta.accentColor,
     title: meta.displayName,
     sub,
     btnText: s.takeover,
-    outerRadius: t?.aiPip ? 11 : 12,
+    hintText: s.hint,
+    outerRadius: 12,
   });
   wc._panvoWatchShield = isWatchOnly;
   execInHudWorld(wc, script);
@@ -823,15 +1399,32 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
     try { ctx?.setMuseOrbActivity?.(s.inControl, 30000); } catch {}
   }
 
+  if (t && t.aiPip) {
+    wc._panvoWatchShield = false;
+    execInHudWorld(wc, buildDisposeHudScript());
+    syncAiPipWheelGuard(t);
+    return;
+  }
+  if ((hudHiddenDepth.get(wc) || 0) > 0) {
+    hudPendingSync.set(wc, { ctx, t });
+    return;
+  }
+  if (t && t.aiManaged && t.visible === false) return;
+
+  const { expectedW, expectedH } = resolveExpectedHudViewport(t, opts);
   const script = buildInjectScript({
     mode: 'takeover',
+    isPip: false,
+    expectedW,
+    expectedH,
     nonce: ensureHudNonce(t),
     avatar: meta.avatar,
     accent: meta.accentColor,
     title: s.inControl,
     sub: pausedText,
     btnText: s.done,
-    outerRadius: t?.aiPip ? 11 : 12,
+    hintText: s.hint,
+    outerRadius: 12,
   });
   wc._panvoWatchShield = false;
   execInHudWorld(wc, script);
@@ -844,20 +1437,21 @@ function hideMuseHud(a, b) {
   if (t && typeof t === 'object') {
     clearMuseHudTimer(t);
     t._museHudActiveUntil = 0;
-    t._museHudNonce = null;
   }
   if (isMuse) {
     try { ctx?.setMuseOrbActivity?.(''); } catch {}
   }
   const wc = getWebContents(t);
   if (!wc) return;
+  hudPendingSync.delete(wc);
   wc._panvoWatchShield = false;
-  execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) el.remove(); })();`);
+  execInHudWorld(wc, buildDisposeHudScript());
 }
 
 const PIP_SHIELD_ID = '__panvo_ai_pip_shield__';
 const cdpInputBypassDepth = new WeakMap();
 const cdpWheelBypassDepth = new WeakMap();
+const cdpBypassReleaseTimers = new WeakMap();
 
 function isCdpInputActive(wcOrTab) {
   const wc = getWebContents(wcOrTab);
@@ -1084,15 +1678,56 @@ function setAiPipCdpWheelBypass(wcOrTab, allow, opts = {}) {
 }
 
 async function withAiCdpInputBypass(wcOrTab, fn, opts = {}) {
+  const wc = getWebContents(wcOrTab);
+  if (wc) {
+    installDebuggerCursorHook(wc);
+    const pendingRelease = cdpBypassReleaseTimers.get(wc);
+    if (pendingRelease) {
+      clearTimeout(pendingRelease.timer);
+      cdpBypassReleaseTimers.delete(wc);
+      // Balance the deferred release that was cancelled
+      setAiPipCdpWheelBypass(wc, false, pendingRelease.opts).catch(() => {});
+    }
+  }
   let t = null;
   await Promise.race([
     setAiPipCdpWheelBypass(wcOrTab, true, opts),
-    new Promise(r => { t = setTimeout(r, 150); if (t.unref) t.unref(); }),
+    new Promise(r => { t = setTimeout(r, 300); if (t.unref) t.unref(); }),
   ]).finally(() => { if (t) clearTimeout(t); });
+
+  let enabledIgnore = false;
+  if (wc && wc._panvoWatchShield === true && !wc._panvoCdpIgnoreActive && wc.debugger?.isAttached?.()) {
+    const rawSend = wc.debugger._panvoOrigSendCommand || wc.debugger.sendCommand.bind(wc.debugger);
+    try {
+      await rawSend('Input.setIgnoreInputEvents', { ignore: true });
+      wc._panvoCdpIgnoreActive = true;
+      enabledIgnore = true;
+    } catch {}
+  }
+
   try {
     return await fn();
   } finally {
-    Promise.resolve(setAiPipCdpWheelBypass(wcOrTab, false, opts)).catch(() => {});
+    if (enabledIgnore && wc) {
+      wc._panvoCdpIgnoreActive = false;
+      if (!wc.isDestroyed() && wc.debugger?.isAttached?.()) {
+        const rawSend = wc.debugger._panvoOrigSendCommand || wc.debugger.sendCommand.bind(wc.debugger);
+        Promise.resolve(rawSend('Input.setIgnoreInputEvents', { ignore: false })).catch(() => {});
+      }
+    }
+    if (wc && !wc.isDestroyed()) {
+      // Keep .cdp-bypass active for a short grace window so trailing synthetic click events
+      // delivered after mouseReleased cannot hit the watch-only shield and flicker takeover.
+      const timer = setTimeout(() => {
+        const cur = cdpBypassReleaseTimers.get(wc);
+        if (cur && cur.timer === timer) cdpBypassReleaseTimers.delete(wc);
+        Promise.resolve(setAiPipCdpWheelBypass(wcOrTab, false, opts)).catch(() => {});
+      }, 80);
+      if (timer.unref) timer.unref();
+      cdpBypassReleaseTimers.set(wc, { timer, opts });
+    } else {
+      Promise.resolve(setAiPipCdpWheelBypass(wcOrTab, false, opts)).catch(() => {});
+    }
   }
 }
 
@@ -1101,6 +1736,11 @@ function syncMuseHudOnLoad(a, b) {
   if (!isAiHudEligible(ctx, t)) return;
   if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) return;
   if (t.aiManaged) syncAiPipWheelGuard(t);
+  if (t.aiPip) {
+    t.view.webContents._panvoWatchShield = false;
+    execInHudWorld(t.view.webContents, buildDisposeHudScript());
+    return;
+  }
   if (t.humanTakeover) {
     showMuseTakeoverHud(ctx, t);
     return;
@@ -1133,6 +1773,11 @@ function refreshAllMuseHuds(ctx, langOverride) {
   for (const t of list) {
     if (!isAiHudEligible(ctx, t)) continue;
     if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) continue;
+    if (t.aiPip) {
+      t.view.webContents._panvoWatchShield = false;
+      execInHudWorld(t.view.webContents, buildDisposeHudScript());
+      continue;
+    }
     if (t.humanTakeover) {
       showMuseTakeoverHud(ctx, t, langOverride ? { lang: langOverride } : undefined);
     } else if (t.aiManaged && !t.aiPip) {
@@ -1168,7 +1813,22 @@ async function withMuseHudHidden(wcOrTab, fn) {
     if (prev === 0) {
       let t = null;
       await Promise.race([
-        execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) { el.hidden = true; el.setAttribute('hidden', ''); el.style.display = 'none'; } })();`),
+        execInHudWorld(wc, `(() => {
+          const el = document.getElementById(${JSON.stringify(HUD_ID)});
+          if (!el) return;
+          const st = window.__panvoHudStore && window.__panvoHudStore.get(el);
+          if (st) st.hiddenForShot = true;
+          try { if (typeof el.matches === 'function' && el.matches(':popover-open')) el.hidePopover(); } catch {}
+          el.hidden = true;
+          el.setAttribute('hidden', '');
+          el.style.display = 'none';
+          return new Promise((resolve) => {
+            let done = false;
+            const finish = () => { if (!done) { done = true; resolve(); } };
+            setTimeout(finish, 80);
+            requestAnimationFrame(() => requestAnimationFrame(finish));
+          });
+        })();`),
         new Promise(r => { t = setTimeout(r, 250); if (t.unref) t.unref(); }),
       ]).finally(() => { if (t) clearTimeout(t); });
     }
@@ -1180,8 +1840,22 @@ async function withMuseHudHidden(wcOrTab, fn) {
       const next = Math.max(0, (hudHiddenDepth.get(wc) || 1) - 1);
       if (next === 0) {
         hudHiddenDepth.delete(wc);
+        const pending = hudPendingSync.get(wc);
+        if (pending) hudPendingSync.delete(wc);
         if (!wc.isDestroyed()) {
-          Promise.resolve(execInHudWorld(wc, `(() => { const el = document.getElementById(${JSON.stringify(HUD_ID)}); if (el) { el.hidden = false; el.removeAttribute('hidden'); el.style.display = ''; } })();`)).catch(() => {});
+          Promise.resolve(execInHudWorld(wc, `(() => {
+            const el = document.getElementById(${JSON.stringify(HUD_ID)});
+            if (!el) return;
+            const st = window.__panvoHudStore && window.__panvoHudStore.get(el);
+            if (st) st.hiddenForShot = false;
+            el.hidden = false;
+            el.removeAttribute('hidden');
+            el.style.display = '';
+            if (st && typeof st.promotePopover === 'function') st.promotePopover();
+          })();`)).catch(() => {});
+          if (pending) {
+            syncMuseHudOnLoad(pending.ctx, pending.t);
+          }
         }
       } else {
         hudHiddenDepth.set(wc, next);
@@ -1201,6 +1875,9 @@ module.exports = {
   showMuseHud,
   showMuseTakeoverHud,
   hideMuseHud,
+  pushMuseHudPointer,
+  flashMuseHudHint,
+  installDebuggerCursorHook,
   syncAiPipWheelGuard,
   syncAiPipInputGuard: syncAiPipWheelGuard,
   setAiPipCdpWheelBypass,

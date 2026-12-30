@@ -8,7 +8,7 @@ const { AI_PARTITION } = require('./mcp');
 const { sanitizePopHtml } = require('./utils');
 const { normHostOf, rootDomainOf } = require('../shared/site-key');
 const { CMD_HOST, getLocalCmdBootTag, getLocalCmdBootAt, getLocalCmdPort, isLocalCmdUrl, isLocalCmdLoopbackUrl, getLocalCmdRedirectUrl, startLocalCmdServer } = require('./local-cmd');
-const { showMuseHud, showMuseTakeoverHud, hideMuseHud, syncAiPipWheelGuard, isCdpInputActive, syncMuseHudOnLoad, refreshAllMuseHuds, clearMuseHudTimer, getMuseAvatarDataUrl, resolveAvatarByKey } = require('./muse-hud');
+const { showMuseHud, showMuseTakeoverHud, hideMuseHud, flashMuseHudHint, syncAiPipWheelGuard, isCdpInputActive, syncMuseHudOnLoad, refreshAllMuseHuds, clearMuseHudTimer, getMuseAvatarDataUrl, resolveAvatarByKey } = require('./muse-hud');
 const logger = require('./logger');
 const { initWinFit } = require('./win-fit');
 const { initMuseDrawer, createMuseUnreadTracker, diffMuseAppendedMessages } = require('./muse-drawer');
@@ -790,8 +790,11 @@ function initWindows(ctx) {
     };
     const handleMuseHudAction = (hudAct, hudNonce) => {
       if (!t._museHudNonce || !hudNonce || hudNonce !== t._museHudNonce) return;
-      t._museHudNonce = null;
       if (hudAct === 'takeover') {
+        if (t.humanTakeover) {
+          showMuseTakeoverHud(ctx, t);
+          return;
+        }
         t.humanTakeover = true;
         syncAiPipWheelGuard(t);
         try { if (wc.debugger?.isAttached?.()) wc.debugger.detach(); } catch {}
@@ -812,11 +815,15 @@ function initWindows(ctx) {
         t.humanTakeover = false;
         let res = null;
         try { res = ctx.mcpManager?.resolveTakeoverByWinId?.(id, 'User completed manual action.', 'completed'); } catch {}
+        try { ctx.aiAlertOverlay?.dismissForWin?.(id); } catch {}
         hideMuseHud(ctx, t);
         if (!t.aiOwnerClientId || t.aiOwnerClientId === 'panvo_agent') {
           try { ctx.panvoAgent?.notifyManualTakeoverCompleted?.({ winId: id, title: t.title || '', url: t.url || '' }); } catch {}
         }
         if (ctx.win && !ctx.win.isDestroyed()) {
+          if (!res?.ok) {
+            ctx.win.webContents.send('mcp-event', { type: 'takeover-resolved', id: '', winId: id, status: 'completed' });
+          }
           ctx.win.webContents.send('mcp-event', { type: 'ai-takeover-state', winId: id, active: false });
         }
         if (t.aiManaged && !t.aiPip && !res?.returnedToDrawer) {
@@ -1192,6 +1199,17 @@ function initWindows(ctx) {
     wc.on('before-input-event', (e, input) => {
       handleShortcut(e, input, id);
       if (!e.defaultPrevented && t.aiManaged && !t.humanTakeover && !isCdpInputActive(wc)) {
+        if (!t.aiPip && input.type === 'keyDown') {
+          const k = String(input.key || '').toLowerCase();
+          if (k === 'escape' && !input.meta && !input.control && !input.alt && !input.shift && t._museHudNonce) {
+            e.preventDefault();
+            handleMuseHudAction('takeover', t._museHudNonce);
+            return;
+          }
+          if (!['shift', 'control', 'alt', 'meta', 'capslock'].includes(k)) {
+            flashMuseHudHint(wc);
+          }
+        }
         e.preventDefault();
       }
     });

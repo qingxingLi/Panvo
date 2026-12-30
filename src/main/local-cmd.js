@@ -758,7 +758,7 @@ async function capturePageSnapshot(wc, id, optsOrMaxChars = {}, extraOpts = {}) 
       if (wc.debugger && !wc.debugger.isAttached()) wc.debugger.attach('1.3');
       const cdpSend = wc.debugger ? ((m, p) => wc.debugger.sendCommand(m, p || {})) : null;
       const axSnap = await withCmdTimeout(
-        withMuseHudHidden(wc, () => captureAxSnapshot(wc, cdpSend, {
+        captureAxSnapshot(wc, cdpSend, {
           maxNodes,
           interactiveOnly,
           viewportOnly,
@@ -766,9 +766,8 @@ async function capturePageSnapshot(wc, id, optsOrMaxChars = {}, extraOpts = {}) 
           selector,
           includeText: false,
           focusModal: true,
-          hudAlreadyHidden: true,
           axTimeoutMs: Math.min(2500, axTimeoutMs),
-        })),
+        }),
         axTimeoutMs,
         SNAPSHOT_TIMEOUT_SENTINEL,
       );

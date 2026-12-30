@@ -11,7 +11,8 @@ const fs = require('fs');
 const os = require('os');
 const logger = require('./logger');
 const { validateAiUrl: _validateAiUrl } = require('./utils');
-const { app, session, Notification, nativeImage } = require('electron');
+const electron = require('electron');
+const { app, session, Notification, nativeImage } = electron;
 const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, TOOL_PERMISSION_STATES, TOOL_PERMISSION_GROUPS, DEFAULT_TOOL_PERMISSIONS, formatHudAction, formatActionResultSummary } = require('./mcp-tools');
 const { captureAxSnapshot, detectVisibleModal, getDomEpoch, probePageState, diffSnapshots, resolveRefPoint, focusRefNode, isDangerousAction } = require('./mcp-ax');
 const { buildMutationObserverScript } = require('./mcp-recorder');
@@ -576,6 +577,7 @@ function createMcpManager(deps) {
         clientId: t.aiOwnerClientId || 'default',
         clientName: t.aiOwnerClientName || '主令牌',
         partition: t.aiPartition || AI_PARTITION,
+        profileId: t.profileId || '',
         savedAt: Date.now(),
       };
       const k = rec.alias ? ('alias:' + rec.alias.toLowerCase()) : ('url:' + rec.partition + '|' + rec.url);
@@ -696,12 +698,20 @@ function createMcpManager(deps) {
       return null;
     } catch { return null; }
   }
+  const focusPreserveDepth = new WeakMap();
   async function withAiFocusPreserved(aiWc, fn) {
-    const prevFocusWc = captureUserFocusTarget(aiWc);
+    const depth = aiWc ? (focusPreserveDepth.get(aiWc) || 0) : 0;
+    if (aiWc) focusPreserveDepth.set(aiWc, depth + 1);
+    const prevFocusWc = depth === 0 ? captureUserFocusTarget(aiWc) : null;
     try {
       return await fn();
     } finally {
-      if (prevFocusWc) {
+      if (aiWc) {
+        const next = Math.max(0, (focusPreserveDepth.get(aiWc) || 1) - 1);
+        if (next === 0) focusPreserveDepth.delete(aiWc);
+        else focusPreserveDepth.set(aiWc, next);
+      }
+      if (depth === 0 && prevFocusWc) {
         try {
           const mw = getMainWin?.();
           if (isMainWinFocused(mw) && !prevFocusWc.isDestroyed() && !hasFocusedExtPopup?.()) {
@@ -749,20 +759,6 @@ function createMcpManager(deps) {
         hideMuseHud(hudCtx, t);
         syncAiPipWheelGuard(t);
         emitToRenderer({ type: 'ai-takeover-state', winId: id, active: false });
-      } else {
-        t.humanTakeover = !!(opts?.takeover || t.humanTakeover || hasPendingTakeover);
-        emitToRenderer({ type: 'ai-takeover-state', winId: id, active: !!t.humanTakeover });
-        if (t.humanTakeover) {
-          showMuseTakeoverHud(hudCtx, t);
-        } else {
-          showMuseHud(hudCtx, t, {
-            actionKey: t._museHudState?.actionKey || 'default',
-            detail: t._museHudState?.detail || '',
-            watchOnly: true,
-            holdMs: 0,
-          });
-          syncAiPipWheelGuard(t);
-        }
       }
       let returnedToDrawer = false;
       if (isPip) {
@@ -799,7 +795,16 @@ function createMcpManager(deps) {
         };
         if (nb.width >= 120 && nb.height >= 80) {
           const ob = t.bounds;
-          if (!ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
+          if (!isPip && !t.visible && t.aiLocation !== 'drawer' && nb.width >= 460 && nb.height >= 300) {
+            // Pre-warm compositor off-screen during expand animation so the full-size surface
+            // is already laid out and rasterized before win:bounds moves it on-screen.
+            t._offscreenPrewarm = true;
+            try {
+              t.view.setBounds({ x: -20000, y: -20000, width: nb.width, height: nb.height });
+              t.view.setVisible(true);
+            } catch { /* view destroyed */ }
+            t.bounds = nb;
+          } else if (!ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
             try { t.view.setBounds(nb); t.bounds = nb; } catch { /* view destroyed */ }
           }
           t.preAdaptedW = nb.width;
@@ -809,6 +814,31 @@ function createMcpManager(deps) {
       try {
         if (Math.abs((wc.getZoomFactor() || 1) - targetZoom) >= 0.01) wc.setZoomFactor(targetZoom);
       } catch { /* webContents destroyed */ }
+      if (t._offscreenPrewarm) {
+        wc.executeJavaScript('try{window.dispatchEvent(new Event("resize"))}catch{}').catch(() => {});
+      }
+      if (!isPip) {
+        t.humanTakeover = !!(opts?.takeover || t.humanTakeover || hasPendingTakeover);
+        emitToRenderer({ type: 'ai-takeover-state', winId: id, active: !!t.humanTakeover });
+        const expectedViewport = (t.bounds?.width >= 460 && t.bounds?.height >= 300)
+          ? {
+            width: Math.round(t.bounds.width / (targetZoom || 1)),
+            height: Math.round(t.bounds.height / (targetZoom || 1)),
+          }
+          : null;
+        if (t.humanTakeover) {
+          showMuseTakeoverHud(hudCtx, t, expectedViewport ? { expectedViewport } : undefined);
+        } else {
+          showMuseHud(hudCtx, t, {
+            actionKey: t._museHudState?.actionKey || 'default',
+            detail: t._museHudState?.detail || '',
+            watchOnly: true,
+            holdMs: 0,
+            ...(expectedViewport ? { expectedViewport } : {}),
+          });
+          syncAiPipWheelGuard(t);
+        }
+      }
       if (isPip) releaseAiViewFocus(wc, true);
       sendState();
     } else {
@@ -1361,6 +1391,259 @@ function createMcpManager(deps) {
         modifiers: modMask,
       });
     }));
+  }
+
+  let clipboardPasteQueue = Promise.resolve();
+  function withClipboardLock(fn) {
+    const next = clipboardPasteQueue.then(fn, fn);
+    clipboardPasteQueue = next.catch(() => {});
+    return next;
+  }
+
+  function getClipboard() {
+    return electron.clipboard || null;
+  }
+
+  function snapshotUserClipboard() {
+    const cb = getClipboard();
+    if (!cb || typeof cb.writeText !== 'function') return null;
+    try {
+      const snap = {};
+      if (typeof cb.readText === 'function') {
+        const t = cb.readText();
+        if (t) snap.text = t;
+      }
+      if (typeof cb.readHTML === 'function') {
+        const h = cb.readHTML();
+        if (h) snap.html = h;
+      }
+      if (typeof cb.readRTF === 'function') {
+        const r = cb.readRTF();
+        if (r) snap.rtf = r;
+      }
+      if (typeof cb.readImage === 'function') {
+        const img = cb.readImage();
+        if (img && typeof img.isEmpty === 'function' && !img.isEmpty()) snap.image = img;
+      }
+      return snap;
+    } catch {
+      return null;
+    }
+  }
+
+  function restoreUserClipboard(snap) {
+    const cb = getClipboard();
+    if (!snap || !cb) return;
+    try {
+      const data = {};
+      if (snap.text) data.text = snap.text;
+      if (snap.html) data.html = snap.html;
+      if (snap.rtf) data.rtf = snap.rtf;
+      if (snap.image) data.image = snap.image;
+      if (Object.keys(data).length > 0 && typeof cb.write === 'function') {
+        cb.write(data);
+      } else if (typeof cb.clear === 'function') {
+        cb.clear();
+      }
+    } catch { /* ignore */ }
+  }
+
+  async function inspectFocusedEditor(wc, winId = null) {
+    try {
+      const res = await cdpEval(wc, `(() => {
+        let doc = document;
+        let el = doc.activeElement;
+        let inIframe = false;
+        let depth = 0;
+        while (el && el.tagName === 'IFRAME' && depth < 4) {
+          try {
+            const innerDoc = el.contentDocument;
+            if (!innerDoc) break;
+            inIframe = true;
+            doc = innerDoc;
+            el = doc.activeElement;
+            depth++;
+          } catch { break; }
+        }
+        const formulaEl = document.querySelector('#t-formula-bar-input .cell-input, #t-formula-bar-input [contenteditable="true"], [data-testid="formula-bar-input"]');
+        const formulaText = formulaEl ? String(formulaEl.innerText || formulaEl.textContent || formulaEl.value || '').slice(0, 4000) : null;
+        const hasLargeCanvas = !!document.querySelector('.docs-texteventtarget-iframe, #waffle-grid-container, canvas') && Array.from(document.querySelectorAll('canvas')).some(c => {
+          const r = c.getBoundingClientRect();
+          return r.width >= 200 && r.height >= 150;
+        });
+        const hasDocsProxy = !!document.querySelector('.docs-texteventtarget-iframe, #waffle-grid-container');
+        if (!el || el === doc.body || el === doc.documentElement) {
+          if (inIframe && doc.body && doc.body.isContentEditable) {
+            el = doc.body;
+          } else {
+            return { kind: (hasLargeCanvas || hasDocsProxy) ? 'canvas_proxy' : 'none', value: '', len: 0, formulaText, hasLargeCanvas: hasLargeCanvas || hasDocsProxy };
+          }
+        }
+        const tag = (el.tagName || '').toLowerCase();
+        const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : { width: 0, height: 0, left: 0, top: 0 };
+        const frameEl = inIframe ? doc.defaultView?.frameElement : null;
+        const frameRect = frameEl && typeof frameEl.getBoundingClientRect === 'function' ? frameEl.getBoundingClientRect() : null;
+        const isTinyOrOffscreen = (rect.width <= 4 || rect.height <= 4 || rect.left < -100 || rect.top < -100)
+          || (frameRect && (frameRect.width <= 4 || frameRect.height <= 4 || frameRect.left < -100 || frameRect.top < -100));
+        const isDocsEventFrame = !!(frameEl && String(frameEl.className || '').includes('docs-texteventtarget'));
+        if (isDocsEventFrame || ((hasLargeCanvas || hasDocsProxy) && isTinyOrOffscreen)) {
+          const v = String((tag === 'input' || tag === 'textarea') ? (el.value || '') : (el.innerText || el.textContent || '')).slice(0, 4000);
+          return { kind: 'canvas_proxy', value: v, len: v.length, formulaText, hasLargeCanvas: true };
+        }
+        if (tag === 'input' || tag === 'textarea') {
+          const v = String(el.value || '').slice(0, 4000);
+          return { kind: tag, value: v, len: v.length, formulaText, hasLargeCanvas: hasLargeCanvas || hasDocsProxy };
+        }
+        if (el.isContentEditable) {
+          const v = String(el.innerText || el.textContent || '').slice(0, 4000);
+          return { kind: 'contenteditable', value: v, len: v.length, formulaText, hasLargeCanvas: hasLargeCanvas || hasDocsProxy };
+        }
+        return { kind: (hasLargeCanvas || hasDocsProxy) ? 'canvas_proxy' : 'none', value: '', len: 0, formulaText, hasLargeCanvas: hasLargeCanvas || hasDocsProxy };
+      })()`, false, winId);
+      return (res && typeof res === 'object' && typeof res.kind === 'string') ? res : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function evaluateWriteVerification(beforeState, afterState, text) {
+    if (!text || !beforeState || !afterState) return {};
+    if (afterState.formulaText !== null && beforeState.formulaText !== null && afterState.formulaText !== beforeState.formulaText) {
+      return { verified: true };
+    }
+    if (afterState.kind === 'input' || afterState.kind === 'textarea' || afterState.kind === 'contenteditable') {
+      const changed = afterState.value !== beforeState.value || afterState.len !== beforeState.len;
+      if (changed) return { verified: true };
+      return { verified: false, warning: 'Focused input value did not change after write; target may have lost focus or rejected input.' };
+    }
+    if (afterState.kind === 'none') {
+      return { verified: false, warning: 'No editable element was focused during text write.' };
+    }
+    return {};
+  }
+
+  async function dispatchCharKey(dbg, ch) {
+    if (ch === '\n' || ch === '\r') {
+      const def = KEY_DEFS.Enter;
+      await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode, text: def.text, unmodifiedText: def.text });
+      await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode });
+      return;
+    }
+    if (ch === '\t') {
+      const def = KEY_DEFS.Tab;
+      await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode });
+      await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode });
+      return;
+    }
+    const isAsciiLetter = ch.length === 1 && /[a-zA-Z]/.test(ch);
+    const isAsciiDigit = ch.length === 1 && /[0-9]/.test(ch);
+    const code = isAsciiLetter ? ('Key' + ch.toUpperCase()) : (isAsciiDigit ? ('Digit' + ch) : (ch === ' ' ? 'Space' : ''));
+    const keyCode = (isAsciiLetter || isAsciiDigit || ch === ' ') ? ch.toUpperCase().charCodeAt(0) : 0;
+    await dbg.sendCommand('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: ch,
+      ...(code ? { code } : {}),
+      windowsVirtualKeyCode: keyCode,
+      nativeVirtualKeyCode: keyCode,
+      text: ch,
+      unmodifiedText: ch,
+    });
+    await dbg.sendCommand('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: ch,
+      ...(code ? { code } : {}),
+      windowsVirtualKeyCode: keyCode,
+      nativeVirtualKeyCode: keyCode,
+    });
+  }
+
+  async function dispatchCharSequence(wc, text, winId = null) {
+    const dbg = await ensureDebugger(wc, winId);
+    const chars = Array.from(String(text || '').replace(/\r\n/g, '\n'));
+    if (!chars.length) return;
+    await withAiFocusPreserved(wc, () => withAiCdpInputBypass(wc, async () => {
+      if (chars.length <= 200) {
+        for (const ch of chars) { await dispatchCharKey(dbg, ch); }
+      } else {
+        await dispatchCharKey(dbg, chars[0]);
+        const rest = chars.slice(1).join('');
+        if (rest) await dbg.sendCommand('Input.insertText', { text: rest });
+      }
+    }));
+  }
+
+  async function dispatchTypeText(wc, text, winId = null, opts = {}) {
+    if (!text) return { method: 'noop' };
+    const dbg = await ensureDebugger(wc, winId);
+    const beforeState = await inspectFocusedEditor(wc, winId);
+    const useKeySeq = opts.byKey === true || beforeState?.kind === 'canvas_proxy';
+    let method = useKeySeq ? 'key_sequence' : 'insert_text';
+    if (useKeySeq) {
+      await dispatchCharSequence(wc, text, winId);
+    } else {
+      await withAiFocusPreserved(wc, () => withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.insertText', { text })));
+    }
+    let afterState = await inspectFocusedEditor(wc, winId);
+    let verify = evaluateWriteVerification(beforeState, afterState, text);
+    if (!useKeySeq && verify.verified === false && (beforeState?.kind === 'contenteditable' || beforeState?.hasLargeCanvas)) {
+      await dispatchCharSequence(wc, text, winId);
+      method = 'key_sequence_fallback';
+      afterState = await inspectFocusedEditor(wc, winId);
+      verify = evaluateWriteVerification(beforeState, afterState, text);
+    }
+    return { method, ...verify };
+  }
+
+  async function dispatchPasteText(wc, text, winId = null) {
+    if (!text) return { method: 'noop' };
+    const dbg = await ensureDebugger(wc, winId);
+    const beforeState = await inspectFocusedEditor(wc, winId);
+    const cb = getClipboard();
+    let method = 'insert_text';
+    if (cb && typeof cb.writeText === 'function') {
+      let pastedViaClipboard = false;
+      await withClipboardLock(async () => {
+        const prevClip = snapshotUserClipboard();
+        try {
+          cb.writeText(text);
+          const modMask = process.platform === 'darwin' ? MODIFIER_BITS.Meta : MODIFIER_BITS.Control;
+          await withAiFocusPreserved(wc, () => withAiCdpInputBypass(wc, async () => {
+            await dbg.sendCommand('Input.dispatchKeyEvent', {
+              type: 'rawKeyDown',
+              key: 'v',
+              code: 'KeyV',
+              windowsVirtualKeyCode: 86,
+              nativeVirtualKeyCode: 86,
+              modifiers: modMask,
+              commands: ['paste'],
+            });
+            await dbg.sendCommand('Input.dispatchKeyEvent', {
+              type: 'keyUp',
+              key: 'v',
+              code: 'KeyV',
+              windowsVirtualKeyCode: 86,
+              nativeVirtualKeyCode: 86,
+              modifiers: modMask,
+            });
+            await sleep(80);
+          }));
+          pastedViaClipboard = true;
+          method = 'clipboard_paste';
+        } catch {
+          pastedViaClipboard = false;
+        } finally {
+          restoreUserClipboard(prevClip);
+        }
+      });
+      if (!pastedViaClipboard) {
+        await withAiFocusPreserved(wc, () => withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.insertText', { text })));
+      }
+    } else {
+      await withAiFocusPreserved(wc, () => withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.insertText', { text })));
+    }
+    const afterState = await inspectFocusedEditor(wc, winId);
+    const verify = evaluateWriteVerification(beforeState, afterState, text);
+    return { method, ...verify };
   }
 
   async function clearFocusedInput(wc, winId = null) {
@@ -1988,7 +2271,7 @@ function createMcpManager(deps) {
     }
     const prevMaxRef = sameUrl ? (prevSnap.lastRefIndex || prevSnap.elements?.length || 0) : 0;
     const tAx = Date.now();
-    const snap = await withMuseHudHidden(wc, () => captureAxSnapshot(wc, cdpSend, {
+    const snap = await captureAxSnapshot(wc, cdpSend, {
       maxNodes: snapArgs.maxNodes || snapArgs.maxElements || 250,
       includeText,
       selector: snapArgs.selector,
@@ -1997,7 +2280,7 @@ function createMcpManager(deps) {
       interactiveOnly: snapArgs.interactiveOnly === true,
       focusModal: snapArgs.focusModal !== false,
       startRefIndex: prevMaxRef,
-    }));
+    });
     perf.axMs = (perf.axMs || 0) + (Date.now() - tAx);
     perf.source = snap.source;
     perf.elementCount = snap.elements.length;
@@ -2465,7 +2748,7 @@ function createMcpManager(deps) {
           const { ac, waitPromise, getLoadError } = startBoundedLoadURL(wc, targetUrl, args.timeoutMs || 15000, winId, args.waitForLoad !== false);
           if (isWinDestroyed(winId, wc)) { ac.abort(); throw new Error(`Window #${winId} closed while loading.`); }
           const reusedLocation = windowSurface.normalizeLocation(t.aiLocation, 'desktop');
-          emitToRenderer({ type: 'ai-window-opened', winId, url: targetUrl, title: t.title || targetUrl, reused: true, location: reusedLocation, rendering: !!t.aiRendering, alias: t.aiAlias || null, ownerClientName: client.name, ownerColor: client.color });
+          emitToRenderer({ type: 'ai-window-opened', winId, url: targetUrl, title: t.title || targetUrl, reused: true, location: reusedLocation, rendering: !!t.aiRendering, alias: t.aiAlias || null, ownerClientId: t.aiOwnerClientId || client.clientId, ownerClientName: client.name, ownerColor: client.color });
           if (args.waitForLoad !== false) {
             const loadRes = await waitPromise;
             perf.loadMs = Date.now() - tLoad;
@@ -2540,6 +2823,7 @@ function createMcpManager(deps) {
           location: initLocation,
           rendering: !!t.aiRendering,
           alias: t.aiAlias || null,
+          ownerClientId: client.clientId,
           ownerClientName: client.name,
           ownerColor: client.color,
         });
@@ -2696,7 +2980,7 @@ function createMcpManager(deps) {
           const ownerClientId = item.clientId || client.clientId;
           const ownerClientName = item.clientName || (item.clientId ? item.clientId : client.name);
           const ownerColor = auth.resolveOwnerColor(ownerClientId, ownerClientName);
-          const winId = createWin(targetUrl, null, null, false, '', { aiManaged: true, partition: part, deferLoad: true });
+          const winId = createWin(targetUrl, null, null, false, item.profileId || '', { aiManaged: true, partition: part, deferLoad: true });
           const { t, wc } = getAiWin(winId, { allowDuringTakeover: true });
           t.aiPip = item.mode !== 'normal';
           t.humanTakeover = false;
@@ -2704,6 +2988,7 @@ function createMcpManager(deps) {
           t.aiOwnerClientName = ownerClientName;
           t.aiOwnerColor = ownerColor;
           t.aiPartition = part;
+          if (item.profileId) t.profileId = item.profileId;
           if (item.alias) t.aiAlias = item.alias;
           const targetLoc = (restored.length >= DEFAULT_RESTORE_LIMIT || item.location === 'drawer')
             ? 'drawer'
@@ -2735,6 +3020,7 @@ function createMcpManager(deps) {
             title: item.title || targetUrl,
             pip: t.aiPip,
             alias: t.aiAlias || null,
+            ownerClientId,
             ownerClientName,
             ownerColor,
             location: loc,
@@ -3024,46 +3310,50 @@ function createMcpManager(deps) {
         const beforeUrl = wc.isDestroyed() ? '' : (wc.getURL() || '');
         const beforeEpoch = args.submit ? ((await getDomEpoch(wc, 80))?.epoch ?? null) : null;
         const text = String(args.text ?? '');
-        if (args.ref) {
-          const refEntry = lastSnapshots.get(id)?.refMap?.get(args.ref);
-          if (!refEntry) throw new Error(`Element ref "${args.ref}" not found. Call browser_snapshot first.`);
-          const dbg = await ensureDebugger(wc, id);
-          await withAiFocusPreserved(wc, () => withAiCdpInputBypass(wc, () => focusRefNode(wc, (m, p) => dbg.sendCommand(m, p), refEntry)));
-        } else if (args.selector) {
-          const info = await resolveTargetByRefOrSelector(id, wc, null, args.selector);
-          highlightRectBriefly(wc, info.rect).catch(() => {});
-          await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
-        }
-        if (args.clear) {
-          await clearFocusedInput(wc, id);
-        }
-        const dbg = await ensureDebugger(wc, id);
-        if (text) await withAiFocusPreserved(wc, () => withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.insertText', { text })));
-        if (args.submit) await dispatchKey(wc, 'Enter', [], id);
+        let writeInfo = {};
+        await withAiFocusPreserved(wc, async () => {
+          if (args.ref) {
+            const refEntry = lastSnapshots.get(id)?.refMap?.get(args.ref);
+            if (!refEntry) throw new Error(`Element ref "${args.ref}" not found. Call browser_snapshot first.`);
+            const dbg = await ensureDebugger(wc, id);
+            await withAiCdpInputBypass(wc, () => focusRefNode(wc, (m, p) => dbg.sendCommand(m, p), refEntry));
+          } else if (args.selector) {
+            const info = await resolveTargetByRefOrSelector(id, wc, null, args.selector);
+            highlightRectBriefly(wc, info.rect).catch(() => {});
+            await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
+          }
+          if (args.clear) {
+            await clearFocusedInput(wc, id);
+          }
+          if (text) writeInfo = await dispatchTypeText(wc, text, id, { byKey: args.byKey === true });
+          if (args.submit) await dispatchKey(wc, 'Enter', [], id);
+        });
         const pageChanges = args.submit ? await probePageChanges(wc, beforeUrl, beforeEpoch) : undefined;
-        return { content: [{ type: 'text', text: JSON.stringify({ typed: true, length: text.length, submitted: !!args.submit, ...(pageChanges ? { pageChanges } : {}) }) }] };
+        return { content: [{ type: 'text', text: JSON.stringify({ typed: true, length: text.length, submitted: !!args.submit, ...writeInfo, ...(pageChanges ? { pageChanges } : {}) }) }] };
       }
 
       case 'browser_paste': {
         const { id, wc } = getAiWin(args.winId, { requireWrite: true, client });
         const text = String(args.text ?? '');
-        if (args.ref) {
-          const refEntry = lastSnapshots.get(id)?.refMap?.get(args.ref);
-          if (!refEntry) throw new Error(`Element ref "${args.ref}" not found. Call browser_snapshot first.`);
-          const dbg = await ensureDebugger(wc, id);
-          await withAiFocusPreserved(wc, () => withAiCdpInputBypass(wc, () => focusRefNode(wc, (m, p) => dbg.sendCommand(m, p), refEntry)));
-        } else if (args.selector) {
-          const info = await resolveTargetByRefOrSelector(id, wc, null, args.selector);
-          await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
-        }
-        if (args.clear) {
-          await clearFocusedInput(wc, id);
-        }
-        const dbg = await ensureDebugger(wc, id);
-        if (text) {
-          await withAiFocusPreserved(wc, () => withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.insertText', { text })));
-        }
-        return { content: [{ type: 'text', text: JSON.stringify({ pasted: true, length: text.length, lines: text.split('\n').length }) }] };
+        let pasteInfo = {};
+        await withAiFocusPreserved(wc, async () => {
+          if (args.ref) {
+            const refEntry = lastSnapshots.get(id)?.refMap?.get(args.ref);
+            if (!refEntry) throw new Error(`Element ref "${args.ref}" not found. Call browser_snapshot first.`);
+            const dbg = await ensureDebugger(wc, id);
+            await withAiCdpInputBypass(wc, () => focusRefNode(wc, (m, p) => dbg.sendCommand(m, p), refEntry));
+          } else if (args.selector) {
+            const info = await resolveTargetByRefOrSelector(id, wc, null, args.selector);
+            await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
+          }
+          if (args.clear) {
+            await clearFocusedInput(wc, id);
+          }
+          if (text) {
+            pasteInfo = await dispatchPasteText(wc, text, id);
+          }
+        });
+        return { content: [{ type: 'text', text: JSON.stringify({ pasted: true, length: text.length, lines: text.split('\n').length, ...pasteInfo }) }] };
       }
 
       case 'browser_upload_file': {
@@ -3249,13 +3539,13 @@ function createMcpManager(deps) {
           }
           const dbg = await ensureDebugger(wc, id);
           const cdpSend = (m, p) => dbg.sendCommand(m, p);
-          const qSnap = await withMuseHudHidden(wc, () => captureAxSnapshot(wc, cdpSend, {
+          const qSnap = await captureAxSnapshot(wc, cdpSend, {
             query: q,
             maxNodes: 10,
             includeText: false,
             interactiveOnly: true,
             viewportOnly: visibleOnly !== false,
-          }));
+          });
           const candidates = Array.isArray(qSnap?.elements) ? qSnap.elements : [];
           if (candidates.length) {
             const qLower = q.toLowerCase();
@@ -3476,10 +3766,14 @@ function createMcpManager(deps) {
               await dispatchMouseClick(wc, info.x, info.y, 'left', 1, id);
             }
             if (step.clear) await clearFocusedInput(wc, id);
-            const dbg = await ensureDebugger(wc, id);
-            if (text) await withAiFocusPreserved(wc, () => withAiCdpInputBypass(wc, () => dbg.sendCommand('Input.insertText', { text })));
+            let writeInfo = {};
+            if (text) {
+              writeInfo = action === 'paste'
+                ? await dispatchPasteText(wc, text, id)
+                : await dispatchTypeText(wc, text, id, { byKey: step.byKey === true });
+            }
             if (action === 'type' && step.submit) await dispatchKey(wc, 'Enter', [], id);
-            return { index: idx, action, ok: true, length: text.length };
+            return { index: idx, action, ok: true, length: text.length, ...writeInfo };
           }
           if (action === 'key') {
             if (!step.key) throw new Error(`Step ${idx}: key is required.`);
@@ -3593,6 +3887,7 @@ function createMcpManager(deps) {
           return { ...fbRes, usedFallback: true, ...reason };
         };
 
+        const batchEarlyReturn = await withAiFocusPreserved(wc, async () => {
         for (let i = 0; i < steps.length; i++) {
           const curStep = steps[i] || {};
           const isSensitive = curStep.sensitive === true;
@@ -3684,6 +3979,9 @@ function createMcpManager(deps) {
           }
           if (stepDelayMs > 0 && i < steps.length - 1 && steps[i + 1]?.action !== 'wait') await sleep(stepDelayMs);
         }
+        return null;
+        });
+        if (batchEarlyReturn) return batchEarlyReturn;
 
         const lockedAfter = isPrivacyLocked(id, wins.get(id));
         const pageChanges = lockedAfter ? { urlChanged: false } : await probePageChanges(wc, beforeUrl, beforeEpoch);
@@ -4844,7 +5142,7 @@ function createMcpManager(deps) {
       const ownerClientId = item.clientId || 'default';
       const ownerClientName = item.clientName || '主令牌';
       const ownerColor = auth.resolveOwnerColor(ownerClientId, ownerClientName);
-      const winId = createWin(targetUrl, null, null, false, '', { aiManaged: true, partition: part, deferLoad: true });
+      const winId = createWin(targetUrl, null, null, false, item.profileId || '', { aiManaged: true, partition: part, deferLoad: true });
       const { t, wc } = getAiWin(winId, { allowDuringTakeover: true });
       t.aiPip = item.mode !== 'normal';
       t.humanTakeover = false;
@@ -4852,6 +5150,7 @@ function createMcpManager(deps) {
       t.aiOwnerClientName = ownerClientName;
       t.aiOwnerColor = ownerColor;
       t.aiPartition = part;
+      if (item.profileId) t.profileId = item.profileId;
       if (item.alias) t.aiAlias = item.alias;
       const loc = windowSurface.initAiWindowSurface(t, { location: item.location, desktopBounds: item.desktopBounds });
       touchAiWin(t);
@@ -4873,6 +5172,7 @@ function createMcpManager(deps) {
         rendering: !!t.aiRendering,
         desktopBounds: t.aiDesktopBounds || null,
         alias: t.aiAlias || null,
+        ownerClientId,
         ownerClientName,
         ownerColor,
       });
