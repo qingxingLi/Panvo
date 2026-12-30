@@ -860,7 +860,7 @@ addEventListener('keyup',e=>{if(e.key==='Alt')document.body.classList.remove('al
 addEventListener('blur',()=>document.body.classList.remove('alt-held'));
 function cancelFocusBarAnim(W){
   if(!W)return;
-  if(W._focusBarRaf){cancelAnimationFrame(W._focusBarRaf);W._focusBarRaf=0;}
+  if(W._focusBarRaf){clearInterval(W._focusBarRaf);W._focusBarRaf=0;}
   W._focusBarTarget=null;
   W._focusBarP=0;
   W._focusBarShift=0;
@@ -876,7 +876,7 @@ function animateFocusBar(W,show){
   if(!tb||!bodyEl)return;
   const target=show?1:0;
   if(W._focusBarTarget===target&&W._focusBarRaf)return;
-  if(W._focusBarRaf){cancelAnimationFrame(W._focusBarRaf);W._focusBarRaf=0;}
+  if(W._focusBarRaf){clearInterval(W._focusBarRaf);W._focusBarRaf=0;}
   clearTimeout(W._frt);W._frt=null;
   const barH=44;
   const maxShift=W.fullscreen?44:38;
@@ -924,15 +924,14 @@ function animateFocusBar(W,show){
     return;
   }
   const t0=performance.now();
-  const step=(now)=>{
+  const step=()=>{
     if(W.closing||(!W.focusMode&&!W.fullscreen)){cancelFocusBarAnim(W);return;}
-    const raw=Math.min(1,Math.max(0,(now-t0)/dur));
+    const raw=Math.min(1,Math.max(0,(performance.now()-t0)/dur));
     const ease=1-Math.pow(1-raw,3);
     const p=startP+(target-startP)*ease;
     applyFrame(p);
-    if(raw<1){
-      W._focusBarRaf=requestAnimationFrame(step);
-    }else{
+    if(raw>=1){
+      clearInterval(W._focusBarRaf);
       W._focusBarRaf=0;
       W._focusBarTarget=null;
       W._focusBarP=target;
@@ -941,11 +940,11 @@ function animateFocusBar(W,show){
       W._focusClosing=false;
       tb.style.transition='';tb.style.transform='';tb.style.opacity='';tb.style.pointerEvents='';
       W.el.classList.toggle('focus-reveal',show);
-      layoutViews();
+      _layoutViewsNow();
     }
   };
   applyFrame(startP);
-  W._focusBarRaf=requestAnimationFrame(step);
+  W._focusBarRaf=setInterval(step,16);
 }
 async function toggleFocusMode(W){
   if(!W||W.kind!=='web')return;

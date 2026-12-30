@@ -1981,7 +1981,7 @@ function initWindows(ctx) {
       hasShadow: true,
       fullscreenable: true,
       backgroundColor: nativeTheme.shouldUseDarkColors ? '#111216' : '#e8ecf2',
-      webPreferences: { preload: path.join(SRC_DIR, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+      webPreferences: { preload: path.join(SRC_DIR, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
     });
     if (isWin) {
       try { ctx.win.setMenuBarVisibility(false); } catch {}
