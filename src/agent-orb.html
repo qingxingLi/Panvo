@@ -27,6 +27,11 @@
   .rh-blink{animation:blink 3.8s ease-in-out infinite;transform-origin:210px 186px}
   .rh-look{animation:look 6.4s ease-in-out infinite}
   .rh-sheen{animation:sheen 4.6s ease-in-out infinite}
+  body.platform-win .rh-float,body.platform-win .rh-blink,body.platform-win .rh-look,body.platform-win .rh-sheen{animation:none}
+  body.platform-win .pill:hover .rh-float,body.platform-win .pill.busy .rh-float,body.platform-win .pill.in-call .rh-float{animation:bob 3.2s ease-in-out infinite}
+  body.platform-win .pill:hover .rh-blink,body.platform-win .pill.busy .rh-blink,body.platform-win .pill.in-call .rh-blink{animation:blink 3.8s ease-in-out infinite}
+  body.platform-win .pill:hover .rh-look,body.platform-win .pill.busy .rh-look,body.platform-win .pill.in-call .rh-look{animation:look 6.4s ease-in-out infinite}
+  body.platform-win .pill:hover .rh-sheen,body.platform-win .pill.busy .rh-sheen,body.platform-win .pill.in-call .rh-sheen{animation:sheen 4.6s ease-in-out infinite}
   @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
   @keyframes blink{0%,44%,49%,86%,91%,100%{transform:scaleY(1)}46.5%,88.5%{transform:scaleY(.08)}}
   @keyframes look{0%,20%,100%{transform:translateX(0)}32%,44%{transform:translateX(10px)}62%,74%{transform:translateX(-10px)}}
@@ -71,6 +76,7 @@
     <span class="orb-wave" id="orb-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
   </div>
   <script>
+    if (/Windows/i.test(navigator.userAgent || '')) document.body.classList.add('platform-win');
     const pill = document.getElementById('pill');
     const orb = document.getElementById('orb');
     const lbl = document.getElementById('lbl');
@@ -134,6 +140,7 @@
     };
     window.__panvoAgentOrbUpdate = (st) => {
       if (!st) return;
+      if (typeof st.isWin === 'boolean') document.body.classList.toggle('platform-win', st.isWin);
       const nextName = st.name || 'Panvo';
       lblTxt.textContent = nextName;
       pill.title = nextName;
@@ -193,6 +200,12 @@
       finish(false);
     });
     window.addEventListener('blur', () => finish(false));
+    document.addEventListener('visibilitychange', () => {
+      const v = orb.querySelector('video');
+      if (!v) return;
+      if (document.hidden) { try { v.pause(); } catch {} }
+      else { v.play().catch(() => {}); }
+    });
   </script>
 </body>
 </html>

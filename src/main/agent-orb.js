@@ -426,7 +426,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     if (orbView && orbView.webContents && !orbView.webContents.isDestroyed()) return orbView;
     orbReady = false;
     orbView = new WebContentsView({
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     orbView.setBackgroundColor('#00000000');
     try { orbView.setBorderRadius?.(19); } catch {}
@@ -501,7 +501,6 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        backgroundThrottling: false,
       },
     });
     panelView.setBackgroundColor('#00000000');
@@ -577,6 +576,14 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     return panelView;
   }
 
+  function syncPanelThrottling() {
+    if (!isAlive(panelView)) return;
+    try {
+      // Keep panelView throttled while hidden/idle; only disable throttling during active voice calls.
+      panelView.webContents.setBackgroundThrottling?.(!voiceCall.active);
+    } catch {}
+  }
+
   function pushOrbState() {
     if (!orbVisible || !orbView || !orbReady || orbView.webContents.isDestroyed()) return;
     const cfg = getConfig?.() || {};
@@ -588,6 +595,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
       busy,
       dimmed,
       voiceCall,
+      isWin: process.platform === 'win32',
     };
     orbView.webContents.executeJavaScript(`window.__panvoAgentOrbUpdate?.(${JSON.stringify(payload)})`).catch(() => {});
   }
@@ -903,6 +911,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
         level: Math.max(0, Math.min(1, Number(vc.level) || 0)),
         muted: Boolean(vc.muted),
       };
+      syncPanelThrottling();
     }
     pushOrbState();
   });

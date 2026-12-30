@@ -504,7 +504,6 @@ function initAiHudPill(ctx) {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        backgroundThrottling: false,
       },
     });
     view.setBackgroundColor('#00000000');
