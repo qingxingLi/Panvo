@@ -542,7 +542,7 @@ function registerWindowsIpc(ctx) {
     ctx.cancelBgThrottle?.(t);
     try { t.view.webContents.setBackgroundThrottling(false); } catch {}
     if (widthChanged) ctx.applyInstantFit(t, nb.width);
-    const shouldPrewarm = Boolean(opts.immediate && !t.visible && !ctx.viewsHidden && nb.width >= 120 && nb.height >= 80);
+    const shouldPrewarm = Boolean(process.platform !== 'win32' && opts.immediate && !t.visible && !ctx.viewsHidden && nb.width >= 120 && nb.height >= 80);
     if (shouldPrewarm) {
       t._offscreenPrewarm = true;
       try {

@@ -2902,12 +2902,15 @@ function initWindows(ctx) {
       const x = p.x - cb.x, y = p.y - cb.y;
       if (needFocusTop) {
         const wr = ctx.edgeTarget.winRect;
-        const winPadX = process.platform === 'win32' ? 8 : 4;
+        const isWin = process.platform === 'win32';
+        const winPadX = isWin ? 8 : 4;
         const dwellMs = 70;
         const leaveGraceMs = 160;
         const inX = x >= wr.x - winPadX && x <= wr.x + wr.width + winPadX;
-        // Trigger like macOS native fullscreen: cursor moves out above the top edge of the current window (or hits y<=1 at screen top).
-        const outAboveTop = inX && y <= wr.y + 1 && y >= wr.y - 16;
+        // Windows: trigger within ~1 cursor height (20px) at the top of the window; macOS: cursor moves out above the top edge.
+        const outAboveTop = isWin
+          ? (inX && y >= wr.y - 12 && y <= wr.y + 20)
+          : (inX && y <= wr.y + 1 && y >= wr.y - 16);
         const inBar = inX && y >= wr.y - 16 && y <= wr.y + 52;
         const now = Date.now();
         if (outAboveTop && !ctx.edgeTarget._revealed) {

@@ -682,7 +682,7 @@ async function toggleFullScreen(key){
   if(W.kind==='web'&&W.id){
     const reuseThumb=W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<1500;
     if(!reuseThumb){
-      const capMs=api?.platform==='win32'?140:150;
+      const capMs=api?.platform==='win32'?50:150;
       const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),capMs))]).catch(()=>'');
       if(snap){W.thumb=snap;W._thumbAt=Date.now();}
     }
@@ -900,9 +900,6 @@ function animateFocusBar(W,show){
   const dockTop=dockEl?dockEl.getBoundingClientRect().top:innerHeight-DOCK_SAFE;
   const r=bodyEl.getBoundingClientRect();
   const safeH=W.fullscreen?r.height:Math.max(0,Math.min(r.height,dockTop-4-r.top));
-  const drawerAvoid=window.panvoAiDrawer?.getAvoidRect?.();
-  let liveW=r.width;
-  if(drawerAvoid&&rectsOverlap(drawerAvoid,r))liveW=Math.max(0,Math.min(liveW,Math.floor(drawerAvoid.left-r.left)));
   const applyFrame=(p)=>{
     W._focusBarP=p;
     const shift=Math.round(maxShift*p);
@@ -911,8 +908,8 @@ function animateFocusBar(W,show){
     tb.style.transform=`translate3d(0,${Math.round((p-1)*barH)}px,0)`;
     tb.style.opacity=p.toFixed(3);
     tb.style.pointerEvents=p>0.5?'auto':'none';
-    if(W.id&&!W.frozen&&!W.animating&&!W.resizing&&!W.dragging&&liveW>=120){
-      api.winBounds(W.id,{x:r.left,y:r.top+shift,width:liveW,height:safeH,fullscreen:!!W.fullscreen});
+    if(W.id&&!W.frozen&&!W.animating&&!W.resizing&&!W.dragging&&r.width>=120){
+      api.winBounds(W.id,{x:r.left,y:r.top+shift,width:r.width,height:safeH,fullscreen:!!W.fullscreen});
     }
   };
   if(dur<=0){
@@ -1523,6 +1520,7 @@ function _layoutViewsNow(){
     ...document.querySelectorAll('#panvo-alerts .panvo-alert'),
   ].map(el=>el.getBoundingClientRect()).filter(r=>r.width>0&&r.height>0);
   const drawerAvoid=window.panvoAiDrawer?.getAvoidRect?.();
+  if(drawerAvoid&&drawerAvoid.width>0&&drawerAvoid.height>0)floatRects.push(drawerAvoid);
   const dockEl=$('#dock');
   const dockTop=dockEl?dockEl.getBoundingClientRect().top:innerHeight-DOCK_SAFE;
   const sorted=[...windows.entries()].filter(([,w])=>!w.minimized&&!w.closing&&!w._closingPrep&&!(w.aiManaged&&w.aiLocation==='drawer'))
@@ -1570,12 +1568,7 @@ function _layoutViewsNow(){
     }
     const covered=sorted.some(([,o])=>{if(o===W||isFloatingAiPip(o))return false;const info=winRects.get(o);return info&&info.z>wz&&rectsOverlap(info.rect,r)})||floatRects.some(fr=>rectsOverlap(fr,r));
     if(covered){freezeWin(W,false);return}
-    let liveW=r.width;
-    if(drawerAvoid&&rectsOverlap(drawerAvoid,r)){
-      liveW=Math.min(liveW,Math.max(0,Math.floor(drawerAvoid.left-r.left)));
-      if(liveW<120){freezeWin(W,true);return}
-    }
-    unfreezeWin(W,{x:r.left,y:bodyTop,width:liveW,height:safeH,fullscreen:!!W.fullscreen});
+    unfreezeWin(W,{x:r.left,y:bodyTop,width:r.width,height:safeH,fullscreen:!!W.fullscreen});
   });
   const cand=sorted.filter(([,w])=>w.kind==='web'&&w.id&&!w.aiPip&&!w.dragging&&!w.resizing&&!w.animating&&(!w.frozen||((w.focusMode||w.fullscreen)&&(w._focusRevealing||w.el.classList.contains('focus-reveal'))))).pop();
   if(!overlayOpen&&!modalOpen&&cand){
