@@ -532,6 +532,139 @@ function readRecentTraces(logDir, opts = {}) {
   };
 }
 
+const HARD_TAKEOVER_BOUNDARY_RE = /(?:登录|登入|扫码|账号|密码|验证码|短信|二次验证|双因素|人脸|实名|人机|滑块|拼图|点选|支付|付款|结算|下单|转账|充值|银行卡|信用卡|隐私|人工确认|用户要求|login|log\s*in|sign[\s-]?in|oauth|sso|passkey|password|2fa|mfa|otp|sms|verification\s*code|captcha|turnstile|recaptcha|hcaptcha|geetest|cloudflare|anti[\s-]?bot|verify\s+you\s+are\s+human|pay(?:ment)?|checkout|billing|purchase|confirm\s+order|delete\s+account|privacy|manual\s+confirm)/i;
+
+const INTERACTIVE_POST_CHECK_TOOLS = new Set([
+  'browser_click',
+  'browser_type',
+  'browser_paste',
+  'browser_key',
+  'browser_select',
+]);
+
+function isHardTakeoverBoundary(reason = '') {
+  return HARD_TAKEOVER_BOUNDARY_RE.test(String(reason || ''));
+}
+
+function classifyInteractionStrategy(toolName, args = {}) {
+  const n = String(toolName || '');
+  if (n === 'browser_click') {
+    if (typeof args.x === 'number' && typeof args.y === 'number') return 'coord_click';
+    return 'ax_click';
+  }
+  if (n === 'browser_type' || n === 'browser_paste') return 'type_or_paste';
+  if (n === 'browser_key') return 'keyboard';
+  if (n === 'browser_select') return 'select';
+  if (n === 'browser_scroll' || n === 'browser_wait') return 'scroll_or_wait';
+  if (n === 'browser_screenshot') return 'visual_inspect';
+  if (n === 'agent_page_run' || n === 'browser_batch') return 'dom_script';
+  return '';
+}
+
+function createTakeoverGate(opts = {}) {
+  const minStrategies = Math.max(1, Number(opts.minStrategies) || 2);
+  const byWin = new Map(); // winKey -> { url, strategies: Set<string>, antiBotWall: boolean, blockedOnce: boolean, attemptsSinceBlock: number }
+
+  function getState(winId) {
+    const key = winId == null ? '__default__' : String(winId);
+    let st = byWin.get(key);
+    if (!st) {
+      st = { url: '', strategies: new Set(), antiBotWall: false, blockedOnce: false, attemptsSinceBlock: 0 };
+      byWin.set(key, st);
+    }
+    return st;
+  }
+
+  function recordTool(toolName, args = {}, parsedRes = null, winId = null) {
+    const effectiveWinId = winId ?? args?.winId ?? null;
+    const st = getState(effectiveWinId);
+    const nextUrl = typeof parsedRes?.url === 'string' ? parsedRes.url.split('#')[0] : '';
+    if (nextUrl && st.url && nextUrl !== st.url) {
+      st.strategies.clear();
+      st.antiBotWall = false;
+      st.blockedOnce = false;
+      st.attemptsSinceBlock = 0;
+    }
+    if (nextUrl) st.url = nextUrl;
+
+    if (toolName === 'browser_snapshot' && parsedRes) {
+      if (parsedRes.antiBotSuspected === true || (parsedRes.elementCount === 0 && String(parsedRes.textPreview || '').trim().length > 20)) {
+        st.antiBotWall = true;
+      }
+    }
+
+    const strat = classifyInteractionStrategy(toolName, args);
+    if (strat) {
+      st.strategies.add(strat);
+      if (st.blockedOnce) st.attemptsSinceBlock += 1;
+    }
+  }
+
+  function recordTakeoverResolved(winId = null) {
+    const st = getState(winId);
+    st.strategies.clear();
+    st.antiBotWall = false;
+    st.blockedOnce = false;
+    st.attemptsSinceBlock = 0;
+  }
+
+  function evaluate(args = {}, winId = null) {
+    const reason = String(args?.reason || '').trim();
+    if (isHardTakeoverBoundary(reason)) {
+      return { allow: true, reason: 'hard_boundary' };
+    }
+    const effectiveWinId = winId ?? args?.winId ?? null;
+    const st = getState(effectiveWinId);
+    if (st.antiBotWall) {
+      return { allow: true, reason: 'anti_bot_wall' };
+    }
+    if (st.strategies.size >= minStrategies) {
+      return { allow: true, reason: 'strategies_exhausted', triedStrategies: [...st.strategies] };
+    }
+    if (st.blockedOnce && st.attemptsSinceBlock >= 1) {
+      return { allow: true, reason: 'retried_after_gate', triedStrategies: [...st.strategies] };
+    }
+    st.blockedOnce = true;
+    const tried = [...st.strategies];
+    return {
+      allow: false,
+      code: 'TAKEOVER_PREMATURE',
+      triedStrategies: tried,
+      minStrategies,
+      message: `Takeover blocked (PDCA Check): only ${tried.length} interaction strategy tried on this page (${tried.join(', ') || 'none'}). Before requesting human takeover for non-auth/non-payment UI issues, try at least ${minStrategies} distinct strategies (e.g., scroll + re-snapshot, browser_screenshot + coordinate click, browser_key, or agent_page_run). If this IS login, 2FA/SMS, CAPTCHA, or payment, state that explicitly in reason.`,
+    };
+  }
+
+  return { recordTool, recordTakeoverResolved, evaluate };
+}
+
+function augmentPostCheckResult(toolName, toolOk, toolText, parsedRes, consecutiveSilentNoops) {
+  if (!toolOk || !parsedRes || typeof parsedRes !== 'object' || Array.isArray(parsedRes)) {
+    return toolText;
+  }
+  if (!INTERACTIVE_POST_CHECK_TOOLS.has(toolName)) return toolText;
+  const pc = parsedRes.pageChanges;
+  if (!pc || typeof pc !== 'object') return toolText;
+  const noVisibleChange = pc.domChanged === false && !pc.urlChanged && pc.valueChanged !== true;
+  if (!noVisibleChange) return toolText;
+  const count = Math.max(1, Number(consecutiveSilentNoops) || 1);
+  const augmented = {
+    ...parsedRes,
+    _postCheck: {
+      effect: 'no_visible_change',
+      consecutiveNoops: count,
+      hint: count >= 2
+        ? `${count} consecutive actions caused no visible DOM/URL change. Stop repeating the same interaction — switch strategy immediately (scroll + re-snapshot, screenshot + coordinate click, or keyboard navigation).`
+        : 'Action returned ok but produced no visible DOM/URL change. Verify target focus/state before assuming this step succeeded.',
+    },
+  };
+  try {
+    return JSON.stringify(augmented);
+  } catch {
+    return toolText;
+  }
+}
+
 module.exports = {
   TRACE_FILENAME,
   summarizeToolArgs,
@@ -542,5 +675,9 @@ module.exports = {
   analyzeTraceFile,
   formatAnalysisReport,
   createStuckDetector,
+  isHardTakeoverBoundary,
+  classifyInteractionStrategy,
+  createTakeoverGate,
+  augmentPostCheckResult,
   readRecentTraces,
 };

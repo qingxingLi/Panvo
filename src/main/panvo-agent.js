@@ -19,7 +19,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const logger = require('./logger');
-const { summarizeToolArgs, appendRunTrace, createStuckDetector, readRecentTraces } = require('./agent-trace');
+const { summarizeToolArgs, appendRunTrace, createStuckDetector, createTakeoverGate, augmentPostCheckResult, readRecentTraces } = require('./agent-trace');
 let _electron = {};
 try { _electron = require('electron'); } catch {}
 const { app, dialog, ipcMain, net, safeStorage, session, shell } = _electron;
@@ -689,6 +689,7 @@ function createAgentOrchestrator({
     let runFinalStatus = 'done';
     let runFinalError = '';
     const stuckDetector = createStuckDetector({ phaseInterval: 12, cooldownSteps: 4 });
+    const takeoverGate = createTakeoverGate({ minStrategies: 2 });
     emitEvent({ type: 'start', sessionId, runId, model: cfg.model, provider: cfg.provider, ...(routePlan ? { route: routePlan } : {}) });
     if (routePlan) {
       emitEvent({ type: 'pdca_route', sessionId, runId, route: routePlan });
@@ -790,16 +791,33 @@ function createAgentOrchestrator({
             args: tc.args,
             winId: argWinId,
           });
+          let takeoverGated = false;
+          let takeoverGateDecision = null;
           if (tc.name === 'browser_request_takeover') {
-            emitEvent({
-              type: 'takeover_requested',
-              sessionId,
-              runId,
-              step,
-              toolCallId: tc.id,
-              winId: argWinId,
-              reason: String(tc.args?.reason || ''),
-            });
+            takeoverGateDecision = takeoverGate.evaluate(tc.args || {}, argWinId);
+            if (!takeoverGateDecision.allow) {
+              takeoverGated = true;
+              emitEvent({
+                type: 'takeover_gated',
+                sessionId,
+                runId,
+                step,
+                toolCallId: tc.id,
+                winId: argWinId,
+                triedStrategies: takeoverGateDecision.triedStrategies,
+                reason: String(tc.args?.reason || ''),
+              });
+            } else {
+              emitEvent({
+                type: 'takeover_requested',
+                sessionId,
+                runId,
+                step,
+                toolCallId: tc.id,
+                winId: argWinId,
+                reason: String(tc.args?.reason || ''),
+              });
+            }
           }
 
           let toolOk = true;
@@ -810,7 +828,19 @@ function createAgentOrchestrator({
           let approvalDecision = '';
 
           const isExecTool = localExecActive && EXEC_AGENT_TOOL_NAMES.has(tc.name);
-          if ((INTERNAL_AGENT_TOOL_NAMES.has(tc.name) || isExecTool) && typeof callInternalTool === 'function') {
+          if (takeoverGated) {
+            const gatePayload = {
+              ok: false,
+              blocked: true,
+              code: takeoverGateDecision?.code || 'TAKEOVER_PREMATURE',
+              triedStrategies: takeoverGateDecision?.triedStrategies || [],
+              message: takeoverGateDecision?.message || 'Takeover blocked (PDCA Check).',
+            };
+            toolOk = false;
+            toolError = gatePayload.message;
+            brief = '已拦截过早接管，需先尝试其他交互策略';
+            toolText = JSON.stringify(gatePayload);
+          } else if ((INTERNAL_AGENT_TOOL_NAMES.has(tc.name) || isExecTool) && typeof callInternalTool === 'function') {
             try {
               const effectiveTimeout = isExecTool
                 ? 0
@@ -872,7 +902,7 @@ function createAgentOrchestrator({
             }
           }
 
-          if (tc.name === 'browser_request_takeover') {
+          if (tc.name === 'browser_request_takeover' && !takeoverGated) {
             let parsedTakeover = null;
             try { parsedTakeover = JSON.parse(toolText); } catch {}
             const takeoverId = String(parsedTakeover?.takeoverId || '');
@@ -889,6 +919,7 @@ function createAgentOrchestrator({
                 reason: String(parsedTakeover?.reason || tc.args?.reason || ''),
               });
             } else {
+              takeoverGate.recordTakeoverResolved(parsedTakeover?.winId ?? resolvedWinId);
               emitEvent({
                 type: 'takeover_resolved',
                 sessionId,
@@ -952,8 +983,14 @@ function createAgentOrchestrator({
                   }
                 : null))
             : null;
-          if (!toolOk) hasToolError = true;
-          if (tc.name === 'browser_request_takeover') hadTakeover = true;
+          if (tc.name !== 'browser_request_takeover') {
+            takeoverGate.recordTool(tc.name, tc.args || {}, parsedRes, resolvedWinId);
+          }
+          if (!takeoverGated) {
+            toolText = augmentPostCheckResult(tc.name, toolOk, toolText, parsedRes, consecutiveSilentNoops);
+          }
+          if (!toolOk && !takeoverGated) hasToolError = true;
+          if (tc.name === 'browser_request_takeover' && !takeoverGated) hadTakeover = true;
 
           const traceItem = {
             step,

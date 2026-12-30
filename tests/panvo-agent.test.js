@@ -2970,3 +2970,63 @@ test('mcp-ax & agent-trace upgrades: iframe AX merge, chrome landmark budget, oc
   det.record({ name: 'browser_batch', argsSummary: summarizeToolArgs('browser_batch', { winId: 1, steps: [{ action: 'scroll' }] }), ok: true });
   assert.equal(det.check(3).triggered, false, 'distinct browser_batch calls must not trigger duplicate_call');
 });
+
+test('PDCA P0 gates: anti-lazy takeover gate and execution-layer post-check signal', () => {
+  const {
+    isHardTakeoverBoundary,
+    createTakeoverGate,
+    augmentPostCheckResult,
+  } = require('../src/main/agent-trace');
+
+  // 1. Hard boundaries (login, 2FA/SMS, CAPTCHA, payment) are always exempted
+  assert.equal(isHardTakeoverBoundary('请完成扫码登录'), true);
+  assert.equal(isHardTakeoverBoundary('需要输入短信验证码'), true);
+  assert.equal(isHardTakeoverBoundary('Cloudflare Turnstile captcha verification'), true);
+  assert.equal(isHardTakeoverBoundary('Please confirm checkout payment'), true);
+  assert.equal(isHardTakeoverBoundary('按钮点不动，麻烦帮我点一下'), false);
+
+  // 2. Premature takeover blocked when < 2 distinct interaction strategies tried
+  const gate = createTakeoverGate({ minStrategies: 2 });
+  assert.equal(gate.evaluate({ reason: '请扫码登录' }, 1).allow, true, 'hard boundary allowed with 0 prior attempts');
+
+  gate.recordTool('browser_click', { ref: 'e4' }, { url: 'https://colab.research.google.com/drive/1' }, 1);
+  const blocked = gate.evaluate({ reason: '点击运行按钮没有反应' }, 1);
+  assert.equal(blocked.allow, false);
+  assert.equal(blocked.code, 'TAKEOVER_PREMATURE');
+  assert.deepEqual(blocked.triedStrategies, ['ax_click']);
+
+  // Trying a 2nd distinct strategy (coordinate click or keyboard) unlocks takeover
+  gate.recordTool('browser_click', { x: 120, y: 240 }, { url: 'https://colab.research.google.com/drive/1' }, 1);
+  const allowed = gate.evaluate({ reason: '坐标点击仍然无法触发运行' }, 1);
+  assert.equal(allowed.allow, true);
+  assert.equal(allowed.reason, 'strategies_exhausted');
+
+  // Navigating to a new URL resets strategy history
+  gate.recordTool('browser_navigate', { url: 'https://example.com/form' }, { url: 'https://example.com/form' }, 1);
+  const blockedNewPage = gate.evaluate({ reason: '找不到提交按钮' }, 1);
+  assert.equal(blockedNewPage.allow, false);
+
+  // Anti-bot wall detected by snapshot immediately allows takeover
+  gate.recordTool('browser_snapshot', {}, { url: 'https://example.com/form', antiBotSuspected: true }, 1);
+  assert.equal(gate.evaluate({ reason: '页面无法操作' }, 1).allow, true);
+
+  // 3. Post-check signal augments silent no-ops and leaves changing calls clean
+  const changedObj = { ok: true, pageChanges: { domChanged: true, urlChanged: false } };
+  const changedStr = JSON.stringify(changedObj);
+  assert.equal(augmentPostCheckResult('browser_click', true, changedStr, changedObj, 0), changedStr);
+
+  const noopObj = { ok: true, pageChanges: { domChanged: false, urlChanged: false } };
+  const noop1 = JSON.parse(augmentPostCheckResult('browser_click', true, JSON.stringify(noopObj), noopObj, 1));
+  assert.equal(noop1._postCheck?.effect, 'no_visible_change');
+  assert.equal(noop1._postCheck?.consecutiveNoops, 1);
+
+  const noop2 = JSON.parse(augmentPostCheckResult('browser_type', true, JSON.stringify(noopObj), noopObj, 2));
+  assert.equal(noop2._postCheck?.effect, 'no_visible_change');
+  assert.equal(noop2._postCheck?.consecutiveNoops, 2);
+  assert.match(noop2._postCheck?.hint || '', /switch strategy immediately/i);
+
+  // 4. panvo-agent.js wires takeoverGate + augmentPostCheckResult
+  const agentSrc = fs.readFileSync(path.join(__dirname, '../src/main/panvo-agent.js'), 'utf8');
+  assert.ok(agentSrc.includes('createTakeoverGate({ minStrategies: 2 })'), 'panvo-agent instantiates takeoverGate');
+  assert.ok(agentSrc.includes('augmentPostCheckResult(tc.name, toolOk, toolText, parsedRes, consecutiveSilentNoops)'), 'panvo-agent augments toolText with post-check signal');
+});
