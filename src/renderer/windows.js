@@ -143,7 +143,7 @@ function makeWindow(key,{title,kind='web',url='',width=1160,height=720,fromEl=nu
   }else{
     el.classList.remove('animating');el.style.transform='';el.style.opacity='';W.animating=false;W.anim=null;onOpenDone&&onOpenDone(W);layoutViews();
   }
-  el.addEventListener('pointerdown',e=>{if(e.target?.closest?.('.light.r'))return;if(W.aiManaged&&W.aiPip){if(e.target?.closest?.('.ai-pip-hud'))return;setAiPipMode(W,false,true);}if(!W.el.classList.contains('focused'))focusWindow(key)},true);
+  el.addEventListener('pointerdown',e=>{if(e.target?.closest?.('.light.r'))return;if(W.aiManaged&&W.aiPip){if(e.target?.closest?.('.ai-pip-hud'))return;setAiPipMode(W,false,true);return;}if(!W.el.classList.contains('focused'))focusWindow(key)},true);
   const aiAuthBtn=el.querySelector('.wt-ai-auth');
   if(aiAuthBtn)aiAuthBtn.onclick=async e=>{
     e.stopPropagation();
@@ -377,7 +377,7 @@ async function freezeOverlappedWebViews(targetRect,targetZ,excludeWin){
     jobs.push(freezeWin(w,true));
   });
   if(!jobs.length)return;
-  await Promise.race([Promise.all(jobs),new Promise(r=>setTimeout(r,api?.platform==='win32'?32:110))]);
+  await Promise.race([Promise.all(jobs),new Promise(r=>setTimeout(r,api?.platform==='win32'?120:280))]);
   await new Promise(r=>requestAnimationFrame(r));
   if(toHide.length){
     if(api.hideWinNow)await api.hideWinNow(toHide).catch(()=>{});
@@ -807,7 +807,7 @@ function freezeWin(W,fast=true,isResize=false){
     api.winBounds(W.id,null);
     return Promise.resolve();
   }
-  if(fast&&W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<30000){
+  if(fast&&W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<4000){
     setWinThumb(W,W.thumb,isResize);
     api.winBounds(W.id,null);
     return Promise.resolve();
@@ -1530,7 +1530,7 @@ async function animateAiPipFlip(W,to,done,opts){
   if(W.kind==='web'&&W.id){
     const reuseThumb=W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<1500;
     if(!reuseThumb&&!W.frozen){
-      const capMs=api?.platform==='win32'?50:110;
+      const capMs=api?.platform==='win32'?60:140;
       const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),capMs))]).catch(()=>'');
       if(W._animGen!==gen||W.closing||!W.el.isConnected){W._pipFlipping=false;W.animating=false;return;}
       if(snap){W.thumb=snap;W._thumbAt=Date.now();}
@@ -1544,26 +1544,26 @@ async function animateAiPipFlip(W,to,done,opts){
     if(api.hideWinNow)await Promise.all([api.hideWinNow([W.id]).catch(()=>{}),freezeP]);
     else{api.winBounds(W.id,null);await freezeP;}
     if(W._animGen!==gen||W.closing||!W.el.isConnected){W._pipFlipping=false;W.animating=false;return;}
-    if(!(opts?.syncMcp&&opts?.mode)){
+    if(opts?.syncMcp&&opts?.mode){
+      api.mcpSetMode?.(W.id,opts.mode,calcBodyBounds(W,to,false),opts.mcpOpts).catch(()=>{});
+    }else{
       api.winPreAdapt(W.id,calcBodyBounds(W,to,false),{immediate:true,allowReload:false});
     }
   }else{
     await freezeP;
     if(W._animGen!==gen||W.closing||!W.el.isConnected){W._pipFlipping=false;W.animating=false;return;}
   }
+  opts?.onBeforeMove?.();
   Object.assign(W.el.style,{
     left:Math.round(to.l)+'px',top:Math.round(to.t)+'px',
     width:Math.round(to.w)+'px',height:Math.round(to.h)+'px',
-    transformOrigin:'top left'
+    transformOrigin:'center center'
   });
   const finishFlip=()=>{
     if(W._animGen!==gen)return;
     W.animating=false;W._pipFlipping=false;W.anim=null;
     W.el.classList.remove('animating');
-    W.el.style.transform='';W.el.style.transformOrigin='';
-    if(W.kind==='web'&&W.id&&opts?.syncMcp&&opts?.mode){
-      api.mcpSetMode?.(W.id,opts.mode,calcBodyBounds(W,to,false),opts.mcpOpts).catch(()=>{});
-    }
+    W.el.style.transform='';W.el.style.transformOrigin='';W.el.style.opacity='';
     if(W.kind==='web'&&W.id&&!W.aiPip)api.focusWin(W.id);
     _layoutViewsNow();
     W._rvt=setTimeout(()=>{
@@ -1575,13 +1575,17 @@ async function animateAiPipFlip(W,to,done,opts){
     done&&done();
   };
   if(to.w>0&&to.h>0){
-    const dx=Math.round(from.l-to.l),dy=Math.round(from.t-to.t);
-    const sx=from.w/to.w,sy=from.h/to.h;
+    const fromCx=from.l+from.w/2,fromCy=from.t+from.h/2;
+    const toCx=to.l+to.w/2,toCy=to.t+to.h/2;
+    const dx=Math.round(Math.max(-140,Math.min(140,(fromCx-toCx)*0.18)));
+    const dy=Math.round(Math.max(-90,Math.min(90,(fromCy-toCy)*0.18)));
+    const s=0.92;
     const anim=runWaapi(W.el,[
-      {transform:`translate3d(${dx}px,${dy}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`},
-      {transform:'translate3d(0,0,0) scale(1,1)'}
-    ],{duration:260,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'both'},{fallbackMs:api?.platform==='win32'?480:380,onFinish:finishFlip});
-    W.anim={cancel:()=>{W._pipFlipping=false;W.animating=false;anim.cancel();W.el.style.transform='';W.el.style.transformOrigin='';}};
+      {transform:`translate3d(${dx}px,${dy}px,0) scale(${s.toFixed(4)})`,opacity:0,offset:0},
+      {opacity:1,offset:0.4},
+      {transform:'translate3d(0,0,0) scale(1)',opacity:1,offset:1}
+    ],{duration:240,easing:'cubic-bezier(0.2, 0.85, 0.25, 1)',fill:'both'},{fallbackMs:api?.platform==='win32'?440:340,onFinish:finishFlip});
+    W.anim={cancel:()=>{W._pipFlipping=false;W.animating=false;anim.cancel();W.el.style.transform='';W.el.style.transformOrigin='';W.el.style.opacity='';}};
   }else{
     finishFlip();
   }
@@ -1621,7 +1625,7 @@ function setAiPipMode(W,isPip,fromUser=true,opts=null){
           if(W.kind==='web'&&W.id){
             const reuseThumb=W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<1500;
             if(!reuseThumb){
-              const capMs=api?.platform==='win32'?50:110;
+              const capMs=api?.platform==='win32'?60:140;
               const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),capMs))]).catch(()=>'');
               if(W._animGen!==gen||W.closing||!W.el.isConnected){W._pipFlipping=false;W.animating=false;return;}
               if(snap){W.thumb=snap;W._thumbAt=Date.now();}
@@ -1651,7 +1655,7 @@ function setAiPipMode(W,isPip,fromUser=true,opts=null){
             winId:W.id,
             title:W.title||W.aiAlias||'',
             pulseBtn:!drawerOpen,
-            fadeTo:0.12,
+            fadeTo:0,
             onDone:()=>{
               W._enteringDrawer=false;
               if(W._animGen===gen){W._pipFlipping=false;W.animating=false;}
@@ -1678,12 +1682,12 @@ function setAiPipMode(W,isPip,fromUser=true,opts=null){
     const shrinkFromRect=(wasExpanded&&fromUser!==false&&!W.minimized&&W.el.offsetWidth>=10)?W.el.getBoundingClientRect():null;
     const shrinkFromZ=+W.el.style.zIndex||zTop;
     W.aiPip=true;W.pinned=false;W.maxed=false;W.fullscreen=false;
-    W.el.classList.add('ai-pip');
-    W.el.classList.remove('pinned','focused','maxed','win-fs');
-    bumpWinZ(W);
     const pr=aiPipRect(W);
     const to={l:pr.left,t:pr.top,w:pr.width,h:pr.height};
     if(W.minimized||W.el.offsetWidth<10){
+      W.el.classList.add('ai-pip');
+      W.el.classList.remove('pinned','focused','maxed','win-fs');
+      bumpWinZ(W);
       Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px'});
       if(fromUser!==false)api.mcpSetMode?.(W.id,'pip',calcBodyBounds(W,to,false)).catch(()=>{});
       reflowAiPipWindows({animate:true});renderDock();
@@ -1696,7 +1700,7 @@ function setAiPipMode(W,isPip,fromUser=true,opts=null){
         if(W.kind==='web'&&W.id){
           const reuseThumb=W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<1500;
           if(!reuseThumb){
-            const capMs=api?.platform==='win32'?50:110;
+            const capMs=api?.platform==='win32'?60:140;
             const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),capMs))]).catch(()=>'');
             if(W._animGen!==gen||W.closing||!W.el.isConnected){W._pipFlipping=false;W.animating=false;return;}
             if(snap){W.thumb=snap;W._thumbAt=Date.now();}
@@ -1713,18 +1717,24 @@ function setAiPipMode(W,isPip,fromUser=true,opts=null){
           W.id?(api.hideWinNow?api.hideWinNow([W.id]).catch(()=>{}):Promise.resolve(api.winBounds?.(W.id,null))):Promise.resolve(),
         ]);
         if(W._animGen!==gen||W.closing||!W.el.isConnected){W._pipFlipping=false;W.animating=false;return;}
+        W.el.classList.add('ai-pip');
+        W.el.classList.remove('pinned','focused','maxed','win-fs');
+        bumpWinZ(W);
         W.el.style.opacity='0';
         Object.assign(W.el.style,{left:pr.left+'px',top:pr.top+'px',width:pr.width+'px',height:pr.height+'px'});
+        api.mcpSetMode?.(W.id,'pip',calcBodyBounds(W,to,false)).catch(()=>{});
         window.panvoAiAnim.animateSmoothShrink(shrinkFromRect,pr,{
           thumb:W.thumb||'',
           winId:W.id,
           title:W.title||W.aiAlias||'',
-          fadeTo:0.95,
+          fadeTo:0,
           onDone:()=>{
             if(W._animGen!==gen||W.closing||!W.el.isConnected)return;
             W._pipFlipping=false;W.animating=false;
             W.el.style.opacity='';W.el.style.transform='';
-            api.mcpSetMode?.(W.id,'pip',calcBodyBounds(W,to,false)).catch(()=>{});
+            if(typeof W.el.animate==='function'){
+              try{W.el.animate([{opacity:0},{opacity:1}],{duration:120,easing:'ease-out'});}catch{}
+            }
             _layoutViewsNow();
             reflowAiPipWindows({animate:true});renderDock();
           },
@@ -1732,13 +1742,15 @@ function setAiPipMode(W,isPip,fromUser=true,opts=null){
         reflowAiPipWindows({animate:true,skipAnimateWin:W});renderDock();
       })();
     }else{
+      W.el.classList.add('ai-pip');
+      W.el.classList.remove('pinned','focused','maxed','win-fs');
+      bumpWinZ(W);
       animateAiPipFlip(W,to,()=>{reflowAiPipWindows({animate:true});renderDock();},{mode:'pip',syncMcp:fromUser!==false});
-      reflowAiPipWindows({animate:true});renderDock();
+      renderDock();
     }
   }else{
     window.panvoAiDrawer?.toggleDrawer?.(false);
     W.aiPip=false;W.pinned=false;
-    W.el.classList.remove('ai-pip','pinned');
     const pipBtn=W.el.querySelector('.wt-ai-pip');
     if(pipBtn&&!W.aiWaitingUser){
       const lbl=t('win.ai.collapsePip');
@@ -1747,7 +1759,6 @@ function setAiPipMode(W,isPip,fromUser=true,opts=null){
     }
     bumpWinZ(W);
     windows.forEach(w=>w.el.classList.toggle('focused',w===W));
-    if(fromUser!==false)api.focusWin?.(W.id);
     dismissAiAlertsForWin(W.id);
     const pipLay=calcAiPipLayout();
     const rightMargin=pipLay.pips.length&&innerWidth-pipLay.totalRightWidth-32>=640?(pipLay.totalRightWidth+14):12;
@@ -1761,12 +1772,14 @@ function setAiPipMode(W,isPip,fromUser=true,opts=null){
     const nt=Math.max(38,Math.min(innerHeight-DOCK_SAFE-nh,nr.top));
     const to={l:nl,t:nt,w:nw,h:nh};
     if(W.minimized||W.el.offsetWidth<10){
+      W.el.classList.remove('ai-pip','pinned');
       Object.assign(W.el.style,{left:nl+'px',top:nt+'px',width:nw+'px',height:nh+'px'});
       if(fromUser!==false)api.mcpSetMode?.(W.id,'normal',calcBodyBounds(W,to,false),opts).catch(()=>{});
+      if(fromUser!==false)api.focusWin?.(W.id);
       reflowAiPipWindows({animate:true});renderDock();
     }else{
-      animateAiPipFlip(W,to,()=>{reflowAiPipWindows({animate:true});renderDock();},{mode:'normal',syncMcp:fromUser!==false,mcpOpts:opts});
-      reflowAiPipWindows({animate:true});renderDock();
+      animateAiPipFlip(W,to,()=>{reflowAiPipWindows({animate:true});renderDock();},{mode:'normal',syncMcp:fromUser!==false,mcpOpts:opts,onBeforeMove:()=>{W.el.classList.remove('ai-pip','pinned');}});
+      renderDock();
     }
   }
 }

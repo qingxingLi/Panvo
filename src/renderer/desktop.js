@@ -1154,11 +1154,11 @@ function dockItems(){
         return {key:k,title:`AI · ${baseTitle}`,url:iconUrl,siteKey:appKey,badge:0,running:true,isAi:true,canPin:false,
           fn:()=>{
             if(w.minimized){showWindow(k);return;}
-            if(w.aiPip){setAiPipMode(w,false,true);focusWindow(k);}
+            if(w.aiPip){setAiPipMode(w,false,true);}
             else{setAiPipMode(w,true,true);}
           },
           menu:[
-            w.aiPip?[t('desktop.dock.expandNormal'),()=>{if(w.minimized)showWindow(k);setAiPipMode(w,false,true);focusWindow(k)}]:[t('desktop.dock.collapseAiPip'),()=>setAiPipMode(w,true,true)],
+            w.aiPip?[t('desktop.dock.expandNormal'),()=>{if(w.minimized)showWindow(k);setAiPipMode(w,false,true);}]:[t('desktop.dock.collapseAiPip'),()=>setAiPipMode(w,true,true)],
             [t('desktop.dock.minimize'),()=>minimizeWindow(k)],'-',
             [t('desktop.dock.closeAiWindow'),()=>closeWindow(k)]
           ]};

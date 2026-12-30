@@ -120,11 +120,10 @@
     const fromCy=fromRect.top+fromRect.height/2;
     const toCx=to.left+to.width/2;
     const toCy=to.top+to.height/2;
-    const dx0=Math.round(fromCx-toCx);
-    const dy0=Math.round(fromCy-toCy);
-    const sx0=Math.max(0.14,Math.min(1,fromRect.width/to.width));
-    const sy0=Math.max(0.14,Math.min(1,fromRect.height/to.height));
-    const dur=260;
+    const dx0=Math.round(Math.max(-140,Math.min(140,(fromCx-toCx)*0.18)));
+    const dy0=Math.round(Math.max(-90,Math.min(90,(fromCy-toCy)*0.18)));
+    const s0=0.92;
+    const dur=240;
 
     let settled=false;
     let fb=null;
@@ -147,9 +146,10 @@
     };
     el.style.transformOrigin='center center';
     const anim=el.animate([
-      {transform:`translate3d(${dx0}px,${dy0}px,0) scale(${sx0.toFixed(4)},${sy0.toFixed(4)})`,opacity:0.25},
-      {transform:'translate3d(0,0,0) scale(1,1)',opacity:1},
-    ],{duration:dur,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'none'});
+      {transform:`translate3d(${dx0}px,${dy0}px,0) scale(${s0.toFixed(4)})`,opacity:0,offset:0},
+      {opacity:1,offset:0.4},
+      {transform:'translate3d(0,0,0) scale(1)',opacity:1,offset:1},
+    ],{duration:dur,easing:'cubic-bezier(0.2, 0.85, 0.25, 1)',fill:'none'});
     anim.onfinish=finish;
     anim.oncancel=finish;
     fb=setTimeout(finish,(typeof api!=='undefined'&&api?.platform==='win32')?480:dur+140);
@@ -193,11 +193,10 @@
     const fromCy=fromRect.top+fromRect.height/2;
     const toCx=dest.left+dest.width/2;
     const toCy=dest.top+dest.height/2;
-    const dxEnd=Math.round(toCx-fromCx);
-    const dyEnd=Math.round(toCy-fromCy);
-    const sxEnd=Math.max(0.08,Math.min(1,dest.width/fromRect.width));
-    const syEnd=Math.max(0.08,Math.min(1,dest.height/fromRect.height));
-    const dur=opts.duration||240;
+    const dxEnd=Math.round(Math.max(-180,Math.min(180,(toCx-fromCx)*0.22)));
+    const dyEnd=Math.round(Math.max(-110,Math.min(110,(toCy-fromCy)*0.22)));
+    const sEnd=0.88;
+    const dur=opts.duration||210;
 
     beginAiGhostAnim();
     let settled=false;
@@ -212,9 +211,9 @@
       opts.onDone?.();
     };
     const anim=ghost.animate([
-      {transform:'translate3d(0,0,0) scale(1,1)',opacity:0.96},
-      {transform:`translate3d(${dxEnd}px,${dyEnd}px,0) scale(${sxEnd.toFixed(4)},${syEnd.toFixed(4)})`,opacity:0.08},
-    ],{duration:dur,easing:'cubic-bezier(0.32, 0, 0.2, 1)',fill:'forwards'});
+      {transform:'translate3d(0,0,0) scale(1)',opacity:1},
+      {transform:`translate3d(${dxEnd}px,${dyEnd}px,0) scale(${sEnd.toFixed(4)})`,opacity:0},
+    ],{duration:dur,easing:'cubic-bezier(0.4, 0, 0.2, 1)',fill:'forwards'});
     anim.onfinish=cleanup;
     anim.oncancel=cleanup;
     fb=setTimeout(cleanup,dur+140);
@@ -258,12 +257,11 @@
     const fromCy=fromRect.top+fromRect.height/2;
     const toCx=dest.left+dest.width/2;
     const toCy=dest.top+dest.height/2;
-    const dxEnd=Math.round(toCx-fromCx);
-    const dyEnd=Math.round(toCy-fromCy);
-    const sxEnd=Math.max(0.06,Math.min(1,dest.width/fromRect.width));
-    const syEnd=Math.max(0.06,Math.min(1,dest.height/fromRect.height));
-    const endOpacity=opts.fadeTo===undefined?0.12:opts.fadeTo;
-    const dur=opts.duration||260;
+    const dxEnd=Math.round(Math.max(-180,Math.min(180,(toCx-fromCx)*0.22)));
+    const dyEnd=Math.round(Math.max(-110,Math.min(110,(toCy-fromCy)*0.22)));
+    const sEnd=0.88;
+    const endOpacity=opts.fadeTo===undefined?0:opts.fadeTo;
+    const dur=opts.duration||210;
 
     beginAiGhostAnim();
     let done=false;
@@ -278,9 +276,9 @@
       opts.onDone?.();
     };
     const anim=ghost.animate([
-      {transform:'translate3d(0,0,0) scale(1,1)',opacity:1},
-      {transform:`translate3d(${dxEnd}px,${dyEnd}px,0) scale(${sxEnd.toFixed(4)},${syEnd.toFixed(4)})`,opacity:endOpacity},
-    ],{duration:dur,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'forwards'});
+      {transform:'translate3d(0,0,0) scale(1)',opacity:1},
+      {transform:`translate3d(${dxEnd}px,${dyEnd}px,0) scale(${sEnd.toFixed(4)})`,opacity:endOpacity},
+    ],{duration:dur,easing:'cubic-bezier(0.4, 0, 0.2, 1)',fill:'forwards'});
     anim.onfinish=cleanup;
     anim.oncancel=cleanup;
     fb=setTimeout(cleanup,dur+140);

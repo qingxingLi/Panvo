@@ -286,7 +286,7 @@ body.dark .ai-shrink-ghost{
   box-shadow:0 22px 54px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.2);
 }
 .ai-shrink-thumb{
-  width:100%;height:100%;object-fit:cover;display:block;
+  width:100%;height:100%;object-fit:cover;object-position:top center;display:block;
 }
 .ai-shrink-lbl{
   padding:8px 14px;font-size:13px;font-weight:600;color:#0e7490;

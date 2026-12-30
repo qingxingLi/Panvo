@@ -980,7 +980,7 @@ test('Regression 15: slow/hanging subresource (wc.isLoading() === true) bypasses
   assert.ok(agentSrc.includes("const useMainFrame = (typeof wc.isLoading === 'function' && wc.isLoading() && canMainFrame)"), 'runSafePageScript must use mainFrame.executeJavaScript when wc.isLoading() is true');
 }));
 
-test('Regression 16: AI window expand/collapse animations freeze overlapped foreground WebContentsViews, use smooth GPU scale/opacity without ribbon squash, and defer mcpSetMode until animation completes', () => {
+test('Regression 16: AI window expand/collapse animations freeze overlapped foreground WebContentsViews without white-flash, use uniform GPU scale/opacity, and avoid focusWindow race', () => {
   const animSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-animations.js'), 'utf8');
   assert.ok(animSrc.includes('beginAiGhostAnim') && animSrc.includes('endAiGhostAnim'), 'ai-animations.js must manage _aiGhostAnimCount lock');
   assert.ok(animSrc.includes('window._aiGhostAnimCount'), 'ai-animations.js must track window._aiGhostAnimCount');
@@ -989,11 +989,17 @@ test('Regression 16: AI window expand/collapse animations freeze overlapped fore
   const drawerSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-drawer.js'), 'utf8');
   assert.ok(drawerSrc.includes('freezeOverlappedWebViews'), 'ai-drawer.js expandFromDrawer must freeze overlapped foreground WebContentsViews');
 
+  const desktopSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/desktop.js'), 'utf8');
+  assert.ok(!desktopSrc.includes('setAiPipMode(w,false,true);focusWindow(k)'), 'desktop.js must not call focusWindow synchronously after setAiPipMode expand');
+
   const winSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
   assert.ok(winSrc.includes('const aiGhostAnimating=(window._aiGhostAnimCount||0)>0||sorted.some(([,w])=>w._pipFlipping);'), '_layoutViewsNow must respect _aiGhostAnimCount and _pipFlipping');
   assert.ok(winSrc.includes('if((draggingOrResizing||aiGhostAnimating)&&!W.dragging&&!W.resizing){freezeWin(W,true);return}'), '_layoutViewsNow must keep overlapped foreground views frozen during AI window animations');
+  assert.ok(winSrc.includes("api?.platform==='win32'?120:280"), 'freezeOverlappedWebViews must wait long enough for capturePage + decode before hideWinNow');
+  assert.ok(winSrc.includes('scale(${s.toFixed(4)})'), 'animateAiPipFlip must use uniform aspect-preserving scale');
+  assert.ok(!winSrc.includes('scale(${sx.toFixed(4)},${sy.toFixed(4)})`},\n      {transform:\'translate3d(0,0,0) scale(1,1)\'}\n    ],{duration:260'), 'animateAiPipFlip must not use non-uniform squash scale');
   const setPipStart = winSrc.indexOf('function setAiPipMode(');
-  const setPipBlock = winSrc.slice(setPipStart, setPipStart + 5000);
+  const setPipBlock = winSrc.slice(setPipStart, setPipStart + 5800);
   assert.ok(setPipBlock.includes('freezeOverlappedWebViews'), 'setAiPipMode shrink must freeze overlapped foreground WebContentsViews');
   assert.ok(setPipBlock.includes('api.capture(W.id'), 'setAiPipMode shrink must capture fresh thumbnail before hiding WebContentsView');
 });
