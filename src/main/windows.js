@@ -2690,21 +2690,27 @@ function initWindows(ctx) {
     const t = ctx.wins.get(targetId);
     const wrY = Number(et.winRect?.y) || 0;
     const barIsOpen = Boolean((t?.bounds?.y || 0) > wrY + 12);
-    if (payload.inTop && !barIsOpen) {
+    const y = Number(payload.y);
+    if (!barIsOpen) {
       if (winTopHideTimer) { clearTimeout(winTopHideTimer); winTopHideTimer = null; }
-      if (!winTopRevealTimer) {
-        winTopRevealTimer = setTimeout(() => {
-          winTopRevealTimer = null;
-          const cur = ctx.edgeTarget;
-          if (!cur || cur.id !== targetId || !cur.focusMode || ctx.htmlFsId) return;
-          cur._revealed = true;
-          cur._topLeaveAt = 0;
-          try { ctx.win?.webContents?.send('focus-reveal', { id: cur.id, show: true }); } catch {}
-        }, 65);
+      if (payload.inTop) {
+        if (!winTopRevealTimer) {
+          winTopRevealTimer = setTimeout(() => {
+            winTopRevealTimer = null;
+            const cur = ctx.edgeTarget;
+            if (!cur || cur.id !== targetId || !cur.focusMode || ctx.htmlFsId) return;
+            cur._revealed = true;
+            cur._topLeaveAt = 0;
+            try { ctx.win?.webContents?.send('focus-reveal', { id: cur.id, show: true }); } catch {}
+          }, 65);
+        }
+      } else if (winTopRevealTimer) {
+        clearTimeout(winTopRevealTimer);
+        winTopRevealTimer = null;
       }
-    } else if (!payload.inTop) {
+    } else {
       if (winTopRevealTimer) { clearTimeout(winTopRevealTimer); winTopRevealTimer = null; }
-      if (barIsOpen && !ctx.popOpenState) {
+      if (Number.isFinite(y) && y >= 10 && !ctx.popOpenState) {
         if (!winTopHideTimer) {
           winTopHideTimer = setTimeout(() => {
             winTopHideTimer = null;
@@ -2716,6 +2722,9 @@ function initWindows(ctx) {
             try { ctx.win?.webContents?.send('focus-reveal', { id: cur.id, show: false }); } catch {}
           }, 150);
         }
+      } else if (winTopHideTimer) {
+        clearTimeout(winTopHideTimer);
+        winTopHideTimer = null;
       }
     }
   }
