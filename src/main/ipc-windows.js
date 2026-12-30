@@ -1020,7 +1020,7 @@ function registerWindowsIpc(ctx) {
   ipcMain.on('web:top-hover', (e, payload) => {
     if (process.platform !== 'win32') return;
     const t = ctx.winsByWcId?.get(e.sender.id);
-    if (t) ctx.handleWinTopHover?.(t.id, payload);
+    if (t && t.id != null) ctx.handleWinTopHover?.(t.id, payload);
   });
 
   ipcMain.on('switcher:show', (e, payload) => {

@@ -421,7 +421,7 @@ function initWindows(ctx) {
     const initHiddenGateway = !!opts?.hiddenGateway || isLocalCmdUrl(url) || isLocalCmdLoopbackUrl(url);
     const savedThemeColor = (!isAi && !isIncog && initialKey) ? normalizeHexColor(pref[themeColorPrefKey()]) : '';
     const t = {
-      view, wcId: wc.id, url: String(url || ''), title: isAi ? 'AI 协同窗口' : '新窗口', favicon: '', loading: false, canBack: false, canFwd: false,
+      id, view, wcId: wc.id, url: String(url || ''), title: isAi ? 'AI 协同窗口' : '新窗口', favicon: '', loading: false, canBack: false, canFwd: false,
       themeColor: savedThemeColor, _metaThemeColor: '', _sampledBgColor: '',
       zoom: initZoom, effectiveZoom: initZoom, autoFit: isAi ? true : (pref.autoFit !== false),
       aiNormalZoom: 1, aiAutoFit: true, pipContentW: 0,
@@ -1399,9 +1399,6 @@ function initWindows(ctx) {
       } catch { return false; }
     };
     wc.on('input-event', (_e, ev) => {
-      if (process.platform === 'win32' && ev?.type === 'mouseMove' && t.visible && !t._closed && !ctx.htmlFsId && ctx.edgeTarget && ctx.edgeTarget.id === id && ctx.edgeTarget.focusMode && Number.isFinite(ev.y)) {
-        handleWinTopEdgeMove('web', id, ev.x, ev.y);
-      }
       if (t.visible && !t._closed && (ev?.type === 'mouseDown' || ev?.type === 'keyDown' || ev?.type === 'mouseWheel')) {
         t.lastActiveAt = Date.now();
       }
@@ -2241,9 +2238,6 @@ function initWindows(ctx) {
     });
     ctx.win.webContents.on('input-event', (_e, ev) => {
       if (ev?.type === 'mouseDown') ctx.dismissAgentPanelIfOutside?.();
-      if (process.platform === 'win32' && ev?.type === 'mouseMove' && !ctx.htmlFsId && ctx.edgeTarget?.focusMode && Number.isFinite(ev.y)) {
-        handleWinTopEdgeMove('shell', ctx.edgeTarget.id, ev.x, ev.y);
-      }
     });
     ctx.win.webContents.on('before-input-event', (e, input) => {
       if (input.type === 'keyUp') {
@@ -2722,54 +2716,6 @@ function initWindows(ctx) {
             try { ctx.win?.webContents?.send('focus-reveal', { id: cur.id, show: false }); } catch {}
           }, 150);
         }
-      }
-    }
-  }
-  function handleWinTopEdgeMove(source, targetId, x, y) {
-    if (process.platform !== 'win32' || ctx.htmlFsId) { clearWinTopEdgeTimers(); return; }
-    const et = ctx.edgeTarget;
-    if (!et || et.id !== targetId || !et.focusMode || !ctx.win || ctx.win.isDestroyed()) {
-      clearWinTopEdgeTimers();
-      return;
-    }
-    const wr = et.winRect || { x: 0, y: 0, width: 99999, height: 99999 };
-    const inTrigger = source === 'web'
-      ? (y >= 0 && y <= 20)
-      : (x >= wr.x - 8 && x <= wr.x + wr.width + 8 && y >= wr.y - 4 && y <= wr.y + 20);
-    const inBar = source === 'shell'
-      ? (x >= wr.x - 8 && x <= wr.x + wr.width + 8 && y >= wr.y - 8 && y <= wr.y + 52)
-      : (y < 10);
-    if (!et._revealed) {
-      if (winTopHideTimer) { clearTimeout(winTopHideTimer); winTopHideTimer = null; }
-      if (inTrigger) {
-        if (!winTopRevealTimer) {
-          winTopRevealTimer = setTimeout(() => {
-            winTopRevealTimer = null;
-            const cur = ctx.edgeTarget;
-            if (!cur || cur.id !== targetId || !cur.focusMode || cur._revealed || ctx.htmlFsId) return;
-            cur._revealed = true;
-            cur._topLeaveAt = 0;
-            try { ctx.win?.webContents?.send('focus-reveal', { id: cur.id, show: true }); } catch {}
-          }, 70);
-        }
-      } else if (winTopRevealTimer) {
-        clearTimeout(winTopRevealTimer);
-        winTopRevealTimer = null;
-      }
-    } else {
-      if (winTopRevealTimer) { clearTimeout(winTopRevealTimer); winTopRevealTimer = null; }
-      if (inBar || ctx.popOpenState) {
-        if (winTopHideTimer) { clearTimeout(winTopHideTimer); winTopHideTimer = null; }
-      } else if (!winTopHideTimer) {
-        winTopHideTimer = setTimeout(() => {
-          winTopHideTimer = null;
-          const cur = ctx.edgeTarget;
-          if (!cur || cur.id !== targetId || !cur._revealed || ctx.popOpenState) return;
-          cur._revealed = false;
-          cur._topHoverAt = 0;
-          cur._topLeaveAt = 0;
-          try { ctx.win?.webContents?.send('focus-reveal', { id: cur.id, show: false }); } catch {}
-        }, 160);
       }
     }
   }
