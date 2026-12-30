@@ -225,7 +225,14 @@ function dismissAiAlertsForWin(winId){
 function exitFullscreenQuietly(o){
   if(!o||!o.fullscreen||o.closing)return;
   clearTimeout(o._ftDwell);o._ftDwell=null;
-  clearTimeout(o._fst);
+  clearTimeout(o._fst);o._fst=null;
+  clearTimeout(o._fsThumbT);o._fsThumbT=null;
+  if(o._fsAnim){try{o._fsAnim.cancel();}catch{}o._fsAnim=null;}
+  o.animating=false;
+  o.frozen=false;
+  o.el.style.transform='';
+  o.el.style.transformOrigin='';
+  o.el.style.willChange='';
   o.fullscreen=false;
   o.el.classList.remove('win-fs','focus-reveal');
   o.maxed=!!o._wasMaxedBeforeFs;
@@ -651,15 +658,26 @@ async function toggleFullScreen(key){
   const W=windows.get(key);if(!W||W.closing)return;
   closeGreenPop();
   clearTimeout(W._ftDwell);W._ftDwell=null;
-  clearTimeout(W._fst);
+  clearTimeout(W._fst);W._fst=null;
+  clearTimeout(W._fsThumbT);W._fsThumbT=null;
+  if(W._fsAnim){try{W._fsAnim.cancel();}catch{}W._fsAnim=null;}
+  W.el.style.transform='';
+  W.el.style.transformOrigin='';
+  W.el.style.willChange='';
+
+  const fromRect=W.fullscreen
+    ? {left:0,top:0,width:innerWidth,height:innerHeight}
+    : W.el.getBoundingClientRect();
+
   W.animating=true;
   if(W.kind==='web'&&W.id){
     const reuseThumb=W.thumb&&W._thumbAt&&Date.now()-W._thumbAt<1500;
     if(!reuseThumb){
-      const capMs=api?.platform==='win32'?50:150;
+      const capMs=api?.platform==='win32'?140:150;
       const snap=await Promise.race([api.capture(W.id,true),new Promise(r=>setTimeout(()=>r(''),capMs))]).catch(()=>'');
       if(snap){W.thumb=snap;W._thumbAt=Date.now();}
     }
+    if(W.closing)return;
     if(W.thumb)setWinThumb(W,W.thumb,false);
     W.frozen=false;W.freezing=null;
     api.winBounds(W.id,null);
@@ -695,7 +713,65 @@ async function toggleFullScreen(key){
       : calcBodyBounds(W,{l:W.el.offsetLeft,t:W.el.offsetTop,w:W.el.offsetWidth,h:W.el.offsetHeight},false);
     api.winPreAdapt(W.id,targetB,{immediate:true,allowReload:true});
   }
-  W._fst=setTimeout(()=>{W.animating=false;W.frozen=false;layoutViews()},90);
+
+  const finishFs=()=>{
+    clearTimeout(W._fst);W._fst=null;
+    W._fsAnim=null;
+    W.el.style.transform='';
+    W.el.style.transformOrigin='';
+    W.el.style.willChange='';
+    W.animating=false;
+    W.frozen=false;
+    layoutViews();
+    if(W.kind==='web'&&W.el.querySelector('img.thumb')){
+      clearTimeout(W._fsThumbT);
+      W._fsThumbT=setTimeout(()=>{
+        W._fsThumbT=null;
+        if(!W.frozen&&!W.dragging&&!W.resizing&&!W.animating){
+          W.el.querySelector('img.thumb')?.remove();
+        }
+      },160);
+    }
+  };
+
+  const toRect=W.fullscreen
+    ? {left:0,top:0,width:innerWidth,height:innerHeight}
+    : W.el.getBoundingClientRect();
+  const reducedMotion=typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const canFlip=!reducedMotion
+    && typeof W.el.animate==='function'
+    && fromRect.width>40 && fromRect.height>40
+    && toRect.width>40 && toRect.height>40
+    && (Math.abs(fromRect.width-toRect.width)>8 || Math.abs(fromRect.height-toRect.height)>8);
+
+  if(canFlip){
+    const dx=Math.round(fromRect.left-toRect.left);
+    const dy=Math.round(fromRect.top-toRect.top);
+    const sx=fromRect.width/toRect.width;
+    const sy=fromRect.height/toRect.height;
+    const dur=W.fullscreen?200:220;
+    W.el.style.transformOrigin='0 0';
+    W.el.style.willChange='transform';
+    const anim=W.el.animate(
+      [
+        {
+          transform:`translate3d(${dx}px,${dy}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`,
+          borderRadius:W.fullscreen?'12px':'0px',
+        },
+        {
+          transform:'translate3d(0,0,0) scale(1,1)',
+          borderRadius:W.fullscreen?'0px':'12px',
+        },
+      ],
+      {duration:dur,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'none'}
+    );
+    W._fsAnim=anim;
+    anim.onfinish=()=>{if(W._fsAnim===anim)finishFs();};
+    anim.oncancel=()=>{if(W._fsAnim===anim){W._fsAnim=null;}};
+    W._fst=setTimeout(()=>{if(W._fsAnim===anim)finishFs();},dur+60);
+  }else{
+    W._fst=setTimeout(finishFs,90);
+  }
 }
 function tileWin(key,mode){
   const W=windows.get(key);if(!W||W.closing)return;
