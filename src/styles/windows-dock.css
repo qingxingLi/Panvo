@@ -206,7 +206,7 @@ body.resizing .wcard,body.resizing .icon,body.resizing .icon .tile,body.resizing
  background:rgba(245,247,252,.22);backdrop-filter:blur(28px) saturate(1.35);-webkit-backdrop-filter:blur(28px) saturate(1.35);
  transition:opacity .18s cubic-bezier(.22,1,.36,1),visibility 0s linear .18s}
 body.dark #resize-veil{background:rgba(16,18,24,.34)}
-body.resizing #resize-veil{opacity:1;visibility:visible;transition:opacity .05s ease-out,visibility 0s}
+body.resizing #resize-veil{opacity:1;visibility:visible;transition:none}
 body.resizing #desktop,body.resizing #dockwrap,body.resizing #winlayer{visibility:hidden!important;content-visibility:hidden!important}
 @keyframes jiggle{from{transform:rotate(-3deg) translate(.6px,-.6px)}to{transform:rotate(3deg) translate(-.6px,.6px)}}
 

@@ -133,6 +133,7 @@ contextBridge.exposeInMainWorld('api', {
   showToast: payload => ipcRenderer.send('toast:show', payload),
   onHtmlFullscreen: fn => ipcRenderer.on('html-fullscreen', (e, d) => fn(d)),
   onFocusReveal: fn => ipcRenderer.on('focus-reveal', (e, d) => fn(d)),
+  onAppResizeState: fn => ipcRenderer.on('app-resize-state', (_e, d) => fn(d)),
   copyText: t => ipcRenderer.send('copy-text', t),
   readClipboardText: () => ipcRenderer.invoke('clipboard:read-text'),
   edgeTarget: t => ipcRenderer.send('edge:target', t),

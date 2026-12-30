@@ -1738,6 +1738,53 @@ document.addEventListener('click',e=>{
   setInterval(()=>{if(!document.hidden&&hasWidgetKind('media'))pollMediaState()},900);
   setInterval(()=>{if(!document.hidden&&hasWidgetKind('sysmon'))pollSysStats()},2500);
   let resizeDoneT=null,lastGs=updateGridScale(),lastRW=innerWidth,lastRH=innerHeight,hidViewsForResize=false;
+  const applyAppGridScale=(vw,vh)=>{
+    const d=$('#desktop');
+    const W=Math.max(320,(Number(vw)||innerWidth)-28),H=Math.max(240,(Number(vh)||innerHeight)-122);
+    const raw=Math.min(W/GRID_LOGICAL_W,H/GRID_LOGICAL_H);
+    const gs=raw<0.68?Math.max(0.5,raw):0.82;
+    if(Math.abs(gs-lastGs)>0.01){
+      lastGs=gs;if(d)d.style.setProperty('--gs',gs.toFixed(3));gridState.gs=gs;
+    }
+  };
+  const startAppResize=(vw,vh)=>{
+    if(!appResizing){
+      appResizing=true;
+      document.body.classList.add('resizing');
+      if([...windows.values()].some(w=>w.kind==='web'&&!w.minimized&&!w.closing)){
+        hidViewsForResize=true;
+        api.viewsHidden(true);
+      }
+    }
+    if(vw>0&&vh>0)applyAppGridScale(vw,vh);
+  };
+  const finishAppResize=()=>{
+    clearTimeout(resizeDoneT);resizeDoneT=null;
+    lastRW=innerWidth;lastRH=innerHeight;
+    applyAppGridScale(innerWidth,innerHeight);
+    appResizing=false;
+    if(typeof dockRectCache!=='undefined')dockRectCache=null;
+    adaptWindowsOnViewportResize();
+    repositionSearchHistory();
+    document.body.classList.remove('resizing');
+    if(hidViewsForResize){
+      hidViewsForResize=false;
+      api.viewsHidden(false);
+      layoutViews();
+    }
+  };
+  api.onAppResizeState?.((st)=>{
+    const activeHtmlFs=[...windows.values()].some(w=>w.el?.classList?.contains('html-fs'));
+    if(activeHtmlFs||Date.now()<htmlFsExitGuardUntil)return;
+    if(st?.resizing){
+      startAppResize(st.width,st.height);
+      clearTimeout(resizeDoneT);
+      resizeDoneT=setTimeout(finishAppResize,360);
+    }else if(appResizing){
+      clearTimeout(resizeDoneT);
+      resizeDoneT=setTimeout(finishAppResize,36);
+    }
+  });
   const onAppResize=()=>{
     if(innerWidth===lastRW&&innerHeight===lastRH)return;
     lastRW=innerWidth;lastRH=innerHeight;
@@ -1749,47 +1796,16 @@ document.addEventListener('click',e=>{
       if(hidViewsForResize){hidViewsForResize=false;api.viewsHidden(false);}
       if(activeHtmlFs)return;
       resizeDoneT=setTimeout(()=>{
-        const d=$('#desktop');
-        const W=innerWidth-28,H=innerHeight-122;
-        const raw=Math.min(W/GRID_LOGICAL_W,H/GRID_LOGICAL_H);
-        const gs=raw<0.68?Math.max(0.5,raw):0.82;
-        if(Math.abs(gs-lastGs)>0.01){
-          lastGs=gs;if(d)d.style.setProperty('--gs',gs.toFixed(3));gridState.gs=gs;
-        }
+        applyAppGridScale(innerWidth,innerHeight);
         if(typeof dockRectCache!=='undefined')dockRectCache=null;
         repositionSearchHistory();
         layoutViews();
       },100);
       return;
     }
-    if(!appResizing){
-      appResizing=true;
-      document.body.classList.add('resizing');
-      if([...windows.values()].some(w=>w.kind==='web'&&!w.minimized&&!w.closing)){
-        hidViewsForResize=true;
-        api.viewsHidden(true);
-      }
-    }
+    startAppResize(innerWidth,innerHeight);
     clearTimeout(resizeDoneT);
-    resizeDoneT=setTimeout(()=>{
-      appResizing=false;
-      const d=$('#desktop');
-      const W=innerWidth-28,H=innerHeight-122;
-      const raw=Math.min(W/GRID_LOGICAL_W,H/GRID_LOGICAL_H);
-      const gs=raw<0.68?Math.max(0.5,raw):0.82;
-      if(Math.abs(gs-lastGs)>0.01){
-        lastGs=gs;if(d)d.style.setProperty('--gs',gs.toFixed(3));gridState.gs=gs;
-      }
-      document.body.classList.remove('resizing');
-      if(typeof dockRectCache!=='undefined')dockRectCache=null;
-      adaptWindowsOnViewportResize();
-      repositionSearchHistory();
-      if(hidViewsForResize){
-        hidViewsForResize=false;
-        api.viewsHidden(false);
-        layoutViews();
-      }
-    },140);
+    resizeDoneT=setTimeout(finishAppResize,140);
   };
   let lastSnapJson=JSON.stringify(store.lastSessionWindows||[]);
   const saveSessionSnapshot=()=>{

@@ -2055,6 +2055,36 @@ function initWindows(ctx) {
         }
       } catch (e) { console.error('[perch_mac_drag_guard]', e.message); }
     }
+    let _lastWillResizeSentAt = 0;
+    let _winResizeActive = false;
+    ctx.win.on('will-resize', (_e, newBounds) => {
+      if (ctx.htmlFsId || !ctx.win || ctx.win.isDestroyed()) return;
+      const now = Date.now();
+      if (!_winResizeActive || now - _lastWillResizeSentAt >= 48) {
+        _winResizeActive = true;
+        _lastWillResizeSentAt = now;
+        try {
+          ctx.win.webContents.send('app-resize-state', {
+            resizing: true,
+            width: Math.max(1, Math.round(newBounds?.width || 0)),
+            height: Math.max(1, Math.round(newBounds?.height || 0)),
+          });
+        } catch {}
+      }
+    });
+    ctx.win.on('resized', () => {
+      if (!_winResizeActive) return;
+      _winResizeActive = false;
+      if (ctx.htmlFsId || !ctx.win || ctx.win.isDestroyed()) return;
+      try {
+        const cb = ctx.win.getContentBounds();
+        ctx.win.webContents.send('app-resize-state', {
+          resizing: false,
+          width: Math.max(1, Math.round(cb?.width || 0)),
+          height: Math.max(1, Math.round(cb?.height || 0)),
+        });
+      } catch {}
+    });
     ctx.win.on('resize', () => {
       ctx.repositionMuseViews?.();
       if (ctx.museAlertVisible) positionMuseAlertView();
