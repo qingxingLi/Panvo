@@ -2971,62 +2971,125 @@ test('mcp-ax & agent-trace upgrades: iframe AX merge, chrome landmark budget, oc
   assert.equal(det.check(3).triggered, false, 'distinct browser_batch calls must not trigger duplicate_call');
 });
 
-test('PDCA P0 gates: anti-lazy takeover gate and execution-layer post-check signal', () => {
+test('PDCA P0 gates: anti-lazy takeover gate, silent no-op single source of truth, and orchestrator integration', async () => {
   const {
     isHardTakeoverBoundary,
+    isSilentInteractiveNoop,
     createTakeoverGate,
     augmentPostCheckResult,
   } = require('../src/main/agent-trace');
 
-  // 1. Hard boundaries (login, 2FA/SMS, CAPTCHA, payment) are always exempted
+  // 1. Hard boundaries (login, 2FA/SMS, CAPTCHA, payment) are exempted while ordinary UI friction is NOT
   assert.equal(isHardTakeoverBoundary('请完成扫码登录'), true);
   assert.equal(isHardTakeoverBoundary('需要输入短信验证码'), true);
   assert.equal(isHardTakeoverBoundary('Cloudflare Turnstile captcha verification'), true);
   assert.equal(isHardTakeoverBoundary('Please confirm checkout payment'), true);
-  assert.equal(isHardTakeoverBoundary('按钮点不动，麻烦帮我点一下'), false);
+  assert.equal(isHardTakeoverBoundary('无法点击账号设置按钮'), false, 'generic mention of 账号 must not bypass gate');
+  assert.equal(isHardTakeoverBoundary('用户要求导出但按钮点不动'), false, 'generic mention of 用户要求 must not bypass gate');
+  assert.equal(isHardTakeoverBoundary('privacy policy link cannot be clicked'), false, 'generic mention of privacy must not bypass gate');
 
-  // 2. Premature takeover blocked when < 2 distinct interaction strategies tried
+  // 2. Single source of truth for silent no-op: includes browser_key & respects valueChanged: true
+  assert.equal(isSilentInteractiveNoop('browser_key', { ok: true, pageChanges: { domChanged: false, urlChanged: false } }), true);
+  assert.equal(isSilentInteractiveNoop('browser_type', { ok: true, pageChanges: { domChanged: false, urlChanged: false, valueChanged: true } }), false);
+  assert.equal(isSilentInteractiveNoop('browser_click', { ok: true, pageChanges: { domChanged: true, urlChanged: false } }), false);
+
+  // 3. Takeover gate: alias resolution, failed-tool exclusion, strategy diversity, URL reset, anti-bot wall
   const gate = createTakeoverGate({ minStrategies: 2 });
-  assert.equal(gate.evaluate({ reason: '请扫码登录' }, 1).allow, true, 'hard boundary allowed with 0 prior attempts');
+  assert.equal(gate.evaluate({ reason: '请扫码登录' }, 'colab').allow, true);
 
-  gate.recordTool('browser_click', { ref: 'e4' }, { url: 'https://colab.research.google.com/drive/1' }, 1);
-  const blocked = gate.evaluate({ reason: '点击运行按钮没有反应' }, 1);
+  gate.recordTool('browser_click', { winId: 'colab', ref: 'e4' }, { url: 'https://colab.research.google.com/drive/1' }, 3, true);
+  // Failed tool call must NOT count toward strategy diversity
+  gate.recordTool('browser_key', { winId: 'colab', key: 'Enter' }, { error: 'BAD_ARG' }, 3, false);
+  const blocked = gate.evaluate({ winId: 'colab', reason: '点击运行按钮没有反应' }, 'colab');
   assert.equal(blocked.allow, false);
   assert.equal(blocked.code, 'TAKEOVER_PREMATURE');
   assert.deepEqual(blocked.triedStrategies, ['ax_click']);
 
-  // Trying a 2nd distinct strategy (coordinate click or keyboard) unlocks takeover
-  gate.recordTool('browser_click', { x: 120, y: 240 }, { url: 'https://colab.research.google.com/drive/1' }, 1);
-  const allowed = gate.evaluate({ reason: '坐标点击仍然无法触发运行' }, 1);
-  assert.equal(allowed.allow, true);
-  assert.equal(allowed.reason, 'strategies_exhausted');
+  // Second valid distinct strategy unlocks takeover even when winId is passed as alias or omitted
+  gate.recordTool('browser_click', { winId: 'colab', x: 120, y: 240 }, { url: 'https://colab.research.google.com/drive/1' }, 3, true);
+  assert.equal(gate.evaluate({ winId: 'colab', reason: '坐标点击仍然无法触发运行' }, 'colab').allow, true);
+  assert.equal(gate.evaluate({ reason: '仍然无法触发运行' }, null).allow, true, 'omitted winId falls back to last active window');
 
   // Navigating to a new URL resets strategy history
-  gate.recordTool('browser_navigate', { url: 'https://example.com/form' }, { url: 'https://example.com/form' }, 1);
-  const blockedNewPage = gate.evaluate({ reason: '找不到提交按钮' }, 1);
-  assert.equal(blockedNewPage.allow, false);
+  gate.recordTool('browser_navigate', { winId: 3, url: 'https://example.com/form' }, { url: 'https://example.com/form' }, 3, true);
+  assert.equal(gate.evaluate({ winId: 3, reason: '找不到提交按钮' }, 3).allow, false);
 
   // Anti-bot wall detected by snapshot immediately allows takeover
-  gate.recordTool('browser_snapshot', {}, { url: 'https://example.com/form', antiBotSuspected: true }, 1);
-  assert.equal(gate.evaluate({ reason: '页面无法操作' }, 1).allow, true);
+  gate.recordTool('browser_snapshot', { winId: 3 }, { url: 'https://example.com/form', antiBotSuspected: true }, 3, true);
+  assert.equal(gate.evaluate({ winId: 3, reason: '页面无法操作' }, 3).allow, true);
 
-  // 3. Post-check signal augments silent no-ops and leaves changing calls clean
-  const changedObj = { ok: true, pageChanges: { domChanged: true, urlChanged: false } };
-  const changedStr = JSON.stringify(changedObj);
-  assert.equal(augmentPostCheckResult('browser_click', true, changedStr, changedObj, 0), changedStr);
+  // 4. End-to-end orchestrator loop integration: alias binding, blocked premature takeover, failed tool ignored, browser_key escalates consecutiveNoops to 2
+  const mcpCalls = [];
+  const toolResultTexts = [];
+  const events = [];
+  let llmTurn = 0;
+  const orch = createAgentOrchestrator({
+    getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat', apiKey: 'sk-test-123456' }),
+    getApiKey: () => 'sk-test-123456',
+    getToolDefinitions: () => [
+      { name: 'browser_click', description: 'Click', inputSchema: { type: 'object' } },
+      { name: 'browser_scroll', description: 'Scroll', inputSchema: { type: 'object' } },
+      { name: 'browser_key', description: 'Key', inputSchema: { type: 'object' } },
+      { name: 'browser_request_takeover', description: 'Takeover', inputSchema: { type: 'object' } },
+    ],
+    callMcpTool: async (name, args) => {
+      mcpCalls.push({ name, args });
+      if (name === 'browser_click') {
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: true, winId: 3, url: 'https://colab.research.google.com/drive/1', pageChanges: { domChanged: false, urlChanged: false } }) }] };
+      }
+      if (name === 'browser_scroll') {
+        return { isError: true, content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'INVALID_TARGET' }) }] };
+      }
+      if (name === 'browser_key') {
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: true, winId: 3, url: 'https://colab.research.google.com/drive/1', pageChanges: { domChanged: false, urlChanged: false } }) }] };
+      }
+      if (name === 'browser_request_takeover') {
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: true, winId: 3, takeoverId: 'tk_99', status: 'completed' }) }] };
+      }
+      return { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] };
+    },
+    emitEvent: (ev) => events.push(ev),
+    streamImpl: async ({ messages }) => {
+      for (const m of messages) {
+        if (m.role === 'tool' && !toolResultTexts.includes(m.content)) toolResultTexts.push(m.content);
+      }
+      llmTurn += 1;
+      if (llmTurn === 1) {
+        return { content: '', toolCalls: [{ id: 'tc1', name: 'browser_click', args: { winId: 'colab', ref: 'e1' }, argumentsJson: '{"winId":"colab","ref":"e1"}' }] };
+      }
+      if (llmTurn === 2) {
+        // Premature takeover after only 1 strategy (using alias "colab")
+        return { content: '', toolCalls: [{ id: 'tc2', name: 'browser_request_takeover', args: { winId: 'colab', reason: '按钮点不动' }, argumentsJson: '{"winId":"colab","reason":"按钮点不动"}' }] };
+      }
+      if (llmTurn === 3) {
+        // Failed tool call (must not unlock gate) followed by 2 consecutive silent no-ops (click + key -> consecutiveNoops: 2)
+        return {
+          content: '',
+          toolCalls: [
+            { id: 'tc3', name: 'browser_scroll', args: { winId: 'colab', dy: 200 }, argumentsJson: '{"winId":"colab","dy":200}' },
+            { id: 'tc4', name: 'browser_click', args: { winId: 'colab', ref: 'e1' }, argumentsJson: '{"winId":"colab","ref":"e1"}' },
+            { id: 'tc5', name: 'browser_key', args: { winId: 'colab', key: 'Enter' }, argumentsJson: '{"winId":"colab","key":"Enter"}' },
+          ],
+        };
+      }
+      if (llmTurn === 4) {
+        // Now 2 valid strategies (ax_click + keyboard) exist on winId 3 -> omitted winId takeover allowed
+        return { content: '', toolCalls: [{ id: 'tc6', name: 'browser_request_takeover', args: { reason: '两种方式均无效' }, argumentsJson: '{"reason":"两种方式均无效"}' }] };
+      }
+      return { content: '已完成处理。', toolCalls: [] };
+    },
+  });
 
-  const noopObj = { ok: true, pageChanges: { domChanged: false, urlChanged: false } };
-  const noop1 = JSON.parse(augmentPostCheckResult('browser_click', true, JSON.stringify(noopObj), noopObj, 1));
-  assert.equal(noop1._postCheck?.effect, 'no_visible_change');
-  assert.equal(noop1._postCheck?.consecutiveNoops, 1);
+  const runRes = await orch.runTurn({ sessionId: 's-pdca', userPrompt: '运行 Colab 单元格', history: [] });
+  assert.equal(runRes.ok, true);
+  assert.equal(events.some(e => e.type === 'takeover_gated'), true, 'premature takeover must emit takeover_gated');
+  assert.equal(mcpCalls.filter(c => c.name === 'browser_request_takeover').length, 1, 'only the 2nd takeover after 2 valid strategies should reach MCP');
 
-  const noop2 = JSON.parse(augmentPostCheckResult('browser_type', true, JSON.stringify(noopObj), noopObj, 2));
-  assert.equal(noop2._postCheck?.effect, 'no_visible_change');
-  assert.equal(noop2._postCheck?.consecutiveNoops, 2);
-  assert.match(noop2._postCheck?.hint || '', /switch strategy immediately/i);
+  const clickRes = JSON.parse(toolResultTexts.find(t => t.includes('"consecutiveNoops":1')) || '{}');
+  assert.equal(clickRes._postCheck?.effect, 'no_visible_change');
+  const keyRes = JSON.parse(toolResultTexts.find(t => t.includes('"consecutiveNoops":2')) || '{}');
+  assert.equal(keyRes._postCheck?.consecutiveNoops, 2, 'browser_key silent no-op must escalate consecutiveNoops to 2');
 
-  // 4. panvo-agent.js wires takeoverGate + augmentPostCheckResult
-  const agentSrc = fs.readFileSync(path.join(__dirname, '../src/main/panvo-agent.js'), 'utf8');
-  assert.ok(agentSrc.includes('createTakeoverGate({ minStrategies: 2 })'), 'panvo-agent instantiates takeoverGate');
-  assert.ok(agentSrc.includes('augmentPostCheckResult(tc.name, toolOk, toolText, parsedRes, consecutiveSilentNoops)'), 'panvo-agent augments toolText with post-check signal');
+  const changedObj = { ok: true, pageChanges: { domChanged: false, urlChanged: false, valueChanged: true } };
+  assert.equal(augmentPostCheckResult('browser_type', true, JSON.stringify(changedObj), changedObj, 1), JSON.stringify(changedObj));
 });

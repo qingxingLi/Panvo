@@ -532,7 +532,7 @@ function readRecentTraces(logDir, opts = {}) {
   };
 }
 
-const HARD_TAKEOVER_BOUNDARY_RE = /(?:登录|登入|扫码|账号|密码|验证码|短信|二次验证|双因素|人脸|实名|人机|滑块|拼图|点选|支付|付款|结算|下单|转账|充值|银行卡|信用卡|隐私|人工确认|用户要求|login|log\s*in|sign[\s-]?in|oauth|sso|passkey|password|2fa|mfa|otp|sms|verification\s*code|captcha|turnstile|recaptcha|hcaptcha|geetest|cloudflare|anti[\s-]?bot|verify\s+you\s+are\s+human|pay(?:ment)?|checkout|billing|purchase|confirm\s+order|delete\s+account|privacy|manual\s+confirm)/i;
+const HARD_TAKEOVER_BOUNDARY_RE = /(?:登录|登入|扫码|账号密码|登录账号|密码|验证码|短信|二次验证|双因素|人脸|实名|人机|滑块|拼图|点选|支付|付款|结算|下单|转账|充值|银行卡|信用卡|隐私授权|隐私锁|人工确认|用户明确要求接管|login|log\s*in|sign[\s-]?in|oauth|sso|passkey|password|2fa|mfa|otp|sms|verification\s*code|captcha|turnstile|recaptcha|hcaptcha|geetest|cloudflare|anti[\s-]?bot|verify\s+you\s+are\s+human|pay(?:ment)?|checkout|billing|purchase|confirm\s+order|delete\s+account|privacy\s*(?:lock|consent|auth)|manual\s+confirm)/i;
 
 const INTERACTIVE_POST_CHECK_TOOLS = new Set([
   'browser_click',
@@ -544,6 +544,14 @@ const INTERACTIVE_POST_CHECK_TOOLS = new Set([
 
 function isHardTakeoverBoundary(reason = '') {
   return HARD_TAKEOVER_BOUNDARY_RE.test(String(reason || ''));
+}
+
+function isSilentInteractiveNoop(toolName, parsedRes) {
+  if (!INTERACTIVE_POST_CHECK_TOOLS.has(String(toolName || ''))) return false;
+  if (!parsedRes || typeof parsedRes !== 'object' || Array.isArray(parsedRes)) return false;
+  const pc = parsedRes.pageChanges;
+  if (!pc || typeof pc !== 'object') return false;
+  return pc.domChanged === false && !pc.urlChanged && pc.valueChanged !== true;
 }
 
 function classifyInteractionStrategy(toolName, args = {}) {
@@ -564,9 +572,20 @@ function classifyInteractionStrategy(toolName, args = {}) {
 function createTakeoverGate(opts = {}) {
   const minStrategies = Math.max(1, Number(opts.minStrategies) || 2);
   const byWin = new Map(); // winKey -> { url, strategies: Set<string>, antiBotWall: boolean, blockedOnce: boolean, attemptsSinceBlock: number }
+  const aliasToWinKey = new Map(); // raw argWinId string -> resolved winKey string
+  let lastActiveWinKey = '';
 
-  function getState(winId) {
-    const key = winId == null ? '__default__' : String(winId);
+  function resolveKey(winId, args = null) {
+    const raw = winId != null ? winId : (args?.winId != null ? args.winId : null);
+    if (raw != null && String(raw).trim() !== '') {
+      const k = String(raw).trim();
+      return aliasToWinKey.get(k) || k;
+    }
+    return lastActiveWinKey || '__default__';
+  }
+
+  function getState(winKey) {
+    const key = winKey || '__default__';
     let st = byWin.get(key);
     if (!st) {
       st = { url: '', strategies: new Set(), antiBotWall: false, blockedOnce: false, attemptsSinceBlock: 0 };
@@ -575,9 +594,32 @@ function createTakeoverGate(opts = {}) {
     return st;
   }
 
-  function recordTool(toolName, args = {}, parsedRes = null, winId = null) {
-    const effectiveWinId = winId ?? args?.winId ?? null;
-    const st = getState(effectiveWinId);
+  function bindAlias(argWinId, resolvedWinId) {
+    if (argWinId == null || resolvedWinId == null) return;
+    const ak = String(argWinId).trim();
+    const rk = String(resolvedWinId).trim();
+    if (!ak || !rk || ak === rk) return;
+    aliasToWinKey.set(ak, rk);
+    const oldSt = byWin.get(ak);
+    if (oldSt) {
+      const target = getState(rk);
+      for (const s of oldSt.strategies) target.strategies.add(s);
+      if (oldSt.antiBotWall) target.antiBotWall = true;
+      if (oldSt.blockedOnce) target.blockedOnce = true;
+      target.attemptsSinceBlock += oldSt.attemptsSinceBlock;
+      if (!target.url && oldSt.url) target.url = oldSt.url;
+      byWin.delete(ak);
+    }
+  }
+
+  function recordTool(toolName, args = {}, parsedRes = null, resolvedWinId = null, toolOk = true) {
+    if (args?.winId != null && resolvedWinId != null) {
+      bindAlias(args.winId, resolvedWinId);
+    }
+    const key = resolveKey(resolvedWinId, args);
+    if (key !== '__default__') lastActiveWinKey = key;
+    const st = getState(key);
+
     const nextUrl = typeof parsedRes?.url === 'string' ? parsedRes.url.split('#')[0] : '';
     if (nextUrl && st.url && nextUrl !== st.url) {
       st.strategies.clear();
@@ -587,12 +629,13 @@ function createTakeoverGate(opts = {}) {
     }
     if (nextUrl) st.url = nextUrl;
 
-    if (toolName === 'browser_snapshot' && parsedRes) {
+    if (toolOk && toolName === 'browser_snapshot' && parsedRes) {
       if (parsedRes.antiBotSuspected === true || (parsedRes.elementCount === 0 && String(parsedRes.textPreview || '').trim().length > 20)) {
         st.antiBotWall = true;
       }
     }
 
+    if (!toolOk) return;
     const strat = classifyInteractionStrategy(toolName, args);
     if (strat) {
       st.strategies.add(strat);
@@ -601,7 +644,8 @@ function createTakeoverGate(opts = {}) {
   }
 
   function recordTakeoverResolved(winId = null) {
-    const st = getState(winId);
+    const key = resolveKey(winId);
+    const st = getState(key);
     st.strategies.clear();
     st.antiBotWall = false;
     st.blockedOnce = false;
@@ -613,8 +657,8 @@ function createTakeoverGate(opts = {}) {
     if (isHardTakeoverBoundary(reason)) {
       return { allow: true, reason: 'hard_boundary' };
     }
-    const effectiveWinId = winId ?? args?.winId ?? null;
-    const st = getState(effectiveWinId);
+    const key = resolveKey(winId, args);
+    const st = getState(key);
     if (st.antiBotWall) {
       return { allow: true, reason: 'anti_bot_wall' };
     }
@@ -639,14 +683,9 @@ function createTakeoverGate(opts = {}) {
 }
 
 function augmentPostCheckResult(toolName, toolOk, toolText, parsedRes, consecutiveSilentNoops) {
-  if (!toolOk || !parsedRes || typeof parsedRes !== 'object' || Array.isArray(parsedRes)) {
+  if (!toolOk || !isSilentInteractiveNoop(toolName, parsedRes)) {
     return toolText;
   }
-  if (!INTERACTIVE_POST_CHECK_TOOLS.has(toolName)) return toolText;
-  const pc = parsedRes.pageChanges;
-  if (!pc || typeof pc !== 'object') return toolText;
-  const noVisibleChange = pc.domChanged === false && !pc.urlChanged && pc.valueChanged !== true;
-  if (!noVisibleChange) return toolText;
   const count = Math.max(1, Number(consecutiveSilentNoops) || 1);
   const augmented = {
     ...parsedRes,
@@ -676,6 +715,7 @@ module.exports = {
   formatAnalysisReport,
   createStuckDetector,
   isHardTakeoverBoundary,
+  isSilentInteractiveNoop,
   classifyInteractionStrategy,
   createTakeoverGate,
   augmentPostCheckResult,

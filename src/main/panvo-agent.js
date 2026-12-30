@@ -19,7 +19,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const logger = require('./logger');
-const { summarizeToolArgs, appendRunTrace, createStuckDetector, createTakeoverGate, augmentPostCheckResult, readRecentTraces } = require('./agent-trace');
+const { summarizeToolArgs, appendRunTrace, createStuckDetector, isSilentInteractiveNoop, createTakeoverGate, augmentPostCheckResult, readRecentTraces } = require('./agent-trace');
 let _electron = {};
 try { _electron = require('electron'); } catch {}
 const { app, dialog, ipcMain, net, safeStorage, session, shell } = _electron;
@@ -949,7 +949,7 @@ function createAgentOrchestrator({
               } else if (parsedRes?.silentNoop === true) {
                 stepSilentNoop = true;
                 explicitSilentNoop = true;
-              } else if (parsedRes?.pageChanges && parsedRes.pageChanges.domChanged === false && !parsedRes.pageChanges.urlChanged && (tc.name === 'browser_click' || tc.name === 'browser_type' || tc.name === 'browser_paste')) {
+              } else if (isSilentInteractiveNoop(tc.name, parsedRes)) {
                 stepSilentNoop = true;
               }
             } catch {}
@@ -984,7 +984,7 @@ function createAgentOrchestrator({
                 : null))
             : null;
           if (tc.name !== 'browser_request_takeover') {
-            takeoverGate.recordTool(tc.name, tc.args || {}, parsedRes, resolvedWinId);
+            takeoverGate.recordTool(tc.name, tc.args || {}, parsedRes, resolvedWinId, toolOk);
           }
           if (!takeoverGated) {
             toolText = augmentPostCheckResult(tc.name, toolOk, toolText, parsedRes, consecutiveSilentNoops);
