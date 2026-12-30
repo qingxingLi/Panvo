@@ -2384,7 +2384,7 @@ test('muse-alert-overlay: top-most native WebContentsView pins top-right without
     assert.equal(res.ok, true);
     assert.equal(ctx.museAlertVisible, true);
     assert.equal(ctx.museAlertView._visible, true);
-    assert.deepEqual(ctx.museAlertView._bounds, { x: 1280 - 376 + 8, y: 30, width: 376, height: 112 });
+    assert.deepEqual(ctx.museAlertView._bounds, { x: 1280 - 376 + 8, y: 26, width: 376, height: 116 });
     assert.ok(children.indexOf(ctx.museAlertView) > children.indexOf(hudView), 'museAlertView must sit above hudView');
     assert.ok(children.indexOf(themeSweepView) > children.indexOf(ctx.museAlertView), 'themeSweepView remains topmost');
 
