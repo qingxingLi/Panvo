@@ -5,6 +5,21 @@ All notable changes to **Panvo** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.14] - 2026-12-31
+
+### Added
+- **AI Manual Takeover & Playbook (PDCA) Upgrades**: Added an optional note field to the takeover overlay, allowed manual handback resume without a note, and expanded Playbook management dialogs with MCP fault tolerance; added a PDCA P0 execution-layer post-check signal with an anti-lazy takeover gate (unified silent-noop detection, `winId` alias resolution, and failed calls excluded from the gate).
+- **Playbook Pre-Flight & Anti-Pattern Memory (P1/P2)**: Added a P1 pre-flight state alignment check with graceful dynamic-plan fallback (restricted to the first mutating step, tightened auth-redirect and path-segment matching, loading frames skipped), plus P2 high-confidence per-domain Anti-Pattern memory with auto-decay and targeted prompt injection.
+
+### Changed
+- **AI Drawer as a Top-Level Overlay**: Moved the AI drawer to a top-level `WebContentsView` overlay and synchronized its toggle animation with web-view freezing to remove jitter; eliminated the panel open flash by ordering bounds/radius before show and prewarming the hidden view.
+- **Windows Top-Edge Bar & Resize Craft**: Retuned the Windows top-edge tab-bar reveal band, restored the Gaussian blur transition veil, and added offscreen pre-layout, resize-veil prewarming, and instant desktop grid layout pre-computation for smoother window resizes.
+- **Overlay Shadows & Idle Performance**: Tightened alert shadows, added overlay CSP / drag / resize-blur synchronization with resize-veil timer guards, and paused idle orb animations on Windows while allowing background throttling when inactive.
+
+### Fixed
+- **Windows Fullscreen & Focus**: Fixed fullscreen focus loss, blank hover regions, video-exit white screen, the title bar being covered after leaving video fullscreen, `Esc` not exiting fullscreen, plus stale state when silently leaving fullscreen; refined the GPU FLIP fullscreen transition.
+- **Clipboard & Bottom Toasts**: Restored the global copy toast for `Cmd/Ctrl+C` and `navigator.clipboard`, fixed the bottom toast being hidden behind web views, and corrected its CSS `opacity` being overridden to 0.
+
 ## [1.0.13] - 2026-12-28
 
 ### Added
