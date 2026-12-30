@@ -1484,9 +1484,10 @@
     if (!ev || !ev.type) return;
     if (ev.type === 'manual_takeover_completed') {
       const note = String(ev.note || '').trim();
-      if (!note) return;
       const label = ev.title || ev.url || (ev.winId != null ? `#${ev.winId}` : '');
-      const prompt = tr('agent.manualTakeoverWithNotePrompt', { title: label, note });
+      const prompt = note
+        ? tr('agent.manualTakeoverWithNotePrompt', { title: label, note })
+        : tr('agent.manualTakeoverResumePrompt', { title: label });
       const payload = { text: prompt, pages: [], files: [] };
       const curRun = getRunForCurrentView();
       if (curRun && curRun.running) {

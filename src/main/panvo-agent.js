@@ -2979,7 +2979,6 @@ function initPanvoAgent(ctx) {
       },
       notifyManualTakeoverCompleted: ({ winId, title = '', url = '', note = '' } = {}) => {
         const cleanNote = String(note || '').trim().slice(0, 1000);
-        if (!cleanNote) return;
         const ev = { type: 'manual_takeover_completed', winId, title, url, note: cleanNote };
         try { ctx.sendMain?.('agent-event', ev); } catch {}
         try { ctx.getAgentPanelWebContents?.()?.send('agent-event', ev); } catch {}
