@@ -721,7 +721,7 @@ async function toggleFullScreen(key){
     const targetB=W.fullscreen
       ? calcBodyBounds(W,null,true)
       : calcBodyBounds(W,{l:W.el.offsetLeft,t:W.el.offsetTop,w:W.el.offsetWidth,h:W.el.offsetHeight},false);
-    api.winPreAdapt(W.id,targetB,{immediate:true,allowReload:true});
+    api.winPreAdapt(W.id,targetB,{immediate:true,allowReload:true,thumb:W.thumb||''});
   }
 
   const finishFs=()=>{
@@ -1039,7 +1039,7 @@ function freezeWin(W,fast=true,isResize=false){
     api.winBounds(W.id,null);
     return Promise.resolve();
   }
-  const capMs=fast?(api?.platform==='win32'?140:240):(api?.platform==='win32'?260:420);
+  const capMs=fast?(api?.platform==='win32'?140:240):(api?.platform==='win32'?650:520);
   W.freezing=Promise.race([api.capture(W.id,fast),new Promise(r=>setTimeout(()=>r(''),capMs))])
     .catch(()=>'')
     .then(async snap=>{
@@ -1475,24 +1475,15 @@ function resizeWindow(key){
       const up=()=>{
         if(rszRaf){cancelAnimationFrame(rszRaf);rszRaf=0;applyFrame();}
         cleanup();
-        const needFinalSettle=W.kind==='web'&&W.id&&(Math.abs(curW-lastPredW)>=12||Math.abs(curH-lastPredH)>=16);
+        W.resizing=false;
         if(W.kind==='web'&&W.id){
           const finalB=calcBodyBounds(W,{l:W.el.offsetLeft,t:W.el.offsetTop,w:W.el.offsetWidth,h:W.el.offsetHeight},false);
-          api.winPreAdapt(W.id,finalB,{immediate:true,allowReload:true});
+          api.winPreAdapt(W.id,finalB,{immediate:true,allowReload:true,thumb:W.thumb||''});
           persistWinSize(W,W.el.offsetWidth,W.el.offsetHeight);
         }
         if(W.kind==='web')updateTabScrollState(W);
-        const revealFinal=()=>{
-          W.resizing=false;
-          layoutViews();
-          W._rvt=setTimeout(()=>{if(!W.resizing)W.el.classList.remove('resizing')},90);
-        };
-        if(needFinalSettle){
-          clearTimeout(W._rvt);
-          W._rvt=setTimeout(revealFinal,90);
-        }else{
-          revealFinal();
-        }
+        layoutViews();
+        W._rvt=setTimeout(()=>{if(!W.resizing)W.el.classList.remove('resizing')},120);
       };
       addEventListener('pointermove',move);addEventListener('pointerup',up);addEventListener('pointercancel',up);addEventListener('keydown',onKeyDown,true);
     });

@@ -537,13 +537,16 @@ function registerWindowsIpc(ctx) {
       ctx.sendState();
       return;
     }
-    const widthChanged = !ob || ob.width !== nb.width;
+    if (opts.thumb) t._veilThumb = String(opts.thumb);
+    if (widthChanged || !ob || ob.height !== nb.height) t._needSettleVeil = true;
     const pref = ctx.getSitePref(t.siteKey);
     ctx.cancelBgThrottle?.(t);
     try { t.view.webContents.setBackgroundThrottling(false); } catch {}
-    if (widthChanged) ctx.applyInstantFit(t, nb.width);
-    const shouldPrewarm = Boolean(opts.immediate && !t.visible && !ctx.viewsHidden && nb.width >= 120 && nb.height >= 80);
+    // On Windows, moving a WebContentsView to (-20000, -20000) does not resize its Chromium surface;
+    // keep bounds updated here and let the top-level resizeVeilView cover the live settle on reveal.
+    const shouldPrewarm = Boolean(process.platform !== 'win32' && opts.immediate && !t.visible && !ctx.viewsHidden && nb.width >= 120 && nb.height >= 80);
     if (shouldPrewarm) {
+      if (widthChanged) ctx.applyInstantFit(t, nb.width);
       t._offscreenPrewarm = true;
       try {
         t.view.setBounds({ x: -20000, y: -20000, width: nb.width, height: nb.height });
@@ -552,6 +555,7 @@ function registerWindowsIpc(ctx) {
       t.bounds = nb;
       t.view.webContents.executeJavaScript('try{window.dispatchEvent(new Event("resize"))}catch{}').catch(() => {});
     } else if (!ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
+      if (process.platform !== 'win32' && widthChanged) ctx.applyInstantFit(t, nb.width);
       t.view.setBounds(nb);
       t.bounds = nb;
       if (ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
@@ -566,7 +570,7 @@ function registerWindowsIpc(ctx) {
         try { t.view.webContents.setBackgroundThrottling(false); } catch {}
       }
     }
-    if (pref.autoFit && !reloaded) {
+    if (pref.autoFit && !reloaded && (shouldPrewarm || t.visible)) {
       clearTimeout(t.fitTimer);
       t.fitTimer = setTimeout(() => ctx.applyAutoFit(t), shouldPrewarm ? 20 : (opts.immediate ? 60 : 140));
     }
@@ -635,6 +639,13 @@ function registerWindowsIpc(ctx) {
     const wasHidden = !t.visible;
     const wasPrewarmed = !!t._offscreenPrewarm;
     if (wasPrewarmed) t._offscreenPrewarm = false;
+    const sizeChangedFromVis = Boolean(t._lastVisW && (Math.abs(t._lastVisW - nb.width) >= 8 || Math.abs((t._lastVisH || 0) - nb.height) >= 8));
+    const useSettleVeil = Boolean(process.platform === 'win32' && wasHidden && !t.aiManaged && (t._needSettleVeil || sizeChangedFromVis) && nb.width >= 120 && nb.height >= 80);
+    if (useSettleVeil) {
+      t._needSettleVeil = false;
+      ctx.showResizeVeilView?.(nb, t._veilThumb || '', nextRadius, 220);
+      ctx.applyInstantFit(t, nb.width);
+    }
     if (wasHidden || wasPrewarmed || !ob || ob.x !== nb.x || ob.y !== nb.y || ob.width !== nb.width || ob.height !== nb.height) {
       t.view.setBounds(nb);
       t.bounds = nb;
@@ -651,7 +662,13 @@ function registerWindowsIpc(ctx) {
       if (!wasPrewarmed) t.view.setVisible(true);
       t.visible = true;
       try { t.view.webContents.setBackgroundThrottling(false); } catch {}
+      if (useSettleVeil) {
+        clearTimeout(t.fitTimer);
+        t.fitTimer = setTimeout(() => ctx.applyAutoFit(t), 30);
+      }
     }
+    t._lastVisW = nb.width;
+    t._lastVisH = nb.height;
     if (t.aiManaged) {
       const wc = t.view.webContents;
       if (t.aiPip) {
@@ -1218,9 +1235,11 @@ function registerWindowsIpc(ctx) {
       if (fast) {
         const sz = img.getSize();
         if (sz.width > 960) img = img.resize({ width: 960, quality: 'good' });
+        const buf = img.toJPEG(66);
+        return 'data:image/jpeg;base64,' + buf.toString('base64');
       }
-      const buf = img.toJPEG(fast ? 66 : 92);
-      return 'data:image/jpeg;base64,' + buf.toString('base64');
+      const buf = img.toPNG();
+      return 'data:image/png;base64,' + buf.toString('base64');
     } catch { return ''; }
     finally { _captureActive = Math.max(0, _captureActive - 1); }
   });

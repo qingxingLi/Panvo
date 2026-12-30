@@ -211,7 +211,7 @@ test('windows: Windows animation optimizations (WAAPI open & FLIP rect, capture 
 
   // 3. Capture timeout tuned on win32 + fresh thumb reuse in minimize/fullscreen/focus/freeze
   assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?50:110"), 'minimizeWindow tunes win32 capture timeout');
-  assert.ok(winRenSrc.includes("const capMs=fast?(api?.platform==='win32'?140:240):(api?.platform==='win32'?260:420)"), 'freezeWin tunes win32 capture timeout for fast and HD snapshots');
+  assert.ok(winRenSrc.includes("const capMs=fast?(api?.platform==='win32'?140:240):(api?.platform==='win32'?650:520)"), 'freezeWin tunes win32 capture timeout for fast and HD snapshots');
 
   // 4. platform-win class & Windows backdrop-filter relief during animating/dragging/resizing
   assert.ok(appSrc.includes("if(api?.platform==='win32')document.body.classList.add('platform-win')"), 'app.js adds platform-win body class');
