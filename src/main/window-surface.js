@@ -46,6 +46,10 @@ function isNormalLogicalBounds(b) {
   return !!(isValidBounds(b) && Number(b.width) >= 600 && Number(b.height) >= 400);
 }
 
+function isPipDesktopBounds(b) {
+  return !!(isValidBounds(b) && Number(b.width) < 500 && Number(b.height) < 460);
+}
+
 function clampDesktopBounds(bounds, viewport) {
   if (!bounds || typeof bounds !== 'object') return null;
   const vpW = Math.max(400, Math.round(Number(viewport?.width) || 1440));
@@ -549,7 +553,7 @@ function createWindowSurface(deps) {
     const defaultLoc = normalizeLocation(cfg.defaultWindowLocation, 'desktop');
     const loc = normalizeLocation(opts.location, defaultLoc);
     t.aiLocation = loc;
-    if (opts.desktopBounds && isValidBounds(opts.desktopBounds)) {
+    if (opts.desktopBounds && isPipDesktopBounds(opts.desktopBounds)) {
       t.aiDesktopBounds = clampDesktopBounds(opts.desktopBounds, getViewportSize());
     }
     if (loc === 'drawer') {
@@ -760,7 +764,7 @@ function createWindowSurface(deps) {
     return raw.map(item => ({
       ...item,
       location: normalizeLocation(item?.location, 'desktop'),
-      desktopBounds: item?.desktopBounds ? clampDesktopBounds(item.desktopBounds, vp) : null,
+      desktopBounds: isPipDesktopBounds(item?.desktopBounds) ? clampDesktopBounds(item.desktopBounds, vp) : null,
     }));
   }
 
