@@ -225,7 +225,6 @@ function initWindows(ctx) {
   const { isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, applyReaderMode, resolveAutoBrowseMode, syncAutoBrowseMode } = ctx;
   const { closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse } = ctx;
   let htmlFsEnteredAt = 0;
-  let htmlFsApplyTimers = [];
   let htmlFsWatchTimer = null;
   let htmlFsWatchChecking = false;
   const _overlayIdleTimers = new Map();
@@ -287,9 +286,9 @@ function initWindows(ctx) {
     }, wait);
     t._bgThrottleTimer?.unref?.();
   }
+  let htmlFsPollTimer = null;
   function clearHtmlFsTimers() {
-    for (const tm of htmlFsApplyTimers) clearTimeout(tm);
-    htmlFsApplyTimers = [];
+    if (htmlFsPollTimer) { clearInterval(htmlFsPollTimer); htmlFsPollTimer = null; }
     if (htmlFsWatchTimer) { clearInterval(htmlFsWatchTimer); htmlFsWatchTimer = null; }
     htmlFsWatchChecking = false;
   }
@@ -333,30 +332,52 @@ function initWindows(ctx) {
     if (wasActive || !id) {
       ctx.htmlFsId = null;
       clearHtmlFsTimers();
+      try { ctx.macDragGuard?.setHtmlFsAutoResize?.(false); } catch {}
     }
     ctx.lastWinOrderKey = '';
     ctx.viewsHidden = false;
     const leavingWinFs = !opts.fromLeaveWinFs && ctx.win && !ctx.win.isDestroyed() && ctx.win.isFullScreen() && !ctx.winWasFullScreenBeforeHtmlFs;
     ctx.winWasFullScreenBeforeHtmlFs = false;
     const t = ctx.wins.get(targetId);
+    const rawPre = (t && t._preFsBounds && t._preFsBounds.width >= 100 && t._preFsBounds.height >= 80)
+      ? { ...t._preFsBounds }
+      : null;
+    const preBounds = (leavingWinFs && t?._lastWindowedBounds && t._lastWindowedBounds.width >= 100 && t._lastWindowedBounds.height >= 80)
+      ? { ...t._lastWindowedBounds }
+      : rawPre;
     if (t && t.view && !t.view.webContents.isDestroyed()) {
-      try { t.view.setBorderRadius(12); } catch {}
-      if (!leavingWinFs && t._preFsBounds && t._preFsBounds.width >= 100 && t._preFsBounds.height >= 80) {
-        try { t.view.setBounds(t._preFsBounds); } catch {}
+      t._htmlFsExitNoReloadUntil = Date.now() + 1800;
+      if (preBounds) {
+        t.preAdaptedW = preBounds.width;
+        t.preAdaptedAt = Date.now();
+      }
+      // Step 1: Switch exiting video into temporary in-page web-fullscreen so it covers surrounding page reflow/loading,
+      // then automatically release back to the embedded player box once settled.
+      ctx.holdWebFsInView?.(t, leavingWinFs ? 480 : 340);
+      if (t._preFsZoom && Number.isFinite(t._preFsZoom) && Math.abs((t.view.webContents.getZoomFactor() || 1) - t._preFsZoom) >= 0.01) {
+        try { t.view.webContents.setZoomFactor(t._preFsZoom); } catch {}
+      }
+      t._preFsZoom = null;
+      try { t.view.setBorderRadius(12); t._borderRadius = 12; } catch {}
+      if (preBounds) {
+        try { t.view.setBounds(preBounds); } catch {}
       }
       t._preFsBounds = null;
-      t.bounds = null;
+      t.bounds = preBounds ? { ...preBounds } : null;
       if (opts.exitDom) ctx.exitHtmlFsInView(t);
     }
+    try {
+      ctx.win?.setBackgroundColor?.(nativeTheme.shouldUseDarkColors ? '#111216' : '#e8ecf2');
+    } catch {}
+    syncMacTrafficLights();
     ctx.sendMain('html-fullscreen', { id: targetId, full: false, leavingWinFs: !!leavingWinFs });
     if (leavingWinFs) {
       ctx.win.setFullScreen(false);
-      setTimeout(() => ctx.sendMain('relayout'), 120);
-      setTimeout(() => ctx.sendMain('relayout'), 360);
+      // Defer relayout until OS fullscreen-exit settles so background windows/Dock don't flicker mid-transition.
+      setTimeout(() => ctx.sendMain('relayout'), 380);
     } else {
       ctx.sendMain('relayout');
-      setTimeout(() => ctx.sendMain('relayout'), 120);
-      setTimeout(() => ctx.sendMain('relayout'), 360);
+      setTimeout(() => ctx.sendMain('relayout'), 260);
     }
   }
 
@@ -932,6 +953,9 @@ function initWindows(ctx) {
     });
     wc.on('enter-html-full-screen', () => {
       clearHtmlFsTimers();
+      clearTimeout(t.fitTimer); t.fitTimer = null;
+      clearTimeout(t.fitTimer2); t.fitTimer2 = null;
+      clearTimeout(t.autoModeTimer); t.autoModeTimer = null;
       if (ctx.htmlFsId !== id) ctx.winWasFullScreenBeforeHtmlFs = !!(ctx.win && !ctx.win.isDestroyed() && ctx.win.isFullScreen());
       if (!t._preFsBounds && t.bounds && t.bounds.width >= 100 && t.bounds.height >= 80) {
         t._preFsBounds = { ...t.bounds };
@@ -940,20 +964,31 @@ function initWindows(ctx) {
       htmlFsEnteredAt = Date.now();
       ctx.viewsHidden = false;
       closePopView();
+      closeCtxMenuView();
       closeFindView();
       hideLinkPreview(true);
       ctx.destroyAllAiHudPills?.({ keepState: true });
       if (ctx.edgeView) ctx.edgeView.setVisible(false);
+      ctx.markHtmlFsElInView?.(t);
+      try { ctx.win?.setBackgroundColor?.('#000000'); } catch {}
+      syncMacTrafficLights();
       for (const [wid, item] of ctx.wins.entries()) {
         if (wid !== id && item.visible) { item.view.setVisible(false); item.visible = false; }
       }
+      if (!t._preFsZoom) {
+        try { t._preFsZoom = wc.getZoomFactor() || 1; } catch { t._preFsZoom = 1; }
+      }
+      if (Math.abs((wc.getZoomFactor() || 1) - 1) >= 0.01) {
+        try { wc.setZoomFactor(1); } catch {}
+      }
       t.view.setBorderRadius(0);
+      t._borderRadius = 0;
       ctx.win.contentView.addChildView(t.view);
       if (!t.visible) { t.view.setVisible(true); t.visible = true; }
       const applyFullBounds = () => {
         if (ctx.htmlFsId !== id || !ctx.win || ctx.win.isDestroyed()) return;
-        const cb = ctx.win.getContentBounds();
-        const nb = { x: 0, y: 0, width: cb.width, height: cb.height };
+        const cvb = ctx.win.contentView?.getBounds?.() || ctx.win.getContentBounds();
+        const nb = { x: 0, y: 0, width: Math.max(1, Math.round(cvb.width)), height: Math.max(1, Math.round(cvb.height)) };
         if (!t.bounds || t.bounds.x !== nb.x || t.bounds.y !== nb.y || t.bounds.width !== nb.width || t.bounds.height !== nb.height) {
           t.view.setBounds(nb);
           t.bounds = nb;
@@ -961,7 +996,17 @@ function initWindows(ctx) {
         if (!t.visible) { t.view.setVisible(true); t.visible = true; }
       };
       applyFullBounds();
-      htmlFsApplyTimers.push(setTimeout(applyFullBounds, 120), setTimeout(applyFullBounds, 450));
+      try { ctx.macDragGuard?.setHtmlFsAutoResize?.(true); } catch {}
+      // Track macOS/Windows fullscreen transition frame-by-frame (16ms) so t.view never lags behind contentView's expanding height.
+      let pollTicks = 0;
+      htmlFsPollTimer = setInterval(() => {
+        pollTicks++;
+        if (ctx.htmlFsId !== id || !ctx.win || ctx.win.isDestroyed() || pollTicks > 60) {
+          if (htmlFsPollTimer) { clearInterval(htmlFsPollTimer); htmlFsPollTimer = null; }
+          return;
+        }
+        applyFullBounds();
+      }, 16);
       startHtmlFsWatch(id);
       ctx.sendMain('html-fullscreen', { id, full: true });
     });
@@ -1651,13 +1696,13 @@ function initWindows(ctx) {
     if (p.linkURL) items.push(
       { label: '在新窗口打开链接', click: () => ctx.win.webContents.send('open-window', { url: p.linkURL, fromId: id }) },
       { label: '在后台打开链接', click: () => ctx.win.webContents.send('open-window', { url: p.linkURL, fromId: id, noFocus: true }) },
-      { label: '复制链接地址', click: () => clipboard.writeText(p.linkURL) }, { type: 'separator' });
+      { label: '复制链接地址', click: () => { clipboard.writeText(p.linkURL); showCopyToast('link'); } }, { type: 'separator' });
     if (p.mediaType === 'image' && p.srcURL) items.push(
       { label: '在新窗口打开图片', click: () => ctx.win.webContents.send('open-window', p.srcURL) },
       { label: '图片另存为…', click: () => wc.downloadURL(p.srcURL) }, { type: 'separator' });
     if (p.isEditable) items.push({ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' },
-      { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' });
-    else if (p.selectionText) items.push({ role: 'copy', label: '复制' },
+      { role: 'cut', label: '剪切' }, { label: '复制', click: () => { wc.copy(); showCopyToast('default'); } }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' });
+    else if (p.selectionText) items.push({ label: '复制', click: () => { wc.copy(); showCopyToast('default'); } },
       { label: '搜索“' + p.selectionText.slice(0, 20) + '”', click: () => ctx.win.webContents.send('open-window', p.selectionText) });
     const museExt = findMuseExtension();
     if (museExt) {
@@ -1831,6 +1876,9 @@ function initWindows(ctx) {
     if (!ctx.htmlFsId && ctx.edgeTarget?.fullscreen && ctx.edgeTarget.id === id && k === 'escape' && !input.shift && !input.alt && !input.meta && !input.control) {
       return act(() => ctx.win.webContents.send('menu-action', 'exit-fullscreen'));
     }
+    if (!ctx.htmlFsId && ctx.edgeTarget?.focusMode && ctx.edgeTarget.id === id && k === 'escape' && !input.shift && !input.alt && !input.meta && !input.control) {
+      return act(() => ctx.win.webContents.send('menu-action', 'exit-focus-mode'));
+    }
     if (k === 'f11' && !input.shift && !input.alt && !input.meta && !input.control) {
       return act(() => ctx.win.webContents.send('menu-action', 'toggle-fullscreen'));
     }
@@ -1992,17 +2040,21 @@ function initWindows(ctx) {
           return;
         }
         const t = ctx.wins.get(ctx.htmlFsId);
-        const cb = ctx.win.getContentBounds();
-        t.view.setBounds({ x: 0, y: 0, width: cb.width, height: cb.height });
-        t.bounds = { x: 0, y: 0, width: cb.width, height: cb.height };
+        const cvb = ctx.win.contentView?.getBounds?.() || ctx.win.getContentBounds();
+        const nb = { x: 0, y: 0, width: Math.max(1, Math.round(cvb.width)), height: Math.max(1, Math.round(cvb.height)) };
+        t.view.setBounds(nb);
+        t.bounds = nb;
       }
     });
     ctx.win.on('enter-full-screen', () => {
+      syncMacTrafficLights();
+      if (htmlFsPollTimer) { clearInterval(htmlFsPollTimer); htmlFsPollTimer = null; }
       if (ctx.htmlFsId && ctx.wins.has(ctx.htmlFsId)) {
         const t = ctx.wins.get(ctx.htmlFsId);
-        const cb = ctx.win.getContentBounds();
-        t.view.setBounds({ x: 0, y: 0, width: cb.width, height: cb.height });
-        t.bounds = { x: 0, y: 0, width: cb.width, height: cb.height };
+        const cvb = ctx.win.contentView?.getBounds?.() || ctx.win.getContentBounds();
+        const nb = { x: 0, y: 0, width: Math.max(1, Math.round(cvb.width)), height: Math.max(1, Math.round(cvb.height)) };
+        t.view.setBounds(nb);
+        t.bounds = nb;
         if (!t.visible) { t.view.setVisible(true); t.visible = true; }
       }
     });
@@ -2011,6 +2063,10 @@ function initWindows(ctx) {
         exitHtmlFullscreen(ctx.htmlFsId, { fromLeaveWinFs: true, exitDom: true });
         return;
       }
+      try {
+        ctx.win?.setBackgroundColor?.(nativeTheme.shouldUseDarkColors ? '#111216' : '#e8ecf2');
+      } catch {}
+      syncMacTrafficLights();
       ctx.winWasFullScreenBeforeHtmlFs = false;
       const targetFt = ctx.focusedId ? ctx.wins.get(ctx.focusedId) : null;
       ctx.exitHtmlFsInView(targetFt);
@@ -2025,6 +2081,7 @@ function initWindows(ctx) {
       unregisterWinSwGlobal();
       ctx.stopExtDrags?.();
       hideLinkPreview(true);
+      closeCtxMenuView();
       if (edgeGuideTimer) { clearInterval(edgeGuideTimer); edgeGuideTimer = null; }
       try { ctx.edgeView?.setVisible(false); } catch {}
       edgeDir = null;
@@ -2363,7 +2420,7 @@ function initWindows(ctx) {
 
   function raiseSystemOverlays() {
     if (!ctx.win || ctx.win.isDestroyed()) return;
-    const overlays = [...(ctx.getAiHudPillViews?.() || []), ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ...(ctx.getAgentOverlayViews?.() || []), ctx.switcherView, ctx.hudView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView].filter(Boolean);
+    const overlays = [...(ctx.getAiHudPillViews?.() || []), ctx.edgeView, ctx.findView, ctx.popView, ctx.ctxMenuView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ...(ctx.getAgentOverlayViews?.() || []), ctx.switcherView, ctx.hudView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView].filter(Boolean);
     if (!overlays.length) return;
     const overlaySet = new Set(overlays);
     const children = ctx.win.contentView.children || [];
@@ -2563,11 +2620,243 @@ function initWindows(ctx) {
       edgeGuideTimer = null;
     }
   }
+  function ctxMenuHTML() {
+    return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><style>
+      *{box-sizing:border-box;user-select:none;-webkit-user-select:none}
+      html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif}
+      #backdrop{position:fixed;inset:0;background:transparent}
+      #menu,.sub{position:fixed;min-width:186px;max-width:290px;padding:5px;border-radius:12px;
+        background:rgba(248,250,254,.94);border:1px solid rgba(15,23,42,.12);
+        box-shadow:0 16px 42px rgba(15,23,42,.22),0 3px 10px rgba(15,23,42,.1),inset 0 1px 0 rgba(255,255,255,.92);
+        color:#1d1d1f;opacity:0;transform:scale(.96) translateY(-3px);transform-origin:top left;
+        transition:opacity .12s cubic-bezier(.22,1,.36,1),transform .14s cubic-bezier(.22,1,.36,1);z-index:2}
+      body.mac #menu,body.mac .sub{background:rgba(248,250,254,.84);backdrop-filter:blur(26px) saturate(1.8);-webkit-backdrop-filter:blur(26px) saturate(1.8)}
+      body.dark #menu,body.dark .sub{background:rgba(36,38,46,.95);border-color:rgba(255,255,255,.15);color:#f5f5f7;
+        box-shadow:0 20px 50px rgba(0,0,0,.56),0 4px 14px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.14)}
+      body.mac.dark #menu,body.mac.dark .sub{background:rgba(36,38,46,.84)}
+      #menu.show,.sub.show{opacity:1;transform:none}
+      .it{position:relative;display:flex;align-items:center;gap:8px;min-height:28px;padding:4px 10px;border-radius:7px;font-size:13px;font-weight:480;cursor:default;white-space:nowrap}
+      .it:not(.dis):hover,.it.act:not(.dis){background:#007aff;color:#fff}
+      .it.danger{color:#ff3b30}
+      .it.danger:not(.dis):hover,.it.danger.act:not(.dis){background:#ff3b30;color:#fff}
+      .it.dis{opacity:.38;pointer-events:none}
+      .ic{width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center;flex:none;opacity:.85}
+      .ic svg{width:14px;height:14px;display:block}
+      .lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+      .kbd{font-size:11.5px;opacity:.55;margin-left:14px;flex:none}
+      .it:hover .kbd,.it.act .kbd{opacity:.88}
+      .arr{width:13px;height:13px;display:inline-flex;align-items:center;justify-content:center;opacity:.55;margin-left:8px;flex:none}
+      .it:hover .arr,.it.act .arr{opacity:.92}
+      .sep{height:1px;background:rgba(15,23,42,.1);margin:4px 8px}
+      body.dark .sep{background:rgba(255,255,255,.12)}
+      .sub{display:none;z-index:4}
+      .sub.open{display:block}
+    </style></head><body><div id="backdrop"></div><div id="menu" role="menu"></div><script>
+      const menu = document.getElementById('menu');
+      const backdrop = document.getElementById('backdrop');
+      const send = (obj) => { console.log('__PANVO_CTX__:' + JSON.stringify(obj)); };
+      let armed = false, originX = 0, originY = 0, curSeq = 0;
+      const closeAll = () => send({ type: 'close', seq: curSeq });
+      backdrop.addEventListener('pointerdown', (e) => { e.preventDefault(); closeAll(); });
+      backdrop.addEventListener('contextmenu', (e) => { e.preventDefault(); closeAll(); });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); closeAll(); return; }
+        const rows = [...menu.querySelectorAll(':scope > .it:not(.dis)')];
+        if (!rows.length) return;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault(); armed = true;
+          let cur = rows.findIndex(r => r.classList.contains('act'));
+          rows.forEach(r => r.classList.remove('act'));
+          cur = e.key === 'ArrowDown' ? (cur + 1) % rows.length : (cur <= 0 ? rows.length - 1 : cur - 1);
+          rows[cur].classList.add('act');
+        } else if (e.key === 'Enter') {
+          const act = menu.querySelector(':scope > .it.act:not(.dis)');
+          if (act) { e.preventDefault(); act.click(); }
+        }
+      });
+      document.addEventListener('pointermove', (e) => {
+        if (!armed && Math.hypot(e.clientX - originX, e.clientY - originY) >= 3) armed = true;
+      });
+      function buildRows(container, list) {
+        container.innerHTML = '';
+        let openSub = null;
+        for (const it of (list || [])) {
+          if (it.sep) {
+            const s = document.createElement('div'); s.className = 'sep'; container.appendChild(s); continue;
+          }
+          const row = document.createElement('div');
+          row.className = 'it' + (it.enabled === false ? ' dis' : '') + (it.danger ? ' danger' : '');
+          const ic = document.createElement('span'); ic.className = 'ic';
+          if (it.iconSvg) ic.innerHTML = it.iconSvg;
+          row.appendChild(ic);
+          const lbl = document.createElement('span'); lbl.className = 'lbl'; lbl.textContent = it.label || '';
+          row.appendChild(lbl);
+          if (Array.isArray(it.sub) && it.sub.length) {
+            const arr = document.createElement('span'); arr.className = 'arr';
+            arr.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>';
+            row.appendChild(arr);
+            const sub = document.createElement('div'); sub.className = 'sub';
+            buildRows(sub, it.sub);
+            document.body.appendChild(sub);
+            row.addEventListener('pointerenter', () => {
+              if (!armed) return;
+              if (openSub && openSub !== sub) { openSub.classList.remove('open', 'show'); }
+              openSub = sub;
+              const rr = row.getBoundingClientRect();
+              sub.classList.add('open');
+              const sw = sub.offsetWidth || 190, sh = sub.offsetHeight || 120;
+              let sx = rr.right + 4, sy = rr.top - 5;
+              if (sx + sw + 8 > innerWidth) sx = Math.max(8, rr.left - sw - 4);
+              if (sy + sh + 8 > innerHeight) sy = Math.max(8, innerHeight - sh - 8);
+              sub.style.left = Math.round(sx) + 'px';
+              sub.style.top = Math.round(sy) + 'px';
+              requestAnimationFrame(() => sub.classList.add('show'));
+            });
+          } else {
+            if (it.kbd) {
+              const k = document.createElement('span'); k.className = 'kbd'; k.textContent = it.kbd; row.appendChild(k);
+            }
+            row.addEventListener('pointerenter', () => {
+              if (openSub) { openSub.classList.remove('open', 'show'); openSub = null; }
+            });
+            if (it.enabled !== false) {
+              row.addEventListener('click', (e) => {
+                e.stopPropagation();
+                send({ type: 'pick', id: String(it.id), seq: curSeq });
+              });
+            }
+          }
+          container.appendChild(row);
+        }
+      }
+      window.__openCtx = (p) => {
+        document.querySelectorAll('.sub').forEach(n => n.remove());
+        document.body.classList.toggle('dark', !!p.dark);
+        document.body.classList.toggle('mac', !p.isWin);
+        armed = false; originX = Number(p.ox) || 0; originY = Number(p.oy) || 0; curSeq = Number(p.seq) || 0;
+        menu.classList.remove('show');
+        buildRows(menu, p.items || []);
+        menu.style.left = '-9999px'; menu.style.top = '-9999px';
+        const rect = menu.getBoundingClientRect();
+        const mw = rect.width || 190, mh = rect.height || 140;
+        let x = Number(p.x) || 0, y = Number(p.y) || 0;
+        if (p.above) {
+          x = (Number(p.anchorX) || x) - mw / 2;
+          y = (Number(p.anchorY) || y) - mh - 8;
+        }
+        if (x + mw + 10 > innerWidth) x = Math.max(10, p.above ? innerWidth - mw - 10 : (Number(p.ox) || x) - mw - 2);
+        if (x < 10) x = 10;
+        if (y + mh + 10 > innerHeight) y = Math.max(34, innerHeight - mh - 10);
+        if (y < 34) y = 34;
+        menu.style.left = Math.round(x) + 'px';
+        menu.style.top = Math.round(y) + 'px';
+        menu.style.transformOrigin = p.above ? 'bottom center' : 'top left';
+        requestAnimationFrame(() => menu.classList.add('show'));
+      };
+    </script></body></html>`);
+  }
+  function closeCtxMenuView(silent, seq) {
+    ctx.ctxMenuOpen = false;
+    if (ctx.ctxMenuView && !ctx.ctxMenuView.webContents.isDestroyed()) {
+      try { ctx.ctxMenuView.setVisible(false); } catch {}
+    }
+    if (!silent && ctx.win && !ctx.win.isDestroyed()) {
+      ctx.win.webContents.send('ctx-menu:action', { type: 'close', seq: seq || 0 });
+    }
+  }
+  function ensureCtxMenuView() {
+    if (!ctx.win || ctx.win.isDestroyed()) return null;
+    if (!ctx.ctxMenuView) {
+      ctx.ctxMenuView = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
+      ctx.ctxMenuView.setBackgroundColor('#00000000');
+      ctx.win.contentView.addChildView(ctx.ctxMenuView);
+      ctx.ctxMenuView.setVisible(false);
+      ctx.ctxMenuReady = false;
+      ctx.ctxMenuView.webContents.on('did-finish-load', () => { ctx.ctxMenuReady = true; });
+      ctx.ctxMenuView.webContents.on('console-message', (ev, _level, legacyMsg) => {
+        const text = (ev && typeof ev === 'object' && typeof ev.message === 'string') ? ev.message : String(legacyMsg || '');
+        if (!text.startsWith('__PANVO_CTX__:')) return;
+        let msg = null;
+        try { msg = JSON.parse(text.slice('__PANVO_CTX__:'.length)); } catch { return; }
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'close') {
+          closeCtxMenuView(false, msg.seq);
+          return;
+        }
+        if (msg.type === 'pick') {
+          closeCtxMenuView(true, msg.seq);
+          if (ctx.win && !ctx.win.isDestroyed()) {
+            ctx.win.webContents.send('ctx-menu:action', { type: 'pick', id: String(msg.id || ''), seq: msg.seq || 0 });
+          }
+        }
+      });
+      ctx.ctxMenuView.webContents.loadURL(ctxMenuHTML()).catch(warnErr('ctx-menu', 'loadURL failed'));
+    }
+    return ctx.ctxMenuView;
+  }
+  function openCtxMenuView(payload) {
+    if (!ctx.win || ctx.win.isDestroyed() || !payload || !Array.isArray(payload.items)) return;
+    const cv = ensureCtxMenuView();
+    if (!cv) return;
+    const cb = ctx.win.getContentBounds();
+    try { cv.setBounds({ x: 0, y: 0, width: Math.max(1, Math.round(cb.width)), height: Math.max(1, Math.round(cb.height)) }); } catch {}
+    const run = () => {
+      cv.webContents.executeJavaScript(`window.__openCtx && window.__openCtx(${JSON.stringify(payload)})`).catch(() => {});
+      try { cv.setVisible(true); } catch {}
+      ctx.ctxMenuOpen = true;
+      raiseSystemOverlays();
+      try { cv.webContents.focus(); } catch {}
+    };
+    if (ctx.ctxMenuReady) run();
+    else cv.webContents.once('did-finish-load', run);
+  }
+
+  let _lastCopyToastAt = 0;
+  let _pendingCopyToastT = null;
+  function cancelPendingCopyToast() {
+    if (_pendingCopyToastT) { clearTimeout(_pendingCopyToastT); _pendingCopyToastT = null; }
+  }
+  function showCopyToast(kind = 'default', opts = {}) {
+    if (!ctx.win || ctx.win.isDestroyed()) return;
+    const now = Date.now();
+    if (!opts.force && now - _lastCopyToastAt < 350) return;
+    cancelPendingCopyToast();
+    const fire = () => {
+      _pendingCopyToastT = null;
+      _lastCopyToastAt = Date.now();
+      const lang = ctx.store?.settings?.language || 'zh-CN';
+      const text = kind === 'link'
+        ? (lang === 'en-US' ? 'Link copied' : lang === 'zh-TW' ? '連結已複製' : '链接已复制')
+        : (lang === 'en-US' ? 'Copied' : lang === 'zh-TW' ? '已複製' : '已复制');
+      ctx.showToastHud?.({ text, durationMs: 1600 });
+    };
+    if (opts.deferMs > 0) {
+      _pendingCopyToastT = setTimeout(fire, opts.deferMs);
+    } else {
+      fire();
+    }
+  }
+
+  function syncMacTrafficLights() {
+    if (process.platform !== 'darwin' || !ctx.win || ctx.win.isDestroyed()) return;
+    if (typeof ctx.win.setWindowButtonVisibility !== 'function') return;
+    const osFs = Boolean(ctx.win.isFullScreen?.());
+    // In macOS native fullscreen, keep native traffic lights enabled so the system dropdown menu bar can still exit fullscreen.
+    const shouldShow = osFs ? true : (!ctx._winFsActive && !ctx.htmlFsId);
+    if (ctx._macWindowButtonsVisible === shouldShow) return;
+    ctx._macWindowButtonsVisible = shouldShow;
+    try { ctx.win.setWindowButtonVisibility(shouldShow); } catch {}
+  }
+  function setWinFullscreenActive(active) {
+    ctx._winFsActive = !!active;
+    syncMacTrafficLights();
+  }
+
   let _lastEdgePx = NaN, _lastEdgePy = NaN;
   function startEdgeGuideLoop() {
     if (edgeGuideTimer) return;
     if (!ctx.win || ctx.win.isDestroyed() || !ctx.edgeTarget || !ctx.win.isFocused()) return;
-    const tickMs = process.platform === 'win32' ? 100 : 70;
+    const tickMs = process.platform === 'win32' ? 60 : 50;
     edgeGuideTimer = setInterval(() => {
       if (!ctx.win || ctx.win.isDestroyed() || !ctx.edgeTarget || !ctx.win.isFocused()) {
         try { ctx.edgeView?.setVisible(false); } catch {}
@@ -2578,7 +2867,11 @@ function initWindows(ctx) {
         return;
       }
       const t = ctx.wins.get(ctx.edgeTarget.id);
-      if (!t) { try { ctx.edgeView?.setVisible(false); } catch {} edgeDir = null; return; }
+      if (!t) {
+        try { ctx.edgeView?.setVisible(false); } catch {}
+        edgeDir = null;
+        return;
+      }
       const needFocusTop = Boolean(ctx.edgeTarget.focusMode && ctx.edgeTarget.winRect && !ctx.htmlFsId);
       const needNavEdge = Boolean(t.canBack || t.canFwd);
       if (!needFocusTop && !needNavEdge) {
@@ -2594,25 +2887,35 @@ function initWindows(ctx) {
       const x = p.x - cb.x, y = p.y - cb.y;
       if (needFocusTop) {
         const wr = ctx.edgeTarget.winRect;
-        const winPadX = process.platform === 'win32' ? 6 : 0;
-        const topMin = process.platform === 'win32' ? -12 : -4;
-        const topMax = process.platform === 'win32' ? 28 : 18;
-        const dwellMs = 200;
+        const winPadX = process.platform === 'win32' ? 8 : 4;
+        const dwellMs = 70;
+        const leaveGraceMs = 160;
         const inX = x >= wr.x - winPadX && x <= wr.x + wr.width + winPadX;
-        const nearTop = inX && y >= wr.y + topMin && y <= wr.y + topMax;
-        const inBar = inX && y >= wr.y + topMin && y <= wr.y + 64;
-        if (nearTop && !ctx.edgeTarget._revealed) {
-          if (!ctx.edgeTarget._topHoverAt) ctx.edgeTarget._topHoverAt = Date.now();
-          if (Date.now() - ctx.edgeTarget._topHoverAt >= dwellMs) {
+        // Trigger like macOS native fullscreen: cursor moves out above the top edge of the current window (or hits y<=1 at screen top).
+        const outAboveTop = inX && y <= wr.y + 1 && y >= wr.y - 36;
+        const inBar = inX && y >= wr.y - 36 && y <= wr.y + 52;
+        const now = Date.now();
+        if (outAboveTop && !ctx.edgeTarget._revealed) {
+          ctx.edgeTarget._topLeaveAt = 0;
+          if (!ctx.edgeTarget._topHoverAt) ctx.edgeTarget._topHoverAt = now;
+          if (now - ctx.edgeTarget._topHoverAt >= dwellMs) {
             ctx.edgeTarget._revealed = true;
             ctx.win.webContents.send('focus-reveal', { id: ctx.edgeTarget.id, show: true });
           }
-        } else if (!nearTop && !ctx.edgeTarget._revealed) {
+        } else if (!outAboveTop && !ctx.edgeTarget._revealed) {
           ctx.edgeTarget._topHoverAt = 0;
-        } else if (!inBar && ctx.edgeTarget._revealed && !ctx.popOpenState) {
-          ctx.edgeTarget._topHoverAt = 0;
-          ctx.edgeTarget._revealed = false;
-          ctx.win.webContents.send('focus-reveal', { id: ctx.edgeTarget.id, show: false });
+        } else if (ctx.edgeTarget._revealed) {
+          if (inBar || ctx.popOpenState) {
+            ctx.edgeTarget._topLeaveAt = 0;
+          } else {
+            if (!ctx.edgeTarget._topLeaveAt) ctx.edgeTarget._topLeaveAt = now;
+            if (now - ctx.edgeTarget._topLeaveAt >= leaveGraceMs) {
+              ctx.edgeTarget._topHoverAt = 0;
+              ctx.edgeTarget._topLeaveAt = 0;
+              ctx.edgeTarget._revealed = false;
+              ctx.win.webContents.send('focus-reveal', { id: ctx.edgeTarget.id, show: false });
+            }
+          }
         }
       }
       const inY = y > r.y + 30 && y < r.y + r.height - 30;
@@ -3460,7 +3763,7 @@ function initWindows(ctx) {
     }
   }
 
-  Object.assign(ctx, { winsByWcId, cancelBgThrottle, scheduleBgThrottle, cancelOverlayRecycle, scheduleOverlayRecycle, startEdgeGuideLoop, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, markTabHiddenGateway, closeWin, reloadWinContents, setZoom, createWindow, openDevToolsForWebContents, syncDevToolsExtensions, buildDevToolsExtensionInfos, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, preserveFocusAcrossOverlayOp, withOverlayFocusPreservedAsync, restoreUserFocusTarget, captureActiveUserFocusWc, registerNonFocusableOverlayWc, bounceFocusFromNonFocusableWc, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep, matchAccelerator });
+  Object.assign(ctx, { winsByWcId, cancelBgThrottle, scheduleBgThrottle, cancelOverlayRecycle, scheduleOverlayRecycle, startEdgeGuideLoop, setWinFullscreenActive, openCtxMenuView, closeCtxMenuView, showCopyToast, cancelPendingCopyToast, isMobileActive, calcAiPipZoom, applyInstantFit, applyAutoFit, applySiteExtensions, createWin, markTabHiddenGateway, closeWin, reloadWinContents, setZoom, createWindow, openDevToolsForWebContents, syncDevToolsExtensions, buildDevToolsExtensionInfos, initFindView, closeFindView, findHTML, initPopView, closePopView, popHTML, resizePopToContent, closeExtPopupView, dismissExtPopupView, openExtPopupView, findMuseExtension, ensureCmdChannelView, teardownCmdChannelView, recreateCmdChannelView, isMuseGatewayLocked, prewarmMuseDrawer, toggleExtDrawer, openMuseDrawer, getMuseExtensionAuthStatus, triggerMuseAuthSync, isMuseDrawerSignedIn, isMuseWebWindowSignedIn, stopMuseShellLoginPoll, getMuseDrawerWidth, getMuseDrawerBounds, setMuseOrbActivity, syncMuseLanguage, applyMuseUiConfig, sendContextToMuse, raiseSystemOverlays, preserveFocusAcrossOverlayOp, withOverlayFocusPreservedAsync, restoreUserFocusTarget, captureActiveUserFocusWc, registerNonFocusableOverlayWc, bounceFocusFromNonFocusableWc, applyReaderMode, startEdgeGuide, buildMenu, syncViewsBackground, syncAllTabsTheme, syncDockIcon, applyNativeTheme, resolveAutoBrowseMode, syncAutoBrowseMode, fileUrlToDataUrl, ensureSwitcherView, ensureMuseAlertView, showMuseAlertOverlay, hideMuseAlertOverlay, stopSwitcherModWatch, ensureThemeSweepView, playThemeSweep, stopThemeSweep, matchAccelerator });
 }
 
 module.exports = { initWindows, resolveWinWindowIcon, CONNECT_TIMEOUT_MS, describeLoadError, buildErrorPageHtml, classifyWindowOpen, formatLinkPreviewUrl, estimateLinkPreviewWidth, shouldDetachDebuggerForUrl, isAuthUrl, isCrossSiteAuthOrPay, createMuseUnreadTracker, diffMuseAppendedMessages };

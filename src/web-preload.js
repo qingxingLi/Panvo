@@ -571,3 +571,12 @@ if (!SKIP_AUTH_UI_HOOKS && process.platform === 'darwin') {
     }, { passive: true, capture: true });
   })();
 }
+
+// 用户在网页内执行复制（Cmd/Ctrl+C、右键复制、execCommand('copy')）时通知主进程弹出底部提示
+if (!SKIP_CHALLENGE_PATCH) {
+  try {
+    document.addEventListener('copy', () => {
+      try { ipcRenderer.send('web:user-copied'); } catch {}
+    }, true);
+  } catch {}
+}

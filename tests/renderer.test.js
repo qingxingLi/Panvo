@@ -211,7 +211,7 @@ test('windows: Windows animation optimizations (WAAPI open & FLIP rect, capture 
 
   // 3. Capture timeout tuned on win32 + fresh thumb reuse in minimize/fullscreen/focus/freeze
   assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?50:110"), 'minimizeWindow tunes win32 capture timeout');
-  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?140:(fast?240:320)"), 'freezeWin tunes win32 capture timeout');
+  assert.ok(winRenSrc.includes("const capMs=fast?(api?.platform==='win32'?140:240):(api?.platform==='win32'?260:420)"), 'freezeWin tunes win32 capture timeout for fast and HD snapshots');
 
   // 4. platform-win class & Windows backdrop-filter relief during animating/dragging/resizing
   assert.ok(appSrc.includes("if(api?.platform==='win32')document.body.classList.add('platform-win')"), 'app.js adds platform-win body class');
@@ -736,7 +736,7 @@ test('windows: _layoutViewsNow keeps stationary web views frozen while another w
   const rszStart = winRenSrc.indexOf('function resizeWindow(');
   const rszEnd = winRenSrc.indexOf('\nlet _layoutViewsRaf=0;', rszStart);
   assert.ok(rszStart > 0 && rszEnd > rszStart, 'resizeWindow found');
-  assert.ok(winRenSrc.slice(rszStart, rszEnd).includes('freezeWin(o,true)'), 'resizeWindow freezes other web windows on resize start');
+  assert.ok(winRenSrc.slice(rszStart, rszEnd).includes('freezeWin(o,false)'), 'resizeWindow freezes other web windows with HD snapshots on resize start');
 });
 
 test('windows: _layoutViewsNow freezes web views overlapped by open context submenus (.ctx-sub)', () => {
@@ -895,19 +895,29 @@ test('windows: Windows fullscreen focus escape, F11/Esc shortcuts, top-edge dwel
   assert.ok(appSrc.includes("else if(a==='toggle-fullscreen')") && appSrc.includes("else if(a==='exit-fullscreen')"), 'renderer handles toggle-fullscreen and exit-fullscreen menu actions');
   assert.ok(appSrc.includes("if(!e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&k==='f11')"), 'renderer keydown handles F11 fullscreen toggle');
 
-  // 4. Windows top-edge hover reveal widened hit zone and 200ms dwell
+  // 4. macOS-style out-above-top trigger (no center handle overlay) + flush slide/fade reveal + Escape exit
   const edgeStart = winMainSrc.indexOf('function startEdgeGuideLoop(');
   assert.ok(edgeStart > 0, 'startEdgeGuideLoop found');
-  const edgeBody = winMainSrc.slice(edgeStart, edgeStart + 2500);
-  assert.ok(edgeBody.includes("const topMin = process.platform === 'win32' ? -12 : -4;"), 'Windows top-edge hit zone tolerates negative maximized top offset');
-  assert.ok(edgeBody.includes("const topMax = process.platform === 'win32' ? 28 : 18;"), 'Windows top-edge hit zone widens top trigger band to 28px');
-  assert.ok(edgeBody.includes('const dwellMs = 200;'), 'top-edge reveal dwell shortened to 200ms');
-  assert.ok(winRenSrc.includes('},200);'), '.focus-trigger dwell shortened to 200ms');
+  const edgeBody = winMainSrc.slice(edgeStart, edgeStart + 2800);
+  assert.ok(!winMainSrc.includes('focusHandleView'), 'center handle overlay removed');
+  assert.ok(edgeBody.includes('const outAboveTop = inX && y <= wr.y + 1 && y >= wr.y - 36;'), 'triggers only when cursor moves out above the top edge of the current window');
+  assert.ok(edgeBody.includes('const dwellMs = 70;'), 'reveal dwell is snappy (70ms)');
+  assert.ok(appSrc.includes('animateFocusBar(W,!!show);') && winRenSrc.includes('function animateFocusBar(W,show){'), 'focus-reveal drives titlebar and WebContentsView y synchronously via rAF without freezing');
+  assert.ok(winMainSrc.includes("ctx.edgeTarget?.focusMode && ctx.edgeTarget.id === id") && winMainSrc.includes("ctx.win.webContents.send('menu-action', 'exit-focus-mode')"), 'Escape exits focus mode from webview on both macOS and Windows');
+  assert.ok(appSrc.includes("else if(a==='exit-focus-mode')"), 'renderer handles exit-focus-mode menu action');
+
+  // 4b. Windows fullscreen removes WebContentsView border radius, macOS hides native traffic lights only outside OS fullscreen, and adaptive tint floating titlebar stays readable
+  const ipcWinSrc = fs.readFileSync(path.join(__dirname, '../src/main/ipc-windows.js'), 'utf8');
+  const dockCssSrc = fs.readFileSync(path.join(__dirname, '../src/styles/windows-dock.css'), 'utf8');
+  assert.ok(winRenSrc.includes('fullscreen:!!W.fullscreen'), 'layoutViews forwards fullscreen flag in win:bounds');
+  assert.ok(ipcWinSrc.includes('const nextRadius = b.fullscreen ? 0 : (t.aiPip ? 11 : 12);'), 'win:bounds clears WebContentsView border radius in fullscreen');
+  assert.ok(winMainSrc.includes('const shouldShow = osFs ? true : (!ctx._winFsActive && !ctx.htmlFsId);') && winMainSrc.includes('ctx.win.setWindowButtonVisibility(shouldShow)') && winRenSrc.includes('api.setWinFullscreenActive?.('), 'macOS native traffic lights stay enabled in OS fullscreen and hide only during windowed win-fs');
+  assert.ok(dockCssSrc.includes('.win.has-page-tint.win-tint-dark.focus-mode .titlebar') && dockCssSrc.includes('body.dark .win.has-page-tint.win-tint-light.focus-mode .titlebar'), 'adaptive page tint floating titlebar preserves text contrast');
 
   // 5. HTML5 video fullscreen exit avoids white flash & redundant relayout fight
   const exitFsStart = winMainSrc.indexOf('function exitHtmlFullscreen(');
   assert.ok(exitFsStart > 0, 'exitHtmlFullscreen found');
-  const exitFsBody = winMainSrc.slice(exitFsStart, exitFsStart + 2000);
+  const exitFsBody = winMainSrc.slice(exitFsStart, exitFsStart + 3500);
   const sendIdx = exitFsBody.indexOf("ctx.sendMain('html-fullscreen', { id: targetId, full: false, leavingWinFs: !!leavingWinFs })");
   const setFsIdx = exitFsBody.indexOf('ctx.win.setFullScreen(false)');
   assert.ok(sendIdx > 0 && setFsIdx > sendIdx, 'exitHtmlFullscreen notifies renderer before calling setFullScreen(false)');

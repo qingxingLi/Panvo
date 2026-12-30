@@ -13,10 +13,25 @@
 #include <vector>
 
 static __weak NSWindow *g_guardedWin = nil;
+static __weak NSView *g_htmlFsView = nil;
+static NSAutoresizingMaskOptions g_savedFsMask = NSViewNotSizable;
 static CGFloat g_maxTopY = 28.0;
 
 static void (*g_origSetFrame2)(id, SEL, NSRect, BOOL) = nullptr;
+static void (*g_origSetFrame3)(id, SEL, NSRect, BOOL, BOOL) = nullptr;
 static void (*g_origSetFrameOrigin)(id, SEL, NSPoint) = nullptr;
+static id g_fsResizeObs = nil;
+
+static void syncHtmlFsViewFrame(NSWindow *win) {
+  if (!win || win != g_guardedWin) return;
+  NSView *fsView = g_htmlFsView;
+  NSView *cv = [win contentView];
+  if (!fsView || !cv || [fsView superview] != cv) return;
+  NSRect b = [cv bounds];
+  if (b.size.width > 0 && b.size.height > 0 && !NSEqualRects([fsView frame], b)) {
+    [fsView setFrame:b];
+  }
+}
 
 static CGFloat yFromTopForWindow(NSWindow *win) {
   NSPoint pt = [win mouseLocationOutsideOfEventStream];
@@ -52,6 +67,12 @@ static void swizzled_setFrame2(id self, SEL _cmd, NSRect frameRect, BOOL display
     }
   }
   if (g_origSetFrame2) g_origSetFrame2(self, _cmd, frameRect, displayFlag);
+  if (self == g_guardedWin) syncHtmlFsViewFrame((NSWindow *)self);
+}
+
+static void swizzled_setFrame3(id self, SEL _cmd, NSRect frameRect, BOOL displayFlag, BOOL animateFlag) {
+  if (g_origSetFrame3) g_origSetFrame3(self, _cmd, frameRect, displayFlag, animateFlag);
+  if (self == g_guardedWin) syncHtmlFsViewFrame((NSWindow *)self);
 }
 
 static void swizzled_setFrameOrigin(id self, SEL _cmd, NSPoint pt) {
@@ -105,8 +126,15 @@ static napi_value Install(napi_env env, napi_callback_info info) {
   dispatch_once(&onceToken, ^{
     Class cls = [nsWin class];
     swizzleOnClass(cls, @selector(setFrame:display:), (IMP)swizzled_setFrame2, (IMP *)&g_origSetFrame2);
+    swizzleOnClass(cls, @selector(setFrame:display:animate:), (IMP)swizzled_setFrame3, (IMP *)&g_origSetFrame3);
     swizzleOnClass(cls, @selector(setFrameOrigin:), (IMP)swizzled_setFrameOrigin, (IMP *)&g_origSetFrameOrigin);
   });
+  if (!g_fsResizeObs) {
+    g_fsResizeObs = [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResizeNotification
+      object:nsWin queue:nil usingBlock:^(NSNotification *note) {
+        syncHtmlFsViewFrame((NSWindow *)[note object]);
+      }];
+  }
 
   napi_get_boolean(env, true, &ret);
   return ret;
@@ -694,6 +722,60 @@ static napi_value UninstallMtSwipeMonitor(napi_env env, napi_callback_info info)
   return ret;
 }
 
+static napi_value SetHtmlFsAutoResize(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  bool enable = false;
+  if (argc >= 1) napi_get_value_bool(env, args[0], &enable);
+
+  NSWindow *nsWin = g_guardedWin;
+  bool ok = false;
+  if (nsWin) {
+    NSView *cv = [nsWin contentView];
+    if (!enable) {
+      NSView *prev = g_htmlFsView;
+      if (prev) {
+        [prev setAutoresizingMask:g_savedFsMask];
+        g_htmlFsView = nil;
+      }
+      ok = true;
+    } else if (cv) {
+      NSView *prev = g_htmlFsView;
+      if (prev) {
+        [prev setAutoresizingMask:g_savedFsMask];
+        g_htmlFsView = nil;
+      }
+      NSArray<NSView *> *subs = [cv subviews];
+      NSRect cb = [cv bounds];
+      NSView *target = nil;
+      // Pick the topmost visible full-sized subview (skipping small floating orbs/overlays).
+      for (NSInteger i = (NSInteger)subs.count - 1; i >= 0; i--) {
+        NSView *sub = subs[i];
+        if ([sub isHidden]) continue;
+        NSRect sf = [sub frame];
+        if (sf.size.width >= cb.size.width * 0.8 && sf.size.height >= cb.size.height * 0.8) {
+          target = sub;
+          break;
+        }
+      }
+      if (target) {
+        g_savedFsMask = [target autoresizingMask];
+        g_htmlFsView = target;
+        [cv setAutoresizesSubviews:YES];
+        [target setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+        [target setAutoresizesSubviews:YES];
+        [target setFrame:cb];
+        ok = true;
+      }
+    }
+  }
+
+  napi_value ret;
+  napi_get_boolean(env, ok, &ret);
+  return ret;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_value fn;
   napi_create_function(env, "install", NAPI_AUTO_LENGTH, Install, nullptr, &fn);
@@ -719,6 +801,9 @@ static napi_value Init(napi_env env, napi_value exports) {
   napi_value fnAx;
   napi_create_function(env, "checkAccessibility", NAPI_AUTO_LENGTH, CheckAccessibility, nullptr, &fnAx);
   napi_set_named_property(env, exports, "checkAccessibility", fnAx);
+  napi_value fnHtmlFs;
+  napi_create_function(env, "setHtmlFsAutoResize", NAPI_AUTO_LENGTH, SetHtmlFsAutoResize, nullptr, &fnHtmlFs);
+  napi_set_named_property(env, exports, "setHtmlFsAutoResize", fnHtmlFs);
   return exports;
 }
 

@@ -123,6 +123,125 @@ for (const arg of process.argv.slice(1)) {
   const u = normalizeExternalUrl(arg);
   if (u) pendingExternalUrls.push(u);
 }
+function execInAllFrames(wc, js) {
+  if (!wc || wc.isDestroyed()) return;
+  const frames = wc.mainFrame?.framesInSubtree;
+  if (Array.isArray(frames) && frames.length) {
+    for (const f of frames) {
+      try { f.executeJavaScript(js).catch(() => {}); } catch {}
+    }
+    return;
+  }
+  wc.executeJavaScript(js).catch(() => {});
+}
+
+function markHtmlFsElInView(t) {
+  const wc = t?.view?.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  const js = `(() => {
+    try {
+      clearTimeout(window.__panvoWebFsTimer);
+      try { window.__panvoWebFsAnim?.cancel?.(); } catch {}
+      window.__panvoWebFsAnim = null;
+      document.getElementById('__panvo_webfs_bg')?.remove();
+      document.getElementById('__panvo_webfs_style')?.remove();
+      document.querySelectorAll('[data-panvo-webfs]').forEach(n => n.removeAttribute('data-panvo-webfs'));
+      document.querySelectorAll('[data-panvo-webfs-anc]').forEach(n => n.removeAttribute('data-panvo-webfs-anc'));
+      const el = document.fullscreenElement || document.webkitFullscreenElement || [...document.querySelectorAll('video')].find(v => v.webkitDisplayingFullscreen) || null;
+      if (el) window.__panvoLastFsEl = el;
+    } catch {}
+  })()`;
+  execInAllFrames(wc, js);
+}
+
+function holdWebFsInView(t, holdMs = 320) {
+  const wc = t?.view?.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  const ms = Math.max(180, Math.min(1200, Number(holdMs) || 320));
+  const js = `(() => {
+    try {
+      const el = document.fullscreenElement || document.webkitFullscreenElement || window.__panvoLastFsEl;
+      if (!el || !el.isConnected) return;
+      clearTimeout(window.__panvoWebFsTimer);
+      try { window.__panvoWebFsAnim?.cancel?.(); } catch {}
+      window.__panvoWebFsAnim = null;
+      let st = document.getElementById('__panvo_webfs_style');
+      if (!st) {
+        st = document.createElement('style');
+        st.id = '__panvo_webfs_style';
+        st.textContent = \`
+          #__panvo_webfs_bg{position:fixed!important;inset:0!important;z-index:2147483645!important;background:#000!important;pointer-events:none!important}
+          [data-panvo-webfs="1"]{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;min-width:100vw!important;min-height:100vh!important;margin:0!important;padding:0!important;z-index:2147483647!important;background:#000!important;transform-origin:0 0!important;overflow:hidden!important}
+          [data-panvo-webfs="1"] video{width:100%!important;height:100%!important;object-fit:contain!important}
+          [data-panvo-webfs-anc="1"]{transform:none!important;contain:none!important;overflow:visible!important;filter:none!important;perspective:none!important;z-index:2147483647!important}
+        \`;
+        (document.head || document.documentElement).appendChild(st);
+      }
+      let bg = document.getElementById('__panvo_webfs_bg');
+      if (!bg) {
+        bg = document.createElement('div');
+        bg.id = '__panvo_webfs_bg';
+        (document.body || document.documentElement).appendChild(bg);
+      }
+      const tagAncestors = () => {
+        el.setAttribute('data-panvo-webfs', '1');
+        let p = el.parentElement;
+        while (p && p !== document.documentElement) {
+          p.setAttribute('data-panvo-webfs-anc', '1');
+          p = p.parentElement;
+        }
+      };
+      const cleanup = () => {
+        window.__panvoWebFsAnim = null;
+        document.querySelectorAll('[data-panvo-webfs]').forEach(n => n.removeAttribute('data-panvo-webfs'));
+        document.querySelectorAll('[data-panvo-webfs-anc]').forEach(n => n.removeAttribute('data-panvo-webfs-anc'));
+        document.getElementById('__panvo_webfs_bg')?.remove();
+        document.getElementById('__panvo_webfs_style')?.remove();
+      };
+      tagAncestors();
+      window.__panvoWebFsTimer = setTimeout(() => {
+        try {
+          if (!el.isConnected) { cleanup(); return; }
+          const vw = Math.max(1, window.innerWidth), vh = Math.max(1, window.innerHeight);
+          document.querySelectorAll('[data-panvo-webfs]').forEach(n => n.removeAttribute('data-panvo-webfs'));
+          document.querySelectorAll('[data-panvo-webfs-anc]').forEach(n => n.removeAttribute('data-panvo-webfs-anc'));
+          const toR = el.getBoundingClientRect();
+          const toRadius = getComputedStyle(el).borderRadius || '0px';
+          const canAnim = typeof el.animate === 'function'
+            && toR.width > 60 && toR.height > 40
+            && (Math.abs(vw - toR.width) > 12 || Math.abs(vh - toR.height) > 12);
+          if (!canAnim) { cleanup(); return; }
+          tagAncestors();
+          const sx = Math.max(0.05, toR.width / vw);
+          const sy = Math.max(0.05, toR.height / vh);
+          const dx = Math.round(toR.left);
+          const dy = Math.round(toR.top);
+          const bgEl = document.getElementById('__panvo_webfs_bg');
+          if (bgEl && typeof bgEl.animate === 'function') {
+            bgEl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 340, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' });
+          }
+          const anim = el.animate([
+            { transform: 'translate3d(0,0,0) scale(1,1)', borderRadius: '0px' },
+            { transform: \`translate3d(\${dx}px,\${dy}px,0) scale(\${sx.toFixed(4)},\${sy.toFixed(4)})\`, borderRadius: toRadius }
+          ], { duration: 380, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' });
+          window.__panvoWebFsAnim = anim;
+          let finished = false;
+          const done = () => {
+            if (finished) return;
+            finished = true;
+            try { anim.cancel(); } catch {}
+            cleanup();
+          };
+          anim.onfinish = done;
+          anim.oncancel = done;
+          setTimeout(done, 440);
+        } catch { cleanup(); }
+      }, ${ms});
+    } catch {}
+  })()`;
+  execInAllFrames(wc, js);
+}
+
 function exitHtmlFsInView(t) {
   const wc = t?.view?.webContents;
   if (!wc || wc.isDestroyed()) return;
@@ -138,14 +257,7 @@ function exitHtmlFsInView(t) {
       });
     } catch {}
   })()`;
-  const frames = wc.mainFrame?.framesInSubtree;
-  if (Array.isArray(frames) && frames.length) {
-    for (const f of frames) {
-      try { f.executeJavaScript(js).catch(() => {}); } catch {}
-    }
-    return;
-  }
-  wc.executeJavaScript(js).catch(() => {});
+  execInAllFrames(wc, js);
 }
 
 try {
@@ -293,6 +405,8 @@ const ctx = {
   sendMain,
   sendState,
   exitHtmlFsInView,
+  markHtmlFsElInView,
+  holdWebFsInView,
 };
 
 initStore(ctx);
