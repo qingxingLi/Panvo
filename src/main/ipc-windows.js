@@ -157,12 +157,6 @@ function registerWindowsIpc(ctx) {
   ipcMain.handle('mcp:regen-token', (e) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.regenerateToken() : { enabled: false, running: false }; });
   ipcMain.handle('mcp:clear-data', (e, partition) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.clearAiContainerData(partition) : { ok: false }; });
   ipcMain.handle('mcp:takeover-done', (e, id, note, status) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.resolveTakeover(id, note, status) : { ok: false }; });
-  ipcMain.handle('mcp:hud-action', (e, winId, action) => {
-    ctx.assertMainSender(e);
-    const t = ctx.wins.get(Number(winId));
-    if (!t || t._closed || typeof t._triggerHudAction !== 'function') return { ok: false };
-    return t._triggerHudAction(String(action || ''));
-  });
   ipcMain.handle('mcp:add-client', (e, payload) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.addClient(payload) : { ok: false }; });
   ipcMain.handle('mcp:update-client', (e, id, patch) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.updateClient(id, patch) : { ok: false }; });
   ipcMain.handle('mcp:delete-client', (e, id) => { ctx.assertMainSender(e); return ctx.mcpManager ? ctx.mcpManager.deleteClient(id) : { ok: false }; });

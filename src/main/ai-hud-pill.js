@@ -331,15 +331,8 @@ function initAiHudPill(ctx) {
 
     ctx.registerNonFocusableOverlayWc?.(wc);
     wc.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(wc); });
-    wc.on('will-navigate', (ev, url) => {
+    wc.on('will-navigate', (ev) => {
       ev.preventDefault();
-      if (typeof url === 'string' && url.startsWith('panvo-ai-pill://')) {
-        const act = url.slice('panvo-ai-pill://'.length).replace(/\/+$/, '');
-        if (act === 'takeover' || act === 'resume') {
-          const t = ctx.wins?.get?.(id);
-          try { t?._triggerHudAction?.(act); } catch {}
-        }
-      }
     });
     wc.on('console-message', (ev, _level, message) => {
       const msg = typeof ev?.message === 'string' ? ev.message : String(message || '');

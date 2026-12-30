@@ -1535,41 +1535,16 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
     return;
   }
 
-  const hostChrome = opts.hostChrome !== false
-    && Boolean(ctx?.win && !ctx.win.isDestroyed?.() && winId !== null);
   wc._panvoWatchShield = false;
   forceReleaseCdpInputIgnore(wc);
-  if (hostChrome) {
-    // Takeover renders purely via native floating pill + host window border; dispose all guest-page HUD DOM.
-    disposeHudInAllWorlds(wc);
-    ctx?.syncAiHudPill?.(winId, pillPayload);
-    emitHostHudState(ctx, t, {
-      active: true,
-      mode: 'takeover',
-      accent: meta.accentColor,
-      watchOnly: false,
-    });
-    syncAiPipWheelGuard(t);
-    return;
-  }
-  const { expectedW, expectedH } = resolveExpectedHudViewport(t, opts);
-  const script = buildInjectScript({
+  disposeHudInAllWorlds(wc);
+  ctx?.syncAiHudPill?.(winId, pillPayload);
+  emitHostHudState(ctx, t, {
+    active: true,
     mode: 'takeover',
-    gen: ++hudGenSeq,
-    hostChrome: false,
-    isPip: false,
-    expectedW,
-    expectedH,
-    nonce: ensureHudNonce(t),
-    avatar: meta.avatar,
     accent: meta.accentColor,
-    title: s.inControl,
-    sub: pausedText,
-    btnText: s.done,
-    hintText: s.hint,
-    outerRadius: 12,
+    watchOnly: false,
   });
-  execInHudWorld(wc, script);
   syncAiPipWheelGuard(t);
 }
 

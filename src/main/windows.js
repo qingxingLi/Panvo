@@ -860,18 +860,6 @@ function initWindows(ctx) {
         markTabHiddenGateway(id);
         return;
       }
-      if (String(navUrl || '').startsWith('panvo-muse-hud://')) {
-        e.preventDefault();
-        let hudAct = '';
-        let hudNonce = '';
-        try {
-          const u = new URL(navUrl);
-          hudAct = u.hostname;
-          hudNonce = u.searchParams.get('nonce') || '';
-        } catch {}
-        handleMuseHudAction(hudAct, hudNonce);
-        return;
-      }
       if (navUrl === 'panvo-sys://open-local-network') {
         e.preventDefault();
         if (process.platform === 'win32') {
