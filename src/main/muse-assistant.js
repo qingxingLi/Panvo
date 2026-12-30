@@ -889,6 +889,8 @@ function initMuseAssistant(ctx) {
     return { ok: true };
   }
 
+  const sessionCrossContainerAllows = new Set();
+
   async function checkMuseCdpPermission({
     method,
     toolName = '',
@@ -914,13 +916,18 @@ function initMuseAssistant(ctx) {
       : 'allow';
     const rank = { allow: 0, ask: 1, deny: 2 };
     const stricterMode = (rank[mcpMode] || 0) > (rank[museMode] || 0) ? mcpMode : museMode;
-    const mode = forceAsk ? 'ask' : stricterMode;
+    const crossAllowKey = (forceAsk && winId != null)
+      ? `${clientId || 'ext_bridge'}|${activePid || 'default'}|${winId}`
+      : '';
+    const crossAlreadyAllowed = !!(crossAllowKey && sessionCrossContainerAllows.has(crossAllowKey));
+    const effectiveForceAsk = forceAsk && !crossAlreadyAllowed;
+    const mode = effectiveForceAsk ? 'ask' : stricterMode;
     const assistantName = asstCtx?.name || 'AI 助理';
 
-    if (!forceAsk && mode === 'allow') {
-      return { allowed: true, permKey, mode };
+    if (!effectiveForceAsk && mode === 'allow') {
+      return { allowed: true, permKey, mode: crossAlreadyAllowed ? 'allow_session' : mode };
     }
-    if (!forceAsk && mode === 'deny') {
+    if (!effectiveForceAsk && mode === 'deny') {
       return {
         allowed: false,
         permKey,
@@ -929,14 +936,14 @@ function initMuseAssistant(ctx) {
       };
     }
 
-    if (!forceAsk && mode === 'ask' && ctx.mcpManager?.hasSessionToolAllow?.(clientId, activePid, effectiveToolName)) {
+    if (!effectiveForceAsk && mode === 'ask' && (crossAlreadyAllowed || ctx.mcpManager?.hasSessionToolAllow?.(clientId, activePid, effectiveToolName))) {
       return { allowed: true, permKey, mode: 'allow_session' };
     }
 
-    const label = forceAsk
+    const label = effectiveForceAsk
       ? `${assistantName} · 跨容器操作 (${crossContainerOwner || '其他 AI'})`
       : `${assistantName} · ${meta.label}`;
-    const promptSummary = summary || (forceAsk
+    const promptSummary = summary || (effectiveForceAsk
       ? `${assistantName} 请求跨容器操作「${crossContainerOwner || '其他 AI'}」的窗口 #${winId} (${method})`
       : `${assistantName} 请求执行 ${method}`);
 
@@ -949,10 +956,11 @@ function initMuseAssistant(ctx) {
         toolName: effectiveToolName,
         label,
         summary: promptSummary,
+        ...(crossAllowKey ? { onAllowAlways: () => { sessionCrossContainerAllows.add(crossAllowKey); } } : {}),
       });
       return { ...res, permKey, mode };
     }
-    if (forceAsk) {
+    if (effectiveForceAsk) {
       return {
         allowed: false,
         permKey,
