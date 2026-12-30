@@ -651,7 +651,7 @@ function createMcpManager(deps) {
   }
 
   function calcPipZoom(t, availW) {
-    if (t && t.aiLocation === 'drawer') {
+    if (t && (t.aiLocation === 'drawer' || t.aiInHost)) {
       return Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
     }
     const w = Math.max(120, Number(availW || t?.bounds?.width || 240));
@@ -662,8 +662,9 @@ function createMcpManager(deps) {
     return base;
   }
   function ensureDrawerInteractionReady(t, wc) {
-    if (!t || !wc || wc.isDestroyed() || t.aiLocation !== 'drawer') return false;
+    if (!t || !wc || wc.isDestroyed() || (t.aiLocation !== 'drawer' && !t.aiInHost)) return false;
     const expectedZoom = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+    try { if (typeof wc.setBackgroundThrottling === 'function') wc.setBackgroundThrottling(false); } catch {}
     let curZoom = 1;
     try {
       curZoom = typeof wc.getZoomFactor === 'function' ? (Number(wc.getZoomFactor()) || 1) : 1;
@@ -788,6 +789,25 @@ function createMcpManager(deps) {
           return { ok: true, winId: id, mode: 'pip', location: 'drawer', returnedToDrawer: true, privacyLocked: isPrivacyLocked(id, t) };
         }
       }
+      const hostedInPip = isPip && windowSurface.syncHostPlacement(t);
+      if (!isPip && t.aiInHost) {
+        windowSurface.syncHostPlacement(t);
+      }
+      if (hostedInPip) {
+        if (bounds && typeof bounds === 'object' && bounds.width >= 120 && bounds.height >= 80) {
+          t.aiDesktopBounds = {
+            x: Math.round(bounds.x || 0),
+            y: Math.round(bounds.y || 0),
+            width: Math.round(bounds.width),
+            height: Math.round(bounds.height),
+          };
+        }
+        hideMuseHud(hudCtx, t);
+        syncAiPipWheelGuard(t);
+        releaseAiViewFocus(wc, true);
+        sendState();
+        return { ok: true, winId: id, mode: 'pip', privacyLocked: isPrivacyLocked(id, t) };
+      }
       const targetZoom = isPip
         ? calcPipZoom(t, (bounds && bounds.width) || t.bounds?.width)
         : Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
@@ -850,6 +870,7 @@ function createMcpManager(deps) {
       if (isPip) releaseAiViewFocus(wc, true);
       sendState();
     } else {
+      windowSurface.syncHostPlacement(t);
       if (isPip) {
         hideMuseHud(hudCtx, t);
         syncAiPipWheelGuard(t);
@@ -868,7 +889,7 @@ function createMcpManager(deps) {
       emitToRenderer({ type: 'ai-window-mode', winId: id, mode: isPip ? 'pip' : 'normal' });
       t._aiZoomFallbackTimer = setTimeout(() => {
         if (wc.isDestroyed()) return;
-        if (t.aiPip && t.aiLocation !== 'drawer') {
+        if (t.aiPip && t.aiLocation !== 'drawer' && !t.aiInHost) {
           const pz = calcPipZoom(t, t.bounds?.width);
           try {
             if ((wc.getZoomFactor() || 1) > 0.45) {
@@ -1280,7 +1301,18 @@ function createMcpManager(deps) {
   async function inspectBlankLinkAtPoint(wc, x, y, winId = null) {
     try {
       const res = await cdpEval(wc, `(() => {
-        const el = document.elementFromPoint(${Math.round(x)}, ${Math.round(y)});
+        const isPanvoOverlay = (node) => {
+          let cur = node;
+          while (cur && cur.nodeType === 1) {
+            if ((cur.id && String(cur.id).startsWith('__panvo_')) || (cur.hasAttribute && cur.hasAttribute('data-panvo-hud'))) return true;
+            cur = cur.parentElement;
+          }
+          return false;
+        };
+        const stack = (typeof document.elementsFromPoint === 'function'
+          ? document.elementsFromPoint(${Math.round(x)}, ${Math.round(y)})
+          : [document.elementFromPoint(${Math.round(x)}, ${Math.round(y)})]).filter(Boolean);
+        const el = stack.find(n => !isPanvoOverlay(n)) || null;
         if (!el) return null;
         const a = el.closest ? el.closest('a[href]') : null;
         if (!a) return null;
@@ -2677,6 +2709,12 @@ function createMcpManager(deps) {
       if (targetWinId != null && wins.get(targetWinId)?.aiManaged) {
         emitHud(targetWinId, client, hudText, false);
       }
+      if (auditWinId != null) {
+        const curTab = wins.get(auditWinId);
+        if (curTab?.aiManaged && curTab.aiInHost && curTab.aiPip && curTab.aiLocation !== 'drawer') {
+          windowSurface.schedulePipPreview(auditWinId, 100);
+        }
+      }
       return result;
     } catch (err) {
       const errWinId = targetWinId != null ? targetWinId : (typeof err?.auditWinId === 'number' && Number.isFinite(err.auditWinId) ? err.auditWinId : null);
@@ -3172,7 +3210,15 @@ function createMcpManager(deps) {
 
       case 'browser_click': {
         const { id, t, wc } = getAiWin(args.winId, { requireWrite: true, client });
-        if (ensureDrawerInteractionReady(t, wc)) perf.drawerZoomReset = true;
+        if (ensureDrawerInteractionReady(t, wc)) {
+          perf.drawerZoomReset = true;
+          if (!wc.isDestroyed() && typeof wc.executeJavaScript === 'function') {
+            await Promise.race([
+              wc.executeJavaScript('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))', true).catch(() => {}),
+              sleep(120),
+            ]);
+          }
+        }
         const beforeUrl = wc.isDestroyed() ? '' : (wc.getURL() || '');
         const beforeEpoch = (await getDomEpoch(wc, 80))?.epoch ?? null;
         let x, y, targetMeta = null, rect = null, resolvedVia = 'coords';
@@ -4156,6 +4202,7 @@ function createMcpManager(deps) {
                 lastErr = err;
               }
               if (attempt === 0 && !wc.isDestroyed()) {
+                try { if (typeof wc.invalidate === 'function') wc.invalidate(); } catch {}
                 await new Promise(r => setTimeout(r, 120));
               } else {
                 break;
@@ -4958,9 +5005,9 @@ function createMcpManager(deps) {
     });
   }
 
-  function onWindowClosed(winId) {
+  function onWindowClosed(winId, closedView = null) {
     const id = Number(winId);
-    windowSurface.onWindowClosed(id);
+    windowSurface.onWindowClosed(id, closedView);
     consoleLogs.delete(id);
     network.clearWindowNetwork(id);
     lastSnapshots.delete(id);
@@ -4997,6 +5044,7 @@ function createMcpManager(deps) {
   }
 
   function stop() {
+    windowSurface.destroyHostWindow();
     return new Promise(resolve => {
       for (const c of sseClients) {
         clearInterval(c.heartbeat);

@@ -2,11 +2,24 @@
 
 // Unified Window Surface & Container Abstraction for Panvo.
 // Manages AI window placement ('desktop' | 'drawer', extensible to future canvas/element containers),
-// viewport-preserving sleep/wake, per-window wake reference counting (screenshot race guard),
+// off-main-window hidden host surface for PiP/drawer AI windows (always 1280x800 @ zoom=1.0),
+// throttled PiP preview frame pushing, viewport-preserving sleep/wake fallback,
+// per-window wake reference counting (screenshot race guard),
 // and multi-monitor desktop bounds clamping on restore.
+
+let electronBrowserWindow = null;
+try {
+  const electron = require('electron');
+  if (electron && typeof electron.BrowserWindow === 'function') {
+    electronBrowserWindow = electron.BrowserWindow;
+  }
+} catch {}
 
 const VALID_LOCATIONS = new Set(['desktop', 'drawer']);
 const DEFAULT_LOGICAL_BOUNDS = Object.freeze({ x: 0, y: 0, width: 1280, height: 800 });
+const PIP_PREVIEW_MAX_W = 520;
+const PIP_PREVIEW_JPEG_QUALITY = 72;
+const PIP_PREVIEW_POLL_MS = 1400;
 const MIN_PIP_W = 220;
 const MIN_PIP_H = 140;
 const TOPBAR_MARGIN = 48;
@@ -76,8 +89,13 @@ function createWindowSurface(deps) {
     logger,
   } = deps;
 
+  const BrowserWindowCtor = deps.BrowserWindow !== undefined ? deps.BrowserWindow : electronBrowserWindow;
   const wakeLocks = new Map(); // winId -> active silent wake ref-count
   const resolvingTakeover = new Set();
+  const previewTimers = new Map(); // winId -> debounce timer
+  const previewInFlight = new Set(); // winId currently capturing preview
+  let hostWin = null;
+  let previewPollTimer = null;
 
   function getViewportSize() {
     try {
@@ -94,8 +112,315 @@ function createWindowSurface(deps) {
     return wakeLocks.get(Number(winId)) || 0;
   }
 
+  function isHostAvailable() {
+    return typeof BrowserWindowCtor === 'function';
+  }
+
+  function getHostWindow() {
+    if (hostWin && !hostWin.isDestroyed?.()) return hostWin;
+    hostWin = null;
+    return null;
+  }
+
+  function ensureHostWindow() {
+    const existing = getHostWindow();
+    if (existing) return existing;
+    if (!isHostAvailable()) return null;
+    try {
+      const win = new BrowserWindowCtor({
+        width: DEFAULT_LOGICAL_BOUNDS.width,
+        height: DEFAULT_LOGICAL_BOUNDS.height,
+        x: 0,
+        y: 0,
+        show: false,
+        frame: false,
+        transparent: true,
+        hasShadow: false,
+        focusable: false,
+        skipTaskbar: true,
+        resizable: false,
+        movable: false,
+        minimizable: false,
+        maximizable: false,
+        closable: false,
+        acceptFirstMouse: false,
+        enableLargerThanScreen: true,
+        webPreferences: {
+          backgroundThrottling: false,
+        },
+      });
+      win._panvoAiHost = true;
+      try { if (typeof win.setOpacity === 'function') win.setOpacity(0); } catch {}
+      try { if (typeof win.setIgnoreMouseEvents === 'function') win.setIgnoreMouseEvents(true); } catch {}
+      try { if (typeof win.setFocusable === 'function') win.setFocusable(false); } catch {}
+      try { if (typeof win.setSkipTaskbar === 'function') win.setSkipTaskbar(true); } catch {}
+      try {
+        if (typeof win.showInactive === 'function') win.showInactive();
+        else if (typeof win.show === 'function') win.show();
+      } catch {}
+      try {
+        if (typeof win.on === 'function') {
+          win.on('closed', () => {
+            if (hostWin === win) hostWin = null;
+          });
+        }
+      } catch {}
+      hostWin = win;
+      return hostWin;
+    } catch (err) {
+      logger?.warn?.('mcp', 'Failed to create hidden AI host window, falling back to main window', {
+        error: String(err?.message || err),
+      });
+      return null;
+    }
+  }
+
+  function destroyHostWindow() {
+    stopPreviewLoop();
+    for (const timer of previewTimers.values()) clearTimeout(timer);
+    previewTimers.clear();
+    previewInFlight.clear();
+    const hw = getHostWindow();
+    hostWin = null;
+    if (!hw) return;
+    try {
+      for (const [, t] of wins.entries()) {
+        if (t && t.aiInHost) {
+          try { if (t.view) hw.contentView?.removeChildView?.(t.view); } catch {}
+          t.aiInHost = false;
+        }
+      }
+    } catch {}
+    try {
+      if (typeof hw.destroy === 'function') hw.destroy();
+      else if (typeof hw.close === 'function') hw.close();
+    } catch {}
+  }
+
+  function shouldUseHost(t) {
+    return !!(t && t.aiManaged && !t._closed && (t.aiLocation === 'drawer' || t.aiPip !== false));
+  }
+
+  function resolveNormalLogicalBounds(t) {
+    if (isNormalLogicalBounds(t?.aiLogicalBounds)) {
+      return {
+        x: 0,
+        y: 0,
+        width: Math.round(t.aiLogicalBounds.width),
+        height: Math.round(t.aiLogicalBounds.height),
+      };
+    }
+    if (isNormalLogicalBounds(t?.bounds)) {
+      return {
+        x: 0,
+        y: 0,
+        width: Math.round(t.bounds.width),
+        height: Math.round(t.bounds.height),
+      };
+    }
+    return { ...DEFAULT_LOGICAL_BOUNDS };
+  }
+
+  function ensureNormalZoom(t) {
+    const wc = t?.view?.webContents;
+    if (!wc || wc.isDestroyed?.()) return false;
+    const expectedZoom = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+    t.zoom = expectedZoom;
+    t.effectiveZoom = expectedZoom;
+    try {
+      if (typeof wc.setBackgroundThrottling === 'function') wc.setBackgroundThrottling(false);
+    } catch {}
+    try {
+      const curZoom = typeof wc.getZoomFactor === 'function' ? (Number(wc.getZoomFactor()) || 1) : 1;
+      if (Math.abs(curZoom - expectedZoom) >= 0.01 && typeof wc.setZoomFactor === 'function') {
+        wc.setZoomFactor(expectedZoom);
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  function mountToHost(t) {
+    if (!t || t._closed || !t.view) return false;
+    const hw = ensureHostWindow();
+    if (!hw || !hw.contentView || typeof hw.contentView.addChildView !== 'function') return false;
+    clearTimeout(t._aiPipZoomTimer);
+    clearTimeout(t._aiZoomFallbackTimer);
+    clearTimeout(t.fitTimer);
+    clearTimeout(t.fitTimer2);
+    clearTimeout(t.autoModeTimer);
+
+    const logical = resolveNormalLogicalBounds(t);
+    t.aiLogicalBounds = { ...logical };
+
+    const mw = getMainWin?.();
+    if (mw && !mw.isDestroyed?.() && mw.contentView && typeof mw.contentView.removeChildView === 'function') {
+      try { mw.contentView.removeChildView(t.view); } catch {}
+    }
+    try { hw.contentView.addChildView(t.view); } catch {}
+    try {
+      if (typeof t.view.setBounds === 'function') {
+        t.view.setBounds({ x: 0, y: 0, width: logical.width, height: logical.height });
+      }
+    } catch {}
+    try {
+      if (typeof t.view.setVisible === 'function') t.view.setVisible(true);
+    } catch {}
+
+    t.bounds = { x: 0, y: 0, width: logical.width, height: logical.height };
+    t.aiInHost = true;
+    t.visible = true;
+    ensureNormalZoom(t);
+    return true;
+  }
+
+  function unmountFromHost(t, opts = {}) {
+    if (!t || !t.view) return false;
+    const wasInHost = !!t.aiInHost;
+    const hw = getHostWindow();
+    if (hw && hw.contentView && typeof hw.contentView.removeChildView === 'function') {
+      try { hw.contentView.removeChildView(t.view); } catch {}
+    }
+    t.aiInHost = false;
+    if (!opts.skipAddToMain && !t._closed) {
+      const mw = getMainWin?.();
+      if (mw && !mw.isDestroyed?.() && mw.contentView && typeof mw.contentView.addChildView === 'function') {
+        try {
+          if (opts.silent) mw.contentView.addChildView(t.view, 0);
+          else mw.contentView.addChildView(t.view);
+        } catch {
+          try { mw.contentView.addChildView(t.view); } catch {}
+        }
+      }
+    }
+    return wasInHost;
+  }
+
+  function hasVisibleHostedPip() {
+    for (const [, t] of wins.entries()) {
+      if (t && !t._closed && t.aiManaged && t.aiInHost && t.aiPip && t.aiLocation !== 'drawer') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function stopPreviewLoop() {
+    if (previewPollTimer) {
+      clearInterval(previewPollTimer);
+      previewPollTimer = null;
+    }
+  }
+
+  function syncPreviewLoop() {
+    if (hasVisibleHostedPip()) {
+      if (!previewPollTimer) {
+        previewPollTimer = setInterval(() => {
+          if (!hasVisibleHostedPip()) {
+            stopPreviewLoop();
+            return;
+          }
+          for (const [wid, t] of wins.entries()) {
+            if (t && !t._closed && t.aiManaged && t.aiInHost && t.aiPip && t.aiLocation !== 'drawer') {
+              capturePipPreview(wid).catch(() => {});
+            }
+          }
+        }, PIP_PREVIEW_POLL_MS);
+        if (previewPollTimer.unref) previewPollTimer.unref();
+      }
+    } else {
+      stopPreviewLoop();
+    }
+  }
+
+  async function capturePipPreview(winId) {
+    const id = Number(winId);
+    const t = wins.get(id);
+    if (!t || t._closed || !t.aiManaged || !t.aiInHost || !t.aiPip || t.aiLocation === 'drawer') return false;
+    const wc = t.view?.webContents;
+    if (!wc || wc.isDestroyed?.() || typeof wc.capturePage !== 'function') return false;
+    if (previewInFlight.has(id)) return false;
+    previewInFlight.add(id);
+    try {
+      let img = await wc.capturePage();
+      if (!img || (typeof img.isEmpty === 'function' && img.isEmpty())) return false;
+      const sz = typeof img.getSize === 'function' ? img.getSize() : { width: 0, height: 0 };
+      if (!sz || sz.width <= 0 || sz.height <= 0) return false;
+      if (sz.width > PIP_PREVIEW_MAX_W && typeof img.resize === 'function') {
+        img = img.resize({ width: PIP_PREVIEW_MAX_W, quality: 'good' });
+      }
+      const buf = typeof img.toJPEG === 'function'
+        ? img.toJPEG(PIP_PREVIEW_JPEG_QUALITY)
+        : (typeof img.toPNG === 'function' ? img.toPNG() : null);
+      if (!buf || !buf.length) return false;
+      const cur = wins.get(id);
+      if (!cur || cur._closed || !cur.aiInHost || !cur.aiPip || cur.aiLocation === 'drawer') return false;
+      const mime = typeof img.toJPEG === 'function' ? 'image/jpeg' : 'image/png';
+      const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
+      emitToRenderer?.({
+        type: 'ai-pip-frame',
+        winId: id,
+        dataUrl,
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      previewInFlight.delete(id);
+    }
+  }
+
+  function schedulePipPreview(winId, delayMs = 120) {
+    const id = Number(winId);
+    const t = wins.get(id);
+    if (!t || t._closed || !t.aiManaged || !t.aiInHost || !t.aiPip || t.aiLocation === 'drawer') return;
+    const prev = previewTimers.get(id);
+    if (prev) clearTimeout(prev);
+    const timer = setTimeout(() => {
+      previewTimers.delete(id);
+      capturePipPreview(id).catch(() => {});
+    }, Math.max(0, Number(delayMs) || 0));
+    if (timer.unref) timer.unref();
+    previewTimers.set(id, timer);
+  }
+
+  function syncHostPlacement(t, opts = {}) {
+    if (!t || !t.aiManaged || t._closed) return false;
+    if (shouldUseHost(t)) {
+      const mounted = mountToHost(t);
+      if (mounted) {
+        if (t.aiLocation === 'drawer') {
+          t.aiRendering = false;
+        } else {
+          t.aiRendering = true;
+          schedulePipPreview(t.id, 80);
+        }
+        syncPreviewLoop();
+        return true;
+      }
+      return false;
+    }
+    if (t.aiInHost) {
+      unmountFromHost(t, opts);
+      syncPreviewLoop();
+    }
+    return false;
+  }
+
   function ensureLogicalBounds(t) {
     if (!t || !t.view) return;
+    if (t.aiInHost) {
+      const logical = resolveNormalLogicalBounds(t);
+      t.aiLogicalBounds = { ...logical };
+      if (!t.bounds || t.bounds.width !== logical.width || t.bounds.height !== logical.height) {
+        t.bounds = { x: 0, y: 0, width: logical.width, height: logical.height };
+        try {
+          if (typeof t.view.setBounds === 'function') t.view.setBounds(t.bounds);
+        } catch {}
+      }
+      ensureNormalZoom(t);
+      return;
+    }
     if (t.aiLocation === 'drawer') {
       if (isNormalLogicalBounds(t.bounds)) {
         t.aiLogicalBounds = {
@@ -114,18 +439,7 @@ function createWindowSurface(deps) {
           if (typeof t.view.setBounds === 'function') t.view.setBounds(fallback);
         } catch {}
       }
-      const wc = t.view.webContents;
-      if (wc && !wc.isDestroyed()) {
-        const expectedZoom = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
-        t.zoom = expectedZoom;
-        t.effectiveZoom = expectedZoom;
-        try {
-          const curZoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
-          if (Math.abs(curZoom - expectedZoom) >= 0.01 && typeof wc.setZoomFactor === 'function') {
-            wc.setZoomFactor(expectedZoom);
-          }
-        } catch {}
-      }
+      ensureNormalZoom(t);
       return;
     }
     if (isValidBounds(t.bounds)) {
@@ -147,9 +461,11 @@ function createWindowSurface(deps) {
     } catch {}
   }
 
-  // Put an AI window into non-rendering drawer sleep state.
-  // CRITICAL: Never shrink bounds to 0x0 and never force setBackgroundThrottling(true),
-  // so CDP getBoundingClientRect, browser_click, browser_scroll, and browser_wait stay reliable.
+  // Put an AI window into drawer state.
+  // When hidden host window is available, the view stays mounted in the 1280x800@1.0x host
+  // with active compositor rendering (zero screenshot failures & accurate hit-testing), while
+  // t.aiRendering remains false to represent its non-desktop drawer UI state.
+  // Falls back to setVisible(false) with logical bounds preserved when host is unavailable (e.g. unit tests).
   function applySleep(t) {
     if (!t || t._closed || !t.view) return;
     clearTimeout(t._aiPipZoomTimer);
@@ -157,14 +473,19 @@ function createWindowSurface(deps) {
     clearTimeout(t.fitTimer);
     clearTimeout(t.fitTimer2);
     clearTimeout(t.autoModeTimer);
-    ensureLogicalBounds(t);
     const wc = t.view.webContents;
     const wasFocused = !!(wc && !wc.isDestroyed() && typeof wc.isFocused === 'function' && wc.isFocused());
-    try {
-      if (typeof t.view.setVisible === 'function') t.view.setVisible(false);
-    } catch {}
-    t.visible = false;
-    t.aiRendering = false;
+    if (mountToHost(t)) {
+      t.aiRendering = false;
+      syncPreviewLoop();
+    } else {
+      ensureLogicalBounds(t);
+      try {
+        if (typeof t.view.setVisible === 'function') t.view.setVisible(false);
+      } catch {}
+      t.visible = false;
+      t.aiRendering = false;
+    }
     if (wasFocused && !hasFocusedExtPopup?.()) {
       try {
         const mw = getMainWin?.();
@@ -178,6 +499,19 @@ function createWindowSurface(deps) {
 
   function applyWake(t, opts = {}) {
     if (!t || t._closed || !t.view) return;
+    // Desktop PiP windows stay mounted in the hidden host at 1280x800@1.0x and push preview frames
+    // to the renderer card instead of shrinking the real WebContentsView to a tiny PiP card.
+    if (t.aiLocation !== 'drawer' && t.aiPip !== false && !opts.forceMainWindow && mountToHost(t)) {
+      t.aiRendering = true;
+      schedulePipPreview(t.id, 60);
+      syncPreviewLoop();
+      try { raiseSystemOverlays?.(); } catch {}
+      return;
+    }
+    if (t.aiInHost) {
+      unmountFromHost(t, { silent: !!opts.silent, skipAddToMain: true });
+      syncPreviewLoop();
+    }
     ensureLogicalBounds(t);
     const wc = t.view.webContents;
     if (wc && !wc.isDestroyed()) {
@@ -220,6 +554,10 @@ function createWindowSurface(deps) {
     }
     if (loc === 'drawer') {
       applySleep(t);
+    } else if (t.aiPip !== false && mountToHost(t)) {
+      t.aiRendering = true;
+      schedulePipPreview(t.id, 120);
+      syncPreviewLoop();
     } else {
       t.aiRendering = true;
     }
@@ -317,8 +655,9 @@ function createWindowSurface(deps) {
     return { ok: true, location: loc, results };
   }
 
-  // Per-window ref-counted silent wake wrapper for drawer-state screenshots.
-  // Prevents race conditions if the user drags the window to desktop or triggers takeover mid-screenshot.
+  // Per-window ref-counted silent wake wrapper for drawer-state screenshots & interactions.
+  // When the view is already mounted in the hidden 1280x800@1.0x host window, it is actively
+  // compositing with zero flicker and zero reparenting needed.
   async function withSilentWake(winId, fn) {
     const id = Number(winId);
     const t = wins.get(id);
@@ -326,6 +665,20 @@ function createWindowSurface(deps) {
       throw new Error(`AI window ${winId} not found.`);
     }
     const t0 = Date.now();
+    if (t.aiInHost) {
+      ensureLogicalBounds(t);
+      const zoomAdjusted = ensureNormalZoom(t);
+      const wc = t.view?.webContents;
+      if (zoomAdjusted && wc && !wc.isDestroyed() && typeof wc.executeJavaScript === 'function') {
+        await Promise.race([
+          wc.executeJavaScript('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))', true).catch(() => {}),
+          new Promise(r => setTimeout(r, 120)),
+        ]);
+      }
+      const wakeMs = Date.now() - t0;
+      const result = await fn({ wakeMs, wasSleeping: false, inHost: true });
+      return { result, wakeMs, wasSleeping: false, inHost: true };
+    }
     const wasDrawerSleeping = (t.aiLocation === 'drawer') && !t.aiRendering;
     const prevCount = getWakeCount(id);
     wakeLocks.set(id, prevCount + 1);
@@ -333,7 +686,7 @@ function createWindowSurface(deps) {
     try {
       if (wasDrawerSleeping) {
         ensureLogicalBounds(t);
-        applyWake(t, { silent: true });
+        applyWake(t, { silent: true, forceMainWindow: true });
         const wc = t.view?.webContents;
         if (wc && !wc.isDestroyed() && typeof wc.executeJavaScript === 'function') {
           await Promise.race([
@@ -411,14 +764,39 @@ function createWindowSurface(deps) {
     }));
   }
 
-  function onWindowClosed(winId) {
-    wakeLocks.delete(Number(winId));
+  function onWindowClosed(winId, closedView = null) {
+    const id = Number(winId);
+    wakeLocks.delete(id);
+    const timer = previewTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      previewTimers.delete(id);
+    }
+    previewInFlight.delete(id);
+    const t = wins.get(id);
+    if (t && t.aiInHost) {
+      unmountFromHost(t, { skipAddToMain: true });
+    } else if (closedView) {
+      const hw = getHostWindow();
+      if (hw && hw.contentView && typeof hw.contentView.removeChildView === 'function') {
+        try { hw.contentView.removeChildView(closedView); } catch {}
+      }
+    }
+    syncPreviewLoop();
   }
 
   return {
     normalizeLocation,
     clampDesktopBounds,
     getWakeCount,
+    getHostWindow,
+    ensureHostWindow,
+    destroyHostWindow,
+    mountToHost,
+    unmountFromHost,
+    syncHostPlacement,
+    schedulePipPreview,
+    capturePipPreview,
     initAiWindowSurface,
     applySleep,
     applyWake,

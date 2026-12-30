@@ -1397,3 +1397,160 @@ test('Regression 21: AI HUD prevents CDP-click takeover flicker and keeps sessio
   museHud.showMuseTakeoverHud(ctx, tab);
   assert.equal(tab._museHudNonce, firstNonce, 'showMuseTakeoverHud must keep the same session nonce');
 });
+
+test('Regression 22: hidden AI host window keeps PiP and drawer views at 1280x800@1.0x, pushes PiP previews, disables PiP shield, and uses DOM.getContentQuads', async () => {
+  const { resolveRefPoint } = require('../src/main/mcp-ax');
+  const museHud = require('../src/main/muse-hud');
+
+  const hostInstances = [];
+  class MockBrowserWindow {
+    constructor(opts) {
+      this.opts = opts;
+      this._destroyed = false;
+      this._opacity = 1;
+      this._ignoreMouse = false;
+      this._shownInactive = false;
+      this._children = new Set();
+      this.contentView = {
+        addChildView: (v) => this._children.add(v),
+        removeChildView: (v) => this._children.delete(v),
+      };
+      hostInstances.push(this);
+    }
+    isDestroyed() { return this._destroyed; }
+    setOpacity(v) { this._opacity = v; }
+    setIgnoreMouseEvents(v) { this._ignoreMouse = !!v; }
+    setFocusable() {}
+    setSkipTaskbar() {}
+    showInactive() { this._shownInactive = true; }
+    on() {}
+    destroy() { this._destroyed = true; }
+  }
+
+  const mainChildren = new Set();
+  const rendererEvents = [];
+  const wins = new Map();
+  let curBounds = { x: 0, y: 0, width: 240, height: 180 };
+  let curZoom = 0.28;
+  let curVisible = false;
+  let bgThrottle = true;
+
+  const view = {
+    setBounds: (b) => { curBounds = { ...b }; },
+    getBounds: () => ({ ...curBounds }),
+    setVisible: (v) => { curVisible = !!v; },
+    webContents: {
+      isDestroyed: () => false,
+      getZoomFactor: () => curZoom,
+      setZoomFactor: (z) => { curZoom = z; },
+      setBackgroundThrottling: (v) => { bgThrottle = !!v; },
+      capturePage: async () => ({
+        isEmpty: () => false,
+        getSize: () => ({ width: 1280, height: 800 }),
+        resize: ({ width }) => ({
+          toJPEG: () => Buffer.from(`jpeg-${width}`),
+        }),
+        toJPEG: () => Buffer.from('jpeg-raw'),
+      }),
+    },
+  };
+  mainChildren.add(view);
+  const tab = {
+    id: 901,
+    aiManaged: true,
+    aiPip: true,
+    aiLocation: 'desktop',
+    aiNormalZoom: 1,
+    humanTakeover: false,
+    bounds: { ...curBounds },
+    view,
+  };
+  wins.set(901, tab);
+
+  const surface = createWindowSurface({
+    BrowserWindow: MockBrowserWindow,
+    wins,
+    getMainWin: () => ({
+      isDestroyed: () => false,
+      getContentBounds: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      contentView: {
+        addChildView: (v) => mainChildren.add(v),
+        removeChildView: (v) => mainChildren.delete(v),
+      },
+      webContents: { isDestroyed: () => false, focus: () => {} },
+    }),
+    getConfig: () => ({ defaultWindowLocation: 'desktop' }),
+    saveStore: () => {},
+    emitToRenderer: (ev) => rendererEvents.push(ev),
+    raiseSystemOverlays: () => {},
+    sendState: () => {},
+  });
+
+  // 1. Desktop PiP mounts to hidden host window at 1280x800 @ 1.0x
+  surface.initAiWindowSurface(tab, { location: 'desktop' });
+  assert.equal(hostInstances.length, 1, 'should lazily create hidden host window');
+  const host = hostInstances[0];
+  assert.equal(host._opacity, 0);
+  assert.equal(host._ignoreMouse, true);
+  assert.equal(host._shownInactive, true);
+  assert.equal(tab.aiInHost, true);
+  assert.equal(host._children.has(view), true);
+  assert.equal(mainChildren.has(view), false);
+  assert.deepEqual(curBounds, { x: 0, y: 0, width: 1280, height: 800 });
+  assert.equal(curZoom, 1);
+  assert.equal(curVisible, true);
+  assert.equal(bgThrottle, false);
+
+  // 2. PiP preview frame capture resizes and pushes ai-pip-frame
+  const pushed = await surface.capturePipPreview(901);
+  assert.equal(pushed, true);
+  const frameEv = rendererEvents.find(e => e.type === 'ai-pip-frame' && e.winId === 901);
+  assert.ok(frameEv && frameEv.dataUrl.startsWith('data:image/jpeg;base64,'));
+
+  // 3. Hosted AI view disables DOM __panvo_pip_shield blocking
+  const hudScripts = [];
+  const hudWc = {
+    isDestroyed: () => false,
+    executeJavaScript: async (code) => { hudScripts.push(String(code)); },
+    mainFrame: { framesInSubtree: [] },
+  };
+  museHud.syncAiPipWheelGuard({ aiManaged: true, aiPip: true, humanTakeover: false, aiInHost: true, view: { webContents: hudWc } });
+  assert.equal(hudWc._panvoPipGuarded, false, 'hosted AI view should not install PiP input shield');
+
+  // 4. Moving to drawer keeps view mounted in host at 1280x800@1.0x while reporting aiRendering=false
+  surface.setLocation(901, 'drawer');
+  assert.equal(tab.aiInHost, true);
+  assert.equal(tab.aiRendering, false);
+  assert.equal(host._children.has(view), true);
+  assert.deepEqual(curBounds, { x: 0, y: 0, width: 1280, height: 800 });
+
+  // 5. withSilentWake on hosted drawer view needs no reparenting back to main window
+  const wakeRes = await surface.withSilentWake(901, async (info) => ({ ok: true, inHost: info.inHost }));
+  assert.equal(wakeRes.inHost, true);
+  assert.equal(mainChildren.has(view), false);
+  assert.equal(host._children.has(view), true);
+
+  // 6. Expanding to normal mode unmounts from host back to main window
+  tab.aiPip = false;
+  surface.setLocation(901, 'desktop');
+  assert.equal(tab.aiInHost, false);
+  assert.equal(host._children.has(view), false);
+  assert.equal(mainChildren.has(view), true);
+
+  // 7. resolveRefPoint prefers DOM.getContentQuads over DOM.getBoxModel
+  const quadPt = await resolveRefPoint(
+    { isDestroyed: () => false },
+    async (method) => {
+      if (method === 'DOM.getContentQuads') return { quads: [[100, 200, 140, 200, 140, 220, 100, 220]] };
+      if (method === 'DOM.getBoxModel') return { model: { content: [0, 0, 10, 0, 10, 10, 0, 10] } };
+      return {};
+    },
+    { backendDOMNodeId: 42 },
+  );
+  assert.deepEqual(quadPt, { x: 120, y: 210, resolvedVia: 'cdp-content-quad' });
+
+  // 8. Cleanup destroys host window cleanly
+  surface.destroyHostWindow();
+  assert.equal(host.isDestroyed(), true);
+  assert.equal(surface.getHostWindow(), null);
+});

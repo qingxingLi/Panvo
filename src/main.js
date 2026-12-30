@@ -797,6 +797,7 @@ app.whenReady().then(async () => {
     try { ctx.destroyWinTray?.(); } catch {}
     try { ctx.teardownCmdChannelView?.(); } catch {}
     try { ctx.mcpManager?.snapshotActiveAiWindows?.(); } catch {}
+    try { ctx.mcpManager?.windowSurface?.destroyHostWindow?.(); } catch {}
     ctx.flushStoreSave();
     if (ctx.appUpdater) ctx.appUpdater.stopAutoSchedule();
     for (const sk of [...ctx.bgMonitors.keys()]) ctx.stopBgMonitor(sk);
@@ -804,7 +805,10 @@ app.whenReady().then(async () => {
     if (ctx.mcpManager) ctx.mcpManager.stop().catch(() => {});
     logger.info('lifecycle', 'Panvo quitting');
   });
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) ctx.createWindow(); });
+  app.on('activate', () => {
+    const visibleAppWins = BrowserWindow.getAllWindows().filter(w => !w._panvoAiHost);
+    if (visibleAppWins.length === 0) ctx.createWindow();
+  });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 

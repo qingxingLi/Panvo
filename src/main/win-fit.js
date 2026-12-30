@@ -17,6 +17,17 @@ function initWinFit(ctx) {
   }
   function applyInstantFit(t, availW) {
     if (!t || !t.view || t.view.webContents.isDestroyed()) return;
+    if (t.aiManaged && t.aiInHost) {
+      const normalZoom = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+      t.zoom = normalZoom;
+      t.effectiveZoom = normalZoom;
+      try {
+        if (Math.abs((t.view.webContents.getZoomFactor() || 1) - normalZoom) >= 0.01) {
+          t.view.webContents.setZoomFactor(normalZoom);
+        }
+      } catch {}
+      return;
+    }
     const isAiPip = !!(t.aiManaged && t.aiPip && t.aiLocation !== 'drawer');
     if (isAiPip) {
       if (availW < 80) return;
@@ -129,6 +140,15 @@ function initWinFit(ctx) {
     t._autoFitPending = false;
     const wc = t.view.webContents;
     try {
+      if (t.aiManaged && t.aiInHost) {
+        const normalZoom = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
+        t.zoom = normalZoom;
+        t.effectiveZoom = normalZoom;
+        try {
+          if (Math.abs((wc.getZoomFactor() || 1) - normalZoom) >= 0.01) wc.setZoomFactor(normalZoom);
+        } catch {}
+        return;
+      }
       const isAiPip = !!(t.aiManaged && t.aiPip && t.aiLocation !== 'drawer');
       if (isAiPip) {
         const availW = t.bounds?.width || 0;

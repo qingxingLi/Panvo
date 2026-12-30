@@ -1581,8 +1581,8 @@ function isCdpInputActive(wcOrTab) {
 function syncAiPipWheelGuard(t) {
   const wc = getWebContents(t);
   if (!wc) return;
-  const block = !!(t && t.aiManaged && !t.humanTakeover);
-  const isPip = !!(t && t.aiPip);
+  const block = !!(t && t.aiManaged && !t.humanTakeover && !t.aiInHost);
+  const isPip = !!(t && t.aiPip && !t.aiInHost);
   wc._panvoPipGuarded = block;
   const scrollLockCss = 'html,body{scrollbar-width:none!important;}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important;}';
   const selectLockCss = 'html,body,body *{user-select:none!important;-webkit-user-select:none!important;}';

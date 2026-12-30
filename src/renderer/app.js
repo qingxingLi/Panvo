@@ -1194,6 +1194,13 @@ api.onMcpEvent?.(d=>{
     }
     return;
   }
+  if(d.type==='ai-pip-frame'){
+    const entry=findAiWin(d.winId);
+    if(entry&&typeof updateAiPipPreview==='function'){
+      updateAiPipPreview(entry[1],d.dataUrl);
+    }
+    return;
+  }
   if(d.type==='ai-window-updated'){
     const entry=findAiWin(d.winId);
     if(entry){

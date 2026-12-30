@@ -602,6 +602,9 @@ function initWindows(ctx) {
       applySiteExtensions(t);
       syncMuseHudOnLoad(ctx, t);
       syncAiPipWheelGuard(t);
+      if (t.aiManaged && t.aiInHost && t.aiPip && t.aiLocation !== 'drawer') {
+        try { ctx.mcpManager?.windowSurface?.schedulePipPreview?.(id, 120); } catch {}
+      }
       samplePageBgColor(t);
       clearTimeout(t._bgSampleTimer);
       t._bgSampleTimer = setTimeout(() => samplePageBgColor(t), 350);
@@ -1448,10 +1451,15 @@ function initWindows(ctx) {
     if (ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
       ctx.closeUnpinnedExtPopup?.();
     }
-    try { ctx.mcpManager?.onWindowClosed?.(id); } catch {}
-    const viewWc = t.view?.webContents || null;
+    const closingView = t.view;
+    try { ctx.mcpManager?.onWindowClosed?.(id, closingView); } catch {}
+    const viewWc = closingView?.webContents || null;
     preserveFocusAcrossOverlayOp(() => {
-      try { if (ctx.win && !ctx.win.isDestroyed() && t.view) ctx.win.contentView.removeChildView(t.view); } catch {}
+      try { if (ctx.win && !ctx.win.isDestroyed() && closingView) ctx.win.contentView.removeChildView(closingView); } catch {}
+      try {
+        const hw = ctx.mcpManager?.windowSurface?.getHostWindow?.();
+        if (hw && !hw.isDestroyed?.() && closingView) hw.contentView?.removeChildView?.(closingView);
+      } catch {}
       try {
         if (viewWc && !viewWc.isDestroyed()) {
           viewWc.removeAllListeners();
@@ -2023,6 +2031,7 @@ function initWindows(ctx) {
       ctx.flushStoreSave();
       try { teardownCmdChannelView(); } catch {}
       for (const id of [...ctx.wins.keys()]) closeWin(id);
+      try { ctx.mcpManager?.windowSurface?.destroyHostWindow?.(); } catch {}
       ctx.destroyAllAiHudPills?.({ clearState: true });
       disposeHudOverlay();
       if (ctx.museAlertTimer) { clearTimeout(ctx.museAlertTimer); ctx.museAlertTimer = null; }

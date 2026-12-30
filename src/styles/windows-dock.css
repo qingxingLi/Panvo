@@ -782,7 +782,10 @@ body.dark .win.is-ai{box-shadow:0 26px 68px rgba(0,0,0,.6),0 0 0 1px rgba(255,25
 .win.is-ai.ai-pip{border-radius:14px;background:rgba(248,250,253,.96);box-shadow:0 14px 36px rgba(15,23,42,.18),0 0 0 1px rgba(15,23,42,.12)!important}
 body.dark .win.is-ai.ai-pip{background:rgba(22,25,34,.96);box-shadow:0 16px 42px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.16)!important}
 .win.is-ai.ai-pip .titlebar,.win.is-ai.ai-pip .progress,.win.is-ai.ai-pip .rsz,.win.is-ai.ai-pip .wpop{display:none!important}
-.win.is-ai.ai-pip .winbody{margin:3px 3px 0;border-radius:11px 11px 0 0;overflow:hidden;box-shadow:none}
+.win.is-ai.ai-pip .winbody{position:relative;margin:3px 3px 0;border-radius:11px 11px 0 0;overflow:hidden;box-shadow:none}
+.ai-pip-preview{display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top center;pointer-events:none;user-select:none;background:#fff}
+body.dark .ai-pip-preview{background:#18191d}
+.win.is-ai.ai-pip .ai-pip-preview{display:block}
 .ai-pip-hud{display:none}
 .win.is-ai.ai-pip .ai-pip-hud{display:flex;align-items:center;gap:6px;height:26px;margin:0 3px 3px;padding:0 6px 0 10px;font-size:11px;font-weight:600;color:var(--ink,#1d1d1f);background:rgba(255,255,255,.94);border-top:1px solid rgba(15,23,42,.08);border-radius:0 0 11px 11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none;cursor:grab;user-select:none}
 .win.is-ai.ai-pip.dragging .ai-pip-hud{cursor:grabbing}

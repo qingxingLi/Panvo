@@ -1332,6 +1332,24 @@ async function resolveRefPoint(wc, cdpSend, refEntry) {
     try {
       await cdpSend('DOM.enable').catch(() => {});
       await cdpSend('DOM.scrollIntoViewIfNeeded', { backendNodeId: refEntry.backendDOMNodeId }).catch(() => {});
+      try {
+        const quadsRes = await cdpSend('DOM.getContentQuads', { backendNodeId: refEntry.backendDOMNodeId });
+        const quads = Array.isArray(quadsRes?.quads) ? quadsRes.quads : [];
+        for (const q of quads) {
+          if (!Array.isArray(q) || q.length < 8) continue;
+          const minX = Math.min(q[0], q[2], q[4], q[6]);
+          const maxX = Math.max(q[0], q[2], q[4], q[6]);
+          const minY = Math.min(q[1], q[3], q[5], q[7]);
+          const maxY = Math.max(q[1], q[3], q[5], q[7]);
+          if (maxX - minX >= 2 && maxY - minY >= 2) {
+            const x = Math.round((q[0] + q[2] + q[4] + q[6]) / 4);
+            const y = Math.round((q[1] + q[3] + q[5] + q[7]) / 4);
+            if (x >= 0 && y >= 0) {
+              return { x, y, resolvedVia: 'cdp-content-quad' };
+            }
+          }
+        }
+      } catch {}
       const box = await cdpSend('DOM.getBoxModel', { backendNodeId: refEntry.backendDOMNodeId });
       const quad = box?.model?.border || box?.model?.content;
       if (Array.isArray(quad) && quad.length >= 8) {

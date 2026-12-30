@@ -1601,6 +1601,22 @@ function updateAiHostHud(W,d){
   if(active&&d.accent)el.style.setProperty('--ai-hud-accent',String(d.accent));
   else el.style.removeProperty('--ai-hud-accent');
 }
+function updateAiPipPreview(W,dataUrl){
+  if(!W||!W.el||!dataUrl)return;
+  const body=W.el.querySelector('.winbody');
+  if(!body)return;
+  let img=body.querySelector('img.ai-pip-preview');
+  if(!img){
+    img=document.createElement('img');
+    img.className='ai-pip-preview';
+    img.alt='';
+    img.draggable=false;
+    body.appendChild(img);
+  }
+  img.src=dataUrl;
+  W.thumb=dataUrl;
+  W._thumbAt=Date.now();
+}
 function setAiPipMode(W,isPip,fromUser=true,opts=null){
   if(!W||!W.aiManaged||W.closing)return;
   const targetPip=!!isPip;

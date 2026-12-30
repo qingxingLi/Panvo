@@ -80,6 +80,10 @@ function rebindAiWindowSession(ctx, id, nextPartition, targetUrl) {
   if (oldTab.wcId) ctx.winsByWcId?.delete?.(oldTab.wcId);
   try { if (oldWc.debugger?.isAttached?.()) oldWc.debugger.detach(); } catch {}
   try { if (ctx.win && !ctx.win.isDestroyed() && oldTab.view) ctx.win.contentView.removeChildView(oldTab.view); } catch {}
+  try {
+    const hw = ctx.mcpManager?.windowSurface?.getHostWindow?.();
+    if (hw && !hw.isDestroyed?.() && oldTab.view) hw.contentView?.removeChildView?.(oldTab.view);
+  } catch {}
   try { oldWc.removeAllListeners(); oldWc.close?.(); } catch {}
 
   ctx.createWin(targetUrl, '', id, false, '', {
@@ -104,7 +108,8 @@ function rebindAiWindowSession(ctx, id, nextPartition, targetUrl) {
   nextTab._origAiPartition = origPart;
   nextTab.aiSharedPersonalSession = nextPartition === ctx.PARTITION;
 
-  if (snap.visible && nextTab.view) {
+  const mountedInHost = Boolean(ctx.mcpManager?.windowSurface?.syncHostPlacement?.(nextTab));
+  if (!mountedInHost && snap.visible && nextTab.view) {
     nextTab.visible = true;
     try { nextTab.view.setVisible(true); } catch {}
     try { nextTab.view.webContents?.focus?.(); } catch {}
@@ -202,9 +207,13 @@ function registerWindowsIpc(ctx) {
     ctx.destroyAiHudPill?.(id, { clearState: true });
     oldTab._closed = true;
     if (oldTab.wcId) ctx.winsByWcId?.delete?.(oldTab.wcId);
-    try { ctx.mcpManager?.onWindowClosed?.(id); } catch {}
+    try { ctx.mcpManager?.onWindowClosed?.(id, oldTab.view); } catch {}
     try { if (oldWc.debugger?.isAttached?.()) oldWc.debugger.detach(); } catch {}
     try { if (ctx.win && !ctx.win.isDestroyed() && oldTab.view) ctx.win.contentView.removeChildView(oldTab.view); } catch {}
+    try {
+      const hw = ctx.mcpManager?.windowSurface?.getHostWindow?.();
+      if (hw && !hw.isDestroyed?.() && oldTab.view) hw.contentView?.removeChildView?.(oldTab.view);
+    } catch {}
     try { oldWc.removeAllListeners(); oldWc.close?.(); } catch {}
 
     ctx.createWin(targetUrl, '', id, false, cleanProfId, {
@@ -557,6 +566,19 @@ function registerWindowsIpc(ctx) {
       if (t.visible) {
         try { t.view.setVisible(false); } catch {}
         t.visible = false;
+      }
+      return;
+    }
+    if (t.aiManaged && t.aiInHost) {
+      ctx.destroyAiHudPill?.(id, { clearState: true });
+      if (ctx.linkPreviewOwnerId === id) ctx.hideLinkPreview?.(true, id);
+      if (t.aiLocation !== 'drawer' && t.aiPip && b && b.width >= 120 && b.height >= 80) {
+        t.aiDesktopBounds = {
+          x: Math.round(b.x || 0),
+          y: Math.round(b.y || 0),
+          width: Math.round(b.width),
+          height: Math.round(b.height),
+        };
       }
       return;
     }
@@ -1078,13 +1100,13 @@ function registerWindowsIpc(ctx) {
     const runReorder = () => {
       if (isSingleRaise) {
         const t = ctx.wins.get(topId);
-        if (t && t.view && !t._closed && !t._closing && !t.hiddenGateway) ctx.win.contentView.addChildView(t.view);
+        if (t && t.view && !t._closed && !t._closing && !t.hiddenGateway && !t.aiInHost) ctx.win.contentView.addChildView(t.view);
         raiseOverlays();
         return;
       }
       for (const id of list) {
         const t = ctx.wins.get(id);
-        if (t && t.view && !t._closed && !t._closing && !t.hiddenGateway) ctx.win.contentView.addChildView(t.view);
+        if (t && t.view && !t._closed && !t._closing && !t.hiddenGateway && !t.aiInHost) ctx.win.contentView.addChildView(t.view);
       }
       raiseOverlays();
     };
