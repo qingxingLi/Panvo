@@ -7,10 +7,10 @@ const { WebContentsView, nativeTheme } = require('electron');
 
 const SRC_DIR = path.join(__dirname, '..');
 const LOCALES_DIR = path.join(SRC_DIR, 'locales');
-const PANEL_W = 368;
+const PANEL_W = 384;
 const MAX_CARDS = 4;
-const TOP_MARGIN = 54;
-const RIGHT_MARGIN = 14;
+const TOP_MARGIN = 48;
+const RIGHT_MARGIN = 6;
 const NOTICE_AUTO_HIDE_MS = 8500;
 
 const localeCache = new Map();
@@ -77,7 +77,7 @@ function buildOverlayHTML() {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 6px 8px 14px 8px;
+    padding: 12px 16px 20px 16px;
   }
   .card {
     position: relative;
@@ -87,8 +87,8 @@ function buildOverlayHTML() {
     ${isWin ? '' : 'backdrop-filter: blur(32px) saturate(190%);\n    -webkit-backdrop-filter: blur(32px) saturate(190%);'}
     border: 1px solid rgba(255, 255, 255, 0.92);
     box-shadow:
-      0 14px 36px rgba(15, 23, 42, 0.14),
-      0 2px 8px rgba(15, 23, 42, 0.05),
+      0 6px 16px rgba(15, 23, 42, 0.12),
+      0 1px 4px rgba(15, 23, 42, 0.05),
       inset 0 1px 0 rgba(255, 255, 255, 0.98),
       0 0 0 0.5px rgba(15, 23, 42, 0.08);
     color: #111114;
@@ -103,8 +103,8 @@ function buildOverlayHTML() {
     background: ${isWin ? 'rgba(30, 33, 42, 0.96)' : 'linear-gradient(180deg, rgba(42, 46, 58, 0.92), rgba(28, 31, 40, 0.88))'};
     border-color: rgba(255, 255, 255, 0.13);
     box-shadow:
-      0 16px 42px rgba(0, 0, 0, 0.52),
-      0 2px 10px rgba(0, 0, 0, 0.28),
+      0 8px 18px rgba(0, 0, 0, 0.42),
+      0 1px 5px rgba(0, 0, 0, 0.24),
       inset 0 1px 0 rgba(255, 255, 255, 0.16),
       0 0 0 0.5px rgba(0, 0, 0, 0.45);
     color: #f4f6fa;
@@ -112,15 +112,15 @@ function buildOverlayHTML() {
   .card.is-danger {
     border-color: rgba(229, 72, 77, 0.34);
     box-shadow:
-      0 14px 36px rgba(229, 72, 77, 0.12),
-      0 2px 8px rgba(15, 23, 42, 0.05),
+      0 6px 16px rgba(229, 72, 77, 0.12),
+      0 1px 4px rgba(15, 23, 42, 0.05),
       inset 0 1px 0 rgba(255, 255, 255, 0.96),
       0 0 0 0.5px rgba(229, 72, 77, 0.22);
   }
   body.dark .card.is-danger {
     border-color: rgba(248, 113, 113, 0.38);
     box-shadow:
-      0 16px 42px rgba(0, 0, 0, 0.54),
+      0 8px 18px rgba(0, 0, 0, 0.44),
       0 0 0 0.5px rgba(248, 113, 113, 0.28),
       inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
@@ -529,7 +529,6 @@ function initAiAlertsOverlay(ctx) {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        backgroundThrottling: false,
       },
     });
     v.setBackgroundColor('#00000000');

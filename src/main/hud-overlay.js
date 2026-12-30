@@ -60,13 +60,13 @@ const HUD_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
   body.dark #tip::after{border-top-color:rgba(36,38,46,.95);filter:drop-shadow(0 1px 0 rgba(255,255,255,.14))}
 
   body[data-mode="toast"]{display:flex;align-items:center;justify-content:center}
-  body[data-mode="toast"] #t{display:block;max-width:calc(100% - 28px);padding:10px 22px;border-radius:999px;font-size:13.5px;font-weight:500;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  body[data-mode="toast"] #t{display:block;max-width:calc(100% - 36px);padding:10px 22px;border-radius:999px;font-size:13.5px;font-weight:500;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
     background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(242,245,250,.90));color:#1d1d1f;border:1px solid rgba(20,24,40,.11);
-    box-shadow:0 12px 30px rgba(24,30,52,.18),0 3px 10px rgba(24,30,52,.08),inset 0 1px 0 rgba(255,255,255,.98);
+    box-shadow:0 5px 14px rgba(24,30,52,.15),0 1px 4px rgba(24,30,52,.07),inset 0 1px 0 rgba(255,255,255,.98);
     opacity:0;transform:translateY(10px) scale(.94);transition:opacity .2s ease,transform .32s cubic-bezier(.22,1.32,.36,1)}
   body[data-mode="toast"] #t.show{opacity:1;transform:translateY(0) scale(1)}
   body.dark[data-mode="toast"] #t{background:linear-gradient(180deg,rgba(46,48,58,.94),rgba(30,32,40,.92));color:#f5f5f7;border-color:rgba(255,255,255,.16);
-    box-shadow:0 14px 36px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.2)}
+    box-shadow:0 6px 16px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.18)}
 </style></head><body><div id="lp"><span id="lp-txt"></span></div><div id="tip"></div><div id="t"></div><script>
   window.__setHud = (payload) => {
     const p = payload || {};
@@ -130,7 +130,7 @@ function initHudOverlay(ctx) {
     lastBoundsKey = '';
     lastRenderSig = '';
     lastAppliedDark = null;
-    const hv = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
+    const hv = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
     hv.setBackgroundColor('#00000000');
     ctx.hudView = hv;
     ctx.registerNonFocusableOverlayWc?.(hv.webContents);
@@ -217,7 +217,7 @@ function initHudOverlay(ctx) {
     const durationMs = Math.max(800, Math.min(8000, Number(payload.durationMs) || 2200));
     const cb = ctx.win.getContentBounds();
     const w = Math.min(Math.max(120, cb.width - 24), estimateToastWidth(text));
-    const h = 68;
+    const h = 76;
     const x = Math.round(Math.max(12, (cb.width - w) / 2));
     const y = Math.round(Math.max(40, cb.height - 118 - h / 2 - 12));
     slots.toast = { text, dark, bounds: { x, y, width: w, height: h } };

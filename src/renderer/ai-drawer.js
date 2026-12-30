@@ -102,7 +102,7 @@
     if(typeof api?.syncAiDrawerOverlay==='function'){
       drawerClosing=false;
       if(el)el.classList.remove('open');
-      pushDrawerOverlay();
+      if(!drawerOpen||!el)pushDrawerOverlay();
       if(typeof reflowAiPipWindows==='function')reflowAiPipWindows({animate:true});
       return drawerOpen;
     }
@@ -613,6 +613,21 @@
           el?.querySelector(`[data-aid-close="${CSS.escape(String(msg.winId))}"]`)?.click();
         }else if(msg.type==='expand'&&msg.key){
           el?.querySelector(`.aid-card[data-win-key="${CSS.escape(String(msg.key))}"]`)?.click();
+        }else if(msg.type==='drop-to-desktop'&&msg.winId){
+          const wid=Number(msg.winId);
+          const entry=getAiWindowsList().find(({w})=>w.id===wid);
+          const lay=typeof calcAiPipLayout==='function'?calcAiPipLayout(1):null;
+          const w=Math.round(lay?.w||260),h=Math.round(lay?.h||240);
+          const cx=Number.isFinite(Number(msg.clientX))?Number(msg.clientX):(innerWidth/2);
+          const cy=Number.isFinite(Number(msg.clientY))?Number(msg.clientY):(innerHeight/2);
+          const dropBounds={
+            x:Math.round(Math.max(12,Math.min(innerWidth-w-12,cx-w/2))),
+            y:Math.round(Math.max(44,Math.min(innerHeight-h-88,cy-24))),
+            width:w,
+            height:h,
+          };
+          if(entry?.w)entry.w.aiReturnLocation=null;
+          api.mcpSetLocation?.(wid,'desktop',dropBounds).catch(()=>{});
         }
       });
     }

@@ -1490,22 +1490,46 @@ function createMcpManager(deps) {
   function restoreUserClipboard(snap) {
     const cb = getClipboard();
     if (!snap || !cb) return;
+    const writeFallback = () => {
+      try {
+        let p = null;
+        if (snap.image && typeof cb.writeImage === 'function') {
+          p = cb.writeImage(snap.image);
+        } else if (snap.text && typeof cb.writeText === 'function') {
+          p = cb.writeText(snap.text);
+        } else if (snap.html && typeof cb.writeHTML === 'function') {
+          p = cb.writeHTML(snap.html);
+        } else if (snap.rtf && typeof cb.writeRTF === 'function') {
+          p = cb.writeRTF(snap.rtf);
+        } else if (typeof cb.clear === 'function') {
+          p = cb.clear();
+        }
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch { /* ignore */ }
+    };
     try {
-      // Electron 45+ may expose Promise-returning or Web-style clipboard.write; use explicit format writers safely.
-      let p = null;
-      if (snap.image && typeof cb.writeImage === 'function') {
-        p = cb.writeImage(snap.image);
-      } else if (snap.html && typeof cb.writeHTML === 'function') {
-        p = cb.writeHTML(snap.html);
-      } else if (snap.rtf && typeof cb.writeRTF === 'function') {
-        p = cb.writeRTF(snap.rtf);
-      } else if (snap.text && typeof cb.writeText === 'function') {
-        p = cb.writeText(snap.text);
-      } else if (typeof cb.clear === 'function') {
-        p = cb.clear();
+      // Electron 45+ exposes W3C-style clipboard.write(ClipboardItem[]) for atomic multi-format restore.
+      const ClipboardItemCtor = electron.ClipboardItem;
+      if (!snap.image && (snap.html || snap.rtf) && snap.text && typeof ClipboardItemCtor === 'function' && typeof cb.write === 'function') {
+        const mimeMap = { 'text/plain': snap.text };
+        if (snap.html) mimeMap['text/html'] = snap.html;
+        if (snap.rtf) mimeMap['text/rtf'] = snap.rtf;
+        const p = cb.write([new ClipboardItemCtor(mimeMap)]);
+        if (p && typeof p.catch === 'function') p.catch(() => writeFallback());
+        return;
       }
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore */ }
+      if (!snap.image && (snap.html || snap.rtf) && snap.text && typeof ClipboardItemCtor !== 'function' && typeof cb.write === 'function') {
+        const data = { text: snap.text };
+        if (snap.html) data.html = snap.html;
+        if (snap.rtf) data.rtf = snap.rtf;
+        const p = cb.write(data);
+        if (p && typeof p.catch === 'function') p.catch(() => writeFallback());
+        return;
+      }
+      writeFallback();
+    } catch {
+      writeFallback();
+    }
   }
 
   async function inspectFocusedEditor(wc, winId = null) {
