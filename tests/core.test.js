@@ -828,9 +828,23 @@ test('windows: cold-start Muse prewarm attaches Gateway panelIntent after channe
     setBackgroundColor() {}
   }
 
+  class MockBrowserWindow {
+    constructor(opts = {}) {
+      this.webContents = new MockWebContents(opts);
+      this._visible = false;
+      this._bounds = { x: 0, y: 0, width: 800, height: 600 };
+      createdViews.push(this);
+    }
+    isDestroyed() { return this.webContents.isDestroyed(); }
+    destroy() { this.webContents.destroy(); }
+    setVisible(v) { this._visible = !!v; }
+    setBounds(b) { this._bounds = b; }
+    getBounds() { return this._bounds; }
+  }
+
   const customElectron = {
     app: { getVersion: () => '1.0.0', getPath: () => '/tmp' },
-    BrowserWindow: class {},
+    BrowserWindow: MockBrowserWindow,
     WebContentsView: MockWebContentsView,
     webFrameMain: { fromId: () => null },
     session: {
@@ -1082,9 +1096,23 @@ test('windows: cold start auto-dismisses leftover stale Gateway chip from previo
     setBackgroundColor() {}
   }
 
+  class MockBrowserWindow {
+    constructor(opts = {}) {
+      this.webContents = new MockWebContents(opts);
+      this._visible = false;
+      this._bounds = { x: 0, y: 0, width: 800, height: 600 };
+      createdViews.push(this);
+    }
+    isDestroyed() { return this.webContents.isDestroyed(); }
+    destroy() { this.webContents.destroy(); }
+    setVisible(v) { this._visible = !!v; }
+    setBounds(b) { this._bounds = b; }
+    getBounds() { return this._bounds; }
+  }
+
   const customElectron = {
     app: { getVersion: () => '1.0.0', getPath: () => '/tmp' },
-    BrowserWindow: class {},
+    BrowserWindow: MockBrowserWindow,
     WebContentsView: MockWebContentsView,
     webFrameMain: { fromId: () => null },
     session: {
@@ -1827,7 +1855,22 @@ test('muse-drawer: in-app unread alert fallback works without OS Notification su
     setBackgroundColor() {}
   }
 
+  class MockBrowserWindow {
+    constructor(opts = {}) {
+      this.webContents = new MockWc();
+      this._visible = false;
+      this._bounds = { x: 0, y: 0, width: 800, height: 600 };
+      createdViews.push(this);
+    }
+    isDestroyed() { return this.webContents.isDestroyed(); }
+    destroy() { this.webContents.destroy(); }
+    setVisible(v) { this._visible = !!v; }
+    setBounds(b) { this._bounds = b; }
+    getBounds() { return this._bounds; }
+  }
+
   const customElectron = {
+    BrowserWindow: MockBrowserWindow,
     app: { getVersion: () => '1.0.0', getPath: () => '/tmp' },
     WebContentsView: MockView,
     webFrameMain: { fromId: () => null },
@@ -2255,7 +2298,9 @@ test('focus-guard: main.js wires hasFocusedExtPopup and mcp.js guards releaseAiV
   assert.match(mcpSrc, /function releaseAiViewFocus\(wc,\s*force = false\)\s*\{\s*try\s*\{\s*if \(hasFocusedExtPopup\?\.\(\)\) return;/);
   assert.match(mcpSrc, /createWindowSurface\(\{[\s\S]*?hasFocusedExtPopup,/);
   assert.match(windowsSrc, /addChildView\(view,\s*0\)/);
-  assert.match(drawerSrc, /addChildView\(view,\s*0\)/);
+  assert.match(drawerSrc, /new BrowserWindow\(\{/);
+  assert.match(drawerSrc, /show:\s*false/);
+  assert.match(drawerSrc, /focusable:\s*false/);
 });
 
 test('muse-alert-overlay: top-most native WebContentsView pins top-right without blurring or shifting windows', async () => {

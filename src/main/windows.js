@@ -2316,7 +2316,7 @@ function initWindows(ctx) {
         try { ctx.win.contentView.addChildView(v); } catch {}
       }
     });
-    if (hadExtFocus) ctx.focusExtPopupIfAlive?.();
+    if (hadExtFocus && !hasProtectedAbove) ctx.focusExtPopupIfAlive?.();
   }
 
 

@@ -598,6 +598,7 @@ test('Regression 9: takeover handback and browser_restore_windows keep privacyLo
   assert.equal(t.humanTakeover, true);
 
   const beforeFocusCalls = env.getMainWinFocusCalls();
+  t.view.webContents.isFocused = () => true;
   const handback = env.mcp.setAiWindowMode(winId, 'pip', true, { x: 1100, y: 40, width: 240, height: 180 });
   assert.equal(handback.ok, true);
   assert.equal(handback.privacyLocked, false, 'handback to PiP must clear privacyLocked');
@@ -640,7 +641,8 @@ test('Regression 9: takeover handback and browser_restore_windows keep privacyLo
   assert.ok(inputEventBlock.includes("ev?.type === 'mouseDown'"), 'ai-pip-clicked must be triggered on mouseDown');
   assert.ok(inputEventBlock.includes('isCursorInAiBounds()'), 'ai-pip-clicked must verify cursor is inside AI window bounds');
   assert.ok(inputEventBlock.includes("type: 'ai-pip-clicked'"), 'input-event must emit ai-pip-clicked via mcp-event');
-  assert.ok(focusBlock.includes("if (t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) return;"), 'wc.on(focus) must remain blocked for PiP/drawer');
+  assert.ok(focusBlock.includes("if (t.aiManaged && (t.aiPip || t.aiLocation === 'drawer'))"), 'wc.on(focus) must remain blocked for PiP/drawer');
+  assert.ok(focusBlock.includes('restoreUserFocusTarget(null, wc)'), 'wc.on(focus) must bounce focus back for PiP/drawer');
   assert.ok(!focusBlock.includes('ai-pip-clicked'), 'wc.on(focus) must never emit ai-pip-clicked');
   const pipClickBlock = appJs.slice(appJs.indexOf("d.type==='ai-pip-clicked'"), appJs.indexOf("d.type==='eval-permission-requested'"));
   assert.ok(pipClickBlock.includes('setAiPipMode(entry[1],false,true)'), 'app.js must expand desktop PiP on ai-pip-clicked');
