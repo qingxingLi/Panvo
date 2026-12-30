@@ -58,6 +58,89 @@ const MUTATING_REPLAY_TOOLS = new Set([
 ]);
 
 const DEGRADE_FAILURE_THRESHOLD = 2;
+const AUTH_REDIRECT_RE = /(?:\/(?:login|signin|sign-in|auth|oauth|passport|sso)\b|[?&](?:return_?url|redirect_?uri|next)=|accounts\.google\.com|login\.microsoftonline\.com)/i;
+
+function extractPreFlightExpectations(pb, vars = {}) {
+  const selectors = [];
+  const texts = [];
+  const steps = Array.isArray(pb?.steps) ? pb.steps : [];
+  let firstMutatingIdx = -1;
+  for (let i = 0; i < steps.length; i++) {
+    const st = steps[i];
+    if (!st || !st.tool) continue;
+    if (st.tool === 'browser_open' || st.tool === 'browser_navigate' || st.tool === 'browser_wait') continue;
+    if (firstMutatingIdx < 0) firstMutatingIdx = i;
+    const resolved = applyVarsDeep(st.args || {}, vars);
+    if (typeof resolved.selector === 'string' && resolved.selector.trim() && selectors.length < 2) {
+      selectors.push(resolved.selector.trim());
+    } else if (typeof resolved.text === 'string' && st.tool === 'browser_click' && resolved.text.trim() && texts.length < 2) {
+      texts.push(resolved.text.trim());
+    }
+    if (selectors.length >= 2) break;
+  }
+  return {
+    host: String(pb?.host || '').toLowerCase(),
+    pathPrefix: String(pb?.pathPrefix || ''),
+    selectors,
+    texts,
+    checkBeforeIndex: firstMutatingIdx >= 0 ? firstMutatingIdx : 0,
+  };
+}
+
+function evaluatePreFlightAlignment(expectations, observation = {}) {
+  const actualUrl = String(observation?.url || '').trim();
+  const expHost = String(expectations?.host || '').toLowerCase();
+  const expPathPrefix = String(expectations?.pathPrefix || '');
+  if (actualUrl && /^https?:/i.test(actualUrl)) {
+    try {
+      const u = new URL(actualUrl);
+      const actualHost = u.hostname.toLowerCase();
+      const hostMatches = !expHost || actualHost === expHost || actualHost.endsWith('.' + expHost) || expHost.endsWith('.' + actualHost);
+      if (!hostMatches) {
+        const isAuth = AUTH_REDIRECT_RE.test(actualUrl);
+        return {
+          aligned: false,
+          isAuthRedirect: isAuth,
+          actualUrl,
+          reason: isAuth
+            ? `redirected_to_auth (${actualHost})`
+            : `host_mismatch (expected ${expHost}, got ${actualHost})`,
+        };
+      }
+      if (AUTH_REDIRECT_RE.test(actualUrl) && (!expPathPrefix || !AUTH_REDIRECT_RE.test(expPathPrefix))) {
+        return {
+          aligned: false,
+          isAuthRedirect: true,
+          actualUrl,
+          reason: `redirected_to_auth (${u.pathname})`,
+        };
+      }
+      if (expPathPrefix && expPathPrefix !== '/') {
+        const actualPrefix = normalizePathPrefix(u.pathname || '/');
+        if (!actualPrefix.startsWith(expPathPrefix) && !(u.pathname || '/').startsWith(expPathPrefix)) {
+          return {
+            aligned: false,
+            isAuthRedirect: false,
+            actualUrl,
+            reason: `path_mismatch (expected ${expPathPrefix}, got ${u.pathname || '/'})`,
+          };
+        }
+      }
+    } catch {}
+  }
+  const missingSelectors = Array.isArray(observation?.missingSelectors) ? observation.missingSelectors.filter(Boolean) : [];
+  const totalChecked = Number(observation?.checkedSelectors) || 0;
+  if (totalChecked > 0 && missingSelectors.length >= totalChecked) {
+    return {
+      aligned: false,
+      isAuthRedirect: false,
+      actualUrl,
+      missingSelectors,
+      reason: `selectors_missing (${missingSelectors.join(', ')})`,
+    };
+  }
+  return { aligned: true, isAuthRedirect: false, actualUrl, reason: '' };
+}
 
 function inspectReplayStepEffect(tool, parsed) {
   if (!MUTATING_REPLAY_TOOLS.has(tool)) return { silentNoop: false, reason: '' };
@@ -566,7 +649,7 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
     });
   }
 
-  async function replayPlaybook(idOrName, { winId = null, vars = {}, callMcpTool, verifyStep = null } = {}) {
+  async function replayPlaybook(idOrName, { winId = null, vars = {}, callMcpTool, verifyStep = null, preFlightCheck = null } = {}) {
     const pb = getPlaybook(idOrName);
     if (!pb) return { ok: false, error: `Playbook "${idOrName}" not found.` };
     if (typeof callMcpTool !== 'function') return { ok: false, error: 'MCP tool caller unavailable.' };
@@ -576,12 +659,57 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
       return { ok: false, error: `MISSING_VARS: Playbook "${pb.name}" requires variable(s): ${missingVars.join(', ')}` };
     }
 
+    const preFlightExp = extractPreFlightExpectations(pb, vars);
+    let preFlightChecked = false;
     let curWinId = winId;
     const results = [];
     const warnings = [];
     let failedAt = null;
     for (let i = 0; i < pb.steps.length; i++) {
       const step = pb.steps[i];
+      if (!preFlightChecked && typeof preFlightCheck === 'function' && i === preFlightExp.checkBeforeIndex && curWinId != null) {
+        preFlightChecked = true;
+        try {
+          const obs = await preFlightCheck({
+            winId: curWinId,
+            expectedHost: preFlightExp.host,
+            expectedPathPrefix: preFlightExp.pathPrefix,
+            selectors: preFlightExp.selectors,
+            texts: preFlightExp.texts,
+          });
+          if (obs && !obs.skipped) {
+            const alignment = evaluatePreFlightAlignment(preFlightExp, obs);
+            if (!alignment.aligned) {
+              pb.lastRunAt = Date.now();
+              pb.lastCheckOutcome = 'state_mismatch';
+              if (!alignment.isAuthRedirect) {
+                pb.failCount = (pb.failCount || 0) + 1;
+                pb.consecutiveFailures = (pb.consecutiveFailures || 0) + 1;
+                pb.lastFailureReason = String(alignment.reason || 'state_mismatch').slice(0, 200);
+                if (pb.consecutiveFailures >= DEGRADE_FAILURE_THRESHOLD) pb.degraded = true;
+              }
+              persist();
+              return {
+                ok: false,
+                checkOutcome: 'state_mismatch',
+                fallbackToDynamicPlan: true,
+                isAuthRedirect: !!alignment.isAuthRedirect,
+                mismatchReason: alignment.reason,
+                expected: { host: preFlightExp.host, pathPrefix: preFlightExp.pathPrefix, selectors: preFlightExp.selectors },
+                actualUrl: alignment.actualUrl || '',
+                degraded: !!pb.degraded,
+                playbookId: pb.id,
+                name: pb.name,
+                winId: curWinId,
+                completedSteps: results.filter((r) => r.ok && !r.silentNoop).length,
+                totalSteps: pb.steps.length,
+                results,
+                message: `Playbook "${pb.name}" aborted before step ${i + 1} due to page state mismatch (${alignment.reason}). Fall back to dynamic planning (inspect current page with browser_snapshot or handle login/redirect).`,
+              };
+            }
+          }
+        } catch {}
+      }
       const stepArgs = applyVarsDeep(step.args, vars);
       if (step.tool !== 'browser_open' && curWinId != null && stepArgs.winId === undefined) {
         stepArgs.winId = curWinId;
@@ -685,6 +813,8 @@ module.exports = {
   buildSafeScriptWrapper,
   isSensitiveText,
   inspectReplayStepEffect,
+  extractPreFlightExpectations,
+  evaluatePreFlightAlignment,
   computeStepFingerprint,
   distillStepsFromTrace,
   createPlaybookManager,

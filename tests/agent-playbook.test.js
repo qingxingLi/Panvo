@@ -278,3 +278,98 @@ test('agent-playbook: SPA same-host distinct tasks do not overwrite each other, 
     fs.rmSync(tmpFile, { force: true });
   }
 });
+
+test('PDCA P1 pre-flight state alignment: aborts replay on auth redirect or DOM drift and falls back cleanly', async () => {
+  const { extractPreFlightExpectations, evaluatePreFlightAlignment, createPlaybookManager } = require('../src/main/agent-playbook');
+  const tmpFile = path.join(os.tmpdir(), `panvo-pb-p1-${Date.now()}.json`);
+  try {
+    const mgr = createPlaybookManager({ filePath: tmpFile });
+    const saved = mgr.savePlaybook({
+      name: 'Colab Run All',
+      host: 'colab.research.google.com',
+      pathPrefix: '/drive',
+      startUrl: 'https://colab.research.google.com/drive/abc',
+      steps: [
+        { tool: 'browser_open', args: { url: 'https://colab.research.google.com/drive/abc' } },
+        { tool: 'browser_click', args: { selector: '#runtime-menu' } },
+        { tool: 'browser_click', args: { selector: '#run-all-btn' } },
+      ],
+    });
+    assert.equal(saved.ok, true);
+
+    const exp = extractPreFlightExpectations(saved.playbook, {});
+    assert.equal(exp.checkBeforeIndex, 1, 'checks right after browser_open and before first mutating step');
+    assert.deepEqual(exp.selectors, ['#runtime-menu', '#run-all-btn']);
+
+    // 1. Auth redirect: aborts before mutating clicks, returns fallbackToDynamicPlan, does NOT increment failCount
+    const callsAuth = [];
+    const resAuth = await mgr.replayPlaybook(saved.playbook.id, {
+      callMcpTool: async (tool, args) => {
+        callsAuth.push(tool);
+        if (tool === 'browser_open') return { content: [{ type: 'text', text: JSON.stringify({ ok: true, winId: 7 }) }] };
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] };
+      },
+      preFlightCheck: async () => ({
+        url: 'https://accounts.google.com/v3/signin',
+        checkedSelectors: 2,
+        missingSelectors: ['#runtime-menu', '#run-all-btn'],
+      }),
+    });
+    assert.equal(resAuth.ok, false);
+    assert.equal(resAuth.checkOutcome, 'state_mismatch');
+    assert.equal(resAuth.fallbackToDynamicPlan, true);
+    assert.equal(resAuth.isAuthRedirect, true);
+    assert.deepEqual(callsAuth, ['browser_open'], 'must abort before mutating browser_click');
+    assert.equal(mgr.getPlaybook(saved.playbook.id).consecutiveFailures || 0, 0, 'auth redirect must not penalize playbook health');
+
+    // 2. DOM drift on expected host/path: aborts before mutating clicks and increments consecutiveFailures
+    const callsDrift = [];
+    const resDrift = await mgr.replayPlaybook(saved.playbook.id, {
+      callMcpTool: async (tool) => {
+        callsDrift.push(tool);
+        if (tool === 'browser_open') return { content: [{ type: 'text', text: JSON.stringify({ ok: true, winId: 7 }) }] };
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] };
+      },
+      preFlightCheck: async () => ({
+        url: 'https://colab.research.google.com/drive/abc',
+        checkedSelectors: 2,
+        missingSelectors: ['#runtime-menu', '#run-all-btn'],
+      }),
+    });
+    assert.equal(resDrift.ok, false);
+    assert.equal(resDrift.checkOutcome, 'state_mismatch');
+    assert.equal(resDrift.fallbackToDynamicPlan, true);
+    assert.equal(resDrift.isAuthRedirect, false);
+    assert.deepEqual(callsDrift, ['browser_open'], 'must abort before mutating browser_click on DOM drift');
+    assert.equal(mgr.getPlaybook(saved.playbook.id).consecutiveFailures, 1);
+
+    // 3. Aligned page: completes all steps and resets consecutiveFailures
+    const callsOk = [];
+    const resOk = await mgr.replayPlaybook(saved.playbook.id, {
+      callMcpTool: async (tool) => {
+        callsOk.push(tool);
+        if (tool === 'browser_open') return { content: [{ type: 'text', text: JSON.stringify({ ok: true, winId: 7 }) }] };
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: true, pageChanges: { domChanged: true } }) }] };
+      },
+      preFlightCheck: async () => ({
+        url: 'https://colab.research.google.com/drive/abc',
+        checkedSelectors: 2,
+        missingSelectors: [],
+      }),
+    });
+    assert.equal(resOk.ok, true);
+    assert.equal(resOk.checkOutcome, 'verified');
+    assert.deepEqual(callsOk, ['browser_open', 'browser_click', 'browser_click']);
+    assert.equal(mgr.getPlaybook(saved.playbook.id).consecutiveFailures, 0);
+
+    // 4. Direct evaluatePreFlightAlignment sanity check for path mismatch
+    const pathMis = evaluatePreFlightAlignment(
+      { host: 'colab.research.google.com', pathPrefix: '/drive', selectors: [] },
+      { url: 'https://colab.research.google.com/notebooks/welcome.ipynb', checkedSelectors: 0, missingSelectors: [] }
+    );
+    assert.equal(pathMis.aligned, false);
+    assert.match(pathMis.reason, /path_mismatch/);
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
+});

@@ -2000,6 +2000,39 @@ function initPanvoAgent(ctx) {
         return await playbookManager.replayPlaybook(args.idOrName, {
           winId: args.winId ?? null,
           vars: args.vars && typeof args.vars === 'object' ? args.vars : {},
+          preFlightCheck: async ({ winId: targetWinId, selectors = [] }) => {
+            const wid = Number(targetWinId);
+            const targetWin = Number.isFinite(wid) ? ctx.wins?.get?.(wid) : null;
+            const wc = targetWin?.view?.webContents;
+            if (!targetWin || targetWin.humanTakeover || !wc || wc.isDestroyed()) {
+              return { skipped: true };
+            }
+            const url = typeof wc.getURL === 'function' ? String(wc.getURL() || '') : '';
+            const cleanSelectors = Array.isArray(selectors) ? selectors.filter((s) => typeof s === 'string' && s.trim()).slice(0, 2) : [];
+            let missingSelectors = [];
+            let checkedSelectors = 0;
+            if (cleanSelectors.length > 0 && /^https?:/i.test(url)) {
+              try {
+                const probeJs = `(() => {
+                  const sels = ${JSON.stringify(cleanSelectors)};
+                  const missing = [];
+                  for (const s of sels) {
+                    try { if (!document.querySelector(s)) missing.push(s); } catch { missing.push(s); }
+                  }
+                  return { checked: sels.length, missing };
+                })()`;
+                const probe = await Promise.race([
+                  wc.executeJavaScript(probeJs, true),
+                  new Promise((r) => setTimeout(() => r(null), 800)),
+                ]).catch(() => null);
+                if (probe && typeof probe === 'object') {
+                  checkedSelectors = Number(probe.checked) || 0;
+                  missingSelectors = Array.isArray(probe.missing) ? probe.missing : [];
+                }
+              } catch {}
+            }
+            return { url, checkedSelectors, missingSelectors };
+          },
           callMcpTool: async (tName, tArgs) => {
             if (!ctx.mcpManager || typeof ctx.mcpManager.handleToolCall !== 'function') {
               throw new Error('Panvo MCP manager is unavailable');
