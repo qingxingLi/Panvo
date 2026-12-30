@@ -627,8 +627,8 @@ if (process.platform === 'win32' && window === window.top) {
     };
     window.addEventListener('mousemove', (e) => {
       const y = e.clientY;
-      if (y >= 0 && y <= 20) sendTopHover(true, y);
-      else if (y > 20) sendTopHover(false, y);
+      if (y >= 0 && y <= 10) sendTopHover(true, y);
+      else if (y > 10) sendTopHover(false, y);
     }, { capture: true, passive: true });
   } catch {}
 }
