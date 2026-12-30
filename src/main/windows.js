@@ -511,7 +511,10 @@ function initWindows(ctx) {
     });
     wc.on('dom-ready', () => {
       if (!t._navDomReadyAt) t._navDomReadyAt = Date.now();
-      if (t.aiManaged) syncAiPipWheelGuard(t);
+      if (t.aiManaged) {
+        syncMuseHudOnLoad(ctx, t);
+        syncAiPipWheelGuard(t);
+      }
       samplePageBgColor(t);
     });
     wc.on('did-frame-finish-load', () => {
@@ -663,7 +666,10 @@ function initWindows(ctx) {
         }
       }
       sync();
-      if (t.aiManaged) syncAiPipWheelGuard(t);
+      if (t.aiManaged) {
+        syncMuseHudOnLoad(ctx, t);
+        syncAiPipWheelGuard(t);
+      }
       if (!t.incognito && !t.hiddenGateway && !(t.sleeping && (!u || u === 'about:blank'))) ctx.addHistory(u, wc.getTitle(), { aiManaged: !!t.aiManaged, aiClientName: t.aiOwnerClientName || '', profileId: t.profileId || '' });
     });
     wc.on('update-target-url', (_e, targetUrl) => {
@@ -1183,7 +1189,12 @@ function initWindows(ctx) {
       if (!dtWc || dtWc.isDestroyed() || customDevToolsWc.has(dtWc)) return;
       setTimeout(() => syncDevToolsExtensions(wc), 450);
     });
-    wc.on('before-input-event', (e, input) => handleShortcut(e, input, id));
+    wc.on('before-input-event', (e, input) => {
+      handleShortcut(e, input, id);
+      if (!e.defaultPrevented && t.aiManaged && !t.humanTakeover && !isCdpInputActive(wc)) {
+        e.preventDefault();
+      }
+    });
     wc.on('close', () => {
       if (t._closed || !ctx.wins.has(id)) return;
       closeWin(id);
@@ -1252,12 +1263,22 @@ function initWindows(ctx) {
         } catch {}
       }, 2600);
     });
+    let lastMouseDownEv = null;
     const isCursorInAiBounds = () => {
       try {
         if (!ctx.win || ctx.win.isDestroyed() || !t.bounds) return false;
         const cb = ctx.win.getContentBounds(), p = screen.getCursorScreenPoint();
         const rx = p.x - cb.x, ry = p.y - cb.y;
-        return rx >= t.bounds.x && rx <= t.bounds.x + t.bounds.width && ry >= t.bounds.y && ry <= t.bounds.y + t.bounds.height;
+        const pad = process.platform === 'win32' ? 16 : 4;
+        if (rx >= t.bounds.x - pad && rx <= t.bounds.x + t.bounds.width + pad && ry >= t.bounds.y - pad && ry <= t.bounds.y + t.bounds.height + pad) {
+          return true;
+        }
+        // Fallback for Windows fractional DPI scaling where getCursorScreenPoint/getContentBounds may drift from view DIP bounds
+        const ev = lastMouseDownEv;
+        if (ev && Number.isFinite(ev.x) && Number.isFinite(ev.y)) {
+          return ev.x >= 0 && ev.y >= 0 && ev.x <= t.bounds.width + pad && ev.y <= t.bounds.height + pad;
+        }
+        return false;
       } catch { return false; }
     };
     wc.on('input-event', (_e, ev) => {
@@ -1266,6 +1287,7 @@ function initWindows(ctx) {
       }
       if (ev?.type === 'mouseDown' && t.visible && !t._closed) {
         if (isCdpInputActive(wc)) return;
+        lastMouseDownEv = ev;
         t._lastMouseDownAt = Date.now();
         ctx.dismissAgentPanelIfOutside?.();
         if (t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) {

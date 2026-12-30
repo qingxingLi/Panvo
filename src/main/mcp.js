@@ -15,7 +15,7 @@ const { app, session, Notification, nativeImage } = require('electron');
 const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, TOOL_PERMISSION_STATES, TOOL_PERMISSION_GROUPS, DEFAULT_TOOL_PERMISSIONS, formatHudAction, formatActionResultSummary } = require('./mcp-tools');
 const { captureAxSnapshot, detectVisibleModal, getDomEpoch, probePageState, diffSnapshots, resolveRefPoint, focusRefNode, isDangerousAction } = require('./mcp-ax');
 const { buildMutationObserverScript } = require('./mcp-recorder');
-const { showMuseHud, showMuseTakeoverHud, hideMuseHud, syncAiPipWheelGuard, withAiCdpInputBypass, withMuseHudHidden } = require('./muse-hud');
+const { showMuseHud, showMuseTakeoverHud, hideMuseHud, syncAiPipWheelGuard, syncMuseHudOnLoad, withAiCdpInputBypass, withMuseHudHidden } = require('./muse-hud');
 const { shouldDetachDebuggerForUrl, ANTI_BOT_CDP_BLOCKED_ERR } = require('./anti-bot');
 const {
   AI_PARTITION,
@@ -812,8 +812,21 @@ function createMcpManager(deps) {
       if (isPip) releaseAiViewFocus(wc, true);
       sendState();
     } else {
-      syncAiPipWheelGuard(t);
-      if (isPip) releaseAiViewFocus(wc, false);
+      if (isPip) {
+        hideMuseHud(hudCtx, t);
+        syncAiPipWheelGuard(t);
+        releaseAiViewFocus(wc, false);
+      } else if (t.humanTakeover) {
+        showMuseTakeoverHud(hudCtx, t);
+      } else {
+        showMuseHud(hudCtx, t, {
+          actionKey: t._museHudState?.actionKey || 'default',
+          detail: t._museHudState?.detail || '',
+          watchOnly: true,
+          holdMs: 0,
+        });
+        syncAiPipWheelGuard(t);
+      }
       emitToRenderer({ type: 'ai-window-mode', winId: id, mode: isPip ? 'pip' : 'normal' });
       t._aiZoomFallbackTimer = setTimeout(() => {
         if (wc.isDestroyed()) return;
@@ -2460,6 +2473,7 @@ function createMcpManager(deps) {
             if (getLoadError() && loadRes?.reason === 'fail' && loadRes?.error) throw loadRes.error;
             if (loadRes?.reason === 'dom-ready') await sleep(40);
           }
+          syncMuseHudOnLoad(hudCtx, t);
           persistSavedAiWindows();
           return {
             content: [{
@@ -2536,6 +2550,7 @@ function createMcpManager(deps) {
           if (loadRes?.reason === 'destroyed' || isWinDestroyed(winId, wc)) cleanupFailedOpen(new Error(`Window #${winId} closed while loading.`));
           if (loadRes?.reason === 'dom-ready') await sleep(40);
         }
+        syncMuseHudOnLoad(hudCtx, t);
         persistSavedAiWindows();
         sendState();
         return {

@@ -25,10 +25,34 @@ function isAiHudEligible(ctx, t) {
 
 function execInHudWorld(wc, code) {
   if (!wc || wc.isDestroyed()) return Promise.resolve();
-  if (typeof wc.executeJavaScriptInIsolatedWorld === 'function') {
-    return wc.executeJavaScriptInIsolatedWorld(HUD_WORLD_ID, [{ code }]).catch(() => {});
+  const mainFrame = wc.mainFrame;
+  const canUseMainFrame = mainFrame
+    && typeof mainFrame.executeJavaScript === 'function'
+    && !(typeof mainFrame.isDestroyed === 'function' && mainFrame.isDestroyed());
+  const isLoading = typeof wc.isLoading === 'function' && wc.isLoading();
+  // Electron's wc.executeJavaScript* suspends until did-stop-loading; when a slow/blocked
+  // subresource keeps isLoading() true after dom-ready, mainFrame executes immediately
+  // so HUD and click/selection shields mount without waiting for subresources.
+  if (isLoading && canUseMainFrame) {
+    if (typeof mainFrame.executeJavaScriptInIsolatedWorld === 'function') {
+      return mainFrame.executeJavaScriptInIsolatedWorld(HUD_WORLD_ID, [{ code }]).catch(() => {
+        if (!wc || wc.isDestroyed() || (typeof mainFrame.isDestroyed === 'function' && mainFrame.isDestroyed())) return;
+        return mainFrame.executeJavaScript(code).catch(() => {});
+      });
+    }
+    return mainFrame.executeJavaScript(code).catch(() => {});
   }
-  return wc.executeJavaScript(code).catch(() => {});
+  if (typeof wc.executeJavaScriptInIsolatedWorld === 'function') {
+    return wc.executeJavaScriptInIsolatedWorld(HUD_WORLD_ID, [{ code }]).catch(() => {
+      if (!wc || wc.isDestroyed()) return;
+      if (canUseMainFrame) return mainFrame.executeJavaScript(code).catch(() => {});
+      if (typeof wc.executeJavaScript === 'function') return wc.executeJavaScript(code).catch(() => {});
+    });
+  }
+  if (typeof wc.executeJavaScript === 'function') {
+    return wc.executeJavaScript(code).catch(() => {});
+  }
+  return canUseMainFrame ? mainFrame.executeJavaScript(code).catch(() => {}) : Promise.resolve();
 }
 
 function execInChildFrames(wc, code) {
@@ -42,7 +66,10 @@ function execInChildFrames(wc, code) {
     try {
       if (typeof frame.isDestroyed === 'function' && frame.isDestroyed()) continue;
       if (typeof frame.executeJavaScriptInIsolatedWorld === 'function') {
-        tasks.push(frame.executeJavaScriptInIsolatedWorld(HUD_WORLD_ID, [{ code }]).catch(() => {}));
+        tasks.push(frame.executeJavaScriptInIsolatedWorld(HUD_WORLD_ID, [{ code }]).catch(() => {
+          if (typeof frame.isDestroyed === 'function' && frame.isDestroyed()) return;
+          if (typeof frame.executeJavaScript === 'function') return frame.executeJavaScript(code).catch(() => {});
+        }));
       } else if (typeof frame.executeJavaScript === 'function') {
         tasks.push(frame.executeJavaScript(code).catch(() => {}));
       }
@@ -526,9 +553,10 @@ function buildInjectScript(payload) {
       }
     \`;
 
+    let styled = true;
     let root = shadow.querySelector('.root');
     if (!root) {
-      let styled = false;
+      styled = false;
       if (typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in shadow) {
         try {
           const sheet = new CSSStyleSheet();
@@ -548,7 +576,7 @@ function buildInjectScript(payload) {
 
       const shield = document.createElement('div');
       shield.className = 'shield';
-      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove'].forEach(evtName => {
+      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'selectstart', 'dragstart'].forEach(evtName => {
         shield.addEventListener(evtName, (ev) => { ev.preventDefault(); ev.stopPropagation(); }, true);
       });
       root.appendChild(shield);
@@ -680,10 +708,12 @@ function buildInjectScript(payload) {
     const btnTxt = root.querySelector('.btn-txt');
     if (btnTxt) btnTxt.textContent = D.btnText || '';
     try {
-      const cs = getComputedStyle(root);
-      if (cs && cs.position && cs.position !== 'fixed') {
-        host.remove();
-        return;
+      if (!styled) {
+        const cs = getComputedStyle(root);
+        if (cs && cs.position && cs.position !== 'fixed') {
+          host.remove();
+          return;
+        }
       }
     } catch {}
   })();`;
@@ -842,12 +872,22 @@ function syncAiPipWheelGuard(t) {
   const isPip = !!(t && t.aiPip);
   wc._panvoPipGuarded = block;
   const scrollLockCss = 'html,body{scrollbar-width:none!important;}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important;}';
+  const selectLockCss = 'html,body,body *{user-select:none!important;-webkit-user-select:none!important;}';
   const mainCode = `(() => {
     const BLOCK = ${block ? 'true' : 'false'};
     const IS_PIP = ${isPip ? 'true' : 'false'};
     const SHIELD_ID = ${JSON.stringify(PIP_SHIELD_ID)};
     const LOCK_ID = '__panvo_pip_scroll_lock';
+    const SELECT_LOCK_ID = '__panvo_ai_select_lock';
     const HUD_ID = ${JSON.stringify(HUD_ID)};
+    const rootEl = document.documentElement;
+    if (rootEl && rootEl.dataset) {
+      rootEl.dataset.panvoAiBlockInput = BLOCK ? '1' : '0';
+      rootEl.dataset.panvoAiIsPip = IS_PIP ? '1' : '0';
+    }
+    const isBlocked = () => (rootEl?.dataset?.panvoAiBlockInput != null ? rootEl.dataset.panvoAiBlockInput === '1' : !!window.__panvoAiPipBlockInput);
+    const isPipMode = () => (rootEl?.dataset?.panvoAiIsPip != null ? rootEl.dataset.panvoAiIsPip === '1' : !!window.__panvoAiPipIsPip);
+    const isCdpBypass = () => (rootEl?.dataset?.panvoAiCdpBypass != null ? rootEl.dataset.panvoAiCdpBypass === '1' : !!window.__panvoAiCdpInputBypass);
     window.__panvoAiPipBlockWheel = false;
     window.__panvoAiPipBlockInput = BLOCK;
     window.__panvoAiPipIsPip = IS_PIP;
@@ -864,16 +904,34 @@ function syncAiPipWheelGuard(t) {
     } else if (lockStyle) {
       lockStyle.remove();
     }
+    let selectStyle = document.getElementById(SELECT_LOCK_ID);
+    if (BLOCK) {
+      if (!selectStyle) {
+        selectStyle = document.createElement('style');
+        selectStyle.id = SELECT_LOCK_ID;
+        selectStyle.textContent = ${JSON.stringify(selectLockCss)};
+        (document.head || document.documentElement)?.appendChild(selectStyle);
+      } else {
+        selectStyle.textContent = ${JSON.stringify(selectLockCss)};
+      }
+      try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
+    } else if (selectStyle) {
+      selectStyle.remove();
+    }
     const ensureShield = () => {
       let shield = document.getElementById(SHIELD_ID);
-      if (window.__panvoAiPipBlockInput && window.__panvoAiPipIsPip) {
+      const pip = isPipMode();
+      const hudMounted = !pip && !!document.getElementById(HUD_ID);
+      const needShield = isBlocked() && (pip || !hudMounted);
+      if (needShield) {
         if (!shield) {
           shield = document.createElement('div');
           shield.id = SHIELD_ID;
-          shield.style.cssText = 'position:fixed!important;inset:0!important;z-index:2147483647!important;background:transparent!important;pointer-events:auto!important;cursor:zoom-in!important;user-select:none!important;-webkit-user-select:none!important;';
+          shield.style.cssText = 'position:fixed!important;inset:0!important;z-index:2147483646!important;background:transparent!important;pointer-events:auto!important;user-select:none!important;-webkit-user-select:none!important;';
           (document.documentElement || document.body)?.appendChild(shield);
         }
-        shield.style.pointerEvents = window.__panvoAiCdpInputBypass ? 'none' : 'auto';
+        shield.style.cursor = pip ? 'zoom-in' : 'default';
+        shield.style.pointerEvents = isCdpBypass() ? 'none' : 'auto';
       } else if (shield) {
         shield.remove();
       }
@@ -882,7 +940,7 @@ function syncAiPipWheelGuard(t) {
     if (!window.__panvoAiPipInputHooked) {
       window.__panvoAiPipInputHooked = true;
       const isHudTarget = (ev) => {
-        if (window.__panvoAiPipIsPip) return false;
+        if (isPipMode()) return false;
         const hud = document.getElementById(HUD_ID);
         if (!hud) return false;
         if (ev.target === hud) return true;
@@ -896,17 +954,20 @@ function syncAiPipWheelGuard(t) {
         if (ev.type === 'wheel') {
           return;
         }
-        if (window.__panvoAiPipBlockInput && !window.__panvoAiCdpInputBypass && !isHudTarget(ev)) {
+        if (isBlocked() && !isCdpBypass() && !isHudTarget(ev)) {
           ev.preventDefault();
           ev.stopImmediatePropagation();
+          if (ev.type === 'pointerdown' || ev.type === 'mousedown' || ev.type === 'selectstart') {
+            try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
+          }
           ensureShield();
         }
       };
-      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'keydown', 'keypress', 'beforeinput', 'submit'].forEach(type => {
+      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'selectstart', 'dragstart', 'keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'copy', 'cut', 'paste', 'submit'].forEach(type => {
         window.addEventListener(type, blockEv, { capture: true, passive: false });
       });
       window.addEventListener('pointermove', () => {
-        if (window.__panvoAiPipBlockInput && window.__panvoAiPipIsPip && !document.getElementById(SHIELD_ID)) {
+        if (isBlocked() && (isPipMode() || !document.getElementById(HUD_ID)) && !document.getElementById(SHIELD_ID)) {
           ensureShield();
         }
       }, { capture: true, passive: true });
@@ -916,6 +977,7 @@ function syncAiPipWheelGuard(t) {
     const BLOCK = ${block ? 'true' : 'false'};
     const IS_PIP = ${isPip ? 'true' : 'false'};
     const LOCK_ID = '__panvo_pip_scroll_lock';
+    const SELECT_LOCK_ID = '__panvo_ai_select_lock';
     window.__panvoAiPipBlockWheel = false;
     window.__panvoAiPipBlockInput = BLOCK;
     let lockStyle = document.getElementById(LOCK_ID);
@@ -931,6 +993,20 @@ function syncAiPipWheelGuard(t) {
     } else if (lockStyle) {
       lockStyle.remove();
     }
+    let selectStyle = document.getElementById(SELECT_LOCK_ID);
+    if (BLOCK) {
+      if (!selectStyle) {
+        selectStyle = document.createElement('style');
+        selectStyle.id = SELECT_LOCK_ID;
+        selectStyle.textContent = ${JSON.stringify(selectLockCss)};
+        (document.head || document.documentElement)?.appendChild(selectStyle);
+      } else {
+        selectStyle.textContent = ${JSON.stringify(selectLockCss)};
+      }
+      try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
+    } else if (selectStyle) {
+      selectStyle.remove();
+    }
     if (!window.__panvoAiPipChildHooked) {
       window.__panvoAiPipChildHooked = true;
       const blockEv = (ev) => {
@@ -940,9 +1016,12 @@ function syncAiPipWheelGuard(t) {
         if (window.__panvoAiPipBlockInput && !window.__panvoAiCdpInputBypass) {
           ev.preventDefault();
           ev.stopImmediatePropagation();
+          if (ev.type === 'pointerdown' || ev.type === 'mousedown' || ev.type === 'selectstart') {
+            try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
+          }
         }
       };
-      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'keydown', 'keypress', 'beforeinput', 'submit'].forEach(type => {
+      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'selectstart', 'dragstart', 'keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'copy', 'cut', 'paste', 'submit'].forEach(type => {
         window.addEventListener(type, blockEv, { capture: true, passive: false });
       });
     }
@@ -982,10 +1061,13 @@ function setAiPipCdpWheelBypass(wcOrTab, allow, opts = {}) {
   const mainCode = `(() => {
     const inputActive = ${nextInputActive ? 'true' : 'false'};
     const wheelActive = ${nextWheelActive ? 'true' : 'false'};
+    const rootEl = document.documentElement;
+    if (rootEl && rootEl.dataset) rootEl.dataset.panvoAiCdpBypass = inputActive ? '1' : '0';
     window.__panvoAiCdpInputBypass = inputActive;
     window.__panvoAiPipAllowCdpWheel = wheelActive;
     const s = document.getElementById(${JSON.stringify(PIP_SHIELD_ID)});
-    if (s) s.style.pointerEvents = inputActive ? 'none' : (window.__panvoAiPipBlockInput ? 'auto' : 'none');
+    const blocked = rootEl?.dataset?.panvoAiBlockInput != null ? rootEl.dataset.panvoAiBlockInput === '1' : !!window.__panvoAiPipBlockInput;
+    if (s) s.style.pointerEvents = inputActive ? 'none' : (blocked ? 'auto' : 'none');
     const hud = document.getElementById(${JSON.stringify(HUD_ID)});
     const st = hud && window.__panvoHudStore && window.__panvoHudStore.get(hud);
     const root = (st && st.shadow ? st.shadow : hud?.shadowRoot)?.querySelector('.root');
@@ -1023,6 +1105,17 @@ function syncMuseHudOnLoad(a, b) {
     showMuseTakeoverHud(ctx, t);
     return;
   }
+  if (t.aiManaged && !t.aiPip) {
+    showMuseHud(ctx, t, {
+      actionKey: t._museHudState?.actionKey || t._museHudState?.action || 'default',
+      detail: t._museHudState?.detail || '',
+      agentName: t._museHudState?.agentName || '',
+      accentColor: t._museHudState?.accentColor || '',
+      watchOnly: true,
+      holdMs: 0,
+    });
+    return;
+  }
   if (t._museHudState && t._museHudActiveUntil && Date.now() < t._museHudActiveUntil) {
     const remain = Math.max(1500, t._museHudActiveUntil - Date.now());
     showMuseHud(ctx, t, {
@@ -1042,6 +1135,16 @@ function refreshAllMuseHuds(ctx, langOverride) {
     if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) continue;
     if (t.humanTakeover) {
       showMuseTakeoverHud(ctx, t, langOverride ? { lang: langOverride } : undefined);
+    } else if (t.aiManaged && !t.aiPip) {
+      showMuseHud(ctx, t, {
+        actionKey: t._museHudState?.actionKey || t._museHudState?.action || 'default',
+        detail: t._museHudState?.detail || '',
+        agentName: t._museHudState?.agentName || '',
+        accentColor: t._museHudState?.accentColor || '',
+        watchOnly: true,
+        holdMs: 0,
+        lang: langOverride,
+      });
     } else if (t._museHudState && t._museHudActiveUntil && Date.now() < t._museHudActiveUntil) {
       const remain = Math.max(1500, t._museHudActiveUntil - Date.now());
       showMuseHud(ctx, t, {

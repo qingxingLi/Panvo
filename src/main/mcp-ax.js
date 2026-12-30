@@ -225,8 +225,39 @@ function withSoftTimeout(promise, ms, fallbackValue = null) {
   ]).finally(() => { if (timer) clearTimeout(timer); });
 }
 
+function canEvalPageJs(wc) {
+  if (!wc) return false;
+  if (typeof wc.isDestroyed === 'function' && wc.isDestroyed()) return false;
+  if (typeof wc.executeJavaScript === 'function') return true;
+  const mf = wc.mainFrame;
+  return !!(mf && typeof mf.executeJavaScript === 'function' && !(typeof mf.isDestroyed === 'function' && mf.isDestroyed()));
+}
+
+function evalPageJs(wc, code, userGesture = true) {
+  if (!wc || (typeof wc.isDestroyed === 'function' && wc.isDestroyed())) {
+    return Promise.reject(new Error('WebContents is destroyed'));
+  }
+  const mf = wc.mainFrame;
+  const canMainFrame = mf
+    && typeof mf.executeJavaScript === 'function'
+    && !(typeof mf.isDestroyed === 'function' && mf.isDestroyed());
+  const isLoading = typeof wc.isLoading === 'function' && wc.isLoading();
+  // Electron's wc.executeJavaScript suspends until did-stop-loading; when a slow/blocked
+  // subresource keeps isLoading() true after dom-ready, mainFrame.executeJavaScript runs immediately.
+  if (isLoading && canMainFrame) {
+    return mf.executeJavaScript(code, userGesture);
+  }
+  if (typeof wc.executeJavaScript === 'function') {
+    return wc.executeJavaScript(code, userGesture);
+  }
+  if (canMainFrame) {
+    return mf.executeJavaScript(code, userGesture);
+  }
+  return Promise.reject(new Error('executeJavaScript is unavailable'));
+}
+
 async function detectVisibleModal(wc, timeoutMs = 150) {
-  if (!wc || typeof wc.executeJavaScript !== 'function') return { hasModal: false };
+  if (!canEvalPageJs(wc)) return { hasModal: false };
   const script = `(() => {
     const cands = Array.from(document.querySelectorAll('dialog[open],[role="alertdialog"],[role="dialog"][aria-modal="true"]'));
     let top = null;
@@ -247,7 +278,7 @@ async function detectVisibleModal(wc, timeoutMs = 150) {
     return { hasModal: true, modalLabel: String(lbl || '').replace(/\\s+/g, ' ').trim().slice(0, 80) };
   })()`;
   try {
-    const res = await withSoftTimeout(wc.executeJavaScript(script, true), timeoutMs, { hasModal: false });
+    const res = await withSoftTimeout(evalPageJs(wc, script, true), timeoutMs, { hasModal: false });
     if (res && res.hasModal === true) {
       return { hasModal: true, modalLabel: String(res.modalLabel || '') };
     }
@@ -256,7 +287,7 @@ async function detectVisibleModal(wc, timeoutMs = 150) {
 }
 
 async function getDomEpoch(wc, timeoutMs = 100) {
-  if (!wc || typeof wc.executeJavaScript !== 'function') return null;
+  if (!canEvalPageJs(wc)) return null;
   const script = `(() => {
     if (window.__panvoEpochVersion !== 3) {
       if (window.__panvoEpochObserver && typeof window.__panvoEpochObserver.disconnect === 'function') {
@@ -326,7 +357,7 @@ async function getDomEpoch(wc, timeoutMs = 100) {
     };
   })()`;
   try {
-    const res = await withSoftTimeout(wc.executeJavaScript(script, true), timeoutMs, null);
+    const res = await withSoftTimeout(evalPageJs(wc, script, true), timeoutMs, null);
     if (res && res.__panvoEpochProbe === true && typeof res.epoch === 'number') {
       return { epoch: res.epoch, scrollY: Number(res.scrollY) || 0, modalSig: String(res.modalSig || '0') };
     }
@@ -335,7 +366,7 @@ async function getDomEpoch(wc, timeoutMs = 100) {
 }
 
 async function probePageState(wc, timeoutMs = 150) {
-  if (!wc || typeof wc.executeJavaScript !== 'function') return { hasModal: false, toasts: [] };
+  if (!canEvalPageJs(wc)) return { hasModal: false, toasts: [] };
   const script = `(() => {
     const cands = Array.from(document.querySelectorAll('dialog[open],[role="alertdialog"],[role="dialog"][aria-modal="true"]'));
     let top = null;
@@ -381,7 +412,7 @@ async function probePageState(wc, timeoutMs = 150) {
     };
   })()`;
   try {
-    const res = await withSoftTimeout(wc.executeJavaScript(script, true), timeoutMs, null);
+    const res = await withSoftTimeout(evalPageJs(wc, script, true), timeoutMs, null);
     if (res && res.__panvoProbe === true) {
       return {
         hasModal: res.hasModal === true,
@@ -637,7 +668,15 @@ async function captureDomFallback(wc, maxNodesOrOpts = 250) {
       modalLabel,
     };
   })()`;
-  const data = await wc.executeJavaScript(script, true);
+  const domTimeoutMs = Math.min(20000, Math.max(2000, Number(opts.timeoutMs) || 12000));
+  let domTimer = null;
+  const data = await Promise.race([
+    evalPageJs(wc, script, true),
+    new Promise((_, reject) => {
+      domTimer = setTimeout(() => reject(new Error(`DOM_SNAPSHOT_TIMEOUT: exceeded ${domTimeoutMs}ms`)), domTimeoutMs);
+      if (domTimer.unref) domTimer.unref();
+    }),
+  ]).finally(() => { if (domTimer) clearTimeout(domTimer); });
   if (data && data.error) throw new Error(data.error);
   const elements = [];
   const refMap = new Map();
@@ -876,7 +915,7 @@ async function captureAxSnapshot(wc, cdpSend, options = {}) {
 
   const useFastDom = !!(selector || viewportOnly || query);
   let modalDetected = false;
-  if (!useFastDom && focusModal && typeof wc.executeJavaScript === 'function') {
+  if (!useFastDom && focusModal && canEvalPageJs(wc)) {
     const m = await detectVisibleModal(wc, 150);
     if (m.hasModal) modalDetected = true;
   }
@@ -995,9 +1034,9 @@ async function captureAxSnapshot(wc, cdpSend, options = {}) {
           }
           let pageText = '';
           let overlayWarning = '';
-          if (includeText && typeof wc.executeJavaScript === 'function') {
+          if (includeText && canEvalPageJs(wc)) {
             try {
-              const probe = await withSoftTimeout(wc.executeJavaScript(`(() => {
+              const probe = await withSoftTimeout(evalPageJs(wc, `(() => {
                 let text = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 5200);
                 try {
                   const iframes = document.querySelectorAll('iframe');
@@ -1177,13 +1216,13 @@ function diffSnapshots(prevSnap, currSnap) {
 }
 
 async function healRefInDom(wc, refEntry, doFocus = false) {
-  if (!wc || typeof wc.executeJavaScript !== 'function' || !refEntry || !refEntry.name) return null;
+  if (!canEvalPageJs(wc) || !refEntry || !refEntry.name) return null;
   const targetName = String(refEntry.name || '').replace(/\s+/g, ' ').trim();
   if (!targetName) return null;
   const targetRole = String(refEntry.role || '').toLowerCase();
   const bindKey = refEntry.domRefId || ('heal_' + (refEntry.ref || Date.now().toString(36)));
   try {
-    const res = await wc.executeJavaScript(`(() => {
+    const res = await evalPageJs(wc, `(() => {
       const wantName = ${JSON.stringify(targetName.toLowerCase())};
       const wantRole = ${JSON.stringify(targetRole)};
       const doFocus = ${JSON.stringify(!!doFocus)};
@@ -1264,9 +1303,9 @@ async function healRefInDom(wc, refEntry, doFocus = false) {
 
 async function resolveRefPoint(wc, cdpSend, refEntry) {
   if (!refEntry) return null;
-  if (refEntry.domRefId && typeof wc.executeJavaScript === 'function') {
+  if (refEntry.domRefId && canEvalPageJs(wc)) {
     try {
-      const pt = await wc.executeJavaScript(`(() => {
+      const pt = await evalPageJs(wc, `(() => {
         const el = window.__panvoDomRefs && window.__panvoDomRefs.get(${JSON.stringify(refEntry.domRefId)});
         if (!el || !el.isConnected) return null;
         try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
@@ -1326,9 +1365,9 @@ async function resolveRefPoint(wc, cdpSend, refEntry) {
   }
   const healed = await healRefInDom(wc, refEntry, false);
   if (healed) return { x: healed.x, y: healed.y, resolvedVia: 'semantic-heal' };
-  if (refEntry.selector && typeof wc.executeJavaScript === 'function') {
+  if (refEntry.selector && canEvalPageJs(wc)) {
     try {
-      const pt = await wc.executeJavaScript(`(() => {
+      const pt = await evalPageJs(wc, `(() => {
         const el = document.querySelector(${JSON.stringify(refEntry.selector)});
         if (!el) return null;
         el.scrollIntoView({ block: 'center', inline: 'center' });
@@ -1346,9 +1385,9 @@ async function resolveRefPoint(wc, cdpSend, refEntry) {
 
 async function focusRefNode(wc, cdpSend, refEntry) {
   if (!refEntry) return false;
-  if (refEntry.domRefId && typeof wc.executeJavaScript === 'function') {
+  if (refEntry.domRefId && canEvalPageJs(wc)) {
     try {
-      const focused = await wc.executeJavaScript(`(() => {
+      const focused = await evalPageJs(wc, `(() => {
         const el = window.__panvoDomRefs && window.__panvoDomRefs.get(${JSON.stringify(refEntry.domRefId)});
         if (!el || !el.isConnected) return false;
         try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}

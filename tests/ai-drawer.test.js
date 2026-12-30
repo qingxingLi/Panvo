@@ -6,6 +6,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const { installElectronMock } = require('./_electron-mock');
+const { withNodeKeepAlive } = require('./_test-helpers');
 installElectronMock();
 
 const { createMcpManager } = require('../src/main/mcp');
@@ -872,3 +873,109 @@ test('Regression 13: drawer windows clear stale PiP timers and never re-apply Pi
   assert.ok(ipcSrc.includes("clearTimeout(t.fitTimer2);\n      if (t.aiLocation === 'drawer') return;"), 'ipc-windows.js win:pre-adapt must clear fitTimer2 and return early for drawer windows');
   assert.ok(ipcSrc.includes("if (!t._closed && t.aiPip && t.aiLocation !== 'drawer' && t.view && !t.view.webContents.isDestroyed()) {"), 'ipc-windows.js _aiPipZoomTimer must exclude drawer windows');
 });
+
+test('Regression 14: AI watch-only HUD & non-takeover input/selection blocking survive isolated-world rejection, normal-mode loads, and Windows DPI drift', async () => {
+  const museHud = require('../src/main/muse-hud');
+
+  // 1. Isolated-world rejection must fall back to executeJavaScript (both HUD and guard)
+  const fallbackScripts = [];
+  const rejectingWc = {
+    isDestroyed: () => false,
+    executeJavaScriptInIsolatedWorld: async () => { throw new Error('isolated world unavailable'); },
+    executeJavaScript: async (code) => { fallbackScripts.push(code); },
+    mainFrame: { framesInSubtree: [] },
+  };
+  const normalTab = {
+    aiManaged: true,
+    aiPip: false,
+    humanTakeover: false,
+    aiOwnerClientId: 'panvo_agent',
+    aiOwnerClientName: 'Panvo AI',
+    aiOwnerColor: '#6366f1',
+    view: { webContents: rejectingWc },
+  };
+  // Even with _museHudActiveUntil unset (0), syncMuseHudOnLoad must mount watch-only HUD in normal mode
+  museHud.syncMuseHudOnLoad({ store: { settings: { language: 'zh-CN' } } }, normalTab);
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(fallbackScripts.length >= 2, 'isolated-world rejection must fall back to executeJavaScript');
+  assert.ok(fallbackScripts.some(s => s.includes('__panvo_muse_hud') && s.includes('"watchOnly":true')), 'syncMuseHudOnLoad must mount watch-only takeover HUD in normal mode even without prior active timer');
+  assert.ok(fallbackScripts.some(s => s.includes('__panvo_ai_select_lock') && s.includes('selectstart') && s.includes('dragstart')), 'syncAiPipWheelGuard must inject user-select lock and block selectstart/dragstart');
+  assert.ok(fallbackScripts.some(s => s.includes('!hudMounted')), 'normal watch-only guard must keep fallback shield whenever HUD is not yet mounted');
+
+  // 2. Generated scripts must be syntactically valid JS in both PiP and normal modes
+  for (const s of fallbackScripts) {
+    assert.doesNotThrow(() => new Function(s), 'injected HUD/guard script must be syntactically valid JS');
+  }
+
+  // 3. Main-process before-input-event & dom-ready & non-renderer setAiWindowMode wiring
+  const winSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
+  assert.ok(winSrc.includes("if (!e.defaultPrevented && t.aiManaged && !t.humanTakeover && !isCdpInputActive(wc))"), 'windows.js before-input-event must block keyboard input for non-takeover AI windows');
+  assert.ok(winSrc.includes("wc.on('dom-ready', () => {\n      if (!t._navDomReadyAt) t._navDomReadyAt = Date.now();\n      if (t.aiManaged) {\n        syncMuseHudOnLoad(ctx, t);"), 'windows.js dom-ready must sync watch-only HUD early');
+  assert.ok(winSrc.includes("const pad = process.platform === 'win32' ? 16 : 4;"), 'windows.js isCursorInAiBounds must include Windows DPI tolerance');
+
+  const mcpSrc = fs.readFileSync(path.join(__dirname, '../src/main/mcp.js'), 'utf8');
+  assert.ok(mcpSrc.includes('syncMuseHudOnLoad(hudCtx, t);\n        persistSavedAiWindows();'), 'mcp.js browser_open must sync HUD/guard after load');
+});
+
+test('Regression 15: slow/hanging subresource (wc.isLoading() === true) bypasses suspended wc.executeJavaScript via mainFrame for HUD, AX DOM snapshot, and agent_page_run', () => withNodeKeepAlive(async () => {
+  const museHud = require('../src/main/muse-hud');
+  const mcpAx = require('../src/main/mcp-ax');
+
+  const mainFrameCalls = [];
+  let suspendedCalled = false;
+  const neverResolve = () => {
+    suspendedCalled = true;
+    return new Promise(() => {});
+  };
+  const loadingWc = {
+    isDestroyed: () => false,
+    isLoading: () => true,
+    getURL: () => 'https://github.com/qingxingLi/Panvo',
+    getTitle: () => 'GitHub - qingxingLi/Panvo',
+    executeJavaScript: neverResolve,
+    executeJavaScriptInIsolatedWorld: neverResolve,
+    mainFrame: {
+      isDestroyed: () => false,
+      framesInSubtree: [],
+      executeJavaScript: async (code) => {
+        mainFrameCalls.push(String(code || ''));
+        if (String(code || '').includes('scopeSel')) {
+          return {
+            title: 'GitHub - qingxingLi/Panvo',
+            url: 'https://github.com/qingxingLi/Panvo',
+            elements: [{ domRefId: 'r1', role: 'link', tag: 'a', name: '12 stars', inViewport: true, selector: 'a', rect: { x: 10, y: 10, w: 40, h: 20 } }],
+            text: 'Panvo 12 stars',
+            scopedToModal: false,
+            modalLabel: '',
+          };
+        }
+        return { ok: true };
+      },
+    },
+  };
+
+  // 1. HUD & click/selection guard must mount immediately via mainFrame without calling suspended wc.executeJavaScript*
+  const tab = {
+    aiManaged: true,
+    aiPip: false,
+    humanTakeover: false,
+    aiOwnerClientId: 'panvo_agent',
+    aiOwnerClientName: 'Panvo AI',
+    view: { webContents: loadingWc },
+  };
+  museHud.syncMuseHudOnLoad({ store: { settings: { language: 'zh-CN' } } }, tab);
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(suspendedCalled, false, 'HUD/guard must NOT call suspended wc.executeJavaScript* while isLoading() is true');
+  assert.ok(mainFrameCalls.some(c => c.includes('__panvo_muse_hud')), 'HUD must inject via mainFrame while page isLoading()');
+  assert.ok(mainFrameCalls.some(c => c.includes('panvoAiBlockInput')), 'guard must sync cross-world dataset flag via mainFrame');
+
+  // 2. captureAxSnapshot(dom-fast) must complete immediately via mainFrame instead of timing out at 60s/131s
+  const snap = await mcpAx.captureAxSnapshot(loadingWc, null, { selector: 'main' });
+  assert.equal(suspendedCalled, false, 'captureAxSnapshot must NOT call suspended wc.executeJavaScript while isLoading() is true');
+  assert.equal(snap.elements.length, 1);
+  assert.equal(snap.elements[0].name, '12 stars');
+
+  // 3. panvo-agent.js runSafePageScript must also route to mainFrame when isLoading() is true
+  const agentSrc = fs.readFileSync(path.join(__dirname, '../src/main/panvo-agent.js'), 'utf8');
+  assert.ok(agentSrc.includes("const useMainFrame = (typeof wc.isLoading === 'function' && wc.isLoading() && canMainFrame)"), 'runSafePageScript must use mainFrame.executeJavaScript when wc.isLoading() is true');
+}));

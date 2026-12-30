@@ -1694,7 +1694,16 @@ function initPanvoAgent(ctx) {
         const timeoutMs = Math.min(15000, Math.max(500, Number(args.timeoutMs) || 5000));
         let timer = null;
         try {
-          const execPromise = wc.executeJavaScript(buildSafeScriptWrapper(check.code), true);
+          const wrappedCode = buildSafeScriptWrapper(check.code);
+          const mf = wc.mainFrame;
+          const canMainFrame = mf
+            && typeof mf.executeJavaScript === 'function'
+            && !(typeof mf.isDestroyed === 'function' && mf.isDestroyed());
+          const useMainFrame = (typeof wc.isLoading === 'function' && wc.isLoading() && canMainFrame)
+            || (typeof wc.executeJavaScript !== 'function' && canMainFrame);
+          const execPromise = useMainFrame
+            ? mf.executeJavaScript(wrappedCode, true)
+            : wc.executeJavaScript(wrappedCode, true);
           const timeoutPromise = new Promise((_, reject) => {
             timer = setTimeout(() => reject(new Error(`SCRIPT_TIMEOUT: exceeded ${timeoutMs}ms`)), timeoutMs);
             if (timer.unref) timer.unref();
@@ -2262,7 +2271,10 @@ function initPanvoAgent(ctx) {
       if (!fwc || fwc.isDestroyed?.()) continue;
       let pageText = '';
       try {
-        pageText = String(await fwc.executeJavaScript(`String(document.body?.innerText || "").slice(0, ${maxChars})`, true) || '');
+        const mf = fwc.mainFrame;
+        const useMf = typeof fwc.isLoading === 'function' && fwc.isLoading() && mf && typeof mf.executeJavaScript === 'function' && !(typeof mf.isDestroyed === 'function' && mf.isDestroyed());
+        const js = `String(document.body?.innerText || "").slice(0, ${maxChars})`;
+        pageText = String(await (useMf ? mf.executeJavaScript(js, true) : fwc.executeJavaScript(js, true)) || '');
       } catch (err) {
         logger.warn('agent', 'feed-pages innerText read failed', { winId: item.winId, error: String(err?.message || err).slice(0, 160) });
       }
@@ -2305,7 +2317,10 @@ function initPanvoAgent(ctx) {
     const pageTitle = String(fwc.getTitle?.() || targetEntry.title || pageUrl);
     let pageText = '';
     try {
-      pageText = String(await fwc.executeJavaScript('String(document.body?.innerText || "").slice(0, 12000)', true) || '');
+      const mf = fwc.mainFrame;
+      const useMf = typeof fwc.isLoading === 'function' && fwc.isLoading() && mf && typeof mf.executeJavaScript === 'function' && !(typeof mf.isDestroyed === 'function' && mf.isDestroyed());
+      const js = 'String(document.body?.innerText || "").slice(0, 12000)';
+      pageText = String(await (useMf ? mf.executeJavaScript(js, true) : fwc.executeJavaScript(js, true)) || '');
     } catch (err) {
       logger.warn('agent', 'feed-current-page innerText read failed', { winId: targetItem.winId, error: String(err?.message || err).slice(0, 160) });
     }
