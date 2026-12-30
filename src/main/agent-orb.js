@@ -692,6 +692,10 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
   }
 
   function hidePanelWithAnim(nextEnabled) {
+    if (!panelVisible && hidePanelTimer) {
+      enabled = nextEnabled;
+      return;
+    }
     const wasVisible = panelVisible;
     enabled = nextEnabled;
     panelVisible = false;
