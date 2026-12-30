@@ -75,6 +75,8 @@ function createMcpManager(deps) {
     normalizeInput,
     sendState,
     raiseSystemOverlays,
+    syncAiHudPill,
+    destroyAiHudPill,
     hasFocusedExtPopup,
     onAiAlertEvent,
   } = deps;
@@ -322,7 +324,13 @@ function createMcpManager(deps) {
   }
 
   // --- Submodules ---
-  const hudCtx = { wins, get store() { return typeof getStore === 'function' ? getStore() : null; } };
+  const hudCtx = {
+    wins,
+    get win() { return typeof getMainWin === 'function' ? getMainWin() : null; },
+    get store() { return typeof getStore === 'function' ? getStore() : null; },
+    syncAiHudPill,
+    destroyAiHudPill,
+  };
   const auth = createMcpAuth({ getConfig, getStore, saveStore, getStatus: () => getStatus() });
   const network = createMcpNetwork({
     appRef,

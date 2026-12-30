@@ -870,7 +870,7 @@ test('Regression 13: drawer windows clear stale PiP timers and never re-apply Pi
   assert.ok(wfSrc.includes("if (t._closed || !t.aiPip || t.aiLocation === 'drawer' || wc.isDestroyed()) return;"), 'win-fit.js applyAutoFit mid-flight guard must exclude drawer');
 
   const ipcSrc = fs.readFileSync(path.join(__dirname, '../src/main/ipc-windows.js'), 'utf8');
-  assert.ok(ipcSrc.includes("clearTimeout(t.fitTimer2);\n      if (t.aiLocation === 'drawer') return;"), 'ipc-windows.js win:pre-adapt must clear fitTimer2 and return early for drawer windows');
+  assert.ok(/clearTimeout\(t\.fitTimer2\);\s*if \(t\.aiLocation === 'drawer'\)[\s\S]{0,80}return;/.test(ipcSrc), 'ipc-windows.js win:pre-adapt must clear fitTimer2 and return early for drawer windows');
   assert.ok(ipcSrc.includes("if (!t._closed && t.aiPip && t.aiLocation !== 'drawer' && t.view && !t.view.webContents.isDestroyed()) {"), 'ipc-windows.js _aiPipZoomTimer must exclude drawer windows');
 });
 
@@ -1016,7 +1016,7 @@ test('Regression 16: AI window expand/collapse animations freeze overlapped fore
   const hudSrc = fs.readFileSync(path.join(__dirname, '../src/main/muse-hud.js'), 'utf8');
   assert.ok(hudSrc.includes('@media (max-width: 459px), (max-height: 299px)') && hudSrc.includes('.root { display: none !important; }'), 'muse-hud.js must hide HUD via CSS media query on PiP-sized viewports');
   assert.ok(hudSrc.includes('animation: 220ms ease-out both panvoHudEnter') && hudSrc.includes('A 16 16 0 0 0 0 1 Z'), 'muse-hud.js must use Muse-style CSS enter keyframes and tangent SVG ear fillets');
-  assert.ok(hudSrc.includes('if (t && t.aiManaged && t.visible === false) return;'), 'muse-hud.js must defer HUD injection while AI WebContentsView is hidden during expand animation');
+  assert.ok(/if \(t && t\.aiManaged && t\.visible === false\)[\s\S]{0,140}return;/.test(hudSrc), 'muse-hud.js must defer HUD injection while AI WebContentsView is hidden during expand animation');
   assert.ok(!mcpSrc.includes('withMuseHudHidden(wc, () => captureAxSnapshot'), 'mcp.js must not hide/blink HUD during captureAxSnapshot');
 
   // PiP mode must never mount HUD; win:capture must hide HUD before capturing shrink/minimize thumbnails.
@@ -1418,10 +1418,10 @@ test('Regression 22: macOS Dictation guard and deep host-window AI HUD chrome in
   assert.ok(preloadJs.includes("mcpHudAction: (winId, action) => ipcRenderer.invoke('mcp:hud-action', winId, action)"), 'preload.js must expose mcpHudAction');
   assert.ok(winMainJs.includes('t._triggerHudAction = (act) => {'), 'windows.js must bind t._triggerHudAction');
 
-  // 3. Renderer host chrome & CSS wiring
+  // 3. Renderer host chrome & CSS wiring (Plan A+: host border + native floating pill)
   assert.ok(appJs.includes("if(d.type==='ai-hud-state')") && appJs.includes('updateAiHostHud('), 'renderer/app.js must route ai-hud-state to updateAiHostHud');
-  assert.ok(winRenJs.includes('class="ai-host-hud"') && winRenJs.includes('function updateAiHostHud(') && winRenJs.includes('api.mcpHudAction('), 'renderer/windows.js must render and wire .ai-host-hud');
-  assert.ok(dockCss.includes('.win.is-ai.ai-hud-operating:not(.ai-pip)') && dockCss.includes('.ai-host-hud'), 'windows-dock.css must style host AI border and .ai-host-hud');
+  assert.ok(winRenJs.includes('function updateAiHostHud(') && !winRenJs.includes('class="ai-host-hud"'), 'renderer/windows.js must drive host border via updateAiHostHud without titlebar .ai-host-hud');
+  assert.ok(dockCss.includes('.win.is-ai.ai-hud-operating:not(.ai-pip):not(.in-drawer)') && !dockCss.includes('.ai-host-hud{'), 'windows-dock.css must style expanded-only host AI border without .ai-host-hud');
   assert.ok(hudSrc.includes('.root[data-host-chrome="1"] .frame') && hudSrc.includes('.root[data-host-chrome="1"] .bar-wrap'), 'muse-hud.js must hide guest frame and bar-wrap when hostChrome is active');
 
   // 4. Behavioral test: muse-hud emits ai-hud-state and passes hostChrome:true when ctx.win & ctx.wins are present
@@ -1466,6 +1466,103 @@ test('Regression 22: macOS Dictation guard and deep host-window AI HUD chrome in
   museHud.hideMuseHud(ctx, tab);
   assert.ok(hudEvents.some(e => e.type === 'ai-hud-state' && e.winId === 501 && e.active === false && e.mode === 'idle'), 'hideMuseHud must emit idle ai-hud-state to host');
 });
+
+test('Plan A+ native floating pill: zero guest DOM in takeover, cross-world disposal, and zero-resource non-expanded gating', () => {
+  const museHud = require('../src/main/muse-hud');
+  const aiHudPill = require('../src/main/ai-hud-pill');
+  const mcpSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'mcp.js'), 'utf8');
+  const rendererWinSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'windows.js'), 'utf8');
+  const dockCssSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles', 'windows-dock.css'), 'utf8');
+
+  // Bug #1 regression: mcp.js hudCtx must forward win + syncAiHudPill + destroyAiHudPill so hostChrome is always true
+  assert.ok(mcpSrc.includes('get win() { return typeof getMainWin === \'function\' ? getMainWin() : null; }'), 'mcp.js hudCtx must expose win getter');
+  assert.ok(mcpSrc.includes('syncAiHudPill'), 'mcp.js hudCtx must expose syncAiHudPill');
+  assert.ok(mcpSrc.includes('destroyAiHudPill'), 'mcp.js hudCtx must expose destroyAiHudPill');
+
+  // Titlebar capsule and waiting-user badge must be removed; glowing borders must exclude .ai-pip and .in-drawer
+  assert.ok(!rendererWinSrc.includes('class="ai-host-hud"'), 'renderer/windows.js must not render .ai-host-hud in titlebar');
+  assert.ok(!rendererWinSrc.includes('mode-badge mb-wait'), 'renderer/windows.js must not render .mode-badge.mb-wait');
+  assert.ok(!dockCssSrc.includes('.ai-host-hud{'), 'windows-dock.css must remove .ai-host-hud styles');
+  assert.ok(!dockCssSrc.includes('.mode-badge.mb-wait'), 'windows-dock.css must remove .mode-badge.mb-wait styles');
+  assert.ok(dockCssSrc.includes('.win.is-ai.ai-hud-operating:not(.ai-pip):not(.in-drawer)'), 'operating glow must exclude .ai-pip and .in-drawer');
+  assert.ok(dockCssSrc.includes('.win.is-ai.ai-hud-takeover:not(.ai-pip):not(.in-drawer)'), 'takeover glow must exclude .ai-pip and .in-drawer');
+  assert.ok(dockCssSrc.includes('.win.is-ai.is-waiting-user:not(.ai-pip):not(.in-drawer)'), 'waiting-user glow must exclude .ai-pip and .in-drawer');
+
+  // Native pill eligibility gating (zero resource for non-expanded / hidden / background tabs)
+  const baseWin = { isDestroyed: () => false };
+  const pillState = { active: true, mode: 'operating', title: 'Panvo', sub: '正在操作', btnText: '接管' };
+  const expandedTab = { aiManaged: true, aiPip: false, aiLocation: 'desktop', visible: true, _closed: false, _closing: false, bounds: { x: 100, y: 80, width: 960, height: 640 } };
+  const mkCtx = (tabObj, extra = {}) => ({ win: baseWin, viewsHidden: false, htmlFsId: null, wins: new Map([[701, tabObj]]), ...extra });
+  assert.equal(aiHudPill.isAiHudPillEligible(mkCtx(expandedTab), 701, pillState), true);
+  assert.equal(aiHudPill.isAiHudPillEligible(mkCtx({ ...expandedTab, aiPip: true }), 701, pillState), false);
+  assert.equal(aiHudPill.isAiHudPillEligible(mkCtx({ ...expandedTab, aiLocation: 'drawer' }), 701, pillState), false);
+  assert.equal(aiHudPill.isAiHudPillEligible(mkCtx({ ...expandedTab, visible: false }), 701, pillState), false);
+  assert.equal(aiHudPill.isAiHudPillEligible(mkCtx(expandedTab, { viewsHidden: true }), 701, pillState), false);
+  assert.equal(aiHudPill.isAiHudPillEligible(mkCtx(expandedTab, { htmlFsId: 701 }), 701, pillState), false);
+  assert.equal(aiHudPill.isAiHudPillEligible(mkCtx(expandedTab), 701, { active: false }), false);
+
+  const pb = aiHudPill.computeAiHudPillBounds({ x: 100, y: 80, width: 960, height: 640 }, pillState, 300);
+  assert.ok(pb && pb.y === 82 && pb.height === 62 && pb.width === 332 && pb.x === 414, 'pill view must center horizontally at top of webpage area with shadow padding');
+
+  // Bug #2 regression: takeover with hostChrome=true must dispose in both isolated + main worlds and inject zero guest HUD DOM
+  const worldCalls = [];
+  const mainCalls = [];
+  const pillSynced = [];
+  const pillDestroyed = [];
+  const tab = {
+    id: 602,
+    aiManaged: true,
+    aiPip: false,
+    aiLocation: 'desktop',
+    visible: true,
+    aiOwnerClientId: 'panvo-agent',
+    aiOwnerClientName: 'Panvo',
+    bounds: { x: 100, y: 80, width: 960, height: 640 },
+    view: {
+      webContents: {
+        isDestroyed: () => false,
+        isLoading: () => false,
+        executeJavaScriptInIsolatedWorld: async (_w, arr) => { worldCalls.push(String(arr?.[0]?.code || '')); },
+        executeJavaScript: async (code) => { mainCalls.push(String(code || '')); },
+        mainFrame: {
+          isDestroyed: () => false,
+          executeJavaScript: async (code) => { mainCalls.push(String(code || '')); },
+          framesInSubtree: [],
+        },
+      },
+    },
+  };
+  const ctx = {
+    store: { settings: { language: 'zh-CN' } },
+    wins: new Map([[602, tab]]),
+    win: {
+      isDestroyed: () => false,
+      webContents: { isDestroyed: () => false, send: () => {} },
+    },
+    syncAiHudPill: (id, payload) => pillSynced.push({ id, payload }),
+    destroyAiHudPill: (id, opts) => pillDestroyed.push({ id, opts }),
+  };
+
+  museHud.showMuseHud(ctx, tab, { actionKey: 'click', detail: '点击按钮', watchOnly: true, holdMs: 0 });
+  assert.equal(pillSynced.length, 1);
+  assert.equal(pillSynced[0].payload.mode, 'operating');
+
+  worldCalls.length = 0;
+  mainCalls.length = 0;
+  museHud.showMuseTakeoverHud(ctx, tab, { reason: 'Panvo已暂停' });
+  assert.equal(pillSynced.length, 2);
+  assert.equal(pillSynced[1].payload.mode, 'takeover');
+  assert.ok(worldCalls.some(c => c.includes('panvoHudWatch = \'0\'')), 'takeover must dispose isolated-world HUD');
+  assert.ok(mainCalls.some(c => c.includes('panvoHudWatch = \'0\'')), 'takeover must also dispose main-world fallback HUD');
+  assert.ok(!worldCalls.some(c => c.includes('点击接管控制权')), 'takeover with hostChrome=true must never inject guest-page takeover/shield DOM');
+
+  // Drawer / PiP must destroy pill immediately
+  tab.humanTakeover = false;
+  tab.aiLocation = 'drawer';
+  museHud.showMuseHud(ctx, tab, { actionKey: 'click', holdMs: 0 });
+  assert.ok(pillDestroyed.some(d => d.id === 602 && d.opts?.clearState === true), 'drawer AI window must destroy native pill');
+});
+
 
 
 

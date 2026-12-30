@@ -640,6 +640,8 @@ app.whenReady().then(async () => {
     app, wins, getMainWin: () => ctx.win, getStore: () => ctx.store, saveStore: ctx.saveStore,
     createWin: ctx.createWin, closeWin: ctx.closeWin, normalizeInput: ctx.normalizeInput, sendState,
     raiseSystemOverlays: ctx.raiseSystemOverlays,
+    syncAiHudPill: (...a) => ctx.syncAiHudPill?.(...a),
+    destroyAiHudPill: (...a) => ctx.destroyAiHudPill?.(...a),
     hasFocusedExtPopup: () => !!ctx.hasFocusedExtPopup?.(),
     onAiAlertEvent: (payload) => {
       const handled = ctx.aiAlertOverlay?.handleMcpEvent?.(payload);

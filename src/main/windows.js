@@ -17,6 +17,7 @@ const { AUDIO_THROTTLE_GRACE_MS, isTabAudioProtected } = require('./tab-sleep');
 const { resolveDefaultFontSize } = require('./sessions');
 const { createWinModWatch } = require('./win-mod-watch');
 const { initHudOverlay, formatLinkPreviewUrl, estimateLinkPreviewWidth } = require('./hud-overlay');
+const { initAiHudPill } = require('./ai-hud-pill');
 
 const SRC_DIR = path.join(__dirname, '..');
 const CONNECT_TIMEOUT_MS = 15000;
@@ -260,6 +261,7 @@ function initWindows(ctx) {
   ctx.cancelOverlayRecycle = cancelOverlayRecycle;
   ctx.scheduleOverlayRecycle = scheduleOverlayRecycle;
   initHudOverlay(ctx);
+  initAiHudPill(ctx);
   const { ensureHudView, hideLinkPreview, updateLinkPreview, syncHudTheme, disposeHudOverlay } = ctx;
   const warnErr = (scope, action) => (err) => {
     logger.warn(scope, action, { error: String(err?.message || err || '').slice(0, 160) });
@@ -923,6 +925,7 @@ function initWindows(ctx) {
       closePopView();
       closeFindView();
       hideLinkPreview(true);
+      ctx.destroyAllAiHudPills?.({ keepState: true });
       if (ctx.edgeView) ctx.edgeView.setVisible(false);
       for (const [wid, item] of ctx.wins.entries()) {
         if (wid !== id && item.visible) { item.view.setVisible(false); item.visible = false; }
@@ -1446,6 +1449,7 @@ function initWindows(ctx) {
     const t = ctx.wins.get(id); if (!t) return;
     clearTimeout(t.autoModeTimer); clearTimeout(t.fitTimer); clearTimeout(t.fitTimer2); clearTimeout(t._authCloseTimer); clearTimeout(t._aiZoomFallbackTimer); clearTimeout(t._aiPipZoomTimer); clearTimeout(t._loadWatchTimer); clearTimeout(t._detachGatewayTimer); clearTimeout(t._bgSampleTimer); clearTimeout(t._bgSampleTimer2);
     clearMuseHudTimer(t);
+    ctx.destroyAiHudPill?.(id, { clearState: true });
     t._closed = true;
     const closedKey = t.siteKey;
     ctx.wins.delete(id);
@@ -2035,6 +2039,7 @@ function initWindows(ctx) {
       ctx.flushStoreSave();
       try { teardownCmdChannelView(); } catch {}
       for (const id of [...ctx.wins.keys()]) closeWin(id);
+      ctx.destroyAllAiHudPills?.({ clearState: true });
       disposeHudOverlay();
       if (ctx.museAlertTimer) { clearTimeout(ctx.museAlertTimer); ctx.museAlertTimer = null; }
       if (ctx.museAlertHideTimer) { clearTimeout(ctx.museAlertHideTimer); ctx.museAlertHideTimer = null; }
@@ -2324,7 +2329,7 @@ function initWindows(ctx) {
 
   function raiseSystemOverlays() {
     if (!ctx.win || ctx.win.isDestroyed()) return;
-    const overlays = [ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ...(ctx.getAgentOverlayViews?.() || []), ctx.switcherView, ctx.hudView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView].filter(Boolean);
+    const overlays = [...(ctx.getAiHudPillViews?.() || []), ctx.edgeView, ctx.findView, ctx.popView, ctx.pwdPromptView, ...(ctx.getMuseOverlayViews?.() || []), ...(ctx.getAgentOverlayViews?.() || []), ctx.switcherView, ctx.hudView, ctx.museAlertView, ctx.aiAlertView, ctx.themeSweepView].filter(Boolean);
     if (!overlays.length) return;
     const overlaySet = new Set(overlays);
     const children = ctx.win.contentView.children || [];

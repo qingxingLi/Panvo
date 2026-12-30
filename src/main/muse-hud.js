@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const HUD_ID = '__panvo_muse_hud';
 const HUD_WORLD_ID = 999;
 const DEFAULT_IDLE_MS = 6000;
+let hudGenSeq = 0;
 
 function isAiHudEligible(ctx, t) {
   if (!t || typeof t !== 'object') return false;
@@ -53,6 +54,19 @@ function execInHudWorld(wc, code) {
     return wc.executeJavaScript(code).catch(() => {});
   }
   return canUseMainFrame ? mainFrame.executeJavaScript(code).catch(() => {}) : Promise.resolve();
+}
+
+function disposeHudInAllWorlds(wc) {
+  if (!wc || wc.isDestroyed()) return Promise.resolve();
+  const code = buildDisposeHudScript();
+  const tasks = [execInHudWorld(wc, code)];
+  const mainFrame = wc.mainFrame;
+  const canUseMainFrame = mainFrame
+    && typeof mainFrame.executeJavaScript === 'function'
+    && !(typeof mainFrame.isDestroyed === 'function' && mainFrame.isDestroyed());
+  if (canUseMainFrame) tasks.push(mainFrame.executeJavaScript(code).catch(() => {}));
+  else if (typeof wc.executeJavaScript === 'function') tasks.push(wc.executeJavaScript(code).catch(() => {}));
+  return Promise.all(tasks);
 }
 
 function execInChildFrames(wc, code) {
@@ -317,6 +331,10 @@ function buildInjectScript(payload) {
     }
     const rootEl = document.documentElement || document.body;
     if (!rootEl) return;
+    if (rootEl.dataset) {
+      rootEl.dataset.panvoHudGen = String(D.gen || 0);
+      rootEl.dataset.panvoHudWatch = (D.watchOnly && D.mode !== 'takeover') ? '1' : '0';
+    }
     const store = window.__panvoHudStore || (window.__panvoHudStore = new WeakMap());
     let host = document.getElementById(ID);
     if (host && !store.has(host)) {
@@ -1034,8 +1052,14 @@ function buildInjectScript(payload) {
       };
 
       // Self-healing MutationObserver & Top-Layer Popover re-assertion
+      const isStaleWorldGen = () => Boolean(
+        document.documentElement?.dataset?.panvoHudGen
+        && state.gen
+        && document.documentElement.dataset.panvoHudGen !== String(state.gen)
+      );
       const remount = () => {
         if (state.disposed || state.hiddenForShot) return;
+        if (isStaleWorldGen()) { state.dispose(); return; }
         const target = pickMountTarget();
         if (!target) return;
         if (host.parentNode !== target) {
@@ -1047,6 +1071,7 @@ function buildInjectScript(payload) {
       let observedDocEl = null;
       const mo = new MutationObserver(() => {
         if (state.disposed || state.hiddenForShot) return;
+        if (isStaleWorldGen()) { state.dispose(); return; }
         if (!host.isConnected) remount();
         if (document.documentElement && document.documentElement !== observedDocEl) {
           observedDocEl = document.documentElement;
@@ -1060,6 +1085,7 @@ function buildInjectScript(payload) {
       }
       const onTopLayerChange = (ev) => {
         if (state.disposed || state.hiddenForShot || ev.target === host) return;
+        if (isStaleWorldGen()) { state.dispose(); return; }
         if (typeof HTMLDialogElement !== 'undefined' && ev.target instanceof HTMLDialogElement) {
           remount();
         } else if (ev.type !== 'toggle' || ev.newState === 'open') {
@@ -1096,6 +1122,7 @@ function buildInjectScript(payload) {
     root.style.setProperty('--accent', accent);
     root.style.setProperty('--outer-r', (D.outerRadius || 12) + 'px');
     state.mode = D.mode || 'operating';
+    state.gen = D.gen || 0;
     state.nonce = D.nonce || '';
     state.watchOnly = !!(D.watchOnly && D.mode !== 'takeover');
     root.dataset.mode = state.mode;
@@ -1177,6 +1204,11 @@ function buildInjectScript(payload) {
 
 function buildDisposeHudScript() {
   return `(() => {
+    const rootEl = document.documentElement;
+    if (rootEl && rootEl.dataset) {
+      rootEl.dataset.panvoHudWatch = '0';
+      rootEl.dataset.panvoHudGen = '0';
+    }
     const el = document.getElementById(${JSON.stringify(HUD_ID)});
     if (!el) return;
     const st = window.__panvoHudStore && window.__panvoHudStore.get(el);
@@ -1376,28 +1408,46 @@ function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
     try { ctx?.setMuseOrbActivity?.(detail || baseAction, holdMs > 0 ? holdMs : 7000); } catch {}
   }
 
-  if (t && t.aiPip) {
+  const winId = resolveWinId(ctx, t);
+  if (t && t.aiLocation === 'drawer' && t.aiRendering === false) {
     wc._panvoWatchShield = false;
+    ctx?.destroyAiHudPill?.(winId, { clearState: true });
     emitHostHudState(ctx, t, { active: false, mode: 'idle' });
-    execInHudWorld(wc, buildDisposeHudScript());
+    return;
+  }
+  if (t && (t.aiPip || t.aiLocation === 'drawer')) {
+    wc._panvoWatchShield = false;
+    ctx?.destroyAiHudPill?.(winId, { clearState: true });
+    emitHostHudState(ctx, t, { active: false, mode: 'idle' });
+    disposeHudInAllWorlds(wc);
     if (t.aiManaged) syncAiPipWheelGuard(t);
     return;
   }
+  const pillPayload = {
+    active: true,
+    mode: 'operating',
+    title: meta.displayName,
+    sub,
+    accent: meta.accentColor,
+    avatar: meta.avatar,
+    btnText: s.takeover,
+  };
   if ((hudHiddenDepth.get(wc) || 0) > 0) {
     hudPendingSync.set(wc, { ctx, t });
     return;
   }
-  if (t && t.aiLocation === 'drawer' && t.aiRendering === false) {
+  if (t && t.aiManaged && t.visible === false) {
+    ctx?.syncAiHudPill?.(winId, pillPayload);
     emitHostHudState(ctx, t, { active: false, mode: 'idle' });
     return;
   }
-  if (t && t.aiManaged && t.visible === false) return;
 
   const hostChrome = !(actionOrOpts && typeof actionOrOpts === 'object' && actionOrOpts.hostChrome === false)
-    && Boolean(ctx?.win && !ctx.win.isDestroyed?.() && resolveWinId(ctx, t) !== null);
+    && Boolean(ctx?.win && !ctx.win.isDestroyed?.() && winId !== null);
   const { expectedW, expectedH } = resolveExpectedHudViewport(t, actionOrOpts);
   const script = buildInjectScript({
     mode: 'operating',
+    gen: ++hudGenSeq,
     watchOnly: isWatchOnly,
     hostChrome,
     isPip: false,
@@ -1414,14 +1464,11 @@ function showMuseHud(a, b, actionOrOpts, detailOrHoldMs, maybeHoldMs) {
   });
   wc._panvoWatchShield = isWatchOnly;
   if (hostChrome) {
+    ctx?.syncAiHudPill?.(winId, pillPayload);
     emitHostHudState(ctx, t, {
       active: true,
       mode: 'operating',
-      title: meta.displayName,
-      sub,
       accent: meta.accentColor,
-      avatar: meta.avatar,
-      btnText: s.takeover,
       watchOnly: isWatchOnly,
     });
   }
@@ -1450,10 +1497,21 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
     try { ctx?.setMuseOrbActivity?.(s.inControl, 30000); } catch {}
   }
 
-  if (t && t.aiPip) {
+  const winId = resolveWinId(ctx, t);
+  const pillPayload = {
+    active: true,
+    mode: 'takeover',
+    title: s.inControl,
+    sub: pausedText,
+    accent: meta.accentColor,
+    avatar: meta.avatar,
+    btnText: s.done,
+  };
+  if (t && (t.aiPip || t.aiLocation === 'drawer')) {
     wc._panvoWatchShield = false;
+    ctx?.destroyAiHudPill?.(winId, { clearState: true });
     emitHostHudState(ctx, t, { active: false, mode: 'idle' });
-    execInHudWorld(wc, buildDisposeHudScript());
+    disposeHudInAllWorlds(wc);
     syncAiPipWheelGuard(t);
     return;
   }
@@ -1461,14 +1519,36 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
     hudPendingSync.set(wc, { ctx, t });
     return;
   }
-  if (t && t.aiManaged && t.visible === false) return;
+  if (t && t.aiManaged && t.visible === false) {
+    wc._panvoWatchShield = false;
+    ctx?.syncAiHudPill?.(winId, pillPayload);
+    emitHostHudState(ctx, t, { active: false, mode: 'idle' });
+    disposeHudInAllWorlds(wc);
+    syncAiPipWheelGuard(t);
+    return;
+  }
 
   const hostChrome = opts.hostChrome !== false
-    && Boolean(ctx?.win && !ctx.win.isDestroyed?.() && resolveWinId(ctx, t) !== null);
+    && Boolean(ctx?.win && !ctx.win.isDestroyed?.() && winId !== null);
+  wc._panvoWatchShield = false;
+  if (hostChrome) {
+    // Takeover renders purely via native floating pill + host window border; dispose all guest-page HUD DOM.
+    disposeHudInAllWorlds(wc);
+    ctx?.syncAiHudPill?.(winId, pillPayload);
+    emitHostHudState(ctx, t, {
+      active: true,
+      mode: 'takeover',
+      accent: meta.accentColor,
+      watchOnly: false,
+    });
+    syncAiPipWheelGuard(t);
+    return;
+  }
   const { expectedW, expectedH } = resolveExpectedHudViewport(t, opts);
   const script = buildInjectScript({
     mode: 'takeover',
-    hostChrome,
+    gen: ++hudGenSeq,
+    hostChrome: false,
     isPip: false,
     expectedW,
     expectedH,
@@ -1481,19 +1561,6 @@ function showMuseTakeoverHud(a, b, reasonOrOpts) {
     hintText: s.hint,
     outerRadius: 12,
   });
-  wc._panvoWatchShield = false;
-  if (hostChrome) {
-    emitHostHudState(ctx, t, {
-      active: true,
-      mode: 'takeover',
-      title: s.inControl,
-      sub: pausedText,
-      accent: meta.accentColor,
-      avatar: meta.avatar,
-      btnText: s.done,
-      watchOnly: false,
-    });
-  }
   execInHudWorld(wc, script);
   syncAiPipWheelGuard(t);
 }
@@ -1508,12 +1575,13 @@ function hideMuseHud(a, b) {
   if (isMuse) {
     try { ctx?.setMuseOrbActivity?.(''); } catch {}
   }
+  ctx?.destroyAiHudPill?.(resolveWinId(ctx, t), { clearState: true });
   emitHostHudState(ctx, t, { active: false, mode: 'idle' });
   const wc = getWebContents(t);
   if (!wc) return;
   hudPendingSync.delete(wc);
   wc._panvoWatchShield = false;
-  execInHudWorld(wc, buildDisposeHudScript());
+  disposeHudInAllWorlds(wc);
 }
 
 const PIP_SHIELD_ID = '__panvo_ai_pip_shield__';
@@ -1804,10 +1872,11 @@ function syncMuseHudOnLoad(a, b) {
   if (!isAiHudEligible(ctx, t)) return;
   if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) return;
   if (t.aiManaged) syncAiPipWheelGuard(t);
-  if (t.aiPip) {
+  if (t.aiPip || t.aiLocation === 'drawer') {
     t.view.webContents._panvoWatchShield = false;
+    ctx?.destroyAiHudPill?.(resolveWinId(ctx, t), { clearState: true });
     emitHostHudState(ctx, t, { active: false, mode: 'idle' });
-    execInHudWorld(t.view.webContents, buildDisposeHudScript());
+    disposeHudInAllWorlds(t.view.webContents);
     return;
   }
   if (t.humanTakeover) {
@@ -1842,10 +1911,11 @@ function refreshAllMuseHuds(ctx, langOverride) {
   for (const t of list) {
     if (!isAiHudEligible(ctx, t)) continue;
     if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) continue;
-    if (t.aiPip) {
+    if (t.aiPip || t.aiLocation === 'drawer') {
       t.view.webContents._panvoWatchShield = false;
+      ctx?.destroyAiHudPill?.(resolveWinId(ctx, t), { clearState: true });
       emitHostHudState(ctx, t, { active: false, mode: 'idle' });
-      execInHudWorld(t.view.webContents, buildDisposeHudScript());
+      disposeHudInAllWorlds(t.view.webContents);
       continue;
     }
     if (t.humanTakeover) {
