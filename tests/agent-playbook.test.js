@@ -299,7 +299,20 @@ test('PDCA P1 pre-flight state alignment: aborts replay on auth redirect or DOM 
 
     const exp = extractPreFlightExpectations(saved.playbook, {});
     assert.equal(exp.checkBeforeIndex, 1, 'checks right after browser_open and before first mutating step');
-    assert.deepEqual(exp.selectors, ['#runtime-menu', '#run-all-btn']);
+    assert.deepEqual(exp.selectors, ['#runtime-menu'], 'only extracts first mutating step selector, never looks ahead into modal/menu step 2');
+
+    // Step 1 with coordinate click (no selector) must NOT peek into step 2's modal selector
+    const expCoord = extractPreFlightExpectations({
+      host: 'app.example.com',
+      pathPrefix: '/app',
+      steps: [
+        { tool: 'browser_scroll', args: { dy: 200 } },
+        { tool: 'browser_click', args: { x: 100, y: 200 } },
+        { tool: 'browser_click', args: { selector: '#modal-confirm' } },
+      ],
+    }, {});
+    assert.equal(expCoord.checkBeforeIndex, 1);
+    assert.deepEqual(expCoord.selectors, [], 'must not collect downstream modal selector when first mutating step has no selector');
 
     // 1. Auth redirect: aborts before mutating clicks, returns fallbackToDynamicPlan, does NOT increment failCount
     const callsAuth = [];
@@ -311,8 +324,8 @@ test('PDCA P1 pre-flight state alignment: aborts replay on auth redirect or DOM 
       },
       preFlightCheck: async () => ({
         url: 'https://accounts.google.com/v3/signin',
-        checkedSelectors: 2,
-        missingSelectors: ['#runtime-menu', '#run-all-btn'],
+        checkedSelectors: 1,
+        missingSelectors: ['#runtime-menu'],
       }),
     });
     assert.equal(resAuth.ok, false);
@@ -332,8 +345,8 @@ test('PDCA P1 pre-flight state alignment: aborts replay on auth redirect or DOM 
       },
       preFlightCheck: async () => ({
         url: 'https://colab.research.google.com/drive/abc',
-        checkedSelectors: 2,
-        missingSelectors: ['#runtime-menu', '#run-all-btn'],
+        checkedSelectors: 1,
+        missingSelectors: ['#runtime-menu'],
       }),
     });
     assert.equal(resDrift.ok, false);
@@ -353,7 +366,7 @@ test('PDCA P1 pre-flight state alignment: aborts replay on auth redirect or DOM 
       },
       preFlightCheck: async () => ({
         url: 'https://colab.research.google.com/drive/abc',
-        checkedSelectors: 2,
+        checkedSelectors: 1,
         missingSelectors: [],
       }),
     });
@@ -362,13 +375,19 @@ test('PDCA P1 pre-flight state alignment: aborts replay on auth redirect or DOM 
     assert.deepEqual(callsOk, ['browser_open', 'browser_click', 'browser_click']);
     assert.equal(mgr.getPlaybook(saved.playbook.id).consecutiveFailures, 0);
 
-    // 4. Direct evaluatePreFlightAlignment sanity check for path mismatch
-    const pathMis = evaluatePreFlightAlignment(
-      { host: 'colab.research.google.com', pathPrefix: '/drive', selectors: [] },
-      { url: 'https://colab.research.google.com/notebooks/welcome.ipynb', checkedSelectors: 0, missingSelectors: [] }
+    // 4. Direct evaluatePreFlightAlignment edge checks: path segment boundary & pagination ?next=2
+    const pathBoundaryMis = evaluatePreFlightAlignment(
+      { host: 'example.com', pathPrefix: '/app', selectors: [] },
+      { url: 'https://example.com/application/home', checkedSelectors: 0, missingSelectors: [] }
     );
-    assert.equal(pathMis.aligned, false);
-    assert.match(pathMis.reason, /path_mismatch/);
+    assert.equal(pathBoundaryMis.aligned, false, '/app must not match /application');
+    assert.match(pathBoundaryMis.reason, /path_mismatch/);
+
+    const paginationOk = evaluatePreFlightAlignment(
+      { host: 'example.com', pathPrefix: '/app', selectors: [] },
+      { url: 'https://example.com/app/list?next=2', checkedSelectors: 0, missingSelectors: [] }
+    );
+    assert.equal(paginationOk.aligned, true, 'pagination ?next=2 must not trigger auth redirect');
   } finally {
     fs.rmSync(tmpFile, { force: true });
   }

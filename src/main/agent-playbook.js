@@ -58,33 +58,37 @@ const MUTATING_REPLAY_TOOLS = new Set([
 ]);
 
 const DEGRADE_FAILURE_THRESHOLD = 2;
-const AUTH_REDIRECT_RE = /(?:\/(?:login|signin|sign-in|auth|oauth|passport|sso)\b|[?&](?:return_?url|redirect_?uri|next)=|accounts\.google\.com|login\.microsoftonline\.com)/i;
+const AUTH_REDIRECT_RE = /(?:\/(?:login|signin|sign-in|auth|oauth|passport|sso)(?:\/|$|\?)|accounts\.google\.com|login\.microsoftonline\.com|appleid\.apple\.com|auth\.openai\.com)/i;
 
 function extractPreFlightExpectations(pb, vars = {}) {
   const selectors = [];
-  const texts = [];
   const steps = Array.isArray(pb?.steps) ? pb.steps : [];
   let firstMutatingIdx = -1;
   for (let i = 0; i < steps.length; i++) {
     const st = steps[i];
     if (!st || !st.tool) continue;
-    if (st.tool === 'browser_open' || st.tool === 'browser_navigate' || st.tool === 'browser_wait') continue;
-    if (firstMutatingIdx < 0) firstMutatingIdx = i;
+    if (st.tool === 'browser_open' || st.tool === 'browser_navigate' || st.tool === 'browser_wait' || st.tool === 'browser_scroll') continue;
+    firstMutatingIdx = i;
     const resolved = applyVarsDeep(st.args || {}, vars);
-    if (typeof resolved.selector === 'string' && resolved.selector.trim() && selectors.length < 2) {
+    if (typeof resolved.selector === 'string' && resolved.selector.trim()) {
       selectors.push(resolved.selector.trim());
-    } else if (typeof resolved.text === 'string' && st.tool === 'browser_click' && resolved.text.trim() && texts.length < 2) {
-      texts.push(resolved.text.trim());
     }
-    if (selectors.length >= 2) break;
+    // Never look ahead into subsequent steps whose elements may only exist after step[firstMutatingIdx] opens a menu/modal.
+    break;
   }
   return {
     host: String(pb?.host || '').toLowerCase(),
     pathPrefix: String(pb?.pathPrefix || ''),
     selectors,
-    texts,
     checkBeforeIndex: firstMutatingIdx >= 0 ? firstMutatingIdx : 0,
   };
+}
+
+function matchesPathSegmentPrefix(pathname, expPathPrefix) {
+  const normExp = String(expPathPrefix || '/').replace(/\/+$/, '') || '/';
+  if (normExp === '/') return true;
+  const normPath = String(pathname || '/').replace(/\/+$/, '') || '/';
+  return normPath === normExp || normPath.startsWith(normExp + '/');
 }
 
 function evaluatePreFlightAlignment(expectations, observation = {}) {
@@ -116,13 +120,14 @@ function evaluatePreFlightAlignment(expectations, observation = {}) {
         };
       }
       if (expPathPrefix && expPathPrefix !== '/') {
-        const actualPrefix = normalizePathPrefix(u.pathname || '/');
-        if (!actualPrefix.startsWith(expPathPrefix) && !(u.pathname || '/').startsWith(expPathPrefix)) {
+        const rawPath = u.pathname || '/';
+        const actualPrefix = normalizePathPrefix(rawPath);
+        if (!matchesPathSegmentPrefix(rawPath, expPathPrefix) && !matchesPathSegmentPrefix(actualPrefix, expPathPrefix)) {
           return {
             aligned: false,
             isAuthRedirect: false,
             actualUrl,
-            reason: `path_mismatch (expected ${expPathPrefix}, got ${u.pathname || '/'})`,
+            reason: `path_mismatch (expected ${expPathPrefix}, got ${rawPath})`,
           };
         }
       }
@@ -675,7 +680,6 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
             expectedHost: preFlightExp.host,
             expectedPathPrefix: preFlightExp.pathPrefix,
             selectors: preFlightExp.selectors,
-            texts: preFlightExp.texts,
           });
           if (obs && !obs.skipped) {
             const alignment = evaluatePreFlightAlignment(preFlightExp, obs);

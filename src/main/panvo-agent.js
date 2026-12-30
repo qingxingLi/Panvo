@@ -2007,8 +2007,14 @@ function initPanvoAgent(ctx) {
             if (!targetWin || targetWin.humanTakeover || !wc || wc.isDestroyed()) {
               return { skipped: true };
             }
+            if (typeof wc.isLoadingMainFrame === 'function' && wc.isLoadingMainFrame()) {
+              return { skipped: true };
+            }
             const url = typeof wc.getURL === 'function' ? String(wc.getURL() || '') : '';
-            const cleanSelectors = Array.isArray(selectors) ? selectors.filter((s) => typeof s === 'string' && s.trim()).slice(0, 2) : [];
+            if (!url || !/^https?:/i.test(url)) {
+              return { skipped: true };
+            }
+            const cleanSelectors = Array.isArray(selectors) ? selectors.filter((s) => typeof s === 'string' && s.trim()).slice(0, 1) : [];
             let missingSelectors = [];
             let checkedSelectors = 0;
             if (cleanSelectors.length > 0 && /^https?:/i.test(url)) {
