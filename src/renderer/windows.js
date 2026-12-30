@@ -222,10 +222,30 @@ function dismissAiAlertsForWin(winId){
   const escId=CSS.escape(String(winId));
   document.querySelectorAll(`.panvo-alert[data-login-win="${escId}"],.panvo-alert[data-takeover-win="${escId}"]`).forEach(el=>el.remove());
 }
+function exitFullscreenQuietly(o){
+  if(!o||!o.fullscreen||o.closing)return;
+  clearTimeout(o._ftDwell);o._ftDwell=null;
+  clearTimeout(o._fst);
+  o.fullscreen=false;
+  o.el.classList.remove('win-fs','focus-reveal');
+  o.maxed=!!o._wasMaxedBeforeFs;
+  if(o.maxed){
+    o.el.style.left='6px';o.el.style.top=WIN_TOP_MIN+'px';
+    o.el.style.width=(innerWidth-12)+'px';
+    o.el.style.height=(innerHeight-WIN_TOP_MIN-DOCK_SAFE)+'px';
+  }else if(o.prev){
+    o.el.style.left=o.prev.left;o.el.style.top=o.prev.top;
+    o.el.style.width=o.prev.width;o.el.style.height=o.prev.height;
+  }
+  o.el.classList.toggle('maxed',o.maxed);
+}
 function focusWindow(key,opts){
   const W=windows.get(key);if(!W)return;
   const wasFocused=W.el.classList.contains('focused');
   closeSearchHistory();closeEngineDropdown();
+  if(!W.fullscreen){
+    windows.forEach(o=>{if(o!==W&&o.fullscreen&&!o.closing)exitFullscreenQuietly(o);});
+  }
   bumpWinZ(W);
   windows.forEach((w,k)=>w.el.classList.toggle('focused',k===key));
   if(W.kind==='web'&&W.aiManaged&&!W.aiPip&&W.id)dismissAiAlertsForWin(W.id);
@@ -812,12 +832,7 @@ function freezeWin(W,fast=true,isResize=false){
     api.winBounds(W.id,null);
     return Promise.resolve();
   }
-  if(fast&&!isResize&&api?.platform==='win32'){
-    if(W.thumb&&!W.el.querySelector('img.thumb'))setWinThumb(W,W.thumb,false);
-    api.winBounds(W.id,null);
-    return Promise.resolve();
-  }
-  const capMs=api?.platform==='win32'?100:(fast?240:320);
+  const capMs=api?.platform==='win32'?140:(fast?240:320);
   W.freezing=Promise.race([api.capture(W.id,fast),new Promise(r=>setTimeout(()=>r(''),capMs))])
     .catch(()=>'')
     .then(async snap=>{
@@ -844,7 +859,7 @@ function unfreezeWin(W,rect){
   if(hasThumb){
     clearTimeout(W._clearThumbT);
     W._clearThumbT=setTimeout(()=>{
-      if(!W.frozen&&!W.dragging&&!W.resizing&&!W.animating)clearWinThumb(W);
+      if(!W.frozen&&!W.dragging&&!W.resizing&&!W.animating)W.el.querySelector('img.thumb')?.remove();
     },180);
   }
 }
@@ -1329,6 +1344,7 @@ function _layoutViewsNow(){
       rect:{x:r.left,y:r.top,width:r.width,height:r.height},
       winRect:{x:wr.left,y:wr.top,width:wr.width,height:wr.height},
       focusMode:!!(Wc.focusMode||Wc.fullscreen),
+      fullscreen:!!Wc.fullscreen,
       revealed:Wc.el.classList.contains('focus-reveal'),
     });return;
   }
@@ -2347,7 +2363,7 @@ function wireWebWindow(key,W){
       W._ftDwell=setTimeout(()=>{
         W._ftDwell=null;
         if((W.focusMode||W.fullscreen)&&!W.closing){W.el.classList.add('focus-reveal');layoutViews();}
-      },420);
+      },200);
     });
     ft.addEventListener('mouseleave',()=>{clearTimeout(W._ftDwell);W._ftDwell=null;});
     tb.addEventListener('mouseleave',()=>{clearTimeout(W._ftDwell);W._ftDwell=null;if((W.focusMode||W.fullscreen)&&!W.popMode&&!pill.classList.contains('open')&&!$('#green-pop')?.classList.contains('show')){W.el.classList.remove('focus-reveal');layoutViews()}});

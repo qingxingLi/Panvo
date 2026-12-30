@@ -432,7 +432,8 @@ body.dark .win.focus-mode .titlebar{
  box-shadow:0 18px 44px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.2)}
 .win.focus-mode.focus-reveal .titlebar,.win.win-fs.focus-reveal .titlebar{opacity:1;transform:none;pointer-events:auto}
 .win.focus-mode .winbody{margin:6px}
-.win.win-fs{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;z-index:310!important;border-radius:0!important;border:0!important;box-shadow:none!important}
+.win.win-fs{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;border-radius:0!important;border:0!important;box-shadow:none!important}
+.win.win-fs.focused{z-index:310!important}
 .win.win-fs .titlebar{position:absolute;top:10px;left:12px;right:12px;height:42px;z-index:30;border-radius:999px;padding:0 12px;
  background:linear-gradient(180deg,rgba(255,255,255,.88),rgba(242,245,250,.8));
  backdrop-filter:blur(22px) saturate(1.85);

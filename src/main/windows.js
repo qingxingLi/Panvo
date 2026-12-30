@@ -329,27 +329,26 @@ function initWindows(ctx) {
     }
     ctx.lastWinOrderKey = '';
     ctx.viewsHidden = false;
+    const leavingWinFs = !opts.fromLeaveWinFs && ctx.win && !ctx.win.isDestroyed() && ctx.win.isFullScreen() && !ctx.winWasFullScreenBeforeHtmlFs;
+    ctx.winWasFullScreenBeforeHtmlFs = false;
     const t = ctx.wins.get(targetId);
     if (t && t.view && !t.view.webContents.isDestroyed()) {
       try { t.view.setBorderRadius(12); } catch {}
-      if (t._preFsBounds && t._preFsBounds.width >= 100 && t._preFsBounds.height >= 80) {
+      if (!leavingWinFs && t._preFsBounds && t._preFsBounds.width >= 100 && t._preFsBounds.height >= 80) {
         try { t.view.setBounds(t._preFsBounds); } catch {}
       }
       t._preFsBounds = null;
       t.bounds = null;
       if (opts.exitDom) ctx.exitHtmlFsInView(t);
     }
-    ctx.sendMain('html-fullscreen', { id: targetId, full: false });
-    if (!opts.fromLeaveWinFs && ctx.win && !ctx.win.isDestroyed() && ctx.win.isFullScreen() && !ctx.winWasFullScreenBeforeHtmlFs) {
-      ctx.winWasFullScreenBeforeHtmlFs = false;
+    ctx.sendMain('html-fullscreen', { id: targetId, full: false, leavingWinFs: !!leavingWinFs });
+    if (leavingWinFs) {
       ctx.win.setFullScreen(false);
+      setTimeout(() => ctx.sendMain('relayout'), 120);
     } else {
-      ctx.winWasFullScreenBeforeHtmlFs = false;
+      ctx.sendMain('relayout');
+      setTimeout(() => ctx.sendMain('relayout'), 120);
     }
-    ctx.sendMain('relayout');
-    setTimeout(() => ctx.sendMain('relayout'), 80);
-    setTimeout(() => ctx.sendMain('relayout'), 260);
-    setTimeout(() => ctx.sendMain('relayout'), 600);
   }
 
 
@@ -798,7 +797,7 @@ function initWindows(ctx) {
       }
       return false;
     };
-    const handleMuseHudAction = (hudAct, hudNonce) => {
+    const handleMuseHudAction = (hudAct, hudNonce, meta = null) => {
       if (!t._museHudNonce || !hudNonce || hudNonce !== t._museHudNonce) return;
       if (hudAct === 'takeover') {
         if (t.humanTakeover) {
@@ -829,11 +828,28 @@ function initWindows(ctx) {
       if (hudAct === 'resume') {
         t.humanTakeover = false;
         t.aiReturnLocation = null;
+        const userNote = String(meta?.note || '').trim().slice(0, 1000);
         let res = null;
-        try { res = ctx.mcpManager?.resolveTakeoverByWinId?.(id, 'User completed manual action.', 'completed', { keepExpanded: true }); } catch {}
+        try {
+          res = ctx.mcpManager?.resolveTakeoverByWinId?.(
+            id,
+            userNote || 'User completed manual action.',
+            'completed',
+            { keepExpanded: true }
+          );
+        } catch {}
         try { ctx.aiAlertOverlay?.dismissForWin?.(id); } catch {}
-        if (!res?.ok && (!t.aiOwnerClientId || t.aiOwnerClientId === 'panvo_agent')) {
-          try { ctx.panvoAgent?.notifyManualTakeoverCompleted?.({ winId: id, title: t.title || '', url: t.url || '' }); } catch {}
+        // Only send a follow-up chat message on manual takeover when the user explicitly wrote a note/instruction;
+        // clicking "Done" with an empty input hands back control silently without burning tokens.
+        if (!res?.ok && userNote && (!t.aiOwnerClientId || t.aiOwnerClientId === 'panvo_agent')) {
+          try {
+            ctx.panvoAgent?.notifyManualTakeoverCompleted?.({
+              winId: id,
+              title: t.title || '',
+              url: t.url || '',
+              note: userNote,
+            });
+          } catch {}
         }
         if (ctx.win && !ctx.win.isDestroyed()) {
           if (!res?.ok) {
@@ -851,9 +867,9 @@ function initWindows(ctx) {
         try { t.view?.setBorderRadius?.(t.aiPip ? 11 : 12); } catch {}
       }
     };
-    t._triggerHudAction = (act) => {
+    t._triggerHudAction = (act, meta = null) => {
       if (!t._museHudNonce) t._museHudNonce = crypto.randomBytes(16).toString('hex');
-      handleMuseHudAction(String(act || ''), t._museHudNonce);
+      handleMuseHudAction(String(act || ''), t._museHudNonce, meta);
       return { ok: true };
     };
 
@@ -1803,6 +1819,12 @@ function initWindows(ctx) {
     if (ctx.htmlFsId === id && k === 'escape') {
       setTimeout(() => checkHtmlFsAlive(id, true), 180);
     }
+    if (!ctx.htmlFsId && ctx.edgeTarget?.fullscreen && ctx.edgeTarget.id === id && k === 'escape' && !input.shift && !input.alt && !input.meta && !input.control) {
+      return act(() => ctx.win.webContents.send('menu-action', 'exit-fullscreen'));
+    }
+    if (k === 'f11' && !input.shift && !input.alt && !input.meta && !input.control) {
+      return act(() => ctx.win.webContents.send('menu-action', 'toggle-fullscreen'));
+    }
     if ((ctx.switcherArmed || ctx.switcherVisible) && (k === 'enter' || k === ' ')) return act(() => { stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win.webContents.send('menu-action', 'switch-win-commit'); });
     if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowright') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-next'));
     if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'arrowleft') return act(() => ctx.win.webContents.send('menu-action', 'switch-win-prev'));
@@ -2093,6 +2115,7 @@ function initWindows(ctx) {
       }
       if (input.type !== 'keyDown') return;
       const k = (input.key || '').toLowerCase();
+      if (k === 'f11' && !input.shift && !input.alt && !input.meta && !input.control) { e.preventDefault(); ctx.win.webContents.send('menu-action', 'toggle-fullscreen'); return; }
       if (isMuseDrawerShortcut(input)) { e.preventDefault(); toggleExtDrawer(); return; }
       if (ctx.handleExtInAppShortcut?.(input, ctx.focusedId)) { e.preventDefault(); return; }
       if ((ctx.switcherArmed || ctx.switcherVisible) && k === 'escape') { e.preventDefault(); stopSwitcherModWatch(); ctx.switcherArmed = false; ctx.win.webContents.send('menu-action', 'switch-win-cancel'); return; }
@@ -2560,12 +2583,16 @@ function initWindows(ctx) {
       const x = p.x - cb.x, y = p.y - cb.y;
       if (needFocusTop) {
         const wr = ctx.edgeTarget.winRect;
-        const inX = x >= wr.x && x <= wr.x + wr.width;
-        const nearTop = inX && y >= wr.y - 4 && y <= wr.y + 18;
-        const inBar = inX && y >= wr.y - 4 && y <= wr.y + 60;
+        const winPadX = process.platform === 'win32' ? 6 : 0;
+        const topMin = process.platform === 'win32' ? -12 : -4;
+        const topMax = process.platform === 'win32' ? 28 : 18;
+        const dwellMs = 200;
+        const inX = x >= wr.x - winPadX && x <= wr.x + wr.width + winPadX;
+        const nearTop = inX && y >= wr.y + topMin && y <= wr.y + topMax;
+        const inBar = inX && y >= wr.y + topMin && y <= wr.y + 64;
         if (nearTop && !ctx.edgeTarget._revealed) {
           if (!ctx.edgeTarget._topHoverAt) ctx.edgeTarget._topHoverAt = Date.now();
-          if (Date.now() - ctx.edgeTarget._topHoverAt >= 420) {
+          if (Date.now() - ctx.edgeTarget._topHoverAt >= dwellMs) {
             ctx.edgeTarget._revealed = true;
             ctx.win.webContents.send('focus-reveal', { id: ctx.edgeTarget.id, show: true });
           }

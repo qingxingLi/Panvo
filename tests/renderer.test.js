@@ -211,7 +211,7 @@ test('windows: Windows animation optimizations (WAAPI open & FLIP rect, capture 
 
   // 3. Capture timeout tuned on win32 + fresh thumb reuse in minimize/fullscreen/focus/freeze
   assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?50:110"), 'minimizeWindow tunes win32 capture timeout');
-  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?100:(fast?240:320)"), 'freezeWin tunes win32 capture timeout');
+  assert.ok(winRenSrc.includes("const capMs=api?.platform==='win32'?140:(fast?240:320)"), 'freezeWin tunes win32 capture timeout');
 
   // 4. platform-win class & Windows backdrop-filter relief during animating/dragging/resizing
   assert.ok(appSrc.includes("if(api?.platform==='win32')document.body.classList.add('platform-win')"), 'app.js adds platform-win body class');
@@ -811,5 +811,108 @@ test('windows: _layoutViewsNow freezes web views overlapped by open context subm
   assert.ok(buildBody.includes('if(closed)layoutViews();'), 'closing sibling submenus refreshes view layout');
   assert.ok(buildBody.includes("sub.classList.add('show');layoutViews();"), 'opening submenu refreshes view layout');
   assert.ok(buildBody.includes("sub.classList.remove('show');layoutViews();"), 'closing submenu on pointerleave refreshes view layout');
+});
+
+test('windows: Windows fullscreen focus escape, F11/Esc shortcuts, top-edge dwell, hover freeze capture, and HTML5 video exit guard', () => {
+  const vm = require('node:vm');
+  const cssSrc = fs.readFileSync(path.join(__dirname, '../src/styles/windows-dock.css'), 'utf8');
+  const winRenSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  const winMainSrc = fs.readFileSync(path.join(__dirname, '../src/main/windows.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+
+  // 1. Fullscreen z-index only elevates the focused fullscreen window so system windows/tray aren't buried
+  assert.ok(cssSrc.includes('.win.win-fs.focused{z-index:310!important}'), 'CSS scopes z-index:310 to .win.win-fs.focused');
+  assert.ok(!cssSrc.includes('.win.win-fs{position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;border-radius:0!important;z-index:310!important}'), 'unfocused .win.win-fs no longer forces z-index:310');
+
+  // Behavioral check: focusing a non-fullscreen window cleanly exits fullscreen on other windows
+  const eqStart = winRenSrc.indexOf('function exitFullscreenQuietly(');
+  const fwEnd = winRenSrc.indexOf('\nfunction togglePinWindow(', eqStart);
+  assert.ok(eqStart > 0 && fwEnd > eqStart, 'exitFullscreenQuietly and focusWindow found');
+  const makeEl = (classes = []) => {
+    const set = new Set(classes);
+    return {
+      style: { left: '0px', top: '0px', width: '100vw', height: '100vh', zIndex: '310' },
+      classList: {
+        add: (...cs) => cs.forEach(c => set.add(c)),
+        remove: (...cs) => cs.forEach(c => set.delete(c)),
+        contains: c => set.has(c),
+        toggle: (c, f) => (f ? set.add(c) : set.delete(c)),
+      },
+      querySelector: () => null,
+    };
+  };
+  const fsWin = {
+    key: 'w_fs', id: 1, kind: 'web', fullscreen: true, closing: false,
+    prev: { left: '100px', top: '80px', width: '960px', height: '640px' },
+    el: makeEl(['win', 'win-fs', 'focused']),
+  };
+  const sysWin = {
+    key: 'sys:settings', id: null, kind: 'dom', fullscreen: false, closing: false,
+    el: makeEl(['win']),
+  };
+  let layoutCalls = 0;
+  let focusWinArg = null;
+  const fwCtx = vm.createContext({
+    windows: new Map([['w_fs', fsWin], ['sys:settings', sysWin]]),
+    WIN_TOP_MIN: 36,
+    DOCK_SAFE: 88,
+    innerWidth: 1920,
+    innerHeight: 1080,
+    _layoutViewsRaf: 0,
+    window: {},
+    clearTimeout,
+    cancelAnimationFrame: () => {},
+    closeSearchHistory: () => {},
+    closeEngineDropdown: () => {},
+    bumpWinZ: (w) => { w.el.style.zIndex = '40'; },
+    dismissAiAlertsForWin: () => {},
+    _layoutViewsNow: () => { layoutCalls++; },
+    api: { focusWin: (id) => { focusWinArg = id; } },
+  });
+  vm.runInContext(winRenSrc.slice(eqStart, fwEnd) + "\nfocusWindow('sys:settings');", fwCtx);
+  assert.equal(fsWin.fullscreen, false, 'fullscreen window exits fullscreen when another window is focused');
+  assert.equal(fsWin.el.style.left, '100px', 'exited fullscreen window restores prev.left');
+  assert.equal(fsWin.el.style.top, '80px', 'exited fullscreen window restores prev.top');
+  assert.equal(fsWin.el.classList.contains('win-fs'), false, 'win-fs class removed on quiet fullscreen exit');
+  assert.equal(sysWin.el.classList.contains('focused'), true, 'target system window receives focus');
+  assert.equal(layoutCalls, 1, 'focusWindow triggers _layoutViewsNow');
+  assert.equal(focusWinArg, 0, 'dom window focus clears native webview focus via api.focusWin(0)');
+
+  // 2. Windows freezeWin captures webpage thumbnail instead of skipping to blank box, and unfreezeWin keeps W.thumb cache
+  const freezeStart = winRenSrc.indexOf('function freezeWin(');
+  const freezeEnd = winRenSrc.indexOf('\nfunction unfreezeWin(', freezeStart);
+  const unfreezeEnd = winRenSrc.indexOf('\nfunction dragWindow(', freezeEnd);
+  assert.ok(freezeStart > 0 && freezeEnd > freezeStart && unfreezeEnd > freezeEnd, 'freezeWin and unfreezeWin found');
+  const freezeBody = winRenSrc.slice(freezeStart, freezeEnd);
+  const unfreezeBody = winRenSrc.slice(freezeEnd, unfreezeEnd);
+  assert.ok(!freezeBody.includes("if(api?.platform==='win32'&&!isResize){api.winBounds(W.id,null);return;}"), 'freezeWin no longer skips capture on Windows');
+  assert.ok(!unfreezeBody.includes("W.thumb=''"), 'unfreezeWin preserves W.thumb cache for instant popover reuse');
+
+  // 3. F11 & Escape shortcuts for Panvo fullscreen in main + renderer + edgeTarget.fullscreen flag
+  assert.ok(winRenSrc.includes('fullscreen:!!Wc.fullscreen'), '_layoutViewsNow forwards fullscreen flag in edgeTarget');
+  assert.ok(winMainSrc.includes("ctx.edgeTarget?.fullscreen && ctx.edgeTarget.id === id") && winMainSrc.includes("ctx.win.webContents.send('menu-action', 'exit-fullscreen')"), 'main handleShortcut exits Panvo fullscreen on Escape');
+  assert.ok(winMainSrc.includes("k === 'f11'") && winMainSrc.includes("ctx.win.webContents.send('menu-action', 'toggle-fullscreen')"), 'main forwards F11 to toggle-fullscreen');
+  assert.ok(appSrc.includes("else if(a==='toggle-fullscreen')") && appSrc.includes("else if(a==='exit-fullscreen')"), 'renderer handles toggle-fullscreen and exit-fullscreen menu actions');
+  assert.ok(appSrc.includes("if(!e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&k==='f11')"), 'renderer keydown handles F11 fullscreen toggle');
+
+  // 4. Windows top-edge hover reveal widened hit zone and 200ms dwell
+  const edgeStart = winMainSrc.indexOf('function startEdgeGuideLoop(');
+  assert.ok(edgeStart > 0, 'startEdgeGuideLoop found');
+  const edgeBody = winMainSrc.slice(edgeStart, edgeStart + 2500);
+  assert.ok(edgeBody.includes("const topMin = process.platform === 'win32' ? -12 : -4;"), 'Windows top-edge hit zone tolerates negative maximized top offset');
+  assert.ok(edgeBody.includes("const topMax = process.platform === 'win32' ? 28 : 18;"), 'Windows top-edge hit zone widens top trigger band to 28px');
+  assert.ok(edgeBody.includes('const dwellMs = 200;'), 'top-edge reveal dwell shortened to 200ms');
+  assert.ok(winRenSrc.includes('},200);'), '.focus-trigger dwell shortened to 200ms');
+
+  // 5. HTML5 video fullscreen exit avoids white flash & redundant relayout fight
+  const exitFsStart = winMainSrc.indexOf('function exitHtmlFullscreen(');
+  assert.ok(exitFsStart > 0, 'exitHtmlFullscreen found');
+  const exitFsBody = winMainSrc.slice(exitFsStart, exitFsStart + 2000);
+  const sendIdx = exitFsBody.indexOf("ctx.sendMain('html-fullscreen', { id: targetId, full: false, leavingWinFs: !!leavingWinFs })");
+  const setFsIdx = exitFsBody.indexOf('ctx.win.setFullScreen(false)');
+  assert.ok(sendIdx > 0 && setFsIdx > sendIdx, 'exitHtmlFullscreen notifies renderer before calling setFullScreen(false)');
+  assert.ok(exitFsBody.includes('if (leavingWinFs) {'), 'exitHtmlFullscreen separates native fullscreen exit from normal relayout');
+  assert.ok(appSrc.includes('let htmlFsExitGuardUntil=0;') && appSrc.includes('htmlFsExitGuardUntil=Date.now()+700;'), 'renderer arms 700ms htmlFsExitGuardUntil on video fullscreen exit');
+  assert.ok(appSrc.includes("const inHtmlFs=[...windows.values()].some(w=>w.el?.classList?.contains('html-fs'))||Date.now()<htmlFsExitGuardUntil;"), 'onAppResize skips body.resizing & viewsHidden(true) during video fullscreen exit transition');
 });
 
