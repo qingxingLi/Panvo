@@ -50,8 +50,9 @@
     const btn=getBtnEl();
     if(!btn)return;
     const list=getAiWindowsList();
-    const drawerCount=list.filter(({w})=>w.aiLocation==='drawer').length;
-    const waitingCount=list.filter(({w})=>w.aiWaitingUser||pendingTakeoverWins.has(w.id)).length;
+    const drawerList=list.filter(({w})=>w.aiLocation==='drawer');
+    const drawerCount=drawerList.length;
+    const waitingCount=drawerList.filter(({w})=>w.aiWaitingUser||pendingTakeoverWins.has(w.id)).length;
     let badge=btn.querySelector('.at-ai-badge');
     if(!badge){
       badge=document.createElement('span');

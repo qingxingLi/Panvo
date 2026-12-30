@@ -7,10 +7,11 @@ const { WebContentsView, nativeTheme } = require('electron');
 
 const SRC_DIR = path.join(__dirname, '..');
 const LOCALES_DIR = path.join(SRC_DIR, 'locales');
-const PANEL_W = 384;
-const MAX_CARDS = 3;
-const TOP_MARGIN = 52;
-const RIGHT_MARGIN = 16;
+const PANEL_W = 368;
+const MAX_CARDS = 4;
+const TOP_MARGIN = 48;
+const RIGHT_MARGIN = 14;
+const NOTICE_AUTO_HIDE_MS = 8500;
 
 const localeCache = new Map();
 function loadLocale(lang) {
@@ -80,25 +81,30 @@ function buildOverlayHTML() {
   }
   .card {
     position: relative;
-    border-radius: 20px;
-    padding: 14px 15px 13px;
-    background: ${isWin ? 'rgba(255, 255, 255, 0.96)' : 'linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(246, 248, 252, 0.86))'};
+    border-radius: 18px;
+    padding: 12px 13px 11px;
+    background: ${isWin ? 'rgba(255, 255, 255, 0.96)' : 'linear-gradient(180deg, rgba(255, 255, 255, 0.93), rgba(246, 248, 252, 0.88))'};
     ${isWin ? '' : 'backdrop-filter: blur(32px) saturate(190%);\n    -webkit-backdrop-filter: blur(32px) saturate(190%);'}
     border: 1px solid rgba(255, 255, 255, 0.92);
     box-shadow:
-      0 18px 46px rgba(15, 23, 42, 0.16),
-      0 3px 10px rgba(15, 23, 42, 0.06),
+      0 14px 36px rgba(15, 23, 42, 0.14),
+      0 2px 8px rgba(15, 23, 42, 0.05),
       inset 0 1px 0 rgba(255, 255, 255, 0.98),
       0 0 0 0.5px rgba(15, 23, 42, 0.08);
     color: #111114;
-    animation: cardIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    will-change: transform, opacity;
   }
+  .card.is-entering {
+    animation: cardIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .card.is-clickable { cursor: pointer; }
+  .card.is-clickable:hover { border-color: rgba(0, 122, 255, 0.28); }
   body.dark .card {
-    background: ${isWin ? 'rgba(30, 33, 42, 0.96)' : 'linear-gradient(180deg, rgba(42, 46, 58, 0.90), rgba(28, 31, 40, 0.86))'};
+    background: ${isWin ? 'rgba(30, 33, 42, 0.96)' : 'linear-gradient(180deg, rgba(42, 46, 58, 0.92), rgba(28, 31, 40, 0.88))'};
     border-color: rgba(255, 255, 255, 0.13);
     box-shadow:
-      0 20px 52px rgba(0, 0, 0, 0.55),
-      0 3px 12px rgba(0, 0, 0, 0.30),
+      0 16px 42px rgba(0, 0, 0, 0.52),
+      0 2px 10px rgba(0, 0, 0, 0.28),
       inset 0 1px 0 rgba(255, 255, 255, 0.16),
       0 0 0 0.5px rgba(0, 0, 0, 0.45);
     color: #f4f6fa;
@@ -106,38 +112,41 @@ function buildOverlayHTML() {
   .card.is-danger {
     border-color: rgba(229, 72, 77, 0.34);
     box-shadow:
-      0 18px 46px rgba(229, 72, 77, 0.12),
-      0 3px 10px rgba(15, 23, 42, 0.06),
+      0 14px 36px rgba(229, 72, 77, 0.12),
+      0 2px 8px rgba(15, 23, 42, 0.05),
       inset 0 1px 0 rgba(255, 255, 255, 0.96),
       0 0 0 0.5px rgba(229, 72, 77, 0.22);
   }
   body.dark .card.is-danger {
     border-color: rgba(248, 113, 113, 0.38);
     box-shadow:
-      0 20px 52px rgba(0, 0, 0, 0.56),
+      0 16px 42px rgba(0, 0, 0, 0.54),
       0 0 0 0.5px rgba(248, 113, 113, 0.28),
       inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   @keyframes cardIn {
-    from { opacity: 0; transform: translate3d(14px, -4px, 0) scale(0.97); }
+    from { opacity: 0; transform: translate3d(0, -14px, 0) scale(0.96); }
     to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
   }
   .top {
     display: flex;
     align-items: flex-start;
-    gap: 11px;
+    gap: 10px;
   }
+  .top.can-reveal { cursor: pointer; }
   .ic {
     width: 34px;
     height: 34px;
-    border-radius: 11px;
+    border-radius: 10px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: center;
+    overflow: hidden;
     border: 1px solid rgba(255, 255, 255, 0.72);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 2px 6px rgba(15, 23, 42, 0.06);
   }
+  .ic img { width: 100%; height: 100%; object-fit: cover; display: block; }
   body.dark .ic {
     border-color: rgba(255, 255, 255, 0.12);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
@@ -148,11 +157,32 @@ function buildOverlayHTML() {
   .ic.exec   { background: rgba(0, 122, 255, 0.11); color: #007aff; }
   .ic.take   { background: rgba(14, 165, 233, 0.12); color: #0284c7; }
   .ic.login  { background: rgba(245, 158, 11, 0.14); color: #d97706; }
+  .ic.notice { background: rgba(16, 185, 129, 0.12); color: #059669; }
   body.dark .ic.danger { background: rgba(248, 113, 113, 0.20); color: #fca5a5; }
   body.dark .ic.eval   { background: rgba(129, 140, 248, 0.20); color: #a5b4fc; }
   body.dark .ic.tool, body.dark .ic.exec { background: rgba(10, 132, 255, 0.22); color: #60a5fa; }
   body.dark .ic.take   { background: rgba(56, 189, 248, 0.20); color: #7dd3fc; }
   body.dark .ic.login  { background: rgba(251, 191, 36, 0.20); color: #fcd34d; }
+  body.dark .ic.notice { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; }
+  .card-close {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: rgba(17, 17, 20, 0.42);
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    font-size: 14px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .card-close:hover { background: rgba(17, 17, 20, 0.08); color: rgba(17, 17, 20, 0.78); }
+  body.dark .card-close { color: rgba(244, 246, 250, 0.48); }
+  body.dark .card-close:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
   .txt {
     flex: 1;
     min-width: 0;
@@ -221,12 +251,12 @@ function buildOverlayHTML() {
   }
   body.dark .loc { color: rgba(244, 246, 250, 0.48); }
   .body {
-    margin-top: 4px;
+    margin-top: 3px;
     font-size: 12px;
-    line-height: 1.45;
-    color: rgba(17, 17, 20, 0.70);
+    line-height: 1.42;
+    color: rgba(17, 17, 20, 0.68);
     display: -webkit-box;
-    -webkit-line-clamp: 3;
+    -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
     word-break: break-word;
@@ -334,6 +364,7 @@ function buildOverlayHTML() {
     tool: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
     take: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M9 15h6"/></svg>',
     login: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+    notice: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>',
   };
   function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -341,59 +372,149 @@ function buildOverlayHTML() {
   function sendAction(params) {
     try { console.info('__PANVO_AI_ALERT__:' + JSON.stringify({ kind: 'act', ...params })); } catch {}
   }
+  function sendHover(hovering) {
+    try { console.info('__PANVO_AI_ALERT__:' + JSON.stringify({ kind: 'hover', hovering: !!hovering })); } catch {}
+  }
   function reportHeight() {
     const el = document.getElementById('stack');
     const h = el ? Math.ceil(el.getBoundingClientRect().height) : 0;
     try { console.info('__PANVO_AI_ALERT__:' + JSON.stringify({ kind: 'resize', h: Math.max(0, h) })); } catch {}
   }
+  const stackEl = document.getElementById('stack');
+  if (stackEl) {
+    stackEl.addEventListener('mouseenter', () => sendHover(true));
+    stackEl.addEventListener('mouseleave', () => sendHover(false));
+  }
+  function buildCardInner(it) {
+    const btns = (it.buttons || []).map((b, idx) =>
+      '<button type="button" class="btn ' + esc(b.variant || '') + '" data-card="' + esc(it.key) + '" data-idx="' + idx + '">' + esc(b.label) + '</button>'
+    ).join('');
+    const badgesHtml = '<span class="badges">'
+      + (it.riskBadge ? '<span class="badge is-risk">' + esc(it.riskBadge) + '</span>' : '')
+      + (it.badge ? '<span class="badge">' + esc(it.badge) + '</span>' : '')
+      + (it.closable ? '<button type="button" class="card-close" data-close="' + esc(it.key) + '" aria-label="Close">×</button>' : '')
+      + '</span>';
+    const iconHtml = it.avatar
+      ? '<img src="' + esc(it.avatar) + '" alt="">'
+      : (ICONS[it.icon] || ICONS.tool);
+    const codeHtml = it.code ? '<pre class="code">' + esc(it.code) + '</pre>' : '';
+    const bodyHtml = it.body ? '<div class="body' + (it.bodyTone === 'risk' ? ' is-risk-note' : '') + '">' + esc(it.body) + '</div>' : '';
+    const canReveal = !!(it.winId != null && it.kind !== 'notice');
+    return '<div class="top' + (canReveal ? ' can-reveal' : '') + '" data-reveal="' + (canReveal ? esc(it.key) : '') + '">'
+      + '<div class="ic ' + esc(it.icon || 'tool') + '">' + iconHtml + '</div>'
+      + '<div class="txt">'
+      + '<div class="meta"><span>' + esc(it.site || '') + '</span>' + badgesHtml + '</div>'
+      + '<div class="title" title="' + esc(it.title || '') + '">' + esc(it.title || '') + '</div>'
+      + (!it.code ? bodyHtml : '')
+      + '</div></div>'
+      + codeHtml
+      + (it.code ? bodyHtml : '')
+      + (btns ? '<div class="btns">' + btns + '</div>' : '');
+  }
+  const latestItemsByKey = new Map();
   window.__renderAiAlerts = function(payload) {
     const dark = !!(payload && payload.dark);
     document.body.classList.toggle('dark', dark);
     const items = Array.isArray(payload && payload.items) ? payload.items : [];
     const stack = document.getElementById('stack');
     if (!stack) return;
-    stack.innerHTML = items.map(it => {
-      const cls = 'card' + (it.tone === 'danger' ? ' is-danger' : '');
-      const btns = (it.buttons || []).map((b, idx) =>
-        '<button type="button" class="btn ' + esc(b.variant || '') + '" data-card="' + esc(it.key) + '" data-idx="' + idx + '">' + esc(b.label) + '</button>'
-      ).join('');
-      const badgesHtml = '<span class="badges">'
-        + (it.riskBadge ? '<span class="badge is-risk">' + esc(it.riskBadge) + '</span>' : '')
-        + (it.badge ? '<span class="badge">' + esc(it.badge) + '</span>' : '')
-        + '</span>';
-      const locHtml = it.loc ? '<div class="loc" title="' + esc(it.loc) + '">' + esc(it.loc) + '</div>' : '';
-      const codeHtml = it.code ? '<pre class="code">' + esc(it.code) + '</pre>' : '';
-      const bodyHtml = it.body ? '<div class="body' + (it.bodyTone === 'risk' ? ' is-risk-note' : '') + '">' + esc(it.body) + '</div>' : '';
-      return '<div class="' + cls + '">'
-        + '<div class="top">'
-        + '<div class="ic ' + esc(it.icon || 'tool') + '">' + (ICONS[it.icon] || ICONS.tool) + '</div>'
-        + '<div class="txt">'
-        + '<div class="meta"><span>' + esc(it.site || '') + '</span>' + badgesHtml + '</div>'
-        + '<div class="title" title="' + esc(it.title || '') + '">' + esc(it.title || '') + '</div>'
-        + locHtml
-        + (!it.code ? bodyHtml : '')
-        + '</div></div>'
-        + codeHtml
-        + (it.code ? bodyHtml : '')
-        + '<div class="btns">' + btns + '</div>'
-        + '</div>';
-    }).join('');
-    stack.querySelectorAll('button[data-card]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const key = btn.getAttribute('data-card');
-        const idx = Number(btn.getAttribute('data-idx'));
-        const item = items.find(x => x.key === key);
-        const spec = item && item.buttons && item.buttons[idx];
-        if (!spec) return;
-        sendAction({
-          action: spec.action,
-          key: item.key,
-          id: item.id || '',
-          winId: item.winId != null ? String(item.winId) : '',
-          ttl: spec.ttl != null ? String(spec.ttl) : '',
-        });
-      });
+    // FLIP step 1: capture previous vertical positions of existing cards
+    const prevTops = new Map();
+    const existingNodes = new Map();
+    Array.from(stack.children).forEach(node => {
+      const k = node.getAttribute('data-key');
+      if (k) {
+        prevTops.set(k, node.getBoundingClientRect().top);
+        existingNodes.set(k, node);
+      }
     });
+    const nextKeys = new Set(items.map(it => it.key));
+    for (const [k, node] of existingNodes.entries()) {
+      if (!nextKeys.has(k)) node.remove();
+    }
+    latestItemsByKey.clear();
+    const newNodes = [];
+    items.forEach((it, idx) => {
+      latestItemsByKey.set(it.key, it);
+      let node = existingNodes.get(it.key);
+      const isNew = !node;
+      if (!node) {
+        node = document.createElement('div');
+        node.setAttribute('data-key', it.key);
+        newNodes.push(node);
+      }
+      node.className = 'card'
+        + (it.tone === 'danger' ? ' is-danger' : '')
+        + (it.kind === 'notice' ? ' is-clickable' : '')
+        + (isNew ? ' is-entering' : '');
+      const sig = JSON.stringify(it);
+      if (node.dataset.sig !== sig) {
+        node.dataset.sig = sig;
+        node.innerHTML = buildCardInner(it);
+        node.querySelectorAll('button[data-card]').forEach(btn => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const key = btn.getAttribute('data-card');
+            const bIdx = Number(btn.getAttribute('data-idx'));
+            const item = latestItemsByKey.get(key);
+            const spec = item && item.buttons && item.buttons[bIdx];
+            if (!spec) return;
+            sendAction({
+              action: spec.action,
+              key: item.key,
+              id: item.id || '',
+              winId: item.winId != null ? String(item.winId) : '',
+              ttl: spec.ttl != null ? String(spec.ttl) : '',
+              source: item.source || '',
+            });
+          });
+        });
+        const closeBtn = node.querySelector('button[data-close]');
+        if (closeBtn) {
+          closeBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const item = latestItemsByKey.get(it.key);
+            if (!item) return;
+            sendAction({ action: 'notice-close', key: item.key, source: item.source || '' });
+          });
+        }
+        const revealEl = node.querySelector('.top.can-reveal');
+        if (revealEl) {
+          revealEl.addEventListener('click', () => {
+            const item = latestItemsByKey.get(it.key);
+            if (!item || item.winId == null) return;
+            sendAction({ action: 'view-win', key: item.key, winId: String(item.winId) });
+          });
+        }
+        if (it.kind === 'notice') {
+          node.onclick = () => {
+            const item = latestItemsByKey.get(it.key);
+            if (!item) return;
+            sendAction({ action: 'notice-open', key: item.key, source: item.source || '' });
+          };
+        } else {
+          node.onclick = null;
+        }
+      }
+      const refChild = stack.children[idx] || null;
+      if (node !== refChild) stack.insertBefore(node, refChild);
+    });
+    // FLIP step 2: smoothly push older cards downward when a new card slides in at top
+    for (const [k, oldTop] of prevTops.entries()) {
+      if (!nextKeys.has(k)) continue;
+      const node = existingNodes.get(k);
+      if (!node) continue;
+      const newTop = node.getBoundingClientRect().top;
+      const dy = oldTop - newTop;
+      if (Math.abs(dy) > 1 && typeof node.animate === 'function') {
+        try {
+          node.animate(
+            [{ transform: 'translate3d(0,' + dy + 'px,0)' }, { transform: 'translate3d(0,0,0)' }],
+            { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+          );
+        } catch {}
+      }
+    }
     requestAnimationFrame(reportHeight);
   };
 </script>
@@ -404,6 +525,9 @@ function buildOverlayHTML() {
 function initAiAlertsOverlay(ctx) {
   const tr = createTranslator(() => ctx?.store?.settings?.language || ctx?.store?.settings?.lang || ctx?.store?.lang || 'zh-CN');
   const cards = [];
+  const noticeTimers = new Map();
+  let noticeSeq = 1;
+  let hovering = false;
   let ready = false;
   let lastHeight = 0;
 
@@ -446,8 +570,20 @@ function initAiAlertsOverlay(ctx) {
       try {
         const parsed = JSON.parse(msg.slice('__PANVO_AI_ALERT__:'.length));
         if (parsed.kind === 'resize') {
-          lastHeight = Math.max(0, Math.min(540, Number(parsed.h) || 0));
+          lastHeight = Math.max(0, Math.min(640, Number(parsed.h) || 0));
           positionView();
+          return;
+        }
+        if (parsed.kind === 'hover') {
+          hovering = !!parsed.hovering;
+          if (hovering) {
+            for (const tm of noticeTimers.values()) clearTimeout(tm);
+            noticeTimers.clear();
+          } else {
+            for (const c of cards) {
+              if (c.kind === 'notice' && c.autoHideMs > 0) scheduleNoticeAutoHide(c.key, Math.min(c.autoHideMs, 4500));
+            }
+          }
           return;
         }
         if (parsed.kind === 'act') {
@@ -457,6 +593,7 @@ function initAiAlertsOverlay(ctx) {
             id: parsed.id || '',
             winId: parsed.winId !== '' && parsed.winId != null ? Number(parsed.winId) : null,
             ttl: parsed.ttl !== '' && parsed.ttl != null ? Number(parsed.ttl) : null,
+            source: parsed.source || '',
           });
         }
       } catch {}
@@ -538,11 +675,36 @@ function initAiAlertsOverlay(ctx) {
     positionView();
   }
 
+  function clearNoticeTimer(key) {
+    const tm = noticeTimers.get(key);
+    if (tm) {
+      clearTimeout(tm);
+      noticeTimers.delete(key);
+    }
+  }
+
+  function scheduleNoticeAutoHide(key, delayMs = NOTICE_AUTO_HIDE_MS) {
+    clearNoticeTimer(key);
+    if (hovering) return;
+    const tm = setTimeout(() => {
+      noticeTimers.delete(key);
+      removeBy(c => c.key === key);
+    }, Math.max(1200, Number(delayMs) || NOTICE_AUTO_HIDE_MS));
+    if (tm.unref) tm.unref();
+    noticeTimers.set(key, tm);
+  }
+
   function upsertCard(card) {
     const idx = cards.findIndex(c => c.key === card.key);
     if (idx >= 0) cards.splice(idx, 1);
     cards.unshift(card);
-    if (cards.length > MAX_CARDS) cards.length = MAX_CARDS;
+    if (cards.length > MAX_CARDS) {
+      const dropped = cards.splice(MAX_CARDS);
+      for (const d of dropped) clearNoticeTimer(d.key);
+    }
+    if (card.kind === 'notice' && card.autoHideMs > 0) {
+      scheduleNoticeAutoHide(card.key, card.autoHideMs);
+    }
     ensureView();
     render();
   }
@@ -550,17 +712,33 @@ function initAiAlertsOverlay(ctx) {
   function removeBy(pred) {
     const before = cards.length;
     for (let i = cards.length - 1; i >= 0; i--) {
-      if (pred(cards[i])) cards.splice(i, 1);
+      if (pred(cards[i])) {
+        clearNoticeTimer(cards[i].key);
+        cards.splice(i, 1);
+      }
     }
     if (cards.length !== before) render();
   }
 
-  function handleCardAction({ action, key, id, winId, ttl }) {
+  function handleCardAction({ action, key, id, winId, ttl, source }) {
     const sendMain = (payload) => {
       try {
         if (ctx.win && !ctx.win.isDestroyed()) ctx.win.webContents.send('mcp-event', payload);
       } catch {}
     };
+    if (action === 'notice-close') {
+      removeBy(c => c.key === key);
+      return;
+    }
+    if (action === 'notice-open') {
+      removeBy(c => c.key === key);
+      if (source === 'agent') {
+        try { ctx.openAgentPanel?.(); } catch {}
+      } else {
+        try { ctx.toggleExtDrawer?.({ forceOpen: true }); } catch {}
+      }
+      return;
+    }
     if (action === 'view-win') {
       if (winId != null) sendMain({ type: 'ai-alert-reveal-win', winId, takeover: false });
       return;
@@ -630,6 +808,7 @@ function initAiAlertsOverlay(ctx) {
     if (!d || !d.type) return false;
     if (d.type === 'dangerous-action-requested') {
       const who = d.clientName || tr('app.ai.clientFallback');
+      const host = String(d.host || '').trim();
       upsertCard({
         key: `ap:${d.id}`,
         kind: 'danger',
@@ -638,12 +817,12 @@ function initAiAlertsOverlay(ctx) {
         tone: 'danger',
         icon: 'danger',
         site: tr('app.ai.dangerSite', { who }),
-        badge: d.winId != null ? `#${d.winId}` : '',
+        badge: host || '',
         title: d.label || d.summary || tr('app.ai.dangerTitleFallback'),
         body: d.reason || d.detail || tr('app.ai.dangerBodyFallback'),
         buttons: [
-          ...(d.winId != null ? [{ label: tr('app.ai.btnViewWin'), action: 'view-win' }] : []),
           { label: tr('app.ai.btnDeny'), action: 'ap-deny' },
+          ...(host ? [{ label: tr('app.ai.btnAllowSite'), action: 'ap-always', variant: 'soft' }] : []),
           { label: tr('app.ai.btnConfirmExec'), action: 'ap-allow', variant: 'danger' },
         ],
       });
@@ -744,7 +923,7 @@ function initAiAlertsOverlay(ctx) {
         winId: d.winId ?? null,
         icon: 'take',
         site: tr('app.ai.takeoverSite'),
-        badge: d.winId != null ? `#${d.winId}` : '',
+        badge: '',
         title: d.title || tr('app.ai.collabWin'),
         body: d.reason || tr('app.ai.takeoverBodyFallback'),
         buttons: [
@@ -763,7 +942,7 @@ function initAiAlertsOverlay(ctx) {
         winId: d.winId ?? null,
         icon: 'login',
         site: tr('app.ai.loginSite'),
-        badge: d.winId != null ? `#${d.winId}` : '',
+        badge: '',
         title: d.title || tr('app.ai.loginTitleFallback'),
         body: tr('app.ai.loginBody'),
         buttons: [
@@ -792,18 +971,56 @@ function initAiAlertsOverlay(ctx) {
     return false;
   }
 
+  function pushNotice(payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    const src = payload.source === 'agent' ? 'agent' : 'muse';
+    const isErr = payload.reason === 'error';
+    const count = Math.max(0, Number(payload.count) || 0);
+    const badge = isErr
+      ? tr('app.ai.noticeError')
+      : (payload.reason === 'task_done'
+        ? tr('app.ai.noticeDone')
+        : (count > 1 ? tr('app.ai.noticeUnreadCount', { count: Math.min(999, count) }) : tr('app.ai.noticeNewMsg')));
+    const key = payload.key || `notice:${src}:${noticeSeq++}`;
+    upsertCard({
+      key,
+      kind: 'notice',
+      source: src,
+      tone: isErr ? 'danger' : '',
+      icon: isErr ? 'danger' : 'notice',
+      avatar: typeof payload.avatar === 'string' && payload.avatar ? payload.avatar : '',
+      site: String(payload.name || payload.assistantName || 'Panvo'),
+      badge,
+      title: String(payload.title || payload.preview || badge),
+      body: payload.title && payload.preview && payload.preview !== payload.title ? String(payload.preview) : '',
+      closable: true,
+      autoHideMs: Number(payload.autoHideMs) || NOTICE_AUTO_HIDE_MS,
+      buttons: [],
+    });
+    return true;
+  }
+
+  function dismissNotices(source = null) {
+    removeBy(c => c.kind === 'notice' && (!source || c.source === source));
+  }
+
   function syncTheme() {
     if (cards.length) render();
   }
 
   function reset() {
+    for (const tm of noticeTimers.values()) clearTimeout(tm);
+    noticeTimers.clear();
     cards.length = 0;
+    hovering = false;
     lastHeight = 0;
     ready = false;
   }
 
   const api = {
     handleMcpEvent,
+    pushNotice,
+    dismissNotices,
     positionView,
     syncTheme,
     reset,

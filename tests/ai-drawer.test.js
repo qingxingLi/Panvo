@@ -1554,3 +1554,61 @@ test('Regression 22: hidden AI host window keeps PiP and drawer views at 1280x80
   assert.equal(host.isDestroyed(), true);
   assert.equal(surface.getHostWindow(), null);
 });
+
+test('Regression 23: benign submit buttons skip false-positive danger prompts, per-host always-allow persists, and alerts overlay unifies notices in macOS top-down stream', async () => {
+  const { isDangerousAction } = require('../src/main/mcp-ax');
+
+  // 1. Benign dialog submit buttons ("确定", "OK", "Save") must not trigger false-positive danger prompts
+  assert.equal(isDangerousAction('browser_click', { role: 'button', name: '确定', isSubmit: true }).dangerous, false);
+  assert.equal(isDangerousAction('browser_click', { role: 'button', name: 'OK', isSubmit: true }).dangerous, false);
+  assert.equal(isDangerousAction('browser_click', { role: 'button', name: '保存', isSubmit: true }).dangerous, false);
+  // Real high-risk keywords and explicit submit buttons still require confirmation
+  assert.equal(isDangerousAction('browser_click', { role: 'button', name: '删除', isSubmit: true }).dangerous, true);
+  assert.equal(isDangerousAction('browser_click', { role: 'button', name: '提交订单', isSubmit: true }).dangerous, true);
+
+  // 2. Per-host always-allow persists in mcp config and skips future dangerous prompts on that host
+  const env = makeDrawerTestEnv({ defaultWindowLocation: 'drawer' });
+  const ctx = { clientId: 'panvo_agent', name: 'Panvo', scopes: ['read', 'interact', 'navigate', 'admin'] };
+  const openRes = await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'browser_open', arguments: { url: `${HTTPS}docs.google.com/spreadsheets/d/123` } },
+  }, ctx);
+  const winId = JSON.parse(openRes.result.content[0].text).winId;
+
+  // Trigger a real dangerous click ("删除") on docs.google.com
+  const clickP = env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'browser_click', arguments: { winId, selector: 'button.delete' } },
+  }, ctx);
+  // Wait a tick for approval prompt to be emitted
+  await new Promise(r => setTimeout(r, 20));
+  const reqEv = env.rendererEvents.find(e => e.type === 'dangerous-action-requested');
+  assert.ok(reqEv, 'first dangerous click should emit dangerous-action-requested');
+  assert.equal(reqEv.host, 'docs.google.com');
+
+  // Approve with allow_always -> persists docs.google.com
+  const resolved = await env.mcp.resolveApproval(reqEv.id, 'allow_always');
+  assert.equal(resolved.ok, true);
+  await clickP;
+  assert.ok(env.fakeStore.settings.mcp.alwaysAllowDangerousHosts.includes('docs.google.com'));
+
+  // Subsequent dangerous click on same host proceeds without emitting another confirmation
+  const prevCount = env.rendererEvents.filter(e => e.type === 'dangerous-action-requested').length;
+  await env.mcp.handleJsonRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'browser_click', arguments: { winId, selector: 'button.delete' } },
+  }, ctx);
+  const nextCount = env.rendererEvents.filter(e => e.type === 'dangerous-action-requested').length;
+  assert.equal(nextCount, prevCount, 'subsequent click on always-allowed host must not re-prompt');
+
+  // 3. Overlay source checks: unified pushNotice, FLIP downward push, and always-allow-site button
+  const overlaySrc = fs.readFileSync(path.join(__dirname, '../src/main/ai-alerts-overlay.js'), 'utf8');
+  assert.ok(overlaySrc.includes('function pushNotice('), 'overlay must expose pushNotice for unified notification stream');
+  assert.ok(overlaySrc.includes('prevTops'), 'overlay must use FLIP prevTops to push older notifications downward');
+  assert.ok(overlaySrc.includes("tr('app.ai.btnAllowSite')"), 'dangerous alert card must offer per-site always-allow button');
+
+  // 4. Drawer toolbar badge only counts windows actually inside the drawer (never desktop PiPs)
+  const drawerSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-drawer.js'), 'utf8');
+  assert.ok(drawerSrc.includes("const drawerList=list.filter(({w})=>w.aiLocation==='drawer');"), 'toolbar badge must scope waitingCount to drawer windows');
+  assert.ok(drawerSrc.includes('const waitingCount=drawerList.filter('), 'waitingCount must only count drawer windows');
+});

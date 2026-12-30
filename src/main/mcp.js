@@ -198,6 +198,7 @@ function createMcpManager(deps) {
         idleCloseMin: 10,
         allowEval: false,
         confirmDangerousActions: true,
+        alwaysAllowDangerousHosts: [],
         toolPermissions: {},
         toolPermissionsByProfile: {},
         defaultWindowLocation: 'desktop',
@@ -214,6 +215,7 @@ function createMcpManager(deps) {
     if (cfg.idleCloseMin === undefined) { cfg.idleCloseMin = 10; saveStore(); }
     if (typeof cfg.allowEval !== 'boolean') { cfg.allowEval = false; saveStore(); }
     if (typeof cfg.confirmDangerousActions !== 'boolean') { cfg.confirmDangerousActions = true; }
+    if (!Array.isArray(cfg.alwaysAllowDangerousHosts)) { cfg.alwaysAllowDangerousHosts = []; }
     if (!cfg.toolPermissions || typeof cfg.toolPermissions !== 'object' || Array.isArray(cfg.toolPermissions)) { cfg.toolPermissions = {}; }
     if (!cfg.toolPermissionsByProfile || typeof cfg.toolPermissionsByProfile !== 'object' || Array.isArray(cfg.toolPermissionsByProfile)) { cfg.toolPermissionsByProfile = {}; }
     if (cfg.defaultWindowLocation !== 'desktop' && cfg.defaultWindowLocation !== 'drawer' && cfg.defaultWindowLocation !== 'normal') { cfg.defaultWindowLocation = 'desktop'; }
@@ -1808,10 +1810,42 @@ function createMcpManager(deps) {
     }
   }
 
+  function extractDangerousHost(wcOrUrl) {
+    try {
+      const raw = typeof wcOrUrl === 'string'
+        ? wcOrUrl
+        : (wcOrUrl && !wcOrUrl.isDestroyed?.() && typeof wcOrUrl.getURL === 'function' ? wcOrUrl.getURL() : '');
+      if (!raw || !/^https?:\/\//i.test(raw)) return '';
+      return new URL(raw).hostname.toLowerCase();
+    } catch {
+      return '';
+    }
+  }
+  function isDangerousHostAllowed(wcOrUrl) {
+    const host = extractDangerousHost(wcOrUrl);
+    if (!host) return false;
+    const list = getConfig().alwaysAllowDangerousHosts;
+    return Array.isArray(list) && list.includes(host);
+  }
+  function addAlwaysAllowDangerousHost(wcOrUrl) {
+    const host = extractDangerousHost(wcOrUrl);
+    if (!host) return '';
+    const cfg = getConfig();
+    if (!cfg.alwaysAllowDangerousHosts.includes(host)) {
+      cfg.alwaysAllowDangerousHosts.push(host);
+      saveStore();
+    }
+    return host;
+  }
+
   function createApprovalPrompt({ kind, winId, client, reason, label, toolName, taskId, profileId = '', onApproved, onAllowAlways, timeoutSec = 180 }) {
     const approvalId = 'apr_' + (approvalSeq++);
     const resolvedProfileId = String(profileId || resolveClientProfileId(client, winId) || '').trim();
     const t = wins.get(winId);
+    const approvalUrl = (t?.view?.webContents && !t.view.webContents.isDestroyed?.() && typeof t.view.webContents.getURL === 'function')
+      ? (t.view.webContents.getURL() || t?.url || '')
+      : (t?.url || '');
+    const approvalHost = extractDangerousHost(approvalUrl);
     const p = new Promise(resolve => {
       const timer = setTimeout(() => {
         pendingApprovals.delete(approvalId);
@@ -1832,6 +1866,7 @@ function createMcpManager(deps) {
         clientName: client.name,
         reason,
         label,
+        host: approvalHost,
         createdAt: Date.now(),
         onApproved,
         onAllowAlways,
@@ -1849,7 +1884,8 @@ function createMcpManager(deps) {
         clientName: client.name,
         reason,
         label,
-        url: t?.url || '',
+        url: approvalUrl,
+        host: approvalHost,
         title: t?.title || 'AI 窗口',
       });
       if (Notification.isSupported()) {
@@ -1909,7 +1945,24 @@ function createMcpManager(deps) {
         auth.grantTempEval(item.clientId, item.winId, mode, dur);
         execResult = { approved: true, mode, durationSec: mode === 'once' ? null : dur };
       } else {
-        if (item.kind === 'tool' && decision === 'allow_always') {
+        if (item.kind === 'dangerous' && decision === 'allow_always') {
+          const host = item.host || extractDangerousHost(wins.get(item.winId)?.view?.webContents || wins.get(item.winId)?.url || '');
+          if (host) {
+            addAlwaysAllowDangerousHost(`https://${host}/`);
+            const queuedSameHost = [];
+            for (const [otherId, otherItem] of pendingApprovals.entries()) {
+              if (!otherItem || otherItem.kind !== 'dangerous') continue;
+              const otherHost = otherItem.host || extractDangerousHost(wins.get(otherItem.winId)?.view?.webContents || wins.get(otherItem.winId)?.url || '');
+              if (otherHost && otherHost === host) queuedSameHost.push(otherId);
+            }
+            for (const otherId of queuedSameHost) {
+              resolveApproval(otherId, 'allow').catch(() => {});
+            }
+          }
+          if (typeof item.onAllowAlways === 'function') {
+            await item.onAllowAlways();
+          }
+        } else if (item.kind === 'tool' && decision === 'allow_always') {
           if (item.toolName) {
             grantSessionToolAllow(item.clientId, item.profileId, item.toolName);
             // 自动放行当前队列中同一客户端/身份下相同工具的并发待审弹窗
@@ -3328,7 +3381,8 @@ function createMcpManager(deps) {
 
         const danger = isDangerousAction('browser_click', targetMeta, args);
         const cfg = getConfig();
-        if (danger.dangerous && (args.requireConfirm === true || cfg.confirmDangerousActions !== false)) {
+        const hostAllowed = args.requireConfirm !== true && isDangerousHostAllowed(wc);
+        if (danger.dangerous && !hostAllowed && (args.requireConfirm === true || cfg.confirmDangerousActions !== false)) {
           const task = createTask('dangerous_confirm', {
             clientId: client.clientId,
             clientName: client.name,
@@ -3758,7 +3812,8 @@ function createMcpManager(deps) {
               throw new Error(`Step ${idx}: click requires ref, selector, query, or x/y.`);
             }
             const danger = isDangerousAction('browser_click', targetMeta, step);
-            if (danger.dangerous && (step.requireConfirm === true || cfg.confirmDangerousActions !== false)) {
+            const hostAllowed = step.requireConfirm !== true && isDangerousHostAllowed(wc);
+            if (danger.dangerous && !hostAllowed && (step.requireConfirm === true || cfg.confirmDangerousActions !== false)) {
               const doDeferredClick = async () => {
                 highlightRectBriefly(wc, rect).catch(() => {});
                 await dispatchMouseClick(wc, x, y, step.button || 'left', step.clickCount || 1, id);
@@ -4603,7 +4658,7 @@ function createMcpManager(deps) {
         const cfg = getConfig();
         const confirmDangerousStep = async (targetMeta) => {
           const danger = isDangerousAction('browser_click', targetMeta, {});
-          if (!danger.dangerous || cfg.confirmDangerousActions === false) return true;
+          if (!danger.dangerous || cfg.confirmDangerousActions === false || isDangerousHostAllowed(wc)) return true;
           const task = createTask('dangerous_confirm', {
             clientId: client.clientId,
             clientName: client.name,

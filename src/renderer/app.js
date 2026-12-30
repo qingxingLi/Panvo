@@ -1438,6 +1438,7 @@ api.onMcpEvent?.(d=>{
       if(hud&&txt&&!ew.aiRecording){hud.classList.remove('active');txt.textContent=idleHudLabel(ew);}
       syncWebWindows();
     }
+    window.panvoAiDrawer?.syncFromWindows?.();
     layoutViews();
     return;
   }

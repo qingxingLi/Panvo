@@ -2939,6 +2939,15 @@ function initWindows(ctx) {
   }
   function presentMuseAlertNow(payload) {
     if (!ctx.win || ctx.win.isDestroyed() || !payload) return false;
+    if (ctx.aiAlertOverlay && typeof ctx.aiAlertOverlay.pushNotice === 'function') {
+      if (ctx.museAlertView) {
+        try { ctx.museAlertView.setVisible(false); } catch {}
+      }
+      ctx.museAlertVisible = false;
+      ctx.lastMuseAlertPayload = payload;
+      ctx.museAlertShownAt = Date.now();
+      return ctx.aiAlertOverlay.pushNotice(payload);
+    }
     const v = ensureMuseAlertView();
     if (!v) return false;
     if (ctx.museAlertHideTimer) { clearTimeout(ctx.museAlertHideTimer); ctx.museAlertHideTimer = null; }
@@ -2964,6 +2973,7 @@ function initWindows(ctx) {
     ctx.museAlertVisible = false;
     ctx.lastMuseAlertPayload = null;
     ctx.museAlertGen = (ctx.museAlertGen || 0) + 1;
+    try { ctx.aiAlertOverlay?.dismissNotices?.(); } catch {}
     const gen = ctx.museAlertGen;
     if (!ctx.museAlertView) return;
     try {

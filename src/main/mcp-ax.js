@@ -58,11 +58,15 @@ function isDangerousAction(toolName, targetMeta = null, args = {}) {
     }
   }
   if (targetMeta?.isSubmit) {
-    return {
-      dangerous: true,
-      reason: '检测到表单提交按钮 (type="submit")',
-      label: targetMeta?.name || '提交表单',
-    };
+    const cleanLabel = String(targetMeta?.name || '').trim();
+    const isBenignDialogBtn = /^(确定|确认|好的|好|保存|应用|完成|下一步|继续|ok|done|save|apply|next|continue)$/i.test(cleanLabel);
+    if (!isBenignDialogBtn) {
+      return {
+        dangerous: true,
+        reason: '检测到表单提交按钮 (type="submit")',
+        label: cleanLabel || '提交表单',
+      };
+    }
   }
   return { dangerous: false };
 }
