@@ -1406,7 +1406,7 @@ function resizeWindow(key){
       windows.forEach(o=>{
         if(o!==W&&o.kind==='web'&&o.id&&!o.minimized&&!o.closing&&!o.frozen)freezeWin(o,false);
       });
-      let predTimer=null,lastPredW=ow,rszRaf=0,lastEv=null,curW=ow,curH=oh,curL=ox,curT=oy;
+      let predTimer=null,lastPredW=ow,lastPredH=oh,rszRaf=0,lastEv=null,curW=ow,curH=oh,curL=ox,curT=oy;
       const autoTh=Math.min(720,Math.max(460,Number(store?.settings?.autoMobileWidth)||560));
       const st0=W.kind==='web'&&W.id?winState.find(x=>x.id===W.id):null;
       const startBodyW=calcBodyBounds(W,{l:ox,t:oy,w:ow,h:oh},false).width;
@@ -1453,22 +1453,22 @@ function resizeWindow(key){
         if(W.kind==='web'&&W.id&&window._activeExtPopupWinId!=null&&String(window._activeExtPopupWinId)===String(W.id)){
           api.syncExtPopupBounds?.(W.id,calcBodyBounds(W,{l:curL,t:curT,w:curW,h:curH},false));
         }
-        if(W.kind==='web'&&W.id&&(hasE||hasW)){
+        if(W.kind==='web'&&W.id){
           const b=calcBodyBounds(W,{l:curL,t:curT,w:curW,h:curH},false);
-          const nextAutoMode=b.width<=autoTh?'mobile':(b.width>=autoTh+60?'desktop':curAutoMode);
+          const nextAutoMode=(hasE||hasW)?(b.width<=autoTh?'mobile':(b.width>=autoTh+60?'desktop':curAutoMode)):curAutoMode;
           if(nextAutoMode!==curAutoMode){
             curAutoMode=nextAutoMode;
-            lastPredW=curW;
+            lastPredW=curW;lastPredH=curH;
             clearTimeout(predTimer);
             api.winPreAdapt(W.id,b,{immediate:true,allowReload:true});
-          }else if(Math.abs(curW-lastPredW)>=24){
+          }else if(Math.abs(curW-lastPredW)>=24||Math.abs(curH-lastPredH)>=32){
             clearTimeout(predTimer);
             predTimer=setTimeout(()=>{
               if(!W.resizing)return;
-              lastPredW=curW;
+              lastPredW=curW;lastPredH=curH;
               const pb=calcBodyBounds(W,{l:curL,t:curT,w:curW,h:curH},false);
-              api.winPreAdapt(W.id,pb,{immediate:false,allowReload:false});
-            },140);
+              api.winPreAdapt(W.id,pb,{immediate:true,allowReload:false});
+            },100);
           }
         }
       };
@@ -1476,15 +1476,24 @@ function resizeWindow(key){
       const up=()=>{
         if(rszRaf){cancelAnimationFrame(rszRaf);rszRaf=0;applyFrame();}
         cleanup();
-        W.resizing=false;
+        const needFinalSettle=W.kind==='web'&&W.id&&(Math.abs(curW-lastPredW)>=12||Math.abs(curH-lastPredH)>=16);
         if(W.kind==='web'&&W.id){
           const finalB=calcBodyBounds(W,{l:W.el.offsetLeft,t:W.el.offsetTop,w:W.el.offsetWidth,h:W.el.offsetHeight},false);
           api.winPreAdapt(W.id,finalB,{immediate:true,allowReload:true});
           persistWinSize(W,W.el.offsetWidth,W.el.offsetHeight);
         }
         if(W.kind==='web')updateTabScrollState(W);
-        layoutViews();
-        W._rvt=setTimeout(()=>{if(!W.resizing)W.el.classList.remove('resizing')},120);
+        const revealFinal=()=>{
+          W.resizing=false;
+          layoutViews();
+          W._rvt=setTimeout(()=>{if(!W.resizing)W.el.classList.remove('resizing')},90);
+        };
+        if(needFinalSettle){
+          clearTimeout(W._rvt);
+          W._rvt=setTimeout(revealFinal,90);
+        }else{
+          revealFinal();
+        }
       };
       addEventListener('pointermove',move);addEventListener('pointerup',up);addEventListener('pointercancel',up);addEventListener('keydown',onKeyDown,true);
     });
