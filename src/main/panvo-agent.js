@@ -225,7 +225,7 @@ const INTERNAL_AGENT_TOOLS = [
         properties: {
           winId: { type: ['integer', 'string'], description: 'AI window ID or alias.' },
           script: { type: 'string', description: 'JavaScript body (use `return ...` to return JSON-serializable data; max 8000 chars).' },
-          timeoutMs: { type: 'integer', description: 'Optional timeout in ms (default 5000, max 15000).' },
+          timeoutMs: { type: 'integer', description: 'Optional timeout in ms (default 5000, max 30000 for long-running in-page DOM polling).' },
         },
         required: ['winId', 'script'],
       },
@@ -316,6 +316,7 @@ const SYSTEM_PROMPT = [
   '15. Clear progress communication & honesty: On multi-step tasks, open with ONE short sentence acknowledging the request before the first tool call. During intermediate tool-calling steps, keep any note to 1 concise factual sentence reporting only newly verified changes (never repeat unverified prior form states and never fabricate user confirmations). These intermediate notes live in the ThoughtChain; when finished, write ONE crisp, standalone final answer summarizing verified results and exact blockers.',
   '16. Self-audit & phased reflection: Whenever the user asks about a previous run\'s step count, inefficiency, errors, or tool-chain summary, call `agent_get_recent_traces` directly instead of guessing or re-running browser actions. During long tasks, obey any `[Execution Checkpoint — Pause & Reflect]` system prompt immediately: summarize verified facts collected so far, never re-navigate to already-visited URLs, and finish as soon as you have enough information.',
   '17. PDCA & Playbook reuse loop: When `[PDCA Route Plan]` identifies a verified local Playbook (`channel="playbook"`), prefer replaying it via `agent_replay_playbook` with required variables rather than re-discovering the flow from scratch. If a replay returns `checkOutcome: "warning"` or `silent_noop`, never treat it as succeeded — inspect the page (`browser_snapshot` or read-only `agent_page_run`) and fall back to interactive execution. For structured read-only extraction or DOM polling, prefer a single `agent_page_run` call over multi-step screenshot loops; save newly verified repeatable workflows via `agent_save_playbook` when helpful.',
+  '18. Long-running task anti-spin policy: When waiting for slow builds, package installs, downloads, Colab cells, or model inference, NEVER loop `browser_wait` + `browser_screenshot`/`browser_snapshot` repeatedly. Instead, use a single `browser_wait` with a concrete `text`/`selector` condition OR a single `agent_page_run` (up to `timeoutMs: 30000`) with an internal `await` loop that polls DOM status every 1-2s and returns only the latest status/tail output. Reserve `browser_screenshot` for final visual verification (e.g. inspecting generated images or layout).',
 ].join('\n');
 
 function buildOpenAiToolsFromMcp(toolDefs = []) {
@@ -1064,6 +1065,7 @@ function createAgentOrchestrator({
           planLatencyMs,
           execLatencyMs: Math.max(0, totalDurationMs - planLatencyMs),
           checkOutcome,
+          hasSilentNoop,
           hadTakeover,
           userPrompt: userMessage,
           finalError: runFinalError,
@@ -1601,27 +1603,21 @@ function initPanvoAgent(ctx) {
     planRoute: (input) => agentRouter.planRoute(input),
     onRunComplete: (rec) => {
       appendRunTrace(logger.getLogDir?.(), rec);
-      if (rec) {
-        agentRouter.recordOutcome({
-          domain: rec.routeDomain || '',
-          channel: rec.routeChannel || 'web_builtin',
-          ok: rec.status === 'done' || rec.status === 'completed',
-          checkOutcome: rec.checkOutcome || 'verified',
-          durationMs: rec.durationMs || 0,
-          steps: rec.totalSteps || 0,
-          takeover: !!rec.hadTakeover,
-        });
-      }
+      const extractHostSafe = (rawUrl) => {
+        try { return new URL(String(rawUrl || '')).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; }
+      };
       const runSucceeded = rec && (rec.status === 'done' || rec.status === 'completed');
-      const verifiedRun = runSucceeded && rec.checkOutcome === 'verified';
-      if (verifiedRun && Array.isArray(rec.toolSteps) && rec.toolSteps.length >= 2) {
-        const fallbackUrl = rec.lastPageUrl || '';
-        const fallbackHost = rec.routeDomain || '';
+      const allowAutoDistill = runSucceeded && !rec.hasSilentNoop;
+      const fallbackUrl = rec?.lastPageUrl || '';
+      const fallbackHost = rec?.routeDomain || extractHostSafe(fallbackUrl);
+      let distilledHost = '';
+      if (allowAutoDistill && Array.isArray(rec.toolSteps) && rec.toolSteps.length >= 2) {
         const distilled = distillStepsFromTrace(rec.toolSteps, { fallbackUrl, fallbackHost });
+        distilledHost = distilled.host || '';
         if (distilled.steps.length >= 1) {
           lastDistilledRun = { ...distilled, sourceRunId: rec.runId || '', savedAt: Date.now() };
         }
-        // Automatically persist verified multi-step browser workflows to agent-playbooks.json
+        // Automatically persist completed multi-step browser workflows (distillStepsFromTrace already skips ok:false steps)
         if (distilled.host && distilled.steps.length >= 2) {
           try {
             playbookManager.autoDistillAndSave({
@@ -1634,6 +1630,18 @@ function initPanvoAgent(ctx) {
             });
           } catch {}
         }
+      }
+      if (rec) {
+        const effectiveDomain = rec.routeDomain || extractHostSafe(rec.lastPageUrl) || distilledHost || '';
+        agentRouter.recordOutcome({
+          domain: effectiveDomain,
+          channel: rec.routeChannel || 'web_builtin',
+          ok: runSucceeded,
+          checkOutcome: rec.checkOutcome || 'verified',
+          durationMs: rec.durationMs || 0,
+          steps: rec.totalSteps || 0,
+          takeover: !!rec.hadTakeover,
+        });
       }
     },
     callMcpTool: async (toolName, args) => {
@@ -1856,7 +1864,7 @@ function initPanvoAgent(ctx) {
         }
         const wc = targetWin.view?.webContents;
         if (!wc || wc.isDestroyed()) return { ok: false, error: `Window #${resolvedId} WebContents is destroyed.` };
-        const timeoutMs = Math.min(15000, Math.max(500, Number(args.timeoutMs) || 5000));
+        const timeoutMs = Math.min(30000, Math.max(500, Number(args.timeoutMs) || 5000));
         let timer = null;
         try {
           const wrappedCode = buildSafeScriptWrapper(check.code);

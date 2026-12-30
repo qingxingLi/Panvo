@@ -80,7 +80,7 @@ test('agent-playbook: distillStepsFromTrace drops inspections, expands browser_b
       args: {
         winId: 1,
         steps: [
-          { action: 'click', query: '编辑' },
+          { action: 'click', selector: '.edit-btn' },
           { action: 'type', selector: '#bio', text: 'Panvo test note', clear: true },
           { action: 'type', selector: '#api', text: 'sk-1234567890abcdefghijklmnop' },
           { action: 'paste', selector: '#pw', text: 'password=supersecret99' },
@@ -112,7 +112,7 @@ test('agent-playbook: persistence (0600), matching, variable check, and permissi
       description: 'Open TinyMCE and type text into iframe',
       steps: [
         { tool: 'browser_open', args: { url: HTTPS + 'editor.local/iframe', alias: 'tiny' } },
-        { tool: 'browser_paste', args: { query: 'textbox', text: '{{input}}', clear: true } },
+        { tool: 'browser_paste', args: { selector: '#tinymce', text: '{{input}}', clear: true } },
       ],
     });
     assert.equal(saved.ok, true);
@@ -247,7 +247,7 @@ test('agent-playbook: SPA same-host distinct tasks do not overwrite each other, 
     ];
     const taskB = [
       { tool: 'browser_click', ok: true, args: { ref: 'e44' }, resolvedTarget: { selector: '#export-csv', name: 'Export CSV' } },
-      { tool: 'browser_click', ok: true, args: { ref: 'e45' }, resolvedTarget: { name: 'Confirm Export' } },
+      { tool: 'browser_click', ok: true, args: { ref: 'e45' }, resolvedTarget: { name: 'Confirm Export', x: 320, y: 180 } },
     ];
 
     const a1 = mgr.autoDistillAndSave({ toolSteps: taskA, userPrompt: 'Create issue', runId: 'r_a1', fallbackHost: 'spa.example' });
@@ -263,7 +263,9 @@ test('agent-playbook: SPA same-host distinct tasks do not overwrite each other, 
     assert.equal(b1.created, true);
     assert.notEqual(b1.playbook.id, a1.playbook.id);
     assert.equal(b1.playbook.successCount, 1);
-    assert.equal(b1.playbook.steps[1].args.query, 'Confirm Export');
+    assert.equal(b1.playbook.steps[1].args.query, undefined);
+    assert.equal(b1.playbook.steps[1].args.x, 320);
+    assert.equal(b1.playbook.steps[1].args.y, 180);
     assert.equal(mgr.size(), 2);
 
     // Repeating taskA merges into taskA and bumps ONLY taskA's successCount to 2

@@ -160,7 +160,6 @@ function normalizeStepArgs(tool, args, resolved = null) {
   const resTarget = (resolved && typeof resolved === 'object' ? resolved : null)
     || (args._resolvedTarget && typeof args._resolvedTarget === 'object' ? args._resolvedTarget : null);
   const resolvedSel = resTarget?.selector ? String(resTarget.selector).slice(0, 200) : '';
-  const resolvedQuery = resTarget?.name ? String(resTarget.name).slice(0, 120) : '';
   if (tool === 'browser_open' || tool === 'browser_navigate') {
     if (!args.url || typeof args.url !== 'string') return null;
     if (/^data:|^javascript:|^file:/i.test(args.url)) return null;
@@ -169,10 +168,9 @@ function normalizeStepArgs(tool, args, resolved = null) {
     return out;
   }
   if (tool === 'browser_click') {
+    // MCP browser_click schema accepts selector or x/y (NOT query)
     if (args.selector) out.selector = String(args.selector).slice(0, 200);
-    else if (args.query) out.query = String(args.query).slice(0, 120);
     else if (resolvedSel) out.selector = resolvedSel;
-    else if (resolvedQuery) out.query = resolvedQuery;
     else if (typeof args.x === 'number' && typeof args.y === 'number') {
       out.x = Math.round(args.x);
       out.y = Math.round(args.y);
@@ -185,23 +183,22 @@ function normalizeStepArgs(tool, args, resolved = null) {
     return out;
   }
   if (tool === 'browser_type' || tool === 'browser_paste') {
+    // MCP browser_type / browser_paste schemas accept selector (NOT query; browser_paste does not accept submit)
     const sel = args.selector ? String(args.selector).slice(0, 200) : resolvedSel;
-    const qry = args.query ? String(args.query).slice(0, 120) : (!sel ? resolvedQuery : '');
+    const allowSubmit = tool === 'browser_type';
     if (args.sensitive === true || isSensitiveText(args.text)) {
       return {
         ...(sel ? { selector: sel } : {}),
-        ...(qry ? { query: qry } : {}),
         text: '{{input}}',
         redacted: true,
         ...(args.clear ? { clear: true } : {}),
-        ...(args.submit ? { submit: true } : {}),
+        ...(allowSubmit && args.submit ? { submit: true } : {}),
       };
     }
     if (sel) out.selector = sel;
-    if (qry) out.query = qry;
     out.text = String(args.text ?? '').slice(0, 2000);
     if (args.clear) out.clear = true;
-    if (args.submit) out.submit = true;
+    if (allowSubmit && args.submit) out.submit = true;
     return out;
   }
   if (tool === 'browser_key') {
@@ -237,10 +234,10 @@ function computeStepFingerprint(steps = []) {
       return `${s.tool}:${host}${pathPrefix}`;
     }
     if (s.tool === 'browser_click') {
-      return `${s.tool}:${a.selector || a.query || (a.x != null ? `${Math.round(a.x / 20)}x${Math.round(a.y / 20)}` : '')}`;
+      return `${s.tool}:${a.selector || (a.x != null ? `${Math.round(a.x / 20)}x${Math.round(a.y / 20)}` : '')}`;
     }
     if (s.tool === 'browser_type' || s.tool === 'browser_paste') {
-      return `${s.tool}:${a.selector || a.query || ''}:${a.submit ? '1' : '0'}`;
+      return `${s.tool}:${a.selector || ''}:${a.submit ? '1' : '0'}`;
     }
     if (s.tool === 'browser_key') return `${s.tool}:${a.key || ''}`;
     if (s.tool === 'browser_scroll') return `${s.tool}:${a.to || (a.deltaY > 0 ? 'down' : 'up')}`;

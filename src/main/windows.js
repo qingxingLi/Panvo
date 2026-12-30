@@ -832,7 +832,7 @@ function initWindows(ctx) {
         let res = null;
         try { res = ctx.mcpManager?.resolveTakeoverByWinId?.(id, 'User completed manual action.', 'completed', { keepExpanded: true }); } catch {}
         try { ctx.aiAlertOverlay?.dismissForWin?.(id); } catch {}
-        if (!t.aiOwnerClientId || t.aiOwnerClientId === 'panvo_agent') {
+        if (!res?.ok && (!t.aiOwnerClientId || t.aiOwnerClientId === 'panvo_agent')) {
           try { ctx.panvoAgent?.notifyManualTakeoverCompleted?.({ winId: id, title: t.title || '', url: t.url || '' }); } catch {}
         }
         if (ctx.win && !ctx.win.isDestroyed()) {

@@ -420,7 +420,7 @@ function createStuckDetector(opts = {}) {
 
     if (passiveStreak >= 4) {
       reasons.push('snapshot_spin');
-      details.push(`${passiveStreak} consecutive read-only/passive calls (snapshot/scroll/wait/screenshot) without advancing the task.`);
+      details.push(`${passiveStreak} consecutive read-only/passive calls (snapshot/scroll/wait/screenshot) without advancing the task. If waiting on a slow build/install/Colab cell/inference, STOP repeating browser_wait + browser_screenshot loops; use one agent_page_run (up to timeoutMs: 30000) with an internal await loop to poll DOM state and return tail logs, or browser_wait with a concrete text/selector condition.`);
     }
 
     const n = recentSigs.length;

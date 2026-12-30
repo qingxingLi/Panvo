@@ -1004,6 +1004,8 @@
         qBar.innerHTML = `<div class="ag-queued-card" id="ag-queued-card" role="button" tabindex="0" title="${escHtml(tr('agent.queuedHint'))}"><span class="ag-queued-dot" aria-hidden="true"></span><div class="ag-queued-main"><div class="ag-queued-top"><span class="ag-queued-badge">${escHtml(tr('agent.queuedBadge'))}</span><span class="ag-queued-hint">${escHtml(tr('agent.queuedHint'))}</span></div><div class="ag-queued-txt">${escHtml(preview)}</div></div><button type="button" class="ag-queued-cancel" id="ag-queued-rm" title="${escHtml(tr('agent.queuedCancel'))}">${ui().uiIcon('close')}</button></div>`;
         qBar.querySelector('#ag-queued-rm')?.addEventListener('click', (e) => {
           e.stopPropagation();
+          const curRun = getRunForCurrentView();
+          if (curRun) curRun.queuedMessage = null;
           state.queuedMessage = null;
           renderSenderArea();
         });
