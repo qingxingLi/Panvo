@@ -240,16 +240,6 @@ function buildOverlayHTML() {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .loc {
-    margin-top: 2px;
-    font-size: 10.5px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: rgba(17, 17, 20, 0.48);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  body.dark .loc { color: rgba(244, 246, 250, 0.48); }
   .body {
     margin-top: 3px;
     font-size: 12px;
@@ -433,7 +423,6 @@ function buildOverlayHTML() {
       if (!nextKeys.has(k)) node.remove();
     }
     latestItemsByKey.clear();
-    const newNodes = [];
     items.forEach((it, idx) => {
       latestItemsByKey.set(it.key, it);
       let node = existingNodes.get(it.key);
@@ -441,7 +430,6 @@ function buildOverlayHTML() {
       if (!node) {
         node = document.createElement('div');
         node.setAttribute('data-key', it.key);
-        newNodes.push(node);
       }
       node.className = 'card'
         + (it.tone === 'danger' ? ' is-danger' : '')
