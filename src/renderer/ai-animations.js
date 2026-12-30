@@ -92,7 +92,15 @@
     return {left:innerWidth-48,top:10,width:32,height:24};
   }
 
-  // Extract from drawer: card converges into a crisp luminous line, shoots out, then unfolds into the window
+  function beginAiGhostAnim(){
+    window._aiGhostAnimCount=(window._aiGhostAnimCount||0)+1;
+  }
+
+  function endAiGhostAnim(){
+    window._aiGhostAnimCount=Math.max(0,(window._aiGhostAnimCount||0)-1);
+  }
+
+  // Extract from drawer: smooth GPU translate + scale + opacity unfold without ribbon squash
   function animateExtractToDesktop(W,fromRect,onDone){
     if(!W||!W.el||prefersReduced()||typeof W.el.animate!=='function'||!fromRect||fromRect.width<=0){
       onDone?.();
@@ -104,6 +112,7 @@
     const gen=(W._drawerAnimGen=(W._drawerAnimGen||0)+1);
     W._pipFlipping=true;
     W.animating=true;
+    beginAiGhostAnim();
     if(W.id)api.winBounds?.(W.id,null);
     el.classList.add('ai-ribbon-anim','animating');
 
@@ -113,13 +122,21 @@
     const toCy=to.top+to.height/2;
     const dx0=Math.round(fromCx-toCx);
     const dy0=Math.round(fromCy-toCy);
-    const sx0=Math.max(0.12,fromRect.width/to.width);
-    const sy0=Math.max(0.12,fromRect.height/to.height);
-    const dxMid=Math.round(dx0*0.42);
-    const dyMid=Math.round(dy0*0.42);
+    const sx0=Math.max(0.14,Math.min(1,fromRect.width/to.width));
+    const sy0=Math.max(0.14,Math.min(1,fromRect.height/to.height));
+    const dur=260;
 
+    let settled=false;
+    let fb=null;
     const finish=()=>{
-      if(W._drawerAnimGen!==gen)return;
+      if(settled)return;
+      settled=true;
+      if(fb){clearTimeout(fb);fb=null;}
+      endAiGhostAnim();
+      if(W._drawerAnimGen!==gen){
+        if(typeof layoutViews==='function')layoutViews();
+        return;
+      }
       W._pipFlipping=false;
       W.animating=false;
       el.classList.remove('ai-ribbon-anim','animating');
@@ -130,32 +147,46 @@
     };
     el.style.transformOrigin='center center';
     const anim=el.animate([
-      {transform:`translate3d(${dx0}px,${dy0}px,0) scale(${sx0.toFixed(3)},${sy0.toFixed(3)})`,opacity:0.9,offset:0},
-      {transform:`translate3d(${dxMid}px,${dyMid}px,0) scale(0.76,0.032)`,opacity:1,offset:0.34},
-      {transform:'translate3d(0,0,0) scale(0.96,0.055)',opacity:1,offset:0.58},
-      {transform:'translate3d(0,0,0) scale(1,1)',opacity:1,offset:1},
-    ],{duration:430,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'none'});
+      {transform:`translate3d(${dx0}px,${dy0}px,0) scale(${sx0.toFixed(4)},${sy0.toFixed(4)})`,opacity:0.25},
+      {transform:'translate3d(0,0,0) scale(1,1)',opacity:1},
+    ],{duration:dur,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'none'});
     anim.onfinish=finish;
     anim.oncancel=finish;
+    fb=setTimeout(finish,(typeof api!=='undefined'&&api?.platform==='win32')?480:dur+140);
   }
 
-  // Collapse into drawer: ghost converges into a luminous line and zips into drawer slot or toolbar button
+  // Collapse into drawer: smooth GPU translate + scale + opacity glide into drawer slot or toolbar button
   function animateCollapseToDrawer(fromRect,destRect,opts={}){
-    if(prefersReduced()||!fromRect||fromRect.width<=0||fromRect.height<=0)return;
+    if(prefersReduced()||!fromRect||fromRect.width<=0||fromRect.height<=0){
+      if(opts.pulseBtn)pulseToolbarDrawerBtn();
+      opts.onDone?.();
+      return;
+    }
     const ghost=document.createElement('div');
     ghost.className='ai-transfer-ghost';
     ghost.style.left=Math.round(fromRect.left)+'px';
     ghost.style.top=Math.round(fromRect.top)+'px';
     ghost.style.width=Math.round(fromRect.width)+'px';
     ghost.style.height=Math.round(fromRect.height)+'px';
-    if(opts.title){
+    if(opts.thumb){
+      const img=document.createElement('img');
+      img.className='ai-shrink-thumb';
+      img.src=opts.thumb;
+      img.alt='';
+      ghost.appendChild(img);
+    }else if(opts.title){
       const lbl=document.createElement('span');
       lbl.className='ai-transfer-ghost-lbl';
       lbl.textContent=opts.title;
       ghost.appendChild(lbl);
     }
     document.body.appendChild(ghost);
-    if(typeof ghost.animate!=='function'){ghost.remove();return;}
+    if(typeof ghost.animate!=='function'){
+      ghost.remove();
+      if(opts.pulseBtn)pulseToolbarDrawerBtn();
+      opts.onDone?.();
+      return;
+    }
 
     const dest=destRect||getDrawerAnchorRect(opts.winId);
     const fromCx=fromRect.left+fromRect.width/2;
@@ -164,23 +195,29 @@
     const toCy=dest.top+dest.height/2;
     const dxEnd=Math.round(toCx-fromCx);
     const dyEnd=Math.round(toCy-fromCy);
-    const dxMid=Math.round(dxEnd*0.48);
-    const dyMid=Math.round(dyEnd*0.48);
     const sxEnd=Math.max(0.08,Math.min(1,dest.width/fromRect.width));
-    const syEnd=Math.max(0.04,Math.min(0.6,dest.height/fromRect.height));
+    const syEnd=Math.max(0.08,Math.min(1,dest.height/fromRect.height));
+    const dur=opts.duration||240;
 
+    beginAiGhostAnim();
+    let settled=false;
+    let fb=null;
     const cleanup=()=>{
+      if(settled)return;
+      settled=true;
+      if(fb){clearTimeout(fb);fb=null;}
       ghost.remove();
+      endAiGhostAnim();
       if(opts.pulseBtn)pulseToolbarDrawerBtn();
+      opts.onDone?.();
     };
     const anim=ghost.animate([
-      {transform:'translate3d(0,0,0) scale(1,1)',opacity:0.95,offset:0},
-      {transform:'translate3d(0,0,0) scale(0.86,0.032)',opacity:1,offset:0.34},
-      {transform:`translate3d(${dxMid}px,${dyMid}px,0) scale(0.58,0.032)`,opacity:0.95,offset:0.68},
-      {transform:`translate3d(${dxEnd}px,${dyEnd}px,0) scale(${sxEnd.toFixed(3)},${syEnd.toFixed(3)})`,opacity:0,offset:1},
-    ],{duration:390,easing:'cubic-bezier(0.32, 0, 0.2, 1)',fill:'forwards'});
+      {transform:'translate3d(0,0,0) scale(1,1)',opacity:0.96},
+      {transform:`translate3d(${dxEnd}px,${dyEnd}px,0) scale(${sxEnd.toFixed(4)},${syEnd.toFixed(4)})`,opacity:0.08},
+    ],{duration:dur,easing:'cubic-bezier(0.32, 0, 0.2, 1)',fill:'forwards'});
     anim.onfinish=cleanup;
     anim.oncancel=cleanup;
+    fb=setTimeout(cleanup,dur+140);
   }
 
   // Rock-solid smooth GPU shrink-and-glide animation (transform + opacity only, zero filter/blend flicker)
@@ -226,21 +263,27 @@
     const sxEnd=Math.max(0.06,Math.min(1,dest.width/fromRect.width));
     const syEnd=Math.max(0.06,Math.min(1,dest.height/fromRect.height));
     const endOpacity=opts.fadeTo===undefined?0.12:opts.fadeTo;
+    const dur=opts.duration||260;
 
+    beginAiGhostAnim();
     let done=false;
+    let fb=null;
     const cleanup=()=>{
       if(done)return;
       done=true;
+      if(fb){clearTimeout(fb);fb=null;}
       ghost.remove();
+      endAiGhostAnim();
       if(opts.pulseBtn)pulseToolbarDrawerBtn();
       opts.onDone?.();
     };
     const anim=ghost.animate([
       {transform:'translate3d(0,0,0) scale(1,1)',opacity:1},
       {transform:`translate3d(${dxEnd}px,${dyEnd}px,0) scale(${sxEnd.toFixed(4)},${syEnd.toFixed(4)})`,opacity:endOpacity},
-    ],{duration:opts.duration||300,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'forwards'});
+    ],{duration:dur,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'forwards'});
     anim.onfinish=cleanup;
     anim.oncancel=cleanup;
+    fb=setTimeout(cleanup,dur+140);
   }
 
   // Single module-level glide scheduler so overlapping batches never freeze unrelated windows

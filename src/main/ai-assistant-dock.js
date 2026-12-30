@@ -113,10 +113,10 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
       window.__setOrbMeta(${initSrc}, ${initLabel});
       window.__setOrbUnread(${count});
       let down = false;
-      const finish = () => {
+      const finish = (allowClick = true) => {
         if (!down) return;
         down = false;
-        location.href = 'panvo-asst://orb-drag-end';
+        location.href = allowClick ? 'panvo-asst://orb-drag-end' : 'panvo-asst://orb-drag-end?cancel=1';
       };
       pill.addEventListener('dragstart', (e) => e.preventDefault());
       pill.addEventListener('pointerdown', (e) => {
@@ -126,10 +126,14 @@ function buildAssistantOrbHTML({ dark, avatarSrc, label, color = '#6366f1', init
         try { pill.setPointerCapture(e.pointerId); } catch {}
         location.href = 'panvo-asst://orb-drag-start';
       });
-      pill.addEventListener('pointerup', finish);
-      pill.addEventListener('pointercancel', finish);
-      pill.addEventListener('lostpointercapture', finish);
-      window.addEventListener('blur', finish);
+      pill.addEventListener('pointerup', () => finish(true));
+      window.addEventListener('pointerup', () => finish(true));
+      pill.addEventListener('pointercancel', () => finish(false));
+      pill.addEventListener('lostpointercapture', (e) => {
+        if (e && typeof e.buttons === 'number' && (e.buttons & 1)) return;
+        finish(false);
+      });
+      window.addEventListener('blur', () => finish(false));
     </script>
   </body></html>`;
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
@@ -294,22 +298,29 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     }, 16);
   }
 
-  function stopOrbDrag(slot, commit = true) {
+  function stopOrbDrag(slot, commit = true, { allowClick = true } = {}) {
     if (slot.orbDragTimer) { clearInterval(slot.orbDragTimer); slot.orbDragTimer = null; }
     const wasDragged = slot.orbDragged;
     const origin = slot.orbDragOrigin;
     slot.orbDragOrigin = null;
     slot.orbDragged = false;
+    slot.orbPointerDown = false;
     if (!commit || !origin) return;
+    const avLive = Boolean(slot.avatarView && !slot.avatarView.webContents.isDestroyed());
     if (!wasDragged) {
+      if (!allowClick) {
+        if (avLive) ctx.bounceFocusFromNonFocusableWc?.(slot.avatarView.webContents);
+        return;
+      }
       restoreSlot(slot);
       return;
     }
-    if (slot.avatarView && !slot.avatarView.webContents.isDestroyed() && ctx.win && !ctx.win.isDestroyed()) {
+    if (avLive && ctx.win && !ctx.win.isDestroyed()) {
       const cur = slot.avatarView.getBounds();
       slot.orbPos = { x: Math.round(cur.x), y: Math.round(cur.y) };
       persistSlotPos(slot.extId, 'orbPos', slot.orbPos);
       layoutSlot(slot);
+      ctx.bounceFocusFromNonFocusableWc?.(slot.avatarView.webContents);
     }
   }
 
@@ -341,24 +352,36 @@ function initAiAssistantDock(ctx, morphHooks = null) {
     slot.avatarView = view;
     try { view.setBackgroundColor('#00000000'); } catch {}
     view.setBorderRadius(ORB_RADIUS);
-    ctx.registerNonFocusableOverlayWc?.(view.webContents);
-    view.webContents.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(view.webContents); });
+    const wc = view.webContents;
+    ctx.registerNonFocusableOverlayWc?.(wc);
+    wc.on('input-event', (_e, ev) => {
+      if (ev?.type === 'mouseDown') slot.orbPointerDown = true;
+      else if (ev?.type === 'mouseUp') slot.orbPointerDown = false;
+    });
+    wc.on('focus', () => {
+      if (slot.orbDragOrigin || slot.orbPointerDown) return;
+      setTimeout(() => {
+        if (slot.orbDragOrigin || slot.orbPointerDown || wc.isDestroyed()) return;
+        ctx.bounceFocusFromNonFocusableWc?.(wc);
+      }, 80);
+    });
     const mountSlotOrb = () => {
       view.setVisible(false);
       ctx.win.contentView.addChildView(view);
     };
-    if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(mountSlotOrb, view.webContents);
+    if (ctx.preserveFocusAcrossOverlayOp) ctx.preserveFocusAcrossOverlayOp(mountSlotOrb, wc);
     else mountSlotOrb();
     morphHooks?.ensureExtMorphView?.(slot.extId);
-    const wc = view.webContents;
     wc.on('will-navigate', (ev, navUrl) => {
       const target = String(navUrl || '');
       if (target.startsWith('panvo-asst://orb-drag-start')) {
         ev.preventDefault();
+        slot.orbPointerDown = true;
         startOrbDrag(slot);
       } else if (target.startsWith('panvo-asst://orb-drag-end')) {
         ev.preventDefault();
-        stopOrbDrag(slot, true);
+        const isCancel = target.includes('cancel=1');
+        stopOrbDrag(slot, true, { allowClick: !isCancel });
       }
     });
     wc.loadURL(buildAssistantOrbHTML({

@@ -172,10 +172,10 @@
       }
     };
     let down = false;
-    const finish = () => {
+    const finish = (allowClick = true) => {
       if (!down) return;
       down = false;
-      location.href = 'panvo-agent://orb-drag-end';
+      location.href = allowClick ? 'panvo-agent://orb-drag-end' : 'panvo-agent://orb-drag-end?cancel=1';
     };
     pill.addEventListener('dragstart', (e) => e.preventDefault());
     pill.addEventListener('pointerdown', (e) => {
@@ -185,10 +185,14 @@
       try { pill.setPointerCapture(e.pointerId); } catch {}
       location.href = 'panvo-agent://orb-drag-start';
     });
-    pill.addEventListener('pointerup', finish);
-    pill.addEventListener('pointercancel', finish);
-    pill.addEventListener('lostpointercapture', finish);
-    window.addEventListener('blur', finish);
+    pill.addEventListener('pointerup', () => finish(true));
+    window.addEventListener('pointerup', () => finish(true));
+    pill.addEventListener('pointercancel', () => finish(false));
+    pill.addEventListener('lostpointercapture', (e) => {
+      if (e && typeof e.buttons === 'number' && (e.buttons & 1)) return;
+      finish(false);
+    });
+    window.addEventListener('blur', () => finish(false));
   </script>
 </body>
 </html>

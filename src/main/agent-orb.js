@@ -168,10 +168,10 @@ function buildOrbHtml() {
         }
       };
       let down = false;
-      const finish = () => {
+      const finish = (allowClick = true) => {
         if (!down) return;
         down = false;
-        location.href = 'panvo-agent://orb-drag-end';
+        location.href = allowClick ? 'panvo-agent://orb-drag-end' : 'panvo-agent://orb-drag-end?cancel=1';
       };
       pill.addEventListener('dragstart', (e) => e.preventDefault());
       pill.addEventListener('pointerdown', (e) => {
@@ -181,10 +181,14 @@ function buildOrbHtml() {
         try { pill.setPointerCapture(e.pointerId); } catch {}
         location.href = 'panvo-agent://orb-drag-start';
       });
-      pill.addEventListener('pointerup', finish);
-      pill.addEventListener('pointercancel', finish);
-      pill.addEventListener('lostpointercapture', finish);
-      window.addEventListener('blur', finish);
+      pill.addEventListener('pointerup', () => finish(true));
+      window.addEventListener('pointerup', () => finish(true));
+      pill.addEventListener('pointercancel', () => finish(false));
+      pill.addEventListener('lostpointercapture', (e) => {
+        if (e && typeof e.buttons === 'number' && (e.buttons & 1)) return;
+        finish(false);
+      });
+      window.addEventListener('blur', () => finish(false));
     </script>
   </body></html>`);
 }
@@ -209,6 +213,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
   let orbDragTimer = null;
   let orbDragOrigin = null;
   let orbDragged = false;
+  let orbPointerDown = false;
   let hidePanelTimer = null;
   let lastOpenAt = 0;
   let pendingQuote = '';
@@ -261,7 +266,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     }
   }
 
-  function stopOrbDrag(commit = true) {
+  function stopOrbDrag(commit = true, { allowClick = true } = {}) {
     if (orbDragTimer) {
       clearInterval(orbDragTimer);
       orbDragTimer = null;
@@ -270,8 +275,13 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     const origin = orbDragOrigin;
     orbDragOrigin = null;
     orbDragged = false;
+    orbPointerDown = false;
     if (!commit || !origin) return;
     if (!wasDragged) {
+      if (!allowClick) {
+        if (isAlive(orbView)) ctx.bounceFocusFromNonFocusableWc?.(orbView.webContents);
+        return;
+      }
       console.info('[agent-orb] orb clicked -> openPanel');
       openPanel();
       return;
@@ -282,6 +292,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
       const clamped = clampOrbCoords(cur.x, cur.y, b, ORB_W, ORB_H);
       saveOrbPos(clamped);
       try { orbView.setBounds({ x: clamped.x, y: clamped.y, width: ORB_W, height: ORB_H }); } catch {}
+      ctx.bounceFocusFromNonFocusableWc?.(orbView.webContents);
     }
   }
 
@@ -420,15 +431,27 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     orbView.setBackgroundColor('#00000000');
     try { orbView.setBorderRadius?.(19); } catch {}
     ctx.registerNonFocusableOverlayWc?.(orbView.webContents);
-    orbView.webContents.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(orbView?.webContents); });
+    orbView.webContents.on('input-event', (_e, ev) => {
+      if (ev?.type === 'mouseDown') orbPointerDown = true;
+      else if (ev?.type === 'mouseUp') orbPointerDown = false;
+    });
+    orbView.webContents.on('focus', () => {
+      if (orbDragOrigin || orbPointerDown) return;
+      setTimeout(() => {
+        if (orbDragOrigin || orbPointerDown || !isAlive(orbView)) return;
+        ctx.bounceFocusFromNonFocusableWc?.(orbView.webContents);
+      }, 80);
+    });
     orbView.webContents.on('will-navigate', (ev, navUrl) => {
       const target = String(navUrl || '');
       if (target.startsWith('panvo-agent://orb-drag-start')) {
         ev.preventDefault();
+        orbPointerDown = true;
         startOrbDrag();
       } else if (target.startsWith('panvo-agent://orb-drag-end')) {
         ev.preventDefault();
-        stopOrbDrag(true);
+        const isCancel = target.includes('cancel=1');
+        stopOrbDrag(true, { allowClick: !isCancel });
       }
     });
     orbView.webContents.once('destroyed', () => {

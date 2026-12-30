@@ -979,3 +979,43 @@ test('Regression 15: slow/hanging subresource (wc.isLoading() === true) bypasses
   const agentSrc = fs.readFileSync(path.join(__dirname, '../src/main/panvo-agent.js'), 'utf8');
   assert.ok(agentSrc.includes("const useMainFrame = (typeof wc.isLoading === 'function' && wc.isLoading() && canMainFrame)"), 'runSafePageScript must use mainFrame.executeJavaScript when wc.isLoading() is true');
 }));
+
+test('Regression 16: AI window expand/collapse animations freeze overlapped foreground WebContentsViews, use smooth GPU scale/opacity without ribbon squash, and defer mcpSetMode until animation completes', () => {
+  const animSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-animations.js'), 'utf8');
+  assert.ok(animSrc.includes('beginAiGhostAnim') && animSrc.includes('endAiGhostAnim'), 'ai-animations.js must manage _aiGhostAnimCount lock');
+  assert.ok(animSrc.includes('window._aiGhostAnimCount'), 'ai-animations.js must track window._aiGhostAnimCount');
+  assert.ok(!animSrc.includes('scale(0.76,0.032)') && !animSrc.includes('scale(0.86,0.032)'), 'ai-animations.js must not squash AI windows into thin 3% ribbons');
+
+  const drawerSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-drawer.js'), 'utf8');
+  assert.ok(drawerSrc.includes('freezeOverlappedWebViews'), 'ai-drawer.js expandFromDrawer must freeze overlapped foreground WebContentsViews');
+
+  const winSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/windows.js'), 'utf8');
+  assert.ok(winSrc.includes('const aiGhostAnimating=(window._aiGhostAnimCount||0)>0||sorted.some(([,w])=>w._pipFlipping);'), '_layoutViewsNow must respect _aiGhostAnimCount and _pipFlipping');
+  assert.ok(winSrc.includes('if((draggingOrResizing||aiGhostAnimating)&&!W.dragging&&!W.resizing){freezeWin(W,true);return}'), '_layoutViewsNow must keep overlapped foreground views frozen during AI window animations');
+  const setPipStart = winSrc.indexOf('function setAiPipMode(');
+  const setPipBlock = winSrc.slice(setPipStart, setPipStart + 5000);
+  assert.ok(setPipBlock.includes('freezeOverlappedWebViews'), 'setAiPipMode shrink must freeze overlapped foreground WebContentsViews');
+  assert.ok(setPipBlock.includes('api.capture(W.id'), 'setAiPipMode shrink must capture fresh thumbnail before hiding WebContentsView');
+});
+
+test('Regression 17: Windows floating orb drag skips focus bounce while dragging/pointer-down and prevents transient blur/lostpointercapture from falsely opening panel', () => {
+  const orbHtml = fs.readFileSync(path.join(__dirname, '../src/agent-orb.html'), 'utf8');
+  assert.ok(orbHtml.includes('panvo-agent://orb-drag-end?cancel=1'), 'agent-orb.html must distinguish cancelled drag from click');
+  assert.ok(orbHtml.includes('(e.buttons & 1)'), 'agent-orb.html lostpointercapture must ignore while primary button is still pressed');
+  assert.ok(orbHtml.includes("window.addEventListener('blur', () => finish(false))"), 'agent-orb.html blur must cancel drag without triggering click');
+
+  const agentOrbJs = fs.readFileSync(path.join(__dirname, '../src/main/agent-orb.js'), 'utf8');
+  assert.ok(agentOrbJs.includes('if (orbDragOrigin || orbPointerDown) return;'), 'agent-orb.js focus handler must skip bounce during active drag or pointerDown');
+  assert.ok(agentOrbJs.includes("const isCancel = target.includes('cancel=1');"), 'agent-orb.js must handle cancel=1 without opening panel');
+  assert.ok(agentOrbJs.includes('if (!allowClick) {'), 'agent-orb.js stopOrbDrag must respect allowClick=false');
+
+  const museOrbJs = fs.readFileSync(path.join(__dirname, '../src/main/muse-orb.js'), 'utf8');
+  assert.ok(museOrbJs.includes('if (state.extAvatarDragOrigin || state.extAvatarPointerDown) return;'), 'muse-orb.js focus handler must skip bounce during active drag or pointerDown');
+  assert.ok(museOrbJs.includes('panvo-ext://avatar-drag-end?cancel=1'), 'muse-orb.js HTML must distinguish cancelled drag from click');
+  assert.ok(museOrbJs.includes("const isCancel = target.includes('cancel=1');"), 'muse-orb.js must handle cancel=1 without opening drawer');
+
+  const dockOrbJs = fs.readFileSync(path.join(__dirname, '../src/main/ai-assistant-dock.js'), 'utf8');
+  assert.ok(dockOrbJs.includes('if (slot.orbDragOrigin || slot.orbPointerDown) return;'), 'ai-assistant-dock.js focus handler must skip bounce during active drag or pointerDown');
+  assert.ok(dockOrbJs.includes('panvo-asst://orb-drag-end?cancel=1'), 'ai-assistant-dock.js HTML must distinguish cancelled drag from click');
+});
+

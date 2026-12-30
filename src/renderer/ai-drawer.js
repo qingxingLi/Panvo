@@ -237,16 +237,42 @@
     if(beforeCardRects)anim?.animateDrawerCardsFlip?.(beforeCardRects,W.id);
 
     const targetBounds=typeof calcBodyBounds==='function'?calcBodyBounds(W,{l:nl,t:nt,w:nw,h:nh},false):undefined;
+    const applyExpandMcp=async()=>{
+      await api.mcpSetLocation?.(winId,'desktop',{temporary:true}).catch(()=>{});
+      await api.mcpSetMode?.(winId,'normal',targetBounds).catch(()=>{});
+      if(typeof focusWindow==='function')focusWindow(key);
+      clearTimeout(W._rvt);
+      W._rvt=setTimeout(()=>{
+        if(!W.resizing&&!W.animating){
+          W.el.classList.remove('resizing');
+          if(!W.frozen)W.el.querySelector('img.thumb')?.remove();
+        }
+      },120);
+    };
     if(sourceCardRect&&anim?.animateExtractToDesktop){
+      if(W.thumb&&typeof setWinThumb==='function'){
+        setWinThumb(W,W.thumb,false);
+      }else if(typeof ensureWinResizeVeil==='function'){
+        ensureWinResizeVeil(W);
+        W.el.classList.add('resizing');
+      }
+      W._pipFlipping=true;
+      W.animating=true;
+      W.el.style.opacity='0';
+      if(typeof freezeOverlappedWebViews==='function'){
+        await freezeOverlappedWebViews({left:nl,top:nt,right:nl+nw,bottom:nt+nh},+W.el.style.zIndex,W);
+      }
+      if(W.closing||!W.el.isConnected){
+        W._pipFlipping=false;W.animating=false;W.el.style.opacity='';
+        return;
+      }
+      W.el.style.opacity='';
       anim.animateExtractToDesktop(W,sourceCardRect,()=>{
-        if(typeof focusWindow==='function')focusWindow(key);
+        applyExpandMcp();
       });
-    }else if(typeof focusWindow==='function'){
-      focusWindow(key);
+    }else{
+      await applyExpandMcp();
     }
-
-    await api.mcpSetLocation?.(winId,'desktop',{temporary:true}).catch(()=>{});
-    api.mcpSetMode?.(winId,'normal',targetBounds).catch(()=>{});
   }
 
   function applyWindowLocation(W,location,desktopBounds,returnLocation){
@@ -304,9 +330,11 @@
     if(changed&&loc==='drawer'&&collapseFromRect){
       const destRect=anim?.getDrawerAnchorRect?.(W.id);
       anim?.animateCollapseToDrawer?.(collapseFromRect,destRect,{
+        thumb:W.thumb||'',
         winId:W.id,
         title:W.aiAlias||W.title||('AI #'+W.id),
         pulseBtn:!drawerOpen,
+        onDone:()=>{if(typeof layoutViews==='function')layoutViews();},
       });
       if(drawerOpen)anim?.animateCardEnter?.(W.id);
     }

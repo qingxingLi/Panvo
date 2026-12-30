@@ -57,7 +57,7 @@ test('checkSensitivePath blocks credential, system, userData, and symlink-escape
 
     // Symlink pointing into fakeUserData must also be caught via realpathSync
     const linkPath = path.join(tmp, 'sneaky-link');
-    fs.symlinkSync(fakeUserData, linkPath);
+    fs.symlinkSync(fakeUserData, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
     const linkCheck = checkSensitivePath(path.join(linkPath, 'secret.json'), { userDataDir: fakeUserData });
     assert.equal(linkCheck.blocked, true);
   } finally {
@@ -482,7 +482,7 @@ test('execManager: allowedFolders scopes default cwd, relative workspace paths, 
 
     // 6. Symlink inside dirA pointing to outside is blocked pre-flight
     const escapeLink = path.join(dirA, 'escape-link');
-    fs.symlinkSync(outside, escapeLink);
+    fs.symlinkSync(outside, escapeLink, process.platform === 'win32' ? 'junction' : 'dir');
     events.length = 0;
     const badLink = await mgr.executeTool('agent_workspace_file', {
       action: 'read',

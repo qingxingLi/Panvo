@@ -815,14 +815,20 @@ function initMuseOrb(ctx, state) {
     lastExtAvatarBoundsKey = key;
     orbView.setBounds(rect);
   }
-  function stopExtAvatarDrag(commit = true) {
+  function stopExtAvatarDrag(commit = true, { allowClick = true } = {}) {
     if (state.extAvatarDragTimer) { clearInterval(state.extAvatarDragTimer); state.extAvatarDragTimer = null; }
     const wasDragged = state.extAvatarDragged;
     const origin = state.extAvatarDragOrigin;
     state.extAvatarDragOrigin = null;
     state.extAvatarDragged = false;
+    state.extAvatarPointerDown = false;
     if (!commit || !origin) return;
+    const orbView = getActiveOrbView();
     if (!wasDragged) {
+      if (!allowClick) {
+        if (orbView) ctx.bounceFocusFromNonFocusableWc?.(orbView.webContents);
+        return;
+      }
       const museExt = state.hooks.findMuseExtension?.();
       const targetExtId = ctx.extPopupMeta?.extId || museExt?.id || '';
       const targetUrl = (targetExtId && museExt && museExt.id === targetExtId) ? museExt.url : '';
@@ -833,13 +839,13 @@ function initMuseOrb(ctx, state) {
       });
       return;
     }
-    const orbView = getActiveOrbView();
     if (orbView && ctx.win && !ctx.win.isDestroyed()) {
       const b = ctx.win.getContentBounds();
       const cur = orbView.getBounds();
       const clamped = clampOrbCoords(cur.x, cur.y, b, getMuseOrbWidth(), state.MUSE_ORB_H);
       saveExtAvatarPos(clamped);
       positionExtAvatar();
+      ctx.bounceFocusFromNonFocusableWc?.(orbView.webContents);
     }
   }
   function startExtAvatarDrag() {
@@ -1012,10 +1018,10 @@ function initMuseOrb(ctx, state) {
       window.__setMuseOrbStatus('', '', ${initLbl});
       window.__setMuseUnread(${initCount});
       let down = false;
-      const finish = () => {
+      const finish = (allowClick = true) => {
         if (!down) return;
         down = false;
-        location.href = 'panvo-ext://avatar-drag-end';
+        location.href = allowClick ? 'panvo-ext://avatar-drag-end' : 'panvo-ext://avatar-drag-end?cancel=1';
       };
       wrap.addEventListener('dragstart', e => e.preventDefault());
       wrap.addEventListener('pointerdown', e => {
@@ -1025,10 +1031,14 @@ function initMuseOrb(ctx, state) {
         try { wrap.setPointerCapture(e.pointerId); } catch {}
         location.href = 'panvo-ext://avatar-drag-start';
       });
-      wrap.addEventListener('pointerup', finish);
-      wrap.addEventListener('pointercancel', finish);
-      wrap.addEventListener('lostpointercapture', finish);
-      window.addEventListener('blur', finish);
+      wrap.addEventListener('pointerup', () => finish(true));
+      window.addEventListener('pointerup', () => finish(true));
+      wrap.addEventListener('pointercancel', () => finish(false));
+      wrap.addEventListener('lostpointercapture', (e) => {
+        if (e && typeof e.buttons === 'number' && (e.buttons & 1)) return;
+        finish(false);
+      });
+      window.addEventListener('blur', () => finish(false));
     </script></body></html>`);
   }
   function ensureExtAvatarView() {
@@ -1045,7 +1055,17 @@ function initMuseOrb(ctx, state) {
     view.setBorderRadius(state.MUSE_ORB_RADIUS);
     const awc = view.webContents;
     ctx.registerNonFocusableOverlayWc?.(awc);
-    awc.on('focus', () => { ctx.bounceFocusFromNonFocusableWc?.(awc); });
+    awc.on('input-event', (_e, ev) => {
+      if (ev?.type === 'mouseDown') state.extAvatarPointerDown = true;
+      else if (ev?.type === 'mouseUp') state.extAvatarPointerDown = false;
+    });
+    awc.on('focus', () => {
+      if (state.extAvatarDragOrigin || state.extAvatarPointerDown) return;
+      setTimeout(() => {
+        if (state.extAvatarDragOrigin || state.extAvatarPointerDown || awc.isDestroyed()) return;
+        ctx.bounceFocusFromNonFocusableWc?.(awc);
+      }, 80);
+    });
     const mountAvatar = () => {
       view.setVisible(false);
       ctx.win.contentView.addChildView(view);
@@ -1058,10 +1078,12 @@ function initMuseOrb(ctx, state) {
       const target = String(navUrl || '');
       if (target.startsWith('panvo-ext://avatar-drag-start')) {
         ev.preventDefault();
+        state.extAvatarPointerDown = true;
         startExtAvatarDrag();
       } else if (target.startsWith('panvo-ext://avatar-drag-end')) {
         ev.preventDefault();
-        stopExtAvatarDrag(true);
+        const isCancel = target.includes('cancel=1');
+        stopExtAvatarDrag(true, { allowClick: !isCancel });
       }
     });
     awc.on('before-input-event', (ev, input) => {
