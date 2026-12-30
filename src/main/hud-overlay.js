@@ -64,7 +64,7 @@ const HUD_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
     background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(242,245,250,.90));color:#1d1d1f;border:1px solid rgba(20,24,40,.11);
     box-shadow:0 12px 30px rgba(24,30,52,.18),0 3px 10px rgba(24,30,52,.08),inset 0 1px 0 rgba(255,255,255,.98);
     opacity:0;transform:translateY(10px) scale(.94);transition:opacity .2s ease,transform .32s cubic-bezier(.22,1.32,.36,1)}
-  #t.show{opacity:1;transform:translateY(0) scale(1)}
+  body[data-mode="toast"] #t.show{opacity:1;transform:translateY(0) scale(1)}
   body.dark[data-mode="toast"] #t{background:linear-gradient(180deg,rgba(46,48,58,.94),rgba(30,32,40,.92));color:#f5f5f7;border-color:rgba(255,255,255,.16);
     box-shadow:0 14px 36px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.2)}
 </style></head><body><div id="lp"><span id="lp-txt"></span></div><div id="tip"></div><div id="t"></div><script>
