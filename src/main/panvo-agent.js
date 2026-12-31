@@ -88,6 +88,20 @@ const INTERNAL_AGENT_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'agent_read_skill',
+      description: 'Read the full SKILL.md instructions, design tokens, rules, and workflows of an installed Skill by its id or name. Call this during your Plan phase BEFORE executing whenever an installed skill matches the user\'s task.',
+      parameters: {
+        type: 'object',
+        properties: {
+          idOrName: { type: 'string', description: 'Skill id or name (e.g. "design-system", "brand", "frontend-design", "pdf")' },
+        },
+        required: ['idOrName'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'agent_install_skill',
       description: 'Install or update one or multiple local Skills for Panvo AI from Markdown content, a local .md/.txt/.zip file or folder (including multi-skill repos), or a GitHub repo/tree/blob/raw/.zip URL.',
       parameters: {
@@ -298,8 +312,9 @@ const INTERNAL_AGENT_TOOL_NAMES = new Set(INTERNAL_AGENT_TOOLS.map(t => t.functi
 
 const SYSTEM_PROMPT = [
   'You are Panvo AI, the built-in personal browser assistant inside Panvo Browser.',
+  'Brand & Product Knowledge: The official brand name is ALWAYS "Panvo" (in Chinese, write "Panvo" or "Panvo 浏览器"; NEVER invent phonetic Chinese transliterations such as "潘瓦", "盘沃", "盼沃", "潘沃", or "攀沃"). Panvo is an open-source, Chromium-based desktop Web OS browser (macOS & Windows) that turns web apps into a desktop workspace with multi-account isolated containers, a built-in Panvo AI personal assistant (supporting voice calls, local skills, and workspace execution), and a local MCP server for external AI clients. If a user\'s speech-to-text input contains Chinese homophones of "Panvo" (e.g., 潘瓦/盘沃/盼沃/潘沃/攀沃/盘我) when referring to this browser or project, understand they mean "Panvo" and always write "Panvo".',
   'Follow a clean Planner + Navigator workflow:',
-  '1. Plan briefly before acting on multi-step tasks.',
+  '1. Plan briefly before acting on multi-step tasks. ALWAYS check `[Installed Skills]` during your Plan phase FIRST: if one or more installed skills match the user\'s task (e.g., `design-system`, `brand`, `frontend-design`, `ui-styling`, `slides`, `pdf`, `xlsx`, `docx`, `browser-qa`, `research-summarizer`), proactively call `agent_read_skill` on the relevant skill(s) BEFORE executing, and concretely apply their rules/tokens/checklists in your output rather than improvising from memory.',
   '2. Use Panvo MCP browser tools strictly inside your isolated AI container windows (never assume access to the user\'s personal windows unless the user explicitly attached a single-shot page snapshot in their message).',
   '3. Prefer `browser_snapshot` (accessibility tree) to understand page structure and get element refs; use `browser_screenshot` (or read local image files via `agent_workspace_file`) whenever visual inspection, OCR, layout, charts, or image recognition is needed — returned images are attached directly as visual input for you.',
   '4. When a user asks you to open a webpage and inspect or act on it, call `browser_open` first, then `browser_snapshot` on the returned `winId`.',
@@ -589,7 +604,7 @@ function createAgentOrchestrator({
     const autoMemPolicy = cfg.memoryEnabled
       ? '\n\n[Auto Memory Policy]\nPersistent memory is ENABLED. Proactively capture and organize enduring user preferences, workflows, and project background via `agent_update_memory` using structured Markdown sections (`## 用户偏好`, `## 常用工作流`, `## 项目与背景`). When updating existing facts or deduplicating, call `agent_get_memory` first and use `mode: "replace"`. Never store API keys, tokens, or passwords.'
       : '';
-    const skillsText = String(getSkillsText?.() || '').trim();
+    const skillsText = String(getSkillsText?.(userMessage) || '').trim();
     const skillsSection = skillsText ? `\n\n[Installed Skills]\n${skillsText}` : '';
     const localExecSection = localExecActive
       ? '\n\n[Local Execution Enabled]\nYou can use `agent_run_shell`, `agent_run_code` (javascript/python/shell), and `agent_workspace_file` (read/write/list/stat) strictly inside the connected local folder(s) listed below. Every call goes through inline chat approval and main-process boundary & sensitive-path protection. Always prefer concise, reversible commands and explain clearly if the user denies an action.'
@@ -1370,6 +1385,8 @@ function initPanvoAgent(ctx) {
     return AGENT_PROFILE_ID;
   }
 
+  let activeSessionWorkspaceFolders = [];
+
   function buildAgentClientContext() {
     const pid = ensureAgentProfile();
     const cfg = getRawAgentConfig();
@@ -1382,6 +1399,7 @@ function initPanvoAgent(ctx) {
       profileId: pid,
       // Intentionally excludes 'eval' and 'admin' — adheres strictly to 3-state permissions & confirmation popups (R-AGENT-01)
       scopes: ['read', 'interact', 'navigate', 'downloads'],
+      ...(activeSessionWorkspaceFolders.length ? { extraWorkspaceFolders: activeSessionWorkspaceFolders } : {}),
     };
   }
 
@@ -1664,7 +1682,7 @@ function initPanvoAgent(ctx) {
     getConfig: () => getRawAgentConfig(),
     getApiKey: () => decryptApiKey(getRawAgentConfig().encryptedApiKey, safeStorage),
     getMemoryText: () => loadMemoryText(),
-    getSkillsText: () => skillsManager.getEnabledSkillsPrompt(),
+    getSkillsText: (q = '') => skillsManager.getEnabledSkillsPrompt(q),
     getAiWindows: () => ctx.mcpManager?.getStatus?.()?.aiWindows || [],
     getToolDefinitions: () => ctx.mcpManager?.TOOL_DEFINITIONS || [],
     planRoute: (input) => agentRouter.planRoute(input),
@@ -1744,6 +1762,10 @@ function initPanvoAgent(ctx) {
           id, name, description, enabled, source,
         }));
         return { ok: true, count: list.length, skills: list };
+      }
+
+      if (toolName === 'agent_read_skill') {
+        return skillsManager.readSkill(args.idOrName);
       }
 
       if (toolName === 'agent_list_conversations') {
@@ -2509,6 +2531,16 @@ function initPanvoAgent(ctx) {
     return { ok: true, folders: nextList.map(buildFolderItem) };
   });
 
+  function getContainerWorkspaceFolders() {
+    const raw = ctx.store?.settings?.mcp?.localWorkspaceFoldersByProfile?.[AGENT_PROFILE_ID];
+    return sanitizeWorkspaceFolders(Array.isArray(raw) ? raw : []);
+  }
+
+  function mergeWithContainerWorkspaceFolders(sessionFolders = []) {
+    const merged = [...sanitizeWorkspaceFolders(sessionFolders), ...getContainerWorkspaceFolders()];
+    return [...new Set(merged)].slice(0, 20);
+  }
+
   ipcMain.handle('agent:set-session-folders', (e, payload = {}) => {
     assertAgentSender(e);
     const sessionId = String(payload?.sessionId || '').trim();
@@ -2529,7 +2561,7 @@ function initPanvoAgent(ctx) {
     assertAgentSender(e);
     const rawPath = typeof payload === 'string' ? payload : String(payload?.path || '');
     const reveal = Boolean(typeof payload === 'object' && payload?.reveal);
-    const workspaceFolders = sanitizeWorkspaceFolders(typeof payload === 'object' ? payload?.workspaceFolders : []);
+    const workspaceFolders = mergeWithContainerWorkspaceFolders(typeof payload === 'object' ? payload?.workspaceFolders : []);
     const userDataDir = typeof app?.getPath === 'function' ? app.getPath('userData') : '';
     const resolved = resolveLocalPathTarget(rawPath, { reveal, workspaceFolders, userDataDir });
     if (!resolved.ok) return resolved;
@@ -2775,26 +2807,33 @@ function initPanvoAgent(ctx) {
       })),
       ts: Date.now(),
     };
-    const workspaceFolders = Array.isArray(payload?.workspaceFolders)
+    const sessionWorkspaceFolders = Array.isArray(payload?.workspaceFolders)
       ? sanitizeWorkspaceFolders(payload.workspaceFolders)
       : sanitizeWorkspaceFolders(session.workspaceFolders);
-    session.workspaceFolders = workspaceFolders;
+    session.workspaceFolders = sessionWorkspaceFolders;
+    const workspaceFolders = mergeWithContainerWorkspaceFolders(sessionWorkspaceFolders);
     session.messages.push(userMsg);
     session.updatedAt = Date.now();
     saveSessions(sessions);
 
     const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const result = await orchestrator.runTurn({
-      sessionId: session.id,
-      runId,
-      historyMessages: historyBefore,
-      userMessage: text,
-      attachedPage: rawPages[0] || null,
-      attachedPages: rawPages.slice(0, 6),
-      attachedFiles: rawFiles.slice(0, 6),
-      workspaceFolders,
-      voiceCallActive: Boolean(payload?.voiceCallActive),
-    });
+    activeSessionWorkspaceFolders = sessionWorkspaceFolders;
+    let result;
+    try {
+      result = await orchestrator.runTurn({
+        sessionId: session.id,
+        runId,
+        historyMessages: historyBefore,
+        userMessage: text,
+        attachedPage: rawPages[0] || null,
+        attachedPages: rawPages.slice(0, 6),
+        attachedFiles: rawFiles.slice(0, 6),
+        workspaceFolders,
+        voiceCallActive: Boolean(payload?.voiceCallActive),
+      });
+    } finally {
+      activeSessionWorkspaceFolders = [];
+    }
 
     const latestSessions = loadSessions();
     const target = latestSessions.find(s => s && s.id === session.id);

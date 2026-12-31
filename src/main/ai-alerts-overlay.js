@@ -859,6 +859,48 @@ function initAiAlertsOverlay(ctx) {
       });
       return true;
     }
+    if (d.type === 'local-exec-permission-requested') {
+      const who = d.clientName || tr('app.ai.clientFallback');
+      const isHigh = d.risk === 'high';
+      const toolName = String(d.toolName || '');
+      const kindLabel = toolName === 'local_run_shell'
+        ? tr('agent.execKindShell')
+        : (toolName === 'local_run_code'
+          ? tr('agent.execKindCode', { lang: d.language || 'code' })
+          : tr('agent.execKindFile', { action: d.fileAction || 'file' }));
+      const previewRaw = toolName === 'local_run_shell'
+        ? String(d.command || '')
+        : (toolName === 'local_run_code'
+          ? String(d.code || '')
+          : `${String(d.fileAction || '').toUpperCase()} ${String(d.filePath || '')}`);
+      const codePreview = previewRaw.length > 360 ? previewRaw.slice(0, 360) + '…' : previewRaw;
+      const loc = toolName === 'local_workspace_file' ? String(d.filePath || '') : String(d.cwd || '');
+      const ttlMin = Math.max(1, Math.round((d.ttlMs || 300000) / 60000));
+      const ttlSec = Math.round((d.ttlMs || 300000) / 1000);
+      const canAllowTimed = !isHigh && d.allowTimed !== false;
+      upsertCard({
+        key: `ap:${d.id}`,
+        kind: 'local_exec',
+        id: d.id,
+        winId: null,
+        tone: isHigh ? 'danger' : '',
+        icon: isHigh ? 'danger' : 'exec',
+        site: tr('app.ai.toolSite', { who }),
+        badge: kindLabel,
+        riskBadge: isHigh ? tr('agent.execRiskHigh') : '',
+        title: d.label || tr('agent.execApprovalTitle'),
+        loc,
+        code: codePreview,
+        body: isHigh && d.riskReason ? String(d.riskReason) : '',
+        bodyTone: isHigh ? 'risk' : '',
+        buttons: [
+          { label: tr('app.ai.btnDeny'), action: 'ap-deny' },
+          ...(canAllowTimed ? [{ label: tr('app.ai.btnAllowTtl', { min: ttlMin }), action: 'ap-ttl', ttl: ttlSec, variant: 'soft' }] : []),
+          { label: tr('app.ai.btnAllowOnce'), action: 'ap-once', variant: isHigh ? 'danger' : 'pri' },
+        ],
+      });
+      return true;
+    }
     if (d.type === 'exec_approval_requested') {
       const isHigh = d.risk === 'high';
       const toolName = String(d.toolName || '');
@@ -969,6 +1011,8 @@ function initAiAlertsOverlay(ctx) {
         ? tr('app.ai.noticeDone')
         : (count > 1 ? tr('app.ai.noticeUnreadCount', { count: Math.min(999, count) }) : tr('app.ai.noticeNewMsg')));
     const key = payload.key || `notice:${src}:${noticeSeq++}`;
+    const finalTitle = String(payload.title || payload.preview || badge).trim() || badge;
+    const finalBadge = finalTitle === badge ? '' : badge;
     upsertCard({
       key,
       kind: 'notice',
@@ -977,8 +1021,8 @@ function initAiAlertsOverlay(ctx) {
       icon: isErr ? 'danger' : 'notice',
       avatar: typeof payload.avatar === 'string' && payload.avatar ? payload.avatar : '',
       site: String(payload.name || payload.assistantName || 'Panvo'),
-      badge,
-      title: String(payload.title || payload.preview || badge),
+      badge: finalBadge,
+      title: finalTitle,
       body: payload.title && payload.preview && payload.preview !== payload.title ? String(payload.preview) : '',
       closable: true,
       autoHideMs: Number(payload.autoHideMs) || NOTICE_AUTO_HIDE_MS,

@@ -33,9 +33,12 @@ function initExtCmdChannel(ctx, state) {
     // navigations / CDP commands on cmd-channel can NEVER steal NSWindow firstResponder
     // or fire blur on user tabs inside ctx.win.
     const view = new BrowserWindow({
+      title: '',
       show: false,
       focusable: false,
       skipTaskbar: true,
+      hiddenInMissionControl: true,
+      excludedFromShownWindowsMenu: true,
       width: 800,
       height: 600,
       webPreferences: {
@@ -45,6 +48,8 @@ function initExtCmdChannel(ctx, state) {
         sandbox: true,
       },
     });
+    view._panvoInternalHidden = true;
+    try { if (typeof view.setHiddenInMissionControl === 'function') view.setHiddenInMissionControl(true); } catch {}
     ctx.cmdChannelView = view;
     const cwc = view.webContents;
     try { cwc.setMaxListeners?.(30); } catch {}

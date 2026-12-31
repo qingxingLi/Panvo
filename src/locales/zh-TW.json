@@ -795,6 +795,16 @@
       "mcpStateAsk": "始終詢問",
       "mcpStateAllow": "始終允許",
       "mcpBatchToast": "已將「{group}」全部設為{state}",
+      "localDirsTitle": "允許存取的本機目錄",
+      "localDirsDesc": "僅限該容器在以下目錄內執行命令、執行指令碼與讀寫檔案；未綁定目錄時將強制攔截",
+      "localDirsAddBtn": "新增目錄",
+      "localDirsRemoveBtn": "移除目錄",
+      "localDirsEmpty": "尚未綁定任何本機目錄（即使開啟工具權限，未綁定目錄時仍會安全攔截）",
+      "localDirsGlobalHint": "允許存取的本機目錄需依隔離容器獨立設定，請從「多帳號隔離容器」進入具體容器的 AI 權限管理進行新增",
+      "localDirsAddedToast": "已新增 {count} 個工作區目錄",
+      "localDirsBlockedToast": "敏感目錄已攔截：{reason}",
+      "localDirsPartialToast": "已新增 {added} 個目錄，{blocked} 個敏感目錄已攔截",
+      "localDirsRemovedToast": "已移除工作區目錄",
       "museItems": {
         "readPage": {
           "label": "讀取頁面內容",
@@ -841,6 +851,10 @@
         "privileged": {
           "title": "高權限、網路與下載",
           "desc": "頁面指令碼執行、網路請求檢視/攔截與下載檔案查詢"
+        },
+        "local": {
+          "title": "本機命令與工作區檔案",
+          "desc": "僅限目前隔離容器已授權的本機目錄內執行命令、指令碼與讀寫檔案（預設全關閉）"
         }
       },
       "tools": {
@@ -887,6 +901,10 @@
         "browser_rename_window": {
           "label": "重新命名視窗別名",
           "desc": "設定或更新持久別名（寫入鎖）"
+        },
+        "browser_set_window_mode": {
+          "label": "切換小窗/正常視窗",
+          "desc": "在懸浮小窗 (PiP) 與正常大窗之間切換（寫入鎖）"
         },
         "browser_set_window_location": {
           "label": "切換桌面/抽屜",
@@ -983,6 +1001,18 @@
         "agent_manage_skills": {
           "label": "安裝或修改 AI 技能",
           "desc": "允許內建 AI 助手在對話中安裝、開關或刪除本機 Skills"
+        },
+        "local_run_shell": {
+          "label": "執行本機 Shell 命令",
+          "desc": "在已授權工作區目錄內執行本機終端機命令（高危命令強制審批）"
+        },
+        "local_run_code": {
+          "label": "執行本機指令碼程式碼",
+          "desc": "在已授權工作區目錄內執行 JavaScript/Node、Python 或 Shell 指令碼"
+        },
+        "local_workspace_file": {
+          "label": "讀寫工作區本機檔案",
+          "desc": "在已授權工作區目錄內讀取、寫入、列舉或檢視檔案資訊"
         }
       }
     },

@@ -444,13 +444,13 @@ const PILL_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
 </script></body></html>`;
 
 function initAiHudPill(ctx) {
-  const pillViews = new Map(); // winId -> { view, ready, pending, measuredW, lastBoundsKey, lastSig }
+  const pillViews = new Map(); // winId -> { view, ownerId, ready, pending, measuredW, lastBoundsKey, lastSig }
   const pillStates = new Map(); // winId -> last active state (only retained while expanded-eligible or temporarily hidden)
+  const measuredWidthBySig = new Map(); // sig -> last measured pill width in px
+  let parkedPill = null; // { entry, timer } for seamless zero-flicker handoff during tab switches
 
-  function removeViewOnly(id) {
-    const entry = pillViews.get(id);
+  function disposeEntry(entry) {
     if (!entry) return;
-    pillViews.delete(id);
     const v = entry.view;
     if (!v) return;
     try { ctx.win?.contentView?.removeChildView?.(v); } catch {}
@@ -459,16 +459,45 @@ function initAiHudPill(ctx) {
     } catch {}
   }
 
+  function flushParkedPill() {
+    if (!parkedPill) return;
+    const p = parkedPill;
+    parkedPill = null;
+    if (p.timer) clearTimeout(p.timer);
+    disposeEntry(p.entry);
+  }
+
+  function removeViewOnly(id, opts = {}) {
+    const entry = pillViews.get(id);
+    if (!entry) return;
+    pillViews.delete(id);
+    if (opts.park && entry.view && !entry.view.webContents.isDestroyed()) {
+      flushParkedPill();
+      const timer = setTimeout(() => {
+        if (parkedPill && parkedPill.entry === entry) {
+          parkedPill = null;
+          disposeEntry(entry);
+        }
+      }, 45);
+      if (timer.unref) timer.unref();
+      parkedPill = { entry, timer };
+      return;
+    }
+    disposeEntry(entry);
+  }
+
   function destroyAiHudPill(winId, opts = {}) {
     const id = Number(winId);
     if (!Number.isFinite(id)) return;
-    removeViewOnly(id);
+    const shouldPark = Boolean(opts.keepState && !opts.clearState && !ctx.viewsHidden);
+    removeViewOnly(id, { park: shouldPark });
     if (opts.clearState || !opts.keepState) {
       pillStates.delete(id);
     }
   }
 
   function destroyAllAiHudPills(opts = {}) {
+    flushParkedPill();
     for (const id of [...pillViews.keys()]) {
       removeViewOnly(id);
     }
@@ -499,6 +528,17 @@ function initAiHudPill(ctx) {
     if (existing) removeViewOnly(id);
     if (!ctx.win || ctx.win.isDestroyed()) return null;
 
+    // Seamless tab-switch handoff: adopt parked pill view directly without destroy/reload flicker
+    if (parkedPill && parkedPill.entry && parkedPill.entry.view && !parkedPill.entry.view.webContents.isDestroyed()) {
+      const adopted = parkedPill.entry;
+      if (parkedPill.timer) clearTimeout(parkedPill.timer);
+      parkedPill = null;
+      adopted.ownerId = id;
+      pillViews.set(id, adopted);
+      ctx.raiseSystemOverlays?.();
+      return adopted;
+    }
+
     const view = new WebContentsView({
       webPreferences: {
         contextIsolation: true,
@@ -510,6 +550,7 @@ function initAiHudPill(ctx) {
     const wc = view.webContents;
     const entry = {
       view,
+      ownerId: id,
       ready: false,
       pending: null,
       measuredW: 0,
@@ -521,13 +562,14 @@ function initAiHudPill(ctx) {
     ctx.registerNonFocusableOverlayWc?.(wc);
     wc.on('focus', () => {
       // Allow typing into the takeover inline note input; keep operating mode non-focusable.
-      if (pillStates.get(id)?.mode === 'takeover') return;
+      if (pillStates.get(entry.ownerId)?.mode === 'takeover') return;
       ctx.bounceFocusFromNonFocusableWc?.(wc);
     });
     wc.on('will-navigate', (ev) => {
       ev.preventDefault();
     });
     wc.on('console-message', (ev, _level, message) => {
+      const curId = entry.ownerId;
       const msg = typeof ev?.message === 'string' ? ev.message : String(message || '');
       if (msg.startsWith('__PANVO_AI_PILL_ACT_JSON__:')) {
         try {
@@ -535,23 +577,31 @@ function initAiHudPill(ctx) {
           const act = String(parsed?.act || '').trim();
           const note = typeof parsed?.note === 'string' ? parsed.note.trim().slice(0, 1000) : '';
           if (act === 'takeover' || act === 'resume') {
-            const t = ctx.wins?.get?.(id);
+            const t = ctx.wins?.get?.(curId);
             try { t?._triggerHudAction?.(act, { note }); } catch {}
           }
         } catch {}
       } else if (msg.startsWith('__PANVO_AI_PILL_ACT__:')) {
         const act = msg.slice('__PANVO_AI_PILL_ACT__:'.length).trim();
         if (act === 'takeover' || act === 'resume') {
-          const t = ctx.wins?.get?.(id);
+          const t = ctx.wins?.get?.(curId);
           try { t?._triggerHudAction?.(act); } catch {}
         }
       } else if (msg.startsWith('__PANVO_AI_PILL_W__:')) {
         const w = Number(msg.slice('__PANVO_AI_PILL_W__:'.length).trim());
         if (Number.isFinite(w) && w > 40) {
-          entry.measuredW = Math.ceil(w);
-          const st = pillStates.get(id);
-          if (st && isAiHudPillEligible(ctx, id, st)) {
-            applyBounds(id, entry, st);
+          const nextW = Math.ceil(w);
+          entry.measuredW = nextW;
+          if (entry.lastSig) {
+            measuredWidthBySig.set(entry.lastSig, nextW);
+            if (measuredWidthBySig.size > 40) {
+              const firstKey = measuredWidthBySig.keys().next().value;
+              if (firstKey !== undefined) measuredWidthBySig.delete(firstKey);
+            }
+          }
+          const st = pillStates.get(curId);
+          if (st && isAiHudPillEligible(ctx, curId, st)) {
+            applyBounds(curId, entry, st);
           }
         }
       }
@@ -567,7 +617,7 @@ function initAiHudPill(ctx) {
     else mount();
 
     wc.once('did-finish-load', () => {
-      if (pillViews.get(id) !== entry || wc.isDestroyed()) return;
+      if (pillViews.get(entry.ownerId) !== entry || wc.isDestroyed()) return;
       entry.ready = true;
       if (entry.pending) {
         const next = entry.pending;
@@ -612,9 +662,10 @@ function initAiHudPill(ctx) {
 
     const entry = ensurePillEntry(id);
     if (!entry) return;
-    applyBounds(id, entry, st);
     const sig = `${st.mode}|${st.title}|${st.sub}|${st.accent}|${st.btnText}|${st.sendBtnText}|${st.notePlaceholder}|${st.avatar ? st.avatar.length : 0}`;
     if (sig !== entry.lastSig) {
+      const cachedW = measuredWidthBySig.get(sig);
+      if (cachedW) entry.measuredW = cachedW;
       entry.lastSig = sig;
       if (entry.ready) {
         entry.pending = null;
@@ -623,6 +674,7 @@ function initAiHudPill(ctx) {
         entry.pending = st;
       }
     }
+    applyBounds(id, entry, st);
   }
 
   function repositionAiHudPill(winId) {
@@ -646,6 +698,12 @@ function initAiHudPill(ctx) {
     }
   }
 
+  function hasAiHudPillState(winId) {
+    const id = Number(winId);
+    if (!Number.isFinite(id)) return false;
+    return Boolean(pillStates.get(id)?.active);
+  }
+
   function getAiHudPillViews() {
     const out = [];
     for (const entry of pillViews.values()) {
@@ -659,6 +717,7 @@ function initAiHudPill(ctx) {
     repositionAiHudPill,
     destroyAiHudPill,
     destroyAllAiHudPills,
+    hasAiHudPillState,
     getAiHudPillViews,
   });
 
@@ -667,6 +726,7 @@ function initAiHudPill(ctx) {
     repositionAiHudPill,
     destroyAiHudPill,
     destroyAllAiHudPills,
+    hasAiHudPillState,
     getAiHudPillViews,
   };
 }

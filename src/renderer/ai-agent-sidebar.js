@@ -64,6 +64,8 @@
     copiedMsgIdx: -1,
     speakingMsgIdx: -1,
     voiceCall: { active: false, phase: 'idle', level: 0, muted: false },
+    voiceCallSessionId: '',
+    voiceCallDraftKey: '',
     callShowChat: false,
     feedbackMap: {},
     openStepsMap: {},
@@ -92,6 +94,32 @@
       if (r && r.running) return true;
     }
     return false;
+  }
+
+  function isVoiceCallBoundToCurrentSession() {
+    if (!state.voiceCall.active) return false;
+    if (state.voiceCallSessionId) return state.currentSessionId === state.voiceCallSessionId;
+    if (state.voiceCallDraftKey) return !state.currentSessionId && state.activeDraftKey === state.voiceCallDraftKey;
+    return false;
+  }
+
+  function isRunBoundToVoiceCall(run) {
+    if (!state.voiceCall.active || !run) return false;
+    if (state.voiceCallSessionId && run.sessionId === state.voiceCallSessionId) return true;
+    if (state.voiceCallDraftKey && run.draftKey === state.voiceCallDraftKey) return true;
+    return false;
+  }
+
+  function getVoiceCallRun() {
+    if (!state.voiceCall.active) return null;
+    const key = state.voiceCallSessionId || state.voiceCallDraftKey;
+    return key ? (state.runs.get(key) || null) : null;
+  }
+
+  function shouldDriveVoiceTts(run) {
+    if (!run) return false;
+    if (state.voiceCall.active) return isRunBoundToVoiceCall(run);
+    return isRunVisible(run);
   }
 
   function isRunVisible(run) {
@@ -142,6 +170,10 @@
     run.sessionId = realSessionId;
     run.draftKey = '';
     state.runs.set(realSessionId, run);
+    if (state.voiceCallDraftKey && oldKey === state.voiceCallDraftKey) {
+      state.voiceCallSessionId = realSessionId;
+      state.voiceCallDraftKey = '';
+    }
     if (wasViewingOld) {
       state.currentSessionId = realSessionId;
       state.activeDraftKey = '';
@@ -1360,8 +1392,10 @@
     });
     const myTurn = ++state.turnSeq;
     const reqSessionId = targetSessionOverride || state.currentSessionId || '';
-    const draftKey = reqSessionId ? '' : `_pending_${myTurn}`;
-    if (draftKey) state.activeDraftKey = draftKey;
+    const reuseCallDraft = Boolean(opts?.fromVoiceCall && !reqSessionId && state.voiceCallDraftKey);
+    const draftKey = reqSessionId ? '' : (reuseCallDraft ? state.voiceCallDraftKey : `_pending_${myTurn}`);
+    if (draftKey && (!opts?.fromVoiceCall || isVoiceCallBoundToCurrentSession())) state.activeDraftKey = draftKey;
+    const isCallTurn = Boolean(state.voiceCall.active && (opts?.fromVoiceCall || isVoiceCallBoundToCurrentSession()));
     const myRun = {
       runId: '',
       sessionId: reqSessionId,
@@ -1398,7 +1432,7 @@
       attachedPages: pages,
       attachedFiles: files,
       workspaceFolders: state.workspaceFolders,
-      voiceCallActive: Boolean(state.voiceCall?.active),
+      voiceCallActive: isCallTurn,
     }).catch(err => ({ ok: false, error: err?.message || 'Unknown error' }));
 
     clearRunStopTimer(myRun);
@@ -1451,13 +1485,18 @@
       if (lastIdx >= 0 && state.messages[lastIdx]?.role === 'assistant') {
         if (myRun.liveStepsOpen) state.openStepsMap[lastIdx] = true;
         if (myRun.liveThinkOpen) state.openThinkMap[lastIdx] = true;
-        voiceCtrl?.finishStreamingSpeech?.(state.messages[lastIdx]?.content || '');
-      } else {
+        if (shouldDriveVoiceTts(myRun)) {
+          voiceCtrl?.finishStreamingSpeech?.(state.messages[lastIdx]?.content || '');
+        }
+      } else if (shouldDriveVoiceTts(myRun)) {
         voiceCtrl?.finishStreamingSpeech?.('');
       }
       await refreshSessions();
       renderBody();
     } else {
+      if (shouldDriveVoiceTts(myRun)) {
+        voiceCtrl?.finishStreamingSpeech?.(res?.content || myRun.liveText || '');
+      }
       await refreshSessions();
       renderConversationsDrawer();
       renderDesktopPill();
@@ -1533,9 +1572,11 @@
       }
       if (!run.stopping) {
         run.running = true;
+        if (shouldDriveVoiceTts(run)) {
+          voiceCtrl?.beginStreamingSpeech?.();
+        }
         if (isRunVisible(run)) {
           syncViewFromCurrentRun();
-          voiceCtrl?.beginStreamingSpeech?.();
           renderHeaderAndStatus();
           renderMessagesArea();
           renderSenderArea();
@@ -1546,32 +1587,44 @@
     } else if (ev.type === 'delta') {
       if (!run || !run.running || run.stopping) return;
       run.liveText += String(ev.text || '');
+      if (shouldDriveVoiceTts(run)) {
+        voiceCtrl?.feedStreamingSpeech?.(run.liveText);
+      }
+      if (isRunBoundToVoiceCall(run)) {
+        updateCallCaptionText(run.liveText);
+      }
       if (isRunVisible(run)) {
         state.liveText = run.liveText;
-        if (!state.voiceCall.active) voiceCtrl?.feedStreamingSpeech?.(state.liveText);
-        if (state.voiceCall.active) updateCallCaptionText();
         scheduleStreamingUpdate();
       }
     } else if (ev.type === 'delta_set') {
       if (!run || !run.running || run.stopping) return;
       run.liveText = String(ev.text || '');
       run.liveThinkOpen = undefined;
+      if (shouldDriveVoiceTts(run)) {
+        voiceCtrl?.syncStreamingSpeechCursor?.(run.liveText);
+      }
+      if (isRunBoundToVoiceCall(run)) {
+        updateCallCaptionText(run.liveText);
+      }
       if (isRunVisible(run)) {
         state.liveText = run.liveText;
         state.liveThinkOpen = undefined;
-        voiceCtrl?.syncStreamingSpeechCursor?.(state.liveText);
-        if (state.voiceCall.active) updateCallCaptionText();
         updateStreamingBubble({ stepsChanged: false, textChanged: true });
       }
     } else if (ev.type === 'delta_reset') {
       if (!run || !run.running || run.stopping) return;
       run.liveText = '';
       run.liveThinkOpen = undefined;
+      if (shouldDriveVoiceTts(run)) {
+        voiceCtrl?.syncStreamingSpeechCursor?.('');
+      }
+      if (isRunBoundToVoiceCall(run)) {
+        updateCallCaptionText('');
+      }
       if (isRunVisible(run)) {
         state.liveText = '';
         state.liveThinkOpen = undefined;
-        voiceCtrl?.syncStreamingSpeechCursor?.('');
-        if (state.voiceCall.active) updateCallCaptionText();
         updateStreamingBubble({ stepsChanged: false, textChanged: true });
       }
     } else if (ev.type === 'step_thought') {
@@ -1583,9 +1636,11 @@
         step: ev.step,
         text: note,
       });
+      if (shouldDriveVoiceTts(run)) {
+        voiceCtrl?.discardQueuedStreamingSpeech?.();
+      }
       if (isRunVisible(run)) {
         state.liveSteps = run.liveSteps;
-        voiceCtrl?.discardQueuedStreamingSpeech?.();
         updateStreamingBubble({ stepsChanged: true, textChanged: false });
       }
     } else if (ev.type === 'tool_start') {
@@ -1716,6 +1771,10 @@
     state.historyOpen = false;
     state.compact = false;
     state.userScrolledUp = false;
+    if (state.voiceCall.active) {
+      state.callShowChat = true;
+      updateVoiceUi(voiceCtrl?.getState?.());
+    }
     applyWindowBounds();
     renderBody();
     if (state.config?.autoAttachPage) handleFeedCurrentPage(true);
@@ -1985,6 +2044,10 @@
         syncViewFromCurrentRun();
         state.historyOpen = false;
         state.userScrolledUp = false;
+        if (state.voiceCall.active) {
+          state.callShowChat = !isVoiceCallBoundToCurrentSession();
+          updateVoiceUi(voiceCtrl?.getState?.());
+        }
         renderBody();
       } else {
         console.warn('[agent-sidebar] agentGetSession returned empty/failed:', sid, res);
@@ -2811,9 +2874,12 @@
         updateCallCaptionText();
       } else if (!inCall && wasInCall) {
         state.callShowChat = false;
+        state.voiceCallSessionId = '';
+        state.voiceCallDraftKey = '';
         stopCallTimer();
       }
-      const showCallScreen = inCall && !state.callShowChat;
+      const inCallHere = inCall && isVoiceCallBoundToCurrentSession();
+      const showCallScreen = inCallHere && !state.callShowChat;
       host.classList.toggle('in-call', showCallScreen);
 
       const callScreen = host.querySelector('#ag-call-screen');
@@ -2872,8 +2938,8 @@
       syncOrbVoiceState(!inCall || wasInCall !== inCall);
 
       if (voiceBtn) voiceBtn.classList.toggle('ag-voice-active', vst.mode === 'dictating');
-      if (callBtn) callBtn.classList.toggle('ag-call-active', inCall);
-      const showCallBar = inCall && state.callShowChat;
+      if (callBtn) callBtn.classList.toggle('ag-call-active', inCallHere);
+      const showCallBar = inCall && (!inCallHere || state.callShowChat);
       const showBar = vst.mode === 'dictating' || showCallBar;
       const callBackBtn = host.querySelector('#ag-voice-call-back');
       const voiceEndBtn = host.querySelector('#ag-voice-end');
@@ -2930,7 +2996,14 @@
           if (!txt) return;
           if (state.voiceCall.active) {
             updateCallCaptionText(txt);
-            if (!state.running) handleSendOrStop({ directPayload: { text: txt, pages: [], files: [] } });
+            const callRun = getVoiceCallRun();
+            if (!callRun?.running) {
+              handleSendOrStop({
+                directPayload: { text: txt, pages: [], files: [] },
+                targetSessionId: state.voiceCallSessionId || undefined,
+                fromVoiceCall: true,
+              });
+            }
             return;
           }
           const inp = getHost()?.querySelector('#ag-input');
@@ -2942,7 +3015,12 @@
           if (!state.running) handleSendOrStop();
         },
         onBargeIn: () => {
-          if (state.running) handleSendOrStop({ forceStop: true });
+          const callRun = getVoiceCallRun();
+          if (callRun?.running) {
+            handleSendOrStop({ forceStop: true, targetSessionId: callRun.sessionId || undefined });
+          } else if (state.running && isVoiceCallBoundToCurrentSession()) {
+            handleSendOrStop({ forceStop: true });
+          }
         },
         onStateChange: updateVoiceUi,
         onError: (code) => {
@@ -2954,8 +3032,38 @@
       });
     }
     getHost()?.querySelector('#ag-voice-btn')?.addEventListener('click', () => voiceCtrl?.toggleDictation?.());
-    getHost()?.querySelector('#ag-call-btn')?.addEventListener('click', () => voiceCtrl?.toggleCall?.());
-    getHost()?.querySelector('#ag-voice-call-back')?.addEventListener('click', () => {
+    getHost()?.querySelector('#ag-call-btn')?.addEventListener('click', async () => {
+      if (state.voiceCall.active && isVoiceCallBoundToCurrentSession()) {
+        await voiceCtrl?.toggleCall?.();
+        return;
+      }
+      if (state.voiceCall.active) {
+        await voiceCtrl?.stopAll?.();
+      }
+      if (state.currentSessionId) {
+        state.voiceCallSessionId = state.currentSessionId;
+        state.voiceCallDraftKey = '';
+      } else {
+        const dk = state.activeDraftKey || `_call_draft_${Date.now()}`;
+        state.activeDraftKey = dk;
+        state.voiceCallDraftKey = dk;
+        state.voiceCallSessionId = '';
+      }
+      state.callShowChat = false;
+      await voiceCtrl?.toggleCall?.();
+    });
+    getHost()?.querySelector('#ag-voice-call-back')?.addEventListener('click', async () => {
+      if (state.voiceCallSessionId && state.currentSessionId !== state.voiceCallSessionId) {
+        const res = await api.agentGetSession?.(state.voiceCallSessionId).catch(() => null);
+        if (res?.ok && res.session) {
+          state.currentSessionId = res.session.id;
+          state.activeDraftKey = '';
+          state.messages = Array.isArray(res.session.messages) ? res.session.messages : [];
+          syncWorkspaceFolders(Array.isArray(res.session.workspaceFolders) ? res.session.workspaceFolders : [], false);
+          syncViewFromCurrentRun();
+          renderBody();
+        }
+      }
       state.callShowChat = false;
       updateVoiceUi(voiceCtrl?.getState?.());
     });

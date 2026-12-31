@@ -1,9 +1,45 @@
 'use strict';
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { pathToFileURL } = require('url');
+
+function localPathToFileUrl(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  if (!s) return '';
+  if (/^file:\/(?!\/)/i.test(s)) {
+    const rest = s.slice(5);
+    return pathToFileURL(path.resolve(rest)).href;
+  }
+  const isWinAbs = /^[a-zA-Z]:[\\/]/.test(s);
+  const isUnixAbs = s.startsWith('/') && !s.startsWith('//');
+  const isHomePath = s === '~' || s.startsWith('~/') || s.startsWith('~\\');
+  if (!isWinAbs && !isUnixAbs && !isHomePath) return '';
+  const expanded = isHomePath ? path.join(os.homedir(), s.slice(2)) : s;
+  const looksLikeWebFile = /\.(?:html?|xhtml|mhtml|svg|pdf|txt|md|json|xml|png|jpe?g|webp|gif)(?:[#?].*)?$/i.test(expanded);
+  const pathOnly = expanded.replace(/[#?].*$/, '');
+  const suffix = expanded.slice(pathOnly.length);
+  if (isWinAbs && process.platform !== 'win32') {
+    const normalized = pathOnly.replace(/\\/g, '/');
+    return `file:///${encodeURI(normalized).replace(/#/g, '%23')}${suffix}`;
+  }
+  if (looksLikeWebFile || fs.existsSync(pathOnly)) {
+    return pathToFileURL(path.resolve(pathOnly)).href + suffix;
+  }
+  return '';
+}
+
 function normalizeInputWith(text, searchId = 'bing', customEngines = [], builtinMap = {}) {
   const t = String(text || '').trim();
   if (!t) return 'about:blank';
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t) || t.startsWith('about:')) return t;
+  const localUrl = localPathToFileUrl(t);
+  if (localUrl) return localUrl;
   if (/^(localhost|127\.0\.0\.1|\d+\.\d+\.\d+\.\d+)(:\d+)?/.test(t)) return 'http://' + t;
   if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(t) && !t.includes(' ')) return 'https://' + t;
   const custom = (Array.isArray(customEngines) ? customEngines : []).find(e => e && e.id === searchId);
@@ -62,6 +98,7 @@ function sanitizePopHtml(raw) {
 }
 
 module.exports = {
+  localPathToFileUrl,
   normalizeInputWith,
   validateAiUrl,
   sanitizePopHtml,

@@ -1228,12 +1228,13 @@ api.onMcpEvent?.(d=>{
       window.panvoAiDrawer?.syncFromWindows?.();
       return;
     }
-    const sameSiteEntry=(!d.forceNewWindow&&aiSiteKey)?[...windows.entries()].find(([,w])=>{
+    const explicitAttachEntry=(d.attachToWinId!=null)?findAiWin(d.attachToWinId):null;
+    const sameSiteEntry=explicitAttachEntry||((!d.forceNewWindow&&aiSiteKey)?[...windows.entries()].find(([,w])=>{
       if(!w||w.kind!=='web'||w.closing||!w.aiManaged)return false;
       if((w.aiOwnerClientName||'')!==(d.ownerClientName||''))return false;
       const wKey=w.siteKey||hostKeyOf(w.url||w.dockUrl||'');
       return !!(wKey&&wKey===aiSiteKey);
-    }):null;
+    }):null);
     if(sameSiteEntry){
       const [ek,ew]=sameSiteEntry;
       ew.tabs=Array.isArray(ew.tabs)?ew.tabs:[{id:ew.id,url:ew.url||'',title:ew.title||t('app.ai.collabWin'),favicon:''}];
@@ -1312,9 +1313,14 @@ api.onMcpEvent?.(d=>{
   }
   if(d.type==='ai-pip-frame'){
     const entry=findAiWin(d.winId);
-    if(entry&&typeof updateAiPipPreview==='function'){
-      updateAiPipPreview(entry[1],d.dataUrl);
-      if(entry[1].aiLocation==='drawer'&&window.panvoAiDrawer?.isOpen?.()){
+    if(entry){
+      const W=entry[1];
+      const tabObj=(W.tabs||[]).find(tb=>tb.id===d.winId);
+      if(tabObj)tabObj.thumb=d.dataUrl;
+      if(W.id===d.winId&&typeof updateAiPipPreview==='function'){
+        updateAiPipPreview(W,d.dataUrl);
+      }
+      if(W.aiLocation==='drawer'&&window.panvoAiDrawer?.isOpen?.()){
         window.panvoAiDrawer.syncFromWindows?.();
       }
     }
@@ -1470,6 +1476,40 @@ api.onMcpEvent?.(d=>{
     card.querySelector('[data-ap-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.evalDenied'));});
     card.querySelector('[data-ap-once]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_once').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.evalAllowedOnce'));});
     card.querySelector('[data-ap-ttl]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_timed',{durationSec:Math.round((d.ttlMs||300000)/1000)}).catch(()=>{});card.remove();layoutViews();toast(t('app.ai.evalAllowedTtl',{min:ttlMin}));});
+    host.prepend(card);
+    while(host.children.length>4)host.lastElementChild?.remove();
+    layoutViews();
+    return;
+  }
+  if(d.type==='local-exec-permission-requested'){
+    if(d.handledByNativeOverlay)return;
+    const host=$('#panvo-alerts');if(!host)return;
+    const card=document.createElement('div');
+    const isHigh=d.risk==='high';
+    card.className='panvo-alert is-ai'+(isHigh?' is-danger':'');
+    card.dataset.approvalId=d.id;
+    const who=d.clientName||t('app.ai.clientFallback');
+    const label=d.label||d.toolName||t('app.ai.toolFallback');
+    const ttlMin=Math.max(1,Math.round((d.ttlMs||300000)/60000));
+    const canAllowTimed=!isHigh&&d.allowTimed!==false;
+    const detail=d.command||d.code||d.filePath||d.reason||t('app.ai.toolBodyFallback');
+    const locLine=d.cwd?` (${d.cwd})`:'';
+    card.innerHTML=`<div class="panvo-alert-top">
+      <div class="panvo-alert-ic" style="display:flex;align-items:center;justify-content:center;background:${isHigh?'linear-gradient(135deg,#ef4444,#dc2626)':'linear-gradient(135deg,#06b6d4,#6366f1)'};color:#fff;border-radius:11px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
+      <div class="panvo-alert-txt">
+        <div class="panvo-alert-site"><span>${esc(t('app.ai.toolSite',{who}))}</span><span>${esc(isHigh?t('agent.execRiskHigh'):(d.toolName||'local'))}</span></div>
+        <div class="panvo-alert-title">${esc(label)}</div>
+        <div class="panvo-alert-body">${esc(String(detail).slice(0,220)+locLine)}</div>
+      </div>
+    </div>
+    <div class="panvo-alert-btns">
+      <button type="button" data-le-deny>${esc(t('app.ai.btnDeny'))}</button>
+      ${canAllowTimed?`<button type="button" data-le-ttl>${esc(t('app.ai.btnAllowTtl',{min:ttlMin}))}</button>`:''}
+      <button type="button" class="${isHigh?'danger':'pri'}" data-le-once>${esc(t('app.ai.btnAllowOnce'))}</button>
+    </div>`;
+    card.querySelector('[data-le-deny]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'deny').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.toolDenied',{label}));});
+    card.querySelector('[data-le-once]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_once').catch(()=>{});card.remove();layoutViews();toast(t('app.ai.toolAllowedOnce',{label}));});
+    card.querySelector('[data-le-ttl]')?.addEventListener('click',async()=>{await api.mcpResolveApproval(d.id,'allow_timed',{durationSec:Math.round((d.ttlMs||300000)/1000)}).catch(()=>{});card.remove();layoutViews();toast(t('app.ai.evalAllowedTtl',{min:ttlMin}));});
     host.prepend(card);
     while(host.children.length>4)host.lastElementChild?.remove();
     layoutViews();
@@ -1718,6 +1758,30 @@ document.addEventListener('click',e=>{
 },true);
 (async()=>{
   if(api?.platform==='win32')document.body.classList.add('platform-win');
+  const isLocalWebFile=(name)=>/\.(?:html?|xhtml|mhtml|svg|pdf)$/i.test(String(name||''));
+  document.addEventListener('dragover',ev=>{
+    if(ev.target?.closest?.('#ai-agent-sidebar,[data-agent-drop]'))return;
+    const types=ev.dataTransfer?.types;
+    if(types&&[...types].includes('Files')){
+      ev.preventDefault();
+      if(ev.dataTransfer)ev.dataTransfer.dropEffect='copy';
+    }
+  });
+  document.addEventListener('drop',ev=>{
+    if(ev.target?.closest?.('#ai-agent-sidebar,[data-agent-drop]'))return;
+    const files=ev.dataTransfer?.files;
+    if(!files||!files.length)return;
+    const htmlPaths=[];
+    for(const f of files){
+      const fp=api.getPathForFile?.(f)||f.path||'';
+      if(fp&&isLocalWebFile(fp||f.name))htmlPaths.push(fp);
+    }
+    if(htmlPaths.length){
+      ev.preventDefault();
+      ev.stopPropagation();
+      htmlPaths.forEach(fp=>api.openLocalFilePath?.(fp).catch(()=>{}));
+    }
+  });
   store=await api.getStore();
   initAppTopbar();
   window.panvoAiDrawer?.init?.();

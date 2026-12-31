@@ -136,12 +136,15 @@ function createWindowSurface(deps) {
         height: DEFAULT_LOGICAL_BOUNDS.height,
         x: 0,
         y: 0,
+        title: '',
         show: false,
         frame: false,
         transparent: true,
         hasShadow: false,
         focusable: false,
         skipTaskbar: true,
+        hiddenInMissionControl: true,
+        excludedFromShownWindowsMenu: true,
         resizable: false,
         movable: false,
         minimizable: false,
@@ -154,10 +157,12 @@ function createWindowSurface(deps) {
         },
       });
       win._panvoAiHost = true;
+      win._panvoInternalHidden = true;
       try { if (typeof win.setOpacity === 'function') win.setOpacity(0); } catch {}
       try { if (typeof win.setIgnoreMouseEvents === 'function') win.setIgnoreMouseEvents(true); } catch {}
       try { if (typeof win.setFocusable === 'function') win.setFocusable(false); } catch {}
       try { if (typeof win.setSkipTaskbar === 'function') win.setSkipTaskbar(true); } catch {}
+      try { if (typeof win.setHiddenInMissionControl === 'function') win.setHiddenInMissionControl(true); } catch {}
       try {
         if (typeof win.showInactive === 'function') win.showInactive();
         else if (typeof win.show === 'function') win.show();

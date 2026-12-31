@@ -31,6 +31,15 @@
     return s;
   }
 
+  // Homophone STT corrections for the brand name "Panvo" (Unicode escapes keep renderer CJK-free for check-i18n)
+  const PANVO_STT_HOMOPHONE_RE = /(?:\u6f58\u74e6|\u76d8\u6c83|\u76fc\u6c83|\u6f58\u6c83|\u6500\u6c83|\u73ed\u6c83|\u80d6\u6c83|\u6f58\u4f5b|\u76d8\u4f5b|\u76fc\u4f5b|\u6f58\u535a|\u6f58\u6c83\u5c14)/g;
+
+  function normalizeBrandTranscript(rawText) {
+    const s = String(rawText || '');
+    if (!s) return s;
+    return s.replace(PANVO_STT_HOMOPHONE_RE, 'Panvo');
+  }
+
   function extractSpeakableSentences(rawMarkdown, cursor = 0, flushAll = false) {
     const clean = stripMarkdownForSpeech(rawMarkdown);
     const start = Math.max(0, Math.min(cursor, clean.length));
@@ -399,6 +408,7 @@
     let ttsQueue = [];
     let ttsBusy = false;
     let ttsRunToken = 0;
+    let synthCancelTimer = null;
     let streamCursor = 0;
     let streamActive = false;
     let streamDone = false;
@@ -769,35 +779,12 @@
     }
 
     function startAudioElementTtsMeter(audioEl) {
-      stopTtsLevelMeter(false);
-      const AudioCtx = globalScope.AudioContext || globalScope.webkitAudioContext;
-      if (!AudioCtx || !audioEl) {
-        startProceduralTtsMeter();
-        return;
-      }
-      try {
-        ttsMeterCtx = new AudioCtx();
-        const src = ttsMeterCtx.createMediaElementSource(audioEl);
-        const analyser = ttsMeterCtx.createAnalyser();
-        analyser.fftSize = 256;
-        src.connect(analyser);
-        analyser.connect(ttsMeterCtx.destination);
-        const buf = new Float32Array(analyser.fftSize);
-        ttsMeterTimer = setInterval(() => {
-          if (state.phase !== 'speaking' || !activeAudioEl) {
-            stopTtsLevelMeter(true);
-            return;
-          }
-          analyser.getFloatTimeDomainData(buf);
-          let sum = 0;
-          for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-          const rms = Math.min(1, Math.sqrt(sum / buf.length) * 2.2);
-          state.level = rms;
-          emitState();
-        }, 60);
-      } catch {
-        startProceduralTtsMeter();
-      }
+      // Avoid hijacking audioEl via a newly constructed AudioContext.createMediaElementSource()
+      // inside async callbacks: on macOS CoreAudio a freshly-created/suspended AudioContext
+      // silently drops or clips the very first sentence while spinning up. Let audioEl output
+      // directly to system speakers and drive the live orb waveform via procedural meter.
+      if (!audioEl) return;
+      startProceduralTtsMeter();
     }
 
     function stopBargeInMonitor(keepStream = false) {
@@ -1114,14 +1101,20 @@
         }
         if (synth) {
           const synthActive = Boolean(synth.speaking || synth.pending);
-          try { synth.pause?.(); } catch {}
-          try { synth.cancel?.(); } catch {}
-          if (synthActive && typeof setTimeout === 'function') {
-            const tokenAtStop = ttsRunToken;
-            setTimeout(() => {
-              if (tokenAtStop !== ttsRunToken) return;
-              try { synth.cancel?.(); } catch {}
-            }, 40);
+          if (synthCancelTimer) {
+            clearTimeout(synthCancelTimer);
+            synthCancelTimer = null;
+          }
+          if (synthActive) {
+            try { synth.cancel?.(); } catch {}
+            if (typeof setTimeout === 'function') {
+              const tokenAtStop = ttsRunToken;
+              synthCancelTimer = setTimeout(() => {
+                synthCancelTimer = null;
+                if (tokenAtStop !== ttsRunToken || ttsBusy) return;
+                try { synth.cancel?.(); } catch {}
+              }, 40);
+            }
           }
         }
       } catch {}
@@ -1153,6 +1146,11 @@
       utt.onend = done;
       utt.onerror = done;
       try {
+        if (synthCancelTimer) {
+          clearTimeout(synthCancelTimer);
+          synthCancelTimer = null;
+        }
+        try { if (synth.paused) synth.resume?.(); } catch {}
         if (state.mode === 'call') startProceduralTtsMeter();
         synth.speak(utt);
       } catch {
@@ -1348,7 +1346,27 @@
     }
 
     function finishStreamingSpeech(fullRawMarkdown) {
+      const cfg = getConfig() || {};
+      const shouldSpeak = state.mode === 'call' || Boolean(cfg.voiceAutoSpeak);
+      const rawText = String(fullRawMarkdown || '');
       if (!streamActive) {
+        if (shouldSpeak && rawText.trim()) {
+          // Recover when `start` event missed beginStreamingSpeech (e.g., very first turn of a new session)
+          streamActive = true;
+          streamDone = true;
+          streamCursor = 0;
+          const locale = getLocale();
+          const res = extractSpeakableSentences(rawText, 0, true);
+          streamCursor = res.nextCursor;
+          const token = ttsRunToken;
+          if (res.sentences.length) {
+            for (const text of res.sentences) {
+              ttsQueue.push({ text, locale });
+            }
+            pumpTtsQueue(token);
+            return;
+          }
+        }
         if (state.mode === 'call' && state.phase === 'thinking') {
           state.phase = 'idle';
           state.level = 0;
@@ -1423,7 +1441,7 @@
       committedInTurn = true;
       clearEndpointTimer();
       clearStartingFallbackTimer();
-      const finalText = String(text || state.partialText || '').trim();
+      const finalText = normalizeBrandTranscript(String(text || state.partialText || '').trim());
       await pauseOrStopSttForTurn();
       state.level = 0;
       state.partialText = '';

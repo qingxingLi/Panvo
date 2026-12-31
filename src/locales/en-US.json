@@ -795,6 +795,16 @@
       "mcpStateAsk": "Always Ask",
       "mcpStateAllow": "Always Allow",
       "mcpBatchToast": "Set all permissions in \"{group}\" to {state}",
+      "localDirsTitle": "Allowed Local Directories",
+      "localDirsDesc": "Restrict commands, scripts, and file access for this container to the directories below; calls are blocked when empty",
+      "localDirsAddBtn": "Add Folder",
+      "localDirsRemoveBtn": "Remove Folder",
+      "localDirsEmpty": "No local folders bound yet (local tools stay fail-closed until at least one folder is added)",
+      "localDirsGlobalHint": "Allowed local directories are configured per container. Open a specific container from Multi-Account Containers to manage folders.",
+      "localDirsAddedToast": "Added {count} workspace folder(s)",
+      "localDirsBlockedToast": "Sensitive folder blocked: {reason}",
+      "localDirsPartialToast": "Added {added} folder(s); blocked {blocked} sensitive folder(s)",
+      "localDirsRemovedToast": "Workspace folder removed",
       "museItems": {
         "readPage": {
           "label": "Read Page Content",
@@ -841,6 +851,10 @@
         "privileged": {
           "title": "Privileged, Network & Downloads",
           "desc": "Execute page scripts, inspect or mock network traffic, and manage AI downloads"
+        },
+        "local": {
+          "title": "Local Commands & Workspace Files",
+          "desc": "Run commands, scripts, and file operations strictly inside this container's authorized local folders (off by default)"
         }
       },
       "tools": {
@@ -887,6 +901,10 @@
         "browser_rename_window": {
           "label": "Rename Window Alias",
           "desc": "Set or update a persistent window alias (write lock)"
+        },
+        "browser_set_window_mode": {
+          "label": "Switch PiP / Normal Window",
+          "desc": "Switch between floating PiP card and full normal window (write lock)"
         },
         "browser_set_window_location": {
           "label": "Switch Desktop / Drawer",
@@ -983,6 +1001,18 @@
         "agent_manage_skills": {
           "label": "Install or Modify AI Skills",
           "desc": "Allow the built-in AI Assistant to install, toggle, or delete local Skills in chat"
+        },
+        "local_run_shell": {
+          "label": "Run Local Shell Command",
+          "desc": "Execute shell commands inside authorized workspace folders (high-risk commands always require approval)"
+        },
+        "local_run_code": {
+          "label": "Run Local Script Code",
+          "desc": "Run JavaScript/Node, Python, or Shell scripts inside authorized workspace folders"
+        },
+        "local_workspace_file": {
+          "label": "Read & Write Workspace Files",
+          "desc": "Read, write, list, or inspect files inside authorized workspace folders"
         }
       }
     },

@@ -136,11 +136,40 @@ function registerWindowsIpc(ctx) {
     const createOpts = {};
     if (opts?.initialBounds) createOpts.initialBounds = opts.initialBounds;
     if (opts?.extBackground) createOpts.extBackground = true;
+    const parentAi = opts?.parentAiWinId != null ? ctx.wins.get(Number(opts.parentAiWinId)) : null;
+    const inheritAi = Boolean(parentAi && parentAi.aiManaged && !parentAi._closed);
+    if (inheritAi) {
+      createOpts.aiManaged = true;
+      if (parentAi.aiPartition || parentAi.partition) {
+        createOpts.partition = parentAi.aiPartition || parentAi.partition;
+      }
+    }
     if (isLocalCmdUrl(url) || isLocalCmdLoopbackUrl(url)) {
       createOpts.extBackground = true;
       createOpts.hiddenGateway = true;
     }
-    return ctx.createWin(url, siteKeyHint, undefined, !!opts?.incognito, opts?.profileId || '', Object.keys(createOpts).length ? createOpts : undefined);
+    const newId = ctx.createWin(
+      url,
+      siteKeyHint,
+      undefined,
+      !!opts?.incognito,
+      opts?.profileId || (inheritAi ? (parentAi.profileId || '') : ''),
+      Object.keys(createOpts).length ? createOpts : undefined
+    );
+    if (inheritAi) {
+      const nt = ctx.wins.get(newId);
+      if (nt) {
+        nt.aiOwnerClientId = parentAi.aiOwnerClientId || null;
+        nt.aiOwnerClientName = parentAi.aiOwnerClientName || '';
+        nt.aiOwnerColor = parentAi.aiOwnerColor || '';
+        nt.aiPartition = parentAi.aiPartition || parentAi.partition || '';
+        nt.aiLocation = parentAi.aiLocation || 'desktop';
+        nt.aiPip = !!parentAi.aiPip;
+        nt.humanTakeover = !!parentAi.humanTakeover;
+        if (parentAi.aiNormalZoom) nt.aiNormalZoom = parentAi.aiNormalZoom;
+      }
+    }
+    return newId;
   });
   ipcMain.on('net:preconnect', (e, url) => {
     if (ctx.store?.settings?.perfPreconnect === false || !url) return;
@@ -241,6 +270,26 @@ function registerWindowsIpc(ctx) {
     const dir = r.filePaths[0];
     ctx.mcpManager.updateConfig({ aiDownloadDir: dir });
     return { ok: true, dir };
+  });
+  ipcMain.handle('mcp:pick-workspace-folders', async (e, profileId) => {
+    ctx.assertMainSender(e);
+    if (!ctx.mcpManager) return { ok: false };
+    const pid = String(profileId || '').trim();
+    if (!pid) return { ok: false, error: 'profileId is required' };
+    const r = await dialog.showOpenDialog(ctx.win, {
+      properties: ['openDirectory', 'multiSelections'],
+    });
+    if (r.canceled || !Array.isArray(r.filePaths) || !r.filePaths.length) {
+      return { ok: true, canceled: true, added: [], blocked: [], status: ctx.mcpManager.getStatus() };
+    }
+    const status = await ctx.mcpManager.updateConfig({
+      profileId: pid,
+      addLocalWorkspaceFolders: r.filePaths,
+    });
+    const blocked = Array.isArray(status?.blockedWorkspaceFolders) ? status.blockedWorkspaceFolders : [];
+    const blockedSet = new Set(blocked.map(b => b.path));
+    const added = r.filePaths.map(p => path.resolve(String(p || '').trim())).filter(p => p && !blockedSet.has(p));
+    return { ok: true, canceled: false, added, blocked, status };
   });
   ipcMain.handle('mcp:focus-win', (e, winId) => {
     if (ctx.win && !ctx.win.isDestroyed()) ctx.win.webContents.send('mcp-event', { type: 'ai-window-focus', winId: Number(winId) });
@@ -692,6 +741,8 @@ function registerWindowsIpc(ctx) {
     t._lastVisH = nb.height;
     if (t.aiManaged) {
       const wc = t.view.webContents;
+      const pipModeChanged = typeof b.aiPip === 'boolean' && t.aiPip !== b.aiPip;
+      if (pipModeChanged) t.aiPip = b.aiPip;
       if (t.aiPip) {
         ctx.destroyAiHudPill?.(id, { clearState: true });
         const pipZ = ctx.calcAiPipZoom(t, nb.width);
@@ -700,7 +751,7 @@ function registerWindowsIpc(ctx) {
         try {
           if (Math.abs((wc.getZoomFactor() || 1) - pipZ) >= 0.01) wc.setZoomFactor(pipZ);
         } catch {}
-        if (wasHidden || widthChanged) {
+        if (wasHidden || widthChanged || pipModeChanged) {
           clearTimeout(t._aiPipZoomTimer);
           t._aiPipZoomTimer = setTimeout(() => {
             if (!t._closed && t.aiPip && t.aiLocation !== 'drawer' && t.view && !t.view.webContents.isDestroyed()) {
@@ -717,7 +768,7 @@ function registerWindowsIpc(ctx) {
           clearTimeout(t.fitTimer);
           t.fitTimer = setTimeout(() => ctx.applyAutoFit(t), wasHidden ? 140 : 220);
         }
-      } else if (wasHidden || widthChanged) {
+      } else if (wasHidden || widthChanged || pipModeChanged) {
         const baseZ = Math.min(2.5, Math.max(0.5, Number(t.aiNormalZoom) || 1));
         try {
           if ((wc.getZoomFactor() || 1) < 0.5) {
@@ -727,7 +778,7 @@ function registerWindowsIpc(ctx) {
             wc.setZoomFactor(z);
           }
         } catch {}
-        if (wasHidden) {
+        if (wasHidden || pipModeChanged) {
           wc.executeJavaScript('try{window.dispatchEvent(new Event("resize"))}catch{}').catch(() => {});
           syncMuseHudOnLoad(ctx, t);
         }
@@ -738,7 +789,10 @@ function registerWindowsIpc(ctx) {
           t.fitTimer2 = setTimeout(() => ctx.applyAutoFit(t), 480);
         }
       }
-      if (!t.aiPip) ctx.repositionAiHudPill?.(id);
+      if (!t.aiPip) {
+        if (!ctx.hasAiHudPillState?.(id)) syncMuseHudOnLoad(ctx, t);
+        ctx.repositionAiHudPill?.(id);
+      }
       return;
     }
     const suppressFsReload = !!(t._htmlFsExitNoReloadUntil && Date.now() < t._htmlFsExitNoReloadUntil);

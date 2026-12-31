@@ -361,11 +361,11 @@ function classifyCommandRisk(command) {
 }
 
 function classifyToolCallRisk(toolName, args = {}) {
-  if (toolName === 'agent_run_shell') {
+  if (toolName === 'agent_run_shell' || toolName === 'local_run_shell') {
     const c = classifyCommandRisk(args.command);
     return { ...c, category: 'shell' };
   }
-  if (toolName === 'agent_run_code') {
+  if (toolName === 'agent_run_code' || toolName === 'local_run_code') {
     const lang = String(args.language || '').toLowerCase();
     const code = String(args.code || '');
     if (lang === 'shell') {
@@ -386,7 +386,7 @@ function classifyToolCallRisk(toolName, args = {}) {
     }
     return { risk: 'medium', reason: '', allowSession: true, category: 'code' };
   }
-  if (toolName === 'agent_workspace_file') {
+  if (toolName === 'agent_workspace_file' || toolName === 'local_workspace_file') {
     const action = String(args.action || '').toLowerCase();
     if (action === 'write') {
       const base = path.basename(String(args.path || ''));
@@ -558,6 +558,216 @@ function spawnWithLimits(bin, spawnArgs, { cwd, env, timeoutMs, signal, extraSec
   });
 }
 
+function resolveAndGuardCwd(rawCwd, allowedFolders = [], opts = {}) {
+  const normalizedAllowed = normalizeAllowedFolders(allowedFolders);
+  if (!normalizedAllowed.length) {
+    return { ok: false, blocked: true, error: NO_WORKSPACE_FOLDER_ERROR };
+  }
+  const target = rawCwd ? expandHome(rawCwd) : normalizedAllowed[0];
+  const check = checkSensitivePath(target, { userDataDir: opts.userDataDir || '' });
+  if (check.blocked) return { ok: false, blocked: true, error: check.reason };
+  const boundary = checkAllowedFolders(target, normalizedAllowed);
+  if (!boundary.allowed) return { ok: false, blocked: true, error: boundary.reason };
+  const resolved = check.resolvedPath;
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+    return { ok: false, error: `Working directory does not exist or is not a directory: ${resolved}` };
+  }
+  return { ok: true, cwd: resolved };
+}
+
+async function runShell(args = {}, ctx = {}) {
+  const command = String(args.command || '').trim();
+  if (!command) return { ok: false, error: 'command is required' };
+  const cwdRes = resolveAndGuardCwd(args.cwd, ctx.allowedFolders, { userDataDir: ctx.userDataDir || '' });
+  if (!cwdRes.ok) return cwdRes;
+
+  const { bin, argsFor } = resolveShellBinary();
+  const res = await spawnWithLimits(bin, argsFor(command), {
+    cwd: cwdRes.cwd,
+    env: buildChildEnv(),
+    timeoutMs: args.timeoutMs,
+    signal: ctx.signal,
+    extraSecrets: Array.isArray(ctx.extraSecrets) ? ctx.extraSecrets : (ctx.apiKey ? [ctx.apiKey] : []),
+  });
+  return { ...res, cwd: cwdRes.cwd, command };
+}
+
+async function runCode(args = {}, ctx = {}) {
+  const language = String(args.language || '').toLowerCase().trim();
+  const code = String(args.code || '');
+  if (!code.trim()) return { ok: false, error: 'code is required' };
+  if (!['javascript', 'node', 'python', 'shell'].includes(language)) {
+    return { ok: false, error: `Unsupported language: ${language}` };
+  }
+  const cwdRes = resolveAndGuardCwd(args.cwd, ctx.allowedFolders, { userDataDir: ctx.userDataDir || '' });
+  if (!cwdRes.ok) return cwdRes;
+
+  if (language === 'shell') {
+    return runShell({ command: code, cwd: cwdRes.cwd, timeoutMs: args.timeoutMs }, ctx);
+  }
+
+  const ext = language === 'python' ? '.py' : '.js';
+  const tmpFile = path.join(os.tmpdir(), `panvo-agent-${crypto.randomBytes(6).toString('hex')}${ext}`);
+  fs.writeFileSync(tmpFile, code, 'utf8');
+
+  try {
+    const extraSecrets = Array.isArray(ctx.extraSecrets) ? ctx.extraSecrets : (ctx.apiKey ? [ctx.apiKey] : []);
+    if (language === 'javascript' || language === 'node') {
+      const extraEnv = process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {};
+      const res = await spawnWithLimits(process.execPath, [tmpFile], {
+        cwd: cwdRes.cwd,
+        env: buildChildEnv(extraEnv),
+        timeoutMs: args.timeoutMs,
+        signal: ctx.signal,
+        extraSecrets,
+      });
+      return { ...res, cwd: cwdRes.cwd, language };
+    }
+
+    // Python: prefer python3, fallback to python
+    let res = await spawnWithLimits('python3', [tmpFile], {
+      cwd: cwdRes.cwd,
+      env: buildChildEnv(),
+      timeoutMs: args.timeoutMs,
+      signal: ctx.signal,
+      extraSecrets,
+    });
+    if (!res.ok && res.spawnErrorCode === 'ENOENT') {
+      res = await spawnWithLimits('python', [tmpFile], {
+        cwd: cwdRes.cwd,
+        env: buildChildEnv(),
+        timeoutMs: args.timeoutMs,
+        signal: ctx.signal,
+        extraSecrets,
+      });
+    }
+    return { ...res, cwd: cwdRes.cwd, language };
+  } finally {
+    try { fs.unlinkSync(tmpFile); } catch {}
+  }
+}
+
+async function runWorkspaceFile(args = {}, ctx = {}) {
+  const action = String(args.action || '').toLowerCase().trim();
+  const rawPath = String(args.path || '').trim();
+  if (!rawPath) return { ok: false, error: 'path is required' };
+  if (!['read', 'write', 'list', 'stat'].includes(action)) {
+    return { ok: false, error: `Unsupported action: ${action}` };
+  }
+
+  const normalizedAllowed = normalizeAllowedFolders(ctx.allowedFolders);
+  if (!normalizedAllowed.length) {
+    return { ok: false, blocked: true, error: NO_WORKSPACE_FOLDER_ERROR };
+  }
+  const effectivePath = resolveWorkspaceTargetPath(rawPath, normalizedAllowed);
+  const check = checkSensitivePath(effectivePath, { userDataDir: ctx.userDataDir || '' });
+  if (check.blocked) return { ok: false, blocked: true, error: check.reason };
+  const boundary = checkAllowedFolders(effectivePath, normalizedAllowed);
+  if (!boundary.allowed) return { ok: false, blocked: true, error: boundary.reason };
+  const targetPath = check.resolvedPath;
+
+  try {
+    if (action === 'stat') {
+      if (!fs.existsSync(targetPath)) return { ok: true, exists: false, path: targetPath };
+      const st = fs.statSync(targetPath);
+      return {
+        ok: true,
+        exists: true,
+        path: targetPath,
+        isFile: st.isFile(),
+        isDirectory: st.isDirectory(),
+        size: st.size,
+        mtime: st.mtime.toISOString(),
+      };
+    }
+
+    if (action === 'list') {
+      if (!fs.existsSync(targetPath)) return { ok: false, error: `Directory not found: ${targetPath}` };
+      const st = fs.statSync(targetPath);
+      if (!st.isDirectory()) return { ok: false, error: `Not a directory: ${targetPath}` };
+      const maxEntries = Math.max(1, Math.min(MAX_LIST_ENTRIES, Number(args.maxEntries) || DEFAULT_LIST_ENTRIES));
+      const dirents = fs.readdirSync(targetPath, { withFileTypes: true });
+      const entries = dirents.slice(0, maxEntries).map((d) => ({
+        name: d.name,
+        type: d.isDirectory() ? 'dir' : d.isSymbolicLink() ? 'symlink' : 'file',
+      }));
+      return {
+        ok: true,
+        path: targetPath,
+        total: dirents.length,
+        truncated: dirents.length > maxEntries,
+        entries,
+      };
+    }
+
+    if (action === 'read') {
+      if (!fs.existsSync(targetPath)) return { ok: false, error: `File not found: ${targetPath}` };
+      const st = fs.statSync(targetPath);
+      if (!st.isFile()) return { ok: false, error: `Not a regular file: ${targetPath}` };
+      const ext = path.extname(targetPath).toLowerCase();
+      const imageMime = IMAGE_MIME_BY_EXT[ext] || '';
+      if (imageMime) {
+        if (st.size > MAX_IMAGE_READ_BYTES) {
+          return {
+            ok: false,
+            path: targetPath,
+            size: st.size,
+            error: `Image file too large (${st.size} bytes; max ${MAX_IMAGE_READ_BYTES} bytes)`,
+          };
+        }
+        const imgBuf = fs.readFileSync(targetPath);
+        return {
+          ok: true,
+          path: targetPath,
+          size: st.size,
+          isImage: true,
+          mimeType: imageMime,
+          imageDataUrl: `data:${imageMime};base64,${imgBuf.toString('base64')}`,
+        };
+      }
+      const maxBytes = Math.max(1024, Math.min(MAX_READ_BYTES, Number(args.maxBytes) || DEFAULT_READ_BYTES));
+      const fd = fs.openSync(targetPath, 'r');
+      try {
+        const toRead = Math.min(st.size, maxBytes);
+        const buf = Buffer.alloc(toRead);
+        const bytesRead = fs.readSync(fd, buf, 0, toRead, 0);
+        const extraSecrets = Array.isArray(ctx.extraSecrets) ? ctx.extraSecrets : (ctx.apiKey ? [ctx.apiKey] : []);
+        const content = scrubSecrets(buf.slice(0, bytesRead).toString('utf8'), extraSecrets);
+        return {
+          ok: true,
+          path: targetPath,
+          size: st.size,
+          bytesRead,
+          truncated: st.size > maxBytes,
+          content,
+        };
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+
+    if (action === 'write') {
+      const content = args.content === undefined ? '' : String(args.content);
+      const dir = path.dirname(targetPath);
+      fs.mkdirSync(dir, { recursive: true });
+      if (args.append) {
+        fs.appendFileSync(targetPath, content, 'utf8');
+      } else {
+        fs.writeFileSync(targetPath, content, 'utf8');
+      }
+      return {
+        ok: true,
+        path: targetPath,
+        bytesWritten: Buffer.byteLength(content, 'utf8'),
+        append: Boolean(args.append),
+      };
+    }
+  } catch (err) {
+    return { ok: false, path: targetPath, error: err?.message || String(err) };
+  }
+  return { ok: false, error: 'Unknown file action' };
+}
+
 function createAgentExecManager(deps = {}) {
   const getUserDataDir = typeof deps.getUserDataDir === 'function' ? deps.getUserDataDir : () => '';
   const emitEvent = typeof deps.emitEvent === 'function' ? deps.emitEvent : () => {};
@@ -711,214 +921,6 @@ function createAgentExecManager(deps = {}) {
     }
   }
 
-  function resolveAndGuardCwd(rawCwd, allowedFolders = []) {
-    const normalizedAllowed = normalizeAllowedFolders(allowedFolders);
-    if (!normalizedAllowed.length) {
-      return { ok: false, blocked: true, error: NO_WORKSPACE_FOLDER_ERROR };
-    }
-    const target = rawCwd ? expandHome(rawCwd) : normalizedAllowed[0];
-    const check = checkSensitivePath(target, { userDataDir: getUserDataDir() });
-    if (check.blocked) return { ok: false, blocked: true, error: check.reason };
-    const boundary = checkAllowedFolders(target, normalizedAllowed);
-    if (!boundary.allowed) return { ok: false, blocked: true, error: boundary.reason };
-    const resolved = check.resolvedPath;
-    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
-      return { ok: false, error: `Working directory does not exist or is not a directory: ${resolved}` };
-    }
-    return { ok: true, cwd: resolved };
-  }
-
-  async function runShell(args, ctx) {
-    const command = String(args.command || '').trim();
-    if (!command) return { ok: false, error: 'command is required' };
-    const cwdRes = resolveAndGuardCwd(args.cwd, ctx.allowedFolders);
-    if (!cwdRes.ok) return cwdRes;
-
-    const { bin, argsFor } = resolveShellBinary();
-    const res = await spawnWithLimits(bin, argsFor(command), {
-      cwd: cwdRes.cwd,
-      env: buildChildEnv(),
-      timeoutMs: args.timeoutMs,
-      signal: ctx.signal,
-      extraSecrets: ctx.apiKey ? [ctx.apiKey] : [],
-    });
-    return { ...res, cwd: cwdRes.cwd, command };
-  }
-
-  async function runCode(args, ctx) {
-    const language = String(args.language || '').toLowerCase().trim();
-    const code = String(args.code || '');
-    if (!code.trim()) return { ok: false, error: 'code is required' };
-    if (!['javascript', 'node', 'python', 'shell'].includes(language)) {
-      return { ok: false, error: `Unsupported language: ${language}` };
-    }
-    const cwdRes = resolveAndGuardCwd(args.cwd, ctx.allowedFolders);
-    if (!cwdRes.ok) return cwdRes;
-
-    if (language === 'shell') {
-      return runShell({ command: code, cwd: cwdRes.cwd, timeoutMs: args.timeoutMs }, ctx);
-    }
-
-    const ext = language === 'python' ? '.py' : '.js';
-    const tmpFile = path.join(os.tmpdir(), `panvo-agent-${crypto.randomBytes(6).toString('hex')}${ext}`);
-    fs.writeFileSync(tmpFile, code, 'utf8');
-
-    try {
-      if (language === 'javascript' || language === 'node') {
-        const extraEnv = process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {};
-        const res = await spawnWithLimits(process.execPath, [tmpFile], {
-          cwd: cwdRes.cwd,
-          env: buildChildEnv(extraEnv),
-          timeoutMs: args.timeoutMs,
-          signal: ctx.signal,
-          extraSecrets: ctx.apiKey ? [ctx.apiKey] : [],
-        });
-        return { ...res, cwd: cwdRes.cwd, language };
-      }
-
-      // Python: prefer python3, fallback to python
-      let res = await spawnWithLimits('python3', [tmpFile], {
-        cwd: cwdRes.cwd,
-        env: buildChildEnv(),
-        timeoutMs: args.timeoutMs,
-        signal: ctx.signal,
-        extraSecrets: ctx.apiKey ? [ctx.apiKey] : [],
-      });
-      if (!res.ok && res.spawnErrorCode === 'ENOENT') {
-        res = await spawnWithLimits('python', [tmpFile], {
-          cwd: cwdRes.cwd,
-          env: buildChildEnv(),
-          timeoutMs: args.timeoutMs,
-          signal: ctx.signal,
-          extraSecrets: ctx.apiKey ? [ctx.apiKey] : [],
-        });
-      }
-      return { ...res, cwd: cwdRes.cwd, language };
-    } finally {
-      try { fs.unlinkSync(tmpFile); } catch {}
-    }
-  }
-
-  async function runWorkspaceFile(args, ctx) {
-    const action = String(args.action || '').toLowerCase().trim();
-    const rawPath = String(args.path || '').trim();
-    if (!rawPath) return { ok: false, error: 'path is required' };
-    if (!['read', 'write', 'list', 'stat'].includes(action)) {
-      return { ok: false, error: `Unsupported action: ${action}` };
-    }
-
-    const normalizedAllowed = normalizeAllowedFolders(ctx.allowedFolders);
-    if (!normalizedAllowed.length) {
-      return { ok: false, blocked: true, error: NO_WORKSPACE_FOLDER_ERROR };
-    }
-    const effectivePath = resolveWorkspaceTargetPath(rawPath, normalizedAllowed);
-    const check = checkSensitivePath(effectivePath, { userDataDir: getUserDataDir() });
-    if (check.blocked) return { ok: false, blocked: true, error: check.reason };
-    const boundary = checkAllowedFolders(effectivePath, normalizedAllowed);
-    if (!boundary.allowed) return { ok: false, blocked: true, error: boundary.reason };
-    const targetPath = check.resolvedPath;
-
-    try {
-      if (action === 'stat') {
-        if (!fs.existsSync(targetPath)) return { ok: true, exists: false, path: targetPath };
-        const st = fs.statSync(targetPath);
-        return {
-          ok: true,
-          exists: true,
-          path: targetPath,
-          isFile: st.isFile(),
-          isDirectory: st.isDirectory(),
-          size: st.size,
-          mtime: st.mtime.toISOString(),
-        };
-      }
-
-      if (action === 'list') {
-        if (!fs.existsSync(targetPath)) return { ok: false, error: `Directory not found: ${targetPath}` };
-        const st = fs.statSync(targetPath);
-        if (!st.isDirectory()) return { ok: false, error: `Not a directory: ${targetPath}` };
-        const maxEntries = Math.max(1, Math.min(MAX_LIST_ENTRIES, Number(args.maxEntries) || DEFAULT_LIST_ENTRIES));
-        const dirents = fs.readdirSync(targetPath, { withFileTypes: true });
-        const entries = dirents.slice(0, maxEntries).map((d) => ({
-          name: d.name,
-          type: d.isDirectory() ? 'dir' : d.isSymbolicLink() ? 'symlink' : 'file',
-        }));
-        return {
-          ok: true,
-          path: targetPath,
-          total: dirents.length,
-          truncated: dirents.length > maxEntries,
-          entries,
-        };
-      }
-
-      if (action === 'read') {
-        if (!fs.existsSync(targetPath)) return { ok: false, error: `File not found: ${targetPath}` };
-        const st = fs.statSync(targetPath);
-        if (!st.isFile()) return { ok: false, error: `Not a regular file: ${targetPath}` };
-        const ext = path.extname(targetPath).toLowerCase();
-        const imageMime = IMAGE_MIME_BY_EXT[ext] || '';
-        if (imageMime) {
-          if (st.size > MAX_IMAGE_READ_BYTES) {
-            return {
-              ok: false,
-              path: targetPath,
-              size: st.size,
-              error: `Image file too large (${st.size} bytes; max ${MAX_IMAGE_READ_BYTES} bytes)`,
-            };
-          }
-          const imgBuf = fs.readFileSync(targetPath);
-          return {
-            ok: true,
-            path: targetPath,
-            size: st.size,
-            isImage: true,
-            mimeType: imageMime,
-            imageDataUrl: `data:${imageMime};base64,${imgBuf.toString('base64')}`,
-          };
-        }
-        const maxBytes = Math.max(1024, Math.min(MAX_READ_BYTES, Number(args.maxBytes) || DEFAULT_READ_BYTES));
-        const fd = fs.openSync(targetPath, 'r');
-        try {
-          const toRead = Math.min(st.size, maxBytes);
-          const buf = Buffer.alloc(toRead);
-          const bytesRead = fs.readSync(fd, buf, 0, toRead, 0);
-          const content = scrubSecrets(buf.slice(0, bytesRead).toString('utf8'), ctx.apiKey ? [ctx.apiKey] : []);
-          return {
-            ok: true,
-            path: targetPath,
-            size: st.size,
-            bytesRead,
-            truncated: st.size > maxBytes,
-            content,
-          };
-        } finally {
-          fs.closeSync(fd);
-        }
-      }
-
-      if (action === 'write') {
-        const content = args.content === undefined ? '' : String(args.content);
-        const dir = path.dirname(targetPath);
-        fs.mkdirSync(dir, { recursive: true });
-        if (args.append) {
-          fs.appendFileSync(targetPath, content, 'utf8');
-        } else {
-          fs.writeFileSync(targetPath, content, 'utf8');
-        }
-        return {
-          ok: true,
-          path: targetPath,
-          bytesWritten: Buffer.byteLength(content, 'utf8'),
-          append: Boolean(args.append),
-        };
-      }
-    } catch (err) {
-      return { ok: false, path: targetPath, error: err?.message || String(err) };
-    }
-    return { ok: false, error: 'Unknown file action' };
-  }
-
   function buildActionSummary(toolName, args = {}, extraSecrets = []) {
     let raw = '';
     if (toolName === 'agent_run_shell') {
@@ -1032,13 +1034,14 @@ function createAgentExecManager(deps = {}) {
     }
 
     // 3. Execute
+    const execCtx = { ...ctx, userDataDir: ctx.userDataDir ?? getUserDataDir() };
     let result;
     if (toolName === 'agent_run_shell') {
-      result = await runShell(args, ctx);
+      result = await runShell(args, execCtx);
     } else if (toolName === 'agent_run_code') {
-      result = await runCode(args, ctx);
+      result = await runCode(args, execCtx);
     } else {
-      result = await runWorkspaceFile(args, ctx);
+      result = await runWorkspaceFile(args, execCtx);
     }
 
     recordAudit({
@@ -1069,6 +1072,10 @@ function createAgentExecManager(deps = {}) {
 module.exports = {
   EXEC_AGENT_TOOLS,
   EXEC_AGENT_TOOL_NAMES,
+  expandHome,
+  normalizeAllowedFolders,
+  resolveWorkspaceTargetPath,
+  resolveAndGuardCwd,
   checkSensitivePath,
   checkAllowedFolders,
   isPathInside,
@@ -1076,5 +1083,8 @@ module.exports = {
   classifyCommandRisk,
   classifyToolCallRisk,
   scrubSecrets,
+  runShell,
+  runCode,
+  runWorkspaceFile,
   createAgentExecManager,
 };

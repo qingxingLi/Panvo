@@ -948,3 +948,19 @@ test('windows: HTML5 video fullscreen exit snaps titlebar synchronously and Esca
   assert.ok(mainSrc.includes('wc.mainFrame?.framesInSubtree') && mainSrc.includes('webkitExitFullscreen'), 'exitHtmlFsInView exits fullscreen across subframes and video elements');
 });
 
+test('multi-tab AI window keeps black HUD pill on active tab across switches and new tabs', () => {
+  const winJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'windows.js'), 'utf8');
+  const ipcWinJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ipc-windows.js'), 'utf8');
+  const pillJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ai-hud-pill.js'), 'utf8');
+
+  assert.match(winJs, /unfreezeWin\(W,\{[^}]*aiPip:!!W\.aiPip/);
+  assert.match(winJs, /function switchWinTab[\s\S]*?if\(W\.aiManaged\)api\.mcpSetMode\?\.\(tabId,W\.aiPip\?'pip':'normal'\)/);
+  assert.match(winJs, /function addTabToWindow[\s\S]*?parentAiWinId:W\.id/);
+  assert.match(ipcWinJs, /opts\?\.parentAiWinId/);
+  assert.match(ipcWinJs, /const pipModeChanged = typeof b\.aiPip === 'boolean' && t\.aiPip !== b\.aiPip;/);
+  assert.match(ipcWinJs, /if \(!ctx\.hasAiHudPillState\?\.\(id\)\) syncMuseHudOnLoad\(ctx, t\);/);
+  assert.match(pillJs, /function hasAiHudPillState\(winId\)/);
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+  assert.match(appJs, /if\(d\.type==='ai-pip-frame'\)[\s\S]*?if\(W\.id===d\.winId&&typeof updateAiPipPreview==='function'\)/);
+});
+

@@ -1614,6 +1614,34 @@ function wireSettingsPane(body){
             </select>
           </div>
           <div class="ai-perm-list">
+            ${g.id==='local'?(()=>{
+              if(!aiPermProfileId){
+                return `<div class="ai-local-dirs is-readonly">
+                  <div class="ai-local-dirs-hd">
+                    <span class="ai-local-dirs-title">${esc(t('settings.aiPerms.localDirsTitle'))}</span>
+                  </div>
+                  <div class="ai-local-dirs-hint">${esc(t('settings.aiPerms.localDirsGlobalHint'))}</div>
+                </div>`;
+              }
+              const dirs=Array.isArray(st?.localWorkspaceFoldersByProfile?.[aiPermProfileId])
+                ?st.localWorkspaceFoldersByProfile[aiPermProfileId]
+                :[];
+              return `<div class="ai-local-dirs" data-local-dirs-box="1">
+                <div class="ai-local-dirs-hd">
+                  <div class="ai-local-dirs-meta">
+                    <span class="ai-local-dirs-title">${esc(t('settings.aiPerms.localDirsTitle'))}</span>
+                    <small>${esc(t('settings.aiPerms.localDirsDesc'))}</small>
+                  </div>
+                  <button type="button" class="btn sm" data-local-dir-add="1">${esc(t('settings.aiPerms.localDirsAddBtn'))}</button>
+                </div>
+                ${dirs.length
+                  ?`<div class="ai-local-dirs-list">${dirs.map(dir=>`<div class="ai-local-dir-item">
+                      <code title="${esc(dir)}">${esc(dir)}</code>
+                      <button type="button" class="ai-local-dir-rm" data-local-dir-rm="${esc(dir)}" title="${esc(t('settings.aiPerms.localDirsRemoveBtn'))}">&times;</button>
+                    </div>`).join('')}</div>`
+                  :`<div class="ai-local-dirs-empty">${esc(t('settings.aiPerms.localDirsEmpty'))}</div>`}
+              </div>`;
+            })():''}
             ${tools.map(item=>{
               const cur=perms[item.name]||item.defaultState||'ask';
               const tLabel=tOr(`settings.aiPerms.tools.${item.name}.label`,item.label);
@@ -1633,6 +1661,31 @@ function wireSettingsPane(body){
       }).join('');
       upgradeGlassSelects(box);
       upgradeSettingsPills(box);
+      box.querySelector('[data-local-dir-add]')?.addEventListener('click',async()=>{
+        if(!aiPermProfileId)return;
+        const r=await api.mcpPickWorkspaceFolders?.(aiPermProfileId).catch(()=>null);
+        if(!r||r.canceled)return;
+        if(r.status)renderAiPermissions(r.status);
+        const blockedCnt=Array.isArray(r.blocked)?r.blocked.length:0;
+        const addedCnt=Array.isArray(r.added)?r.added.length:0;
+        if(blockedCnt>0&&addedCnt>0){
+          toast(t('settings.aiPerms.localDirsPartialToast',{added:addedCnt,blocked:blockedCnt}));
+        }else if(blockedCnt>0){
+          toast(t('settings.aiPerms.localDirsBlockedToast',{reason:r.blocked[0]?.reason||''}));
+        }else if(addedCnt>0){
+          toast(t('settings.aiPerms.localDirsAddedToast',{count:addedCnt}));
+        }
+      });
+      box.querySelectorAll('[data-local-dir-rm]').forEach(btn=>btn.onclick=async()=>{
+        if(!aiPermProfileId)return;
+        const dir=btn.dataset.localDirRm;
+        if(!dir)return;
+        const next=await api.mcpUpdate({profileId:aiPermProfileId,removeLocalWorkspaceFolder:dir}).catch(()=>null);
+        if(next){
+          renderAiPermissions(next);
+          toast(t('settings.aiPerms.localDirsRemovedToast'));
+        }
+      });
       box.querySelectorAll('[data-pgrp-toggle]').forEach(hd=>hd.onclick=(ev)=>{
         if(ev.target.closest('.gselect,.ai-perm-batch'))return;
         const grpEl=hd.closest('.ai-perm-group');

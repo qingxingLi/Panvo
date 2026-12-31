@@ -49,10 +49,40 @@ const wins = new Map(); // id -> {view,url,title,favicon,loading,canBack,canFwd,
 const pendingExternalUrls = [];
 function normalizeExternalUrl(raw) {
   if (!raw || typeof raw !== 'string') return '';
-  const u = raw.trim();
+  let u = raw.trim();
+  if ((u.startsWith('"') && u.endsWith('"')) || (u.startsWith("'") && u.endsWith("'"))) {
+    u = u.slice(1, -1).trim();
+  }
   if (/^https?:\/\//i.test(u) || /^file:\/\//i.test(u)) return u;
-  if (/\.html?$/i.test(u) && fs.existsSync(u)) return pathToFileURL(path.resolve(u)).href;
+  if (/\.(?:html?|xhtml|mhtml|svg|pdf)$/i.test(u) && fs.existsSync(u)) return pathToFileURL(path.resolve(u)).href;
   return '';
+}
+function registerWindowsHtmlOpenWith() {
+  if (process.platform !== 'win32') return;
+  const exePath = process.execPath;
+  if (!exePath || path.basename(exePath).toLowerCase() !== 'panvo.exe') return;
+  const cmdVal = `"${exePath}" "%1"`;
+  const iconVal = `"${exePath}",0`;
+  const regArgsList = [
+    ['add', 'HKCU\\Software\\Classes\\Applications\\Panvo.exe\\shell\\open\\command', '/ve', '/t', 'REG_SZ', '/d', cmdVal, '/f'],
+    ['add', 'HKCU\\Software\\Classes\\Applications\\Panvo.exe', '/v', 'FriendlyAppName', '/t', 'REG_SZ', '/d', 'Panvo', '/f'],
+    ['add', 'HKCU\\Software\\Classes\\Applications\\Panvo.exe\\SupportedTypes', '/v', '.html', '/t', 'REG_SZ', '/d', '', '/f'],
+    ['add', 'HKCU\\Software\\Classes\\Applications\\Panvo.exe\\SupportedTypes', '/v', '.htm', '/t', 'REG_SZ', '/d', '', '/f'],
+    ['add', 'HKCU\\Software\\Classes\\Applications\\Panvo.exe\\SupportedTypes', '/v', '.xhtml', '/t', 'REG_SZ', '/d', '', '/f'],
+    ['add', 'HKCU\\Software\\Classes\\Applications\\Panvo.exe\\SupportedTypes', '/v', '.svg', '/t', 'REG_SZ', '/d', '', '/f'],
+    ['add', 'HKCU\\Software\\Classes\\Applications\\Panvo.exe\\SupportedTypes', '/v', '.pdf', '/t', 'REG_SZ', '/d', '', '/f'],
+    ['add', 'HKCU\\Software\\Classes\\PanvoHTML', '/ve', '/t', 'REG_SZ', '/d', 'Panvo HTML Document', '/f'],
+    ['add', 'HKCU\\Software\\Classes\\PanvoHTML\\DefaultIcon', '/ve', '/t', 'REG_SZ', '/d', iconVal, '/f'],
+    ['add', 'HKCU\\Software\\Classes\\PanvoHTML\\shell\\open\\command', '/ve', '/t', 'REG_SZ', '/d', cmdVal, '/f'],
+    ['add', 'HKCU\\Software\\Classes\\.html\\OpenWithProgids', '/v', 'PanvoHTML', '/t', 'REG_NONE', '/f'],
+    ['add', 'HKCU\\Software\\Classes\\.htm\\OpenWithProgids', '/v', 'PanvoHTML', '/t', 'REG_NONE', '/f'],
+  ];
+  for (const args of regArgsList) {
+    try {
+      const child = require('child_process').execFile('reg.exe', args, { windowsHide: true }, () => {});
+      child.unref?.();
+    } catch {}
+  }
 }
 function handleExternalUrl(raw) {
   const u = normalizeExternalUrl(raw);
@@ -100,6 +130,8 @@ if (!gotSingleLock) {
       if (runtimeCtx.win.isMinimized()) runtimeCtx.win.restore();
       runtimeCtx.win.show();
       runtimeCtx.win.focus();
+    } else if (typeof runtimeCtx.createWindow === 'function') {
+      runtimeCtx.createWindow();
     }
     if (Array.isArray(argv)) {
       for (const arg of argv.slice(1)) {
@@ -934,9 +966,21 @@ app.whenReady().then(async () => {
     if (ctx.mcpManager) ctx.mcpManager.stop().catch(() => {});
     logger.info('lifecycle', 'Panvo quitting');
   });
+  ipcMain.handle('sys:open-local-file', (_e, rawPath) => {
+    const u = normalizeExternalUrl(String(rawPath || ''));
+    if (!u) return { ok: false };
+    handleExternalUrl(u);
+    return { ok: true, url: u };
+  });
+  registerWindowsHtmlOpenWith();
   app.on('activate', () => {
-    const visibleAppWins = BrowserWindow.getAllWindows().filter(w => !w._panvoAiHost);
-    if (visibleAppWins.length === 0) ctx.createWindow();
+    if (!ctx.win || ctx.win.isDestroyed()) {
+      ctx.createWindow();
+    } else {
+      if (ctx.win.isMinimized()) ctx.win.restore();
+      ctx.win.show();
+      ctx.win.focus();
+    }
   });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

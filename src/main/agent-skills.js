@@ -986,12 +986,87 @@ function createAgentSkillsManager({ getUserDataDir, getAllowedLocalRoots = null,
     return { ok: true, id: hit.id, name: hit.name };
   }
 
-  function getEnabledSkillsPrompt() {
+  function readSkill(idOrName) {
+    const q = String(idOrName || '').trim();
+    if (!q) return { ok: false, error: 'idOrName is required' };
+    const items = loadIndex();
+    const hit = findSkillInList(items, q);
+    if (!hit) return { ok: false, error: `Skill not found: ${q}` };
+    const raw = readSkillBody(hit);
+    if (!raw) return { ok: false, error: `Skill content unavailable: ${hit.name}` };
+    const parsed = parseSkillMarkdown(raw, hit.name);
+    const maxChars = 24000;
+    const body = String(parsed.content || '');
+    const truncated = body.length > maxChars;
+    return {
+      ok: true,
+      id: hit.id,
+      name: hit.name,
+      description: parsed.description || hit.description || '',
+      enabled: hit.enabled !== false,
+      truncated,
+      content: truncated ? (body.slice(0, maxChars) + '\n...[truncated]') : body,
+    };
+  }
+
+  function scoreSkillRelevance(it, query) {
+    const q = String(query || '').toLowerCase().trim();
+    if (!q) return 0;
+    const name = String(it.name || '').toLowerCase();
+    const desc = String(it.description || '').toLowerCase();
+    const hay = `${name} ${desc}`;
+    let score = 0;
+    if (name && q.includes(name)) score += 12;
+    const enTokens = q.match(/[a-z0-9][a-z0-9_-]{1,}/g) || [];
+    for (const tok of new Set(enTokens)) {
+      if (name.includes(tok)) score += 5;
+      else if (desc.includes(tok)) score += 2;
+    }
+    const cues = [
+      { qRe: /首页|官网|网页|页面|前端|界面|排版|样式|html|css|landing|web/i, sRe: /frontend|design|ui|styling|brand|web|html/i, w: 4 },
+      { qRe: /设计系统|规范|配色|字体|token|视觉|品牌/i, sRe: /design-system|brand|design|ui-styling/i, w: 5 },
+      { qRe: /幻灯片|演示|ppt|slides|deck/i, sRe: /slide|pptx|presentation/i, w: 5 },
+      { qRe: /海报|横幅|banner|封面/i, sRe: /banner|poster|cover|design/i, w: 5 },
+      { qRe: /表格|excel|xlsx|csv|数据表/i, sRe: /excel|xlsx|sheet|spreadsheet/i, w: 5 },
+      { qRe: /文档|word|docx|报告/i, sRe: /docx|word|doc|report/i, w: 4 },
+      { qRe: /pdf/i, sRe: /pdf/i, w: 5 },
+      { qRe: /调研|总结|研究|对比/i, sRe: /research|summar/i, w: 4 },
+      { qRe: /测试|质检|回归|qa/i, sRe: /qa|test|browser-qa/i, w: 4 },
+    ];
+    for (const cue of cues) {
+      if (cue.qRe.test(q) && cue.sRe.test(hay)) score += cue.w;
+    }
+    return score;
+  }
+
+  function getEnabledSkillsPrompt(query = '') {
     const enabled = loadIndex().filter(it => it && it.enabled !== false);
     if (!enabled.length) return '';
-    const parts = [];
+
+    const catalogLines = enabled.map(it => {
+      const desc = String(it.description || '').replace(/\s+/g, ' ').trim();
+      const shortDesc = desc.length > 140 ? desc.slice(0, 139) + '…' : desc;
+      return shortDesc
+        ? `- \`${it.name}\` (id: \`${it.id}\`): ${shortDesc}`
+        : `- \`${it.name}\` (id: \`${it.id}\`)`;
+    });
+    const catalogHeader =
+      'Available enabled skills (call `agent_read_skill({ idOrName })` during your Plan phase to read full instructions for any relevant skill before executing):\n' +
+      catalogLines.join('\n');
+
+    const ranked = query
+      ? enabled
+        .map((it, idx) => ({ it, idx, score: scoreSkillRelevance(it, query) }))
+        .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      : enabled.map((it, idx) => ({ it, idx, score: 0 }));
+
+    const inlined = [];
+    const inlineBudget = Math.max(2000, MAX_TOTAL_PROMPT_CHARS - Math.min(catalogHeader.length, 4500));
     let used = 0;
-    for (const it of enabled) {
+    let inlinedCount = 0;
+    for (const { it, score } of ranked) {
+      if (query && score <= 0 && inlinedCount > 0) break;
+      if (inlinedCount >= 2 && enabled.length > 3) break;
       const raw = readSkillBody(it);
       if (!raw) continue;
       const parsed = parseSkillMarkdown(raw, it.name);
@@ -999,15 +1074,21 @@ function createAgentSkillsManager({ getUserDataDir, getAllowedLocalRoots = null,
         ? `### ${it.name} (${parsed.description})`
         : `### ${it.name}`;
       const block = `${header}\n${parsed.content}`;
-      if (used + block.length > MAX_TOTAL_PROMPT_CHARS) {
-        const remain = MAX_TOTAL_PROMPT_CHARS - used;
-        if (remain > 200) parts.push(block.slice(0, remain) + '\n...[truncated]');
+      if (used + block.length > inlineBudget) {
+        const remain = inlineBudget - used;
+        if (remain > 300 && inlinedCount === 0) {
+          inlined.push(block.slice(0, remain) + '\n...[truncated — call `agent_read_skill` for full text]');
+          inlinedCount += 1;
+        }
         break;
       }
-      parts.push(block);
+      inlined.push(block);
       used += block.length + 2;
+      inlinedCount += 1;
     }
-    return parts.join('\n\n');
+
+    if (!inlined.length) return catalogHeader;
+    return `${catalogHeader}\n\n[Preloaded Relevant Skill Instructions]\n${inlined.join('\n\n')}`;
   }
 
   function setSkillsEnabledBatch(ids, enabled) {
@@ -1055,6 +1136,7 @@ function createAgentSkillsManager({ getUserDataDir, getAllowedLocalRoots = null,
 
   return {
     listSkills,
+    readSkill,
     installSkillFromContent,
     installSkillFromPath,
     installSkillsFromUrl,

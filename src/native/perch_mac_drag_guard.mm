@@ -306,6 +306,7 @@ static napi_threadsafe_function g_mtTsfn = nullptr;
 static std::atomic<bool> g_mtInstalled{false};
 static std::atomic<bool> g_mtFocused{true};
 static std::atomic<bool> g_mtEnabled{true};
+static std::atomic<bool> g_mtTextCursor{false};
 static std::atomic<bool> g_mtSuppressDrag{false};
 static std::atomic<int64_t> g_mtSuppressUntilMs{0};
 
@@ -318,6 +319,7 @@ enum MtState {
   MT_IDLE = 0,
   MT_ARMED = 1,
   MT_SCRUBBING = 2,
+  MT_IGNORED = 3,
 };
 
 static MtState g_mtState = MT_IDLE;
@@ -438,8 +440,21 @@ static int mtContactCallback(MTDeviceRef device, MTTouch *touches, int numTouche
     return 0;
   }
 
+  if (g_mtState == MT_IGNORED) {
+    if (activeCount <= 1) {
+      g_mtState = MT_IDLE;
+    }
+    return 0;
+  }
+
   if (g_mtState == MT_IDLE) {
     if (activeCount == 3) {
+      // 光标位于可选文字/输入框（I-Beam）上时，放行给 macOS 系统三指拖移选字，不拦截且不触发窗口切换
+      if (g_mtTextCursor.load(std::memory_order_acquire)) {
+        g_mtState = MT_IGNORED;
+        g_mtSuppressDrag.store(false, std::memory_order_release);
+        return 0;
+      }
       g_mtState = MT_ARMED;
       g_mtStartX = cx;
       g_mtStartY = cy;
@@ -716,6 +731,23 @@ static napi_value SetMtSwipeState(napi_env env, napi_callback_info info) {
   return ret;
 }
 
+static napi_value SetMtTextCursor(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+  if (argc >= 1) {
+    bool isText = false;
+    if (napi_get_value_bool(env, args[0], &isText) == napi_ok) {
+      g_mtTextCursor.store(isText, std::memory_order_release);
+    }
+  }
+
+  napi_value ret;
+  napi_get_boolean(env, true, &ret);
+  return ret;
+}
+
 static napi_value UninstallMtSwipeMonitor(napi_env env, napi_callback_info info) {
   (void)info;
   std::lock_guard<std::mutex> lock(g_mtMutex);
@@ -798,6 +830,9 @@ static napi_value Init(napi_env env, napi_value exports) {
   napi_value fnMtState;
   napi_create_function(env, "setMtSwipeState", NAPI_AUTO_LENGTH, SetMtSwipeState, nullptr, &fnMtState);
   napi_set_named_property(env, exports, "setMtSwipeState", fnMtState);
+  napi_value fnMtTextCursor;
+  napi_create_function(env, "setMtTextCursor", NAPI_AUTO_LENGTH, SetMtTextCursor, nullptr, &fnMtTextCursor);
+  napi_set_named_property(env, exports, "setMtTextCursor", fnMtTextCursor);
   napi_value fnMtOff;
   napi_create_function(env, "uninstallMtSwipeMonitor", NAPI_AUTO_LENGTH, UninstallMtSwipeMonitor, nullptr, &fnMtOff);
   napi_set_named_property(env, exports, "uninstallMtSwipeMonitor", fnMtOff);

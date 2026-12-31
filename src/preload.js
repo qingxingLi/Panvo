@@ -1,6 +1,8 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   platform: process.platform,
+  getPathForFile: file => { try { return webUtils?.getPathForFile?.(file) || ''; } catch { return ''; } },
+  openLocalFilePath: fp => ipcRenderer.invoke('sys:open-local-file', fp),
   getI18nBundleSync: () => ipcRenderer.sendSync('i18n:get-bundle-sync'),
   getStore: () => ipcRenderer.invoke('store:get'),
   setStore: p => ipcRenderer.invoke('store:set', p),
@@ -187,6 +189,7 @@ contextBridge.exposeInMainWorld('api', {
   mcpResolveApproval: (id, decision, opts) => ipcRenderer.invoke('mcp:approval-resolve', id, decision, opts),
   mcpAuditLogs: filter => ipcRenderer.invoke('mcp:audit-logs', filter),
   mcpPickDownloadDir: () => ipcRenderer.invoke('mcp:pick-download-dir'),
+  mcpPickWorkspaceFolders: profileId => ipcRenderer.invoke('mcp:pick-workspace-folders', profileId),
   mcpFocusAiWin: winId => ipcRenderer.invoke('mcp:focus-win', winId),
   mcpCloseAiWin: winId => ipcRenderer.invoke('mcp:close-win', winId),
   mcpSetMode: (winId, mode, bounds, opts) => ipcRenderer.invoke('mcp:set-mode', winId, mode, bounds, opts),

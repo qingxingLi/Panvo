@@ -14,10 +14,10 @@ VER="$(node -p "require('$ROOT/package.json').version")"
 DMG_NAME="Panvo-${VER}-arm64.dmg"
 DMG_PATH="$ROOT/dist/$DMG_NAME"
 SHA_PATH="${DMG_PATH}.sha256"
-STAGE="$(mktemp -d "${TMPDIR:-/tmp}/panvo-dmg.XXXXXX")"
+STAGE="$(mktemp -d "$ROOT/dist/.tmp-dmg.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
-ditto "$APP" "$STAGE/Panvo.app"
+cp -Rc "$APP" "$STAGE/Panvo.app" 2>/dev/null || ditto "$APP" "$STAGE/Panvo.app"
 ln -s /Applications "$STAGE/Applications"
 
 rm -f "$DMG_PATH" "$SHA_PATH"
@@ -25,7 +25,7 @@ hdiutil create \
   -volname "Panvo" \
   -srcfolder "$STAGE" \
   -ov \
-  -format UDZO \
+  -format ULFO \
   "$DMG_PATH"
 
 (cd "$ROOT/dist" && shasum -a 256 "$DMG_NAME" > "${DMG_NAME}.sha256")

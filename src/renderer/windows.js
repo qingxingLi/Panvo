@@ -1568,7 +1568,7 @@ function _layoutViewsNow(){
     }
     const covered=sorted.some(([,o])=>{if(o===W||isFloatingAiPip(o))return false;const info=winRects.get(o);return info&&info.z>wz&&rectsOverlap(info.rect,r)})||floatRects.some(fr=>rectsOverlap(fr,r));
     if(covered){freezeWin(W,false);return}
-    unfreezeWin(W,{x:r.left,y:bodyTop,width:r.width,height:safeH,fullscreen:!!W.fullscreen});
+    unfreezeWin(W,{x:r.left,y:bodyTop,width:r.width,height:safeH,fullscreen:!!W.fullscreen,...(W.aiManaged?{aiPip:!!W.aiPip}:{})});
   });
   const cand=sorted.filter(([,w])=>w.kind==='web'&&w.id&&!w.aiPip&&!w.dragging&&!w.resizing&&!w.animating&&(!w.frozen||((w.focusMode||w.fullscreen)&&(w._focusRevealing||w.el.classList.contains('focus-reveal'))))).pop();
   if(!overlayOpen&&!modalOpen&&cand){
@@ -2197,6 +2197,7 @@ function switchWinTab(W,tabId,noFocus=false){
   tab.unread=false;
   W.id=tabId;W.url=tab.url;W.title=tab.title;
   W._lastTabSwitchAt=Date.now();
+  if(W.aiManaged)api.mcpSetMode?.(tabId,W.aiPip?'pip':'normal').catch(()=>{});
   const compact=W.el.querySelector('.pill-compact');
   if(compact)compact.dataset.pkey='';
   renderWinTabs(W,true);
@@ -2223,6 +2224,7 @@ function closeWinTab(W,tabId){
     const next=W.tabs[Math.min(idx,W.tabs.length-1)];
     W.id=next.id;W.url=next.url;W.title=next.title;
     W.el.querySelector('.pill-compact').dataset.pkey='';
+    if(W.aiManaged)api.mcpSetMode?.(next.id,W.aiPip?'pip':'normal').catch(()=>{});
     api.focusWin(W.id);
   }
   renderWinTabs(W,true);syncWebWindows();layoutViews();
@@ -2289,7 +2291,7 @@ async function addTabToWindow(W,url,title,noFocus=false){
       return;
     }
   }
-  const cOpts={...(W.profileId?{profileId:W.profileId}:{}),...(noFocus?{extBackground:true}:{})};
+  const cOpts={...(W.profileId?{profileId:W.profileId}:{}),...(W.aiManaged&&W.id?{parentAiWinId:W.id}:{}),...(noFocus?{extBackground:true}:{})};
   const newId=await api.createWin(url,W.siteKey,Object.keys(cOpts).length?cOpts:undefined);
   if(!W.el.isConnected||W.closing||!windows.has(W.el.dataset.key)){api.closeWin(newId);return}
   W.tabs.push({id:newId,url,title:title||url,favicon:''});

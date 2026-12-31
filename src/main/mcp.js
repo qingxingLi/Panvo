@@ -9,11 +9,25 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { fileURLToPath } = require('url');
 const logger = require('./logger');
-const { validateAiUrl: _validateAiUrl } = require('./utils');
+const { validateAiUrl: _validateAiUrl, localPathToFileUrl } = require('./utils');
 const electron = require('electron');
 const { app, session, Notification, nativeImage } = electron;
-const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, TOOL_PERMISSION_STATES, TOOL_PERMISSION_GROUPS, DEFAULT_TOOL_PERMISSIONS, formatHudAction, formatActionResultSummary } = require('./mcp-tools');
+const { TOOL_DEFINITIONS, TOOL_SCOPES, WRITE_TOOLS, LOCAL_EXEC_TOOLS, TOOL_PERMISSION_STATES, TOOL_PERMISSION_GROUPS, DEFAULT_TOOL_PERMISSIONS, formatHudAction, formatActionResultSummary } = require('./mcp-tools');
+const {
+  expandHome,
+  normalizeAllowedFolders,
+  resolveWorkspaceTargetPath,
+  resolveAndGuardCwd,
+  checkSensitivePath,
+  checkAllowedFolders,
+  classifyToolCallRisk,
+  scrubSecrets,
+  runShell,
+  runCode,
+  runWorkspaceFile,
+} = require('./agent-exec');
 const { captureAxSnapshot, detectVisibleModal, getDomEpoch, probePageState, diffSnapshots, resolveRefPoint, focusRefNode, isDangerousAction } = require('./mcp-ax');
 const { buildMutationObserverScript } = require('./mcp-recorder');
 const { showMuseHud, showMuseTakeoverHud, hideMuseHud, syncAiPipWheelGuard, syncMuseHudOnLoad, withAiCdpInputBypass, withMuseHudHidden } = require('./muse-hud');
@@ -152,6 +166,66 @@ function createMcpManager(deps) {
 
   // 会话级「该对话始终允许」临时白名单（仅存内存，不覆写设置里的「询问」配置）
   const sessionToolAllows = new Map();
+  // 本机工具 5 分钟免审批缓存（仅限非高危调用，仅存内存）
+  const tempLocalExecGrants = new Map(); // `${clientId}:${profileId}:${toolName}` -> expiresAt
+
+  function getUserDataDir() {
+    if (typeof deps.getUserDataDir === 'function') {
+      try { return String(deps.getUserDataDir() || ''); } catch { return ''; }
+    }
+    try {
+      return appRef && typeof appRef.getPath === 'function' ? String(appRef.getPath('userData') || '') : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function getLocalWorkspaceFolders(profileId = '') {
+    const pid = String(profileId || '').trim();
+    if (!pid) return [];
+    const cfg = getConfig();
+    const raw = cfg.localWorkspaceFoldersByProfile && cfg.localWorkspaceFoldersByProfile[pid];
+    return normalizeAllowedFolders(Array.isArray(raw) ? raw : []);
+  }
+
+  function filterSafeWorkspaceFolders(folders = []) {
+    const userDataDir = getUserDataDir();
+    const valid = [];
+    const blocked = [];
+    const seen = new Set();
+    for (const raw of (Array.isArray(folders) ? folders : [])) {
+      const s = String(raw || '').trim();
+      if (!s) continue;
+      const abs = path.resolve(expandHome(s));
+      const check = checkSensitivePath(abs, { userDataDir });
+      if (check.blocked) {
+        blocked.push({ path: abs, reason: check.reason });
+        continue;
+      }
+      if (!seen.has(abs)) {
+        seen.add(abs);
+        valid.push(abs);
+      }
+    }
+    return { valid, blocked };
+  }
+
+  function hasTempLocalExecGrant(clientId = '', profileId = '', toolName = '') {
+    const key = `${String(clientId || '').trim()}:${String(profileId || '').trim()}:${String(toolName || '').trim()}`;
+    const exp = tempLocalExecGrants.get(key);
+    if (!exp) return false;
+    if (Date.now() > exp) {
+      tempLocalExecGrants.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  function grantTempLocalExec(clientId = '', profileId = '', toolName = '', durationSec = 300) {
+    const key = `${String(clientId || '').trim()}:${String(profileId || '').trim()}:${String(toolName || '').trim()}`;
+    const dur = Math.min(1800, Math.max(30, Number(durationSec) || 300));
+    tempLocalExecGrants.set(key, Date.now() + dur * 1000);
+  }
 
   function hasSessionToolAllow(clientId = '', profileId = '', toolName = '') {
     const tn = String(toolName || '').trim();
@@ -201,6 +275,7 @@ function createMcpManager(deps) {
         alwaysAllowDangerousHosts: [],
         toolPermissions: {},
         toolPermissionsByProfile: {},
+        localWorkspaceFoldersByProfile: {},
         defaultWindowLocation: 'desktop',
         aiDownloadDir: '',
         clients: [],
@@ -218,6 +293,7 @@ function createMcpManager(deps) {
     if (!Array.isArray(cfg.alwaysAllowDangerousHosts)) { cfg.alwaysAllowDangerousHosts = []; }
     if (!cfg.toolPermissions || typeof cfg.toolPermissions !== 'object' || Array.isArray(cfg.toolPermissions)) { cfg.toolPermissions = {}; }
     if (!cfg.toolPermissionsByProfile || typeof cfg.toolPermissionsByProfile !== 'object' || Array.isArray(cfg.toolPermissionsByProfile)) { cfg.toolPermissionsByProfile = {}; }
+    if (!cfg.localWorkspaceFoldersByProfile || typeof cfg.localWorkspaceFoldersByProfile !== 'object' || Array.isArray(cfg.localWorkspaceFoldersByProfile)) { cfg.localWorkspaceFoldersByProfile = {}; }
     if (cfg.defaultWindowLocation !== 'desktop' && cfg.defaultWindowLocation !== 'drawer' && cfg.defaultWindowLocation !== 'normal') { cfg.defaultWindowLocation = 'desktop'; }
     if (!Array.isArray(cfg.clients)) cfg.clients = [];
     if (!Array.isArray(cfg.savedAiWindows)) cfg.savedAiWindows = [];
@@ -230,7 +306,44 @@ function createMcpManager(deps) {
     return cfg;
   }
 
-  function validateAiUrl(raw) {
+  function validateAiUrl(raw, opts = {}) {
+    const trimmed = String(raw || '').trim();
+    const isExplicitFile = /^file:/i.test(trimmed);
+    const localCandidate = isExplicitFile ? '' : localPathToFileUrl(trimmed);
+    if (isExplicitFile || localCandidate) {
+      const pid = String(opts?.profileId || '').trim();
+      const extraFolders = normalizeAllowedFolders(opts?.extraFolders || []);
+      const allowedFolders = [...new Set([...(pid ? getLocalWorkspaceFolders(pid) : []), ...extraFolders])];
+      if (!allowedFolders.length) {
+        throw new Error(
+          'Blocked URL protocol "file:": only http:, https:, or about:blank are allowed unless an authorized workspace folder is bound in Panvo Settings -> Multi-Account Containers -> AI Permissions.'
+        );
+      }
+      let fileHref = localCandidate || trimmed;
+      if (/^file:\/(?!\/)/i.test(fileHref)) {
+        fileHref = localPathToFileUrl(fileHref) || fileHref;
+      }
+      let u;
+      try { u = new URL(fileHref); } catch {
+        throw new Error(`Invalid file URL: ${raw}`);
+      }
+      if (u.protocol !== 'file:') {
+        throw new Error(`Blocked URL protocol "${u.protocol}": only http:, https:, or about:blank are allowed.`);
+      }
+      let fp = '';
+      try { fp = fileURLToPath(u); } catch {
+        throw new Error(`Invalid local file path in URL: ${raw}`);
+      }
+      const sens = checkSensitivePath(fp, { userDataDir: getUserDataDir() });
+      if (sens.blocked) {
+        throw new Error(`Blocked local file URL: ${sens.reason}`);
+      }
+      const boundary = checkAllowedFolders(fp, allowedFolders);
+      if (!boundary.allowed) {
+        throw new Error(`Blocked local file URL: ${boundary.reason}`);
+      }
+      return u.href;
+    }
     return _validateAiUrl(raw, normalizeInput);
   }
 
@@ -1884,7 +1997,7 @@ function createMcpManager(deps) {
     return host;
   }
 
-  function createApprovalPrompt({ kind, winId, client, reason, label, toolName, taskId, profileId = '', onApproved, onAllowAlways, timeoutSec = 180 }) {
+  function createApprovalPrompt({ kind, winId, client, reason, label, toolName, taskId, profileId = '', onApproved, onAllowAlways, timeoutSec = 180, risk = '', riskReason = '', allowTimed = true, cwd = '', command = '', language = '', code = '', filePath = '', fileAction = '', ttlMs = 300000 }) {
     const approvalId = 'apr_' + (approvalSeq++);
     const resolvedProfileId = String(profileId || resolveClientProfileId(client, winId) || '').trim();
     const t = wins.get(winId);
@@ -1892,6 +2005,7 @@ function createMcpManager(deps) {
       ? (t.view.webContents.getURL() || t?.url || '')
       : (t?.url || '');
     const approvalHost = extractDangerousHost(approvalUrl);
+    const effectiveAllowTimed = allowTimed !== false && risk !== 'high';
     const p = new Promise(resolve => {
       const timer = setTimeout(() => {
         pendingApprovals.delete(approvalId);
@@ -1913,25 +2027,50 @@ function createMcpManager(deps) {
         reason,
         label,
         host: approvalHost,
+        risk: risk || '',
+        riskReason: riskReason || '',
+        allowTimed: effectiveAllowTimed,
+        cwd: cwd || '',
+        command: command || '',
+        language: language || '',
+        code: code || '',
+        filePath: filePath || '',
+        fileAction: fileAction || '',
+        ttlMs,
         createdAt: Date.now(),
         onApproved,
         onAllowAlways,
         resolve,
         timer,
       });
-      const eventType = kind === 'eval' ? 'eval-permission-requested' : (kind === 'tool' ? 'tool-permission-requested' : 'dangerous-action-requested');
+      const eventType = kind === 'eval'
+        ? 'eval-permission-requested'
+        : (kind === 'local_exec'
+          ? 'local-exec-permission-requested'
+          : (kind === 'tool' ? 'tool-permission-requested' : 'dangerous-action-requested'));
       emitToRenderer({
         type: eventType,
         id: approvalId,
         taskId,
         winId,
         toolName: toolName || null,
+        profileId: resolvedProfileId,
         clientId: client.clientId || '',
         clientName: client.name,
         reason,
         label,
         url: approvalUrl,
         host: approvalHost,
+        risk: risk || '',
+        riskReason: riskReason || '',
+        allowTimed: effectiveAllowTimed,
+        cwd: cwd || '',
+        command: command || '',
+        language: language || '',
+        code: code || '',
+        filePath: filePath || '',
+        fileAction: fileAction || '',
+        ttlMs,
         title: t?.title || 'AI 窗口',
       });
       if (Notification.isSupported()) {
@@ -1941,9 +2080,11 @@ function createMcpManager(deps) {
           const n = new Notification({
             title: kind === 'eval'
               ? (lang === 'en-US' ? `Panvo · ${displayName} Requests Script Access` : (lang === 'zh-TW' ? `Panvo · ${displayName} 申請暫時指令碼權限` : `Panvo · ${displayName} 申请临时脚本权限`))
-              : kind === 'tool'
-                ? (lang === 'en-US' ? `Panvo · ${displayName} Requests Tool Permission` : (lang === 'zh-TW' ? `Panvo · ${displayName} 請求工具權限` : `Panvo · ${displayName} 请求工具权限`))
-                : (lang === 'en-US' ? `Panvo · ${displayName} Requests Action Confirmation` : (lang === 'zh-TW' ? `Panvo · ${displayName} 請求危險操作確認` : `Panvo · ${displayName} 请求危险操作确认`)),
+              : kind === 'local_exec'
+                ? (lang === 'en-US' ? `Panvo · ${displayName} Requests Local Execution` : (lang === 'zh-TW' ? `Panvo · ${displayName} 請求本機執行權限` : `Panvo · ${displayName} 请求本机执行权限`))
+                : kind === 'tool'
+                  ? (lang === 'en-US' ? `Panvo · ${displayName} Requests Tool Permission` : (lang === 'zh-TW' ? `Panvo · ${displayName} 請求工具權限` : `Panvo · ${displayName} 请求工具权限`))
+                  : (lang === 'en-US' ? `Panvo · ${displayName} Requests Action Confirmation` : (lang === 'zh-TW' ? `Panvo · ${displayName} 請求危險操作確認` : `Panvo · ${displayName} 请求危险操作确认`)),
             subtitle: t?.title || (lang === 'en-US' ? 'AI Collab Window' : (lang === 'zh-TW' ? 'AI 協同視窗' : 'AI 协同窗口')),
             body: `${label ? (lang === 'en-US' ? `[${label}] ` : `「${label}」`) : ''}${reason}`,
           });
@@ -1990,6 +2131,19 @@ function createMcpManager(deps) {
         const dur = Number(opts.durationSec) || 300;
         auth.grantTempEval(item.clientId, item.winId, mode, dur);
         execResult = { approved: true, mode, durationSec: mode === 'once' ? null : dur };
+      } else if (item.kind === 'local_exec') {
+        // 高危命令禁止 5 分钟免审批或始终允许，仅支持单次放行
+        const allowTimedGrant = item.allowTimed !== false && item.risk !== 'high';
+        if (decision === 'allow_timed' && allowTimedGrant && item.toolName) {
+          const dur = Number(opts.durationSec) || 300;
+          grantTempLocalExec(item.clientId, item.profileId, item.toolName, dur);
+          execResult = { approved: true, decision: 'allow_timed', durationSec: dur };
+        } else {
+          execResult = { approved: true, decision: 'allow_once' };
+        }
+        if (typeof item.onApproved === 'function') {
+          execResult = await item.onApproved();
+        }
       } else {
         if (item.kind === 'dangerous' && decision === 'allow_always') {
           const host = item.host || extractDangerousHost(wins.get(item.winId)?.view?.webContents || wins.get(item.winId)?.url || '');
@@ -2120,7 +2274,7 @@ function createMcpManager(deps) {
         } else if (prop.type === 'number') {
           ok = typeof val === 'number' && Number.isFinite(val);
         } else if (prop.type === 'string') {
-          if (k === 'winId') {
+          if (k === 'winId' || k === 'inWindow') {
             ok = typeof val === 'string' || (typeof val === 'number' && Number.isFinite(val));
             expected = 'string or number';
           } else {
@@ -2160,6 +2314,9 @@ function createMcpManager(deps) {
     if (name === 'browser_paste') return `粘贴文本 [已脱敏, ${String(args.text ?? '').length}字]`;
     if (name === 'browser_eval') return `执行脚本 [已脱敏, ${String(args.expression ?? '').length}字]`;
     if (name === 'browser_batch') return `批量执行 ${Array.isArray(args.steps) ? args.steps.length : 0} 步操作 [已脱敏]`;
+    if (name === 'local_run_shell') return scrubSecrets(hudText);
+    if (name === 'local_run_code') return `运行 ${String(args.language || '本地')} 脚本 [${String(args.code ?? '').length}字]`;
+    if (name === 'local_workspace_file') return scrubSecrets(hudText);
     return hudText;
   }
 
@@ -2663,8 +2820,9 @@ function createMcpManager(deps) {
 
     validateToolArgs(name, args);
 
+    const isLocalExecTool = LOCAL_EXEC_TOOLS.has(name);
     const reqScope = TOOL_SCOPES[name] || (name === 'browser_set_window_mode' ? 'interact' : null);
-    if (reqScope && name !== 'browser_eval' && !auth.hasScope(client, reqScope)) {
+    if (reqScope && name !== 'browser_eval' && !isLocalExecTool && !auth.hasScope(client, reqScope)) {
       throw new Error(`PERMISSION_DENIED: Client "${client.name}" lacks "${reqScope}" scope required for ${name}.`);
     }
     if (name === 'browser_restore_windows' && args.all === true && !auth.hasScope(client, 'admin')) {
@@ -2678,7 +2836,127 @@ function createMcpManager(deps) {
 
     const tCallStart = Date.now();
     const activeProfileId = resolveClientProfileId(client, targetWinId);
-    if (name !== 'browser_eval' && name in DEFAULT_TOOL_PERMISSIONS) {
+    let localExecCtx = null;
+    if (isLocalExecTool) {
+      const recordLocalReject = (status, errorMsg, extra = {}) => {
+        pushAuditLog({
+          clientId: client.clientId || client.id || 'default',
+          clientName: client.name,
+          profileId: activeProfileId,
+          partition: client.partition || '',
+          winId: null,
+          alias: null,
+          tool: name,
+          summary: auditSummary,
+          status,
+          error: String(errorMsg || '').slice(0, 200),
+          durationMs: Date.now() - tCallStart,
+          ...extra,
+        });
+      };
+
+      const permState = getEffectiveToolPermission(name, activeProfileId);
+      if (permState === 'deny') {
+        const errMsg = `TOOL_DISABLED: Tool "${name}" is disabled for container "${activeProfileId || client.name}". Enable it in Panvo Settings -> Multi-Account Containers -> AI Permissions.`;
+        recordLocalReject('denied', errMsg);
+        throw new Error(errMsg);
+      }
+
+      const allowedFolders = getLocalWorkspaceFolders(activeProfileId);
+      if (!allowedFolders.length) {
+        const errMsg = `LOCAL_WORKSPACE_REQUIRED: No authorized workspace folder is bound to container "${activeProfileId || client.name}". Please add at least one allowed folder in Panvo Settings -> Multi-Account Containers -> AI Permissions.`;
+        recordLocalReject('blocked', errMsg);
+        throw new Error(errMsg);
+      }
+
+      const userDataDir = getUserDataDir();
+      let resolvedCwd = '';
+      let resolvedFilePath = '';
+      if (name === 'local_workspace_file') {
+        const rawPath = String(args.path || '').trim();
+        if (!rawPath) {
+          const errMsg = 'INVALID_ARGUMENTS: path is required for local_workspace_file.';
+          recordLocalReject('error', errMsg);
+          throw new Error(errMsg);
+        }
+        const effectivePath = resolveWorkspaceTargetPath(rawPath, allowedFolders);
+        const sens = checkSensitivePath(effectivePath, { userDataDir });
+        if (sens.blocked) {
+          const errMsg = `LOCAL_PATH_BLOCKED: ${sens.reason}`;
+          recordLocalReject('blocked', errMsg);
+          throw new Error(errMsg);
+        }
+        const boundary = checkAllowedFolders(effectivePath, allowedFolders);
+        if (!boundary.allowed) {
+          const errMsg = `LOCAL_PATH_BLOCKED: ${boundary.reason}`;
+          recordLocalReject('blocked', errMsg);
+          throw new Error(errMsg);
+        }
+        resolvedFilePath = sens.resolvedPath;
+      } else {
+        const cwdCheck = resolveAndGuardCwd(args.cwd, allowedFolders, { userDataDir });
+        if (!cwdCheck.ok) {
+          const errMsg = cwdCheck.blocked ? `LOCAL_PATH_BLOCKED: ${cwdCheck.error}` : cwdCheck.error;
+          recordLocalReject(cwdCheck.blocked ? 'blocked' : 'error', errMsg);
+          throw new Error(errMsg);
+        }
+        resolvedCwd = cwdCheck.cwd;
+      }
+
+      const riskInfo = classifyToolCallRisk(name, args);
+      const isHighRisk = riskInfo.risk === 'high';
+      const needsApproval = isHighRisk || (permState === 'ask' && !hasTempLocalExecGrant(client.clientId, activeProfileId, name));
+      if (needsApproval) {
+        const toolLabel = TOOL_LABEL_MAP.get(name) || name;
+        const askReason = isHighRisk && riskInfo.reason
+          ? `${riskInfo.reason} (${auditSummary})`
+          : (auditSummary || `请求执行 ${toolLabel}`);
+        const task = createTask('local_exec_permission', {
+          clientId: client.clientId,
+          clientName: client.name,
+          winId: null,
+          summary: `请求本机权限：${toolLabel}`,
+        });
+        const { approvalId, promise } = createApprovalPrompt({
+          kind: 'local_exec',
+          toolName: name,
+          winId: null,
+          client,
+          profileId: activeProfileId,
+          reason: askReason,
+          label: toolLabel,
+          taskId: task.id,
+          risk: riskInfo.risk,
+          riskReason: riskInfo.reason || '',
+          allowTimed: !isHighRisk,
+          cwd: resolvedCwd,
+          command: name === 'local_run_shell' ? String(args.command || '') : '',
+          language: name === 'local_run_code' ? String(args.language || '') : '',
+          code: name === 'local_run_code' ? String(args.code || '').slice(0, 4000) : '',
+          filePath: resolvedFilePath,
+          fileAction: name === 'local_workspace_file' ? String(args.action || '') : '',
+          ttlMs: 300000,
+        });
+        task.onCancel = () => resolveApproval(approvalId, 'deny', { cancelledByClient: true });
+        const outcome = await promise;
+        if (!outcome?.approved) {
+          const errMsg = outcome?.status === 'timeout'
+            ? `TOOL_PERMISSION_TIMEOUT: User did not approve "${name}" in time.`
+            : `TOOL_PERMISSION_DENIED: User denied permission to call "${name}".`;
+          recordLocalReject('denied', errMsg, { risk: riskInfo.risk });
+          throw new Error(errMsg);
+        }
+      }
+
+      const cfg = getConfig();
+      const extraSecrets = [cfg.token, ...(cfg.clients || []).map(c => c?.token).filter(Boolean)].filter(Boolean);
+      localExecCtx = {
+        allowedFolders,
+        userDataDir,
+        extraSecrets,
+        risk: riskInfo.risk,
+      };
+    } else if (name !== 'browser_eval' && name in DEFAULT_TOOL_PERMISSIONS) {
       const permState = getEffectiveToolPermission(name, activeProfileId);
       if (permState === 'deny') {
         throw new Error(`TOOL_DISABLED: Tool "${name}" is disabled in Panvo Settings -> Privacy & Security -> AI Permissions.`);
@@ -2762,10 +3040,11 @@ function createMcpManager(deps) {
     }
 
     try {
-      const result = await executeToolInner(name, args, client, isLegacyTakeover, perf);
+      const result = await executeToolInner(name, args, client, isLegacyTakeover, perf, localExecCtx);
       let auditWinId = targetWinId;
       let auditAlias = targetWinId != null ? (wins.get(targetWinId)?.aiAlias || null) : (args.alias || null);
       let actionSummary = '';
+      let auditExitCode;
       const jsonBlock = (name === 'browser_screenshot' && result?.content?.[1]?.type === 'text')
         ? result.content[1]
         : (result?.content?.[0]?.type === 'text' ? result.content[0] : null);
@@ -2776,6 +3055,9 @@ function createMcpManager(deps) {
             if (auditWinId == null && typeof parsed.winId === 'number' && Number.isFinite(parsed.winId)) {
               auditWinId = parsed.winId;
               if (!auditAlias && parsed.alias) auditAlias = parsed.alias;
+            }
+            if (parsed.exitCode !== undefined && parsed.exitCode !== null) {
+              auditExitCode = parsed.exitCode;
             }
             const refMeta = (args.ref && auditWinId != null) ? (lastSnapshots.get(auditWinId)?.refMap?.get(args.ref) || null) : null;
             actionSummary = parsed.actionSummary || formatActionResultSummary(name, args, parsed, refMeta);
@@ -2800,6 +3082,8 @@ function createMcpManager(deps) {
         tool: name,
         summary: auditSummary,
         ...(actionSummary ? { actionSummary } : {}),
+        ...(auditExitCode !== undefined ? { exitCode: auditExitCode } : {}),
+        ...(localExecCtx?.risk ? { risk: localExecCtx.risk } : {}),
         status: 'ok',
         durationMs: execMs + approvalMs,
         execMs,
@@ -2846,7 +3130,7 @@ function createMcpManager(deps) {
     }
   }
 
-  async function executeToolInner(name, args, client, isLegacyTakeover, perf = {}) {
+  async function executeToolInner(name, args, client, isLegacyTakeover, perf = {}, localExecCtx = null) {
     const needWrite = WRITE_TOOLS.has(name);
 
     switch (name) {
@@ -2869,8 +3153,13 @@ function createMcpManager(deps) {
 
       case 'browser_open': {
         const rawUrl = String(args.url || 'about:blank').trim();
-        const targetUrl = validateAiUrl(rawUrl);
+        const targetUrl = validateAiUrl(rawUrl, { profileId: resolveClientProfileId(client), extraFolders: client?.extraWorkspaceFolders });
         const wantAlias = args.alias ? String(args.alias).trim().slice(0, 40) : '';
+        let attachToWinId = null;
+        if (args.inWindow !== undefined && args.inWindow !== null && String(args.inWindow).trim() !== '') {
+          const { id: hostId } = getAiWin(args.inWindow, { requireWrite: false, allowDuringTakeover: true, client });
+          attachToWinId = hostId;
+        }
         let winId = null;
         let reused = false;
 
@@ -2880,7 +3169,7 @@ function createMcpManager(deps) {
             winId = hit;
             reused = true;
           }
-        } else if (!args.newWindow) {
+        } else if (!args.newWindow && attachToWinId === null) {
           const ownWins = listAiWindows().filter(w => w.ownerClientId === client.clientId);
           let targetHost = '';
           try { targetHost = new URL(targetUrl).hostname.toLowerCase().replace(/^www\./, ''); } catch {}
@@ -2973,6 +3262,18 @@ function createMcpManager(deps) {
           : null;
         const loadP = (args.waitForLoad !== false && targetUrl !== 'about:blank' && bounded) ? bounded.waitPromise : null;
         if (isWinDestroyed(winId, wc)) { bounded?.ac?.abort(); cleanupFailedOpen(new Error(`Window #${winId} closed while loading.`)); }
+        let inferredGroupWinId = attachToWinId;
+        if (inferredGroupWinId === null) {
+          let targetHost = '';
+          try { targetHost = new URL(targetUrl).hostname.toLowerCase().replace(/^www\./, ''); } catch {}
+          if (targetHost) {
+            const sameHost = listAiWindows().find(w => {
+              if (w.winId === winId || w.ownerClientId !== client.clientId) return false;
+              try { return new URL(w.url || '').hostname.toLowerCase().replace(/^www\./, '') === targetHost; } catch { return false; }
+            });
+            if (sameHost) inferredGroupWinId = sameHost.winId;
+          }
+        }
         emitToRenderer({
           type: 'ai-window-opened',
           winId,
@@ -2982,6 +3283,7 @@ function createMcpManager(deps) {
           location: initLocation,
           rendering: !!t.aiRendering,
           alias: t.aiAlias || null,
+          ...(attachToWinId !== null ? { attachToWinId } : {}),
           ownerClientId: client.clientId,
           ownerClientName: client.name,
           ownerColor: client.color,
@@ -3001,6 +3303,7 @@ function createMcpManager(deps) {
             type: 'text',
             text: JSON.stringify({
               winId, alias: t.aiAlias || null, reused: false,
+              ...(inferredGroupWinId !== null ? { openedAsTab: true, tabGroupWinId: inferredGroupWinId } : {}),
               ownerClientName: client.name,
               mode: t.aiPip ? 'pip' : 'normal',
               location: t.aiLocation || initLocation,
@@ -3133,7 +3436,7 @@ function createMcpManager(deps) {
             remainingSavedCount++;
             continue;
           }
-          const targetUrl = validateAiUrl(item.url || 'about:blank');
+          const targetUrl = validateAiUrl(item.url || 'about:blank', { profileId: item.profileId || resolveClientProfileId(client) });
           const part = item.partition || client.partition;
           // 保留原窗口归属，防止借 restore 绕过窗口锁接管他人窗口
           const ownerClientId = item.clientId || client.clientId;
@@ -3264,7 +3567,7 @@ function createMcpManager(deps) {
           wc.reload();
         } else {
           if (!args.url) throw new Error('url is required for goto action.');
-          const targetUrl = validateAiUrl(args.url);
+          const targetUrl = validateAiUrl(args.url, { profileId: resolveClientProfileId(client, id), extraFolders: client?.extraWorkspaceFolders });
           const bounded = startBoundedLoadURL(wc, targetUrl, args.timeoutMs || 15000, id, args.waitForLoad !== false);
           loadP = args.waitForLoad !== false ? bounded.waitPromise : null;
           if (isWinDestroyed(id, wc)) { bounded.ac.abort(); throw new Error(`Window #${id} closed while navigating.`); }
@@ -4024,7 +4327,7 @@ function createMcpManager(deps) {
           }
           if (action === 'navigate') {
             if (!step.url) throw new Error(`Step ${idx}: navigate requires url.`);
-            const targetUrl = validateAiUrl(step.url);
+            const targetUrl = validateAiUrl(step.url, { profileId: resolveClientProfileId(client, id), extraFolders: client?.extraWorkspaceFolders });
             const bounded = startBoundedLoadURL(wc, targetUrl, Math.min(15000, Math.max(500, Number(step.timeoutMs) || 10000)), id, true);
             if (isWinDestroyed(id, wc)) { bounded.ac.abort(); throw new Error(`Window #${id} closed while navigating.`); }
             const loadRes = await bounded.waitPromise;
@@ -4912,6 +5215,33 @@ function createMcpManager(deps) {
         return { content: [{ type: 'text', text: JSON.stringify({ count: Math.min(limit, list.length), metrics, logs: list.slice(-limit) }, null, 2) }] };
       }
 
+      case 'local_run_shell': {
+        const res = await runShell(args, localExecCtx || {});
+        if (res.blocked) throw new Error(`LOCAL_PATH_BLOCKED: ${res.error}`);
+        return {
+          content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+          ...(res.ok ? {} : { isError: true }),
+        };
+      }
+
+      case 'local_run_code': {
+        const res = await runCode(args, localExecCtx || {});
+        if (res.blocked) throw new Error(`LOCAL_PATH_BLOCKED: ${res.error}`);
+        return {
+          content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+          ...(res.ok ? {} : { isError: true }),
+        };
+      }
+
+      case 'local_workspace_file': {
+        const res = await runWorkspaceFile(args, localExecCtx || {});
+        if (res.blocked) throw new Error(`LOCAL_PATH_BLOCKED: ${res.error}`);
+        return {
+          content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+          ...(res.ok ? {} : { isError: true }),
+        };
+      }
+
       default:
         throw new Error(`Unknown tool: ${name}`);
     }
@@ -5277,13 +5607,45 @@ function createMcpManager(deps) {
       cfg.defaultWindowLocation = patch.defaultWindowLocation;
     }
     if (typeof patch.aiDownloadDir === 'string') cfg.aiDownloadDir = patch.aiDownloadDir.trim();
+    const blockedWorkspaceFolders = [];
+    if (scopedPid && Array.isArray(patch.localWorkspaceFolders)) {
+      const { valid, blocked } = filterSafeWorkspaceFolders(patch.localWorkspaceFolders);
+      if (blocked.length) blockedWorkspaceFolders.push(...blocked);
+      if (valid.length) cfg.localWorkspaceFoldersByProfile[scopedPid] = valid;
+      else delete cfg.localWorkspaceFoldersByProfile[scopedPid];
+    }
+    if (scopedPid && Array.isArray(patch.addLocalWorkspaceFolders) && patch.addLocalWorkspaceFolders.length) {
+      const cur = getLocalWorkspaceFolders(scopedPid);
+      const { valid, blocked } = filterSafeWorkspaceFolders([...cur, ...patch.addLocalWorkspaceFolders]);
+      if (blocked.length) blockedWorkspaceFolders.push(...blocked);
+      if (valid.length) cfg.localWorkspaceFoldersByProfile[scopedPid] = valid;
+    }
+    if (scopedPid && typeof patch.removeLocalWorkspaceFolder === 'string' && patch.removeLocalWorkspaceFolder.trim()) {
+      const targetAbs = path.resolve(expandHome(patch.removeLocalWorkspaceFolder.trim()));
+      const cur = getLocalWorkspaceFolders(scopedPid);
+      const next = cur.filter(p => p !== targetAbs);
+      if (next.length) cfg.localWorkspaceFoldersByProfile[scopedPid] = next;
+      else delete cfg.localWorkspaceFoldersByProfile[scopedPid];
+    }
+    if (patch.localWorkspaceFoldersByProfile && typeof patch.localWorkspaceFoldersByProfile === 'object' && !Array.isArray(patch.localWorkspaceFoldersByProfile)) {
+      for (const [pidKey, list] of Object.entries(patch.localWorkspaceFoldersByProfile)) {
+        const cleanPid = String(pidKey || '').trim();
+        if (!cleanPid || !Array.isArray(list)) continue;
+        const { valid, blocked } = filterSafeWorkspaceFolders(list);
+        if (blocked.length) blockedWorkspaceFolders.push(...blocked);
+        if (valid.length) cfg.localWorkspaceFoldersByProfile[cleanPid] = valid;
+        else delete cfg.localWorkspaceFoldersByProfile[cleanPid];
+      }
+    }
     saveStore();
     if (cfg.enabled !== prevEnabled || cfg.port !== prevPort || (cfg.enabled && !server)) {
       if (cfg.enabled) { await start(); } else { await stop(); }
     }
     if (Number(cfg.idleCloseMin) > 0) ensureIdleSweep();
     else stopIdleSweep();
-    return getStatus();
+    const st = getStatus();
+    if (blockedWorkspaceFolders.length) st.blockedWorkspaceFolders = blockedWorkspaceFolders;
+    return st;
   }
 
   function setAiWindowLocation(winId, location, opts = {}) {
@@ -5325,7 +5687,7 @@ function createMcpManager(deps) {
       }
       keptItems.push(item);
       if (item.alias && resolveWinId(item.alias) !== null) continue;
-      const targetUrl = validateAiUrl(rawUrl || 'about:blank');
+      const targetUrl = validateAiUrl(rawUrl || 'about:blank', { profileId: item.profileId || '' });
       const part = item.partition || AI_PARTITION;
       const ownerClientId = item.clientId || 'default';
       const ownerClientName = item.clientName || '主令牌';
@@ -5503,6 +5865,7 @@ function createMcpManager(deps) {
       confirmDangerousActions: cfg.confirmDangerousActions !== false,
       toolPermissions: getEffectiveToolPermissions(),
       toolPermissionsByProfile: cfg.toolPermissionsByProfile || {},
+      localWorkspaceFoldersByProfile: cfg.localWorkspaceFoldersByProfile || {},
       defaultToolPermissions: DEFAULT_TOOL_PERMISSIONS,
       toolPermissionGroups: TOOL_PERMISSION_GROUPS,
       defaultWindowLocation: cfg.defaultWindowLocation || 'desktop',
@@ -5737,6 +6100,7 @@ function createMcpManager(deps) {
     listAiWindows,
     onWindowClosed,
     handleJsonRpc,
+    validateAiUrl,
     handleToolCall,
     actionCache,
     TOOL_DEFINITIONS,

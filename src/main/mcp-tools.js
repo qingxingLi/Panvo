@@ -18,6 +18,7 @@ const TOOL_SCOPES = {
   browser_navigate: 'interact',
   browser_close: 'interact',
   browser_rename_window: 'interact',
+  browser_set_window_mode: 'interact',
   browser_set_window_location: 'interact',
   browser_restore_windows: 'interact',
   browser_release_window: 'interact',
@@ -41,13 +42,24 @@ const TOOL_SCOPES = {
   browser_get_network: 'network',
   browser_intercept_network: 'network',
   browser_list_downloads: 'downloads',
+  // Controlled local command & workspace file tools (default deny, container-scoped)
+  local_run_shell: 'local_exec',
+  local_run_code: 'local_exec',
+  local_workspace_file: 'local_exec',
 };
+
+const LOCAL_EXEC_TOOLS = new Set([
+  'local_run_shell',
+  'local_run_code',
+  'local_workspace_file',
+]);
 
 // Tools that mutate or interact with a specific window and therefore enforce Window Ownership Lock
 const WRITE_TOOLS = new Set([
   'browser_navigate',
   'browser_close',
   'browser_rename_window',
+  'browser_set_window_mode',
   'browser_set_window_location',
   'browser_click',
   'browser_type',
@@ -64,15 +76,16 @@ const WRITE_TOOLS = new Set([
   'browser_replay_recording',
 ]);
 
-const ALL_SCOPES = ['read', 'interact', 'eval', 'network', 'downloads', 'admin'];
+const ALL_SCOPES = ['read', 'interact', 'eval', 'network', 'downloads', 'local_exec', 'admin'];
 
 const TOOL_DEFINITIONS = [
   {
     name: 'browser_list_windows',
     description:
-      'List all open AI collaboration windows in Panvo, including each window\'s winId, alias, owner AI client, URL, title, container partition, display mode (pip/normal), location (desktop/drawer), rendering state (boolean), takeover status, and recording state. ' +
+      'List all open AI collaboration windows and tabs in Panvo, including each tab\'s winId, alias, owner AI client, URL, title, container partition, display mode (pip/normal), location (desktop/drawer), rendering state (boolean), takeover status, and recording state. ' +
+      'MULTI-TAB MODEL: Panvo AI windows natively support multiple tabs; each tab has its own `winId` (and optional `alias`) that you can target directly. ' +
       'OWNERSHIP LOCK: Read-only tools (browser_list_windows, browser_snapshot, browser_screenshot, browser_get_logs, browser_get_network) can inspect any AI window; all write/mutating tools (navigate, click, type, paste, close, eval, upload, etc.) are strictly locked to the window\'s owner client unless released via browser_release_window. ' +
-      'WHEN TO USE: Call this first at the start of a session to see if a window you need is already open (especially by alias) before calling browser_open. ' +
+      'WHEN TO USE: Call this first at the start of a session to see if a window/tab you need is already open (especially by alias) before calling browser_open. ' +
       'WHEN NOT TO USE: Do not poll this repeatedly to detect page changes — use browser_subscribe_changes + browser_poll_events instead.',
     inputSchema: {
       type: 'object',
@@ -84,15 +97,17 @@ const TOOL_DEFINITIONS = [
   {
     name: 'browser_open',
     description:
-      'Open a URL in a new AI collaboration window (isolated in your AI client\'s own cookie/session container) or focus/reuse an existing window matching the given alias. ' +
-      'WHEN TO USE: Starting a new web task, opening a site, or naming a reusable workspace window via `alias` (e.g. `{"url": "https://github.com", "alias": "github"}`). ' +
-      'WHEN NOT TO USE: If you already have a winId/alias and just want to change its URL, use browser_navigate.',
+      'Open a URL in a new AI collaboration window/tab (isolated in your AI client\'s own cookie/session container) or focus/reuse an existing tab matching the given alias. ' +
+      'MULTI-TAB SUPPORT: Panvo AI windows natively support multiple tabs! Calling `browser_open` with `newWindow: true` or a new unique `alias` (e.g. `{"url": "https://github.com/org/repo/issues", "alias": "github-issues"}`) for another URL on the SAME site automatically opens it as a new tab inside the same site\'s AI window. To explicitly open a new tab inside a specific existing AI window (even for a different site), pass `inWindow` (that window\'s `winId` or `alias`). Each tab gets its own `winId` that you can inspect, navigate, or switch to. ' +
+      'WHEN TO USE: Starting a new web task, opening additional tabs in an AI window, or naming reusable tabs via `alias`. ' +
+      'WHEN NOT TO USE: If you already have a winId/alias and just want to change its URL in-place, use browser_navigate. Never use browser_key("Meta+t"/"Control+t") to open tabs — always use browser_open.',
     inputSchema: {
       type: 'object',
       properties: {
-        url: { type: 'string', description: 'URL to open (e.g. "https://github.com/pulls"). Defaults to "about:blank".' },
-        alias: { type: 'string', description: 'Optional persistent name for this window (e.g. "github", "jira"). Can be passed in place of winId to all other tools and survives restarts.' },
-        newWindow: { type: 'boolean', description: 'Force opening a new AI window instead of reusing an existing window owned by this client (default false).' },
+        url: { type: 'string', description: 'URL to open (e.g. "https://github.com/pulls", or a local file:// URL / path inside this container\'s authorized workspace folders). Defaults to "about:blank".' },
+        alias: { type: 'string', description: 'Optional persistent name for this window/tab (e.g. "github", "github-issues", "jira"). Passing a new alias on the same site opens a new tab in that site\'s window.' },
+        newWindow: { type: 'boolean', description: 'Open a new tab/window instead of reusing an existing window owned by this client (same-site URLs automatically group as tabs in the same AI window; default false).' },
+        inWindow: { type: 'string', description: 'Optional existing AI window ID or alias to explicitly attach this URL as a new tab inside that window (works across different sites too).' },
         waitForLoad: { type: 'boolean', description: 'Wait for initial page load before returning (default true).' },
         timeoutMs: { type: 'number', description: 'Optional load timeout in ms (default 15000).' },
         width: { type: 'number', description: 'Optional window width in px (used when expanded out of PiP).' },
@@ -143,6 +158,21 @@ const TOOL_DEFINITIONS = [
         alias: { type: 'string', description: 'New short alias (letters, numbers, hyphens, underscores, or Chinese characters).' },
       },
       required: ['winId', 'alias'],
+    },
+  },
+  {
+    name: 'browser_set_window_mode',
+    description:
+      'Switch an existing AI collaboration window between compact PiP card ("pip") and full normal desktop window ("normal"). ' +
+      'WHEN TO USE: Expanding a floating PiP AI window to a full desktop window (or shrinking it back to PiP) when the user asks to enlarge/expand/restore the window. ' +
+      'Example: `{"winId": "github", "mode": "normal"}`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        winId: { type: 'string', description: 'Target window ID or alias.' },
+        mode: { type: 'string', enum: ['pip', 'normal'], description: 'Target display mode: "normal" (expanded desktop window) or "pip" (compact corner card).' },
+      },
+      required: ['winId', 'mode'],
     },
   },
   {
@@ -322,8 +352,9 @@ const TOOL_DEFINITIONS = [
   {
     name: 'browser_key',
     description:
-      'Send a keyboard key or shortcut combination to the AI window. ' +
+      'Send a keyboard key or shortcut combination to the webpage inside an AI window. ' +
       'Supports single keys ("Enter", "Escape", "Tab", "Backspace", "ArrowDown") and modifier combos ("Meta+a", "Meta+k", "Control+Enter", "Shift+Tab"). ' +
+      'WHEN NOT TO USE: Browser-chrome shortcuts like Meta+t / Control+t will NOT open new tabs — use `browser_open` (with `newWindow: true`, a new `alias`, or `inWindow`) to open new tabs. ' +
       'Example: `{"winId": "github", "key": "Meta+k"}`.',
     inputSchema: {
       type: 'object',
@@ -691,6 +722,66 @@ const TOOL_DEFINITIONS = [
       },
     },
   },
+  {
+    name: 'local_run_shell',
+    description:
+      'Execute a local shell command strictly inside the authorized workspace folder(s) bound to this AI container in Panvo Settings -> Multi-Account Containers -> AI Permissions. ' +
+      'SECURITY: Disabled (deny) by default and fail-closed when no workspace folder is bound; blocks sensitive credential/system paths, scrubs secrets from output, and always requires user approval for high-risk commands even if set to allow. ' +
+      'Example: `{"command": "git status", "cwd": "/path/to/repo", "timeoutMs": 15000}`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        command: { type: 'string', description: 'Shell command to execute inside an authorized workspace folder.' },
+        cwd: { type: 'string', description: 'Optional working directory inside this container\'s authorized workspace folders (defaults to the first bound folder).' },
+        timeoutMs: { type: 'number', description: 'Execution timeout in milliseconds (default 30000, max 120000).' },
+      },
+      required: ['command'],
+    },
+  },
+  {
+    name: 'local_run_code',
+    description:
+      'Run a local script in JavaScript (Node.js), Python, or Shell strictly inside the authorized workspace folder(s) bound to this AI container. Temporary script files are cleaned up automatically. ' +
+      'SECURITY: Disabled (deny) by default and fail-closed without bound workspace folders; blocks sensitive paths, scrubs secrets, and forces user approval on high-risk scripts. ' +
+      'Example: `{"language": "node", "code": "console.log(process.cwd())"}`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        language: {
+          type: 'string',
+          enum: ['javascript', 'node', 'python', 'shell'],
+          description: 'Runtime language: "javascript", "node", "python", or "shell".',
+        },
+        code: { type: 'string', description: 'Source code to execute.' },
+        cwd: { type: 'string', description: 'Optional working directory inside this container\'s authorized workspace folders (defaults to the first bound folder).' },
+        timeoutMs: { type: 'number', description: 'Execution timeout in milliseconds (default 30000, max 120000).' },
+      },
+      required: ['language', 'code'],
+    },
+  },
+  {
+    name: 'local_workspace_file',
+    description:
+      'Read, write, list, or stat local files and directories strictly inside the authorized workspace folder(s) bound to this AI container. ' +
+      'SECURITY: Disabled (deny) by default and fail-closed without bound workspace folders; blocks path traversal outside bound folders and sensitive credential/system paths (e.g. ~/.ssh, ~/.aws, .env, Keychains, Panvo userData). ' +
+      'Example: `{"action": "read", "path": "README.md"}` or `{"action": "list", "path": "."}`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['read', 'write', 'list', 'stat'],
+          description: 'File operation: "read", "write", "list", or "stat".',
+        },
+        path: { type: 'string', description: 'Target file or directory path (relative to the first bound folder or absolute path inside bound workspace folders).' },
+        content: { type: 'string', description: 'Text content to write (required when action is "write").' },
+        append: { type: 'boolean', description: 'Append instead of overwriting when action is "write" (default false).' },
+        maxBytes: { type: 'number', description: 'Max bytes to read when action is "read" (default 131072, max 524288).' },
+        maxEntries: { type: 'number', description: 'Max directory entries to return when action is "list" (default 200, max 1000).' },
+      },
+      required: ['action', 'path'],
+    },
+  },
 ];
 
 function shortText(s, max = 18) {
@@ -729,10 +820,17 @@ function formatHudAction(toolName, args = {}, refMeta = null) {
     case 'browser_start_recording': return '正在录制你的操作';
     case 'browser_stop_recording': return '已停止录制';
     case 'browser_replay_recording': return `正在回放「${shortText(args.name || '流程', 14)}」`;
+    case 'browser_set_window_mode': return args.mode === 'normal' ? '正在切换为正常窗口' : '正在收起为悬浮小窗';
     case 'browser_set_window_location': return args.location === 'drawer' ? '正在收进抽屉' : '正在固定到桌面';
     case 'browser_subscribe_changes': return '已开启页面变化监听';
     case 'browser_list_downloads': return '正在检查下载文件';
-    default: return `正在执行 ${toolName.replace(/^browser_/, '')}`;
+    case 'local_run_shell': return args.command ? `正在执行本机命令「${shortText(args.command, 18)}」` : '正在执行本机命令';
+    case 'local_run_code': return `正在运行 ${shortText(args.language || '本地', 12)} 脚本`;
+    case 'local_workspace_file': {
+      const act = args.action === 'write' ? '写入' : args.action === 'list' ? '列举' : args.action === 'stat' ? '查看' : '读取';
+      return args.path ? `正在${act}工作区「${shortText(args.path, 18)}」` : `正在${act}工作区文件`;
+    }
+    default: return `正在执行 ${toolName.replace(/^(?:browser_|local_)/, '')}`;
   }
 }
 
@@ -762,6 +860,7 @@ const TOOL_PERMISSION_GROUPS = [
       { name: 'browser_navigate', label: '页面跳转与刷新', desc: '跳转 URL、前进、后退或刷新（写锁）', defaultState: 'allow' },
       { name: 'browser_close', label: '关闭 AI 窗口', desc: '关闭当前 AI 协作窗口（写锁）', defaultState: 'ask' },
       { name: 'browser_rename_window', label: '重命名窗口别名', desc: '设置或更新持久别名（写锁）', defaultState: 'allow' },
+      { name: 'browser_set_window_mode', label: '切换小窗/正常窗口', desc: '在悬浮小窗 (PiP) 与正常大窗之间切换（写锁）', defaultState: 'allow' },
       { name: 'browser_set_window_location', label: '切换桌面/抽屉', desc: '在桌面与侧边抽屉之间移动窗口（写锁）', defaultState: 'allow' },
       { name: 'browser_restore_windows', label: '恢复已关闭窗口', desc: '恢复近期关闭的 AI 窗口或管理记录', defaultState: 'ask' },
       { name: 'browser_release_window', label: '释放/认领窗口锁', desc: '跨 AI 交接窗口所有权锁', defaultState: 'ask' },
@@ -814,6 +913,16 @@ const TOOL_PERMISSION_GROUPS = [
       { name: 'ai_download_file', label: '下载文件到本地', desc: 'AI 窗口触发文件下载时保存至 AI 下载目录', defaultState: 'ask' },
       { name: 'browser_list_downloads', label: '查看 AI 下载列表', desc: '读取 AI 窗口下载文件及本地路径', defaultState: 'allow' },
       { name: 'agent_manage_skills', label: '安装或修改 AI 技能', desc: '允许内置 AI 助手在对话中安装、开关或删除本地 Skills', defaultState: 'ask' },
+    ],
+  },
+  {
+    id: 'local',
+    title: '本机命令与工作区文件',
+    desc: '仅限当前隔离容器已授权的本地目录内执行命令、脚本与读写文件（默认全关闭）',
+    tools: [
+      { name: 'local_run_shell', label: '执行本机 Shell 命令', desc: '在已授权工作区目录内执行本机终端命令（高危命令强制审批）', defaultState: 'deny' },
+      { name: 'local_run_code', label: '运行本地脚本代码', desc: '在已授权工作区目录内运行 JavaScript/Node、Python 或 Shell 脚本', defaultState: 'deny' },
+      { name: 'local_workspace_file', label: '读写工作区本地文件', desc: '在已授权工作区目录内读取、写入、列举或查看文件信息', defaultState: 'deny' },
     ],
   },
 ];
@@ -902,6 +1011,21 @@ function formatActionResultSummary(toolName, args = {}, parsed = null, refMeta =
       return '关闭了 AI 窗口';
     case 'browser_request_takeover':
       return '请求人工接管页面';
+    case 'local_run_shell': {
+      const cmd = shortText(args.command || data.command || '', 18);
+      const code = data.exitCode !== undefined && data.exitCode !== null ? `（退出码 ${data.exitCode}）` : '';
+      return cmd ? `执行了本机命令「${cmd}」${code}` : `执行了本机命令${code}`;
+    }
+    case 'local_run_code': {
+      const lang = shortText(args.language || data.language || '本地', 12);
+      const code = data.exitCode !== undefined && data.exitCode !== null ? `（退出码 ${data.exitCode}）` : '';
+      return `运行了 ${lang} 脚本${code}`;
+    }
+    case 'local_workspace_file': {
+      const act = args.action === 'write' ? '写入了' : args.action === 'list' ? '列举了' : args.action === 'stat' ? '查看了' : '读取了';
+      const target = shortText(args.path || data.path || '', 20);
+      return target ? `${act}工作区「${target}」` : `${act}工作区文件`;
+    }
     default:
       return formatHudAction(toolName, args, refMeta).replace(/^正在/, '已');
   }
@@ -911,6 +1035,7 @@ module.exports = {
   TOOL_DEFINITIONS,
   TOOL_SCOPES,
   WRITE_TOOLS,
+  LOCAL_EXEC_TOOLS,
   ALL_SCOPES,
   TOOL_PERMISSION_STATES,
   TOOL_PERMISSION_GROUPS,

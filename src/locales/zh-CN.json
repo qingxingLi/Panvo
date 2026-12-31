@@ -795,6 +795,16 @@
       "mcpStateAsk": "始终询问",
       "mcpStateAllow": "始终允许",
       "mcpBatchToast": "已将「{group}」全部设为{state}",
+      "localDirsTitle": "允许访问的本地目录",
+      "localDirsDesc": "仅限该容器在以下目录内执行命令、运行脚本与读写文件；未绑定目录时将强制拦截",
+      "localDirsAddBtn": "添加目录",
+      "localDirsRemoveBtn": "移除目录",
+      "localDirsEmpty": "尚未绑定任何本地目录（即使开启工具权限，未绑定目录时仍会安全拦截）",
+      "localDirsGlobalHint": "允许访问的本地目录需按隔离容器独立配置，请从「多账号隔离容器」进入具体容器的 AI 权限管理进行添加",
+      "localDirsAddedToast": "已添加 {count} 个工作区目录",
+      "localDirsBlockedToast": "敏感目录已拦截：{reason}",
+      "localDirsPartialToast": "已添加 {added} 个目录，{blocked} 个敏感目录已拦截",
+      "localDirsRemovedToast": "已移除工作区目录",
       "museItems": {
         "readPage": {
           "label": "读取页面内容",
@@ -841,6 +851,10 @@
         "privileged": {
           "title": "高权限、网络与下载",
           "desc": "页面脚本执行、网络请求查看/拦截与下载文件查询"
+        },
+        "local": {
+          "title": "本机命令与工作区文件",
+          "desc": "仅限当前隔离容器已授权的本地目录内执行命令、脚本与读写文件（默认全关闭）"
         }
       },
       "tools": {
@@ -887,6 +901,10 @@
         "browser_rename_window": {
           "label": "重命名窗口别名",
           "desc": "设置或更新持久别名（写锁）"
+        },
+        "browser_set_window_mode": {
+          "label": "切换小窗/正常窗口",
+          "desc": "在悬浮小窗 (PiP) 与正常大窗之间切换（写锁）"
         },
         "browser_set_window_location": {
           "label": "切换桌面/抽屉",
@@ -983,6 +1001,18 @@
         "agent_manage_skills": {
           "label": "安装或修改 AI 技能",
           "desc": "允许内置 AI 助手在对话中安装、开关或删除本地 Skills"
+        },
+        "local_run_shell": {
+          "label": "执行本机 Shell 命令",
+          "desc": "在已授权工作区目录内执行本机终端命令（高危命令强制审批）"
+        },
+        "local_run_code": {
+          "label": "运行本地脚本代码",
+          "desc": "在已授权工作区目录内运行 JavaScript/Node、Python 或 Shell 脚本"
+        },
+        "local_workspace_file": {
+          "label": "读写工作区本地文件",
+          "desc": "在已授权工作区目录内读取、写入、列举或查看文件信息"
         }
       }
     },

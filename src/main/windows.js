@@ -1,9 +1,9 @@
 'use strict';
-const { app, BrowserWindow, WebContentsView, webFrameMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, ShareMenu, Notification, globalShortcut } = require('electron');
+const { app, BrowserWindow, WebContentsView, webFrameMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, ShareMenu, Notification, globalShortcut, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { fileURLToPath } = require('url');
+const { fileURLToPath, pathToFileURL } = require('url');
 const { AI_PARTITION } = require('./mcp');
 const { sanitizePopHtml } = require('./utils');
 const { normHostOf, rootDomainOf } = require('../shared/site-key');
@@ -1997,7 +1997,14 @@ function initWindows(ctx) {
         const ok = isWin
           ? fp.toLowerCase().startsWith(root.toLowerCase())
           : fp.startsWith(root);
-        if (!ok) ev.preventDefault();
+        if (!ok) {
+          ev.preventDefault();
+          if (/\.(?:html?|xhtml|mhtml|svg|pdf|txt|md|json|xml|png|jpe?g|webp|gif)$/i.test(fp) && fs.existsSync(fp)) {
+            if (ctx.win && !ctx.win.isDestroyed()) {
+              ctx.win.webContents.send('open-window', u.href);
+            }
+          }
+        }
       } catch { ev.preventDefault(); }
     });
     ctx.win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -2024,20 +2031,46 @@ function initWindows(ctx) {
     };
     ctx._handleThreeFingerSwipe = handleThreeFingerSwipe;
     if (process.platform === 'darwin') {
+      const bindMacTextCursor = (wc) => {
+        if (!wc || wc.isDestroyed?.() || wc._panvoTextCursorBound) return;
+        wc._panvoTextCursorBound = true;
+        wc.on('cursor-changed', (_e, type) => {
+          const isText = type === 'text' || type === 'vertical-text';
+          ctx._macTextCursor = isText;
+          try { ctx.macDragGuard?.setMtTextCursor?.(isText); } catch {}
+        });
+      };
+      bindMacTextCursor(ctx.win.webContents);
+      if (!ctx._macCursorWatcherBound) {
+        ctx._macCursorWatcherBound = true;
+        app.on('web-contents-created', (_e, wc) => bindMacTextCursor(wc));
+      }
       try {
         const dragGuard = require(path.join(SRC_DIR, 'native', 'perch_mac_drag_guard.node'));
         ctx.macDragGuard = dragGuard;
         dragGuard.install(ctx.win.getNativeWindowHandle(), 32);
         if (typeof dragGuard.installSwipeMonitor === 'function') {
-          const ok = dragGuard.installSwipeMonitor((dir) => handleThreeFingerSwipe(dir, 'native'));
+          const ok = dragGuard.installSwipeMonitor((dir) => {
+            if (ctx._macTextCursor) return;
+            handleThreeFingerSwipe(dir, 'native');
+          });
           try { logger.info('gesture', 'native-swipe-monitor', { ok: !!ok }); } catch {}
         }
         if (typeof dragGuard.installMtSwipeMonitor === 'function') {
           const initMode = ctx.store?.settings?.macThreeFingerSwipe || 'switch-window';
+          let mtIgnoredForText = false;
           const mtRes = dragGuard.installMtSwipeMonitor((ev) => {
             if (!ev || !ev.phase || !ctx.win || ctx.win.isDestroyed()) return;
             const mode = ctx.store?.settings?.macThreeFingerSwipe || 'switch-window';
             if (mode === 'off') return;
+            if (ev.phase === 'start' && ctx._macTextCursor) {
+              mtIgnoredForText = true;
+              return;
+            }
+            if (mtIgnoredForText) {
+              if (ev.phase === 'commit' || ev.phase === 'cancel') mtIgnoredForText = false;
+              return;
+            }
             const step = Number(ev.step) || 0;
             if (ev.phase === 'start' || ev.phase === 'commit' || ev.phase === 'cancel') {
               try { logger.info('gesture', 'mt-swipe', { phase: ev.phase, step, mode }); } catch {}
@@ -2049,6 +2082,7 @@ function initWindows(ctx) {
             ctx.win.webContents.send('menu-action', `switch-drag:${ev.phase}:${step}`);
           });
           dragGuard.setMtSwipeState?.(ctx.win.isFocused(), initMode !== 'off');
+          dragGuard.setMtTextCursor?.(!!ctx._macTextCursor);
           try { logger.info('gesture', 'mt-swipe-monitor', mtRes || {}); } catch {}
         }
       } catch (e) { console.error('[perch_mac_drag_guard]', e.message); }
@@ -2146,6 +2180,8 @@ function initWindows(ctx) {
     });
     ctx.rendererExternalUrlReady = false;
     ctx.win.on('blur', () => {
+      ctx._macTextCursor = false;
+      try { ctx.macDragGuard?.setMtTextCursor?.(false); } catch {}
       try { ctx.macDragGuard?.setMtSwipeState?.(false, (ctx.store?.settings?.macThreeFingerSwipe || 'switch-window') !== 'off'); } catch {}
       unregisterWinSwGlobal();
       ctx.stopExtDrags?.();
@@ -3475,7 +3511,7 @@ function initWindows(ctx) {
     const lang = ctx.store?.settings?.language || 'zh-CN';
     const M = lang === 'en-US' ? {
       about:'About Panvo', settings:'Settings…', hide:'Hide Panvo', hideOthers:'Hide Others', unhide:'Show All', quit:'Quit Panvo',
-      file:'File', newWin:'New Window', reopen:'Reopen Closed Tab', closeWin:'Close Window / Tab',
+      file:'File', newWin:'New Window', openFile:'Open Local File…', reopen:'Reopen Closed Tab', closeWin:'Close Window / Tab',
       edit:'Edit', undo:'Undo', redo:'Redo', cut:'Cut', copy:'Copy', paste:'Paste', selectAll:'Select All', find:'Find in Page',
       view:'View', reload:'Reload', hardReload:'Hard Reload (Ignore Cache)', focus:'Focus Mode', cmd:'Search / Command Palette',
       actual:'Actual Size', zoomIn:'Zoom In', zoomOut:'Zoom Out', launchpad:'Launchpad', store:'Web Store',
@@ -3483,7 +3519,7 @@ function initWindows(ctx) {
       history:'History', downloads:'Downloads', front:'Bring All to Front',
     } : lang === 'zh-TW' ? {
       about:'關於 Panvo', settings:'設定…', hide:'隱藏 Panvo', hideOthers:'隱藏其他', unhide:'顯示全部', quit:'結束 Panvo',
-      file:'檔案', newWin:'新增視窗', reopen:'重新開啟關閉的分頁', closeWin:'關閉視窗 / 分頁',
+      file:'檔案', newWin:'新增視窗', openFile:'開啟本機檔案…', reopen:'重新開啟關閉的分頁', closeWin:'關閉視窗 / 分頁',
       edit:'編輯', undo:'還原', redo:'重做', cut:'剪下', copy:'拷貝', paste:'貼上', selectAll:'全選', find:'頁內尋找',
       view:'檢視', reload:'重新載入', hardReload:'強制重新整理（忽略快取）', focus:'專注模式', cmd:'聚焦搜尋 / 指令面板',
       actual:'實際大小', zoomIn:'放大', zoomOut:'縮小', launchpad:'啟動台', store:'網頁商店',
@@ -3491,7 +3527,7 @@ function initWindows(ctx) {
       history:'歷史記錄', downloads:'下載', front:'將所有視窗移至最前',
     } : {
       about:'关于 Panvo', settings:'设置…', hide:'隐藏 Panvo', hideOthers:'隐藏其他', unhide:'全部显示', quit:'退出 Panvo',
-      file:'文件', newWin:'新建窗口', reopen:'重新打开关闭的标签', closeWin:'关闭窗口 / 标签', closeAllWin:'关闭所有窗口',
+      file:'文件', newWin:'新建窗口', openFile:'打开本地文件…', reopen:'重新打开关闭的标签', closeWin:'关闭窗口 / 标签', closeAllWin:'关闭所有窗口',
       edit:'编辑', undo:'撤销', redo:'重做', cut:'剪切', copy:'复制', paste:'粘贴', selectAll:'全选', find:'页内查找',
       view:'视图', reload:'重新加载', hardReload:'强制刷新（忽略缓存）', focus:'专注模式', cmd:'聚焦搜索 / 命令面板',
       actual:'实际大小', zoomIn:'放大', zoomOut:'缩小', launchpad:'启动台', store:'Panvo 商店',
@@ -3513,6 +3549,22 @@ function initWindows(ctx) {
       ]}] : []),
       { label: M.file, submenu: [
         { label: M.newWin, accelerator: getShortcut('new-window'), click: act('new-window') },
+        { label: M.openFile || 'Open Local File…', accelerator: 'CmdOrCtrl+O', click: async () => {
+          if (!ctx.win || ctx.win.isDestroyed()) return;
+          try {
+            const r = await dialog.showOpenDialog(ctx.win, {
+              properties: ['openFile', 'multiSelections'],
+              filters: [
+                { name: 'HTML / Web Files', extensions: ['html', 'htm', 'xhtml', 'mhtml', 'svg', 'pdf'] },
+                { name: 'All Files', extensions: ['*'] },
+              ],
+            });
+            if (r.canceled || !Array.isArray(r.filePaths) || !r.filePaths.length) return;
+            for (const fp of r.filePaths) {
+              ctx.win.webContents.send('open-window', pathToFileURL(path.resolve(fp)).href);
+            }
+          } catch {}
+        }},
         { label: M.reopen, accelerator: getShortcut('reopen-tab'), click: act('reopen-tab') },
         { label: M.closeWin, accelerator: getShortcut('close-window'), click: act('close-window') },
         { label: M.closeAllWin || 'Close All Windows', accelerator: getShortcut('close-all-windows'), click: act('close-all-windows') },

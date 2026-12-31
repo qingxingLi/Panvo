@@ -55,9 +55,9 @@ test('MCP enforces Bearer auth, container isolation, privacy lock, default-off b
   assert.equal(mcp.checkAuth({ headers: { authorization: 'Bearer wrong_token' } }), false);
   assert.equal(mcp.checkAuth({ headers: { authorization: `Bearer ${st.token}` } }), true);
 
-  // 2. tools/list returns all 33 AI-optimized tools (including browser_batch, browser_upload_file & browser_set_window_location)
+  // 2. tools/list returns all 37 AI-optimized tools (including browser_set_window_mode, browser_batch, browser_upload_file, browser_set_window_location, and 3 local_* tools)
   const listRes = await mcp.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  assert.equal(listRes.result.tools.length, 33);
+  assert.equal(listRes.result.tools.length, 37);
   assert.ok(listRes.result.tools.every(t => typeof t.description === 'string' && t.description.length >= 40));
 
   // 3. browser_list_windows excludes user window (#1) and reports privacyLocked on AI window (#2)
@@ -1545,10 +1545,13 @@ test('MCP 3-state tool permissions: deny, ask (allow_once/deny/allow_always), re
 
     const masterCtx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${fakeStore.settings.mcp.token}` } });
 
-    // 1. Default status exposes toolPermissions, defaultToolPermissions, and 6 toolPermissionGroups
+    // 1. Default status exposes toolPermissions, defaultToolPermissions, and 7 toolPermissionGroups (including local)
     const st0 = mcp.getStatus();
-    assert.equal(st0.toolPermissionGroups.length, 6);
+    assert.equal(st0.toolPermissionGroups.length, 7);
     assert.equal(st0.toolPermissions.browser_eval, 'deny');
+    assert.equal(st0.toolPermissions.local_run_shell, 'deny');
+    assert.equal(st0.toolPermissions.local_run_code, 'deny');
+    assert.equal(st0.toolPermissions.local_workspace_file, 'deny');
     assert.equal(st0.toolPermissions.browser_close, 'ask');
     assert.equal(st0.toolPermissions.browser_list_windows, 'allow');
     assert.equal(st0.toolPermissions.ai_download_file, 'ask');
@@ -3782,6 +3785,338 @@ test('Desktop -> Drawer bug fixes: PiP bounds/zoom restore, takeover auto-resolv
   assert.equal(mcp.windowSurface.getWakeCount(777), 0, 'wakeCount must return to 0 after screenshot');
   assert.equal(Buffer.from(shotRes.content[0].data, 'base64').toString(), 'RETRY_OK_JPG');
   assert.equal(JSON.parse(shotRes.content[1].text).fallback, undefined);
+}));
+
+test('MCP local_exec tools: default deny, container isolation, fail-closed, sensitive & boundary guard, high-risk approval, exec & audit', withNodeKeepAlive(async () => {
+  const { DEFAULT_TOOL_PERMISSIONS, TOOL_PERMISSION_GROUPS, TOOL_SCOPES, ALL_SCOPES } = require('../src/main/mcp-tools');
+  assert.equal(DEFAULT_TOOL_PERMISSIONS.local_run_shell, 'deny');
+  assert.equal(DEFAULT_TOOL_PERMISSIONS.local_run_code, 'deny');
+  assert.equal(DEFAULT_TOOL_PERMISSIONS.local_workspace_file, 'deny');
+  assert.equal(TOOL_SCOPES.local_run_shell, 'local_exec');
+  assert.equal(TOOL_SCOPES.local_run_code, 'local_exec');
+  assert.equal(TOOL_SCOPES.local_workspace_file, 'local_exec');
+  assert.ok(ALL_SCOPES.includes('local_exec'));
+  const localGroup = TOOL_PERMISSION_GROUPS.find(g => g.id === 'local');
+  assert.ok(localGroup && localGroup.tools.length === 3);
+  assert.ok(localGroup.tools.every(t => t.defaultState === 'deny'));
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-mcp-local-'));
+  const wsA = path.join(tmpRoot, 'ws-a');
+  const outsideDir = path.join(tmpRoot, 'outside');
+  const fakeUserData = path.join(tmpRoot, 'PanvoUserData');
+  fs.mkdirSync(wsA, { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
+  fs.mkdirSync(fakeUserData, { recursive: true });
+  fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'OUTSIDE_DATA', 'utf8');
+  fs.writeFileSync(path.join(wsA, '.env'), 'SECRET_KEY=supersecret', 'utf8');
+  fs.writeFileSync(path.join(fakeUserData, 'panvo-store.json'), '{}', 'utf8');
+
+  try {
+    const emittedEvents = [];
+    const fakeMainWin = {
+      isDestroyed: () => false,
+      webContents: {
+        isDestroyed: () => false,
+        send: (_ch, payload) => { emittedEvents.push(payload); },
+      },
+    };
+    const fakeStore = {
+      profiles: [
+        { id: 'ai_alpha', name: 'Alpha', kind: 'ai', partition: 'persist:cayo_prof_ai_alpha' },
+        { id: 'ai_beta', name: 'Beta', kind: 'ai', partition: 'persist:cayo_prof_ai_beta' },
+      ],
+      settings: {
+        mcp: {
+          enabled: true,
+          port: 19527,
+          token: 'panvo_master_local_test_token_123456',
+          allowEval: false,
+          toolPermissions: {},
+          toolPermissionsByProfile: {},
+          localWorkspaceFoldersByProfile: {},
+          clients: [],
+        },
+      },
+    };
+
+    const mcp = createMcpManager({
+      app: { getVersion: () => '1.0.14', getPath: (k) => (k === 'userData' ? fakeUserData : os.tmpdir()) },
+      getUserDataDir: () => fakeUserData,
+      wins: new Map(),
+      getMainWin: () => fakeMainWin,
+      getStore: () => fakeStore,
+      saveStore: () => {},
+      createWin: () => 1,
+      closeWin: () => {},
+      normalizeInput: s => s,
+      sendState: () => {},
+    });
+
+    // Newly added client does NOT automatically receive local_exec scope
+    const addAlpha = mcp.addClient({ name: 'Alpha', profileId: 'ai_alpha' });
+    const addBeta = mcp.addClient({ name: 'Beta', profileId: 'ai_beta' });
+    assert.equal(addAlpha.client.scopes.includes('local_exec'), false);
+    assert.equal(addBeta.client.scopes.includes('local_exec'), false);
+
+    const alphaCtx = {
+      clientId: addAlpha.client.id,
+      profileId: 'ai_alpha',
+      name: 'Alpha',
+      partition: 'persist:cayo_prof_ai_alpha',
+      scopes: addAlpha.client.scopes,
+    };
+    const betaCtx = {
+      clientId: addBeta.client.id,
+      profileId: 'ai_beta',
+      name: 'Beta',
+      partition: 'persist:cayo_prof_ai_beta',
+      scopes: addBeta.client.scopes,
+    };
+
+    // 1. Default deny for all 3 local tools + audit recorded
+    await assert.rejects(
+      () => mcp.handleToolCall('local_run_shell', { command: 'echo hi' }, alphaCtx),
+      /TOOL_DISABLED/
+    );
+    await assert.rejects(
+      () => mcp.handleToolCall('local_workspace_file', { action: 'list', path: '.' }, alphaCtx),
+      /TOOL_DISABLED/
+    );
+
+    // 2. Enable allow for Alpha only, WITHOUT bound folders -> fail-closed!
+    await mcp.updateConfig({
+      profileId: 'ai_alpha',
+      toolPermissions: {
+        local_run_shell: 'allow',
+        local_run_code: 'allow',
+        local_workspace_file: 'allow',
+      },
+    });
+    await assert.rejects(
+      () => mcp.handleToolCall('local_run_shell', { command: 'echo hi' }, alphaCtx),
+      /LOCAL_WORKSPACE_REQUIRED/
+    );
+    await assert.rejects(
+      () => mcp.handleToolCall('local_workspace_file', { action: 'list', path: '.' }, alphaCtx),
+      /LOCAL_WORKSPACE_REQUIRED/
+    );
+
+    // 3. Cross-container isolation: Beta still denied
+    await assert.rejects(
+      () => mcp.handleToolCall('local_run_shell', { command: 'echo hi' }, betaCtx),
+      /TOOL_DISABLED/
+    );
+
+    // 4. Sensitive folders blocked on updateConfig (~/.ssh, ~/.aws, Panvo userData)
+    const updRes = await mcp.updateConfig({
+      profileId: 'ai_alpha',
+      addLocalWorkspaceFolders: [
+        wsA,
+        path.join(os.homedir(), '.ssh'),
+        path.join(os.homedir(), '.aws'),
+        fakeUserData,
+      ],
+    });
+    assert.deepEqual(updRes.localWorkspaceFoldersByProfile.ai_alpha, [path.resolve(wsA)]);
+    assert.ok(Array.isArray(updRes.blockedWorkspaceFolders) && updRes.blockedWorkspaceFolders.length === 3);
+
+    // 5. Out-of-bounds directory traversal & sensitive files blocked
+    await assert.rejects(
+      () => mcp.handleToolCall('local_workspace_file', { action: 'read', path: path.join(outsideDir, 'secret.txt') }, alphaCtx),
+      /LOCAL_PATH_BLOCKED/
+    );
+    await assert.rejects(
+      () => mcp.handleToolCall('local_workspace_file', { action: 'read', path: '../outside/secret.txt' }, alphaCtx),
+      /LOCAL_PATH_BLOCKED/
+    );
+    await assert.rejects(
+      () => mcp.handleToolCall('local_workspace_file', { action: 'read', path: '.env' }, alphaCtx),
+      /LOCAL_PATH_BLOCKED/
+    );
+    await assert.rejects(
+      () => mcp.handleToolCall('local_workspace_file', { action: 'read', path: path.join(fakeUserData, 'panvo-store.json') }, alphaCtx),
+      /LOCAL_PATH_BLOCKED/
+    );
+    await assert.rejects(
+      () => mcp.handleToolCall('local_workspace_file', { action: 'read', path: path.join(os.homedir(), '.ssh', 'id_rsa') }, alphaCtx),
+      /LOCAL_PATH_BLOCKED/
+    );
+
+    // 6. Normal local_workspace_file write / read / stat / list
+    const writeRes = await mcp.handleToolCall(
+      'local_workspace_file',
+      { action: 'write', path: 'hello.txt', content: 'hello panvo\n' },
+      alphaCtx
+    );
+    const writeParsed = JSON.parse(writeRes.content[0].text);
+    assert.equal(writeParsed.ok, true);
+
+    const readRes = await mcp.handleToolCall(
+      'local_workspace_file',
+      { action: 'read', path: 'hello.txt' },
+      alphaCtx
+    );
+    const readParsed = JSON.parse(readRes.content[0].text);
+    assert.equal(readParsed.ok, true);
+    assert.equal(readParsed.content, 'hello panvo\n');
+
+    // 7. Normal local_run_shell & local_run_code inside bound folder
+    const shellRes = await mcp.handleToolCall(
+      'local_run_shell',
+      { command: 'echo MCP_SHELL_OK' },
+      alphaCtx
+    );
+    const shellParsed = JSON.parse(shellRes.content[0].text);
+    assert.equal(shellParsed.ok, true);
+    assert.equal(shellParsed.exitCode, 0);
+    assert.match(shellParsed.stdout, /MCP_SHELL_OK/);
+
+    const codeRes = await mcp.handleToolCall(
+      'local_run_code',
+      { language: 'node', code: 'console.log("MCP_NODE_OK")' },
+      alphaCtx
+    );
+    const codeParsed = JSON.parse(codeRes.content[0].text);
+    assert.equal(codeParsed.ok, true);
+    assert.equal(codeParsed.exitCode, 0);
+    assert.match(codeParsed.stdout, /MCP_NODE_OK/);
+
+    // 8. High-risk command under `allow` MUST STILL trigger approval with allowTimed=false
+    const prevCount = emittedEvents.length;
+    const highRiskPromise = mcp.handleToolCall(
+      'local_run_shell',
+      { command: 'rm -rf ./nonexistent-target-for-test' },
+      alphaCtx
+    );
+    await new Promise(r => setImmediate(r));
+    const approvalEv = emittedEvents.slice(prevCount).find(e => e && e.type === 'local-exec-permission-requested');
+    assert.ok(approvalEv, 'High-risk command must emit local-exec-permission-requested even under allow');
+    assert.equal(approvalEv.risk, 'high');
+    assert.equal(approvalEv.allowTimed, false);
+    assert.equal(approvalEv.command, 'rm -rf ./nonexistent-target-for-test');
+    assert.ok(approvalEv.cwd);
+
+    await mcp.resolveApproval(approvalEv.id, 'deny');
+    await assert.rejects(() => highRiskPromise, /TOOL_PERMISSION_DENIED/);
+
+    // 9. Audit logs recorded all calls (denied, blocked, ok with exitCode + durationMs)
+    const alphaLogs = mcp.getAuditLogs({ profileId: 'ai_alpha', limit: 50 });
+    assert.ok(alphaLogs.some(l => l.tool === 'local_run_shell' && l.status === 'denied' && /TOOL_DISABLED/.test(l.error || '')));
+    assert.ok(alphaLogs.some(l => l.tool === 'local_run_shell' && l.status === 'blocked' && /LOCAL_WORKSPACE_REQUIRED/.test(l.error || '')));
+    assert.ok(alphaLogs.some(l => l.tool === 'local_workspace_file' && l.status === 'blocked' && /LOCAL_PATH_BLOCKED/.test(l.error || '')));
+    assert.ok(alphaLogs.some(l => l.tool === 'local_run_shell' && l.status === 'ok' && l.exitCode === 0 && typeof l.durationMs === 'number'));
+    assert.ok(alphaLogs.some(l => l.tool === 'local_run_shell' && l.status === 'denied' && l.risk === 'high'));
+
+    // 10. file:// URL guard: allowed strictly inside container's bound workspace folder, blocked outside / sensitive / unbound
+    const demoHtml = path.join(wsA, 'demo.html');
+    fs.writeFileSync(demoHtml, '<h1>Hello</h1>', 'utf8');
+    const demoFileUrl = require('url').pathToFileURL(demoHtml).href;
+    assert.equal(mcp.validateAiUrl(demoFileUrl, { profileId: 'ai_alpha' }), demoFileUrl);
+    assert.equal(mcp.validateAiUrl(demoHtml, { profileId: 'ai_alpha' }), demoFileUrl);
+    assert.throws(() => mcp.validateAiUrl(demoFileUrl, { profileId: 'ai_beta' }), /Blocked URL protocol "file:"/);
+    assert.throws(() => mcp.validateAiUrl(require('url').pathToFileURL(path.join(outsideDir, 'secret.txt')).href, { profileId: 'ai_alpha' }), /Blocked local file URL/);
+    assert.throws(() => mcp.validateAiUrl(require('url').pathToFileURL(path.join(wsA, '.env')).href, { profileId: 'ai_alpha' }), /Blocked local file URL/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}));
+
+test('MCP browser_open multi-tab support: same-site grouping, explicit inWindow attach, and AI guidance', withNodeKeepAlive(async () => {
+  const { TOOL_DEFINITIONS } = require('../src/main/mcp-tools');
+  const openDef = TOOL_DEFINITIONS.find(t => t.name === 'browser_open');
+  const keyDef = TOOL_DEFINITIONS.find(t => t.name === 'browser_key');
+  assert.ok(openDef.inputSchema.properties.inWindow, 'browser_open exposes inWindow parameter');
+  assert.match(openDef.description, /MULTI-TAB SUPPORT/);
+  assert.match(keyDef.description, /Meta\+t/);
+
+  const emitted = [];
+  const fakeMainWin = {
+    isDestroyed: () => false,
+    webContents: { isDestroyed: () => false, send: (_ch, d) => emitted.push(d) },
+  };
+  const wins = new Map();
+  let nextId = 50;
+  const fakeStore = {
+    settings: { mcp: { enabled: true, port: 19527, token: 'panvo_multitab_test_tok_123456', allowEval: false } },
+  };
+  const mcp = createMcpManager({
+    app: { getVersion: () => '1.0.14' },
+    wins,
+    getMainWin: () => fakeMainWin,
+    getStore: () => fakeStore,
+    saveStore: () => {},
+    createWin: (url, _sk, _id, _incog, _prof, opts) => {
+      const id = nextId++;
+      const wc = {
+        isDestroyed: () => false,
+        getURL: () => url,
+        getTitle: () => url,
+        loadURL: async () => {},
+        executeJavaScript: async () => null,
+        setZoomFactor: () => {},
+        getZoomFactor: () => 1,
+        debugger: { isAttached: () => false, attach: () => {}, sendCommand: async () => ({}), on: () => {} },
+        on: () => {},
+        once: () => {},
+      };
+      wins.set(id, { id, url, title: url, aiManaged: !!opts?.aiManaged, view: { webContents: wc } });
+      return id;
+    },
+    closeWin: (id) => wins.delete(id),
+    normalizeInput: s => s,
+    sendState: () => {},
+  });
+
+  const ctx = mcp.authenticateRequest({ headers: { authorization: `Bearer ${fakeStore.settings.mcp.token}` } });
+
+  // 1. Open primary GitHub tab
+  const r1 = JSON.parse((await mcp.handleToolCall('browser_open', {
+    url: HTTPS + 'github.com/qingxingLi',
+    alias: 'github',
+    waitForLoad: false,
+  }, ctx)).content[0].text);
+  assert.equal(r1.winId, 50);
+  assert.equal(r1.openedAsTab, undefined);
+
+  // 2. Same-site newWindow: true reports openedAsTab + tabGroupWinId
+  const r2 = JSON.parse((await mcp.handleToolCall('browser_open', {
+    url: HTTPS + 'github.com/qingxingLi/panvo/issues',
+    newWindow: true,
+    waitForLoad: false,
+  }, ctx)).content[0].text);
+  assert.equal(r2.winId, 51);
+  assert.equal(r2.openedAsTab, true);
+  assert.equal(r2.tabGroupWinId, 50);
+
+  // 3. Cross-site explicit inWindow by alias attaches into winId 50
+  const r3 = JSON.parse((await mcp.handleToolCall('browser_open', {
+    url: HTTPS + 'docs.example.com/guide',
+    inWindow: 'github',
+    alias: 'docs',
+    waitForLoad: false,
+  }, ctx)).content[0].text);
+  assert.equal(r3.winId, 52);
+  assert.equal(r3.openedAsTab, true);
+  assert.equal(r3.tabGroupWinId, 50);
+  const ev3 = emitted.find(e => e.type === 'ai-window-opened' && e.winId === 52);
+  assert.equal(ev3.attachToWinId, 50);
+
+  // 4. browser_set_window_mode switches existing window from pip -> normal and emits ai-window-mode
+  const modeRes = JSON.parse((await mcp.handleToolCall('browser_set_window_mode', {
+    winId: 'github',
+    mode: 'normal',
+  }, ctx)).content[0].text);
+  assert.equal(modeRes.ok, true);
+  assert.equal(modeRes.mode, 'normal');
+  assert.ok(emitted.some(e => e.type === 'ai-window-mode' && e.winId === 50 && e.mode === 'normal'));
+
+  // 5. browser_set_window_mode can also switch back to pip
+  const pipRes = JSON.parse((await mcp.handleToolCall('browser_set_window_mode', {
+    winId: 'github',
+    mode: 'pip',
+  }, ctx)).content[0].text);
+  assert.equal(pipRes.ok, true);
+  assert.equal(pipRes.mode, 'pip');
 }));
 
 
