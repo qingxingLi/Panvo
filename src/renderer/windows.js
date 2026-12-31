@@ -1593,8 +1593,8 @@ function computeAiPipGrid({count,innerWidth:vw,innerHeight:vh,dockTop,dockSafe=D
   const topStart=38,gap=8,colGap=10,rightMargin=14+Math.max(0,Math.round(Number(rightOffset)||0)),leftSafe=12;
   const rawDockTop=(Number.isFinite(dockTop)&&dockTop>0)?dockTop:(vh-dockSafe);
   const safeBottom=Math.min(rawDockTop,vh-dockSafe)-8;
-  const availH=Math.max(168,Math.floor(safeBottom-topStart));
-  const minH=168;
+  const availH=Math.max(140,Math.floor(safeBottom-topStart));
+  const minH=140;
   const maxPerCol=Math.max(1,Math.floor((availH+gap)/(minH+gap)));
   const cols=Math.max(1,Math.ceil(cnt/maxPerCol));
   const perCol=Math.ceil(cnt/cols);
@@ -1603,7 +1603,8 @@ function computeAiPipGrid({count,innerWidth:vw,innerHeight:vh,dockTop,dockSafe=D
   const maxWForCols=Math.floor((maxAvailW-(cols-1)*colGap)/cols);
   const w=Math.max(150,Math.min(baseW,maxWForCols));
   const slotH=Math.max(120,Math.floor((availH-gap*(perCol-1))/perCol));
-  const maxH=cnt===1?Math.min(340,Math.round(w*1.25)):Math.min(440,Math.round(w*1.65));
+  // Match hidden AI host 1280x800 (1.6:1) preview plus ~32px PiP HUD chrome
+  const maxH=Math.min(240,Math.round(w*0.625)+32);
   const h=Math.min(slotH,Math.max(minH,maxH));
   const items=[];
   for(let idx=0;idx<cnt;idx++){
@@ -1833,14 +1834,14 @@ async function animateAiPipFlip(W,to,done,opts){
   if(to.w>0&&to.h>0){
     const fromCx=from.l+from.w/2,fromCy=from.t+from.h/2;
     const toCx=to.l+to.w/2,toCy=to.t+to.h/2;
-    const dx=Math.round(Math.max(-140,Math.min(140,(fromCx-toCx)*0.18)));
-    const dy=Math.round(Math.max(-90,Math.min(90,(fromCy-toCy)*0.18)));
-    const s=0.92;
+    const dx=Math.round(Math.max(-220,Math.min(220,(fromCx-toCx)*0.26)));
+    const dy=Math.round(Math.max(-140,Math.min(140,(fromCy-toCy)*0.26)));
+    const s=0.86;
     const anim=runWaapi(W.el,[
       {transform:`translate3d(${dx}px,${dy}px,0) scale(${s.toFixed(4)})`,opacity:0,offset:0},
-      {opacity:1,offset:0.4},
+      {opacity:1,offset:0.35},
       {transform:'translate3d(0,0,0) scale(1)',opacity:1,offset:1}
-    ],{duration:240,easing:'cubic-bezier(0.2, 0.85, 0.25, 1)',fill:'both'},{fallbackMs:api?.platform==='win32'?440:340,onFinish:finishFlip});
+    ],{duration:380,easing:'cubic-bezier(0.16, 1, 0.3, 1)',fill:'both'},{fallbackMs:api?.platform==='win32'?560:520,onFinish:finishFlip});
     W.anim={cancel:()=>{W._pipFlipping=false;W.animating=false;anim.cancel();W.el.style.transform='';W.el.style.transformOrigin='';W.el.style.opacity='';}};
   }else{
     finishFlip();
@@ -2017,7 +2018,7 @@ function setAiPipMode(W,isPip,fromUser=true,opts=null){
             W._pipFlipping=false;W.animating=false;
             W.el.style.opacity='';W.el.style.transform='';
             if(typeof W.el.animate==='function'){
-              try{W.el.animate([{opacity:0},{opacity:1}],{duration:120,easing:'ease-out'});}catch{}
+              try{W.el.animate([{opacity:0},{opacity:1}],{duration:220,easing:'cubic-bezier(0.22, 1, 0.36, 1)'});}catch{}
             }
             _layoutViewsNow();
             reflowAiPipWindows({animate:true});renderDock();

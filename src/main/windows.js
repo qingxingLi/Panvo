@@ -555,6 +555,14 @@ function initWindows(ctx) {
       if (!t.visible && !t.aiManaged && !isTabAudioProtected(t, Date.now(), AUDIO_THROTTLE_GRACE_MS)) {
         if (process.platform === 'win32') scheduleBgThrottle(t, 3000);
         else { try { wc.setBackgroundThrottling(true); } catch {} }
+      } else if (t.aiManaged && t.aiInHost) {
+        if (t.aiPip && t.aiLocation !== 'drawer') {
+          try { ctx.mcpManager?.windowSurface?.schedulePipPreview?.(id, 180); } catch {}
+        }
+        const wakeCount = ctx.mcpManager?.windowSurface?.getWakeCount?.(id) || 0;
+        if (wakeCount === 0 && !t.humanTakeover && !isTabAudioProtected(t, Date.now(), AUDIO_THROTTLE_GRACE_MS)) {
+          try { wc.setBackgroundThrottling(true); } catch {}
+        }
       }
       sync();
     });
@@ -729,6 +737,9 @@ function initWindows(ctx) {
     });
     wc.on('did-navigate-in-page', () => {
       sync();
+      if (t.aiManaged && t.aiInHost && t.aiPip && t.aiLocation !== 'drawer') {
+        try { ctx.mcpManager?.windowSurface?.schedulePipPreview?.(id, 220); } catch {}
+      }
       clearTimeout(t._bgSampleTimer2);
       t._bgSampleTimer2 = setTimeout(() => samplePageBgColor(t), 220);
       if (!t.naturalContentW || !t.bounds || t._lastFitW !== t.bounds.width) {
@@ -740,6 +751,9 @@ function initWindows(ctx) {
     wc.on('page-title-updated', (e, title) => {
       if (t.sleeping && (!title || title === 'about:blank')) return;
       t.title = title;
+      if (t.aiManaged && t.aiInHost && t.aiPip && t.aiLocation !== 'drawer') {
+        try { ctx.mcpManager?.windowSurface?.schedulePipPreview?.(id, 300); } catch {}
+      }
       if (!t.incognito) {
         if (!t.aiManaged) {
           const parsed = ctx.parseUnreadFromTitle(title);

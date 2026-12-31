@@ -1502,7 +1502,7 @@ test('Regression 22: hidden AI host window keeps PiP and drawer views at 1280x80
   assert.deepEqual(curBounds, { x: 0, y: 0, width: 1280, height: 800 });
   assert.equal(curZoom, 1);
   assert.equal(curVisible, true);
-  assert.equal(bgThrottle, false);
+  assert.equal(bgThrottle, true, 'idle hosted AI view should allow background throttling');
 
   // 2. PiP preview frame capture resizes and pushes ai-pip-frame
   const pushed = await surface.capturePipPreview(901);
@@ -1528,8 +1528,12 @@ test('Regression 22: hidden AI host window keeps PiP and drawer views at 1280x80
   assert.deepEqual(curBounds, { x: 0, y: 0, width: 1280, height: 800 });
 
   // 5. withSilentWake on hosted drawer view needs no reparenting back to main window
-  const wakeRes = await surface.withSilentWake(901, async (info) => ({ ok: true, inHost: info.inHost }));
+  const wakeRes = await surface.withSilentWake(901, async (info) => {
+    assert.equal(bgThrottle, false, 'withSilentWake should temporarily disable background throttling');
+    return { ok: true, inHost: info.inHost };
+  });
   assert.equal(wakeRes.inHost, true);
+  assert.equal(bgThrottle, true, 'withSilentWake should restore background throttling when idle');
   assert.equal(mainChildren.has(view), false);
   assert.equal(host._children.has(view), true);
 
