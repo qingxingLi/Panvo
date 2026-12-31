@@ -158,3 +158,70 @@ test('agent-router: L2 unavailable probe falls back + caches, buildExternalChann
     fs.rmSync(statsFile, { force: true });
   }
 });
+
+test('agent-router: local channel routing hits skill/cli/file/shell intents without misclassifying web tasks or overriding L1/L2', async () => {
+  const mgr = createPlaybookManager();
+  mgr.savePlaybook({
+    name: 'GitHub Trending',
+    steps: [
+      { tool: 'browser_open', args: { url: HTTPS + 'github.com/trending' } },
+      { tool: 'browser_click', args: { selector: 'article h2 a' } },
+    ],
+    initialSuccessCount: 3,
+  });
+
+  const router = createAgentRouter({
+    playbookManager: mgr,
+    getExternalChannels: () => [
+      { id: 'cli:gh', name: 'GitHub CLI', channel: 'cli', binary: 'gh', hosts: ['github.com'], keywords: ['gh pr'], estimatedCost: 'free', authState: 'ready' },
+    ],
+  });
+
+  // Local skill management (even with repo URL)
+  const rSkill = await router.planRoute({ userPrompt: `帮我安装 ui-ux-pro-max skill ${HTTPS}github.com/example/skills` });
+  assert.equal(rSkill.channel, 'local');
+  assert.equal(rSkill.domain, 'local:skill');
+
+  // Local CLI binary
+  const rMineru = await router.planRoute({ userPrompt: '用 mineru 解析一下这份 PDF 文档' });
+  assert.equal(rMineru.channel, 'local');
+  assert.equal(rMineru.domain, 'local:mineru');
+
+  const rFfmpeg = await router.planRoute({ userPrompt: 'run ffmpeg to convert clip.mov to mp4' });
+  assert.equal(rFfmpeg.channel, 'local');
+  assert.equal(rFfmpeg.domain, 'local:ffmpeg');
+
+  // Local file / path
+  const rFile = await router.planRoute({ userPrompt: '读取本地文件 /Users/alice/docs/report.md 并总结' });
+  assert.equal(rFile.channel, 'local');
+  assert.equal(rFile.domain, 'local:file');
+
+  // Local shell / service
+  const rShell = await router.planRoute({ userPrompt: '在终端里查看进程和端口占用情况' });
+  assert.equal(rShell.channel, 'local');
+  assert.equal(rShell.domain, 'local:shell');
+
+  // Guard: strong web automation tasks must NOT be misclassified as local
+  const rWeb1 = await router.planRoute({ userPrompt: `打开 ${HTTPS}member.bilibili.com 点击上传按钮填写表单` });
+  assert.equal(rWeb1.channel, 'web_builtin');
+
+  const rWeb2 = await router.planRoute({ userPrompt: '检查下这个网页弹窗 加载不出来是为啥' });
+  assert.equal(rWeb2.channel, 'web_builtin');
+
+  // Priority: L1 playbook & L2 external channel still take precedence
+  const rL1 = await router.planRoute({ userPrompt: `Open ${HTTPS}github.com/trending and inspect` });
+  assert.equal(rL1.channel, 'playbook');
+
+  const rL2 = await router.planRoute({ userPrompt: 'Run gh pr list on my repo' });
+  assert.equal(rL2.channel, 'cli');
+  assert.equal(rL2.targetRef, 'cli:gh');
+
+  // Separate domainStats for local:* vs web_builtin
+  router.recordOutcome({ domain: 'local:skill', channel: 'local', ok: true, checkOutcome: 'verified', durationMs: 1200, steps: 3 });
+  router.recordOutcome({ domain: 'member.bilibili.com', channel: 'web_builtin', ok: true, checkOutcome: 'verified', durationMs: 4500, steps: 6 });
+  const localStats = router.getDomainStats('local:skill');
+  assert.equal(localStats.length, 1);
+  assert.equal(localStats[0].channel, 'local');
+  assert.equal(localStats[0].p50Ms, 1200);
+  assert.equal(router.getDomainStats('member.bilibili.com')[0].channel, 'web_builtin');
+});

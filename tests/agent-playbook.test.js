@@ -13,6 +13,8 @@ const {
   validateSafePageScript,
   buildSafeScriptWrapper,
   distillStepsFromTrace,
+  classifyLocalToolSignal,
+  sanitizeLocalHint,
   createPlaybookManager,
 } = require('../src/main/agent-playbook');
 
@@ -430,8 +432,9 @@ test('PDCA P2 Anti-Pattern memory: high-threshold extraction, persistence, auto-
     assert.equal(colabHits[0].preferStrategy, 'coord_click');
     assert.equal(mgr2.getAntiPatternsForHost('github.com', 3, t0 + 1000).length, 0, 'unrelated domain must receive 0 pitfalls');
 
-    // 3. Targeted prompt injection in createAgentOrchestrator
+    // 3. Targeted prompt injection in createAgentOrchestrator (injected into current user message, keeping system stable)
     let capturedSystem = '';
+    let capturedUser = '';
     const orch = createAgentOrchestrator({
       getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat', apiKey: 'sk-test-123456' }),
       getApiKey: () => 'sk-test-123456',
@@ -440,6 +443,8 @@ test('PDCA P2 Anti-Pattern memory: high-threshold extraction, persistence, auto-
       getDomainAntiPatterns: (host, limit) => mgr2.getAntiPatternsForHost(host, limit, t0 + 1000),
       streamImpl: async ({ messages }) => {
         capturedSystem = String(messages[0]?.content || '');
+        const lastUser = messages[messages.length - 1];
+        capturedUser = typeof lastUser?.content === 'string' ? lastUser.content : '';
         return { content: 'ok', toolCalls: [] };
       },
     });
@@ -448,14 +453,15 @@ test('PDCA P2 Anti-Pattern memory: high-threshold extraction, persistence, auto-
       userPrompt: '运行单元格',
       attachedPage: { winId: 1, url: 'https://colab.research.google.com/drive/1', title: 'Colab' },
     });
-    assert.ok(capturedSystem.includes('[Domain Pitfalls (Learned)]') && capturedSystem.includes('coord_click'), 'matching domain gets targeted pitfall hint');
+    assert.equal(capturedSystem.includes('[Domain Pitfalls (Learned)]'), false, 'dynamic pitfalls must stay out of system prompt');
+    assert.ok(capturedUser.includes('[Domain Pitfalls (Learned)]') && capturedUser.includes('coord_click'), 'matching domain gets targeted pitfall hint in user turn');
 
     await orch.runTurn({
       sessionId: 's-p2-other',
       userPrompt: '查看仓库',
       attachedPage: { winId: 2, url: 'https://github.com/org/repo', title: 'GitHub' },
     });
-    assert.equal(capturedSystem.includes('[Domain Pitfalls (Learned)]'), false, 'non-matching domain gets zero pitfall bloat');
+    assert.equal(capturedUser.includes('[Domain Pitfalls (Learned)]'), false, 'non-matching domain gets zero pitfall bloat');
 
     // 4. Auto-decay: a clean 2-step run (browser_open + ax_click) decrements hits -> prunes obsolete anti-pattern
     mgr2.recordAntiPatternsFromRun({
@@ -480,6 +486,101 @@ test('PDCA P2 Anti-Pattern memory: high-threshold extraction, persistence, auto-
     });
     assert.equal(mgr2.getAntiPatternsForHost('legacy.example.com', 3, t0 + 1000).length, 1);
     assert.equal(mgr2.getAntiPatternsForHost('legacy.example.com', 3, t0 + 15 * 24 * 60 * 60 * 1000).length, 0, 'entries older than 14 days must expire');
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
+});
+
+test('PDCA local v1: local error classification, local:<tool> anti-pattern learning, redaction, TTL, auto-decay, and replay refusal', () => {
+  // 1. Structured local error classification
+  assert.equal(classifyLocalToolSignal('agent_install_skill', { ok: false, error: 'Download exceeds 25 MB limit' }).errorCategory, 'SIZE_LIMIT');
+  assert.equal(classifyLocalToolSignal('agent_install_skill', { ok: false, error: 'No skills matched filter [foo]' }).errorCategory, 'NOT_FOUND');
+  assert.equal(classifyLocalToolSignal('agent_workspace_file', { ok: false, error: 'File not found: /Users/alice/a.txt' }).errorCategory, 'ENOENT');
+  assert.equal(classifyLocalToolSignal('agent_run_shell', { ok: false, exitCode: 127, error: 'zsh: command not found: mineru' }).errorCategory, 'COMMAND_NOT_FOUND');
+  assert.equal(classifyLocalToolSignal('agent_run_shell', { ok: false, exitCode: 126, error: 'EACCES: permission denied' }).errorCategory, 'EACCES');
+  assert.equal(classifyLocalToolSignal('agent_run_shell', { ok: false, timedOut: true, error: 'Execution timed out after 30000ms' }).errorCategory, 'TIMEOUT');
+  assert.equal(classifyLocalToolSignal('agent_run_code', { ok: false, error: 'Unsupported language: ruby' }).errorCategory, 'INVALID_ARGS');
+  assert.equal(classifyLocalToolSignal('agent_run_shell', { ok: false, exitCode: 2 }).errorCategory, 'NONZERO_EXIT');
+
+  // Redaction strips absolute paths & secrets
+  const scrubbed = sanitizeLocalHint('Failed at /Users/alice/secret/project with Bearer abcdef123456 and sk-1234567890abcdef and C:\\Users\\alice\\key.pem');
+  assert.ok(!scrubbed.includes('/Users/alice'));
+  assert.ok(!scrubbed.includes('sk-1234567890abcdef'));
+  assert.ok(!scrubbed.includes('abcdef123456'));
+  assert.ok(!scrubbed.includes('C:\\Users\\alice'));
+
+  const tmpFile = path.join(os.tmpdir(), `panvo-local-ap-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+  try {
+    const mgr = createPlaybookManager({ filePath: tmpFile });
+    const t0 = Date.now() - 10_000;
+
+    // 2. Local anti-pattern learning: fail -> adjust -> succeed on same local tool (no web host needed)
+    const r1 = mgr.recordAntiPatternsFromRun({
+      now: t0,
+      toolSteps: [
+        { tool: 'agent_install_skill', ok: false, args: { source: 'https://github.com/org/big-repo', token: 'sk-secret9999999999' }, error: 'Download exceeds 25 MB limit', errorCategory: 'SIZE_LIMIT' },
+        { tool: 'agent_install_skill', ok: true, args: { source: 'https://github.com/org/small-skill' } },
+      ],
+    });
+    assert.equal(r1.added, 1);
+
+    // Also learn from repeated (>=2) same errorCategory even without recovery
+    const r2 = mgr.recordAntiPatternsFromRun({
+      now: t0 + 500,
+      toolSteps: [
+        { tool: 'agent_run_shell', ok: false, exitCode: 127, args: { command: 'ffmpeg -i /Users/alice/in.mp4 /Users/alice/out.mp4' }, error: 'command not found: ffmpeg', errorCategory: 'COMMAND_NOT_FOUND' },
+        { tool: 'agent_run_shell', ok: false, exitCode: 127, args: { command: 'ffmpeg -version' }, error: 'command not found: ffmpeg', errorCategory: 'COMMAND_NOT_FOUND' },
+      ],
+    });
+    assert.equal(r2.added, 1);
+
+    // Reload and verify isolation: local:* hits only local queries, never web host queries
+    const mgr2 = createPlaybookManager({ filePath: tmpFile });
+    const skillHints = mgr2.getAntiPatternsForLocal('local:skill', 3, t0 + 1000);
+    assert.equal(skillHints.length, 1);
+    assert.equal(skillHints[0].host, 'local:agent_install_skill');
+    assert.equal(skillHints[0].errorCategory, 'SIZE_LIMIT');
+    assert.ok(!skillHints[0].hint.includes('sk-secret'), 'hint must not leak secrets');
+    assert.ok(!skillHints[0].hint.includes('/Users/'), 'hint must not leak absolute paths');
+
+    const ffmpegHints = mgr2.getAntiPatternsForLocal('local:ffmpeg', 3, t0 + 1000);
+    assert.equal(ffmpegHints.length, 1);
+    assert.equal(ffmpegHints[0].host, 'local:ffmpeg');
+    assert.equal(ffmpegHints[0].errorCategory, 'COMMAND_NOT_FOUND');
+    assert.ok(!ffmpegHints[0].hint.includes('/Users/alice'), 'hint must not leak command paths');
+
+    assert.equal(mgr2.getAntiPatternsForHost('local:ffmpeg', 3, t0 + 1000).length, 0, 'web host lookup must never return local:* pitfalls');
+    assert.equal(mgr2.getAntiPatternsForHost('github.com', 3, t0 + 1000).length, 0);
+
+    // 3. Auto-decay on clean local run
+    mgr2.recordAntiPatternsFromRun({
+      now: t0 + 2000,
+      toolSteps: [
+        { tool: 'agent_install_skill', ok: true, args: { source: 'https://github.com/org/ok-skill' } },
+      ],
+    });
+    assert.equal(mgr2.getAntiPatternsForLocal('local:skill', 3, t0 + 2500).length, 0, 'clean local success must auto-decay obsolete pitfall');
+
+    // 4. 14-day TTL expiration
+    assert.equal(mgr2.getAntiPatternsForLocal('local:ffmpeg', 3, t0 + 15 * 24 * 60 * 60 * 1000).length, 0, 'local anti-patterns older than 14 days must expire');
+
+    // 5. Security redline: autoDistillAndSave & distillStepsFromTrace MUST refuse local shell/code/file tools
+    const distilled = distillStepsFromTrace([
+      { tool: 'agent_run_shell', ok: true, args: { command: 'rm -rf /tmp/demo' } },
+      { tool: 'agent_run_code', ok: true, args: { language: 'javascript', code: 'console.log(1)' } },
+      { tool: 'agent_workspace_file', ok: true, args: { action: 'write', path: 'a.txt', content: 'hi' } },
+    ]);
+    assert.equal(distilled.steps.length, 0, 'distillStepsFromTrace must drop all local exec/file tools');
+    const autoSave = mgr2.autoDistillAndSave({
+      toolSteps: [
+        { tool: 'agent_run_shell', ok: true, args: { command: 'ls -la' } },
+        { tool: 'agent_run_shell', ok: true, args: { command: 'pwd' } },
+      ],
+      userPrompt: 'list files in shell',
+      fallbackHost: 'local:shell',
+    });
+    assert.equal(autoSave.ok, false, 'autoDistillAndSave must never persist local shell workflows');
+    assert.equal(mgr2.size(), 0);
   } finally {
     fs.rmSync(tmpFile, { force: true });
   }

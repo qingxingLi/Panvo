@@ -318,7 +318,7 @@
           </div>
           <div class="setrow">
             <span class="set-lbl">${esc(t('settings.ext.extensionId'))}</span><div class="sp"></div>
-            <div class="set-ctl" style="gap:8px">
+            <div class="set-ctl">
               <span class="ext-id-code" title="${esc(x.id)}">${esc(x.id)}</span>
               <button type="button" class="btn sm" id="ext-copy-id">${esc(t('settings.ext.copy'))}</button>
             </div>
@@ -361,6 +361,7 @@
       if (typeof hydrateIcons === 'function') hydrateIcons(root);
       if (typeof translateDOM === 'function') translateDOM(root);
       if (typeof upgradeGlassSelects === 'function') upgradeGlassSelects(root);
+      if (typeof upgradeSettingsPills === 'function') upgradeSettingsPills(root);
       if (cur) wireLevel2(cur);
       else wireLevel1();
       if (targetScroll !== null) {

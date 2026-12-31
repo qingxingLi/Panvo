@@ -692,7 +692,7 @@ function wireSettingsPane(body){
           const cfg=r.config||{};
           const ready=Boolean(cfg.hasApiKey||cfg.keyRequired===false);
           agEntrySt.textContent=ready?t('agent.statusConnected',{model:cfg.model||''}):t('agent.statusUnconfiguredShort');
-          agEntrySt.style.color=ready?'#16a34a':'';
+          agEntrySt.style.color=ready?'var(--ok)':'';
         }).catch(()=>{});
       };
       syncAgEntrySt();
@@ -744,13 +744,13 @@ function wireSettingsPane(body){
       if(idleEl){idleEl.value=String(st.idleCloseMin??10);idleEl._gsSync?.();}
       if(locEl){locEl.value=(st.defaultWindowLocation==='drawer'||st.defaultWindowLocation==='normal')?st.defaultWindowLocation:'desktop';locEl._gsSync?.();}
       if(stEl){
-        if(st.lastError)stEl.innerHTML=`<span style="color:#ff3b30">${esc(st.lastError)}</span>`;
-        else if(st.running)stEl.innerHTML=`<span style="color:#16a34a">${esc(t('settings.actions.mcpRunning'))}</span>`;
+        if(st.lastError)stEl.innerHTML=`<span style="color:var(--err)">${esc(st.lastError)}</span>`;
+        else if(st.running)stEl.innerHTML=`<span style="color:var(--ok)">${esc(t('settings.actions.mcpRunning'))}</span>`;
         else stEl.textContent=t('settings.actions.mcpStopped');
       }
       if(mcpEntryEl){
-        if(st.lastError)mcpEntryEl.innerHTML=`<span style="color:#ff3b30">${esc(st.lastError)}</span>`;
-        else if(st.running)mcpEntryEl.innerHTML=`<span style="color:#16a34a">${esc(t('settings.actions.mcpRunning'))}</span>`;
+        if(st.lastError)mcpEntryEl.innerHTML=`<span style="color:var(--err)">${esc(st.lastError)}</span>`;
+        else if(st.running)mcpEntryEl.innerHTML=`<span style="color:var(--ok)">${esc(t('settings.actions.mcpRunning'))}</span>`;
         else mcpEntryEl.textContent=t('settings.actions.mcpStopped');
       }
       if(tokEl)tokEl.textContent=st.token?t('settings.ai.tokenGenerated'):'—';
@@ -819,8 +819,10 @@ function wireSettingsPane(body){
       if(winsEl){
         winsEl.innerHTML=list.length?list.map(w=>`
           <div class="setrow">
-            <span class="set-lbl">#${w.winId}${w.alias?' ['+esc(w.alias)+']':''} · ${esc(w.title||t('settings.actions.aiCoopWindowFallback'))}<small style="display:block;font-size:11px;color:var(--muted);font-weight:400">${esc(t('settings.actions.ownerPrefix',{owner:w.ownerClientName||t('settings.actions.ownerUnlocked')}))}${w.partition?' · '+esc(w.partition):''}</small></span>
-            <div class="sp"></div>
+            <div class="set-lbl-col" style="min-width:0;flex:1">
+              <span class="set-lbl">#${w.winId}${w.alias?' ['+esc(w.alias)+']':''} · ${esc(w.title||t('settings.actions.aiCoopWindowFallback'))}</span>
+              <span class="set-sub">${esc(t('settings.actions.ownerPrefix',{owner:w.ownerClientName||t('settings.actions.ownerUnlocked')}))}${w.partition?' · '+esc(w.partition):''}</span>
+            </div>
             <div class="set-ctl">
               ${w.pendingTakeover?`<span class="perm-st warn">${esc(t('settings.actions.pendingTakeover'))}</span>`:''}
               ${w.recording?`<span class="perm-st err">${esc(t('settings.actions.recording'))}</span>`:''}
@@ -886,7 +888,7 @@ function wireSettingsPane(body){
         bodyHtml:`<div class="setgroup">
           <div class="setrow">
             <span class="set-lbl">${esc(t('settings.ai.endpointLabel'))}</span><div class="sp"></div>
-            <div class="set-ctl" style="gap:8px">
+            <div class="set-ctl">
               <span class="set-val" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;user-select:text">${esc(st.endpoint||'—')}</span>
               <button type="button" class="btn sm" id="sheet-mcp-copy-ep">${esc(t('settings.ai.copyEndpoint'))}</button>
             </div>
@@ -958,7 +960,7 @@ function wireSettingsPane(body){
         bodyHtml:`<div class="setgroup">
           <div class="setrow">
             <span class="set-lbl">${esc(t('settings.ai.masterToken'))}</span><div class="sp"></div>
-            <div class="set-ctl" style="gap:8px">
+            <div class="set-ctl">
               <span class="set-val" id="sheet-tok-val" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;user-select:text;max-width:260px">${esc(maskToken(lastMcpState?.token))}</span>
               <button type="button" class="btn sm" id="sheet-tok-toggle">${esc(t('settings.ai.revealToken'))}</button>
             </div>
@@ -988,6 +990,242 @@ function wireSettingsPane(body){
         },
       });
     });
+    const extMcpListEl=main.querySelector('#ext-mcp-list');
+    let extMcpServersCache=[];
+    let extMcpLocalExecEnabled=false;
+    const renderExtMcpList=(servers=[],localExecOn=extMcpLocalExecEnabled)=>{
+      extMcpServersCache=Array.isArray(servers)?servers:[];
+      extMcpLocalExecEnabled=Boolean(localExecOn);
+      if(!extMcpListEl)return;
+      if(!extMcpServersCache.length){
+        extMcpListEl.innerHTML=`<div class="setrow ext-mcp-empty"><span class="set-sub">${esc(t('settings.ai.extMcpEmpty'))}</span></div>`;
+        return;
+      }
+      extMcpListEl.innerHTML=extMcpServersCache.map(sv=>{
+        const isStdio=sv.transport==='stdio';
+        const badge=isStdio?t('settings.ai.extMcpStdioBadge'):t('settings.ai.extMcpHttpBadge');
+        const targetText=isStdio?`${sv.command||''}${sv.args?.length?' '+sv.args.join(' '):''}`:(sv.url||'');
+        const stCls=sv.lastTestOk===true?'ok':(sv.lastTestOk===false?'err':'sys');
+        const stTxt=sv.lastTestOk===true
+          ?t('settings.ai.extMcpToolsCount',{count:sv.lastToolCount||0})
+          :(sv.lastTestOk===false
+            ?t('settings.ai.extMcpTestFailed',{error:(sv.lastError||'').slice(0,28)})
+            :t('settings.ai.extMcpUntested'));
+        const stTitle=sv.lastTestOk===false?(sv.lastError||''):stTxt;
+        const warnLine=(isStdio&&!extMcpLocalExecEnabled)
+          ?`<span class="set-sub ext-mcp-warn-inline">${esc(t('settings.ai.extMcpStdioDisabledWarn'))}</span>`
+          :'';
+        return `<div class="setrow ext-mcp-row" data-ext-mcp-row="${esc(sv.id)}">
+          <div class="set-lbl-col ext-mcp-meta">
+            <div class="ext-mcp-head">
+              <span class="set-lbl" title="${esc(sv.name||sv.id)}">${esc(sv.name||sv.id)}</span>
+              <span class="ext-mcp-tag">${esc(badge)}</span>
+              <span class="ext-mcp-st ${stCls}" data-ext-mcp-st="${esc(sv.id)}" title="${esc(stTitle)}">${esc(stTxt)}</span>
+            </div>
+            ${sv.description?`<span class="set-sub ext-mcp-desc" title="${esc(sv.description)}">${esc(sv.description)}</span>`:''}
+            <span class="set-sub ext-mcp-target" title="${esc(targetText)}">${esc(targetText)}</span>
+            ${warnLine}
+          </div>
+          <div class="set-ctl">
+            <select class="set-sel" data-ext-mcp-perm="${esc(sv.id)}">
+              <option value="ask"${sv.permission==='ask'?' selected':''}>${esc(t('settings.ai.extMcpPermAsk'))}</option>
+              <option value="allow"${sv.permission==='allow'?' selected':''}>${esc(t('settings.ai.extMcpPermAllow'))}</option>
+              <option value="deny"${sv.permission==='deny'?' selected':''}>${esc(t('settings.ai.extMcpPermDeny'))}</option>
+            </select>
+            <select class="set-sel" data-ext-mcp-act="${esc(sv.id)}" data-gs-action="1">
+              <option value="">${esc(t('settings.general.actionPlaceholder'))}</option>
+              <option value="test">${esc(t('settings.ai.extMcpTestBtn'))}</option>
+              <option value="edit">${esc(t('settings.ai.extMcpEditBtn'))}</option>
+              <option value="delete">${esc(t('settings.ai.extMcpDeleteBtn'))}</option>
+            </select>
+            <div class="gswitch${sv.enabled!==false?' on':''}" data-ext-mcp-tog="${esc(sv.id)}" role="switch" aria-checked="${sv.enabled!==false?'true':'false'}"><i></i></div>
+          </div>
+        </div>`;
+      }).join('');
+      upgradeGlassSelects(extMcpListEl);
+      upgradeSettingsPills(extMcpListEl);
+      extMcpListEl.querySelectorAll('[data-ext-mcp-tog]').forEach(sw=>{
+        sw.onclick=async()=>{
+          const id=sw.dataset.extMcpTog;
+          const next=!sw.classList.contains('on');
+          const sv=extMcpServersCache.find(x=>x.id===id);
+          const r=await api.agentExtMcpToggle?.(id,next).catch(()=>null);
+          if(r?.ok){
+            renderExtMcpList(r.servers,extMcpLocalExecEnabled);
+            toast(t(next?'settings.ai.extMcpToggleOn':'settings.ai.extMcpToggleOff',{name:sv?.name||id}));
+          }else toast(r?.error||t('settings.actions.saveFailed'));
+        };
+      });
+      extMcpListEl.querySelectorAll('[data-ext-mcp-perm]').forEach(sel=>{
+        sel.onchange=async()=>{
+          const id=sel.dataset.extMcpPerm;
+          const r=await api.agentExtMcpPermission?.(id,sel.value).catch(()=>null);
+          if(r?.ok){renderExtMcpList(r.servers,extMcpLocalExecEnabled);toast(t('settings.ai.extMcpPermUpdated'));}
+          else toast(r?.error||t('settings.actions.saveFailed'));
+        };
+      });
+      extMcpListEl.querySelectorAll('[data-ext-mcp-act]').forEach(sel=>{
+        sel.onchange=async()=>{
+          const id=sel.dataset.extMcpAct;
+          const act=sel.value;
+          const sv=extMcpServersCache.find(x=>x.id===id);
+          if(act==='test'){
+            const stEl=extMcpListEl.querySelector(`[data-ext-mcp-st="${CSS.escape(id)}"]`);
+            if(stEl){stEl.className='ext-mcp-st sys';stEl.textContent=t('settings.ai.extMcpTesting');}
+            const r=await api.agentExtMcpTest?.(id).catch(err=>({ok:false,error:String(err?.message||err)}));
+            if(r?.servers)renderExtMcpList(r.servers,extMcpLocalExecEnabled);
+            if(r?.ok)toast(t('settings.ai.extMcpTestOk',{count:r.toolCount||0}));
+            else toast(t('settings.ai.extMcpTestFailed',{error:r?.error||'error'}));
+          }else if(act==='edit'){
+            if(sv)openExtMcpEditor(sv);
+          }else if(act==='delete'){
+            confirmDlg(t('settings.ai.extMcpDeleteTitle'),t('settings.ai.extMcpDeleteConfirm',{name:sv?.name||id}),async()=>{
+              const r=await api.agentExtMcpDelete?.(id).catch(()=>null);
+              if(r?.ok){renderExtMcpList(r.servers,extMcpLocalExecEnabled);toast(t('settings.ai.extMcpDeletedToast'));}
+              else toast(r?.error||t('settings.actions.saveFailed'));
+            });
+          }
+        };
+      });
+    };
+    const openExtMcpEditor=(existing=null)=>{
+      const isEdit=Boolean(existing);
+      const initTransport=existing?.transport||'http';
+      const initHeadersObj={...(existing?.headers||{})};
+      for(const k of Object.keys(existing?.headerHints||{}))initHeadersObj[k]='__UNCHANGED__';
+      const initEnvObj={...(existing?.env||{})};
+      for(const k of Object.keys(existing?.envHints||{}))initEnvObj[k]='__UNCHANGED__';
+      window.openSettingsSheet({
+        title:t(isEdit?'settings.ai.extMcpEditTitle':'settings.ai.extMcpAddTitle'),
+        bodyHtml:`<div class="ext-mcp-form">
+          <div class="ext-mcp-field">
+            <label class="ext-mcp-field-lbl" for="em-name">${esc(t('settings.ai.extMcpFieldName'))}</label>
+            <input class="set-sheet-in" id="em-name" autocomplete="off" spellcheck="false" value="${esc(existing?.name||'')}">
+          </div>
+          <div class="ext-mcp-field">
+            <label class="ext-mcp-field-lbl" for="em-desc">${esc(t('settings.ai.extMcpFieldDesc'))}</label>
+            <input class="set-sheet-in" id="em-desc" autocomplete="off" value="${esc(existing?.description||'')}">
+          </div>
+          <div class="setgroup ext-mcp-sheet-grp">
+            <div class="setrow">
+              <span class="set-lbl">${esc(t('settings.ai.extMcpFieldTransport'))}</span><div class="sp"></div>
+              <div class="set-ctl">
+                <select class="set-sel" id="em-transport">
+                  <option value="http"${initTransport==='http'?' selected':''}>${esc(t('settings.ai.extMcpHttpBadge'))}</option>
+                  <option value="stdio"${initTransport==='stdio'?' selected':''}>${esc(t('settings.ai.extMcpStdioBadge'))}</option>
+                </select>
+              </div>
+            </div>
+            <div class="setrow">
+              <span class="set-lbl">${esc(t('settings.ai.extMcpFieldPermission'))}</span><div class="sp"></div>
+              <div class="set-ctl">
+                <select class="set-sel" id="em-perm">
+                  <option value="ask"${(existing?.permission||'ask')==='ask'?' selected':''}>${esc(t('settings.ai.extMcpPermAsk'))}</option>
+                  <option value="allow"${existing?.permission==='allow'?' selected':''}>${esc(t('settings.ai.extMcpPermAllow'))}</option>
+                  <option value="deny"${existing?.permission==='deny'?' selected':''}>${esc(t('settings.ai.extMcpPermDeny'))}</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div id="em-http-box" class="ext-mcp-form" style="${initTransport==='http'?'':'display:none'}">
+            <div class="ext-mcp-field">
+              <label class="ext-mcp-field-lbl" for="em-url">${esc(t('settings.ai.extMcpFieldUrl'))}</label>
+              <input class="set-sheet-in" id="em-url" autocomplete="off" spellcheck="false" placeholder="https://..." value="${esc(existing?.url||'')}">
+            </div>
+            <div class="ext-mcp-field">
+              <label class="ext-mcp-field-lbl" for="em-headers">${esc(t('settings.ai.extMcpFieldHeaders'))}</label>
+              <textarea id="em-headers" class="ext-mcp-code-ta" rows="3" spellcheck="false" placeholder='{"Authorization": "Bearer ..."}'>${esc(Object.keys(initHeadersObj).length?JSON.stringify(initHeadersObj,null,2):'')}</textarea>
+            </div>
+          </div>
+          <div id="em-stdio-box" class="ext-mcp-form" style="${initTransport==='stdio'?'':'display:none'}">
+            <div class="ext-mcp-notice">${esc(t('settings.ai.extMcpStdioRisk'))}</div>
+            <div class="ext-mcp-field">
+              <label class="ext-mcp-field-lbl" for="em-cmd">${esc(t('settings.ai.extMcpFieldCommand'))}</label>
+              <input class="set-sheet-in" id="em-cmd" autocomplete="off" spellcheck="false" placeholder="npx" value="${esc(existing?.command||'')}">
+            </div>
+            <div class="ext-mcp-field">
+              <label class="ext-mcp-field-lbl" for="em-args">${esc(t('settings.ai.extMcpFieldArgs'))}</label>
+              <textarea id="em-args" class="ext-mcp-code-ta" rows="2" spellcheck="false">${esc((existing?.args||[]).join('\n'))}</textarea>
+            </div>
+            <div class="ext-mcp-field">
+              <label class="ext-mcp-field-lbl" for="em-env">${esc(t('settings.ai.extMcpFieldEnv'))}</label>
+              <textarea id="em-env" class="ext-mcp-code-ta" rows="3" spellcheck="false" placeholder='{"API_KEY": "..."}'>${esc(Object.keys(initEnvObj).length?JSON.stringify(initEnvObj,null,2):'')}</textarea>
+            </div>
+          </div>
+        </div>`,
+        footHtml:`<button type="button" class="btn ghost" data-sheet-close>${esc(t('common.cancel'))}</button><button type="button" class="btn pri" id="em-save-btn">${esc(t('settings.ai.extMcpSaveBtn'))}</button>`,
+        onMount:(modal,close)=>{
+          modal.classList.add('ext-mcp-sheet');
+          const trSel=modal.querySelector('#em-transport');
+          const httpBox=modal.querySelector('#em-http-box');
+          const stdioBox=modal.querySelector('#em-stdio-box');
+          if(trSel)trSel.onchange=()=>{
+            const isS=trSel.value==='stdio';
+            if(httpBox)httpBox.style.display=isS?'none':'';
+            if(stdioBox)stdioBox.style.display=isS?'':'none';
+          };
+          modal.querySelector('#em-save-btn')?.addEventListener('click',async()=>{
+            const transport=trSel?.value==='stdio'?'stdio':'http';
+            const parseOptJson=(raw)=>{
+              const s=String(raw||'').trim();
+              if(!s)return {ok:true,val:{}};
+              try{return {ok:true,val:JSON.parse(s)};}catch{return {ok:false};}
+            };
+            const hdrParsed=parseOptJson(modal.querySelector('#em-headers')?.value);
+            const envParsed=parseOptJson(modal.querySelector('#em-env')?.value);
+            if(!hdrParsed.ok||!envParsed.ok){toast(t('settings.ai.extMcpInvalidJson'));return;}
+            const rawArgs=String(modal.querySelector('#em-args')?.value||'').trim();
+            const args=rawArgs?(rawArgs.includes('\n')?rawArgs.split(/\r?\n/).map(x=>x.trim()).filter(Boolean):rawArgs.split(/\s+/).filter(Boolean)):[];
+            const spec={
+              name:modal.querySelector('#em-name')?.value?.trim()||'',
+              description:modal.querySelector('#em-desc')?.value?.trim()||'',
+              transport,
+              permission:modal.querySelector('#em-perm')?.value||'ask',
+              url:modal.querySelector('#em-url')?.value?.trim()||'',
+              headers:hdrParsed.val,
+              command:modal.querySelector('#em-cmd')?.value?.trim()||'',
+              args,
+              env:envParsed.val,
+              enabled:existing?existing.enabled!==false:true,
+            };
+            const r=await api.agentExtMcpUpsert?.({spec,existingId:existing?.id||''}).catch(err=>({ok:false,error:String(err?.message||err)}));
+            if(r?.ok){
+              renderExtMcpList(r.servers,extMcpLocalExecEnabled);
+              toast(t('settings.ai.extMcpSavedToast'));
+              close();
+            }else toast(r?.error||t('settings.actions.saveFailed'));
+          });
+        },
+      });
+    };
+    if(extMcpListEl){
+      api.agentExtMcpList?.().then(r=>{
+        if(r?.ok&&extMcpListEl.isConnected)renderExtMcpList(r.servers,r.localExecEnabled);
+      }).catch(()=>{});
+    }
+    main.querySelector('#ext-mcp-add-btn')?.addEventListener('click',()=>openExtMcpEditor(null));
+    main.querySelector('#ext-mcp-import-btn')?.addEventListener('click',()=>{
+      window.openSettingsSheet({
+        title:t('settings.ai.extMcpImportTitle'),
+        bodyHtml:`<div class="set-sheet-sub">${esc(t('settings.ai.extMcpImportHint'))}</div>
+          <div class="ext-mcp-notice">${esc(t('settings.ai.extMcpStdioRisk'))}</div>
+          <textarea id="em-import-json" class="ext-mcp-code-ta" rows="9" spellcheck="false" placeholder='{"mcpServers":{"notion":{"url":"https://mcp.notion.com/mcp","headers":{"Authorization":"Bearer ..."}}}}'></textarea>`,
+        footHtml:`<button type="button" class="btn ghost" data-sheet-close>${esc(t('common.cancel'))}</button><button type="button" class="btn pri" id="em-import-ok">${esc(t('settings.ai.extMcpImportConfirm'))}</button>`,
+        onMount:(modal,close)=>{
+          modal.classList.add('ext-mcp-sheet');
+          modal.querySelector('#em-import-ok')?.addEventListener('click',async()=>{
+            const txt=modal.querySelector('#em-import-json')?.value||'';
+            const r=await api.agentExtMcpImport?.({json:txt}).catch(err=>({ok:false,error:String(err?.message||err)}));
+            if(r?.ok){
+              renderExtMcpList(r.servers,extMcpLocalExecEnabled);
+              toast(t('settings.ai.extMcpImportOk',{count:r.count||0}));
+              close();
+            }else toast(r?.error||t('settings.ai.extMcpInvalidJson'));
+          });
+        },
+      });
+    });
+
     const locSel=main.querySelector('#mcp-default-location');
     if(locSel)locSel.onchange=async()=>{
       const v=(locSel.value==='drawer'||locSel.value==='normal')?locSel.value:'desktop';
@@ -1390,8 +1628,8 @@ function wireSettingsPane(body){
             <span>${esc(t('settings.actions.metricTotalCalls'))} <b>${allRows.length}</b></span>
             <span>${esc(t('settings.actions.metricAvg'))} <b>${fmtDur(avg)}</b></span>
             <span>P95 <b>${fmtDur(p95)}</b></span>
-            <span style="color:${slowCnt?'#d97706':'var(--muted)'}">${esc(t('settings.actions.metricSlowCalls'))} <b>${slowCnt}</b></span>
-            <span style="color:${errCnt?'#ef4444':'var(--muted)'}">${esc(t('settings.actions.metricFailed'))} <b>${errCnt}</b></span>
+            <span style="color:${slowCnt?'var(--warn)':'var(--muted)'}">${esc(t('settings.actions.metricSlowCalls'))} <b>${slowCnt}</b></span>
+            <span style="color:${errCnt?'var(--err)':'var(--muted)'}">${esc(t('settings.actions.metricFailed'))} <b>${errCnt}</b></span>
           </div>`+(topSlow.length?`<div class="setrow" style="font-size:12px;color:var(--muted);gap:10px;flex-wrap:wrap"><span>${esc(t('settings.actions.slowestToolsLabel'))}</span>${topSlow.map(x=>`<span><code>${esc(x.tool)}</code> ${esc(t('settings.actions.slowestToolStat',{avg:fmtDur(x.avg),max:fmtDur(x.max),count:x.cnt}))}</span>`).join('')}</div>`:'');
         }
       }
@@ -1407,7 +1645,7 @@ function wireSettingsPane(body){
         const ts=String(dt.getHours()).padStart(2,'0')+':'+String(dt.getMinutes()).padStart(2,'0')+':'+String(dt.getSeconds()).padStart(2,'0');
         const isErr=r.status==='error'||r.ok===false;
         const dur=Number(r.durationMs)||0;
-        const durColor=dur>=1500?'#ef4444':(dur>=800?'#d97706':'#16a34a');
+        const durColor=dur>=1500?'var(--err)':(dur>=800?'var(--warn)':'var(--ok)');
         const phaseTxt=fmtPhases(r.phases);
         return `<div class="ai-audit-row ${isErr?'is-err':''}" style="grid-template-columns:64px 96px 1fr auto auto">
           <span style="color:var(--muted);font-family:ui-monospace,monospace">${esc(ts)}</span>

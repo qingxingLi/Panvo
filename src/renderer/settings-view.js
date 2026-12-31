@@ -444,7 +444,7 @@ function settingsPane(){
             <span class="set-lbl">${esc(t('settings.general.macAxRowLabel'))}</span>
             <span class="set-sub">${esc(t('settings.general.macAxRowSub'))}</span>
           </div><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
+          <div class="set-ctl">
             <span class="perm-st sys" id="pst-mac-ax">${esc(t('common.checking'))}</span>
             <button type="button" class="btn sm pri" id="btn-mac-ax-enable">${esc(t('settings.general.macAxEnableBtn'))}</button>
           </div>
@@ -655,7 +655,7 @@ function settingsPane(){
           <div class="set-lbl-col" style="flex:1 1 180px;min-width:0">
             <span class="set-lbl">${esc(t('settings.network.currentProxyStatus'))}</span>
             <span class="set-sub" id="proxy-status-txt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t('common.checking'))}</span>
-          </div><div class="sp"></div>
+          </div>
           <div class="set-ctl">
             <button class="btn sm" id="btn-proxy-ref">${esc(t('settings.network.recheck'))}</button>
             <button class="btn sm" id="btn-sys-net">${esc(t('settings.network.systemNetworkSettings'))}</button>
@@ -776,12 +776,15 @@ function settingsPane(){
       return `<div class="set-sec">${esc(t('settings.ai.secLocalMcp'))}</div>
       <div class="setgroup">
         <div class="setrow">
-          <span class="set-lbl">${esc(t('settings.ai.enableLocalMcp'))}</span><div class="sp"></div>
+          <div class="set-lbl-col">
+            <span class="set-lbl">${esc(t('settings.ai.enableLocalMcp'))}</span>
+            <span class="set-sub">${esc(t('settings.ai.secLocalMcpDesc'))}</span>
+          </div><div class="sp"></div>
           <div class="set-ctl"><div class="gswitch" id="mcp-enable" role="switch" aria-checked="false"><i></i></div></div>
         </div>
         <div class="setrow">
           <span class="set-lbl">${esc(t('settings.ai.serviceStatus'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
+          <div class="set-ctl">
             <span class="set-val" id="mcp-status-val">${esc(t('common.loading'))}</span>
             <button type="button" class="btn sm" id="mcp-btn-details">${esc(t('settings.ai.connDetailsBtn'))}</button>
             <button type="button" class="btn sm" id="mcp-btn-adv">${esc(t('settings.ai.advancedBtn'))}</button>
@@ -789,7 +792,7 @@ function settingsPane(){
         </div>
         <div class="setrow">
           <span class="set-lbl">${esc(t('settings.ai.masterToken'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
+          <div class="set-ctl">
             <span class="set-val" id="mcp-token-txt">${esc(t('settings.ai.tokenGenerated'))}</span>
             <button type="button" class="btn sm" id="mcp-btn-token">${esc(t('settings.ai.tokenManageBtn'))}</button>
           </div>
@@ -797,6 +800,22 @@ function settingsPane(){
         <div class="setrow link" data-sub="ai-clients">
           <span class="set-lbl">${esc(t('settings.ai.aiTokensRow'))}</span><div class="sp"></div>
           <div class="set-ctl"><span class="set-val" id="mcp-clients-cnt">${esc(t('settings.general.countItems',{count:0}))}</span><span class="chev">${svg('chevron-right',15)}</span></div>
+        </div>
+      </div>
+      <div class="set-sec">${esc(t('settings.ai.secExternalMcp'))}</div>
+      <div class="setgroup">
+        <div class="setrow">
+          <div class="set-lbl-col" style="min-width:0;flex:1">
+            <span class="set-lbl">${esc(t('settings.ai.secExternalMcp'))}</span>
+            <span class="set-sub">${esc(t('settings.ai.secExternalMcpDesc'))}</span>
+          </div>
+          <div class="set-ctl">
+            <button type="button" class="btn sm" id="ext-mcp-import-btn">${esc(t('settings.ai.extMcpImportBtn'))}</button>
+            <button type="button" class="btn pri sm" id="ext-mcp-add-btn">${esc(t('settings.ai.extMcpAddBtn'))}</button>
+          </div>
+        </div>
+        <div id="ext-mcp-list" class="ext-mcp-list">
+          <div class="setrow ext-mcp-empty"><span class="set-sub">${esc(t('common.loading'))}</span></div>
         </div>
       </div>`;
     }
@@ -806,7 +825,7 @@ function settingsPane(){
             <span class="set-lbl">${esc(t('agent.configTitle'))}</span>
             <span class="set-sub">${esc(t('settings.ai.agentEntryDesc'))}</span>
           </div><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
+          <div class="set-ctl">
             <span class="set-val" id="ag-entry-status">${esc(t('agent.statusUnconfiguredShort'))}</span>
             <span class="chev">${svg('chevron-right',15)}</span>
           </div>
@@ -816,7 +835,7 @@ function settingsPane(){
             <span class="set-lbl">${esc(t('settings.ai.mcpSubTitle'))}</span>
             <span class="set-sub">${esc(t('settings.ai.mcpEntryDesc'))}</span>
           </div><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
+          <div class="set-ctl">
             <span class="set-val" id="mcp-entry-status">${esc(t('common.loading'))}</span>
             <span class="chev">${svg('chevron-right',15)}</span>
           </div>
@@ -826,7 +845,7 @@ function settingsPane(){
             <span class="set-lbl nowrap">${esc(t('settings.muse.title'))}</span>
             <span class="set-sub">${esc(t('settings.ai.museEntryDesc'))}</span>
           </div><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
+          <div class="set-ctl">
             <span class="set-val" id="muse-brief-status">${esc(t('settings.muse.unconfigured'))}</span>
             <button type="button" class="btn sm" id="muse-entry-cancel" style="display:none">${esc(t('common.cancel'))}</button>
             <span class="chev" id="muse-entry-chev">${svg('chevron-right',15)}</span>
@@ -839,7 +858,7 @@ function settingsPane(){
             <span class="set-lbl">${esc(t('settings.ai.winMgrTitle'))}</span>
             <span class="set-sub">${esc(t('settings.ai.winMgrDesc'))}</span>
           </div><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
+          <div class="set-ctl">
             <span class="set-val" id="mcp-ai-cnt">${esc(t('settings.general.countItems',{count:0}))}</span>
             <span class="chev">${svg('chevron-right',15)}</span>
           </div>
@@ -1129,8 +1148,10 @@ function settingsPane(){
       return `${setSubHeader([{id:'set-sub-root',label:setTabLabel('privacy')},{id:'set-sub-back',label:t('settings.aiPerms.parentProfiles')}],pageTitle)}
         <div class="setgroup">
           <div class="setrow">
-            <span class="set-lbl">${esc(overviewTitle)}<small style="display:block;font-size:11.5px;color:var(--muted);font-weight:400">${esc(subDesc)}</small></span>
-            <div class="sp"></div>
+            <div class="set-lbl-col" style="min-width:0;flex:1">
+              <span class="set-lbl">${esc(overviewTitle)}</span>
+              <span class="set-sub">${esc(subDesc)}</span>
+            </div>
             <div class="set-ctl"><button class="btn sm" id="ai-perms-reset">${esc(t('settings.aiPerms.resetDefault'))}</button></div>
           </div>
         </div>
@@ -1145,7 +1166,7 @@ function settingsPane(){
         <div class="setgroup">
           <div class="setrow">
             <span class="set-lbl">${esc(t('settings.privacy.containerFilter'))}</span><div class="sp"></div>
-            <div class="set-ctl" style="gap:8px">
+            <div class="set-ctl">
               <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);cursor:pointer"><input type="checkbox" id="mcp-audit-slow-only"> ${esc(t('settings.privacy.slowOnly'))}</label>
               <select class="set-sel" id="mcp-audit-filter"><option value="">${esc(t('settings.privacy.allAiContainers'))}</option></select>
               <button class="btn sm" id="mcp-audit-refresh">${esc(t('settings.privacy.refresh'))}</button>
@@ -1288,7 +1309,7 @@ function settingsPane(){
         ${tileHTML('Panvo',null,'app-window')}
         <span class="set-lbl" style="font-size:15px;font-weight:700">Panvo</span>
         <div class="sp"></div>
-        <div class="set-ctl" style="gap:8px">
+        <div class="set-ctl">
           <span class="set-val" style="font-weight:600;font-variant-numeric:tabular-nums" id="app-ver">V1.0</span>
           <button type="button" class="btn sm" id="set-sys-info-btn">${esc(t('settings.about.systemInfo'))}</button>
         </div>
@@ -1297,12 +1318,11 @@ function settingsPane(){
     <div class="set-sec">${esc(t('settings.about.secUpdates'))}</div>
     <div class="setgroup">
       <div class="setrow" id="upd-main-row">
-        <div class="set-lbl-col">
+        <div class="set-lbl-col" style="min-width:0;flex:1">
           <span class="set-lbl">${esc(t('settings.about.versionUpdate'))}</span>
-          <span class="set-val" id="upd-status-txt" style="max-width:none;text-align:start"></span>
+          <span class="set-sub" id="upd-status-txt"></span>
         </div>
-        <div class="sp"></div>
-        <div class="set-ctl" style="gap:8px;flex-wrap:wrap;justify-content:flex-end">
+        <div class="set-ctl" style="flex-wrap:wrap;justify-content:flex-end">
           <button class="btn sm pri" id="set-download-upd" style="display:none;white-space:nowrap">${esc(t('settings.about.goDownload'))}</button>
           <button class="btn sm" id="set-cur-notes" style="white-space:nowrap">${esc(t('settings.about.currentReleaseNotes'))}</button>
           <button class="btn sm" id="set-check-upd" style="white-space:nowrap">${esc(t('settings.about.checkUpdates'))}</button>
@@ -1322,7 +1342,7 @@ function settingsPane(){
       <div class="setrow">
         <span class="set-lbl">${esc(t('settings.about.runtimeLogs'))}</span>
         <div class="sp"></div>
-        <div class="set-ctl" style="gap:8px">
+        <div class="set-ctl">
           <span class="set-val" id="set-log-stats">—</span>
           <button class="btn sm pri" id="set-export-logs">${esc(t('settings.about.exportLogs'))}</button>
         </div>
@@ -1335,7 +1355,7 @@ function settingsPane(){
       <div class="setrow"><span class="set-lbl">${esc(t('settings.about.license'))}</span><div class="sp"></div><div class="set-ctl"><span class="set-val">${esc(t('settings.about.licenseVal'))}</span></div></div>
       <div class="setrow link" id="set-open-repo"><span class="set-lbl">${esc(t('settings.about.githubRepo'))}</span><div class="sp"></div><div class="set-ctl"><span class="set-val" id="set-repo-hint"></span><span class="chev">${svg('chevron-right',15)}</span></div></div>
       <div class="setrow link" id="set-open-issues"><span class="set-lbl">${esc(t('settings.about.issues'))}</span><div class="sp"></div><div class="set-ctl"><span class="chev">${svg('chevron-right',15)}</span></div></div>
-      <div class="setrow"><span class="set-lbl">${esc(t('settings.about.feedbackEmail'))}</span><div class="sp"></div><div class="set-ctl" style="gap:8px"><span class="set-val" style="user-select:text">qingxingli1219@gmail.com</span><button class="btn sm" id="set-copy-feedback-email">${esc(t('settings.about.copy'))}</button></div></div>
+      <div class="setrow"><span class="set-lbl">${esc(t('settings.about.feedbackEmail'))}</span><div class="sp"></div><div class="set-ctl"><span class="set-val" style="user-select:text">qingxingli1219@gmail.com</span><button class="btn sm" id="set-copy-feedback-email">${esc(t('settings.about.copy'))}</button></div></div>
     </div>`;
 }
 function positionSegLens(seg,instant){

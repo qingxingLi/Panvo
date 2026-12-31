@@ -78,7 +78,13 @@ function diagnoseRunTrace(toolSteps = [], totalSteps = 0) {
       }
       if (consecutiveErrCount >= 2) repeatedErrors += 1;
       if (errorSamples.length < 5) {
-        errorSamples.push({ step: s.step, name: s.name, error: clip(s.error || '', 120) });
+        errorSamples.push({
+          step: s.step,
+          name: s.name,
+          ...(typeof s.exitCode === 'number' ? { exitCode: s.exitCode } : {}),
+          ...(s.errorCategory ? { errorCategory: String(s.errorCategory) } : {}),
+          error: clip(s.error || '', 120),
+        });
       }
     } else {
       consecutiveErrTool = '';
@@ -150,6 +156,8 @@ function appendRunTrace(logDir, payload = {}) {
         argsSummary: clip(s.argsSummary || '', 180),
         winId: s.winId ?? null,
         ok: s.ok !== false,
+        ...(typeof s.exitCode === 'number' ? { exitCode: s.exitCode } : {}),
+        ...(s.errorCategory ? { errorCategory: String(s.errorCategory) } : {}),
         error: s.ok === false ? clip(logger.redactSensitive(s.error || ''), 180) : '',
         durationMs: Math.max(0, Number(s.durationMs) || 0),
       }));

@@ -52,7 +52,7 @@
         </div>
         <div class="setrow" id="ag-cfg-baseurl-row" style="display:none">
           <span class="set-lbl">${escHtml(tr('agent.customBaseUrlLabel'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:6px">
+          <div class="set-ctl">
             <input class="set-in" id="ag-cfg-baseurl" placeholder="${escHtml(tr('agent.baseUrlPlaceholder'))}" style="width:220px">
             <button type="button" class="btn sm" id="ag-cfg-reseturl">${escHtml(tr('agent.resetDefault'))}</button>
           </div>
@@ -63,13 +63,13 @@
             <span class="set-sub" id="ag-cfg-keyhint">${escHtml(tr('agent.apiKeyStatusUnset'))}</span>
           </div>
           <div class="sp"></div>
-          <div class="set-ctl" style="gap:6px">
+          <div class="set-ctl">
             <input class="set-in" id="ag-cfg-apikey" type="password" autocomplete="off" placeholder="${escHtml(tr('agent.apiKeyPlaceholder'))}" style="width:186px">
           </div>
         </div>
         <div class="setrow">
           <span class="set-lbl">${escHtml(tr('agent.modelLabel'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:6px">
+          <div class="set-ctl">
             <button type="button" class="ag-refresh-btn" id="ag-cfg-refresh-models" title="${escHtml(tr('agent.refreshModels'))}">↻</button>
             <select class="set-sel" id="ag-cfg-model-sel"></select>
             <input class="set-in" id="ag-cfg-model" placeholder="${escHtml(tr('agent.modelPlaceholder'))}" style="display:none;width:168px">
@@ -105,7 +105,7 @@
       <div class="setgroup">
         <div class="setrow">
           <span class="set-lbl">${escHtml(tr('agent.personaLabel'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
+          <div class="set-ctl">
             <select class="set-sel" id="ag-cfg-persona-sel">
               <option value="balanced">${escHtml(tr('agent.personaBalanced'))}</option>
               <option value="researcher">${escHtml(tr('agent.personaResearcher'))}</option>
@@ -126,7 +126,7 @@
         </div>
         <div class="setrow">
           <span class="set-lbl">${escHtml(tr('agent.memoryRowLabel'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
+          <div class="set-ctl">
             <span class="set-val" id="ag-memory-stat">${escHtml(tr('agent.memoryEmpty'))}</span>
             <button type="button" class="btn sm" id="ag-cfg-view-memory">${escHtml(tr('agent.memoryViewEdit'))}</button>
           </div>
@@ -140,8 +140,7 @@
             <span class="set-lbl">${escHtml(tr('agent.skillsInstalledLabel'))}</span>
             <span class="set-sub" id="ag-skills-stat">${escHtml(tr('agent.skillsEmpty'))}</span>
           </div>
-          <div class="sp"></div>
-          <div class="set-ctl" style="gap:6px">
+          <div class="set-ctl">
             <button type="button" class="btn sm" id="ag-skill-new">${escHtml(tr('agent.skillNewBtn'))}</button>
             <button type="button" class="btn pri sm" id="ag-skill-import">${escHtml(tr('agent.skillImportBtn'))}</button>
             <span class="chev">${svg('chevron-right', 15)}</span>
@@ -152,8 +151,7 @@
             <span class="set-lbl">${escHtml(tr('agent.playbooksLabel'))}</span>
             <span class="set-sub" id="ag-playbooks-stat">${escHtml(tr('agent.playbooksEmpty'))}</span>
           </div>
-          <div class="sp"></div>
-          <div class="set-ctl" style="gap:6px">
+          <div class="set-ctl">
             <span class="chev">${svg('chevron-right', 15)}</span>
           </div>
         </div>
@@ -185,7 +183,7 @@
         </div>
         <div class="setrow" id="ag-cfg-voice-system-row">
           <span class="set-lbl">${escHtml(tr('agent.voiceNameLabel'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:6px">
+          <div class="set-ctl">
             <select class="set-sel" id="ag-cfg-voice-name"></select>
             <button type="button" class="btn sm" id="ag-cfg-voice-preview">${escHtml(tr('agent.voicePreviewBtn'))}</button>
           </div>
@@ -196,7 +194,7 @@
             <span class="set-sub" id="ag-cfg-voice-local-sub">${escHtml(tr('agent.voiceLocalNotInstalled'))}</span>
           </div>
           <div class="sp"></div>
-          <div class="set-ctl" style="gap:6px">
+          <div class="set-ctl">
             <select class="set-sel" id="ag-cfg-voice-local-model"></select>
             <button type="button" class="btn pri sm" id="ag-cfg-voice-local-install">${escHtml(tr('agent.voiceLocalInstallBtn'))}</button>
             <button type="button" class="btn sm" id="ag-cfg-voice-local-preview" style="display:none">${escHtml(tr('agent.voicePreviewBtn'))}</button>
@@ -215,13 +213,13 @@
             <span class="set-sub" id="ag-cfg-voice-cloud-keyhint">${escHtml(tr('agent.apiKeyStatusUnset'))}</span>
           </div>
           <div class="sp"></div>
-          <div class="set-ctl" style="gap:6px">
+          <div class="set-ctl">
             <input class="set-in" id="ag-cfg-voice-cloud-key" type="password" autocomplete="off" placeholder="${escHtml(tr('agent.apiKeyPlaceholder'))}" style="width:176px">
           </div>
         </div>
         <div class="setrow" id="ag-cfg-voice-cloud-model-row" style="display:none">
           <span class="set-lbl">${escHtml(tr('agent.voiceCloudModelLabel'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:6px">
+          <div class="set-ctl">
             <button type="button" class="ag-refresh-btn" id="ag-cfg-voice-cloud-refresh" title="${escHtml(tr('agent.voiceCloudRefreshTitle'))}">↻</button>
             <select class="set-sel" id="ag-cfg-voice-cloud-model-sel"></select>
             <input class="set-in" id="ag-cfg-voice-cloud-model" placeholder="${escHtml(tr('agent.modelPlaceholder'))}" style="display:none;width:160px">
@@ -230,10 +228,9 @@
         <div class="setrow" id="ag-cfg-voice-cloud-voice-row" style="display:none">
           <div class="set-lbl-col" style="min-width:0;flex:1">
             <span class="set-lbl">${escHtml(tr('agent.voiceCloudVoiceLabel'))}</span>
-            <span class="set-sub" id="ag-cfg-voice-cloud-err" style="display:none;color:#ef4444;white-space:normal;word-break:break-word"></span>
+            <span class="set-sub" id="ag-cfg-voice-cloud-err" style="display:none;color:var(--err);white-space:normal;word-break:break-word"></span>
           </div>
-          <div class="sp"></div>
-          <div class="set-ctl" style="gap:6px">
+          <div class="set-ctl">
             <select class="set-sel" id="ag-cfg-voice-cloud-voice-sel"></select>
             <input class="set-in" id="ag-cfg-voice-cloud-voice-id" placeholder="${escHtml(tr('agent.voiceCloudVoicePlaceholder'))}" style="display:none;width:168px">
             <button type="button" class="btn sm" id="ag-cfg-voice-cloud-preview">${escHtml(tr('agent.voicePreviewBtn'))}</button>
@@ -241,14 +238,14 @@
         </div>
         <div class="setrow" id="ag-cfg-voice-cloud-url-row" style="display:none">
           <span class="set-lbl">${escHtml(tr('agent.customBaseUrlLabel'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:6px">
+          <div class="set-ctl">
             <input class="set-in" id="ag-cfg-voice-cloud-baseurl" placeholder="${escHtml(tr('agent.baseUrlPlaceholder'))}" style="width:210px">
             <button type="button" class="btn sm" id="ag-cfg-voice-cloud-reseturl">${escHtml(tr('agent.resetDefault'))}</button>
           </div>
         </div>
         <div class="setrow">
           <span class="set-lbl">${escHtml(tr('agent.voiceRateLabel'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
+          <div class="set-ctl">
             <input type="range" id="ag-cfg-voice-rate" min="0.7" max="1.6" step="0.05" value="1.05" style="width:136px">
             <span class="set-val" id="ag-cfg-voice-rate-val" style="min-width:38px;text-align:right">1.05×</span>
           </div>
@@ -258,8 +255,7 @@
             <span class="set-lbl">${escHtml(tr('agent.voiceLocalSttLabel'))}</span>
             <span class="set-sub" id="ag-cfg-voice-local-stt-sub">${escHtml(tr('agent.voiceLocalSttPromptSub', { size: 265 }))}</span>
           </div>
-          <div class="sp"></div>
-          <div class="set-ctl" style="gap:6px">
+          <div class="set-ctl">
             <button type="button" class="btn pri sm" id="ag-cfg-voice-local-stt-install">${escHtml(tr('agent.voiceLocalInstallBtn'))}</button>
             <button type="button" class="btn danger sm" id="ag-cfg-voice-local-stt-del" style="display:none">${escHtml(tr('agent.voiceLocalDeleteBtn'))}</button>
           </div>
@@ -286,9 +282,12 @@
           <span class="set-lbl">${escHtml(tr('agent.autoAttachPageLabel'))}</span><div class="sp"></div>
           <div class="set-ctl"><div class="gswitch" id="ag-cfg-autoattach" role="switch" aria-checked="false"><i></i></div></div>
         </div>
-        <div class="setrow">
-          <span class="set-lbl">${escHtml(tr('agent.localExecLabel'))}</span><div class="sp"></div>
-          <div class="set-ctl"><div class="gswitch" id="ag-cfg-local-exec" role="switch" aria-checked="false"><i></i></div></div>
+        <div class="setrow link" id="ag-cfg-local-perms-row">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${escHtml(tr('agent.localExecPermsLabel'))}</span>
+            <span class="set-sub">${escHtml(tr('agent.localExecPermsDesc'))}</span>
+          </div><div class="sp"></div>
+          <div class="set-ctl"><span class="set-val" id="ag-cfg-local-perms-val">${escHtml(tr('agent.localExecPermsManage'))}</span><span class="chev">${svg('chevron-right', 15)}</span></div>
         </div>
         <div class="setrow link" id="ag-cfg-sc-row">
           <span class="set-lbl">${escHtml(tr('agent.wakeShortcutLabel'))}</span><div class="sp"></div>
@@ -811,13 +810,13 @@
                 const badgeTxt = pb.degraded ? tr('agent.playbookDegraded') : tr('agent.playbookHealthy');
                 const dotColor = pb.degraded ? '#f59e0b' : '#10b981';
                 const badgeStyle = pb.degraded
-                  ? 'background:rgba(245,158,11,0.14);color:#d97706;'
-                  : 'background:rgba(16,185,129,0.12);color:#059669;';
+                  ? 'background:rgba(245,158,11,0.14);color:var(--warn);'
+                  : 'background:rgba(16,185,129,0.12);color:var(--ok);';
                 const autoBadge = pb.autoDistilled
                   ? `<span style="font-size:10.5px;padding:1px 6px;border-radius:999px;background:rgba(99,102,241,0.1);color:#6366f1;flex-shrink:0">${escHtml(tr('agent.playbookAutoTag'))}</span>`
                   : '';
                 const failReason = pb.lastFailureReason
-                  ? `<div style="font-size:11px;color:#d97706;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(pb.lastFailureReason)}">${escHtml(pb.lastFailureReason)}</div>`
+                  ? `<div style="font-size:11px;color:var(--warn);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(pb.lastFailureReason)}">${escHtml(pb.lastFailureReason)}</div>`
                   : '';
                 return `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-card,transparent)">
                   <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:4px">
@@ -830,7 +829,7 @@
                     <div class="set-sub" style="font-size:11.5px;opacity:.76;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(tr('agent.playbookStats', { ok: pb.successCount || 0, fail: pb.failCount || 0, steps: pb.stepCount || 0 }))}</div>
                     ${failReason}
                   </div>
-                  <button type="button" class="btn sm ghost" data-pb-del="${escHtml(pb.id)}" style="flex-shrink:0;padding:4px 10px;font-size:12px;color:#ef4444;border-color:rgba(239,68,68,0.22);background:rgba(239,68,68,0.06)">${escHtml(tr('agent.skillDeleteBtn'))}</button>
+                  <button type="button" class="btn sm ghost" data-pb-del="${escHtml(pb.id)}" style="flex-shrink:0;padding:4px 10px;font-size:12px;color:var(--err);border-color:rgba(239,68,68,0.22);background:rgba(239,68,68,0.06)">${escHtml(tr('agent.skillDeleteBtn'))}</button>
                 </div>`;
               }).join('');
               listBox.querySelectorAll('[data-pb-del]').forEach((btn) => {
@@ -1319,7 +1318,7 @@
       const memSw = main.querySelector('#ag-cfg-memory');
       const streamSw = main.querySelector('#ag-cfg-stream');
       const autoSw = main.querySelector('#ag-cfg-autoattach');
-      const localExecSw = main.querySelector('#ag-cfg-local-exec');
+      const localPermsVal = main.querySelector('#ag-cfg-local-perms-val');
       const orbEnabledSw = main.querySelector('#ag-cfg-orb-enabled');
       const voiceSpeakSw = main.querySelector('#ag-cfg-voice-speak');
       const voiceAutoSendSw = main.querySelector('#ag-cfg-voice-autosend');
@@ -1339,10 +1338,17 @@
         autoSw.classList.toggle('on', on);
         autoSw.setAttribute('aria-checked', String(on));
       }
-      if (localExecSw) {
-        const on = Boolean(cfg.localExecEnabled);
-        localExecSw.classList.toggle('on', on);
-        localExecSw.setAttribute('aria-checked', String(on));
+      if (localPermsVal) {
+        const perms = cfg.localToolPermissions && typeof cfg.localToolPermissions === 'object' ? cfg.localToolPermissions : null;
+        if (perms) {
+          const vals = Object.values(perms);
+          const activeCnt = vals.filter((v) => v === 'allow' || v === 'ask').length;
+          localPermsVal.textContent = activeCnt > 0
+            ? tr('agent.localExecPermsEnabledCount', { count: activeCnt, total: vals.length || 3 })
+            : tr('agent.localExecPermsOff');
+        } else {
+          localPermsVal.textContent = tr('agent.localExecPermsManage');
+        }
       }
       if (orbEnabledSw) {
         const on = cfg.orbEnabled !== false;
@@ -1880,11 +1886,11 @@
       if (testBtn) testBtn.disabled = false;
       if (r?.ok) {
         const msg = tr('agent.testSuccess', { ms: r.latencyMs || 0, model: r.model || '' });
-        if (resEl) { resEl.style.color = '#16a34a'; resEl.textContent = msg; }
+        if (resEl) { resEl.style.color = 'var(--ok)'; resEl.textContent = msg; }
         if (typeof toast === 'function') toast(msg);
       } else {
         const msg = tr('agent.testFailed', { error: r?.error || 'Unknown error' });
-        if (resEl) { resEl.style.color = '#ef4444'; resEl.textContent = msg; }
+        if (resEl) { resEl.style.color = 'var(--err)'; resEl.textContent = msg; }
         if (typeof toast === 'function') toast(msg);
       }
     });
@@ -1954,8 +1960,10 @@
     main.querySelector('#ag-cfg-autoattach')?.addEventListener('click', () => {
       saveAgentPatch({ autoAttachPage: !lastAgentCfg?.autoAttachPage }, true);
     });
-    main.querySelector('#ag-cfg-local-exec')?.addEventListener('click', () => {
-      saveAgentPatch({ localExecEnabled: !lastAgentCfg?.localExecEnabled }, true);
+    main.querySelector('#ag-cfg-local-perms-row')?.addEventListener('click', () => {
+      if (typeof aiPermProfileId !== 'undefined') aiPermProfileId = 'ai_panvo_agent';
+      setSubPage = 'privacy-ai-perms';
+      if (typeof switchSettingsTab === 'function') switchSettingsTab(body, 'privacy', true);
     });
     main.querySelector('#ag-cfg-orb-enabled')?.addEventListener('click', () => {
       saveAgentPatch({ orbEnabled: !(lastAgentCfg?.orbEnabled !== false) }, true);

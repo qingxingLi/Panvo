@@ -590,3 +590,76 @@ test('agent_workspace_file reads local image files as base64 data URL and reject
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('container permissions single source of truth: orchestrator respects per-tool container policy and allow policy still requires approval for high-risk commands', async () => {
+  const { createAgentOrchestrator } = require('../src/main/panvo-agent');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'panvo-perm-sot-'));
+  try {
+    // 1. Even if legacy cfg.localExecEnabled is true, all-deny container permissions expose ZERO exec tools
+    let seenTools1 = [];
+    const orchDeny = createAgentOrchestrator({
+      getConfig: () => ({ provider: 'deepseek', model: 'deepseek-flash', localExecEnabled: true }),
+      getApiKey: () => 'sk-test-sot',
+      getToolDefinitions: () => [],
+      getLocalToolPermissions: () => ({ agent_run_shell: 'deny', agent_run_code: 'deny', agent_workspace_file: 'deny' }),
+      callMcpTool: async () => ({ content: [{ type: 'text', text: '{}' }] }),
+      callInternalTool: async () => ({ ok: true }),
+      streamImpl: async ({ tools }) => {
+        seenTools1 = tools.map((t) => t.function.name);
+        return { content: 'ok', toolCalls: [] };
+      },
+    });
+    await orchDeny.runTurn({ sessionId: 's-sot-1', userMessage: 'run ls', workspaceFolders: [root] });
+    assert.equal(seenTools1.includes('agent_run_shell'), false);
+    assert.equal(seenTools1.includes('agent_run_code'), false);
+    assert.equal(seenTools1.includes('agent_workspace_file'), false);
+
+    // 2. Partial container permissions expose ONLY allowed/ask tools
+    let seenTools2 = [];
+    const orchPartial = createAgentOrchestrator({
+      getConfig: () => ({ provider: 'deepseek', model: 'deepseek-flash', localExecEnabled: false }),
+      getApiKey: () => 'sk-test-sot',
+      getToolDefinitions: () => [],
+      getLocalToolPermissions: () => ({ agent_run_shell: 'deny', agent_run_code: 'deny', agent_workspace_file: 'allow' }),
+      callMcpTool: async () => ({ content: [{ type: 'text', text: '{}' }] }),
+      callInternalTool: async () => ({ ok: true }),
+      streamImpl: async ({ tools }) => {
+        seenTools2 = tools.map((t) => t.function.name);
+        return { content: 'ok', toolCalls: [] };
+      },
+    });
+    await orchPartial.runTurn({ sessionId: 's-sot-2', userMessage: 'list files', workspaceFolders: [root] });
+    assert.equal(seenTools2.includes('agent_workspace_file'), true);
+    assert.equal(seenTools2.includes('agent_run_shell'), false);
+    assert.equal(seenTools2.includes('agent_run_code'), false);
+
+    // 3. autoApprovePolicy: 'allow' auto-approves low-risk commands, but STILL requires approval for high-risk commands
+    let approvalPromptCount = 0;
+    const mgr = createAgentExecManager({
+      getUserDataDir: () => path.join(root, 'ud'),
+      emitEvent: (ev) => {
+        if (ev.type === 'exec_approval_requested') {
+          approvalPromptCount += 1;
+          mgr.resolveApproval(ev.approvalId, 'deny');
+        }
+      },
+    });
+    const lowRes = await mgr.executeTool('agent_workspace_file', { action: 'list', path: root }, {
+      sessionId: 's-allow',
+      allowedFolders: [root],
+      autoApprovePolicy: 'allow',
+    });
+    assert.equal(lowRes.ok, true);
+    assert.equal(approvalPromptCount, 0, 'low-risk tool under allow policy should auto-approve');
+
+    const highRes = await mgr.executeTool('agent_run_shell', { command: 'rm -rf ./tmp-demo' }, {
+      sessionId: 's-allow',
+      allowedFolders: [root],
+      autoApprovePolicy: 'allow',
+    });
+    assert.equal(approvalPromptCount, 1, 'high-risk shell command must still trigger approval under allow policy');
+    assert.equal(highRes.ok, false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

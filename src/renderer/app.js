@@ -1719,20 +1719,46 @@ api.onUpdateAvailable?.(info=>{
   card.className='panvo-alert';
   card.dataset.updateAlert=info.latestVersion;
   const verLabel=info.latestDisplayVersion||info.tagName||info.latestVersion;
-  const notesPreview=(info.releaseNotes||'').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[*`#]/g,'').split(/\r?\n/).map(s=>s.replace(/^\s*[-*•]\s+/,'').trim()).filter(Boolean).slice(0,2).join(' · ').slice(0,110);
+  const rawNotes=String(info.releaseNotes||'').trim();
+  const hasNotes=rawNotes.length>0;
+  const notesPreview=rawNotes.replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[*`#]/g,'').split(/\r?\n/).map(s=>s.replace(/^\s*[-*•]\s+/,'').trim()).filter(Boolean).slice(0,2).join(' · ').slice(0,110);
+  const notesHtml=hasNotes
+    ?(typeof renderReleaseNotesMd==='function'?renderReleaseNotesMd(rawNotes):`<p>${esc(rawNotes).replace(/\r?\n/g,'<br>')}</p>`)
+    :'';
+  if(hasNotes)card.classList.add('is-expandable');
   card.innerHTML=`<div class="panvo-alert-top">
     <div class="panvo-alert-ic">${tileHTML('Panvo',null,'app-window')}</div>
     <div class="panvo-alert-txt">
       <div class="panvo-alert-site"><span>${esc(t('app.update.site'))}</span><span>${esc(verLabel)}</span></div>
       <div class="panvo-alert-title">${esc(t('app.update.title',{ver:verLabel}))}</div>
       <div class="panvo-alert-body">${esc(notesPreview||t('app.update.bodyFallback',{cur:info.displayVersion||'V1.0'}))}</div>
+      ${hasNotes?`<div class="panvo-alert-expand-hint" data-upd-toggle-hint>${esc(t('app.update.expandHint'))}</div>`:''}
     </div>
   </div>
+  ${hasNotes?`<div class="panvo-alert-notes" data-upd-notes>${notesHtml}</div>`:''}
   <div class="panvo-alert-btns">
     <button type="button" data-upd-later>${esc(t('app.update.btnLater'))}</button>
     <button type="button" data-upd-skip>${esc(t('app.update.btnSkip'))}</button>
     <button type="button" class="pri" data-upd-go>${esc(t('app.update.btnDownload'))}</button>
   </div>`;
+  if(hasNotes){
+    const hintEl=card.querySelector('[data-upd-toggle-hint]');
+    const toggleExpand=()=>{
+      const next=!card.classList.contains('is-expanded');
+      card.classList.toggle('is-expanded',next);
+      if(hintEl)hintEl.textContent=t(next?'app.update.collapseHint':'app.update.expandHint');
+      layoutViews();
+    };
+    card.querySelector('.panvo-alert-top')?.addEventListener('click',toggleExpand);
+    card.querySelector('[data-upd-notes]')?.addEventListener('click',ev=>{
+      const link=ev.target?.closest?.('a[href]');
+      if(link){
+        ev.preventDefault();
+        const href=link.getAttribute('href');
+        if(href&&/^https?:\/\//i.test(href))api.openExternal?.(href);
+      }
+    });
+  }
   card.querySelector('[data-upd-later]')?.addEventListener('click',()=>{card.remove();layoutViews();});
   card.querySelector('[data-upd-skip]')?.addEventListener('click',async()=>{
     await api.skipUpdateVersion?.(info.latestVersion).catch(()=>{});

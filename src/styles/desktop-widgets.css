@@ -5,6 +5,7 @@
  --ease:cubic-bezier(.22,1,.36,1); --icon-pop:cubic-bezier(.34,1.4,.64,1);
  --ink:#111114; --muted:rgba(17,17,20,.55); --line:rgba(0,0,0,.09);
  --fill:#f4f4f6; --fill-2:#ececef; --accent:#111114; --danger:#e5484d;
+ --ok:#16a34a; --warn:#d97706; --err:#dc2626;
  --card:rgba(255,255,255,.78); --bg:#f5f5f7; --border:var(--line); --text:var(--ink);
  --shadow:0 24px 70px rgba(0,0,0,.16),0 4px 18px rgba(0,0,0,.08);
  --dock-base:48px;

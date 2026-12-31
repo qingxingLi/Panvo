@@ -42,14 +42,20 @@ const { VOICE_CLOUD_PRESETS, resolveCloudSttTarget, createVoiceTtsManager } = re
 const { createLocalSttManager } = require('./agent-voice-stt-local');
 const { EXEC_AGENT_TOOLS, EXEC_AGENT_TOOL_NAMES, checkSensitivePath, createAgentExecManager } = require('./agent-exec');
 const { execFile } = require('child_process');
-const { validateSafePageScript, buildSafeScriptWrapper, distillStepsFromTrace, createPlaybookManager } = require('./agent-playbook');
+const { validateSafePageScript, buildSafeScriptWrapper, distillStepsFromTrace, createPlaybookManager, classifyLocalToolSignal, LOCAL_TOOL_NAMES } = require('./agent-playbook');
 const { createAgentRouter, DEFAULT_EXTERNAL_CHANNELS, buildExternalChannelsFromSkills } = require('./agent-router');
+const { createExternalMcpManager, isMutatingExternalToolName, scrubSecretsFromString } = require('./agent-mcp-client');
 
 const AGENT_CLIENT_ID = 'panvo_agent';
 const AGENT_PROFILE_ID = 'ai_panvo_agent';
 const AGENT_PARTITION = 'persist:cayo_prof_ai_panvo_agent';
 const AGENT_COLOR = '#6366f1';
 const MAX_STORED_SESSIONS = 50;
+const AGENT_TO_CONTAINER_LOCAL_TOOL = {
+  agent_run_shell: 'local_run_shell',
+  agent_run_code: 'local_run_code',
+  agent_workspace_file: 'local_workspace_file',
+};
 
 const ALLOWED_AGENT_TOOLS = new Set([
   'browser_open',
@@ -306,6 +312,35 @@ const INTERNAL_AGENT_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_list_external_mcp_tools',
+      description: 'On-demand discovery of tools exposed by enabled external MCP servers (cached in memory). Call this before invoking an external MCP tool.',
+      parameters: {
+        type: 'object',
+        properties: {
+          serverId: { type: 'string', description: 'Optional external MCP server ID to inspect. Omit to list tools across all enabled external MCP servers.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'agent_call_external_mcp_tool',
+      description: 'Invoke a tool on an enabled external MCP server (subject to server permission policy, user approval for ask/mutating calls, and audit logging).',
+      parameters: {
+        type: 'object',
+        properties: {
+          serverId: { type: 'string', description: 'Target external MCP server ID.' },
+          toolName: { type: 'string', description: 'Name of the tool on the external MCP server.' },
+          args: { type: 'object', description: 'Arguments object matching the tool inputSchema.' },
+        },
+        required: ['serverId', 'toolName'],
+      },
+    },
+  },
 ];
 
 const INTERNAL_AGENT_TOOL_NAMES = new Set(INTERNAL_AGENT_TOOLS.map(t => t.function.name));
@@ -408,13 +443,17 @@ function summarizeToolResult(toolName, rawRes) {
 const DEFAULT_TOOL_TIMEOUT_MS = 60000;
 const BATCH_TOOL_TIMEOUT_MS = 90000;
 const DEFAULT_KEEP_RECENT_TOOL_RESULTS = 8;
+const DEFAULT_COMPACT_BATCH_SIZE = 8;
 const DEFAULT_KEEP_RECENT_VISUAL_MESSAGES = 2;
+const DEFAULT_VISUAL_COMPACT_BATCH_SIZE = 2;
 const DEFAULT_OLD_TOOL_MAX_CHARS = 600;
 
 function compactMessagesForLlm(messages = [], opts = {}) {
   const list = Array.isArray(messages) ? messages : [];
   const keepRecent = Math.max(1, Number(opts.keepRecentToolResults) || DEFAULT_KEEP_RECENT_TOOL_RESULTS);
+  const batchSize = Math.max(1, Number(opts.compactBatchSize) || DEFAULT_COMPACT_BATCH_SIZE);
   const keepVisual = Math.max(1, Number(opts.keepRecentVisualMessages) || DEFAULT_KEEP_RECENT_VISUAL_MESSAGES);
+  const visualBatchSize = Math.max(1, Number(opts.visualCompactBatchSize) || DEFAULT_VISUAL_COMPACT_BATCH_SIZE);
   const oldMaxChars = Math.max(120, Number(opts.oldToolMaxChars) || DEFAULT_OLD_TOOL_MAX_CHARS);
   const toolIndices = [];
   const visualIndices = [];
@@ -422,11 +461,13 @@ function compactMessagesForLlm(messages = [], opts = {}) {
     if (list[i]?.role === 'tool') toolIndices.push(i);
     if (list[i]?._syntheticToolVisual && Array.isArray(list[i]?.content)) visualIndices.push(i);
   }
-  const needToolCompact = toolIndices.length > keepRecent;
-  const needVisualCompact = visualIndices.length > keepVisual;
-  if (!needToolCompact && !needVisualCompact) return list;
-  const compactSet = needToolCompact ? new Set(toolIndices.slice(0, toolIndices.length - keepRecent)) : new Set();
-  const compactVisualSet = needVisualCompact ? new Set(visualIndices.slice(0, visualIndices.length - keepVisual)) : new Set();
+  // Stepped watermark compaction: only advance the compacted prefix in fixed batches
+  // so intermediate turns are pure appends and preserve LLM KV / Prefix Cache hits.
+  const toolCompactCount = Math.floor(Math.max(0, toolIndices.length - keepRecent) / batchSize) * batchSize;
+  const visualCompactCount = Math.floor(Math.max(0, visualIndices.length - keepVisual) / visualBatchSize) * visualBatchSize;
+  if (toolCompactCount <= 0 && visualCompactCount <= 0) return list;
+  const compactSet = toolCompactCount > 0 ? new Set(toolIndices.slice(0, toolCompactCount)) : new Set();
+  const compactVisualSet = visualCompactCount > 0 ? new Set(visualIndices.slice(0, visualCompactCount)) : new Set();
   return list.map((m, idx) => {
     if (compactVisualSet.has(idx) && Array.isArray(m?.content)) {
       return {
@@ -554,6 +595,9 @@ function createAgentOrchestrator({
   callInternalTool = null,
   planRoute = null,
   getDomainAntiPatterns = null,
+  getLocalAntiPatterns = null,
+  getExternalMcpSummary = null,
+  getLocalToolPermissions = null,
   emitEvent = () => {},
   onRunComplete = null,
   streamImpl = streamChatCompletion,
@@ -588,12 +632,23 @@ function createAgentOrchestrator({
       ),
     ].slice(0, 20);
 
-    const localExecActive = cfg.localExecEnabled && normalizedFolders.length > 0;
+    const containerLocalPerms = typeof getLocalToolPermissions === 'function'
+      ? (getLocalToolPermissions() || {})
+      : null;
+    const enabledExecTools = containerLocalPerms
+      ? EXEC_AGENT_TOOLS.filter((fn) => {
+          const st = String(containerLocalPerms[fn.name] || 'deny').toLowerCase();
+          return st === 'allow' || st === 'ask';
+        })
+      : (cfg.localExecEnabled ? EXEC_AGENT_TOOLS : []);
+    const enabledExecToolNames = new Set(enabledExecTools.map((fn) => fn.name));
+    const localExecConfigured = enabledExecTools.length > 0;
+    const localExecActive = localExecConfigured && normalizedFolders.length > 0;
     const tools = [
       ...buildOpenAiToolsFromMcp(getToolDefinitions?.() || []),
       ...(typeof callInternalTool === 'function' ? INTERNAL_AGENT_TOOLS : []),
       ...(typeof callInternalTool === 'function' && localExecActive
-        ? EXEC_AGENT_TOOLS.map(fn => ({ type: 'function', function: fn }))
+        ? enabledExecTools.map(fn => ({ type: 'function', function: fn }))
         : []),
     ];
     const personaText = cfg.customSystemPrompt
@@ -606,10 +661,11 @@ function createAgentOrchestrator({
       : '';
     const skillsText = String(getSkillsText?.(userMessage) || '').trim();
     const skillsSection = skillsText ? `\n\n[Installed Skills]\n${skillsText}` : '';
+    const enabledExecListStr = enabledExecTools.map((fn) => `\`${fn.name}\``).join(', ');
     const localExecSection = localExecActive
-      ? '\n\n[Local Execution Enabled]\nYou can use `agent_run_shell`, `agent_run_code` (javascript/python/shell), and `agent_workspace_file` (read/write/list/stat) strictly inside the connected local folder(s) listed below. Every call goes through inline chat approval and main-process boundary & sensitive-path protection. Always prefer concise, reversible commands and explain clearly if the user denies an action.'
-      : (cfg.localExecEnabled
-        ? '\n\n[Local Execution — No Folder Selected]\nLocal execution is enabled, but no local folder is bound to this conversation yet. You do NOT have access to any local files or commands until the user selects a folder from the folder button in the chat toolbar. If the user asks to inspect, edit, or run commands on local files, briefly ask them to select the target folder first.'
+      ? `\n\n[Local Execution Enabled]\nYou can use ${enabledExecListStr} strictly inside the connected local folder(s) listed below. Calls follow the AI container permission policy (ask / allow, with high-risk commands always requiring approval) and main-process boundary & sensitive-path protection. Always prefer concise, reversible commands and explain clearly if the user denies an action.`
+      : (localExecConfigured
+        ? '\n\n[Local Execution — No Folder Selected]\nLocal execution is enabled in container permissions, but no local folder is bound to this conversation yet. You do NOT have access to any local files or commands until the user selects a folder from the folder button in the chat toolbar or binds a directory in container permissions. If the user asks to inspect, edit, or run commands on local files, briefly ask them to select the target folder first.'
         : '');
     const foldersSection = normalizedFolders.length
       ? `\n\n[Connected Local Folders]\nThe user has selected the following local folder(s) for this conversation:\n${normalizedFolders.map(f => `- ${f}`).join('\n')}\nPerform all local shell, script, and file operations strictly inside these selected folder(s). The default working directory (cwd) is "${normalizedFolders[0]}", and relative file paths resolve against it.`
@@ -636,7 +692,15 @@ function createAgentOrchestrator({
       ? `\n\n[PDCA Route Plan]\nchannel="${routePlan.channel}", targetRef="${routePlan.targetRef || ''}"${routePlan.targetName ? ` ("${routePlan.targetName}")` : ''}, complexity="${routePlan.complexity}", authState="${routePlan.authState}", estimatedCost="${routePlan.estimatedCost}", fallback="${routePlan.fallbackChannel || 'web_builtin'}".`
       : '';
     let pitfallSection = '';
-    if (typeof getDomainAntiPatterns === 'function') {
+    const isLocalRoute = Boolean(routePlan && (routePlan.channel === 'local' || String(routePlan.domain || '').startsWith('local:')));
+    if (isLocalRoute && typeof getLocalAntiPatterns === 'function') {
+      try {
+        const localPitfalls = getLocalAntiPatterns(routePlan.domain || 'local:shell', 3);
+        if (Array.isArray(localPitfalls) && localPitfalls.length > 0) {
+          pitfallSection = `\n\n[Local Tool Pitfalls (Learned)]\n${localPitfalls.map((ap) => `- ${ap.hint}`).join('\n')}`;
+        }
+      } catch {}
+    } else if (!isLocalRoute && typeof getDomainAntiPatterns === 'function') {
       try {
         const candidateUrl = attachedPage?.url || (Array.isArray(attachedPages) && attachedPages[0]?.url) || usableAiWins?.[0]?.url || '';
         let targetHost = String(routePlan?.domain || '').trim().toLowerCase();
@@ -649,7 +713,10 @@ function createAgentOrchestrator({
         }
       } catch {}
     }
-    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${voiceSection}${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${skillsSection}${aiWinsSection}${routeSection}${pitfallSection}${localExecSection}${foldersSection}`;
+    // Keep system prompt strictly stable across turns so multi-turn KV / Prefix Cache stays warm.
+    // Per-turn dynamic context (matched skills, open AI windows, route plan, learned pitfalls) is
+    // appended to the current user message without mutating persisted session history.
+    const runtimeInfo = `\nActive runtime: provider="${cfg.provider}", model="${cfg.model}". When asked what model you are, answer directly using this provider and model.${voiceSection}${personaText ? '\n\n[Persona Instructions]\n' + personaText : ''}${memSection}${autoMemPolicy}${localExecSection}${foldersSection}`;
     const messages = [{ role: 'system', content: SYSTEM_PROMPT + runtimeInfo }];
     for (const m of (historyMessages || [])) {
       if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
@@ -657,7 +724,14 @@ function createAgentOrchestrator({
         messages.push({ role: m.role, content: m.content });
       }
     }
+    const extMcpSection = (() => {
+      try { return typeof getExternalMcpSummary === 'function' ? String(getExternalMcpSummary() || '') : ''; } catch { return ''; }
+    })();
+    const dynamicTurnContext = `${skillsSection}${extMcpSection}${aiWinsSection}${routeSection}${pitfallSection}`;
     let finalUserContent = String(userMessage || '').trim();
+    if (dynamicTurnContext) {
+      finalUserContent = finalUserContent ? `${finalUserContent}${dynamicTurnContext}` : dynamicTurnContext.trim();
+    }
     const normalizedPages = [];
     if (Array.isArray(attachedPages)) {
       for (const p of attachedPages) {
@@ -856,8 +930,9 @@ function createAgentOrchestrator({
           let resolvedWinId = argWinId;
           let brief = '';
           let approvalDecision = '';
+          let rawToolResult = null;
 
-          const isExecTool = localExecActive && EXEC_AGENT_TOOL_NAMES.has(tc.name);
+          const isExecTool = localExecActive && enabledExecToolNames.has(tc.name);
           if (takeoverGated) {
             const gatePayload = {
               ok: false,
@@ -872,7 +947,7 @@ function createAgentOrchestrator({
             toolText = JSON.stringify(gatePayload);
           } else if ((INTERNAL_AGENT_TOOL_NAMES.has(tc.name) || isExecTool) && typeof callInternalTool === 'function') {
             try {
-              const effectiveTimeout = isExecTool
+              const effectiveTimeout = (isExecTool || tc.name === 'agent_call_external_mcp_tool')
                 ? 0
                 : ((tc.name === 'agent_install_skill' || tc.name === 'agent_toggle_skill' || tc.name === 'agent_delete_skill')
                   ? Math.max(toolTimeoutMs, 120000)
@@ -883,6 +958,7 @@ function createAgentOrchestrator({
                 effectiveTimeout,
                 tc.name
               );
+              rawToolResult = raw;
               if (raw && typeof raw.approvalDecision === 'string') {
                 approvalDecision = raw.approvalDecision;
               }
@@ -1019,6 +1095,11 @@ function createAgentOrchestrator({
           if (!takeoverGated) {
             toolText = augmentPostCheckResult(tc.name, toolOk, toolText, parsedRes, consecutiveSilentNoops);
           }
+          const localSignal = classifyLocalToolSignal(tc.name, rawToolResult, parsedRes, toolError);
+          if (localSignal && typeof localSignal.exitCode === 'number' && localSignal.exitCode !== 0 && toolOk) {
+            toolOk = false;
+            if (!toolError) toolError = `Command exited with code ${localSignal.exitCode}`;
+          }
           if (!toolOk && !takeoverGated) hasToolError = true;
           if (tc.name === 'browser_request_takeover' && !takeoverGated) hadTakeover = true;
 
@@ -1030,6 +1111,9 @@ function createAgentOrchestrator({
             winId: resolvedWinId,
             ok: toolOk,
             ...(stepSilentNoop ? { silentNoop: true } : {}),
+            ...(localSignal && typeof localSignal.exitCode === 'number' ? { exitCode: localSignal.exitCode } : {}),
+            ...(localSignal && localSignal.errorCategory ? { errorCategory: localSignal.errorCategory } : {}),
+            ...(localSignal && localSignal.timedOut ? { timedOut: true } : {}),
             brief,
             error: toolError,
             ...(approvalDecision ? { approvalDecision } : {}),
@@ -1041,6 +1125,10 @@ function createAgentOrchestrator({
             name: tc.name,
             ok: toolOk && !stepSilentNoop,
             args: tc.args && typeof tc.args === 'object' ? tc.args : {},
+            ...(localSignal && typeof localSignal.exitCode === 'number' ? { exitCode: localSignal.exitCode } : {}),
+            ...(localSignal && localSignal.errorCategory ? { errorCategory: localSignal.errorCategory } : {}),
+            ...(localSignal && localSignal.timedOut ? { timedOut: true } : {}),
+            ...(toolError ? { error: toolError } : {}),
             ...(resolvedTarget ? { resolvedTarget } : {}),
             ...(resolvedTargets ? { resolvedTargets } : {}),
             ...(parsedRes?.url && /^https?:/i.test(parsedRes.url) ? { pageUrl: parsedRes.url } : {}),
@@ -1620,6 +1708,39 @@ function initPanvoAgent(ctx) {
       }
     })(),
   });
+  function getContainerLocalToolPermissions() {
+    const out = {};
+    for (const [agentTool, mcpTool] of Object.entries(AGENT_TO_CONTAINER_LOCAL_TOOL)) {
+      const state = ctx.mcpManager?.getEffectiveToolPermission?.(mcpTool, AGENT_PROFILE_ID);
+      out[agentTool] = (state === 'allow' || state === 'ask' || state === 'deny') ? state : 'deny';
+    }
+    return out;
+  }
+
+  function isContainerLocalExecAnyEnabled() {
+    const perms = getContainerLocalToolPermissions();
+    return Object.values(perms).some((st) => st === 'allow' || st === 'ask');
+  }
+
+  function isContainerLocalShellEnabled() {
+    const perms = getContainerLocalToolPermissions();
+    return perms.agent_run_shell === 'allow' || perms.agent_run_shell === 'ask';
+  }
+
+  const externalMcpManager = createExternalMcpManager({
+    filePath: (() => {
+      try {
+        const ud = app.getPath('userData');
+        return ud ? path.join(ud, 'external-mcp-servers.json') : null;
+      } catch {
+        return null;
+      }
+    })(),
+    safeStorage,
+    fetchImpl: skillsFetchImpl,
+    isLocalExecAllowed: () => isContainerLocalShellEnabled(),
+  });
+
   const agentRouter = createAgentRouter({
     playbookManager,
     statsFilePath: (() => {
@@ -1632,17 +1753,21 @@ function initPanvoAgent(ctx) {
     })(),
     getExternalChannels: () => {
       const skillChannels = buildExternalChannelsFromSkills(skillsManager.listSkills());
-      const cliEnabled = Boolean(getRawAgentConfig().localExecEnabled);
+      const extMcpChannels = externalMcpManager.buildRouterChannels();
+      const cliEnabled = isContainerLocalShellEnabled();
       const cliChannels = cliEnabled ? DEFAULT_EXTERNAL_CHANNELS : [];
-      return [...skillChannels, ...cliChannels];
+      return [...extMcpChannels, ...skillChannels, ...cliChannels];
     },
     probeExternalChannel: async (ch) => {
       if (!ch) return { available: false };
+      if (ch.fromExternalMcp) {
+        return await externalMcpManager.probeRouterChannel(ch);
+      }
       if (ch.fromSkill) {
         return { available: true, authState: ch.authState || 'ready', estimatedCost: ch.estimatedCost || 'free' };
       }
       if (ch.channel === 'cli' && ch.binary) {
-        if (!getRawAgentConfig().localExecEnabled) return { available: false };
+        if (!isContainerLocalShellEnabled()) return { available: false };
         const installed = await new Promise((resolve) => {
           execFile(ch.binary, ['--version'], { timeout: 1200, windowsHide: true }, (err) => {
             resolve(!err);
@@ -1687,6 +1812,9 @@ function initPanvoAgent(ctx) {
     getToolDefinitions: () => ctx.mcpManager?.TOOL_DEFINITIONS || [],
     planRoute: (input) => agentRouter.planRoute(input),
     getDomainAntiPatterns: (host, limit) => playbookManager.getAntiPatternsForHost(host, limit),
+    getLocalAntiPatterns: (domain, limit) => playbookManager.getAntiPatternsForLocal(domain, limit),
+    getExternalMcpSummary: () => externalMcpManager.getEnabledSummaryPrompt(),
+    getLocalToolPermissions: () => getContainerLocalToolPermissions(),
     onRunComplete: (rec) => {
       appendRunTrace(logger.getLogDir?.(), rec);
       const extractHostSafe = (rawUrl) => {
@@ -1718,7 +1846,8 @@ function initPanvoAgent(ctx) {
           } catch {}
         }
       }
-      if (rec && Array.isArray(rec.toolSteps) && rec.toolSteps.length >= 2) {
+      const hasLocalToolStep = Array.isArray(rec?.toolSteps) && rec.toolSteps.some((s) => s && LOCAL_TOOL_NAMES.has(String(s.tool || s.name || '')));
+      if (rec && Array.isArray(rec.toolSteps) && (rec.toolSteps.length >= 2 || hasLocalToolStep)) {
         try {
           playbookManager.recordAntiPatternsFromRun({
             toolSteps: rec.toolSteps,
@@ -1748,12 +1877,44 @@ function initPanvoAgent(ctx) {
     },
     callInternalTool: async (toolName, args = {}, toolCtx = {}) => {
       if (EXEC_AGENT_TOOL_NAMES.has(toolName)) {
-        if (!getRawAgentConfig().localExecEnabled) {
-          return { ok: false, error: 'Local execution is disabled in settings' };
+        const perms = getContainerLocalToolPermissions();
+        const permState = perms[toolName] || 'deny';
+        if (permState === 'deny') {
+          return { ok: false, blocked: true, error: `PERMISSION_DENIED: "${toolName}" is disabled in AI container permissions` };
         }
         return await execManager.executeTool(toolName, args, {
           ...toolCtx,
+          autoApprovePolicy: permState,
           apiKey: decryptApiKey(getRawAgentConfig().encryptedApiKey, safeStorage),
+        });
+      }
+
+      if (toolName === 'agent_list_external_mcp_tools') {
+        const res = await externalMcpManager.listTools(args.serverId || '');
+        return res;
+      }
+
+      if (toolName === 'agent_call_external_mcp_tool') {
+        return await executeExternalMcpToolCall({
+          externalMcpManager,
+          execManager,
+          getLocalExecEnabled: () => Boolean(getRawAgentConfig().localExecEnabled),
+          recordAudit: (entry = {}) => {
+            const clientCtx = buildAgentClientContext();
+            ctx.mcpManager?.recordBridgeAudit?.({
+              clientId: clientCtx.clientId,
+              clientName: clientCtx.name,
+              profileId: clientCtx.profileId,
+              partition: clientCtx.partition,
+              tool: entry.tool || 'agent_call_external_mcp_tool',
+              summary: entry.summary || '',
+              status: entry.status || (entry.ok ? 'ok' : 'error'),
+              ...(entry.error ? { error: entry.error } : {}),
+              durationMs: Number(entry.durationMs) || 0,
+            });
+          },
+          args,
+          toolCtx,
         });
       }
 
@@ -2127,6 +2288,13 @@ function initPanvoAgent(ctx) {
     return playbookManager.deletePlaybook(idOrName);
   });
 
+  function buildPublicAgentConfig(raw) {
+    const pub = toPublicAgentConfig(raw);
+    pub.localExecEnabled = isContainerLocalExecAnyEnabled();
+    pub.localToolPermissions = getContainerLocalToolPermissions();
+    return pub;
+  }
+
   ipcMain.handle('agent:get-config', (e) => {
     assertAgentSender(e);
     voiceTtsManager.refreshRemoteCatalog({ force: false }).catch((err) => {
@@ -2134,7 +2302,7 @@ function initPanvoAgent(ctx) {
     });
     return {
       ok: true,
-      config: toPublicAgentConfig(getRawAgentConfig()),
+      config: buildPublicAgentConfig(getRawAgentConfig()),
       presets: Object.values(PROVIDER_PRESETS),
       voiceCloudPresets: voiceTtsManager.getCloudPresets(),
       personaDefaults: PERSONA_INSTRUCTIONS,
@@ -2215,7 +2383,7 @@ function initPanvoAgent(ctx) {
     const saved = saveRawAgentConfig(next);
     notifySkillsUpdated();
     try { ctx.syncAgentOrb?.(); } catch {}
-    return { ok: true, config: toPublicAgentConfig(saved) };
+    return { ok: true, config: buildPublicAgentConfig(saved) };
   });
 
   ipcMain.handle('agent:save-avatar-media', (e, payload = {}) => {
@@ -2274,7 +2442,7 @@ function initPanvoAgent(ctx) {
     delete nextKeys[cur.provider];
     const saved = saveRawAgentConfig({ ...cur, providerKeys: nextKeys, encryptedApiKey: '', keyHint: '' });
     try { ctx.syncAgentOrb?.(); } catch {}
-    return { ok: true, config: toPublicAgentConfig(saved) };
+    return { ok: true, config: buildPublicAgentConfig(saved) };
   });
 
   ipcMain.handle('agent:reset-defaults', (e, opts = {}) => {
@@ -2331,7 +2499,7 @@ function initPanvoAgent(ctx) {
     const saved = saveRawAgentConfig(next);
     if (skillsChanged) notifySkillsUpdated();
     try { ctx.syncAgentOrb?.(); } catch {}
-    return { ok: true, config: toPublicAgentConfig(saved) };
+    return { ok: true, config: buildPublicAgentConfig(saved) };
   });
 
   ipcMain.handle('agent:test-connection', async (e, override = null) => {
@@ -2906,9 +3074,52 @@ function initPanvoAgent(ctx) {
     return res;
   });
 
+  ipcMain.handle('agent:ext-mcp-list', (e) => {
+    assertAgentSender(e);
+    return { ok: true, servers: externalMcpManager.listServers(), localExecEnabled: isContainerLocalShellEnabled() };
+  });
+
+  ipcMain.handle('agent:ext-mcp-import', (e, payload = {}) => {
+    assertAgentSender(e);
+    const jsonText = typeof payload === 'string' ? payload : (payload?.json ?? payload);
+    const res = externalMcpManager.importServersJson(jsonText, { permission: payload?.permission || 'ask' });
+    return { ...res, servers: externalMcpManager.listServers() };
+  });
+
+  ipcMain.handle('agent:ext-mcp-upsert', (e, payload = {}) => {
+    assertAgentSender(e);
+    const res = externalMcpManager.upsertServer(payload?.spec || payload, { existingId: payload?.existingId || '' });
+    return { ...res, servers: externalMcpManager.listServers() };
+  });
+
+  ipcMain.handle('agent:ext-mcp-toggle', (e, serverId, enabled) => {
+    assertAgentSender(e);
+    const res = externalMcpManager.setServerEnabled(serverId, Boolean(enabled));
+    return { ...res, servers: externalMcpManager.listServers() };
+  });
+
+  ipcMain.handle('agent:ext-mcp-permission', (e, serverId, permission) => {
+    assertAgentSender(e);
+    const res = externalMcpManager.setServerPermission(serverId, permission);
+    return { ...res, servers: externalMcpManager.listServers() };
+  });
+
+  ipcMain.handle('agent:ext-mcp-delete', (e, serverId) => {
+    assertAgentSender(e);
+    const res = externalMcpManager.deleteServer(serverId);
+    return { ...res, servers: externalMcpManager.listServers() };
+  });
+
+  ipcMain.handle('agent:ext-mcp-test', async (e, serverId) => {
+    assertAgentSender(e);
+    const res = await externalMcpManager.testServer(serverId);
+    return { ...res, servers: externalMcpManager.listServers() };
+  });
+
   if (app && typeof app.once === 'function') {
     app.once('before-quit', () => {
       try { localSttManager.stopServer?.(); } catch {}
+      try { externalMcpManager.closeAll?.(); } catch {}
     });
   }
 
@@ -3007,7 +3218,7 @@ function initPanvoAgent(ctx) {
     delete nextVoiceKeys[cur.voiceCloudProvider];
     const saved = saveRawAgentConfig({ ...cur, voiceCloudKeys: nextVoiceKeys });
     notifySkillsUpdated();
-    return { ok: true, config: toPublicAgentConfig(saved) };
+    return { ok: true, config: buildPublicAgentConfig(saved) };
   });
 
   ipcMain.handle('agent:voice-enable-from-llm', (e) => {
@@ -3019,7 +3230,7 @@ function initPanvoAgent(ctx) {
     try { ctx.syncAgentOrb?.(); } catch {}
     return {
       ok: true,
-      config: toPublicAgentConfig(saved),
+      config: buildPublicAgentConfig(saved),
       voiceCloudProvider: res.voiceCloudProvider,
       providerLabel: res.providerLabel,
     };
@@ -3245,6 +3456,107 @@ function resolveLocalPathTarget(rawInput, opts = {}) {
   return { ok: true, path: resolvedPath, mode, isExec };
 }
 
+async function executeExternalMcpToolCall({
+  externalMcpManager,
+  execManager = null,
+  getLocalExecEnabled = () => false,
+  recordAudit = () => {},
+  args = {},
+  toolCtx = {},
+} = {}) {
+  const t0 = Date.now();
+  const serverId = String(args?.serverId || '').trim();
+  const toolName = String(args?.toolName || '').trim();
+  const callArgs = args?.args && typeof args.args === 'object' ? args.args : {};
+  const auditTool = `ext_mcp:${serverId || 'unknown'}.${toolName || 'unknown'}`;
+  const summary = `External MCP ${serverId}.${toolName}`;
+
+  if (!serverId || !toolName) {
+    const err = 'serverId and toolName are required';
+    recordAudit({ tool: auditTool, summary, ok: false, status: 'error', error: err, durationMs: Date.now() - t0 });
+    return { ok: false, error: err };
+  }
+
+  const policy = externalMcpManager?.getServerPolicy?.(serverId);
+  if (!policy) {
+    const err = `External MCP server "${serverId}" not found`;
+    recordAudit({ tool: auditTool, summary, ok: false, status: 'error', error: err, durationMs: Date.now() - t0 });
+    return { ok: false, error: err };
+  }
+  if (!policy.enabled) {
+    const err = `External MCP server "${policy.name}" is disabled`;
+    recordAudit({ tool: auditTool, summary, ok: false, status: 'error', error: err, durationMs: Date.now() - t0 });
+    return { ok: false, error: err };
+  }
+  if (policy.transport === 'stdio' && !getLocalExecEnabled()) {
+    const err = 'Local execution is disabled in settings; stdio external MCP server is blocked';
+    recordAudit({ tool: auditTool, summary, ok: false, status: 'error', error: err, durationMs: Date.now() - t0 });
+    return { ok: false, blocked: true, error: err };
+  }
+  if (policy.permission === 'deny') {
+    const err = `PERMISSION_DENIED: External MCP server "${policy.name}" is set to deny`;
+    recordAudit({ tool: auditTool, summary, ok: false, status: 'error', error: err, durationMs: Date.now() - t0 });
+    return { ok: false, blocked: true, approvalDecision: 'deny', error: err };
+  }
+
+  const isMutating = isMutatingExternalToolName(toolName);
+  const needApproval = policy.permission === 'ask' || isMutating;
+  let approvalDecision = policy.permission === 'allow' && !isMutating ? 'auto_allow' : '';
+  const sessionId = toolCtx?.sessionId || '';
+  const grantCategory = `ext_mcp:${policy.id}`;
+
+  if (needApproval) {
+    const canAutoSession = !isMutating && execManager?.hasSessionGrant?.(sessionId, grantCategory);
+    if (canAutoSession) {
+      approvalDecision = 'auto_session';
+    } else if (typeof execManager?.requestApproval === 'function') {
+      const argPreview = scrubSecretsFromString(JSON.stringify(callArgs)).slice(0, 260);
+      const decisionRes = await execManager.requestApproval(
+        {
+          sessionId,
+          runId: toolCtx?.runId || '',
+          toolName: 'agent_call_external_mcp_tool',
+          category: grantCategory,
+          risk: isMutating ? 'high' : 'medium',
+          riskReason: isMutating
+            ? `External MCP write/mutating tool: ${policy.name}.${toolName}`
+            : `External MCP tool call: ${policy.name}.${toolName}`,
+          allowSession: !isMutating,
+          command: `${policy.name} -> ${toolName}(${argPreview})`,
+        },
+        toolCtx?.signal
+      );
+      approvalDecision = decisionRes?.decision || 'deny';
+      if (!decisionRes?.approved) {
+        const err = approvalDecision === 'cancelled'
+          ? 'External MCP tool approval cancelled'
+          : `User denied external MCP tool call "${policy.name}.${toolName}"`;
+        recordAudit({ tool: auditTool, summary, ok: false, status: 'error', error: err, durationMs: Date.now() - t0 });
+        return { ok: false, blocked: true, approvalDecision, error: err };
+      }
+    } else {
+      const err = `PERMISSION_REQUIRED: Approval handler unavailable for external MCP tool "${policy.name}.${toolName}"`;
+      recordAudit({ tool: auditTool, summary, ok: false, status: 'error', error: err, durationMs: Date.now() - t0 });
+      return { ok: false, blocked: true, approvalDecision: 'deny', error: err };
+    }
+  }
+
+  const res = await externalMcpManager.callTool(policy.id, toolName, callArgs);
+  const durationMs = Date.now() - t0;
+  recordAudit({
+    tool: auditTool,
+    summary,
+    ok: Boolean(res?.ok),
+    status: res?.ok ? 'ok' : 'error',
+    ...(res?.error ? { error: scrubSecretsFromString(res.error).slice(0, 240) } : {}),
+    durationMs,
+  });
+  return {
+    ...res,
+    ...(approvalDecision ? { approvalDecision } : {}),
+  };
+}
+
 module.exports = {
   AGENT_CLIENT_ID,
   AGENT_PROFILE_ID,
@@ -3257,6 +3569,7 @@ module.exports = {
   summarizeToolResult,
   compactMessagesForLlm,
   resolveLocalPathTarget,
+  executeExternalMcpToolCall,
   listFeedableWindows,
   selectFeedableWindow,
   containsSensitiveSecret,

@@ -16,6 +16,7 @@ body.dark{
  --surface-highlight:rgba(255,255,255,.10);
  --ink:#f5f5f7; --muted:rgba(245,245,247,.58); --line:var(--surface-line);
  --fill:var(--surface-ctrl); --fill-2:var(--surface-ctrl-hover); --accent:#f5f5f7;
+ --ok:#4ade80; --warn:#fbbf24; --err:#f87171;
  --card:rgba(40,42,52,.78); --bg:var(--surface-1); --border:var(--line); --text:var(--ink);
  background:var(--surface-0);
  font-weight:360;

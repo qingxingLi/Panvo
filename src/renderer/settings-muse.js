@@ -101,7 +101,7 @@ function wireMuseSettingsPane(main, body) {
       }
       if (briefEl) {
         briefEl.textContent = summary;
-        briefEl.style.color = isReady ? '#16a34a' : '';
+        briefEl.style.color = isReady ? 'var(--ok)' : '';
       }
     }
   };
@@ -191,8 +191,10 @@ function wireMuseSettingsPane(main, body) {
         ${enabledExts.length ? `
         <div class="setgroup" style="margin-top:12px">
           <div class="setrow">
-            <span class="set-lbl">${esc(t('settings.muse.createContainer'))}<small style="display:block;font-size:11.5px;color:var(--muted);font-weight:400">${esc(t('settings.muse.createContainerHint'))}</small></span>
-            <div class="sp"></div>
+            <div class="set-lbl-col" style="min-width:0;flex:1">
+              <span class="set-lbl">${esc(t('settings.muse.createContainer'))}</span>
+              <span class="set-sub">${esc(t('settings.muse.createContainerHint'))}</span>
+            </div>
             <div class="set-ctl"><div class="gswitch ${useIso ? 'on' : ''}" id="muse-pick-iso" role="switch" aria-checked="${useIso}"><i></i></div></div>
           </div>
         </div>` : ''}
@@ -259,7 +261,7 @@ function wireMuseSettingsPane(main, body) {
     const assistantCardsHtml = assistants.map((a) => {
       const isOn = enabled && a.enabled !== false && a.installed;
       const statusText = !a.installed ? t('settings.muse.notInstalled') : (isOn ? t('settings.muse.ready') : t('settings.muse.disabled'));
-      const statusColor = !a.installed ? '#ef4444' : (isOn ? '#16a34a' : 'var(--muted)');
+      const statusColor = !a.installed ? 'var(--err)' : (isOn ? 'var(--ok)' : 'var(--muted)');
       const isoText = a.useIsolatedContainer && a.profileName
         ? `${t('settings.muse.boundContainerLabel', { name: a.profileName })}`
         : t('settings.muse.followDefault');
@@ -289,7 +291,7 @@ function wireMuseSettingsPane(main, body) {
             <button type="button" class="btn sm" data-asst-expand="${esc(a.extensionId)}">${esc(t('settings.muse.secAppearance'))} ${expanded ? '▴' : '▾'}</button>
             ${a.profileId ? `<button type="button" class="btn sm" data-asst-perms="${esc(a.profileId)}">${esc(t('settings.muse.permsBtn'))}</button>` : ''}
             <button type="button" class="btn sm" data-asst-reload="${esc(a.extensionId)}">${esc(t('settings.muse.reloadExt'))}</button>
-            <button type="button" class="btn sm" data-asst-remove="${esc(a.extensionId)}" style="color:#ef4444">${esc(t('settings.muse.removeAssistant'))}</button>
+            <button type="button" class="btn sm" data-asst-remove="${esc(a.extensionId)}" style="color:var(--err)">${esc(t('settings.muse.removeAssistant'))}</button>
           </div>
           ${expanded ? `
           <div style="margin-top:4px;padding:10px 12px;border-radius:12px;background:rgba(127,127,127,.06);border:1px solid var(--border);display:flex;flex-direction:column;gap:10px">
@@ -336,7 +338,7 @@ function wireMuseSettingsPane(main, body) {
       <div class="setgroup">
         <div class="setrow">
           <span class="set-lbl">${esc(t('settings.muse.enabled'))}</span><div class="sp"></div>
-          <div class="set-ctl" style="gap:8px">
+          <div class="set-ctl">
             <button type="button" class="btn pri sm" id="muse-act-add">+ ${esc(t('settings.muse.addAssistant'))}</button>
             <button type="button" class="btn sm" id="muse-act-copy-prompt">${esc(t('settings.muse.copyPromptBtn'))}</button>
             <div class="gswitch ${enabled ? 'on' : ''}" id="muse-opt-enabled" role="switch" aria-checked="${enabled}"><i></i></div>

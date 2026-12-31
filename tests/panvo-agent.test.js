@@ -787,7 +787,7 @@ test('Long-run stability: Enter guard while running, tool abort/timeout, old too
     rawMsgs.push({ role: 'assistant', content: null, tool_calls: [{ id: `tc_${i}`, type: 'function', function: { name: 'browser_snapshot', arguments: '{}' } }] });
     rawMsgs.push({ role: 'tool', tool_call_id: `tc_${i}`, content: `step-${i}:` + big });
   }
-  const compacted = compactMessagesForLlm(rawMsgs, { keepRecentToolResults: 4, oldToolMaxChars: 300 });
+  const compacted = compactMessagesForLlm(rawMsgs, { keepRecentToolResults: 4, compactBatchSize: 2, oldToolMaxChars: 300 });
   const toolResults = compacted.filter(m => m.role === 'tool');
   assert.equal(toolResults.length, 10);
   assert.ok(toolResults[0].content.includes('earlier tool output compacted: 4007 chars total'));
@@ -2405,16 +2405,18 @@ test('vision: summarizeToolResult extracts MCP & workspace images and orchestrat
   assert.ok(visMsg, 'orchestrator must inject synthetic multimodal user message');
   assert.ok(visMsg.content.some(p => p.type === 'image_url' && p.image_url?.url === 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='));
 
-  // compactMessagesForLlm compacts old visual messages beyond keepRecentVisualMessages
+  // compactMessagesForLlm compacts old visual messages in batches beyond keepRecentVisualMessages
   const visList = [
     { role: 'user', _syntheticToolVisual: true, content: [{ type: 'text', text: 'v1' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,1' } }] },
     { role: 'user', _syntheticToolVisual: true, content: [{ type: 'text', text: 'v2' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,2' } }] },
     { role: 'user', _syntheticToolVisual: true, content: [{ type: 'text', text: 'v3' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,3' } }] },
+    { role: 'user', _syntheticToolVisual: true, content: [{ type: 'text', text: 'v4' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,4' } }] },
   ];
-  const compacted = compactMessagesForLlm(visList, { keepRecentVisualMessages: 2 });
+  const compacted = compactMessagesForLlm(visList, { keepRecentVisualMessages: 2, visualCompactBatchSize: 2 });
   assert.equal(compacted[0].content[1].type, 'text');
-  assert.equal(compacted[1].content[1].type, 'image_url');
+  assert.equal(compacted[1].content[1].type, 'text');
   assert.equal(compacted[2].content[1].type, 'image_url');
+  assert.equal(compacted[3].content[1].type, 'image_url');
 
   // Provider vision error classification
   const visErr = classifyProviderError(400, '{"error":{"message":"This model does not support image_url inputs"}}');
@@ -2733,14 +2735,18 @@ test('agent-trace: diagnoses duplicate/ping-pong/repeated errors and orchestrato
       },
       streamImpl: async ({ messages }) => {
         seenSystemPrompt = messages[0]?.content || '';
+        const lastUser = messages[messages.length - 1];
+        seenUserPrompt = typeof lastUser?.content === 'string' ? lastUser.content : '';
         return { content: 'done', toolCalls: [] };
       },
     });
+    let seenUserPrompt = '';
     const res = await orch.runTurn({ sessionId: 's1', userMessage: 'check colab with token=secret123456' });
     assert.equal(res.ok, true);
-    assert.match(seenSystemPrompt, /\[Active AI Windows Already Open\]/);
-    assert.match(seenSystemPrompt, /winId=42/);
-    assert.doesNotMatch(seenSystemPrompt, /winId=99/);
+    assert.doesNotMatch(seenSystemPrompt, /\[Active AI Windows Already Open\]/);
+    assert.match(seenUserPrompt, /\[Active AI Windows Already Open\]/);
+    assert.match(seenUserPrompt, /winId=42/);
+    assert.doesNotMatch(seenUserPrompt, /winId=99/);
     assert.ok(capturedRun && capturedRun.status === 'done');
 
     const badRun = appendRunTrace(tmpDir, {
@@ -3092,4 +3098,192 @@ test('PDCA P0 gates: anti-lazy takeover gate, silent no-op single source of trut
 
   const changedObj = { ok: true, pageChanges: { domChanged: false, urlChanged: false, valueChanged: true } };
   assert.equal(augmentPostCheckResult('browser_type', true, JSON.stringify(changedObj), changedObj, 1), JSON.stringify(changedObj));
+});
+
+test('PDCA local v1 integration: orchestrator captures Check hard signals and injects local:* pitfalls only for local routes', async () => {
+  const { createAgentOrchestrator } = require('../src/main/panvo-agent');
+  const { createPlaybookManager } = require('../src/main/agent-playbook');
+  const { createAgentRouter } = require('../src/main/agent-router');
+
+  const pbMgr = createPlaybookManager();
+  const router = createAgentRouter({ playbookManager: pbMgr });
+  const t0 = Date.now();
+
+  // Seed a learned local:skill anti-pattern (SIZE_LIMIT)
+  pbMgr.recordAntiPatternsFromRun({
+    now: t0,
+    toolSteps: [
+      { tool: 'agent_install_skill', ok: false, error: 'Download exceeds 25 MB limit', errorCategory: 'SIZE_LIMIT' },
+      { tool: 'agent_install_skill', ok: true, args: { source: 'small-skill' } },
+    ],
+  });
+
+  // 1. Local route turn: injects [Local Tool Pitfalls (Learned)] into current user message and captures exitCode + errorCategory in Check
+  let capturedLocalSystem = '';
+  let capturedLocalUser = '';
+  let completedRec = null;
+  let turnCall = 0;
+  const orch = createAgentOrchestrator({
+    getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat', apiKey: 'sk-test-local', localExecEnabled: true }),
+    getApiKey: () => 'sk-test-local',
+    getToolDefinitions: () => [],
+    planRoute: (input) => router.planRoute(input),
+    getDomainAntiPatterns: (host, limit) => pbMgr.getAntiPatternsForHost(host, limit, t0 + 1000),
+    getLocalAntiPatterns: (domain, limit) => pbMgr.getAntiPatternsForLocal(domain, limit, t0 + 1000),
+    callMcpTool: async () => ({ content: [{ type: 'text', text: '{}' }] }),
+    callInternalTool: async (name) => {
+      if (name === 'agent_install_skill') {
+        return { ok: false, exitCode: 1, error: 'No skills matched filter [demo]' };
+      }
+      return { ok: true };
+    },
+    onRunComplete: (rec) => { completedRec = rec; },
+    streamImpl: async ({ messages }) => {
+      turnCall += 1;
+      if (turnCall === 1) {
+        capturedLocalSystem = String(messages[0]?.content || '');
+        const lastUser = messages[messages.length - 1];
+        capturedLocalUser = typeof lastUser?.content === 'string' ? lastUser.content : '';
+        return {
+          content: '',
+          toolCalls: [{ id: 'tc_loc_1', name: 'agent_install_skill', args: { source: 'demo' } }],
+        };
+      }
+      return { content: '安装失败，未找到匹配技能。', toolCalls: [] };
+    },
+  });
+
+  const localRes = await orch.runTurn({
+    sessionId: 's-loc-1',
+    userMessage: '帮我安装 demo skill',
+    historyMessages: [],
+  });
+  assert.equal(localRes.ok, true);
+  assert.equal(capturedLocalSystem.includes('[Local Tool Pitfalls (Learned)]'), false, 'dynamic local pitfalls must stay out of system prompt');
+  assert.ok(capturedLocalUser.includes('[Local Tool Pitfalls (Learned)]'), 'local route must inject learned local pitfalls into current user message');
+  assert.ok(capturedLocalUser.includes('SIZE_LIMIT'), 'local pitfall hint must match local:skill');
+  assert.equal(capturedLocalUser.includes('[Domain Pitfalls (Learned)]'), false, 'local route must not inject web domain pitfalls');
+  assert.equal(completedRec.routeChannel, 'local');
+  assert.equal(completedRec.routeDomain, 'local:skill');
+  assert.equal(completedRec.checkOutcome, 'warning', 'failed local tool must set checkOutcome to warning');
+  assert.equal(completedRec.steps[0].exitCode, 1);
+  assert.equal(completedRec.steps[0].errorCategory, 'NOT_FOUND');
+
+  // 2. Pure web turn: MUST NOT inject [Local Tool Pitfalls (Learned)]
+  let capturedWebSystem = '';
+  let capturedWebUser = '';
+  const webOrch = createAgentOrchestrator({
+    getConfig: () => ({ provider: 'deepseek', model: 'deepseek-chat', apiKey: 'sk-test-web' }),
+    getApiKey: () => 'sk-test-web',
+    getToolDefinitions: () => [],
+    planRoute: (input) => router.planRoute(input),
+    getDomainAntiPatterns: (host, limit) => pbMgr.getAntiPatternsForHost(host, limit, t0 + 1000),
+    getLocalAntiPatterns: (domain, limit) => pbMgr.getAntiPatternsForLocal(domain, limit, t0 + 1000),
+    callMcpTool: async () => ({ content: [{ type: 'text', text: '{}' }] }),
+    streamImpl: async ({ messages }) => {
+      capturedWebSystem = String(messages[0]?.content || '');
+      const lastUser = messages[messages.length - 1];
+      capturedWebUser = typeof lastUser?.content === 'string' ? lastUser.content : '';
+      return { content: '已查看页面。', toolCalls: [] };
+    },
+  });
+  await webOrch.runTurn({
+    sessionId: 's-web-1',
+    userMessage: '打开 https://example.com 点击登录按钮',
+    historyMessages: [],
+  });
+  assert.equal(capturedWebSystem.includes('[Local Tool Pitfalls (Learned)]'), false, 'pure web task must never receive local:* pitfalls in system');
+  assert.equal(capturedWebUser.includes('[Local Tool Pitfalls (Learned)]'), false, 'pure web task must never receive local:* pitfalls in user');
+});
+
+test('Prefix cache stability: stepped batch compaction preserves intermediate prefixes & multi-turn topic switch keeps byte-identical system prompt', async () => {
+  const { createAgentOrchestrator, compactMessagesForLlm } = require('../src/main/panvo-agent');
+  const { createPlaybookManager } = require('../src/main/agent-playbook');
+  const { createAgentRouter } = require('../src/main/agent-router');
+
+  // 1. Stepped batch compaction (default keepRecent=8, batchSize=8):
+  // Steps 1..15 -> 0 compacted (pure append); step 16 -> first 8 compacted; steps 17..23 -> prefix identical to step 16
+  const big = 'Z'.repeat(1200);
+  const buildChain = (n) => {
+    const arr = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'go' }];
+    for (let i = 1; i <= n; i++) {
+      arr.push({ role: 'assistant', content: null, tool_calls: [{ id: `t${i}`, type: 'function', function: { name: 'browser_snapshot', arguments: '{}' } }] });
+      arr.push({ role: 'tool', tool_call_id: `t${i}`, content: `step-${i}:${big}` });
+    }
+    return arr;
+  };
+
+  const c15 = compactMessagesForLlm(buildChain(15));
+  const t15 = c15.filter(m => m.role === 'tool');
+  assert.equal(t15.every(m => !m.content.includes('earlier tool output compacted')), true, 'steps 9..15 must not rewrite any earlier tool message');
+
+  const c16 = compactMessagesForLlm(buildChain(16));
+  const t16 = c16.filter(m => m.role === 'tool');
+  assert.equal(t16.slice(0, 8).every(m => m.content.includes('earlier tool output compacted')), true, 'step 16 must compact first batch of 8');
+  assert.equal(t16.slice(8).every(m => !m.content.includes('earlier tool output compacted')), true, 'step 16 must keep latest 8 uncompacted');
+
+  const c20 = compactMessagesForLlm(buildChain(20));
+  assert.deepEqual(c20.slice(0, c16.length), c16, 'steps 17..23 must preserve byte-identical prefix from step 16');
+
+  // Visual batch compaction: 3 visual messages -> 0 omitted; 4 -> first 2 omitted; 5 -> prefix identical to 4
+  const mkVis = (k) => ({ role: 'user', _syntheticToolVisual: true, content: [{ type: 'text', text: `v${k}` }, { type: 'image_url', image_url: { url: `data:image/png;base64,${k}` } }] });
+  const v3 = compactMessagesForLlm([mkVis(1), mkVis(2), mkVis(3)]);
+  assert.equal(v3[0].content[1].type, 'image_url', '3 visual messages must not rewrite prefix before batch size 2 is reached');
+  const v4 = compactMessagesForLlm([mkVis(1), mkVis(2), mkVis(3), mkVis(4)]);
+  assert.equal(v4[0].content[1].type, 'text');
+  assert.equal(v4[1].content[1].type, 'text');
+  assert.equal(v4[2].content[1].type, 'image_url');
+  const v5 = compactMessagesForLlm([mkVis(1), mkVis(2), mkVis(3), mkVis(4), mkVis(5)]);
+  assert.deepEqual(v5.slice(0, 4), v4, '5th visual message must keep prefix identical to 4th');
+
+  // 2. Multi-turn topic switch keeps byte-identical system prompt while injecting dynamic context into current user message
+  const pbMgr = createPlaybookManager();
+  const router = createAgentRouter({ playbookManager: pbMgr });
+  const now = Date.now();
+  pbMgr.recordAntiPatternsFromRun({
+    now,
+    toolSteps: [
+      { tool: 'agent_install_skill', ok: false, error: 'Download exceeds 25 MB limit', errorCategory: 'SIZE_LIMIT' },
+      { tool: 'agent_install_skill', ok: true, args: { source: 'ok' } },
+    ],
+  });
+
+  let activeWins = [{ winId: 1, alias: 'bili', url: 'https://www.bilibili.com', title: 'B站', ownerClientId: 'panvo_agent' }];
+  const capturedTurns = [];
+  const orch = createAgentOrchestrator({
+    getConfig: () => ({ provider: 'deepseek', model: 'deepseek-flash', memoryEnabled: false }),
+    getApiKey: () => 'sk-test-cache',
+    getSkillsText: (q) => (q.includes('skill') ? 'Skill-A: install helper' : 'Skill-B: web helper'),
+    getAiWindows: () => activeWins,
+    getToolDefinitions: () => [],
+    planRoute: (input) => router.planRoute(input),
+    getDomainAntiPatterns: (host, limit) => pbMgr.getAntiPatternsForHost(host, limit, now + 1000),
+    getLocalAntiPatterns: (domain, limit) => pbMgr.getAntiPatternsForLocal(domain, limit, now + 1000),
+    callMcpTool: async () => ({ content: [{ type: 'text', text: '{}' }] }),
+    streamImpl: async ({ messages }) => {
+      const last = messages[messages.length - 1];
+      capturedTurns.push({
+        system: String(messages[0]?.content || ''),
+        user: typeof last?.content === 'string' ? last.content : String(last?.content?.[0]?.text || ''),
+      });
+      return { content: 'ok', toolCalls: [] };
+    },
+  });
+
+  await orch.runTurn({ sessionId: 's-cache', userMessage: '帮我安装一个 skill', historyMessages: [] });
+  activeWins = [{ winId: 2, alias: 'gh', url: 'https://github.com/trending', title: 'GitHub', ownerClientId: 'panvo_agent' }];
+  await orch.runTurn({
+    sessionId: 's-cache',
+    userMessage: '打开 https://github.com/trending 看看热门项目',
+    historyMessages: [
+      { role: 'user', content: '帮我安装一个 skill' },
+      { role: 'assistant', content: 'ok' },
+    ],
+  });
+
+  assert.equal(capturedTurns.length, 2);
+  assert.equal(capturedTurns[0].system, capturedTurns[1].system, 'system prompt must remain byte-identical across topic/window/skill switches');
+  assert.ok(capturedTurns[0].user.includes('Skill-A') && capturedTurns[0].user.includes('winId=1') && capturedTurns[0].user.includes('[PDCA Route Plan]') && capturedTurns[0].user.includes('[Local Tool Pitfalls (Learned)]'));
+  assert.ok(capturedTurns[1].user.includes('Skill-B') && capturedTurns[1].user.includes('winId=2'));
+  assert.equal(capturedTurns[1].user.includes('[Local Tool Pitfalls (Learned)]'), false);
 });

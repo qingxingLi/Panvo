@@ -1560,26 +1560,16 @@ function dockFrame(now){
   const restTotal=m.padX*2+slots.reduce((a,b)=>a+b.baseWidth,0)+m.gap*Math.max(0,slots.length-1);
   let rx=innerWidth/2-restTotal/2+m.padX;
   const restCenters=slots.map(sl=>{const c=rx+sl.baseWidth/2;rx+=sl.baseWidth+m.gap;return c;});
-  if(api?.platform==='win32'){
-    const sx=restTotal>0?Math.max(1,lay.totalWidth/restTotal):1;
-    const sxSig=sx<=1.001?'':sx.toFixed(4);
-    if(dock._lastScaleX!==sxSig){
-      dock._lastScaleX=sxSig;
-      if(sxSig)dock.style.setProperty('--dock-sx',sxSig);
-      else dock.style.removeProperty('--dock-sx');
-    }
-  }else{
-    const padGrow=Math.max(0,(lay.totalWidth-restTotal)/2);
-    const padSig=padGrow<0.25?'':(m.padX+padGrow).toFixed(1);
-    if(dock._lastPadGrow!==padSig){
-      dock._lastPadGrow=padSig;
-      if(padSig){
-        dock.style.paddingLeft=padSig+'px';
-        dock.style.paddingRight=padSig+'px';
-      }else{
-        dock.style.paddingLeft=m.fitted?m.padX+'px':'';
-        dock.style.paddingRight=m.fitted?m.padX+'px':'';
-      }
+  const padGrow=Math.max(0,(lay.totalWidth-restTotal)/2);
+  const padSig=padGrow<0.25?'':(m.padX+padGrow).toFixed(1);
+  if(dock._lastPadGrow!==padSig){
+    dock._lastPadGrow=padSig;
+    if(padSig){
+      dock.style.paddingLeft=padSig+'px';
+      dock.style.paddingRight=padSig+'px';
+    }else{
+      dock.style.paddingLeft=m.fitted?m.padX+'px':'';
+      dock.style.paddingRight=m.fitted?m.padX+'px':'';
     }
   }
   let hoverIdx=-1;

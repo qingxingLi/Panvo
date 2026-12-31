@@ -423,6 +423,217 @@ function hostFromUrlSafe(rawUrl) {
   try { return new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; }
 }
 
+const LOCAL_TOOL_NAMES = new Set([
+  'agent_run_shell',
+  'agent_run_code',
+  'agent_workspace_file',
+  'agent_install_skill',
+  'agent_list_skills',
+  'agent_read_skill',
+  'agent_toggle_skill',
+  'agent_delete_skill',
+]);
+
+const KNOWN_LOCAL_CLIS = new Set([
+  'mineru', 'ffmpeg', 'ffprobe', 'yt-dlp', 'pandoc', 'sqlite3',
+  'uv', 'pip', 'pip3', 'npm', 'npx', 'pnpm', 'yarn', 'brew',
+  'git', 'docker', 'python', 'python3', 'node', 'cargo', 'jq', 'rg', 'rsync', 'tar', 'unzip',
+]);
+
+function extractCliBinaryFromCommand(command = '') {
+  const raw = String(command || '').trim();
+  if (!raw) return '';
+  // Skip leading env assignments or cd/export prefixes
+  const segments = raw.split(/(?:&&|\|\||;|\|)/);
+  for (const seg of segments) {
+    const tokens = seg.trim().split(/\s+/).filter(Boolean);
+    for (const tok of tokens) {
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) continue;
+      if (tok === 'cd' || tok === 'export') break;
+      if (tok === 'env' || tok === 'sudo' || tok === 'time' || tok === 'nohup') continue;
+      const base = tok.replace(/^["']|["']$/g, '').split('/').pop().toLowerCase();
+      if (KNOWN_LOCAL_CLIS.has(base)) return base;
+      break;
+    }
+  }
+  return '';
+}
+
+function resolveLocalScopeKey(toolName = '', args = {}) {
+  const tool = String(toolName || '').trim();
+  if (!LOCAL_TOOL_NAMES.has(tool)) return '';
+  if (tool === 'agent_run_shell') {
+    const cli = extractCliBinaryFromCommand(args?.command || '');
+    if (cli) return `local:${cli}`;
+  }
+  return `local:${tool}`;
+}
+
+function classifyLocalToolSignal(toolName = '', rawResult = null, parsedRes = null, errorText = '') {
+  const tool = String(toolName || '').trim();
+  if (!LOCAL_TOOL_NAMES.has(tool)) return null;
+  const src = (rawResult && typeof rawResult === 'object') ? rawResult : ((parsedRes && typeof parsedRes === 'object') ? parsedRes : {});
+  const exitCodeRaw = src.exitCode !== undefined ? src.exitCode : parsedRes?.exitCode;
+  const exitCode = (typeof exitCodeRaw === 'number' && Number.isFinite(exitCodeRaw)) ? exitCodeRaw : null;
+  const timedOut = Boolean(src.timedOut || parsedRes?.timedOut);
+  const spawnCode = String(src.spawnErrorCode || parsedRes?.spawnErrorCode || '').toUpperCase();
+  const msg = String(errorText || src.error || parsedRes?.error || src.stderr || parsedRes?.stderr || '').trim();
+  const failed = src.ok === false || src.isError === true || parsedRes?.ok === false || (exitCode !== null && exitCode !== 0) || timedOut || Boolean(errorText);
+
+  let errorCategory = '';
+  if (failed) {
+    if (timedOut || /\bETIMEDOUT\b|timed?\s*out|timeout/i.test(msg)) {
+      errorCategory = 'TIMEOUT';
+    } else if (/exceeds?\s+\d+\s*(?:mb|kb|gb|bytes?)\s*limit|too\s+large|maxBuffer|EFBIG|SIZE_LIMIT|file\s+size\s+limit/i.test(msg)) {
+      errorCategory = 'SIZE_LIMIT';
+    } else if (exitCode === 127 || /command\s+not\s+found|not\s+recognized\s+as\s+an\s+internal|spawn\s+\S+\s+ENOENT/i.test(msg)) {
+      errorCategory = 'COMMAND_NOT_FOUND';
+    } else if (spawnCode === 'EACCES' || spawnCode === 'EPERM' || exitCode === 126 || /\b(?:EACCES|EPERM)\b|permission\s+denied|access\s+denied|outside\s+allowed|sensitive\s+path|blocked/i.test(msg)) {
+      errorCategory = 'EACCES';
+    } else if (spawnCode === 'ENOENT' || /\bENOENT\b|no\s+such\s+file\s+or\s+directory|(?:file|directory|working\s+directory)\s+(?:not\s+found|does\s+not\s+exist)/i.test(msg)) {
+      errorCategory = 'ENOENT';
+    } else if (/no\s+skills?\s+matched|not\s+found|\b404\b|could\s+not\s+find|cannot\s+find/i.test(msg)) {
+      errorCategory = 'NOT_FOUND';
+    } else if (/is\s+required|unsupported\s+(?:language|action)|invalid\s+(?:arg|option|flag|parameter|path|json)|unknown\s+(?:option|flag|action|tool)|syntax\s*error/i.test(msg)) {
+      errorCategory = 'INVALID_ARGS';
+    } else if (exitCode !== null && exitCode !== 0) {
+      errorCategory = 'NONZERO_EXIT';
+    } else {
+      errorCategory = 'LOCAL_ERROR';
+    }
+  }
+
+  return {
+    isLocal: true,
+    ...(exitCode !== null ? { exitCode } : {}),
+    ...(timedOut ? { timedOut: true } : {}),
+    ...(errorCategory ? { errorCategory } : {}),
+  };
+}
+
+function sanitizeLocalHint(text = '') {
+  let s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  // Strip secrets / tokens
+  s = s.replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '[REDACTED]');
+  s = s.replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|panvo_[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{12,}|gho_[A-Za-z0-9]{12,})\b/g, '[REDACTED]');
+  s = s.replace(/(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|token)\s*[=:]\s*\S+/gi, '[REDACTED]');
+  // Strip absolute Unix/macOS paths, home tilde paths, and Windows paths
+  s = s.replace(/(?:~\/|\/(?:Users|home|tmp|var|etc|opt|Applications|Volumes|Library|System|private)\/[^\s"'`,;)]+)/g, '<path>');
+  s = s.replace(/[A-Za-z]:\\[^\s"'`,;)]+/g, '<path>');
+  return s.slice(0, 220);
+}
+
+function buildLocalAntiPatternHint(scopeKey, errorCategory) {
+  const scope = String(scopeKey || 'local:shell');
+  const cat = String(errorCategory || 'LOCAL_ERROR');
+  if (scope === 'local:agent_install_skill' || scope === 'local:skill') {
+    if (cat === 'SIZE_LIMIT') {
+      return sanitizeLocalHint(`For ${scope} (SIZE_LIMIT): inspect repository structure and package size first, or install a targeted skill subdirectory instead of downloading an oversized archive.`);
+    }
+    if (cat === 'NOT_FOUND') {
+      return sanitizeLocalHint(`For ${scope} (NOT_FOUND): verify the exact skill name or list available skills in the source repository before installing.`);
+    }
+  }
+  const templates = {
+    SIZE_LIMIT: `For ${scope} (SIZE_LIMIT): check target archive/file size before downloading or reading, and narrow scope to a smaller subset.`,
+    NOT_FOUND: `For ${scope} (NOT_FOUND): verify the exact target identifier or list available items before retrying.`,
+    ENOENT: `For ${scope} (ENOENT): verify target file or directory existence (list/stat) before reading, writing, or executing.`,
+    EACCES: `For ${scope} (EACCES): verify workspace folder boundaries and permissions before retrying.`,
+    COMMAND_NOT_FOUND: `For ${scope} (COMMAND_NOT_FOUND): check binary availability in PATH before invoking the CLI, or fall back to an available tool.`,
+    TIMEOUT: `For ${scope} (TIMEOUT): narrow command scope, avoid interactive/blocking operations, or split into smaller steps.`,
+    INVALID_ARGS: `For ${scope} (INVALID_ARGS): verify required parameters, supported actions, and CLI flags before retrying.`,
+    NONZERO_EXIT: `For ${scope} (NONZERO_EXIT): inspect stderr and preconditions, then adjust flags or inputs before retrying the same command.`,
+    LOCAL_ERROR: `For ${scope} (LOCAL_ERROR): verify preconditions and adjust parameters instead of repeating the same failing call.`,
+  };
+  return sanitizeLocalHint(templates[cat] || templates.LOCAL_ERROR);
+}
+
+function extractLocalAntiPatternsFromTrace(toolSteps = []) {
+  if (!Array.isArray(toolSteps) || toolSteps.length === 0) return { discovered: [], recoveredScopes: [] };
+  const statsByScope = new Map(); // scopeKey -> { okCount, failCount, categories: Map<cat, { count, recovered }> }
+
+  for (const st of toolSteps) {
+    if (!st) continue;
+    const tool = String(st.tool || st.name || '');
+    if (!LOCAL_TOOL_NAMES.has(tool)) continue;
+    const args = st.args && typeof st.args === 'object' ? st.args : {};
+    const scopeKey = resolveLocalScopeKey(tool, args);
+    if (!scopeKey) continue;
+
+    let entry = statsByScope.get(scopeKey);
+    if (!entry) {
+      entry = { tool, okCount: 0, failCount: 0, categories: new Map(), pendingFailCats: new Set() };
+      statsByScope.set(scopeKey, entry);
+    }
+
+    const failed = st.ok === false || (typeof st.exitCode === 'number' && st.exitCode !== 0);
+    if (failed) {
+      const cat = String(st.errorCategory || classifyLocalToolSignal(tool, st, null, st.error || '')?.errorCategory || 'LOCAL_ERROR');
+      entry.failCount += 1;
+      entry.pendingFailCats.add(cat);
+      const curCat = entry.categories.get(cat) || { count: 0, recovered: false };
+      curCat.count += 1;
+      entry.categories.set(cat, curCat);
+    } else {
+      entry.okCount += 1;
+      if (entry.pendingFailCats.size > 0) {
+        for (const cat of entry.pendingFailCats) {
+          const curCat = entry.categories.get(cat);
+          if (curCat) curCat.recovered = true;
+        }
+        entry.pendingFailCats.clear();
+      }
+    }
+  }
+
+  const discovered = [];
+  const recoveredScopes = [];
+
+  for (const [scopeKey, entry] of statsByScope.entries()) {
+    if (entry.failCount === 0 && entry.okCount > 0) {
+      recoveredScopes.push(scopeKey);
+      continue;
+    }
+    for (const [cat, info] of entry.categories.entries()) {
+      // Trigger when: (a) local tool hit errorCategory and then succeeded after adjustment, OR (b) repeated >= 2 hits of same errorCategory
+      if (info.recovered || info.count >= 2) {
+        discovered.push({
+          scope: 'local',
+          host: scopeKey,
+          tool: entry.tool,
+          errorCategory: cat,
+          avoidStrategy: `local:${cat}`,
+          preferStrategy: 'local:mitigated',
+          hint: buildLocalAntiPatternHint(scopeKey, cat),
+        });
+      }
+    }
+  }
+
+  return { discovered, recoveredScopes };
+}
+
+function getLocalScopeCandidates(routeDomain = '') {
+  const key = String(routeDomain || '').trim().toLowerCase();
+  if (!key || !key.startsWith('local:')) return [];
+  const sub = key.slice('local:'.length);
+  if (sub === 'skill') {
+    return ['local:skill', 'local:agent_install_skill', 'local:agent_read_skill', 'local:agent_list_skills', 'local:agent_toggle_skill', 'local:agent_delete_skill'];
+  }
+  if (sub === 'file') {
+    return ['local:file', 'local:agent_workspace_file'];
+  }
+  if (sub === 'shell') {
+    return ['local:shell', 'local:agent_run_shell', 'local:agent_run_code'];
+  }
+  if (sub.startsWith('agent_')) {
+    return [key];
+  }
+  // Specific CLI like local:ffmpeg / local:mineru -> exact match plus generic shell pitfalls
+  return [key, 'local:agent_run_shell'];
+}
+
 function extractAntiPatternsFromTrace(toolSteps = [], { fallbackHost = '', fallbackUrl = '' } = {}) {
   if (!Array.isArray(toolSteps) || toolSteps.length === 0) return { discovered: [], recoveredStrategies: [] };
   let curHost = String(fallbackHost || hostFromUrlSafe(fallbackUrl) || '').toLowerCase().replace(/^www\./, '');
@@ -553,10 +764,15 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
 
   function recordAntiPatternsFromRun({ toolSteps = [], fallbackHost = '', fallbackUrl = '', now = Date.now() } = {}) {
     const { discovered, recoveredStrategies } = extractAntiPatternsFromTrace(toolSteps, { fallbackHost, fallbackUrl });
+    const localRes = extractLocalAntiPatternsFromTrace(toolSteps);
+    const allDiscovered = [...discovered, ...localRes.discovered];
     let changed = false;
 
-    for (const item of discovered) {
-      const id = 'ap_' + crypto.createHash('sha1').update(`${item.host}|${item.avoidStrategy}|${item.preferStrategy}`).digest('hex').slice(0, 12);
+    for (const item of allDiscovered) {
+      const idSource = item.scope === 'local'
+        ? `${item.host}|${item.errorCategory}`
+        : `${item.host}|${item.avoidStrategy}|${item.preferStrategy}`;
+      const id = 'ap_' + crypto.createHash('sha1').update(idSource).digest('hex').slice(0, 12);
       const existing = antiPatterns.find((ap) => ap.id === id);
       if (existing) {
         existing.hits = Math.min(20, (existing.hits || 0) + 1);
@@ -565,6 +781,7 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
       } else {
         antiPatterns.push({
           id,
+          ...(item.scope === 'local' ? { scope: 'local', tool: item.tool, errorCategory: item.errorCategory } : {}),
           host: item.host,
           avoidStrategy: item.avoidStrategy,
           preferStrategy: item.preferStrategy,
@@ -577,10 +794,20 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
       changed = true;
     }
 
-    // Auto-decay obsolete pitfalls when the previously-avoided strategy now succeeds cleanly on that host
+    // Auto-decay obsolete web pitfalls when the previously-avoided strategy now succeeds cleanly on that host
     for (const rec of recoveredStrategies) {
       for (const ap of antiPatterns) {
-        if (ap.host === rec.host && ap.avoidStrategy === rec.strategy) {
+        if (ap.scope !== 'local' && ap.host === rec.host && ap.avoidStrategy === rec.strategy) {
+          ap.hits = (ap.hits || 1) - 1;
+          changed = true;
+        }
+      }
+    }
+
+    // Auto-decay obsolete local pitfalls when that local:<tool|cli> scope succeeds cleanly with zero failures
+    for (const scopeKey of localRes.recoveredScopes) {
+      for (const ap of antiPatterns) {
+        if ((ap.scope === 'local' || String(ap.host || '').startsWith('local:')) && ap.host === scopeKey) {
           ap.hits = (ap.hits || 1) - 1;
           changed = true;
         }
@@ -591,15 +818,30 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
       pruneAntiPatterns(now);
       persist();
     }
-    return { added: discovered.length, total: antiPatterns.length };
+    return { added: allDiscovered.length, total: antiPatterns.length };
   }
 
   function getAntiPatternsForHost(host, limit = 3, now = Date.now()) {
     const target = String(host || '').trim().toLowerCase().replace(/^www\./, '');
-    if (!target) return [];
+    if (!target || target.startsWith('local:')) return [];
     pruneAntiPatterns(now);
-    const matched = antiPatterns.filter((ap) => ap.host === target || target.endsWith('.' + ap.host));
+    const matched = antiPatterns.filter((ap) => ap.scope !== 'local' && !String(ap.host || '').startsWith('local:') && (ap.host === target || target.endsWith('.' + ap.host)));
     matched.sort((a, b) => (b.hits - a.hits) || ((b.lastSeenAt || 0) - (a.lastSeenAt || 0)));
+    return matched.slice(0, Math.max(1, Math.min(5, Number(limit) || 3)));
+  }
+
+  function getAntiPatternsForLocal(routeDomain = '', limit = 3, now = Date.now()) {
+    const candidates = getLocalScopeCandidates(routeDomain);
+    if (!candidates.length) return [];
+    pruneAntiPatterns(now);
+    const candidateSet = new Set(candidates);
+    const exactKey = candidates[0];
+    const matched = antiPatterns.filter((ap) => (ap.scope === 'local' || String(ap.host || '').startsWith('local:')) && candidateSet.has(String(ap.host || '').toLowerCase()));
+    matched.sort((a, b) => {
+      const aExact = String(a.host || '').toLowerCase() === exactKey ? 1 : 0;
+      const bExact = String(b.host || '').toLowerCase() === exactKey ? 1 : 0;
+      return (bExact - aExact) || (b.hits - a.hits) || ((b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+    });
     return matched.slice(0, Math.max(1, Math.min(5, Number(limit) || 3)));
   }
 
@@ -976,6 +1218,7 @@ function createPlaybookManager({ filePath = null, maxPlaybooks = MAX_PLAYBOOKS }
     replayPlaybook,
     recordAntiPatternsFromRun,
     getAntiPatternsForHost,
+    getAntiPatternsForLocal,
     listAntiPatterns,
     distillStepsFromTrace,
     persist,
@@ -994,6 +1237,11 @@ module.exports = {
   extractPreFlightExpectations,
   evaluatePreFlightAlignment,
   extractAntiPatternsFromTrace,
+  extractLocalAntiPatternsFromTrace,
+  classifyLocalToolSignal,
+  resolveLocalScopeKey,
+  sanitizeLocalHint,
+  LOCAL_TOOL_NAMES,
   computeStepFingerprint,
   distillStepsFromTrace,
   createPlaybookManager,

@@ -88,6 +88,74 @@ const HIGH_RISK_RE = /(?:pay|payment|checkout|purchase|buy\s+now|place\s+order|d
 const LOW_COMPLEXITY_RE = /(?:read|extract|list|summarize|summary|check|inspect|get\s+title|open|search|look\s+up|find|查看|读取|提取|总结|汇总|打开|搜索|查一下|看看)/i;
 const MULTI_STEP_RE = /(?:fill|form|login|sign\s+in|upload|download|iframe|table|spreadsheet|batch|book|schedule|order|填写|表单|登录|上传|下载|批量|表格|预订|预约)/i;
 
+const STRONG_WEB_INTENT_RE = /(?:打开网页|访问网页|打开网站|浏览网页|网页弹窗|页面弹窗|网页里|页面里|点击按钮|填写表单|网页登录|登录网站|抓取网页|截图网页|open\s+(?:the\s+)?(?:url|page|webpage|website|site|tab)|click\s+(?:on|the)|fill\s+(?:in|out)?\s*(?:the\s+)?form|navigate\s+to|browse\s+to|take\s+a?\s*screenshot|scrape\s+(?:the\s+)?(?:page|site))/i;
+const URL_WITH_WEB_ACTION_RE = /(?:打开|访问|浏览|点击|填写|登录|提交|抓取|截图|看看|查看|检查|搜索|open|visit|browse|click|fill|login|submit|scrape|screenshot|navigate|inspect|check)/i;
+const LOCAL_SKILL_INTENT_RE = /(?:(?:安装|卸载|删除|更新|查看|列出|检查|审计|启用|禁用|管理|装|卸)\s*[\s\S]{0,16}(?:skill|技能)|(?:skill|技能)\s*[\s\S]{0,16}(?:安装|卸载|删除|更新|列表|审计|安全|隐患|启用|禁用|管理)|(?:install|uninstall|remove|list|audit|check|inspect|enable|disable|read)\s+(?:a\s+|the\s+|installed\s+)?skills?\b|agent_(?:install|list|read|toggle|delete)_skill)/i;
+const LOCAL_CLI_BINARIES = [
+  'mineru', 'ffmpeg', 'ffprobe', 'yt-dlp', 'pandoc', 'sqlite3',
+  'uv', 'pip', 'pip3', 'npm', 'npx', 'pnpm', 'yarn', 'brew',
+  'git', 'docker', 'python', 'python3', 'node', 'cargo', 'jq', 'rg', 'rsync', 'tar', 'unzip',
+];
+const LOCAL_CLI_RE = new RegExp(`(?:^|[\\s\`"'(\\[/])(${LOCAL_CLI_BINARIES.map((b) => b.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')).join('|')})(?=$|[\\s\`"')\\].,;:/?!])`, 'i');
+const LOCAL_PATH_RE = /(?:(?:^|[\s"'`(])(?:~\/|\/(?:Users|home|tmp|var|etc|opt|Applications|Volumes)\/[^\s"'`)]+)|(?:^|[\s"'`(])[A-Za-z]:\\[^\s"'`)]+)/;
+const LOCAL_FILE_INTENT_RE = /(?:本地文件|本地目录|工作区文件|读取文件|写入文件|修改文件|列出目录|查看目录|文件夹里|文件目录|workspace\s+file|local\s+file|read\s+(?:the\s+)?file|write\s+(?:to\s+)?(?:the\s+)?file|list\s+(?:the\s+)?(?:dir|directory|folder)|agent_workspace_file)/i;
+const LOCAL_SHELL_INTENT_RE = /(?:运行命令|执行命令|跑个命令|终端命令|命令行|终端里|执行脚本|运行脚本|运行代码|本地服务|后台常驻|查看进程|端口占用|run\s+(?:a\s+|the\s+)?(?:shell|command|script|code)|execute\s+(?:shell|command|script)|\b(?:bash|zsh|shell|terminal|lsof|ps\s+aux|launchctl|systemctl)\b|agent_run_(?:shell|code))/i;
+
+function classifyLocalRoute(userPrompt = '') {
+  const prompt = String(userPrompt || '').trim();
+  if (!prompt) return null;
+
+  // Skill management explicitly takes precedence even if a repo URL is mentioned (e.g. "install skill from https://github.com/...")
+  if (LOCAL_SKILL_INTENT_RE.test(prompt)) {
+    return {
+      channel: 'local',
+      domain: 'local:skill',
+      targetRef: 'local:skill',
+      targetName: 'Local Skill Manager',
+    };
+  }
+
+  // Guard: never misclassify explicit web automation tasks as local
+  const promptUrls = extractUrlsFromPrompt(prompt);
+  if (promptUrls.length > 0 && (STRONG_WEB_INTENT_RE.test(prompt) || URL_WITH_WEB_ACTION_RE.test(prompt))) {
+    return null;
+  }
+  if (STRONG_WEB_INTENT_RE.test(prompt)) {
+    return null;
+  }
+
+  const cliMatch = prompt.match(LOCAL_CLI_RE);
+  if (cliMatch && cliMatch[1]) {
+    const cliName = cliMatch[1].toLowerCase();
+    return {
+      channel: 'local',
+      domain: `local:${cliName}`,
+      targetRef: `local:${cliName}`,
+      targetName: `Local CLI (${cliName})`,
+    };
+  }
+
+  if (LOCAL_PATH_RE.test(prompt) || LOCAL_FILE_INTENT_RE.test(prompt)) {
+    return {
+      channel: 'local',
+      domain: 'local:file',
+      targetRef: 'local:file',
+      targetName: 'Local Workspace Files',
+    };
+  }
+
+  if (LOCAL_SHELL_INTENT_RE.test(prompt)) {
+    return {
+      channel: 'local',
+      domain: 'local:shell',
+      targetRef: 'local:shell',
+      targetName: 'Local Shell & Code',
+    };
+  }
+
+  return null;
+}
+
 function extractHost(rawUrl) {
   try {
     return new URL(String(rawUrl || '')).hostname.toLowerCase().replace(/^www\./, '');
@@ -250,6 +318,25 @@ function createAgentRouter({
     const targetUrl = resolveTargetUrl(userPrompt, activeUrl, activeWindows);
     const domain = extractHost(targetUrl);
 
+    // Explicit local skill management (e.g. "install skill from https://github.com/...") must not be hijacked by a web Playbook on that host
+    const preLocal = LOCAL_SKILL_INTENT_RE.test(String(userPrompt || '').trim()) ? classifyLocalRoute(userPrompt) : null;
+    if (preLocal) {
+      const { complexity, silent } = scoreTaskComplexity({ userPrompt });
+      return {
+        routeId,
+        channel: 'local',
+        targetRef: preLocal.targetRef,
+        targetName: preLocal.targetName,
+        domain: preLocal.domain,
+        complexity,
+        authState: 'ready',
+        estimatedCost: 'free',
+        silent,
+        planLatencyMs: Math.max(0, Date.now() - t0),
+        fallbackChannel: 'web_builtin',
+      };
+    }
+
     // L1: Local verified Playbook (< 20ms, zero network)
     if (playbookManager && typeof playbookManager.findL1Candidate === 'function') {
       const l1 = playbookManager.findL1Candidate(targetUrl, userPrompt);
@@ -332,6 +419,25 @@ function createAgentRouter({
           fallbackChannel: 'web_builtin',
         };
       }
+    }
+
+    // Local tool channel (explicit local CLI / Skill / File / Shell intent, after L1 & L2)
+    const localCandidate = classifyLocalRoute(userPrompt);
+    if (localCandidate) {
+      const { complexity, silent } = scoreTaskComplexity({ userPrompt });
+      return {
+        routeId,
+        channel: 'local',
+        targetRef: localCandidate.targetRef,
+        targetName: localCandidate.targetName,
+        domain: localCandidate.domain,
+        complexity,
+        authState: 'ready',
+        estimatedCost: 'free',
+        silent,
+        planLatencyMs: Math.max(0, Date.now() - t0),
+        fallbackChannel: 'web_builtin',
+      };
     }
 
     // L3: Built-in Panvo Web automation fallback
@@ -424,6 +530,7 @@ module.exports = {
   DEFAULT_EXTERNAL_CHANNELS,
   buildExternalChannelsFromSkills,
   extractUrlsFromPrompt,
+  classifyLocalRoute,
   scoreTaskComplexity,
   createAgentRouter,
 };

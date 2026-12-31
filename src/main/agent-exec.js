@@ -986,11 +986,12 @@ function createAgentExecManager(deps = {}) {
       }
     }
 
-    // 2. Classify risk & check session grant
+    // 2. Classify risk & check session grant / container allow policy
     const riskInfo = classifyToolCallRisk(toolName, args);
     const sessionId = ctx.sessionId || '';
-    const autoGranted = riskInfo.allowSession && hasSessionGrant(sessionId, riskInfo.category);
-    let approvalDecision = autoGranted ? 'auto_session' : '';
+    const policyAllow = ctx.autoApprovePolicy === 'allow';
+    const autoGranted = riskInfo.allowSession && (policyAllow || hasSessionGrant(sessionId, riskInfo.category));
+    let approvalDecision = autoGranted ? (policyAllow ? 'auto_allow' : 'auto_session') : '';
 
     if (!autoGranted) {
       const resolvedCwd = args.cwd ? expandHome(args.cwd) : normalizedAllowed[0];
@@ -1060,6 +1061,7 @@ function createAgentExecManager(deps = {}) {
 
   return {
     executeTool,
+    requestApproval,
     resolveApproval,
     cancelPendingForRun,
     cancelAllPending,
