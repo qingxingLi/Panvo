@@ -1006,8 +1006,9 @@ test('Regression 16: AI window expand/collapse animations freeze overlapped fore
   // Top-left PiP-sized HUD flash guard: setAiWindowMode must apply bounds + zoom BEFORE mounting HUD,
   // and muse-hud must hide normal-mode HUD until viewport resize commits.
   const mcpSrc = fs.readFileSync(path.join(__dirname, '../src/main/mcp.js'), 'utf8');
-  const setModeStart = mcpSrc.indexOf('function setAiWindowMode(');
-  const setModeBlock = mcpSrc.slice(setModeStart, mcpSrc.indexOf("emitToRenderer({ type: 'ai-window-mode'", setModeStart));
+  const mcpLifecycleSrc = fs.readFileSync(path.join(__dirname, '../src/main/mcp-window-lifecycle.js'), 'utf8');
+  const setModeStart = mcpLifecycleSrc.indexOf('function setAiWindowMode(');
+  const setModeBlock = mcpLifecycleSrc.slice(setModeStart, mcpLifecycleSrc.indexOf("emitToRenderer({ type: 'ai-window-mode'", setModeStart));
   const setBoundsIdx = setModeBlock.indexOf('t.view.setBounds(nb)');
   const setZoomIdx = setModeBlock.indexOf('wc.setZoomFactor(targetZoom)');
   const showHudIdx = setModeBlock.indexOf('showMuseHud(hudCtx, t,');
@@ -1108,7 +1109,8 @@ test('Regression 18: AI HUD takeover remains functional after capturePage race, 
   assert.ok(surfSrc.includes("profileId: t.profileId || '',"), 'snapshotActiveAiWindows must persist profileId');
 
   const mcpSrc = fs.readFileSync(path.join(__dirname, '../src/main/mcp.js'), 'utf8');
-  assert.ok(mcpSrc.includes("profileId: t.profileId || '',"), 'persistSavedAiWindows must persist profileId');
+  const mcpLifecycleSrc = fs.readFileSync(path.join(__dirname, '../src/main/mcp-window-lifecycle.js'), 'utf8');
+  assert.ok(mcpLifecycleSrc.includes("profileId: t.profileId || '',"), 'persistSavedAiWindows must persist profileId');
   assert.ok(mcpSrc.includes("createWin(targetUrl, null, null, false, item.profileId || '',"), 'restored AI windows must pass saved profileId to createWin');
   assert.ok((mcpSrc.match(/ownerClientId/g) || []).length >= 4, 'ai-window-opened events must preserve ownerClientId');
 });
