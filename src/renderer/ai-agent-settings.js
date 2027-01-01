@@ -1791,13 +1791,10 @@
     if (pSel) {
       pSel.onchange = async () => {
         const id = pSel.value;
-        const preset = agentPresets.find(x => x.id === id);
-        const patch = { provider: id };
-        if (preset?.baseUrl) patch.baseUrl = preset.baseUrl;
-        else if (id === 'custom') patch.baseUrl = '';
-        if (preset?.defaultModel) patch.model = preset.defaultModel;
         liveModels = null;
-        const saved = await saveAgentPatch(patch, true);
+        const resEl = main.querySelector('#ag-cfg-testres');
+        if (resEl) { resEl.style.color = ''; resEl.textContent = ''; }
+        const saved = await saveAgentPatch({ provider: id }, true);
         if (saved?.ok && saved.config && (saved.config.hasApiKey || saved.config.keyRequired === false)) {
           loadLiveModels(saved.config);
         }
@@ -1961,7 +1958,7 @@
       saveAgentPatch({ autoAttachPage: !lastAgentCfg?.autoAttachPage }, true);
     });
     main.querySelector('#ag-cfg-local-perms-row')?.addEventListener('click', () => {
-      if (typeof aiPermProfileId !== 'undefined') aiPermProfileId = 'ai_panvo_agent';
+      if (typeof aiPermProfileId !== 'undefined') aiPermProfileId = 'ai_default';
       setSubPage = 'privacy-ai-perms';
       if (typeof switchSettingsTab === 'function') switchSettingsTab(body, 'privacy', true);
     });

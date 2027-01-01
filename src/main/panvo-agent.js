@@ -10,7 +10,7 @@
  * - All browser actions go exclusively through Panvo MCP (`mcpManager.handleToolCall`).
  * - Never uses chrome.debugger, never injects scripts into personal windows, never bypasses
  *   3-state tool permissions (allow / ask / off) or eval confirmation popups.
- * - Operates strictly inside its own AI isolated container (`ai_panvo_agent`).
+ * - Operates strictly inside the default AI isolated container (`ai_default`).
  * - Personal window content is invisible unless explicitly shared via single-shot `feedCurrentPage`.
  */
 
@@ -47,8 +47,8 @@ const { createAgentRouter, DEFAULT_EXTERNAL_CHANNELS, buildExternalChannelsFromS
 const { createExternalMcpManager, isMutatingExternalToolName, scrubSecretsFromString } = require('./agent-mcp-client');
 
 const AGENT_CLIENT_ID = 'panvo_agent';
-const AGENT_PROFILE_ID = 'ai_panvo_agent';
-const AGENT_PARTITION = 'persist:cayo_prof_ai_panvo_agent';
+const AGENT_PROFILE_ID = 'ai_default';
+const AGENT_PARTITION = 'persist:cayo_ai_agent';
 const AGENT_COLOR = '#6366f1';
 const MAX_STORED_SESSIONS = 50;
 const AGENT_TO_CONTAINER_LOCAL_TOOL = {
@@ -1458,15 +1458,15 @@ function initPanvoAgent(ctx) {
   function ensureAgentProfile() {
     if (!ctx.store) return AGENT_PROFILE_ID;
     if (!Array.isArray(ctx.store.profiles)) ctx.store.profiles = [];
-    if (!ctx.store.profiles.some(p => p && p.id === AGENT_PROFILE_ID)) {
+    if (!ctx.store.profiles.some(p => p && (p.id === AGENT_PROFILE_ID || p.partition === AGENT_PARTITION))) {
       ctx.store.profiles.push({
         id: AGENT_PROFILE_ID,
-        name: getRawAgentConfig().assistantName || 'Panvo AI',
-        color: AGENT_COLOR,
+        name: 'AI 默认容器',
+        color: '#0074e8',
         kind: 'ai',
         avatar: 'preset:ai',
         partition: AGENT_PARTITION,
-        ownerClientId: AGENT_CLIENT_ID,
+        ownerClientId: 'default',
       });
       try { ctx.saveStore?.(); } catch {}
     }
@@ -2316,10 +2316,33 @@ function initPanvoAgent(ctx) {
     const next = {
       ...cur,
       providerKeys: { ...(cur.providerKeys || {}) },
+      providerConfigs: { ...(cur.providerConfigs || {}) },
       voiceCloudKeys: { ...(cur.voiceCloudKeys || {}) },
+      voiceCloudConfigs: { ...(cur.voiceCloudConfigs || {}) },
     };
+    if (PROVIDER_PRESETS[cur.provider]) {
+      next.providerConfigs[cur.provider] = {
+        baseUrl: cur.baseUrl,
+        model: cur.model,
+      };
+    }
+    if (VOICE_CLOUD_PRESETS[cur.voiceCloudProvider]) {
+      next.voiceCloudConfigs[cur.voiceCloudProvider] = {
+        baseUrl: cur.voiceCloudBaseUrl,
+        model: cur.voiceCloudModel,
+        voiceId: cur.voiceCloudVoiceId,
+      };
+    }
     if (typeof patch.provider === 'string' && patch.provider !== cur.provider) {
-      next.provider = patch.provider;
+      if (PROVIDER_PRESETS[patch.provider]) {
+        const nextPreset = PROVIDER_PRESETS[patch.provider];
+        const savedProvCfg = next.providerConfigs[patch.provider];
+        next.provider = patch.provider;
+        next.baseUrl = savedProvCfg?.baseUrl !== undefined ? savedProvCfg.baseUrl : nextPreset.baseUrl;
+        next.model = savedProvCfg?.model || nextPreset.defaultModel;
+      } else {
+        next.provider = patch.provider;
+      }
       next.encryptedApiKey = '';
       next.keyHint = '';
     } else if (typeof patch.provider === 'string') {
@@ -2327,6 +2350,12 @@ function initPanvoAgent(ctx) {
     }
     if (typeof patch.baseUrl === 'string') next.baseUrl = patch.baseUrl;
     if (typeof patch.model === 'string') next.model = patch.model;
+    if (PROVIDER_PRESETS[next.provider]) {
+      next.providerConfigs[next.provider] = {
+        baseUrl: next.baseUrl,
+        model: next.model,
+      };
+    }
     if (patch.temperature !== undefined) next.temperature = patch.temperature;
     if (typeof patch.shortcut === 'string') next.shortcut = patch.shortcut;
     if (typeof patch.assistantName === 'string') next.assistantName = patch.assistantName;
@@ -2355,10 +2384,11 @@ function initPanvoAgent(ctx) {
     if (typeof patch.voiceCloudProvider === 'string' && patch.voiceCloudProvider !== cur.voiceCloudProvider) {
       if (VOICE_CLOUD_PRESETS[patch.voiceCloudProvider]) {
         const vp = voiceTtsManager.getCloudPreset(patch.voiceCloudProvider);
+        const savedVcCfg = next.voiceCloudConfigs[vp.id];
         next.voiceCloudProvider = vp.id;
-        next.voiceCloudBaseUrl = vp.baseUrl;
-        next.voiceCloudModel = vp.defaultModel;
-        next.voiceCloudVoiceId = vp.defaultVoiceId;
+        next.voiceCloudBaseUrl = savedVcCfg?.baseUrl || vp.baseUrl;
+        next.voiceCloudModel = savedVcCfg?.model || vp.defaultModel;
+        next.voiceCloudVoiceId = savedVcCfg?.voiceId !== undefined ? savedVcCfg.voiceId : vp.defaultVoiceId;
       }
     } else if (typeof patch.voiceCloudProvider === 'string') {
       next.voiceCloudProvider = patch.voiceCloudProvider;
@@ -2366,6 +2396,13 @@ function initPanvoAgent(ctx) {
     if (typeof patch.voiceCloudBaseUrl === 'string') next.voiceCloudBaseUrl = patch.voiceCloudBaseUrl;
     if (typeof patch.voiceCloudModel === 'string') next.voiceCloudModel = patch.voiceCloudModel;
     if (typeof patch.voiceCloudVoiceId === 'string') next.voiceCloudVoiceId = patch.voiceCloudVoiceId;
+    if (VOICE_CLOUD_PRESETS[next.voiceCloudProvider]) {
+      next.voiceCloudConfigs[next.voiceCloudProvider] = {
+        baseUrl: next.voiceCloudBaseUrl,
+        model: next.voiceCloudModel,
+        voiceId: next.voiceCloudVoiceId,
+      };
+    }
     if (typeof patch.voiceCloudApiKey === 'string' && patch.voiceCloudApiKey.trim()) {
       const venc = encryptApiKey(patch.voiceCloudApiKey.trim(), safeStorage);
       if (!venc.ok) return { ok: false, errorCode: venc.errorCode, error: venc.error };
@@ -3320,6 +3357,7 @@ function initPanvoAgent(ctx) {
             mcpType: payload.type,
             approvalId: payload.id || '',
             winId: payload.winId ?? null,
+            host: String(payload.host || '').trim(),
             toolName: payload.toolName || '',
             label: payload.label || payload.summary || '',
             reason: payload.reason || payload.detail || '',
@@ -3360,6 +3398,24 @@ function enableVoiceFromLlmConfig(curRaw = {}, getVoicePreset = null) {
   }
   const vp = (typeof getVoicePreset === 'function' ? getVoicePreset(targetVoiceProvider) : null)
     || VOICE_CLOUD_PRESETS[targetVoiceProvider];
+  const nextVoiceCloudConfigs = { ...(cur.voiceCloudConfigs || {}) };
+  if (VOICE_CLOUD_PRESETS[cur.voiceCloudProvider]) {
+    nextVoiceCloudConfigs[cur.voiceCloudProvider] = {
+      baseUrl: cur.voiceCloudBaseUrl,
+      model: cur.voiceCloudModel,
+      voiceId: cur.voiceCloudVoiceId,
+    };
+  }
+  const targetVcId = vp.id || targetVoiceProvider;
+  const savedTargetVc = nextVoiceCloudConfigs[targetVcId];
+  const nextVoiceCloudBaseUrl = savedTargetVc?.baseUrl || vp.baseUrl;
+  const nextVoiceCloudModel = savedTargetVc?.model || vp.defaultModel;
+  const nextVoiceCloudVoiceId = savedTargetVc?.voiceId !== undefined ? savedTargetVc.voiceId : vp.defaultVoiceId;
+  nextVoiceCloudConfigs[targetVcId] = {
+    baseUrl: nextVoiceCloudBaseUrl,
+    model: nextVoiceCloudModel,
+    voiceId: nextVoiceCloudVoiceId,
+  };
   const nextConfig = normalizeAgentConfig({
     ...cur,
     providerKeys: { ...(cur.providerKeys || {}) },
@@ -3370,11 +3426,12 @@ function enableVoiceFromLlmConfig(curRaw = {}, getVoicePreset = null) {
         keyHint: srcKey.keyHint || '',
       },
     },
+    voiceCloudConfigs: nextVoiceCloudConfigs,
     voiceMode: 'cloud',
-    voiceCloudProvider: vp.id || targetVoiceProvider,
-    voiceCloudBaseUrl: vp.baseUrl,
-    voiceCloudModel: vp.defaultModel,
-    voiceCloudVoiceId: vp.defaultVoiceId,
+    voiceCloudProvider: targetVcId,
+    voiceCloudBaseUrl: nextVoiceCloudBaseUrl,
+    voiceCloudModel: nextVoiceCloudModel,
+    voiceCloudVoiceId: nextVoiceCloudVoiceId,
     voiceAutoSpeak: true,
   });
   return {

@@ -3287,3 +3287,168 @@ test('Prefix cache stability: stepped batch compaction preserves intermediate pr
   assert.ok(capturedTurns[1].user.includes('Skill-B') && capturedTurns[1].user.includes('winId=2'));
   assert.equal(capturedTurns[1].user.includes('[Local Tool Pitfalls (Learned)]'), false);
 });
+
+test('per-provider config persistence: switching LLM and cloud voice providers preserves baseUrl, model, and voiceId', () => {
+  const electron = require('electron');
+  const prevIpcMain = electron.ipcMain;
+  const prevSafeStorage = electron.safeStorage;
+  const prevAppGetPath = electron.app?.getPath;
+  const handlers = new Map();
+  const panvoAgentPath = require.resolve('../src/main/panvo-agent');
+  const agentOrbPath = require.resolve('../src/main/agent-orb');
+  const prevCached = require.cache[panvoAgentPath];
+  const prevOrbCached = require.cache[agentOrbPath];
+  try {
+    electron.ipcMain = {
+      handle: (ch, fn) => handlers.set(ch, fn),
+      on: () => {},
+    };
+    electron.safeStorage = {
+      isEncryptionAvailable: () => true,
+      encryptString: (s) => Buffer.from(`ENC::${s}`, 'utf8'),
+      decryptString: (b) => Buffer.from(b).toString('utf8').replace(/^ENC::/, ''),
+    };
+    if (electron.app) electron.app.getPath = () => '';
+    delete require.cache[agentOrbPath];
+    delete require.cache[panvoAgentPath];
+    const { initPanvoAgent, enableVoiceFromLlmConfig } = require('../src/main/panvo-agent');
+    const { normalizeAgentConfig, toPublicAgentConfig } = require('../src/main/agent-providers');
+    const mockStore = { settings: {} };
+    initPanvoAgent({
+      store: mockStore,
+      saveStore: () => {},
+      assertMainSender: () => {},
+    });
+
+    const saveCfg = handlers.get('agent:save-config');
+    assert.equal(typeof saveCfg, 'function');
+
+    // 1. Configure Custom LLM provider with custom baseUrl, model, and API key
+    let res = saveCfg({}, { provider: 'custom' });
+    assert.equal(res.ok, true);
+    assert.equal(res.config.provider, 'custom');
+    assert.equal(res.config.baseUrl, '');
+
+    res = saveCfg({}, {
+      baseUrl: 'https://my-gateway.example.com/v1/',
+      model: 'deepseek-v4.1-flash',
+      apiKey: 'ak_custom_12345678',
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.config.baseUrl, 'https://my-gateway.example.com/v1');
+    assert.equal(res.config.model, 'deepseek-v4.1-flash');
+    assert.equal(res.config.hasApiKey, true);
+
+    // 2. Switch to DeepSeek and choose non-default model + custom proxy URL
+    res = saveCfg({}, { provider: 'deepseek' });
+    assert.equal(res.config.provider, 'deepseek');
+    assert.equal(res.config.baseUrl, 'https://api.deepseek.com/v1');
+    assert.equal(res.config.model, 'deepseek-chat');
+
+    res = saveCfg({}, { baseUrl: 'https://ds-proxy.example.com/v1', model: 'deepseek-reasoner' });
+    assert.equal(res.config.baseUrl, 'https://ds-proxy.example.com/v1');
+    assert.equal(res.config.model, 'deepseek-reasoner');
+
+    // 3. Switch to Ollama and customize endpoint + model
+    res = saveCfg({}, { provider: 'ollama' });
+    assert.equal(res.config.provider, 'ollama');
+    assert.equal(res.config.baseUrl, 'http://127.0.0.1:11434/v1');
+    res = saveCfg({}, { baseUrl: 'http://192.168.1.50:11434/v1', model: 'llama3.3:70b' });
+    assert.equal(res.config.baseUrl, 'http://192.168.1.50:11434/v1');
+    assert.equal(res.config.model, 'llama3.3:70b');
+
+    // 4. Switch back to Custom -> must restore baseUrl, model, and API key
+    res = saveCfg({}, { provider: 'custom' });
+    assert.equal(res.config.provider, 'custom');
+    assert.equal(res.config.baseUrl, 'https://my-gateway.example.com/v1');
+    assert.equal(res.config.model, 'deepseek-v4.1-flash');
+    assert.equal(res.config.hasApiKey, true);
+
+    // 5. Switch back to DeepSeek and Ollama -> each must restore its own saved baseUrl & model
+    res = saveCfg({}, { provider: 'deepseek' });
+    assert.equal(res.config.baseUrl, 'https://ds-proxy.example.com/v1');
+    assert.equal(res.config.model, 'deepseek-reasoner');
+
+    res = saveCfg({}, { provider: 'ollama' });
+    assert.equal(res.config.baseUrl, 'http://192.168.1.50:11434/v1');
+    assert.equal(res.config.model, 'llama3.3:70b');
+
+    // 6. Cloud Voice providers: customize Fish and Doubao, switch back and forth
+    res = saveCfg({}, {
+      voiceCloudProvider: 'fish',
+      voiceCloudBaseUrl: 'https://fish-proxy.example.com',
+      voiceCloudModel: 's3-pro',
+      voiceCloudVoiceId: 'custom-fish-voice-001',
+    });
+    assert.equal(res.config.voiceCloudProvider, 'fish');
+    assert.equal(res.config.voiceCloudBaseUrl, 'https://fish-proxy.example.com');
+    assert.equal(res.config.voiceCloudModel, 's3-pro');
+    assert.equal(res.config.voiceCloudVoiceId, 'custom-fish-voice-001');
+
+    res = saveCfg({}, { voiceCloudProvider: 'doubao' });
+    assert.equal(res.config.voiceCloudProvider, 'doubao');
+    res = saveCfg({}, {
+      voiceCloudBaseUrl: 'https://openspeech.bytedance.com',
+      voiceCloudModel: 'doubao-seed-tts-2.0',
+      voiceCloudVoiceId: 'zh_female_vv_uranus_bigtts',
+    });
+    assert.equal(res.config.voiceCloudModel, 'doubao-seed-tts-2.0');
+
+    res = saveCfg({}, { voiceCloudProvider: 'fish' });
+    assert.equal(res.config.voiceCloudBaseUrl, 'https://fish-proxy.example.com');
+    assert.equal(res.config.voiceCloudModel, 's3-pro');
+    assert.equal(res.config.voiceCloudVoiceId, 'custom-fish-voice-001');
+
+    res = saveCfg({}, { voiceCloudProvider: 'doubao' });
+    assert.equal(res.config.voiceCloudBaseUrl, 'https://openspeech.bytedance.com');
+    assert.equal(res.config.voiceCloudModel, 'doubao-seed-tts-2.0');
+    assert.equal(res.config.voiceCloudVoiceId, 'zh_female_vv_uranus_bigtts');
+
+    // 7. Public config does not expose internal per-provider maps
+    const pub = toPublicAgentConfig(normalizeAgentConfig(mockStore.settings.panvoAgent));
+    assert.equal(pub.providerConfigs, undefined);
+    assert.equal(pub.voiceCloudConfigs, undefined);
+
+    // 8. enableVoiceFromLlmConfig preserves existing voiceCloudConfigs and restores saved target config
+    const enabledRes = enableVoiceFromLlmConfig({
+      provider: 'minimax',
+      providerKeys: { minimax: { encryptedApiKey: 'enc:v1:FAKE_MM', keyHint: 'sk-m***1234' } },
+      voiceCloudProvider: 'fish',
+      voiceCloudBaseUrl: 'https://fish-proxy.example.com',
+      voiceCloudModel: 's3-pro',
+      voiceCloudVoiceId: 'custom-fish-voice-001',
+      voiceCloudConfigs: {
+        minimax: {
+          baseUrl: 'https://minimax-proxy.example.com',
+          model: 'speech-2.6-hd',
+          voiceId: 'male-qn-qingse',
+        },
+      },
+    });
+    assert.equal(enabledRes.ok, true);
+    assert.equal(enabledRes.nextConfig.voiceCloudProvider, 'minimax');
+    assert.equal(enabledRes.nextConfig.voiceCloudBaseUrl, 'https://minimax-proxy.example.com');
+    assert.equal(enabledRes.nextConfig.voiceCloudModel, 'speech-2.6-hd');
+    assert.equal(enabledRes.nextConfig.voiceCloudVoiceId, 'male-qn-qingse');
+    assert.deepEqual(enabledRes.nextConfig.voiceCloudConfigs.fish, {
+      baseUrl: 'https://fish-proxy.example.com',
+      model: 's3-pro',
+      voiceId: 'custom-fish-voice-001',
+    });
+
+    // 9. Renderer settings provider switch must not overwrite baseUrl or model with preset defaults
+    const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ai-agent-settings.js'), 'utf8');
+    const provSwitchMatch = settingsSrc.match(/pSel\.onchange\s*=\s*async\s*\(\)\s*=>\s*\{[\s\S]{0,600}\};/);
+    assert.ok(provSwitchMatch, 'pSel.onchange handler must exist');
+    assert.equal(provSwitchMatch[0].includes('patch.baseUrl'), false, 'pSel.onchange must not overwrite baseUrl on provider switch');
+    assert.equal(provSwitchMatch[0].includes('patch.model'), false, 'pSel.onchange must not overwrite model on provider switch');
+  } finally {
+    electron.ipcMain = prevIpcMain;
+    electron.safeStorage = prevSafeStorage;
+    if (electron.app) electron.app.getPath = prevAppGetPath;
+    if (prevOrbCached) require.cache[agentOrbPath] = prevOrbCached;
+    else delete require.cache[agentOrbPath];
+    if (prevCached) require.cache[panvoAgentPath] = prevCached;
+    else delete require.cache[panvoAgentPath];
+  }
+});

@@ -170,6 +170,54 @@ function normalizeProviderKeys(rawKeys = {}, fallbackProvider = '', fallbackEncr
   return out;
 }
 
+function normalizeProviderConfigs(rawConfigs = {}, activeProvider = '', activeBaseUrl = '', activeModel = '') {
+  const out = {};
+  if (rawConfigs && typeof rawConfigs === 'object') {
+    for (const [pid, val] of Object.entries(rawConfigs)) {
+      if (!PROVIDER_PRESETS[pid] || !val || typeof val !== 'object') continue;
+      const preset = PROVIDER_PRESETS[pid];
+      const baseUrl = val.baseUrl !== undefined && String(val.baseUrl).trim()
+        ? normalizeBaseUrl(val.baseUrl, preset.baseUrl)
+        : preset.baseUrl;
+      const model = String(val.model || '').trim() || preset.defaultModel;
+      out[pid] = { baseUrl, model };
+    }
+  }
+  if (activeProvider && PROVIDER_PRESETS[activeProvider]) {
+    out[activeProvider] = {
+      baseUrl: activeBaseUrl,
+      model: activeModel,
+    };
+  }
+  return out;
+}
+
+function normalizeVoiceCloudConfigs(rawConfigs = {}, activeProvider = '', activeBaseUrl = '', activeModel = '', activeVoiceId = '') {
+  const out = {};
+  if (rawConfigs && typeof rawConfigs === 'object') {
+    for (const [vpid, val] of Object.entries(rawConfigs)) {
+      if (!VOICE_CLOUD_PROVIDER_DEFAULTS[vpid] || !val || typeof val !== 'object') continue;
+      const vcDef = VOICE_CLOUD_PROVIDER_DEFAULTS[vpid];
+      const baseUrl = val.baseUrl !== undefined && String(val.baseUrl).trim()
+        ? normalizeBaseUrl(val.baseUrl, vcDef.baseUrl)
+        : vcDef.baseUrl;
+      const model = String(val.model || '').trim().slice(0, 80) || vcDef.model;
+      const voiceId = val.voiceId !== undefined
+        ? String(val.voiceId || '').trim().slice(0, 120)
+        : vcDef.voiceId;
+      out[vpid] = { baseUrl, model, voiceId };
+    }
+  }
+  if (activeProvider && VOICE_CLOUD_PROVIDER_DEFAULTS[activeProvider]) {
+    out[activeProvider] = {
+      baseUrl: activeBaseUrl,
+      model: activeModel,
+      voiceId: activeVoiceId,
+    };
+  }
+  return out;
+}
+
 function normalizeAgentConfig(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const provider = PROVIDER_PRESETS[src.provider] ? src.provider : DEFAULT_AGENT_CONFIG.provider;
@@ -235,6 +283,14 @@ function normalizeAgentConfig(raw = {}) {
     }
   }
   const providerKeys = normalizeProviderKeys(src.providerKeys, provider, src.encryptedApiKey, src.keyHint);
+  const providerConfigs = normalizeProviderConfigs(src.providerConfigs, provider, baseUrl, model);
+  const voiceCloudConfigs = normalizeVoiceCloudConfigs(
+    src.voiceCloudConfigs,
+    voiceCloudProvider,
+    voiceCloudBaseUrl,
+    voiceCloudModel,
+    voiceCloudVoiceId
+  );
   const activeKeyObj = providerKeys[provider] || null;
   const encryptedApiKey = activeKeyObj ? activeKeyObj.encryptedApiKey : '';
   const keyHint = activeKeyObj ? activeKeyObj.keyHint : '';
@@ -267,9 +323,11 @@ function normalizeAgentConfig(raw = {}) {
     voiceCloudModel,
     voiceCloudVoiceId,
     voiceCloudKeys,
+    voiceCloudConfigs,
     encryptedApiKey,
     keyHint,
     providerKeys,
+    providerConfigs,
   };
 }
 
