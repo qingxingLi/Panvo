@@ -432,6 +432,7 @@ function initWinOverlays(ctx, deps = {}) {
         try { vv.setVisible(false); } catch {}
         try { vv.webContents.setBackgroundThrottling?.(true); } catch {}
       }
+      scheduleOverlayRecycle('resizeVeilView', 30000, () => !ctx.resizeVeilOpen, () => { ctx.resizeVeilReady = false; });
       return;
     }
     if (!vv || vv.webContents.isDestroyed()) { ctx.resizeVeilOpen = false; return; }
@@ -442,6 +443,7 @@ function initWinOverlays(ctx, deps = {}) {
       try { ctx.resizeVeilView?.setVisible(false); } catch {}
       try { ctx.resizeVeilView?.webContents?.setBackgroundThrottling?.(true); } catch {}
       try { ctx.resizeVeilView?.webContents?.executeJavaScript('window.__resetVeil && window.__resetVeil()').catch(() => {}); } catch {}
+      scheduleOverlayRecycle('resizeVeilView', 30000, () => !ctx.resizeVeilOpen, () => { ctx.resizeVeilReady = false; });
     }, 110);
   }
   function notifyResizeVeilViewport(tabId, iw, ih) {

@@ -5,9 +5,11 @@ const assert = require('node:assert/strict');
 const {
   AUDIO_THROTTLE_GRACE_MS,
   AUDIO_SLEEP_GRACE_MS,
+  resolveMaxActiveTabs,
   isTabAudioProtected,
   getSleepThresholdMs,
   evaluateTabSleepTick,
+  evaluateEventDrivenSleep,
 } = require('../src/main/tab-sleep');
 
 const mkUrl = (host, path = '/') => ['https', '://', host, path].join('');
@@ -170,4 +172,93 @@ test('honors disabled switch, whitelist, AI windows, and minimum 5-minute floor'
     now,
   });
   assert.deepEqual(disabledPlan.toSleepIds, []);
+});
+
+test('event-driven standby and lock-screen sleep respect audio, AI, and whitelist guards', () => {
+  const now = 6_000_000_000;
+  const entries = [
+    [1, makeTab({ url: mkUrl('docs.local'), visible: true, lastActiveAt: now })],
+    [2, makeTab({ url: mkUrl('music.local'), visible: false, audible: true, lastActiveAt: now })],
+    [3, makeTab({ url: mkUrl('ai.local'), visible: false, aiManaged: true, lastActiveAt: now })],
+    [4, makeTab({ url: mkUrl('vip.local'), visible: false, lastActiveAt: now })],
+    [5, makeTab({ url: mkUrl('news.local'), visible: false, lastActiveAt: now })],
+  ];
+
+  // standby sleeps even previously visible tabs (main window is hidden/minimized), except audio/AI/whitelist
+  const standbyPlan = evaluateEventDrivenSleep({
+    trigger: 'standby',
+    entries,
+    focusedId: 1,
+    settings: { tabSleepEnabled: true, tabSleepWhitelist: 'vip.local' },
+    siteKeyOf,
+    now,
+  });
+  assert.deepEqual(standbyPlan.toSleepIds, [1, 5]);
+
+  // lock-screen only sleeps background tabs, keeping visible/focused tab ready on unlock
+  const lockPlan = evaluateEventDrivenSleep({
+    trigger: 'lock-screen',
+    entries,
+    focusedId: 1,
+    settings: { tabSleepEnabled: true, tabSleepWhitelist: 'vip.local' },
+    siteKeyOf,
+    now,
+  });
+  assert.deepEqual(lockPlan.toSleepIds, [5]);
+});
+
+test('event-driven window-hidden sleeps only if target tab remains hidden and unprotected', () => {
+  const now = 7_000_000_000;
+  const entries = [
+    [1, makeTab({ url: mkUrl('a.local'), visible: false, lastActiveAt: now - 180_000 })],
+    [2, makeTab({ url: mkUrl('b.local'), visible: true, lastActiveAt: now })],
+  ];
+  const hiddenPlan = evaluateEventDrivenSleep({
+    trigger: 'window-hidden',
+    targetId: 1,
+    entries,
+    focusedId: 2,
+    settings: { tabSleepEnabled: true },
+    siteKeyOf,
+    now,
+  });
+  assert.deepEqual(hiddenPlan.toSleepIds, [1]);
+
+  const visiblePlan = evaluateEventDrivenSleep({
+    trigger: 'window-hidden',
+    targetId: 2,
+    entries,
+    focusedId: 2,
+    settings: { tabSleepEnabled: true },
+    siteKeyOf,
+    now,
+  });
+  assert.deepEqual(visiblePlan.toSleepIds, []);
+});
+
+test('event-driven overflow evicts oldest background tabs (LRU) according to RAM tier', () => {
+  const now = 8_000_000_000;
+  assert.equal(resolveMaxActiveTabs(8 * 1024 ** 3), 4);
+  assert.equal(resolveMaxActiveTabs(16 * 1024 ** 3), 6);
+  assert.equal(resolveMaxActiveTabs(32 * 1024 ** 3), 10);
+
+  const entries = [
+    [1, makeTab({ url: mkUrl('oldest.local'), visible: false, lastActiveAt: now - 50_000 })],
+    [2, makeTab({ url: mkUrl('older.local'), visible: false, lastActiveAt: now - 40_000 })],
+    [3, makeTab({ url: mkUrl('recent-bg.local'), visible: false, lastActiveAt: now - 10_000 })],
+    [4, makeTab({ url: mkUrl('audio-bg.local'), visible: false, audible: true, lastActiveAt: now - 90_000 })],
+    [5, makeTab({ url: mkUrl('active1.local'), visible: true, lastActiveAt: now })],
+    [6, makeTab({ url: mkUrl('active2.local'), visible: true, lastActiveAt: now })],
+  ];
+  // 6 active tabs, limit 4 => evict 2 oldest eligible background tabs (1 and 2; never audio tab 4 or visible 5/6)
+  const overflowPlan = evaluateEventDrivenSleep({
+    trigger: 'overflow',
+    entries,
+    focusedId: 5,
+    settings: { tabSleepEnabled: true },
+    siteKeyOf,
+    now,
+    maxActiveTabs: 4,
+  });
+  assert.deepEqual(overflowPlan.toSleepIds, [1, 2]);
 });

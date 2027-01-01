@@ -72,6 +72,36 @@ function initWindows(ctx) {
   }
   ctx.cancelOverlayRecycle = cancelOverlayRecycle;
   ctx.scheduleOverlayRecycle = scheduleOverlayRecycle;
+  function enterIdleStandby() {
+    try {
+      if (ctx.win && !ctx.win.isDestroyed() && ctx.win.webContents && !ctx.win.webContents.isDestroyed()) {
+        ctx.win.webContents.setBackgroundThrottling?.(true);
+      }
+    } catch {}
+    if (!ctx.ctxMenuOpen) disposeOverlayView('ctxMenuView', () => { ctx.ctxMenuReady = false; });
+    if (!ctx.aiDrawerOpen) disposeOverlayView('aiDrawerView', () => { ctx.aiDrawerReady = false; });
+    if (!ctx.resizeVeilOpen) disposeOverlayView('resizeVeilView', () => { ctx.resizeVeilReady = false; });
+    if (!ctx.findTargetId) disposeOverlayView('findView');
+    if (!ctx.popOpenState) disposeOverlayView('popView');
+    if (!ctx.themeSweepVisible) disposeOverlayView('themeSweepView', () => { ctx.themeSweepReady = false; });
+    if (!ctx.hudVisible) {
+      try { disposeHudOverlay?.(); } catch {}
+    }
+    try { ctx.recycleIdleAgentPanel?.(true); } catch {}
+    try { ctx.recycleAgentOrbForStandby?.(); } catch {}
+    try { ctx.scheduleStandbyTabSleep?.(); } catch {}
+  }
+  function exitIdleStandby() {
+    try { ctx.cancelStandbyTabSleep?.(); } catch {}
+    try {
+      if (ctx.win && !ctx.win.isDestroyed() && ctx.win.webContents && !ctx.win.webContents.isDestroyed()) {
+        ctx.win.webContents.setBackgroundThrottling?.(false);
+      }
+    } catch {}
+    try { ctx.syncAgentOrb?.(); } catch {}
+  }
+  ctx.enterIdleStandby = enterIdleStandby;
+  ctx.exitIdleStandby = exitIdleStandby;
   initHudOverlay(ctx);
   initAiHudPill(ctx);
   const { ensureHudView, hideLinkPreview, updateLinkPreview, syncHudTheme, disposeHudOverlay } = ctx;
@@ -245,6 +275,9 @@ function initWindows(ctx) {
     };
     ctx.wins.set(id, t);
     winsByWcId.set(wc.id, t);
+    if (!isAi && !initHiddenGateway) {
+      setTimeout(() => { try { ctx.runEventDrivenTabSleep?.('overflow'); } catch {} }, 0).unref?.();
+    }
     if (isAi && profId && profId === (ctx.getMuseProfileId?.() || 'muse')) {
       t._museHudState = { actionKey: 'open', detail: '' };
       t._museHudActiveUntil = Date.now() + 8000;
@@ -1358,6 +1391,7 @@ function initWindows(ctx) {
   }
   function closeWin(id) {
     const t = ctx.wins.get(id); if (!t) return;
+    ctx.cancelHiddenTabSleep?.(id);
     clearTimeout(t.autoModeTimer); clearTimeout(t.fitTimer); clearTimeout(t.fitTimer2); clearTimeout(t._authCloseTimer); clearTimeout(t._aiZoomFallbackTimer); clearTimeout(t._aiPipZoomTimer); clearTimeout(t._loadWatchTimer); clearTimeout(t._detachGatewayTimer); clearTimeout(t._bgSampleTimer); clearTimeout(t._bgSampleTimer2);
     clearMuseHudTimer(t);
     ctx.destroyAiHudPill?.(id, { clearState: true });
@@ -2043,14 +2077,15 @@ function initWindows(ctx) {
       syncWinSwGlobal();
       if (ctx.edgeTarget && !isEdgeGuideRunning()) startEdgeGuideLoop();
     });
+    ctx.win.on('minimize', () => enterIdleStandby());
+    ctx.win.on('hide', () => enterIdleStandby());
+    ctx.win.on('restore', () => exitIdleStandby());
+    ctx.win.on('show', () => exitIdleStandby());
     ctx.win.on('close', (ev) => {
       ctx.handleWinClose?.(ev);
     });
     if (process.platform === 'win32') {
       ctx.ensureWinTray?.();
-      setTimeout(() => {
-        if (ctx.win && !ctx.win.isDestroyed() && !ctx.resizeVeilView) ensureResizeVeilView();
-      }, 1500);
     }
     if (process.platform === 'win32') syncWinSwGlobal();
     app.once?.('will-quit', () => {
@@ -2095,7 +2130,6 @@ function initWindows(ctx) {
     });
     ctx.win.loadFile(path.join(SRC_DIR, 'index.html'));
     ctx.win.webContents.once('did-finish-load', () => {
-      try { ensureCmdChannelView(); } catch {}
       setTimeout(() => {
         if (!ctx.win || ctx.win.isDestroyed()) return;
         if (process.platform !== 'win32') {
@@ -2103,7 +2137,6 @@ function initWindows(ctx) {
           initFindView();
           ctx.initPwdPromptView();
         }
-        ensureCmdChannelView();
       }, 140);
       setTimeout(() => {
         if (!ctx.win || ctx.win.isDestroyed()) return;

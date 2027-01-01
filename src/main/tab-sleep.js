@@ -1,9 +1,112 @@
 'use strict';
 
+const os = require('os');
+
 const DEFAULT_SLEEP_MINUTES = 30;
 const MIN_SLEEP_MINUTES = 5;
 const AUDIO_THROTTLE_GRACE_MS = 2 * 60 * 1000;
 const AUDIO_SLEEP_GRACE_MS = 10 * 60 * 1000;
+const STANDBY_SLEEP_DELAY_MS = 2 * 60 * 1000;
+const MINIMIZED_TAB_SLEEP_DELAY_MS = 3 * 60 * 1000;
+
+function resolveMaxActiveTabs(totalMemBytes = os.totalmem(), settings = null) {
+  const custom = Number(settings?.maxActiveTabs);
+  if (Number.isFinite(custom) && custom >= 2) return Math.floor(custom);
+  const gb = (Number(totalMemBytes) || 0) / (1024 * 1024 * 1024);
+  if (gb > 0 && gb <= 8.5) return 4;
+  if (gb > 0 && gb <= 16.5) return 6;
+  return 10;
+}
+
+function isTabEligibleForSleep(t, { now, whitelist, siteKeyOf }) {
+  if (!t || t._closed || t.sleeping || t.aiManaged || t.hiddenGateway) return false;
+  if (!t.url || t.url.startsWith('about:') || t.url.startsWith('data:')) return false;
+  if (isTabAudioProtected(t, now, AUDIO_SLEEP_GRACE_MS)) return false;
+  const host = typeof siteKeyOf === 'function' ? String(siteKeyOf(t.url) || '') : '';
+  if (isWhitelistedForSleep(t.url, host, whitelist)) return false;
+  return true;
+}
+
+function evaluateEventDrivenSleep({
+  trigger,
+  entries,
+  focusedId,
+  settings,
+  siteKeyOf,
+  now = Date.now(),
+  targetId = null,
+  totalMemBytes = os.totalmem(),
+  maxActiveTabs,
+}) {
+  const sleepEnabled = settings?.tabSleepEnabled !== false;
+  if (!sleepEnabled) return { toSleepIds: [], toThrottleIds: [] };
+
+  const whitelist = parseSleepWhitelist(settings?.tabSleepWhitelist);
+  const list = Array.from(entries || []);
+  const toSleepIds = [];
+  const toThrottleIds = [];
+
+  if (trigger === 'standby' || trigger === 'suspend') {
+    for (const [id, t] of list) {
+      if (!t || t._closed || t.sleeping || t.aiManaged) continue;
+      if (isTabEligibleForSleep(t, { now, whitelist, siteKeyOf })) {
+        toSleepIds.push(id);
+      } else if (!isTabAudioProtected(t, now, AUDIO_THROTTLE_GRACE_MS)) {
+        toThrottleIds.push(id);
+      }
+    }
+    return { toSleepIds, toThrottleIds };
+  }
+
+  if (trigger === 'lock-screen') {
+    for (const [id, t] of list) {
+      if (!t || t._closed || t.sleeping || t.aiManaged) continue;
+      const isForeground = Boolean(t.visible || id === focusedId);
+      if (isForeground) continue;
+      if (isTabEligibleForSleep(t, { now, whitelist, siteKeyOf })) {
+        toSleepIds.push(id);
+      }
+    }
+    return { toSleepIds, toThrottleIds };
+  }
+
+  if (trigger === 'window-hidden') {
+    if (targetId == null) return { toSleepIds, toThrottleIds };
+    const found = list.find(([id]) => id === targetId);
+    if (!found) return { toSleepIds, toThrottleIds };
+    const [id, t] = found;
+    const isForeground = Boolean(t?.visible || id === focusedId);
+    if (!isForeground && isTabEligibleForSleep(t, { now, whitelist, siteKeyOf })) {
+      toSleepIds.push(id);
+    }
+    return { toSleepIds, toThrottleIds };
+  }
+
+  if (trigger === 'overflow') {
+    const limit = Number.isFinite(Number(maxActiveTabs)) && Number(maxActiveTabs) >= 2
+      ? Math.floor(Number(maxActiveTabs))
+      : resolveMaxActiveTabs(totalMemBytes, settings);
+    let activeCount = 0;
+    const candidates = [];
+    for (const [id, t] of list) {
+      if (!t || t._closed || t.sleeping || t.aiManaged || t.hiddenGateway) continue;
+      if (!t.url || t.url.startsWith('about:') || t.url.startsWith('data:')) continue;
+      activeCount++;
+      const isForeground = Boolean(t.visible || id === focusedId);
+      if (isForeground) continue;
+      if (!isTabEligibleForSleep(t, { now, whitelist, siteKeyOf })) continue;
+      candidates.push({ id, lastActiveAt: Number(t.lastActiveAt) || 0 });
+    }
+    const excess = activeCount - limit;
+    if (excess > 0 && candidates.length > 0) {
+      candidates.sort((a, b) => a.lastActiveAt - b.lastActiveAt);
+      for (const c of candidates.slice(0, excess)) toSleepIds.push(c.id);
+    }
+    return { toSleepIds, toThrottleIds };
+  }
+
+  return { toSleepIds, toThrottleIds };
+}
 
 function isWebContentsAudible(t) {
   if (!t) return false;
@@ -110,10 +213,14 @@ module.exports = {
   MIN_SLEEP_MINUTES,
   AUDIO_THROTTLE_GRACE_MS,
   AUDIO_SLEEP_GRACE_MS,
+  STANDBY_SLEEP_DELAY_MS,
+  MINIMIZED_TAB_SLEEP_DELAY_MS,
+  resolveMaxActiveTabs,
   isWebContentsAudible,
   isTabAudioProtected,
   parseSleepWhitelist,
   isWhitelistedForSleep,
   getSleepThresholdMs,
   evaluateTabSleepTick,
+  evaluateEventDrivenSleep,
 };

@@ -429,6 +429,7 @@ function registerWindowsIpc(ctx) {
     ctx.focusedId = id;
     if (t) {
       t.lastActiveAt = Date.now();
+      ctx.cancelHiddenTabSleep?.(id);
       if (t.sleeping && t.sleepingUrl && t.view && !t.view.webContents.isDestroyed()) {
         const wakeUrl = t.sleepingUrl;
         t.sleeping = false;
@@ -436,6 +437,7 @@ function registerWindowsIpc(ctx) {
         t.sleepingTitle = '';
         t.sleepingFavicon = '';
         t.view.webContents.loadURL(wakeUrl).catch(() => {});
+        setTimeout(() => { try { ctx.runEventDrivenTabSleep?.('overflow'); } catch {} }, 0).unref?.();
       }
       ctx.cancelBgThrottle?.(t);
       if (t.view && !t.view.webContents.isDestroyed()) {
@@ -672,9 +674,11 @@ function registerWindowsIpc(ctx) {
         t.visible = false;
         // Keep recently hidden views warm briefly for Alt+Tab/Cmd+Tab switching, then throttle to save CPU/GPU.
         ctx.scheduleBgThrottle?.(t, 3000);
+        if (!ctx.viewsHidden && !t.aiManaged) ctx.scheduleHiddenTabSleep?.(id);
       }
       return;
     }
+    ctx.cancelHiddenTabSleep?.(id);
     const nb = { x: Math.round(b.x), y: Math.round(b.y), width: Math.max(0, Math.round(b.width)), height: Math.max(0, Math.round(b.height)) };
     const nextRadius = b.fullscreen ? 0 : (t.aiPip ? 11 : 12);
     if (t._borderRadius !== nextRadius) {

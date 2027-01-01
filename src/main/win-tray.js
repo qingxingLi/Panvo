@@ -150,6 +150,7 @@ function initWinTray(ctx, deps = {}) {
       try { ctx.createWindow?.(); } catch {}
     }
     if (!ctx.win || ctx.win.isDestroyed?.()) return false;
+    try { ctx.win.webContents?.setBackgroundThrottling?.(false); } catch {}
     try {
       if (platform === 'win32' && typeof ctx.win.setSkipTaskbar === 'function') {
         ctx.win.setSkipTaskbar(false);
@@ -158,6 +159,7 @@ function initWinTray(ctx, deps = {}) {
     try {
       if (ctx.win.isMinimized?.()) ctx.win.restore();
     } catch {}
+    try { ctx.exitIdleStandby?.(); } catch {}
     try { ctx.win.show(); } catch {}
     try { ctx.win.focus(); } catch {}
     return true;
@@ -280,6 +282,8 @@ function initWinTray(ctx, deps = {}) {
       }
     } catch {}
     try { ctx.win.hide(); } catch {}
+    try { ctx.win.webContents?.setBackgroundThrottling?.(true); } catch {}
+    try { ctx.enterIdleStandby?.(); } catch {}
     const shouldBalloon = opts.showBalloon !== false && !shownTrayBalloon;
     if (shouldBalloon && winTray && !winTray.isDestroyed?.() && typeof winTray.displayBalloon === 'function') {
       shownTrayBalloon = true;

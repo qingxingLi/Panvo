@@ -448,6 +448,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     });
     orbView.setBackgroundColor('#00000000');
     try { orbView.setBorderRadius?.(19); } catch {}
+    try { orbView.webContents.setBackgroundThrottling?.(true); } catch {}
     ctx.registerNonFocusableOverlayWc?.(orbView.webContents);
     orbView.webContents.on('input-event', (_e, ev) => {
       if (ev?.type === 'mouseDown') orbPointerDown = true;
@@ -489,9 +490,41 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
 
   let panelShown = false;
   let showPanelTimer = null;
-  let prewarmPanelTimer = null;
+  let panelIdleRecycleTimer = null;
+  const PANEL_IDLE_RECYCLE_MS = process.platform === 'win32' ? 30000 : 60000;
   function clearShowPanelTimer() {
     if (showPanelTimer) { clearTimeout(showPanelTimer); showPanelTimer = null; }
+  }
+  function clearPanelIdleRecycle() {
+    if (panelIdleRecycleTimer) { clearTimeout(panelIdleRecycleTimer); panelIdleRecycleTimer = null; }
+  }
+  function disposePanelViewIfIdle() {
+    clearPanelIdleRecycle();
+    if (panelVisible || busy || voiceCall.active) return false;
+    const pv = panelView;
+    if (!pv) return false;
+    clearShowPanelTimer();
+    panelView = null;
+    panelReady = false;
+    panelShown = false;
+    try { ctx.win?.contentView?.removeChildView?.(pv); } catch {}
+    try {
+      if (pv.webContents && !pv.webContents.isDestroyed()) pv.webContents.close?.();
+    } catch {}
+    return true;
+  }
+  function schedulePanelIdleRecycle(delayMs = PANEL_IDLE_RECYCLE_MS) {
+    clearPanelIdleRecycle();
+    if (panelVisible || busy || voiceCall.active || !isAlive(panelView)) return;
+    if (delayMs <= 0) {
+      disposePanelViewIfIdle();
+      return;
+    }
+    panelIdleRecycleTimer = setTimeout(() => {
+      panelIdleRecycleTimer = null;
+      disposePanelViewIfIdle();
+    }, delayMs);
+    panelIdleRecycleTimer.unref?.();
   }
   function revealPanelViewNow(pv) {
     if (!panelVisible || !isAlive(pv) || !ctx.win || ctx.win.isDestroyed()) return;
@@ -583,7 +616,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     });
     panelView.webContents.once('destroyed', () => {
       clearShowPanelTimer();
-      if (prewarmPanelTimer) { clearTimeout(prewarmPanelTimer); prewarmPanelTimer = null; }
+      clearPanelIdleRecycle();
       panelView = null;
       panelReady = false;
       panelShown = false;
@@ -627,6 +660,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     if (showPanel) {
       clearHideTimer();
       clearShowPanelTimer();
+      clearPanelIdleRecycle();
       const pv = ensurePanelView();
       const pb = getPanelBounds();
       console.info('[agent-orb] syncViews showPanel', { pb, panelReady });
@@ -654,6 +688,8 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
       clearShowPanelTimer();
       panelShown = false;
       try { panelView.setVisible(false); } catch {}
+      syncPanelThrottling();
+      schedulePanelIdleRecycle();
     }
 
     if (showOrb) {
@@ -680,12 +716,6 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
       pushOrbState();
       if (!wasOrbVisible && orbReady && isAlive(ov)) {
         ov.webContents.executeJavaScript('window.__panvoAgentOrbPop?.()').catch(() => {});
-      }
-      if (!panelView && !prewarmPanelTimer) {
-        prewarmPanelTimer = setTimeout(() => {
-          prewarmPanelTimer = null;
-          if (enabled && !panelView && ctx.win && !ctx.win.isDestroyed()) ensurePanelView();
-        }, 1200);
       }
     } else {
       orbVisible = false;
@@ -767,9 +797,11 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     if (!ev || !ev.type) return;
     if (ev.type === 'start') {
       busy = true;
+      clearPanelIdleRecycle();
       pushOrbState();
     } else if (ev.type === 'done' || ev.type === 'error' || ev.type === 'stopped') {
       busy = false;
+      if (!panelVisible && !voiceCall.active) schedulePanelIdleRecycle();
       if (!panelVisible && enabled && !voiceCall.active && (ev.type === 'done' || ev.type === 'error')) {
         unreadCount += 1;
         const agentCfg = ctx?.store?.settings?.agent || {};
@@ -930,6 +962,8 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
         muted: Boolean(vc.muted),
       };
       syncPanelThrottling();
+      if (voiceCall.active) clearPanelIdleRecycle();
+      else if (!panelVisible && !busy) schedulePanelIdleRecycle();
     }
     pushOrbState();
   });
@@ -968,10 +1002,31 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
       stopDragTimer();
       stopOrbDrag(false);
       clearHideTimer();
+      clearPanelIdleRecycle();
       orbVisible = false;
       panelVisible = false;
     });
   }
+
+  ctx.recycleIdleAgentPanel = (immediate = false) => {
+    if (immediate) return disposePanelViewIfIdle();
+    schedulePanelIdleRecycle();
+    return false;
+  };
+  ctx.recycleAgentOrbForStandby = () => {
+    if (panelVisible || voiceCall.active) return false;
+    const ov = orbView;
+    if (!ov) return false;
+    stopOrbDrag(false);
+    orbView = null;
+    orbReady = false;
+    orbVisible = false;
+    try { ctx.win?.contentView?.removeChildView?.(ov); } catch {}
+    try {
+      if (ov.webContents && !ov.webContents.isDestroyed()) ov.webContents.close?.();
+    } catch {}
+    return true;
+  };
 
   ctx.dismissAgentPanelIfOutside = () => {
     if (!panelVisible || activeDragTimer || Date.now() - lastOpenAt < 180) return;

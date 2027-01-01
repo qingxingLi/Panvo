@@ -1,5 +1,5 @@
 // Panvo main process
-const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, dialog, ShareMenu, net, systemPreferences, Notification, safeStorage, components } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, MenuItem, shell, clipboard, screen, nativeImage, nativeTheme, dialog, ShareMenu, net, systemPreferences, Notification, safeStorage, components, powerMonitor } = require('electron');
 let ElectronChromeExtensions = null;
 try { ({ ElectronChromeExtensions } = require('electron-chrome-extensions')); } catch (e) { console.warn('[ext] electron-chrome-extensions unavailable:', e.message); }
 const path = require('path');
@@ -13,7 +13,12 @@ const { createMcpManager, AI_PARTITION } = require('./main/mcp');
 const { initAiAlertsOverlay } = require('./main/ai-alerts-overlay');
 const { isLocalCmdUrl, isLocalCmdLoopbackUrl, getLocalCmdRedirectUrl, startLocalCmdServer, stopLocalCmdServer } = require('./main/local-cmd');
 const { normalizeInputWith, sanitizePopHtml } = require('./main/utils');
-const { evaluateTabSleepTick } = require('./main/tab-sleep');
+const {
+  evaluateTabSleepTick,
+  evaluateEventDrivenSleep,
+  STANDBY_SLEEP_DELAY_MS,
+  MINIMIZED_TAB_SLEEP_DELAY_MS,
+} = require('./main/tab-sleep');
 const { normHostOf, rootDomainOf, resolveSiteKey } = require('./shared/site-key');
 const { decodeHtmlEntities, escapeHtmlAttr, parseNetscapeBookmarksHtml, buildProxyPacScriptWith } = require('./main/bookmarks-io');
 const logger = require('./main/logger');
@@ -306,10 +311,19 @@ try {
   }
 } catch (e) { console.error('data migrate', e); }
 app.commandLine.appendSwitch('enable-features', 'OverscrollHistoryNavigation,ParallelDownloading');
+// Avoid keeping an extra idle spare renderer process alive on desktop standby;
+// on Windows also disable SkiaGraphite (Dawn) to cut ~300-400 MB gpu-process bloat
+// while leaving tile memory uncapped so window open/close animations never white-tile.
+app.commandLine.appendSwitch(
+  'disable-features',
+  process.platform === 'win32'
+    ? 'SpareRendererForSitePerProcess,SkiaGraphite'
+    : 'SpareRendererForSitePerProcess'
+);
 // Disable QUIC/HTTP3 to avoid ERR_QUIC_PROTOCOL_ERROR and UDP handshake stalls on proxied/VM networks
 app.commandLine.appendSwitch('disable-quic');
-app.commandLine.appendSwitch('disk-cache-size', String(384 * 1024 * 1024));
-app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('disk-cache-size', String((process.platform === 'win32' ? 128 : 256) * 1024 * 1024));
+if (process.platform !== 'win32') app.commandLine.appendSwitch('enable-gpu-rasterization');
 if (process.platform !== 'win32') app.commandLine.appendSwitch('enable-zero-copy');
 // Require user activation before media with audio can auto-play
 app.commandLine.appendSwitch('autoplay-policy', 'document-user-activation-required');
@@ -905,6 +919,75 @@ app.whenReady().then(async () => {
   setTimeout(() => { ctx.syncBgMonitors(); ctx.pollGmailUnread(); ctx.pollGithubUnread(); ctx.pollOpenBilibiliUnread(); }, 3500).unref?.();
   setInterval(() => { ctx.pollGmailUnread(); ctx.pollGithubUnread(); }, 45000).unref?.();
   setInterval(() => ctx.pollOpenBilibiliUnread(), 25000).unref?.();
+  let standbySleepTimer = null;
+  const hiddenTabSleepTimers = new Map();
+  function applySleepPlanIds(ids, throttleIds = []) {
+    for (const id of throttleIds) {
+      const t = wins.get(id);
+      if (t?.view && !t.view.webContents.isDestroyed()) {
+        try { t.view.webContents.setBackgroundThrottling(true); } catch {}
+      }
+    }
+    let slept = 0;
+    for (const id of ids) {
+      const t = wins.get(id);
+      if (t?.view && !t.view.webContents.isDestroyed()) {
+        t.sleepingUrl = t.url;
+        t.sleepingTitle = t.title || '';
+        t.sleepingFavicon = t.favicon || '';
+        t.sleeping = true;
+        try { t.view.webContents.setBackgroundThrottling(true); } catch {}
+        try { t.view.webContents.loadURL('about:blank'); } catch {}
+        slept++;
+      }
+    }
+    if (slept > 0) sendState();
+    return slept;
+  }
+  ctx.runEventDrivenTabSleep = (trigger, opts = {}) => {
+    const plan = evaluateEventDrivenSleep({
+      trigger,
+      entries: wins.entries(),
+      focusedId: ctx.focusedId,
+      settings: ctx.store?.settings,
+      siteKeyOf: ctx.siteKeyOf,
+      now: Date.now(),
+      targetId: opts.targetId ?? null,
+    });
+    return applySleepPlanIds(plan.toSleepIds, plan.toThrottleIds);
+  };
+  ctx.cancelStandbyTabSleep = () => {
+    if (standbySleepTimer) { clearTimeout(standbySleepTimer); standbySleepTimer = null; }
+  };
+  ctx.scheduleStandbyTabSleep = (delayMs = STANDBY_SLEEP_DELAY_MS) => {
+    ctx.cancelStandbyTabSleep();
+    standbySleepTimer = setTimeout(() => {
+      standbySleepTimer = null;
+      if (!ctx.win || ctx.win.isDestroyed()) return;
+      const isStandby = !ctx.win.isVisible() || ctx.win.isMinimized();
+      if (!isStandby) return;
+      ctx.runEventDrivenTabSleep('standby');
+    }, Math.max(1000, Number(delayMs) || STANDBY_SLEEP_DELAY_MS));
+    standbySleepTimer.unref?.();
+  };
+  ctx.cancelHiddenTabSleep = (id) => {
+    const tm = hiddenTabSleepTimers.get(id);
+    if (tm) { clearTimeout(tm); hiddenTabSleepTimers.delete(id); }
+  };
+  ctx.scheduleHiddenTabSleep = (id, delayMs = MINIMIZED_TAB_SLEEP_DELAY_MS) => {
+    if (id == null) return;
+    ctx.cancelHiddenTabSleep(id);
+    const tm = setTimeout(() => {
+      hiddenTabSleepTimers.delete(id);
+      ctx.runEventDrivenTabSleep('window-hidden', { targetId: id });
+    }, Math.max(1000, Number(delayMs) || MINIMIZED_TAB_SLEEP_DELAY_MS));
+    tm.unref?.();
+    hiddenTabSleepTimers.set(id, tm);
+  };
+  if (powerMonitor && typeof powerMonitor.on === 'function') {
+    powerMonitor.on('lock-screen', () => ctx.runEventDrivenTabSleep?.('lock-screen'));
+    powerMonitor.on('suspend', () => ctx.runEventDrivenTabSleep?.('suspend'));
+  }
   setInterval(() => {
     const now = Date.now();
     const plan = evaluateTabSleepTick({
@@ -931,28 +1014,13 @@ app.whenReady().then(async () => {
         try { t.view.webContents.setBackgroundThrottling(false); } catch {}
       }
     }
-    for (const id of plan.toThrottleIds) {
-      const t = wins.get(id);
-      if (t?.view && !t.view.webContents.isDestroyed()) {
-        try { t.view.webContents.setBackgroundThrottling(true); } catch {}
-      }
-    }
-    let sleptThisTick = 0;
-    for (const id of plan.toSleepIds) {
-      const t = wins.get(id);
-      if (t?.view && !t.view.webContents.isDestroyed()) {
-        t.sleepingUrl = t.url;
-        t.sleepingTitle = t.title || '';
-        t.sleepingFavicon = t.favicon || '';
-        t.sleeping = true;
-        try { t.view.webContents.loadURL('about:blank'); } catch {}
-        sleptThisTick++;
-      }
-    }
-    if (sleptThisTick > 0) sendState();
+    applySleepPlanIds(plan.toSleepIds, plan.toThrottleIds);
   }, 25000).unref?.();
   app.on('before-quit', () => {
     ctx.isQuitting = true;
+    ctx.cancelStandbyTabSleep?.();
+    for (const tm of hiddenTabSleepTimers.values()) clearTimeout(tm);
+    hiddenTabSleepTimers.clear();
     try { ctx.panvoAgent?.stopAll?.(); } catch {}
     try { ctx.unregisterExtGlobalShortcuts?.(); } catch {}
     try { ctx.destroyWinTray?.(); } catch {}
