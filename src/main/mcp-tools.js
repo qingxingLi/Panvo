@@ -113,6 +113,7 @@ const TOOL_DEFINITIONS = [
         width: { type: 'number', description: 'Optional window width in px (used when expanded out of PiP).' },
         height: { type: 'number', description: 'Optional window height in px.' },
         mode: { type: 'string', enum: ['pip', 'normal'], description: 'Initial display mode: "pip" (compact corner card, default) or "normal" (full desktop window).' },
+        temporary: { type: 'boolean', description: 'Set true when opening a temporary lookup/helper window solely to finish an intermediate step; close it via browser_close once done (also enables faster 2-minute idle auto-cleanup).' },
       },
     },
   },
@@ -136,8 +137,8 @@ const TOOL_DEFINITIONS = [
     name: 'browser_close',
     description:
       'Close an AI collaboration window that you own. ' +
-      'WHEN TO USE: Cleaning up temporary windows after finishing a task. ' +
-      'WHEN NOT TO USE: Do not close windows owned by another AI client (will be rejected by ownership lock) or persistent aliased windows the user wants kept.',
+      'WHEN TO USE: Mandatory for cleaning up temporary lookup/helper windows once a task completes so idle AI windows do not consume memory. ' +
+      'WHEN NOT TO USE: Do not close windows owned by another AI client (will be rejected by ownership lock), windows awaiting human takeover, or deliverable windows the user explicitly asked to keep open.',
     inputSchema: {
       type: 'object',
       properties: {

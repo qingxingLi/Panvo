@@ -6,22 +6,48 @@ const DEFAULT_SLEEP_MINUTES = 30;
 const MIN_SLEEP_MINUTES = 5;
 const AUDIO_THROTTLE_GRACE_MS = 2 * 60 * 1000;
 const AUDIO_SLEEP_GRACE_MS = 10 * 60 * 1000;
-const STANDBY_SLEEP_DELAY_MS = 2 * 60 * 1000;
+const STANDBY_SLEEP_DELAY_MS = 30 * 1000;
 const MINIMIZED_TAB_SLEEP_DELAY_MS = 3 * 60 * 1000;
+const FOREGROUND_IDLE_THROTTLE_MS = 2 * 60 * 1000;
+const FOREGROUND_IDLE_THROTTLE_SAVER_MS = 60 * 1000;
 
 function resolveMaxActiveTabs(totalMemBytes = os.totalmem(), settings = null) {
   const custom = Number(settings?.maxActiveTabs);
   if (Number.isFinite(custom) && custom >= 2) return Math.floor(custom);
   const gb = (Number(totalMemBytes) || 0) / (1024 * 1024 * 1024);
+  if (settings?.memorySaverMode) {
+    if (gb > 0 && gb <= 8.5) return 3;
+    if (gb > 0 && gb <= 16.5) return 4;
+    return 5;
+  }
   if (gb > 0 && gb <= 8.5) return 4;
   if (gb > 0 && gb <= 16.5) return 6;
-  return 10;
+  return 8;
 }
 
-function isTabEligibleForSleep(t, { now, whitelist, siteKeyOf }) {
+function getStandbySleepDelayMs(settings = null) {
+  return settings?.memorySaverMode ? 15 * 1000 : STANDBY_SLEEP_DELAY_MS;
+}
+
+function getMinimizedTabSleepDelayMs(settings = null) {
+  return settings?.memorySaverMode ? 90 * 1000 : MINIMIZED_TAB_SLEEP_DELAY_MS;
+}
+
+function getForegroundIdleThrottleMs(settings = null) {
+  return settings?.memorySaverMode ? FOREGROUND_IDLE_THROTTLE_SAVER_MS : FOREGROUND_IDLE_THROTTLE_MS;
+}
+
+function isTabDownloadProtected(t, hasActiveDownloadForWc) {
+  if (!t || typeof hasActiveDownloadForWc !== 'function') return false;
+  const wcId = Number(t.wcId) || Number(t.view?.webContents?.id) || 0;
+  return wcId > 0 && Boolean(hasActiveDownloadForWc(wcId));
+}
+
+function isTabEligibleForSleep(t, { now, whitelist, siteKeyOf, hasActiveDownloadForWc }) {
   if (!t || t._closed || t.sleeping || t.aiManaged || t.hiddenGateway) return false;
   if (!t.url || t.url.startsWith('about:') || t.url.startsWith('data:')) return false;
   if (isTabAudioProtected(t, now, AUDIO_SLEEP_GRACE_MS)) return false;
+  if (isTabDownloadProtected(t, hasActiveDownloadForWc)) return false;
   const host = typeof siteKeyOf === 'function' ? String(siteKeyOf(t.url) || '') : '';
   if (isWhitelistedForSleep(t.url, host, whitelist)) return false;
   return true;
@@ -33,6 +59,8 @@ function evaluateEventDrivenSleep({
   focusedId,
   settings,
   siteKeyOf,
+  hasActiveDownloadForWc,
+  mainWindowHidden = false,
   now = Date.now(),
   targetId = null,
   totalMemBytes = os.totalmem(),
@@ -46,12 +74,22 @@ function evaluateEventDrivenSleep({
   const toSleepIds = [];
   const toThrottleIds = [];
 
-  if (trigger === 'standby' || trigger === 'suspend') {
+  if (trigger === 'standby') {
     for (const [id, t] of list) {
       if (!t || t._closed || t.sleeping || t.aiManaged) continue;
-      if (isTabEligibleForSleep(t, { now, whitelist, siteKeyOf })) {
+      if (!isTabAudioProtected(t, now, AUDIO_THROTTLE_GRACE_MS) && !isTabDownloadProtected(t, hasActiveDownloadForWc)) {
+        toThrottleIds.push(id);
+      }
+    }
+    return { toSleepIds, toThrottleIds };
+  }
+
+  if (trigger === 'suspend') {
+    for (const [id, t] of list) {
+      if (!t || t._closed || t.sleeping || t.aiManaged) continue;
+      if (isTabEligibleForSleep(t, { now, whitelist, siteKeyOf, hasActiveDownloadForWc })) {
         toSleepIds.push(id);
-      } else if (!isTabAudioProtected(t, now, AUDIO_THROTTLE_GRACE_MS)) {
+      } else if (!isTabAudioProtected(t, now, AUDIO_THROTTLE_GRACE_MS) && !isTabDownloadProtected(t, hasActiveDownloadForWc)) {
         toThrottleIds.push(id);
       }
     }
@@ -61,9 +99,9 @@ function evaluateEventDrivenSleep({
   if (trigger === 'lock-screen') {
     for (const [id, t] of list) {
       if (!t || t._closed || t.sleeping || t.aiManaged) continue;
-      const isForeground = Boolean(t.visible || id === focusedId);
+      const isForeground = !mainWindowHidden && Boolean(t.visible || id === focusedId);
       if (isForeground) continue;
-      if (isTabEligibleForSleep(t, { now, whitelist, siteKeyOf })) {
+      if (isTabEligibleForSleep(t, { now, whitelist, siteKeyOf, hasActiveDownloadForWc })) {
         toSleepIds.push(id);
       }
     }
@@ -76,7 +114,7 @@ function evaluateEventDrivenSleep({
     if (!found) return { toSleepIds, toThrottleIds };
     const [id, t] = found;
     const isForeground = Boolean(t?.visible || id === focusedId);
-    if (!isForeground && isTabEligibleForSleep(t, { now, whitelist, siteKeyOf })) {
+    if (!isForeground && isTabEligibleForSleep(t, { now, whitelist, siteKeyOf, hasActiveDownloadForWc })) {
       toSleepIds.push(id);
     }
     return { toSleepIds, toThrottleIds };
@@ -94,7 +132,7 @@ function evaluateEventDrivenSleep({
       activeCount++;
       const isForeground = Boolean(t.visible || id === focusedId);
       if (isForeground) continue;
-      if (!isTabEligibleForSleep(t, { now, whitelist, siteKeyOf })) continue;
+      if (!isTabEligibleForSleep(t, { now, whitelist, siteKeyOf, hasActiveDownloadForWc })) continue;
       candidates.push({ id, lastActiveAt: Number(t.lastActiveAt) || 0 });
     }
     const excess = activeCount - limit;
@@ -143,12 +181,16 @@ function isWhitelistedForSleep(url, host, whitelist) {
 function getSleepThresholdMs(settings) {
   const raw = Number(settings?.tabSleepMinutes);
   const mins = Number.isFinite(raw) && raw > 0 ? Math.max(MIN_SLEEP_MINUTES, raw) : DEFAULT_SLEEP_MINUTES;
+  if (settings?.memorySaverMode) return Math.min(mins, MIN_SLEEP_MINUTES) * 60000;
   return mins * 60000;
 }
 
-function evaluateTabSleepTick({ entries, focusedId, settings, siteKeyOf, now = Date.now() }) {
+function evaluateTabSleepTick({ entries, focusedId, settings, siteKeyOf, hasActiveDownloadForWc, mainWindowHidden = false, systemIdleMs = 0, now = Date.now() }) {
   const sleepEnabled = settings?.tabSleepEnabled !== false;
   const thresholdMs = getSleepThresholdMs(settings);
+  const fgIdleThrottleMs = getForegroundIdleThrottleMs(settings);
+  const idleMsNow = Math.max(0, Number(systemIdleMs) || 0);
+  const foregroundIdleStage1 = !mainWindowHidden && idleMsNow >= fgIdleThrottleMs;
   const whitelist = parseSleepWhitelist(settings?.tabSleepWhitelist);
 
   const touchActiveIds = [];
@@ -159,7 +201,7 @@ function evaluateTabSleepTick({ entries, focusedId, settings, siteKeyOf, now = D
 
   for (const [id, t] of entries || []) {
     if (!t || t._closed) continue;
-    const isForeground = Boolean(t.visible || id === focusedId);
+    const isForeground = !mainWindowHidden && !foregroundIdleStage1 && Boolean(t.visible || id === focusedId);
     const audibleNow = isWebContentsAudible(t);
 
     if (audibleNow) {
@@ -187,6 +229,7 @@ function evaluateTabSleepTick({ entries, focusedId, settings, siteKeyOf, now = D
     if (!t.url || t.url.startsWith('about:') || t.url.startsWith('data:')) continue;
     if (isForeground) continue;
     if (audioProtectedForSleep) continue;
+    if (isTabDownloadProtected(t, hasActiveDownloadForWc)) continue;
 
     const idleMs = now - effectiveLastActiveAt;
     if (idleMs < thresholdMs) continue;
@@ -200,6 +243,7 @@ function evaluateTabSleepTick({ entries, focusedId, settings, siteKeyOf, now = D
   candidates.sort((a, b) => a.lastActiveAt - b.lastActiveAt);
 
   return {
+    foregroundIdleStage1,
     touchActiveIds,
     touchAudibleIds,
     toThrottleIds,
@@ -215,6 +259,11 @@ module.exports = {
   AUDIO_SLEEP_GRACE_MS,
   STANDBY_SLEEP_DELAY_MS,
   MINIMIZED_TAB_SLEEP_DELAY_MS,
+  FOREGROUND_IDLE_THROTTLE_MS,
+  FOREGROUND_IDLE_THROTTLE_SAVER_MS,
+  getStandbySleepDelayMs,
+  getMinimizedTabSleepDelayMs,
+  getForegroundIdleThrottleMs,
   resolveMaxActiveTabs,
   isWebContentsAudible,
   isTabAudioProtected,

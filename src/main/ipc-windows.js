@@ -136,6 +136,8 @@ function registerWindowsIpc(ctx) {
     const createOpts = {};
     if (opts?.initialBounds) createOpts.initialBounds = opts.initialBounds;
     if (opts?.extBackground) createOpts.extBackground = true;
+    if (opts?.lazySleep) createOpts.lazySleep = true;
+    if (opts?.title) createOpts.title = String(opts.title).slice(0, 200);
     const parentAi = opts?.parentAiWinId != null ? ctx.wins.get(Number(opts.parentAiWinId)) : null;
     const inheritAi = Boolean(parentAi && parentAi.aiManaged && !parentAi._closed);
     if (inheritAi) {
@@ -422,21 +424,17 @@ function registerWindowsIpc(ctx) {
     return true;
   });
   ipcMain.on('win:focus', (e, id) => {
-    const t = ctx.wins.get(id);
+    let t = ctx.wins.get(id);
     if (t && (t._closed || t._closing || t.hiddenGateway || isLocalCmdUrl(t.url) || isLocalCmdLoopbackUrl(t.url))) return;
     if (t && t.aiManaged && (t.aiPip || t.aiLocation === 'drawer')) return;
     if (ctx.linkPreviewOwnerId && ctx.linkPreviewOwnerId !== id) ctx.hideLinkPreview?.(true);
     ctx.focusedId = id;
     if (t) {
       t.lastActiveAt = Date.now();
+      t._sleepGen = (t._sleepGen || 0) + 1;
       ctx.cancelHiddenTabSleep?.(id);
-      if (t.sleeping && t.sleepingUrl && t.view && !t.view.webContents.isDestroyed()) {
-        const wakeUrl = t.sleepingUrl;
-        t.sleeping = false;
-        t.sleepingUrl = '';
-        t.sleepingTitle = '';
-        t.sleepingFavicon = '';
-        t.view.webContents.loadURL(wakeUrl).catch(() => {});
+      if (t.sleeping) {
+        t = ctx.wakeWin?.(id) || t;
         setTimeout(() => { try { ctx.runEventDrivenTabSleep?.('overflow'); } catch {} }, 0).unref?.();
       }
       ctx.cancelBgThrottle?.(t);
@@ -632,8 +630,12 @@ function registerWindowsIpc(ctx) {
   ipcMain.on('win:bounds', (e, id, b) => {
     if (ctx.htmlFsId && !ctx.wins.has(ctx.htmlFsId)) ctx.htmlFsId = null;
     if (ctx.htmlFsId) return; // 视频全屏播放期间由主进程独占全屏 bounds，不被渲染层覆盖
-    const t = ctx.wins.get(id);
-    if (!t || t._closed || t._closing || !t.view || !t.view.webContents || t.view.webContents.isDestroyed()) return;
+    let t = ctx.wins.get(id);
+    if (!t || t._closed || t._closing) return;
+    if (t.sleeping && b && !ctx.viewsHidden) {
+      t = ctx.wakeWin?.(id) || t;
+    }
+    if (!t || !t.view || !t.view.webContents || t.view.webContents.isDestroyed()) return;
     if (t.hiddenGateway || isLocalCmdUrl(t.url) || isLocalCmdLoopbackUrl(t.url)) {
       if (t.visible) {
         try { t.view.setVisible(false); } catch {}
@@ -674,7 +676,6 @@ function registerWindowsIpc(ctx) {
         t.visible = false;
         // Keep recently hidden views warm briefly for Alt+Tab/Cmd+Tab switching, then throttle to save CPU/GPU.
         ctx.scheduleBgThrottle?.(t, 3000);
-        if (!ctx.viewsHidden && !t.aiManaged) ctx.scheduleHiddenTabSleep?.(id);
       }
       return;
     }
@@ -831,11 +832,18 @@ function registerWindowsIpc(ctx) {
     } else ctx.sendMain('relayout');
   });
   ipcMain.on('win:navigate', (e, id, text) => {
-    const t = ctx.wins.get(id); if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) return;
-    if (t.sleeping) { t.sleeping = false; t.sleepingUrl = ''; t.sleepingTitle = ''; t.sleepingFavicon = ''; }
-    t._allowCrossNavUntil = Date.now() + 2500;
+    let t = ctx.wins.get(id);
+    if (!t || t._closed) return;
     const rawUrl = ctx.normalizeInput(text);
     const u = (!t.aiManaged && ctx.maybeUpgradeHttpsFirst?.(rawUrl)) || rawUrl;
+    if (t.sleeping) {
+      t = ctx.wakeWin?.(id, u) || t;
+      if (!t || !t.view?.webContents || t.view.webContents.isDestroyed()) return;
+      t._allowCrossNavUntil = Date.now() + 2500;
+      return;
+    }
+    if (!t.view?.webContents || t.view.webContents.isDestroyed()) return;
+    t._allowCrossNavUntil = Date.now() + 2500;
     const k = ctx.siteKeyOf(u);
     if (k) t.siteKey = k;
     if (ctx.store?.settings?.perfPreconnect !== false) ctx.preconnectForUrl(t.view.webContents.session, u);

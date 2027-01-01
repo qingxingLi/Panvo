@@ -1,4 +1,8 @@
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
+ipcRenderer.on('app-standby-purge', () => {
+  try { webFrame?.clearCache?.(); } catch {}
+  try { if (typeof globalThis.gc === 'function') globalThis.gc(); } catch {}
+});
 contextBridge.exposeInMainWorld('api', {
   platform: process.platform,
   getPathForFile: file => { try { return webUtils?.getPathForFile?.(file) || ''; } catch { return ''; } },
@@ -154,6 +158,8 @@ contextBridge.exposeInMainWorld('api', {
   downloadRemove: (id, deleteFile) => ipcRenderer.invoke('download:remove', id, !!deleteFile),
   downloadClear: () => ipcRenderer.invoke('download:clear'),
   onWins: fn => ipcRenderer.on('wins', (e, d) => fn(d)),
+  onWinSleepSnapshot: fn => ipcRenderer.on('win-sleep-snapshot', (e, d) => fn(d)),
+  onAppStandby: fn => ipcRenderer.on('app-standby', (e, active) => fn(!!active)),
   onDownloads: fn => ipcRenderer.on('downloads', (e, d) => fn(d)),
   onOpenWindow: fn => ipcRenderer.on('open-window', (e, u) => fn(u)),
   onCloseWindow: fn => ipcRenderer.on('close-window', (e, id) => fn(id)),

@@ -207,8 +207,6 @@ body.resizing .wcard,body.resizing .icon,body.resizing .icon .tile,body.resizing
 #resize-veil{position:fixed;inset:0;z-index:292;pointer-events:none;opacity:0;visibility:hidden;
  background:rgba(245,247,252,.22);backdrop-filter:blur(28px) saturate(1.35);-webkit-backdrop-filter:blur(28px) saturate(1.35);
  transition:opacity .18s cubic-bezier(.22,1,.36,1),visibility 0s linear .18s}
-body.platform-win #resize-veil{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(245,247,252,.86)}
-body.platform-win.dark #resize-veil{background:rgba(16,18,24,.88)}
 body.dark #resize-veil{background:rgba(16,18,24,.34)}
 body.resizing #resize-veil{opacity:1;visibility:visible;transition:none}
 body.resizing #desktop,body.resizing #dockwrap,body.resizing #winlayer{visibility:hidden!important;content-visibility:hidden!important}
@@ -980,6 +978,7 @@ body.platform-win .win.dragging .progress i::after{animation:none;display:none}
 .addr-ac-foot kbd{font-family:inherit;font-size:10px;padding:1px 4px;border-radius:4px;background:rgba(120,120,128,.14);color:var(--ink);margin-right:2px}
 .winbody{flex:1;position:relative;background:#fff;min-height:0;margin:0 6px 6px;border-radius:12px;overflow:hidden;
  box-shadow:inset 0 0 0 .5px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.04)}
+body.dark .winbody{background:#15171d}
 .win.has-page-tint:not(.ai-pip):not(.win-fs):not(.html-fs) .winbody{
  background:var(--win-bg);box-shadow:none}
 .winbody .win-resize-veil{position:absolute;inset:0;z-index:20;pointer-events:none;opacity:0;

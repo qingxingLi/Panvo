@@ -621,6 +621,14 @@ function wireSettingsPane(body){
 
   const swSleep=main.querySelector('#sw-sleep');
   if(swSleep)swSleep.onclick=()=>{store.settings.tabSleepEnabled=!(store.settings.tabSleepEnabled!==false);swSleep.classList.toggle('on',store.settings.tabSleepEnabled);swSleep.setAttribute('aria-checked',String(store.settings.tabSleepEnabled));save()};
+  const swMemSaver=main.querySelector('#sw-mem-saver');
+  if(swMemSaver)swMemSaver.onclick=async()=>{
+    store.settings.memorySaverMode=!store.settings.memorySaverMode;
+    swMemSaver.classList.toggle('on',store.settings.memorySaverMode);
+    swMemSaver.setAttribute('aria-checked',String(store.settings.memorySaverMode));
+    await save();
+    toast(t(store.settings.memorySaverMode?'settings.actions.memorySaverEnabled':'settings.actions.memorySaverDisabled'));
+  };
   const sleepMin=main.querySelector('#set-sleep-min');
   if(sleepMin)sleepMin.onchange=()=>{store.settings.tabSleepMinutes=+sleepMin.value;save();toast(t('settings.actions.sleepMinutesSet',{minutes:sleepMin.value}))};
   const parseWl=()=>[...new Set(String(store.settings.tabSleepWhitelist||'').split(/[,\uFF0C\s]+/).map(x=>x.trim().toLowerCase()).filter(Boolean))];

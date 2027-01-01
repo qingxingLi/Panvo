@@ -7,6 +7,14 @@ const SRC_DIR = path.join(__dirname, '..');
 
 function initDownloads(ctx) {
   const activeDownloads = new Map(); // id -> Electron.DownloadItem
+  const activeDownloadWcCounts = new Map(); // wcId -> active count
+  function bumpWcDownload(wcId, delta) {
+    if (!Number.isInteger(wcId) || wcId <= 0) return;
+    const next = (activeDownloadWcCounts.get(wcId) || 0) + delta;
+    if (next <= 0) activeDownloadWcCounts.delete(wcId);
+    else activeDownloadWcCounts.set(wcId, next);
+  }
+  ctx.hasActiveDownloadForWc = (wcId) => (activeDownloadWcCounts.get(wcId) || 0) > 0;
   function pushDownloads() {
     if (ctx.win && !ctx.win.isDestroyed()) ctx.win.webContents.send('downloads', ctx.store.downloads);
   }
@@ -26,6 +34,9 @@ function initDownloads(ctx) {
           item.setSavePath(target);
         }
       }
+      const srcWcId = wc && !wc.isDestroyed?.() ? wc.id : 0;
+      bumpWcDownload(srcWcId, 1);
+      item.once('done', () => bumpWcDownload(srcWcId, -1));
       const isIncog = !ses.isPersistent() || [...ctx.wins.values()].some(w => w.incognito && w.view?.webContents === wc);
       if (isIncog) return;
       const id = Date.now() + '-' + Math.random().toString(36).slice(2, 6);

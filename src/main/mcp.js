@@ -83,6 +83,8 @@ function createMcpManager(deps) {
     destroyAiHudPill,
     hasFocusedExtPopup,
     onAiAlertEvent,
+    hasActiveAiRun,
+    hasActiveDownloadForWc,
   } = deps;
   const appRef = appDep || app;
 
@@ -1245,6 +1247,7 @@ function createMcpManager(deps) {
 
         if (reused) {
           const { t, wc } = getAiWin(winId, { requireWrite: true, client });
+          if (typeof args.temporary === 'boolean') t._aiTemporary = args.temporary;
           attachConsoleHook(winId, wc);
           try { await ensureDebugger(wc, winId); } catch (err) {
             logger.debug('mcp', 'Pre-load debugger attach skipped (reused)', { winId, error: String(err?.message || err) });
@@ -1285,6 +1288,7 @@ function createMcpManager(deps) {
         const { t, wc } = getAiWin(winId, { allowDuringTakeover: true });
         t.aiPip = getConfig().defaultWindowLocation !== 'normal';
         t.humanTakeover = false;
+        t._aiTemporary = Boolean(args.temporary);
         t.aiOwnerClientId = client.clientId;
         t.aiOwnerClientName = client.name;
         t.aiOwnerColor = client.color;
@@ -2953,14 +2957,22 @@ function createMcpManager(deps) {
   function runIdleSweep() {
     const idleMin = Number(getConfig().idleCloseMin) || 0;
     if (idleMin <= 0) return;
+    if (typeof hasActiveAiRun === 'function' && hasActiveAiRun()) return;
     const idleMs = idleMin * 60 * 1000;
+    const tempIdleMs = Math.min(idleMs, 2 * 60 * 1000);
     const now = Date.now();
     const toClose = [];
     for (const [id, t] of wins.entries()) {
       if (!t || !t.aiManaged || t._closed) continue;
-      if (!t.aiPip || isPrivacyLocked(id, t) || replay.isRecording(id)) continue;
+      if (t.humanTakeover || isPrivacyLocked(id, t) || replay.isRecording(id)) continue;
+      const wc = t.view?.webContents;
+      const isAudible = Boolean(t.audible || (wc && !wc.isDestroyed?.() && wc.isCurrentlyAudible?.()));
+      if (isAudible) continue;
+      const wcId = Number(t.wcId) || Number(wc?.id) || 0;
+      if (wcId > 0 && typeof hasActiveDownloadForWc === 'function' && hasActiveDownloadForWc(wcId)) continue;
       const lastAt = t._aiLastActiveAt || t.lastActiveAt || 0;
-      if (lastAt && (now - lastAt) >= idleMs) toClose.push(id);
+      const limitMs = t._aiTemporary ? tempIdleMs : idleMs;
+      if (lastAt && (now - lastAt) >= limitMs) toClose.push(id);
     }
     for (const id of toClose) {
       try { closeWin(id); } catch (err) { logger.debug('mcp', 'Idle sweep closeWin skipped', { winId: id, error: String(err?.message || err) }); }
@@ -3493,6 +3505,7 @@ function createMcpManager(deps) {
   return {
     AI_PARTITION,
     start: async () => { const r = await _origStart(); if (Number(getConfig().idleCloseMin) > 0) ensureIdleSweep(); return r; },
+    runIdleSweep,
     stop: async () => { stopIdleSweep(); aiNotify.closeAll(); return _origStop(); },
     getStatus,
     updateConfig,

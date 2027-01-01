@@ -616,6 +616,15 @@ function settingsPane(){
           </div>
         </div>
         <div class="setrow">
+          <div class="set-lbl-col">
+            <span class="set-lbl">${esc(t('settings.browser.memorySaver'))}</span>
+            <span class="set-sub">${esc(t('settings.browser.memorySaverSub'))}</span>
+          </div><div class="sp"></div>
+          <div class="set-ctl">
+            <div class="gswitch ${s.memorySaverMode?'on':''}" id="sw-mem-saver" role="switch" aria-checked="${!!s.memorySaverMode}"><i></i></div>
+          </div>
+        </div>
+        <div class="setrow">
           <span class="set-lbl">${esc(t('settings.browser.idleSleepTime'))}</span><div class="sp"></div>
           <div class="set-ctl">
             <select class="set-sel" id="set-sleep-min">

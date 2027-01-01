@@ -16,8 +16,8 @@ const { normalizeInputWith, sanitizePopHtml } = require('./main/utils');
 const {
   evaluateTabSleepTick,
   evaluateEventDrivenSleep,
-  STANDBY_SLEEP_DELAY_MS,
-  MINIMIZED_TAB_SLEEP_DELAY_MS,
+  getStandbySleepDelayMs,
+  getMinimizedTabSleepDelayMs,
 } = require('./main/tab-sleep');
 const { normHostOf, rootDomainOf, resolveSiteKey } = require('./shared/site-key');
 const { decodeHtmlEntities, escapeHtmlAttr, parseNetscapeBookmarksHtml, buildProxyPacScriptWith } = require('./main/bookmarks-io');
@@ -310,19 +310,27 @@ try {
     }
   }
 } catch (e) { console.error('data migrate', e); }
+let rawStartupCfg = null;
+try {
+  rawStartupCfg = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'data.json'), 'utf8'));
+} catch {}
+const startupMemorySaver = Boolean(rawStartupCfg?.settings?.memorySaverMode);
+
 app.commandLine.appendSwitch('enable-features', 'OverscrollHistoryNavigation,ParallelDownloading');
 // Avoid keeping an extra idle spare renderer process alive on desktop standby;
 // on Windows also disable SkiaGraphite (Dawn) to cut ~300-400 MB gpu-process bloat
 // while leaving tile memory uncapped so window open/close animations never white-tile.
-app.commandLine.appendSwitch(
-  'disable-features',
-  process.platform === 'win32'
-    ? 'SpareRendererForSitePerProcess,SkiaGraphite'
-    : 'SpareRendererForSitePerProcess'
-);
+// When Memory Saver Mode is enabled, also disable BackForwardCache & Prerender2 to cut per-tab RAM.
+const disabledFeatures = ['SpareRendererForSitePerProcess'];
+if (process.platform === 'win32') disabledFeatures.push('SkiaGraphite');
+if (startupMemorySaver) disabledFeatures.push('BackForwardCache', 'Prerender2');
+app.commandLine.appendSwitch('disable-features', disabledFeatures.join(','));
+app.commandLine.appendSwitch('process-per-site');
+app.commandLine.appendSwitch('js-flags', '--expose-gc');
 // Disable QUIC/HTTP3 to avoid ERR_QUIC_PROTOCOL_ERROR and UDP handshake stalls on proxied/VM networks
 app.commandLine.appendSwitch('disable-quic');
-app.commandLine.appendSwitch('disk-cache-size', String((process.platform === 'win32' ? 128 : 256) * 1024 * 1024));
+const diskCacheMb = startupMemorySaver ? 96 : (process.platform === 'win32' ? 128 : 256);
+app.commandLine.appendSwitch('disk-cache-size', String(diskCacheMb * 1024 * 1024));
 if (process.platform !== 'win32') app.commandLine.appendSwitch('enable-gpu-rasterization');
 if (process.platform !== 'win32') app.commandLine.appendSwitch('enable-zero-copy');
 // Require user activation before media with audio can auto-play
@@ -341,8 +349,7 @@ const detectOsLocale = () => {
   return String(process.env.LC_ALL || process.env.LANG || '').trim();
 };
 try {
-  const rawCfg = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'data.json'), 'utf8'));
-  const explicitLang = String(rawCfg?.settings?.language || '').trim();
+  const explicitLang = String(rawStartupCfg?.settings?.language || '').trim();
   if (explicitLang && explicitLang.toLowerCase() !== 'system') {
     startupLang = normalizePanvoLocale(explicitLang, '');
   } else {
@@ -706,6 +713,7 @@ app.whenReady().then(async () => {
           if (!tab) return;
           if (ctx.cmdChannelView?.webContents && ctx.cmdChannelView.webContents === tab) return;
           for (const [wid, tw] of wins.entries()) {
+            if (!tw || tw.sleeping) continue;
             const wc = tw?.view?.webContents;
             if (wc === tab) {
               ctx.closeWin(wid);
@@ -818,6 +826,8 @@ app.whenReady().then(async () => {
     syncAiHudPill: (...a) => ctx.syncAiHudPill?.(...a),
     destroyAiHudPill: (...a) => ctx.destroyAiHudPill?.(...a),
     hasFocusedExtPopup: () => !!ctx.hasFocusedExtPopup?.(),
+    hasActiveAiRun: () => Boolean(ctx.panvoAgent?.hasActiveRuns?.()),
+    hasActiveDownloadForWc: (wcId) => Boolean(ctx.hasActiveDownloadForWc?.(wcId)),
     onAiAlertEvent: (payload) => {
       const handled = ctx.aiAlertOverlay?.handleMcpEvent?.(payload);
       try { ctx.panvoAgent?.handleMcpApprovalEvent?.(payload); } catch {}
@@ -920,7 +930,110 @@ app.whenReady().then(async () => {
   setInterval(() => { ctx.pollGmailUnread(); ctx.pollGithubUnread(); }, 45000).unref?.();
   setInterval(() => ctx.pollOpenBilibiliUnread(), 25000).unref?.();
   let standbySleepTimer = null;
+  let winTrimTimer = null;
+  let winTrimInFlight = false;
+  let lastWinTrimAt = 0;
   const hiddenTabSleepTimers = new Map();
+  function runMainStandbyGc() {
+    try { if (typeof global.gc === 'function') global.gc(); } catch {}
+  }
+  function cancelWindowsWorkingSetTrim() {
+    if (winTrimTimer) { clearTimeout(winTrimTimer); winTrimTimer = null; }
+  }
+  function scheduleWindowsWorkingSetTrim(delayMs = 500, opts = {}) {
+    if (process.platform !== 'win32') return;
+    const allowForegroundIdle = Boolean(opts?.allowForegroundIdle);
+    cancelWindowsWorkingSetTrim();
+    winTrimTimer = setTimeout(() => {
+      winTrimTimer = null;
+      if (winTrimInFlight) return;
+      if (!ctx.win || ctx.win.isDestroyed()) return;
+      const isHidden = !ctx.win.isVisible() || ctx.win.isMinimized();
+      if (!isHidden) {
+        if (!allowForegroundIdle) return;
+        const idleSec = (() => { try { return Number(powerMonitor?.getSystemIdleTime?.()) || 0; } catch { return 0; } })();
+        if (idleSec < 55) return;
+      }
+      const now = Date.now();
+      if (now - lastWinTrimAt < 60000) return;
+      let pids = [];
+      try {
+        pids = (app.getAppMetrics?.() || [])
+          .map(m => Number(m?.pid))
+          .filter(p => Number.isInteger(p) && p > 0);
+      } catch {}
+      if (!pids.includes(process.pid)) pids.push(process.pid);
+      pids = [...new Set(pids)];
+      if (!pids.length) return;
+      winTrimInFlight = true;
+      lastWinTrimAt = now;
+      const psScript = [
+        `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class PanvoMemTrim { [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint a, bool i, int p); [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h); [DllImport("psapi.dll")] public static extern bool EmptyWorkingSet(IntPtr h); }' -ErrorAction SilentlyContinue;`,
+        `foreach ($id in @(${pids.join(',')})) { $h = [PanvoMemTrim]::OpenProcess(0x0500, $false, $id); if ($h -ne [IntPtr]::Zero) { [void][PanvoMemTrim]::EmptyWorkingSet($h); [void][PanvoMemTrim]::CloseHandle($h) } }`,
+      ].join(' ');
+      try {
+        const child = execFile(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript],
+          { windowsHide: true, timeout: 5000 },
+          () => { winTrimInFlight = false; },
+        );
+        child.unref?.();
+      } catch {
+        winTrimInFlight = false;
+      }
+    }, Math.max(100, Number(delayMs) || 500));
+    winTrimTimer.unref?.();
+  }
+  const lastPidTrimAt = new Map();
+  let pidTrimInFlight = false;
+  function trimWindowsProcessPids(rawPids, opts = {}) {
+    if (process.platform !== 'win32' || pidTrimInFlight) return false;
+    const minIntervalMs = Math.max(10000, Number(opts.minIntervalMs) || 30000);
+    const now = Date.now();
+    const pids = [...new Set((rawPids || []).map(Number).filter(p => Number.isInteger(p) && p > 0 && p !== process.pid))]
+      .filter(p => now - (lastPidTrimAt.get(p) || 0) >= minIntervalMs);
+    if (!pids.length) return false;
+    // Never trim a PID currently backing a visible tab (e.g. when --process-per-site shares a process)
+    const visiblePids = new Set();
+    try {
+      for (const w of wins.values()) {
+        if (!w || w._closed || !w.visible) continue;
+        const wc = w.view?.webContents;
+        if (wc && !wc.isDestroyed?.()) {
+          const vp = Number(wc.getOSProcessId?.());
+          if (vp > 0) visiblePids.add(vp);
+        }
+      }
+    } catch {}
+    const safePids = pids.filter(p => !visiblePids.has(p));
+    if (!safePids.length) return false;
+    pidTrimInFlight = true;
+    for (const p of safePids) lastPidTrimAt.set(p, now);
+    if (lastPidTrimAt.size > 200) {
+      for (const [k, ts] of lastPidTrimAt) {
+        if (now - ts > 600000) lastPidTrimAt.delete(k);
+      }
+    }
+    const psScript = [
+      `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class PanvoMemTrim { [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint a, bool i, int p); [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h); [DllImport("psapi.dll")] public static extern bool EmptyWorkingSet(IntPtr h); }' -ErrorAction SilentlyContinue;`,
+      `foreach ($id in @(${safePids.join(',')})) { $h = [PanvoMemTrim]::OpenProcess(0x0500, $false, $id); if ($h -ne [IntPtr]::Zero) { [void][PanvoMemTrim]::EmptyWorkingSet($h); [void][PanvoMemTrim]::CloseHandle($h) } }`,
+    ].join(' ');
+    try {
+      const child = execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript],
+        { windowsHide: true, timeout: 5000 },
+        () => { pidTrimInFlight = false; },
+      );
+      child.unref?.();
+      return true;
+    } catch {
+      pidTrimInFlight = false;
+      return false;
+    }
+  }
+  ctx.trimWindowsProcessPids = trimWindowsProcessPids;
   function applySleepPlanIds(ids, throttleIds = []) {
     for (const id of throttleIds) {
       const t = wins.get(id);
@@ -930,27 +1043,42 @@ app.whenReady().then(async () => {
     }
     let slept = 0;
     for (const id of ids) {
-      const t = wins.get(id);
-      if (t?.view && !t.view.webContents.isDestroyed()) {
-        t.sleepingUrl = t.url;
-        t.sleepingTitle = t.title || '';
-        t.sleepingFavicon = t.favicon || '';
-        t.sleeping = true;
-        try { t.view.webContents.setBackgroundThrottling(true); } catch {}
-        try { t.view.webContents.loadURL('about:blank'); } catch {}
-        slept++;
+      if (typeof ctx.sleepWin === 'function') {
+        if (ctx.sleepWin(id)) slept++;
+      } else {
+        const t = wins.get(id);
+        if (t?.view && !t.view.webContents.isDestroyed()) {
+          t.sleepingUrl = t.url;
+          t.sleepingTitle = t.title || '';
+          t.sleepingFavicon = t.favicon || '';
+          t.sleeping = true;
+          try { t.view.webContents.setBackgroundThrottling(true); } catch {}
+          try { t.view.webContents.loadURL('about:blank'); } catch {}
+          slept++;
+        }
       }
     }
-    if (slept > 0) sendState();
+    if (slept > 0) {
+      sendState();
+      const isHidden = !ctx.win || ctx.win.isDestroyed() || !ctx.win.isVisible() || ctx.win.isMinimized();
+      setTimeout(() => {
+        runMainStandbyGc();
+        sendMain('app-standby-purge');
+        scheduleWindowsWorkingSetTrim(500, { allowForegroundIdle: !isHidden });
+      }, 600).unref?.();
+    }
     return slept;
   }
   ctx.runEventDrivenTabSleep = (trigger, opts = {}) => {
+    const mainWindowHidden = Boolean(!ctx.win || ctx.win.isDestroyed() || !ctx.win.isVisible() || ctx.win.isMinimized());
     const plan = evaluateEventDrivenSleep({
       trigger,
       entries: wins.entries(),
       focusedId: ctx.focusedId,
       settings: ctx.store?.settings,
       siteKeyOf: ctx.siteKeyOf,
+      hasActiveDownloadForWc: ctx.hasActiveDownloadForWc,
+      mainWindowHidden,
       now: Date.now(),
       targetId: opts.targetId ?? null,
     });
@@ -958,29 +1086,41 @@ app.whenReady().then(async () => {
   };
   ctx.cancelStandbyTabSleep = () => {
     if (standbySleepTimer) { clearTimeout(standbySleepTimer); standbySleepTimer = null; }
+    cancelWindowsWorkingSetTrim();
   };
-  ctx.scheduleStandbyTabSleep = (delayMs = STANDBY_SLEEP_DELAY_MS) => {
+  ctx.scheduleStandbyTabSleep = (delayMs) => {
     ctx.cancelStandbyTabSleep();
+    const waitMs = Math.max(1000, Number(delayMs) || getStandbySleepDelayMs(ctx.store?.settings));
     standbySleepTimer = setTimeout(() => {
       standbySleepTimer = null;
       if (!ctx.win || ctx.win.isDestroyed()) return;
       const isStandby = !ctx.win.isVisible() || ctx.win.isMinimized();
       if (!isStandby) return;
       ctx.runEventDrivenTabSleep('standby');
-    }, Math.max(1000, Number(delayMs) || STANDBY_SLEEP_DELAY_MS));
+      sendMain('app-standby', true);
+      setTimeout(() => {
+        if (!ctx.win || ctx.win.isDestroyed()) return;
+        if (!ctx.win.isVisible() || ctx.win.isMinimized()) {
+          sendMain('app-standby-purge');
+          runMainStandbyGc();
+          scheduleWindowsWorkingSetTrim(450);
+        }
+      }, 180).unref?.();
+    }, waitMs);
     standbySleepTimer.unref?.();
   };
   ctx.cancelHiddenTabSleep = (id) => {
     const tm = hiddenTabSleepTimers.get(id);
     if (tm) { clearTimeout(tm); hiddenTabSleepTimers.delete(id); }
   };
-  ctx.scheduleHiddenTabSleep = (id, delayMs = MINIMIZED_TAB_SLEEP_DELAY_MS) => {
+  ctx.scheduleHiddenTabSleep = (id, delayMs) => {
     if (id == null) return;
     ctx.cancelHiddenTabSleep(id);
+    const waitMs = Math.max(1000, Number(delayMs) || getMinimizedTabSleepDelayMs(ctx.store?.settings));
     const tm = setTimeout(() => {
       hiddenTabSleepTimers.delete(id);
       ctx.runEventDrivenTabSleep('window-hidden', { targetId: id });
-    }, Math.max(1000, Number(delayMs) || MINIMIZED_TAB_SLEEP_DELAY_MS));
+    }, waitMs);
     tm.unref?.();
     hiddenTabSleepTimers.set(id, tm);
   };
@@ -988,15 +1128,33 @@ app.whenReady().then(async () => {
     powerMonitor.on('lock-screen', () => ctx.runEventDrivenTabSleep?.('lock-screen'));
     powerMonitor.on('suspend', () => ctx.runEventDrivenTabSleep?.('suspend'));
   }
+  let fgIdleTrimmed = false;
   setInterval(() => {
     const now = Date.now();
+    const mainWindowHidden = Boolean(!ctx.win || ctx.win.isDestroyed() || !ctx.win.isVisible() || ctx.win.isMinimized());
+    const systemIdleMs = (() => {
+      try { return Math.max(0, (Number(powerMonitor?.getSystemIdleTime?.()) || 0) * 1000); } catch { return 0; }
+    })();
     const plan = evaluateTabSleepTick({
       entries: wins.entries(),
       focusedId: ctx.focusedId,
       settings: ctx.store?.settings,
       siteKeyOf: ctx.siteKeyOf,
+      hasActiveDownloadForWc: ctx.hasActiveDownloadForWc,
+      mainWindowHidden,
+      systemIdleMs,
       now,
     });
+    if (plan.foregroundIdleStage1) {
+      if (!fgIdleTrimmed) {
+        fgIdleTrimmed = true;
+        runMainStandbyGc();
+        sendMain('app-standby-purge');
+        scheduleWindowsWorkingSetTrim(400, { allowForegroundIdle: true });
+      }
+    } else if (systemIdleMs < 15000) {
+      fgIdleTrimmed = false;
+    }
     for (const id of plan.touchAudibleIds) {
       const t = wins.get(id);
       if (t) {
