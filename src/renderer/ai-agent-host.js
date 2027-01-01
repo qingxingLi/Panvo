@@ -58,7 +58,7 @@
       .catch(() => {});
     document.addEventListener('pointerdown', (ev) => {
       if (!hostState.open) return;
-      if (ev.target?.closest?.('#at-ai-agent')) return;
+      if (ev.target?.closest?.('#at-ai-agent,#panvo-alerts')) return;
       minimize();
     }, true);
   }

@@ -318,6 +318,24 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
     try { return Boolean(v && v.webContents && !v.webContents.isDestroyed()); } catch { return false; }
   }
 
+  function isPointInsideAlertOverlay(curPt, wb) {
+    const rx = curPt.x - wb.x;
+    const ry = curPt.y - wb.y;
+    for (const av of [ctx.aiAlertView, ctx.museAlertView]) {
+      if (!av || av.webContents?.isDestroyed?.()) continue;
+      if (typeof av.getVisible === 'function' && !av.getVisible()) continue;
+      try {
+        const ab = av.getBounds();
+        if (ab && ab.width > 1 && ab.height > 1
+          && rx >= ab.x && rx <= ab.x + ab.width
+          && ry >= ab.y && ry <= ab.y + ab.height) {
+          return true;
+        }
+      } catch {}
+    }
+    return false;
+  }
+
   function loadSavedOrbPos() {
     const p = ctx.store?.settings?.panvoAgent?.orbPos;
     if (p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y))) {
@@ -535,7 +553,7 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
         const cur = screen.getCursorScreenPoint();
         const inside = cur.x >= wb.x + pb.x && cur.x <= wb.x + pb.x + pb.width
           && cur.y >= wb.y + pb.y && cur.y <= wb.y + pb.y + pb.height;
-        if (!inside) {
+        if (!inside && !isPointInsideAlertOverlay(cur, wb)) {
           console.info('[agent-orb] panelView blur outside -> minimizePanel');
           minimizePanel();
         }
@@ -965,7 +983,8 @@ function initAgentOrb(ctx, { getConfig, isKeyMissing, onSetEnabled } = {}) {
       const rx = pt.x - cb.x;
       const ry = pt.y - cb.y;
       const insidePanel = rx >= pb.x && rx <= pb.x + pb.width && ry >= pb.y && ry <= pb.y + pb.height;
-      if (!insidePanel) minimizePanel();
+      if (insidePanel || isPointInsideAlertOverlay(pt, cb)) return;
+      minimizePanel();
     } catch {}
   };
   ctx.getAgentOverlayViews = () => {

@@ -561,8 +561,10 @@
         : '';
       let actionBtns = '';
       if (mcpType === 'dangerous-action-requested') {
+        const host = String(approval.host || '').trim();
         actionBtns = `
           <button type="button" class="ag-ap-btn" data-ag-exec-act="deny"${disabled}>${escHtml(tr('app.ai.btnDeny'))}</button>
+          ${host ? `<button type="button" class="ag-ap-btn is-soft" data-ag-exec-act="allow_always"${disabled}>${escHtml(tr('app.ai.btnAllowSite'))}</button>` : ''}
           <button type="button" class="ag-ap-btn is-danger" data-ag-exec-act="allow"${disabled}>${escHtml(tr('app.ai.btnConfirmExec'))}</button>`;
       } else if (mcpType === 'eval-permission-requested') {
         const ttlMin = Math.max(1, Math.round((approval.ttlMs || 300000) / 60000));
