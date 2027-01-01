@@ -157,11 +157,8 @@ function initStore(ctx) {
         { id: 'personal', name: '个人号', color: '#34c759' },
       ];
     }
-    let museProf = ctx.store.profiles.find(p => p && p.id === 'muse');
-    if (!museProf) {
-      museProf = { id: 'muse', name: 'Muse 助理', color: '#af52de', kind: 'ai', avatar: 'preset:muse', ownerClientId: 'muse' };
-      ctx.store.profiles.push(museProf);
-    } else {
+    const museProf = ctx.store.profiles.find(p => p && p.id === 'muse');
+    if (museProf) {
       if (!museProf.kind) museProf.kind = 'ai';
       if (!museProf.avatar) museProf.avatar = 'preset:muse';
       if (!museProf.ownerClientId) museProf.ownerClientId = 'muse';
@@ -173,6 +170,33 @@ function initStore(ctx) {
     ctx.store.settings.mcp = Object.assign({ enabled: true, port: 19527, token: '' }, ctx.store.settings.mcp || {});
     if (!ctx.store.profiles.some(p => p && (p.id === 'ai_default' || p.partition === 'persist:cayo_ai_agent'))) {
       ctx.store.profiles.push({ id: 'ai_default', name: 'AI 默认容器', color: '#0074e8', kind: 'ai', avatar: 'preset:ai', partition: 'persist:cayo_ai_agent', ownerClientId: 'default' });
+    }
+    if (!ctx.store._migAgentToDefaultContainer) {
+      const legacyIdx = ctx.store.profiles.findIndex(p => p && p.id === 'ai_panvo_agent');
+      if (legacyIdx >= 0) {
+        ctx.store.profiles.splice(legacyIdx, 1);
+      }
+      const mcpCfg = ctx.store.settings.mcp;
+      if (mcpCfg && typeof mcpCfg === 'object') {
+        if (mcpCfg.toolPermissionsByProfile && mcpCfg.toolPermissionsByProfile.ai_panvo_agent) {
+          mcpCfg.toolPermissionsByProfile.ai_default = Object.assign(
+            {},
+            mcpCfg.toolPermissionsByProfile.ai_panvo_agent,
+            mcpCfg.toolPermissionsByProfile.ai_default || {}
+          );
+          delete mcpCfg.toolPermissionsByProfile.ai_panvo_agent;
+        }
+        if (mcpCfg.localWorkspaceFoldersByProfile && Array.isArray(mcpCfg.localWorkspaceFoldersByProfile.ai_panvo_agent)) {
+          const merged = [
+            ...(Array.isArray(mcpCfg.localWorkspaceFoldersByProfile.ai_default) ? mcpCfg.localWorkspaceFoldersByProfile.ai_default : []),
+            ...mcpCfg.localWorkspaceFoldersByProfile.ai_panvo_agent,
+          ];
+          mcpCfg.localWorkspaceFoldersByProfile.ai_default = [...new Set(merged)];
+          delete mcpCfg.localWorkspaceFoldersByProfile.ai_panvo_agent;
+        }
+      }
+      ctx.store._migAgentToDefaultContainer = true;
+      saveStore();
     }
     if (Array.isArray(ctx.store.settings.mcp.clients)) {
       for (const c of ctx.store.settings.mcp.clients) {

@@ -1484,7 +1484,7 @@ function wireSettingsPane(body){
       const humans=list.filter(p=>p&&p.kind!=='ai'&&p.id!=='muse');
       const ais=list.filter(p=>p&&(p.kind==='ai'||p.id==='muse'));
       const renderRow=p=>{
-        const isSys=p.id==='muse'||p.id==='ai_default';
+        const isSys=p.id==='ai_default';
         const isAi=p.kind==='ai'||p.id==='muse';
         const picker=editingAvatarPid===p.id?`
           <div style="padding:8px 14px 12px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-top:1px solid var(--sep)">
@@ -1968,12 +1968,7 @@ function wireSettingsPane(body){
       if(!auditSel)return;
       const cur=auditSel.value;
       const aiProfiles=(typeof getProfiles==='function'?getProfiles():[]).filter(p=>p&&(p.kind==='ai'||p.id==='muse'));
-      const seenIds=new Set(aiProfiles.map(p=>p.id));
       const opts=[{value:'',label:t('settings.privacy.allAiContainers')}];
-      if(!seenIds.has('ai_panvo_agent')){
-        opts.push({value:'ai_panvo_agent',label:store?.settings?.panvoAgent?.assistantName||'Panvo AI'});
-        seenIds.add('ai_panvo_agent');
-      }
       for(const p of aiProfiles){
         opts.push({value:p.id,label:p.name||p.id});
       }

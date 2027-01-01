@@ -3264,7 +3264,7 @@ function createMcpManager(deps) {
         if (prof?.partition && x.partition && x.partition === prof.partition) return true;
         if (prof?.ownerClientId && x.clientId === prof.ownerClientId) return true;
         if (pid === 'ai_panvo_agent' && (x.clientId === 'panvo_agent' || x.partition === 'persist:panvo_ai_agent')) return true;
-        if (pid === 'ai_default' && !x.profileId && x.clientId === 'default') return true;
+        if (pid === 'ai_default' && ((!x.profileId && x.clientId === 'default') || x.clientId === 'panvo_agent' || x.profileId === 'ai_panvo_agent' || x.partition === 'persist:panvo_ai_agent')) return true;
         if (pid === 'muse' && (x.clientId === 'muse' || x.clientId === 'ext_bridge')) return true;
         return false;
       });
