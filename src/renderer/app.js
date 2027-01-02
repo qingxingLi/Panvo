@@ -1967,6 +1967,23 @@ document.addEventListener('click',e=>{
       },320);
     }
   }
+  if(sb!=='restore'&&store.uncleanExit&&Array.isArray(store.lastSessionWindows)&&store.lastSessionWindows.length){
+    const crashItems=store.lastSessionWindows.slice(0,6);
+    store.uncleanExit=false;
+    setTimeout(()=>{
+      if(typeof confirmDlg!=='function')return;
+      confirmDlg(
+        t('common.crashRestoreTitle'),
+        t('common.crashRestoreBody',{count:crashItems.length}),
+        ()=>{
+          crashItems.forEach((w,idx)=>{
+            const isLast=idx===crashItems.length-1;
+            setTimeout(()=>openWeb(w.url,w.title,false,null,null,true,isLast?undefined:{lazySleep:true,noFocus:true}),idx*120);
+          });
+        }
+      );
+    },420);
+  }
   window.addEventListener('resize',onAppResize);
   document.addEventListener('copy',()=>{
     const ae=document.activeElement;

@@ -167,7 +167,9 @@
     "checking": "偵測中…",
     "loading": "正在載入…",
     "selectAll": "全選",
-    "followSystem": "跟隨系統"
+    "followSystem": "跟隨系統",
+    "crashRestoreTitle": "恢復上次開啟的頁面？",
+    "crashRestoreBody": "偵測到上次異常結束時仍有 {count} 個網頁在執行，是否恢復這些視窗？"
   },
   "topbar": {
     "newWindow": "新增視窗",

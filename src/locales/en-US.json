@@ -167,7 +167,9 @@
     "checking": "Checking…",
     "loading": "Loading…",
     "selectAll": "Select All",
-    "followSystem": "Follow System"
+    "followSystem": "Follow System",
+    "crashRestoreTitle": "Restore Pages?",
+    "crashRestoreBody": "Panvo closed unexpectedly with {count} web pages open. Restore these windows?"
   },
   "topbar": {
     "newWindow": "New Window",

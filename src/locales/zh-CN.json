@@ -167,7 +167,9 @@
     "checking": "检测中…",
     "loading": "正在加载…",
     "selectAll": "全选",
-    "followSystem": "跟随系统"
+    "followSystem": "跟随系统",
+    "crashRestoreTitle": "恢复上次打开的页面？",
+    "crashRestoreBody": "检测到上次异常退出时仍有 {count} 个网页在运行，是否恢复这些窗口？"
   },
   "topbar": {
     "newWindow": "新建窗口",

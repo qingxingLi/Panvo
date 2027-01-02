@@ -482,6 +482,9 @@ app.whenReady().then(async () => {
     components.whenReady().catch(() => {});
   }
   ctx.loadStore();
+  ctx.store.uncleanExit = ctx.store.cleanExit === false;
+  ctx.store.cleanExit = false;
+  try { ctx.saveStore?.(); } catch {}
   logger.initLogger(app.getPath('userData'));
   process.on('uncaughtException', err => logger.error('process', 'Uncaught exception', err));
   process.on('unhandledRejection', reason => logger.error('process', 'Unhandled rejection', reason));
@@ -1185,6 +1188,7 @@ app.whenReady().then(async () => {
     try { ctx.teardownCmdChannelView?.(); } catch {}
     try { ctx.mcpManager?.snapshotActiveAiWindows?.(); } catch {}
     try { ctx.mcpManager?.windowSurface?.destroyHostWindow?.(); } catch {}
+    if (ctx.store) { ctx.store.cleanExit = true; ctx.store.uncleanExit = false; }
     ctx.flushStoreSave();
     if (ctx.appUpdater) ctx.appUpdater.stopAutoSchedule();
     for (const sk of [...ctx.bgMonitors.keys()]) ctx.stopBgMonitor(sk);
