@@ -3439,7 +3439,7 @@ test('per-provider config persistence: switching LLM and cloud voice providers p
 
     // 9. Renderer settings provider switch must not overwrite baseUrl or model with preset defaults
     const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ai-agent-settings.js'), 'utf8');
-    const provSwitchMatch = settingsSrc.match(/pSel\.onchange\s*=\s*async\s*\(\)\s*=>\s*\{[\s\S]{0,800}\};/);
+    const provSwitchMatch = settingsSrc.match(/pSel\.onchange\s*=\s*async\s*\(\)\s*=>\s*\{[\s\S]{0,2000}\};/);
     assert.ok(provSwitchMatch, 'pSel.onchange handler must exist');
     assert.equal(provSwitchMatch[0].includes('patch.baseUrl'), false, 'pSel.onchange must not overwrite baseUrl on provider switch');
     assert.equal(provSwitchMatch[0].includes('patch.model'), false, 'pSel.onchange must not overwrite model on provider switch');

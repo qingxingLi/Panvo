@@ -2298,11 +2298,12 @@ test('focus-guard: raiseSystemOverlays leaves focused Muse popup untouched when 
 test('focus-guard: main.js wires hasFocusedExtPopup and mcp.js guards releaseAiViewFocus', () => {
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
   const mcpSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'mcp.js'), 'utf8');
+  const mcpLifecycleSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'mcp-window-lifecycle.js'), 'utf8');
   const windowsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'windows.js'), 'utf8');
   const drawerSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ext-cmd-channel.js'), 'utf8');
 
   assert.match(mainSrc, /createMcpManager\(\{[\s\S]*?hasFocusedExtPopup:\s*\(\)\s*=>\s*!!ctx\.hasFocusedExtPopup\?\.\(\)/);
-  assert.match(mcpSrc, /function releaseAiViewFocus\(wc,\s*force = false\)\s*\{\s*try\s*\{\s*if \(hasFocusedExtPopup\?\.\(\)\) return;/);
+  assert.match(mcpLifecycleSrc, /function releaseAiViewFocus\(wc,\s*force = false\)\s*\{\s*try\s*\{\s*if \(hasFocusedExtPopup\?\.\(\)\) return;/);
   assert.match(mcpSrc, /createWindowSurface\(\{[\s\S]*?hasFocusedExtPopup,/);
   assert.match(windowsSrc, /addChildView\(view,\s*0\)/);
   assert.match(drawerSrc, /new BrowserWindow\(\{/);
@@ -2440,12 +2441,12 @@ test('muse-alert-overlay: top-most native WebContentsView pins top-right without
 test('muse-hud: takeover button uses console-message channel (bypasses beforeunload/CSP), filters MCP logs, and syncs wheel guard', () => {
   const hudSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'muse-hud.js'), 'utf8');
   const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'windows.js'), 'utf8');
-  const mcpSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'mcp.js'), 'utf8');
+  const mcpLifecycleSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'mcp-window-lifecycle.js'), 'utf8');
 
   assert.ok(hudSrc.includes("console.debug('__PANVO_HUD_ACT__:' + act + ':' + st.nonce)"), 'HUD button must emit __PANVO_HUD_ACT__ via console.debug');
   assert.ok(hudSrc.includes('if (t && t.aiManaged) syncAiPipWheelGuard(t);'), 'showMuseHud must re-sync wheel guard so stale PiP shield never blocks HUD click');
   assert.ok(winSrc.includes("if (!text.startsWith('__PANVO_HUD_ACT__:')) return;"), 'windows.js must handle __PANVO_HUD_ACT__ on console-message');
-  assert.ok(mcpSrc.includes("if (String(rawMessage || '').startsWith('__PANVO_HUD_ACT__:')) return;"), 'mcp.js must filter __PANVO_HUD_ACT__ from browser_get_logs');
+  assert.ok(mcpLifecycleSrc.includes("if (String(rawMessage || '').startsWith('__PANVO_HUD_ACT__:')) return;"), 'mcp-window-lifecycle.js must filter __PANVO_HUD_ACT__ from browser_get_logs');
 });
 
 test('anti-bot & login compatibility (phase 1 + phase 2): Client Hints HTTPS scope, userAgentData, anti-bot rules, AI popup OAuth, and CDP guards', () => {

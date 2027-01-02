@@ -45,9 +45,9 @@ test('AI PiP layout computeAiPipGrid produces uniform sizes, dynamic per-column 
   const { computeAiPipGrid } = ctx;
 
   for (const [vw, vh, expectedMaxPerCol] of [
-    [1280, 720, 3],
-    [1440, 900, 4],
-    [1920, 1080, 5],
+    [1280, 720, 4],
+    [1440, 900, 5],
+    [1920, 1080, 6],
   ]) {
     const dockTop = vh - 88;
     for (let count = 1; count <= 8; count++) {
@@ -896,12 +896,13 @@ test('windows: Windows fullscreen focus escape, F11/Esc shortcuts, top-edge dwel
   assert.ok(appSrc.includes("if(!e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&k==='f11')"), 'renderer keydown handles F11 fullscreen toggle');
 
   // 4. macOS-style out-above-top trigger (no center handle overlay) + flush slide/fade reveal + Escape exit
-  const edgeStart = winMainSrc.indexOf('function startEdgeGuideLoop(');
+  const edgeGuideSrc = fs.readFileSync(path.join(__dirname, '../src/main/win-edge-guide.js'), 'utf8');
+  const edgeStart = edgeGuideSrc.indexOf('function startEdgeGuideLoop(');
   assert.ok(edgeStart > 0, 'startEdgeGuideLoop found');
-  const edgeBody = winMainSrc.slice(edgeStart, edgeStart + 4200);
+  const edgeBody = edgeGuideSrc.slice(edgeStart, edgeStart + 4200);
   assert.ok(!winMainSrc.includes('focusHandleView'), 'center handle overlay removed');
   const webPreloadSrc = fs.readFileSync(path.join(__dirname, '../src/web-preload.js'), 'utf8');
-  assert.ok(winMainSrc.includes('function handleWinTopHover(') && webPreloadSrc.includes('y >= 0 && y <= 10') && edgeBody.includes('y <= wr.y + 1 && y >= wr.y - 16'), 'Windows uses web-preload ~10px top cursor band while macOS triggers out above top edge');
+  assert.ok(edgeGuideSrc.includes('function handleWinTopHover(') && webPreloadSrc.includes('y >= 0 && y <= 10') && edgeBody.includes('y <= wr.y + 1 && y >= wr.y - 16'), 'Windows uses web-preload ~10px top cursor band while macOS triggers out above top edge');
   assert.ok(edgeBody.includes('const dwellMs = 70;'), 'reveal dwell is snappy (70ms)');
   assert.ok(appSrc.includes('animateFocusBar(W,!!show);') && winRenSrc.includes('function animateFocusBar(W,show){'), 'focus-reveal drives titlebar and WebContentsView y synchronously via rAF without freezing');
   assert.ok(winMainSrc.includes("ctx.edgeTarget?.focusMode && ctx.edgeTarget.id === id") && winMainSrc.includes("ctx.win.webContents.send('menu-action', 'exit-focus-mode')"), 'Escape exits focus mode from webview on both macOS and Windows');
