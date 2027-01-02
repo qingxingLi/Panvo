@@ -1221,3 +1221,19 @@ body.jiggle #desktop .icon.selected .tile-wrap{box-shadow:0 0 0 3px #007aff,0 10
  transition:opacity .14s,transform .16s,background .14s,color .14s}
 .fp-item:hover .fp-out{opacity:1;transform:scale(1)}
 .fp-out:hover{background:#007aff;color:#fff}
+
+/* Continuous-curvature (squircle) corners for outer window shell & floating surfaces;
+   .winbody intentionally stays circular to stay concentric with WebContentsView.setBorderRadius(12). */
+@supports (corner-shape: squircle){
+  .win:not(.win-fs):not(.html-fs),
+  #dock,
+  #dock::before,
+  #cmdmodal .box,
+  #folder-pop,
+  .wcard,
+  .wpop,
+  #ctx::before,
+  .ctx-sub::after,
+  .tile:not(.sys){corner-shape:squircle}
+  .win:not(.win-fs):not(.html-fs):not(.ai-pip){border-radius:28px}
+}
