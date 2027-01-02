@@ -608,6 +608,19 @@ function registerWindowsIpc(ctx) {
       if (process.platform !== 'win32' && widthChanged) ctx.applyInstantFit(t, nb.width);
       t.view.setBounds(nb);
       t.bounds = nb;
+      if (process.platform === 'win32' && !t.visible && !ctx.viewsHidden && widthChanged && nb.width >= 120 && nb.height >= 80) {
+        if (t._winPrecommitT) { clearTimeout(t._winPrecommitT); t._winPrecommitT = null; }
+        const targetW = nb.width;
+        const targetB = { ...nb };
+        t._winPrecommitT = setTimeout(() => {
+          t._winPrecommitT = null;
+          if (t._closed || t._closing || t.visible || ctx.viewsHidden || !t.view || t.view.webContents.isDestroyed()) return;
+          try { ctx.applyInstantFit(t, targetW); } catch {}
+          try { t.view.setBounds(targetB); } catch {}
+          try { t.view.webContents.executeJavaScript('try{window.dispatchEvent(new Event("resize"))}catch{}').catch(() => {}); } catch {}
+        }, 120);
+        t._winPrecommitT?.unref?.();
+      }
       if (ctx.extPopupMeta && !ctx.extPopupMeta.pinned && String(ctx.extPopupMeta.winId) === String(id)) {
         ctx.followExtPopupBounds?.(id, nb);
       }
@@ -698,6 +711,7 @@ function registerWindowsIpc(ctx) {
     const sizeChangedFromVis = Boolean(t._lastVisW && (Math.abs(t._lastVisW - nb.width) >= 8 || Math.abs((t._lastVisH || 0) - nb.height) >= 8));
     const useSettleVeil = Boolean(process.platform === 'win32' && wasHidden && !t.aiManaged && (t._needSettleVeil || sizeChangedFromVis) && nb.width >= 120 && nb.height >= 80);
     if (useSettleVeil) {
+      if (t._winPrecommitT) { clearTimeout(t._winPrecommitT); t._winPrecommitT = null; }
       t._needSettleVeil = false;
       t._pendingVeilRevealGen = (t._pendingVeilRevealGen || 0) + 1;
       const revealGen = t._pendingVeilRevealGen;

@@ -412,7 +412,7 @@ function renderClockCard(card){
         <div class="wc-datehd"><span class="wc-wk">${esc(wkStr)}</span><span class="wc-day">${d.getDate()}</span></div>
         <div class="wc-acts">
           <button class="w-ibtn wc-plus" title="${esc(t('widgets.clock.addTodoTitle'))}">${svg('plus',11)}</button>
-          <button class="w-ibtn wc-sync" title="${esc(t('widgets.clock.syncCalTitle'))}">${svg('rotate-cw',10)}</button>
+          ${api?.platform==='darwin'?`<button class="w-ibtn wc-sync" title="${esc(t('widgets.clock.syncCalTitle'))}">${svg('rotate-cw',10)}</button>`:''}
         </div>
       </div>
       <div class="wc-time">${hh}:${mm}</div>
@@ -467,7 +467,7 @@ function renderClockCard(card){
           <span>${esc(t('widgets.clock.todayAgenda',{count:pending}))}</span>
           <div class="wc-acts">
             <button class="w-ibtn wc-plus" title="${esc(t('widgets.clock.addTodoTitle'))}">${svg('plus',11)}</button>
-            <button class="w-ibtn wc-sync" title="${esc(t('widgets.clock.syncSysCalTitle'))}">${svg('rotate-cw',11)}</button>
+            ${api?.platform==='darwin'?`<button class="w-ibtn wc-sync" title="${esc(t('widgets.clock.syncSysCalTitle'))}">${svg('rotate-cw',11)}</button>`:''}
           </div>
         </div>
         <div class="wt-list">${calHTML}${todoHTML}${emptyHint}</div>
@@ -1343,7 +1343,7 @@ function renderWidgetGalleryApp(body){
       ?`<input class="wg-city-in" placeholder="${esc(t('widgets.gallery.cityInputPlaceholder'))}"><button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">${esc(t('widgets.gallery.customFieldsBtn'))}</button>`
       :def.id==='search'?`<button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">${esc(t('widgets.gallery.customEnginesBtn'))}</button>`
       :def.id==='workspace'?`<button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">${esc(t('widgets.gallery.manageWsBtn'))}</button>`
-      :def.id==='clock'?`<button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">${esc(t('widgets.gallery.syncCalBtn'))}</button>`:'';
+      :(def.id==='clock'&&api?.platform==='darwin')?`<button class="btn ghost wg-ex" style="padding:7px 13px;font-size:12px">${esc(t('widgets.gallery.syncCalBtn'))}</button>`:'';
     main.innerHTML=`
       <div class="wg-detail">
         <button class="wg-back" id="wga-back">${svg('chevron-left',14)}${esc(t('widgets.gallery.navAll'))}</button>

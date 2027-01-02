@@ -129,8 +129,47 @@ const VOICE_CLOUD_PROVIDER_DEFAULTS = {
   openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini-tts', voiceId: 'nova' },
 };
 
-function getPreset(providerId) {
-  return PROVIDER_PRESETS[providerId] || PROVIDER_PRESETS.deepseek;
+function normalizeCustomProviders(rawList = []) {
+  const out = [];
+  const seen = new Set();
+  if (!Array.isArray(rawList)) return out;
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || '').trim();
+    if (!/^custom_[a-zA-Z0-9_-]{1,40}$/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    const name = String(item.name || '').trim().slice(0, 32) || id;
+    const baseUrl = item.baseUrl !== undefined && String(item.baseUrl).trim()
+      ? normalizeBaseUrl(item.baseUrl, '')
+      : '';
+    const model = String(item.model || '').trim().slice(0, 120) || 'gpt-4o-mini';
+    out.push({ id, name, baseUrl, model });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+function isKnownProviderId(providerId, customProviders = []) {
+  if (!providerId) return false;
+  if (PROVIDER_PRESETS[providerId]) return true;
+  if (Array.isArray(customProviders) && customProviders.some(cp => cp.id === providerId)) return true;
+  return false;
+}
+
+function getPreset(providerId, customProviders = []) {
+  if (PROVIDER_PRESETS[providerId]) return PROVIDER_PRESETS[providerId];
+  if (typeof providerId === 'string' && providerId.startsWith('custom_')) {
+    const found = Array.isArray(customProviders) ? customProviders.find(cp => cp.id === providerId) : null;
+    return {
+      ...PROVIDER_PRESETS.custom,
+      id: providerId,
+      label: found?.name || PROVIDER_PRESETS.custom.label,
+      baseUrl: found?.baseUrl || '',
+      defaultModel: found?.model || PROVIDER_PRESETS.custom.defaultModel,
+      isCustomEntry: true,
+    };
+  }
+  return PROVIDER_PRESETS.deepseek;
 }
 
 function normalizeBaseUrl(rawUrl, fallbackUrl = '') {
@@ -140,11 +179,11 @@ function normalizeBaseUrl(rawUrl, fallbackUrl = '') {
   return s;
 }
 
-function normalizeProviderKeys(rawKeys = {}, fallbackProvider = '', fallbackEncrypted = '', fallbackHint = '') {
+function normalizeProviderKeys(rawKeys = {}, fallbackProvider = '', fallbackEncrypted = '', fallbackHint = '', customProviders = []) {
   const out = {};
   if (rawKeys && typeof rawKeys === 'object') {
     for (const [pid, val] of Object.entries(rawKeys)) {
-      if (!PROVIDER_PRESETS[pid] || !val || typeof val !== 'object') continue;
+      if (!isKnownProviderId(pid, customProviders) || !val || typeof val !== 'object') continue;
       const enc = typeof val.encryptedApiKey === 'string' && val.encryptedApiKey.startsWith('enc:v1:')
         ? val.encryptedApiKey
         : '';
@@ -156,7 +195,7 @@ function normalizeProviderKeys(rawKeys = {}, fallbackProvider = '', fallbackEncr
       }
     }
   }
-  if (fallbackProvider && PROVIDER_PRESETS[fallbackProvider] && !out[fallbackProvider]) {
+  if (fallbackProvider && isKnownProviderId(fallbackProvider, customProviders) && !out[fallbackProvider]) {
     const enc = typeof fallbackEncrypted === 'string' && fallbackEncrypted.startsWith('enc:v1:')
       ? fallbackEncrypted
       : '';
@@ -170,12 +209,12 @@ function normalizeProviderKeys(rawKeys = {}, fallbackProvider = '', fallbackEncr
   return out;
 }
 
-function normalizeProviderConfigs(rawConfigs = {}, activeProvider = '', activeBaseUrl = '', activeModel = '') {
+function normalizeProviderConfigs(rawConfigs = {}, activeProvider = '', activeBaseUrl = '', activeModel = '', customProviders = []) {
   const out = {};
   if (rawConfigs && typeof rawConfigs === 'object') {
     for (const [pid, val] of Object.entries(rawConfigs)) {
-      if (!PROVIDER_PRESETS[pid] || !val || typeof val !== 'object') continue;
-      const preset = PROVIDER_PRESETS[pid];
+      if (!isKnownProviderId(pid, customProviders) || !val || typeof val !== 'object') continue;
+      const preset = getPreset(pid, customProviders);
       const baseUrl = val.baseUrl !== undefined && String(val.baseUrl).trim()
         ? normalizeBaseUrl(val.baseUrl, preset.baseUrl)
         : preset.baseUrl;
@@ -183,7 +222,7 @@ function normalizeProviderConfigs(rawConfigs = {}, activeProvider = '', activeBa
       out[pid] = { baseUrl, model };
     }
   }
-  if (activeProvider && PROVIDER_PRESETS[activeProvider]) {
+  if (activeProvider && isKnownProviderId(activeProvider, customProviders)) {
     out[activeProvider] = {
       baseUrl: activeBaseUrl,
       model: activeModel,
@@ -220,8 +259,9 @@ function normalizeVoiceCloudConfigs(rawConfigs = {}, activeProvider = '', active
 
 function normalizeAgentConfig(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const provider = PROVIDER_PRESETS[src.provider] ? src.provider : DEFAULT_AGENT_CONFIG.provider;
-  const preset = getPreset(provider);
+  const customProviders = normalizeCustomProviders(src.customProviders);
+  const provider = isKnownProviderId(src.provider, customProviders) ? src.provider : DEFAULT_AGENT_CONFIG.provider;
+  const preset = getPreset(provider, customProviders);
   const baseUrl = src.baseUrl !== undefined && String(src.baseUrl).trim()
     ? normalizeBaseUrl(src.baseUrl, preset.baseUrl)
     : preset.baseUrl;
@@ -282,8 +322,8 @@ function normalizeAgentConfig(raw = {}) {
       }
     }
   }
-  const providerKeys = normalizeProviderKeys(src.providerKeys, provider, src.encryptedApiKey, src.keyHint);
-  const providerConfigs = normalizeProviderConfigs(src.providerConfigs, provider, baseUrl, model);
+  const providerKeys = normalizeProviderKeys(src.providerKeys, provider, src.encryptedApiKey, src.keyHint, customProviders);
+  const providerConfigs = normalizeProviderConfigs(src.providerConfigs, provider, baseUrl, model, customProviders);
   const voiceCloudConfigs = normalizeVoiceCloudConfigs(
     src.voiceCloudConfigs,
     voiceCloudProvider,
@@ -328,12 +368,13 @@ function normalizeAgentConfig(raw = {}) {
     keyHint,
     providerKeys,
     providerConfigs,
+    customProviders,
   };
 }
 
 function toPublicAgentConfig(raw = {}) {
   const cfg = normalizeAgentConfig(raw);
-  const preset = getPreset(cfg.provider);
+  const preset = getPreset(cfg.provider, cfg.customProviders);
   const activeVoiceKey = cfg.voiceCloudKeys?.[cfg.voiceCloudProvider] || null;
   return {
     provider: cfg.provider,
@@ -369,6 +410,7 @@ function toPublicAgentConfig(raw = {}) {
     hasApiKey: Boolean(cfg.encryptedApiKey),
     keyRequired: preset.keyRequired,
     keyHint: cfg.keyHint,
+    customProviders: cfg.customProviders || [],
   };
 }
 
@@ -1044,6 +1086,7 @@ async function fetchProviderModels({ config, apiKey, fetchImpl = globalThis.fetc
 module.exports = {
   PROVIDER_PRESETS,
   DEFAULT_AGENT_CONFIG,
+  getPreset,
   normalizeAgentConfig,
   toPublicAgentConfig,
   encryptApiKey,

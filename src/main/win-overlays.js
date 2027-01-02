@@ -361,6 +361,7 @@ function initWinOverlays(ctx, deps = {}) {
     return ctx.aiDrawerView;
   }
   let _resizeVeilFadeT = null;
+  let _resizeVeilSettleT = null;
   let _resizeVeilHideT = null;
   let _resizeVeilRevealT = null;
   let _resizeVeilLoadT = null;
@@ -420,6 +421,7 @@ function initWinOverlays(ctx, deps = {}) {
   }
   function hideResizeVeilView(immediate = false) {
     clearTimeout(_resizeVeilFadeT); _resizeVeilFadeT = null;
+    clearTimeout(_resizeVeilSettleT); _resizeVeilSettleT = null;
     clearTimeout(_resizeVeilHideT); _resizeVeilHideT = null;
     ctx._resizeVeilTarget = null;
     const vv = ctx.resizeVeilView;
@@ -454,8 +456,16 @@ function initWinOverlays(ctx, deps = {}) {
     try { zf = t.view.webContents.getZoomFactor() || 1; } catch {}
     const expW = Math.round(tgt.w / zf);
     const expH = Math.round(tgt.h / zf);
-    if (Math.abs(iw - expW) <= 16 && Math.abs(ih - expH) <= 16) {
-      hideResizeVeilView(false);
+    if (Math.abs(iw - expW) <= 12 && Math.abs(ih - expH) <= 12) {
+      if (_resizeVeilSettleT) return;
+      const myGen = ctx._resizeVeilGen;
+      _resizeVeilSettleT = setTimeout(() => {
+        _resizeVeilSettleT = null;
+        if (ctx._resizeVeilGen !== myGen || !ctx.resizeVeilOpen) return;
+        const curT = ctx.wins.get(tabId);
+        if (curT && (curT._autoFitRunning || curT.fitTimer)) return;
+        hideResizeVeilView(false);
+      }, process.platform === 'win32' ? 90 : 32);
     }
   }
   function showResizeVeilView(tabId, nb, thumb, radius = 12, maxHoldMs = 750, onPainted = null) {
@@ -464,6 +474,7 @@ function initWinOverlays(ctx, deps = {}) {
       return;
     }
     clearTimeout(_resizeVeilFadeT); _resizeVeilFadeT = null;
+    clearTimeout(_resizeVeilSettleT); _resizeVeilSettleT = null;
     clearTimeout(_resizeVeilHideT); _resizeVeilHideT = null;
     clearTimeout(_resizeVeilRevealT); _resizeVeilRevealT = null;
     clearTimeout(_resizeVeilLoadT); _resizeVeilLoadT = null;
@@ -504,8 +515,8 @@ function initWinOverlays(ctx, deps = {}) {
             _resizeVeilFadeT = null;
             if (ctx._resizeVeilGen !== myGen) return;
             hideResizeVeilView(false);
-          }, Math.max(260, Math.min(1000, Number(maxHoldMs) || 750)));
-        }, 16);
+          }, Math.max(300, Math.min(1200, Number(maxHoldMs) || 900)));
+        }, process.platform === 'win32' ? 32 : 16);
       });
     };
     if (ctx.resizeVeilReady) {

@@ -157,7 +157,7 @@ function ensurePrivacyPin(onReady){
   openPinModal('setup',onReady);
 }
 let catModalCb=null;
-function openCatModal(title,initialVal,cb){
+window._openCatModalImpl = function openCatModalImpl(title,initialVal,cb){
   $('#catm-title').textContent=title||t('launchpad.catModal.newTitle');
   $('#catm-in').value=initialVal||'';
   catModalCb=cb;
@@ -557,7 +557,7 @@ function attachLaunchpadItemDrag(el,b){
   });
 }
 let lpSettleTimer=null;
-function showOverlay(id){
+window._showOverlayImpl = function showOverlayImpl(id){
   clearTimeout(lpSettleTimer);
   if(id==='launchpad'){
     if($('#lp-search')){$('#lp-search').value='';$('#lp-search').closest('.lg-search')?.classList.remove('hasval')}

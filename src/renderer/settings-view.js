@@ -1,6 +1,6 @@
 // System apps: Settings state, metadata & HTML templates
-let setTab='general';
-let setSubPage='';
+setTab=setTab||'general';
+setSubPage=setSubPage||'';
 let setSubReturnScroll=0;
 let aiPermProfileId='';
 let mcpCfgMode='stdio';

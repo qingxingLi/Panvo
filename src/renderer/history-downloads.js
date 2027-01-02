@@ -24,7 +24,7 @@ function isPrivateHistoryUrl(rawUrl){
   for(const bh of _privHostArr){if(uHost===bh||uHost.endsWith('.'+bh))return true;}
   return false;
 }
-let histAppTab='timeline',histAppQuery='',histAppRange='all',histAppAccount='all',histCollapsed=new Set(),histSelectMode=false,histSelected=new Set();
+let histAppQuery='',histAppRange='all',histAppAccount='all',histCollapsed=new Set(),histSelectMode=false,histSelected=new Set();
 function renderHistoryApp(body){
   if(!body)return;
   const allHist=Array.isArray(store.history)?store.history:[];

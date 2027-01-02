@@ -48,6 +48,7 @@
           <span class="set-lbl">${escHtml(tr('agent.providerLabel'))}</span><div class="sp"></div>
           <div class="set-ctl">
             <select class="set-sel" id="ag-cfg-provider-sel"></select>
+            <button type="button" class="btn sm" id="ag-cfg-manage-providers">${escHtml(tr('agent.manageProvidersBtn'))}</button>
           </div>
         </div>
         <div class="setrow" id="ag-cfg-baseurl-row" style="display:none">
@@ -641,6 +642,7 @@
       const pSel = main.querySelector('#ag-cfg-provider-sel');
       if (!pSel || !agentPresets.length) return;
       const activeId = cfg.provider || 'deepseek';
+      const customList = Array.isArray(cfg.customProviders) ? cfg.customProviders : [];
       const shortLabels = {
         deepseek: 'DeepSeek',
         minimax: 'MiniMax',
@@ -650,10 +652,21 @@
         ollama: 'Ollama',
         custom: tr('agent.providerCustomShort'),
       };
-      pSel.innerHTML = agentPresets.map(p => {
+      const builtInOpts = agentPresets.map(p => {
         const lbl = shortLabels[p.id] || p.label;
         return `<option value="${escHtml(p.id)}"${p.id === activeId ? ' selected' : ''}>${escHtml(lbl)}</option>`;
-      }).join('');
+      });
+      const customOpts = customList.map(cp => (
+        `<option value="${escHtml(cp.id)}"${cp.id === activeId ? ' selected' : ''}>${escHtml(cp.name || cp.id)}</option>`
+      ));
+      const groups = [
+        `<optgroup label="${escHtml(tr('agent.providerGroupBuiltIn'))}">${builtInOpts.join('')}</optgroup>`,
+      ];
+      if (customOpts.length) {
+        groups.push(`<optgroup label="${escHtml(tr('agent.providerGroupCustom'))}">${customOpts.join('')}</optgroup>`);
+      }
+      groups.push(`<option value="__add_custom__">${escHtml(tr('agent.addCustomProviderOption'))}</option>`);
+      pSel.innerHTML = groups.join('');
       pSel.value = activeId;
       pSel._gsSync?.();
     };
@@ -1275,7 +1288,8 @@
       const urlRow = main.querySelector('#ag-cfg-baseurl-row');
       const uIn = main.querySelector('#ag-cfg-baseurl');
       const resetUrlBtn = main.querySelector('#ag-cfg-reseturl');
-      const showUrlRow = cfg.provider === 'custom' || cfg.provider === 'ollama' || (preset?.baseUrl && cfg.baseUrl && cfg.baseUrl !== preset.baseUrl);
+      const isCustomProv = cfg.provider === 'custom' || String(cfg.provider || '').startsWith('custom_');
+      const showUrlRow = isCustomProv || cfg.provider === 'ollama' || (preset?.baseUrl && cfg.baseUrl && cfg.baseUrl !== preset.baseUrl);
       if (urlRow) urlRow.style.display = showUrlRow ? '' : 'none';
       if (uIn && document.activeElement !== uIn) uIn.value = cfg.baseUrl || '';
       if (resetUrlBtn) resetUrlBtn.style.display = preset?.baseUrl ? '' : 'none';
@@ -1787,23 +1801,196 @@
       window.panvoAgentSidebar?.open?.();
     });
 
+    let baseUrlSaveTimer = null;
+    let modelSaveTimer = null;
+    const cancelFieldSaveTimers = () => {
+      if (baseUrlSaveTimer) { clearTimeout(baseUrlSaveTimer); baseUrlSaveTimer = null; }
+      if (modelSaveTimer) { clearTimeout(modelSaveTimer); modelSaveTimer = null; }
+    };
+    const readLiveModelVal = () => {
+      const mIn = main.querySelector('#ag-cfg-model');
+      const mSel = main.querySelector('#ag-cfg-model-sel');
+      if (mIn && mIn.style.display !== 'none') return mIn.value.trim();
+      if (mSel && mSel.value && mSel.value !== '__custom__') return mSel.value.trim();
+      return (mIn?.value || lastAgentCfg?.model || '').trim();
+    };
     const pSel = main.querySelector('#ag-cfg-provider-sel');
+    const openProvidersSheet = (opts = {}) => {
+      if (typeof window.openSettingsSheet !== 'function') return;
+      const renderListHtml = () => {
+        const list = Array.isArray(lastAgentCfg?.customProviders) ? lastAgentCfg.customProviders : [];
+        const activeId = lastAgentCfg?.provider || '';
+        if (!list.length) {
+          return `<div style="font-size:12px;color:var(--muted);padding:10px 2px">${escHtml(tr('agent.customProviderEmpty'))}</div>`;
+        }
+        return list.map(cp => {
+          const isAct = cp.id === activeId;
+          const sub = [cp.baseUrl, cp.model].filter(Boolean).join(' · ') || tr('agent.providerCustomShort');
+          return `<div data-cp-row="${escHtml(cp.id)}" style="display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;margin-top:8px">
+            <div style="min-width:0;flex:1">
+              <div style="font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(cp.name || cp.id)}</div>
+              <div style="font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px">${escHtml(sub)}</div>
+            </div>
+            ${isAct
+              ? `<span style="font-size:11.5px;color:var(--acc,#007aff);font-weight:600;flex:none">${escHtml(tr('agent.customProviderActiveTag'))}</span>`
+              : `<button type="button" class="btn sm" data-cp-use="${escHtml(cp.id)}" style="flex:none">${escHtml(tr('agent.customProviderSwitchBtn'))}</button>`}
+            <button type="button" class="btn sm danger" data-cp-del="${escHtml(cp.id)}" style="flex:none">${escHtml(tr('common.delete'))}</button>
+          </div>`;
+        }).join('');
+      };
+      window.openSettingsSheet({
+        title: tr('agent.manageProvidersTitle'),
+        bodyHtml: `
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div style="display:flex;flex-direction:column;gap:9px;padding-bottom:12px;border-bottom:1px solid var(--line)">
+              <div>
+                <div style="font-size:12px;color:var(--muted);margin-bottom:5px">${escHtml(tr('agent.customProviderNameLabel'))}</div>
+                <input class="set-in" id="sheet-cp-name" maxlength="32" placeholder="${escHtml(tr('agent.addCustomProviderPlaceholder'))}" style="width:100%">
+              </div>
+              <div>
+                <div style="font-size:12px;color:var(--muted);margin-bottom:5px">${escHtml(tr('agent.customBaseUrlLabel'))}</div>
+                <input class="set-in" id="sheet-cp-url" placeholder="${escHtml(tr('agent.baseUrlPlaceholder'))}" style="width:100%">
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                <div>
+                  <div style="font-size:12px;color:var(--muted);margin-bottom:5px">${escHtml(tr('agent.modelLabel'))}</div>
+                  <input class="set-in" id="sheet-cp-model" placeholder="${escHtml(tr('agent.customProviderModelPlaceholder'))}" style="width:100%">
+                </div>
+                <div>
+                  <div style="font-size:12px;color:var(--muted);margin-bottom:5px">API Key</div>
+                  <input class="set-in" id="sheet-cp-key" type="password" placeholder="${escHtml(tr('agent.customProviderApiKeyPlaceholder'))}" style="width:100%">
+                </div>
+              </div>
+              <div style="display:flex;justify-content:flex-end;margin-top:2px">
+                <button type="button" class="btn pri sm" id="sheet-cp-add">${escHtml(tr('agent.customProviderAddBtn'))}</button>
+              </div>
+            </div>
+            <div>
+              <div style="font-size:12px;color:var(--muted);font-weight:600">${escHtml(tr('agent.customProviderListTitle'))}</div>
+              <div id="sheet-cp-list">${renderListHtml()}</div>
+            </div>
+          </div>`,
+        onMount: (sheetEl, close) => {
+          const nameIn = sheetEl.querySelector('#sheet-cp-name');
+          const urlIn = sheetEl.querySelector('#sheet-cp-url');
+          const modelIn = sheetEl.querySelector('#sheet-cp-model');
+          const keyIn = sheetEl.querySelector('#sheet-cp-key');
+          const listEl = sheetEl.querySelector('#sheet-cp-list');
+          const wireList = () => {
+            listEl.querySelectorAll('[data-cp-use]').forEach(btn => {
+              btn.onclick = async () => {
+                const targetId = btn.getAttribute('data-cp-use');
+                if (!targetId) return;
+                cancelFieldSaveTimers();
+                liveModels = null;
+                const curBase = main.querySelector('#ag-cfg-baseurl')?.value.trim();
+                const curModel = readLiveModelVal();
+                const saved = await saveAgentPatch({
+                  provider: targetId,
+                  ...(curBase !== undefined ? { prevBaseUrl: curBase } : {}),
+                  ...(curModel ? { prevModel: curModel } : {}),
+                }, true);
+                if (saved?.ok && saved.config && (saved.config.hasApiKey || saved.config.keyRequired === false)) {
+                  loadLiveModels(saved.config);
+                }
+                close();
+              };
+            });
+            listEl.querySelectorAll('[data-cp-del]').forEach(btn => {
+              btn.onclick = () => {
+                const delId = btn.getAttribute('data-cp-del');
+                const cp = (lastAgentCfg?.customProviders || []).find(x => x.id === delId);
+                const label = cp?.name || delId;
+                const doDelete = async () => {
+                  cancelFieldSaveTimers();
+                  liveModels = null;
+                  await saveAgentPatch({ deleteCustomProvider: delId }, true);
+                  listEl.innerHTML = renderListHtml();
+                  wireList();
+                };
+                if (typeof confirmDlg === 'function') {
+                  confirmDlg(tr('agent.delCustomProviderTitle'), tr('agent.delCustomProviderConfirm', { name: label }), doDelete);
+                } else {
+                  doDelete();
+                }
+              };
+            });
+          };
+          wireList();
+          sheetEl.querySelector('#sheet-cp-add')?.addEventListener('click', async () => {
+            const name = (nameIn?.value || '').trim();
+            if (!name) {
+              if (typeof toast === 'function') toast(tr('agent.customProviderNameRequired'));
+              nameIn?.focus?.();
+              return;
+            }
+            const baseUrl = (urlIn?.value || '').trim();
+            const model = (modelIn?.value || '').trim();
+            const apiKey = (keyIn?.value || '').trim();
+            cancelFieldSaveTimers();
+            liveModels = null;
+            const curBase = main.querySelector('#ag-cfg-baseurl')?.value.trim();
+            const curModel = readLiveModelVal();
+            const saved = await saveAgentPatch({
+              addCustomProvider: { name, baseUrl, model },
+              ...(apiKey ? { apiKey } : {}),
+              ...(curBase !== undefined ? { prevBaseUrl: curBase } : {}),
+              ...(curModel ? { prevModel: curModel } : {}),
+            }, true);
+            if (saved?.ok) {
+              if (typeof toast === 'function') toast(tr('agent.customProviderAddedToast', { name }));
+              if (saved.config && (saved.config.hasApiKey || saved.config.keyRequired === false)) {
+                loadLiveModels(saved.config);
+              }
+              close();
+            }
+          });
+          if (opts.focusName !== false) setTimeout(() => nameIn?.focus?.(), 30);
+        },
+      });
+    };
+
     if (pSel) {
       pSel.onchange = async () => {
         const id = pSel.value;
+        if (id === '__add_custom__') {
+          pSel.value = lastAgentCfg?.provider || 'deepseek';
+          pSel._gsSync?.();
+          openProvidersSheet({ focusName: true });
+          return;
+        }
+        cancelFieldSaveTimers();
         liveModels = null;
         const resEl = main.querySelector('#ag-cfg-testres');
         if (resEl) { resEl.style.color = ''; resEl.textContent = ''; }
-        const saved = await saveAgentPatch({ provider: id }, true);
+        const curBase = main.querySelector('#ag-cfg-baseurl')?.value.trim();
+        const curModel = readLiveModelVal();
+        const saved = await saveAgentPatch({
+          provider: id,
+          ...(curBase !== undefined ? { prevBaseUrl: curBase } : {}),
+          ...(curModel ? { prevModel: curModel } : {}),
+        }, true);
         if (saved?.ok && saved.config && (saved.config.hasApiKey || saved.config.keyRequired === false)) {
           loadLiveModels(saved.config);
         }
       };
     }
 
+    main.querySelector('#ag-cfg-manage-providers')?.addEventListener('click', () => {
+      openProvidersSheet({ focusName: false });
+    });
+
     const agBase = main.querySelector('#ag-cfg-baseurl');
     if (agBase) {
+      agBase.oninput = () => {
+        if (baseUrlSaveTimer) clearTimeout(baseUrlSaveTimer);
+        baseUrlSaveTimer = setTimeout(() => {
+          baseUrlSaveTimer = null;
+          saveAgentPatch({ baseUrl: agBase.value.trim() }, true);
+        }, 400);
+      };
       agBase.onchange = async () => {
+        if (baseUrlSaveTimer) { clearTimeout(baseUrlSaveTimer); baseUrlSaveTimer = null; }
         liveModels = null;
         const saved = await saveAgentPatch({ baseUrl: agBase.value.trim() });
         if (saved?.ok && saved.config) loadLiveModels(saved.config);
@@ -1838,7 +2025,20 @@
         saveAgentPatch({ model: agModelSel.value }, true);
       };
     }
-    if (agModel) agModel.onchange = () => saveAgentPatch({ model: agModel.value.trim() }, true);
+    if (agModel) {
+      agModel.oninput = () => {
+        if (modelSaveTimer) clearTimeout(modelSaveTimer);
+        modelSaveTimer = setTimeout(() => {
+          modelSaveTimer = null;
+          const v = agModel.value.trim();
+          if (v) saveAgentPatch({ model: v }, true);
+        }, 400);
+      };
+      agModel.onchange = () => {
+        if (modelSaveTimer) { clearTimeout(modelSaveTimer); modelSaveTimer = null; }
+        saveAgentPatch({ model: agModel.value.trim() }, true);
+      };
+    }
 
     const agKeyIn = main.querySelector('#ag-cfg-apikey');
     if (agKeyIn) {

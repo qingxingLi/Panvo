@@ -223,7 +223,7 @@ function buildWidgetEl(w){
     ]);
     const extra=[];
     if(w.id==='weather')extra.push([t('desktop.widget.editWeather'),()=>openWeatherSettings(w),'sliders-horizontal']);
-    if(w.id==='clock')extra.push([t('desktop.widget.syncCalendar'),()=>refreshCalendar(true),'rotate-cw']);
+    if(w.id==='clock'&&api?.platform==='darwin')extra.push([t('desktop.widget.syncCalendar'),()=>refreshCalendar(true),'rotate-cw']);
     if(w.id==='workspace')extra.push([t('desktop.widget.editWorkspace'),()=>openWorkspaceManager(w),'layers']);
     ctxMenu(e,[
       ...szItems,

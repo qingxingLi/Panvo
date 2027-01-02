@@ -84,3 +84,89 @@ api.onIconUpdated?.(host=>{
 });
 function toast(m){api?.showToast?.({text:String(m??''),dark:document.body.classList.contains('dark')})}
 async function save(){window._bmCacheVer=(window._bmCacheVer||0)+1;await api.setStore({bookmarks:store.bookmarks,settings:store.settings,dockPins:store.dockPins,trash:store.trash,widgets:store.widgets,todos:store.todos,gridLayout:store.gridLayout,desktopFolders:store.desktopFolders,workspaceGroups:store.workspaceGroups,searchHistory:store.searchHistory,profiles:store.profiles})}
+
+// ---- Shared lazy-module state & on-demand script loader ----
+var bingWall=null,wallSlot=0,setTab='general',setSubPage='',histAppTab='timeline';
+const SYSTEM={
+  settings:{get title(){return t('system.titles.settings');},icon:'settings',w:880,h:600},
+  store:{get title(){return t('system.titles.store');},icon:'store',w:980,h:650},
+  widgets:{get title(){return t('system.titles.widgets');},icon:'layout-panel-left',w:940,h:620},
+  history:{get title(){return t('system.titles.history');},icon:'history',w:760,h:560},
+  downloads:{get title(){return t('system.titles.downloads');},icon:'download',w:700,h:520},
+  trash:{get title(){return t('system.titles.trash');},icon:'trash-2',w:720,h:540},
+};
+const _lazyScriptPromises=new Map();
+function loadScriptOnce(src){
+  if(_lazyScriptPromises.has(src))return _lazyScriptPromises.get(src);
+  const p=new Promise((resolve,reject)=>{
+    const el=document.createElement('script');
+    el.src=src;
+    el.async=false;
+    el.onload=()=>resolve();
+    el.onerror=()=>{_lazyScriptPromises.delete(src);reject(new Error('Failed to load '+src))};
+    document.body.appendChild(el);
+  });
+  _lazyScriptPromises.set(src,p);
+  return p;
+}
+const LAZY_GROUPS={
+  settings:[
+    'renderer/settings-muse.js',
+    'renderer/settings-ext.js',
+    'renderer/settings-view.js',
+    'renderer/settings-actions.js',
+    'renderer/ai-agent-components.js',
+    'renderer/ai-agent-voice.js',
+    'renderer/ai-agent-settings.js',
+  ],
+  launchpad:['renderer/launchpad.js'],
+  histdl:['renderer/history-downloads.js'],
+};
+const _lazyGroupLoaded=new Set();
+const _lazyGroupPromises=new Map();
+function ensureLazyGroup(name){
+  if(_lazyGroupLoaded.has(name))return Promise.resolve();
+  if(_lazyGroupPromises.has(name))return _lazyGroupPromises.get(name);
+  const list=LAZY_GROUPS[name];
+  if(!list||!list.length)return Promise.resolve();
+  const p=(async()=>{
+    for(const src of list)await loadScriptOnce(src);
+    _lazyGroupLoaded.add(name);
+  })().catch(err=>{
+    _lazyGroupPromises.delete(name);
+    throw err;
+  });
+  _lazyGroupPromises.set(name,p);
+  return p;
+}
+function openSystem(id,fromEl){
+  const groups=['settings'];
+  if(id==='store')groups.push('launchpad');
+  else if(id==='history'||id==='downloads')groups.push('histdl');
+  if(groups.every(g=>_lazyGroupLoaded.has(g))&&typeof window._openSystemImpl==='function'){
+    return window._openSystemImpl(id,fromEl);
+  }
+  return Promise.all(groups.map(ensureLazyGroup)).then(()=>{
+    if(typeof window._openSystemImpl==='function')return window._openSystemImpl(id,fromEl);
+  }).catch(err=>console.error('[lazy] openSystem failed:',id,err));
+}
+function fillSystem(id,skipSync=false){
+  if(typeof window._fillSystemImpl==='function')return window._fillSystemImpl(id,skipSync);
+}
+function showOverlay(id){
+  if(typeof window._showOverlayImpl==='function')return window._showOverlayImpl(id);
+  if(id==='launchpad'){
+    return ensureLazyGroup('launchpad').then(()=>{
+      if(typeof window._showOverlayImpl==='function')window._showOverlayImpl('launchpad');
+    }).catch(err=>console.error('[lazy] showOverlay failed:',err));
+  }
+  document.querySelectorAll('.overlay.open').forEach(o=>{
+    o.classList.remove('show','closing','open');
+  });
+}
+function openCatModal(title,initialVal,cb){
+  if(typeof window._openCatModalImpl==='function')return window._openCatModalImpl(title,initialVal,cb);
+  return ensureLazyGroup('launchpad').then(()=>{
+    if(typeof window._openCatModalImpl==='function')window._openCatModalImpl(title,initialVal,cb);
+  }).catch(err=>console.error('[lazy] openCatModal failed:',err));
+}

@@ -1288,7 +1288,7 @@ test('system voice settings persistence, standalone section, custom voice select
   const sidebarSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-sidebar.js'), 'utf8');
 
   // 1. agent:save-config IPC handler must persist all voice fields
-  const saveBlockMatch = mainAgentSrc.match(/ipcMain\.handle\('agent:save-config'[\s\S]{0,6000}saveRawAgentConfig\(next\);/);
+  const saveBlockMatch = mainAgentSrc.match(/ipcMain\.handle\('agent:save-config'[\s\S]{0,10000}saveRawAgentConfig\(next\);/);
   assert.ok(saveBlockMatch, 'agent:save-config handler must exist');
   for (const field of ['voiceAutoSpeak', 'voiceAutoSend', 'voiceRate', 'voiceName', 'voiceMode', 'voiceLocalModel', 'voiceCloudProvider', 'voiceCloudBaseUrl', 'voiceCloudModel', 'voiceCloudVoiceId']) {
     assert.ok(saveBlockMatch[0].includes(`patch.${field}`), `agent:save-config must persist ${field}`);
@@ -1532,10 +1532,11 @@ test('agent-voice-tts: Fish Audio, Doubao v3 NDJSON, MiniMax hex, OpenAI request
   const preloadSrc = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
   const settingsSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/ai-agent-settings.js'), 'utf8');
   const indexHtml = fs.readFileSync(path.join(__dirname, '../src/index.html'), 'utf8');
+  const coreSrc = fs.readFileSync(path.join(__dirname, '../src/renderer/core.js'), 'utf8');
   for (const fn of ['agentVoiceCloudRefresh', 'agentVoiceClearCloudKey', 'agentVoiceLocalStatus', 'agentVoiceLocalInstall', 'agentVoiceLocalDelete', 'agentVoiceSynthesize', 'onAgentVoiceDownloadProgress']) {
     assert.ok(preloadSrc.includes(fn), `preload.js must expose ${fn}`);
   }
-  assert.ok(indexHtml.includes('renderer/ai-agent-voice.js'), 'index.html must load ai-agent-voice.js so settings voice preview works');
+  assert.ok(indexHtml.includes('renderer/ai-agent-voice.js') || coreSrc.includes('renderer/ai-agent-voice.js'), 'index.html or core.js lazy settings loader must load ai-agent-voice.js so settings voice preview works');
   assert.ok(settingsSrc.includes('id="ag-cfg-voice-mode"'), 'settings must render 3-scheme voiceMode selector');
   assert.ok(settingsSrc.includes('id="ag-cfg-voice-local-install"'), 'settings must render local neural voice download/install button');
   assert.ok(settingsSrc.includes('id="ag-cfg-voice-cloud-provider"'), 'settings must render cloud voice provider selector');
@@ -3438,10 +3439,43 @@ test('per-provider config persistence: switching LLM and cloud voice providers p
 
     // 9. Renderer settings provider switch must not overwrite baseUrl or model with preset defaults
     const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ai-agent-settings.js'), 'utf8');
-    const provSwitchMatch = settingsSrc.match(/pSel\.onchange\s*=\s*async\s*\(\)\s*=>\s*\{[\s\S]{0,600}\};/);
+    const provSwitchMatch = settingsSrc.match(/pSel\.onchange\s*=\s*async\s*\(\)\s*=>\s*\{[\s\S]{0,800}\};/);
     assert.ok(provSwitchMatch, 'pSel.onchange handler must exist');
     assert.equal(provSwitchMatch[0].includes('patch.baseUrl'), false, 'pSel.onchange must not overwrite baseUrl on provider switch');
     assert.equal(provSwitchMatch[0].includes('patch.model'), false, 'pSel.onchange must not overwrite model on provider switch');
+
+    // 10. Multiple custom providers & atomic prevBaseUrl/prevModel flush on switch
+    const addRes1 = saveCfg({}, { addCustomProvider: { name: 'OpenRouter' } });
+    assert.equal(addRes1.ok, true);
+    const cp1Id = addRes1.config.provider;
+    assert.ok(cp1Id.startsWith('custom_'));
+    saveCfg({}, { baseUrl: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-3.7-sonnet', apiKey: 'sk-or-111122223333' });
+
+    const addRes2 = saveCfg({}, { addCustomProvider: { name: 'SiliconFlow' } });
+    assert.equal(addRes2.ok, true);
+    const cp2Id = addRes2.config.provider;
+    assert.notEqual(cp2Id, cp1Id);
+    assert.equal(addRes2.config.customProviders.length, 2);
+
+    // Switch back to cp1 while atomically flushing cp2's unsaved baseUrl/model via prevBaseUrl/prevModel
+    const backCp1 = saveCfg({}, {
+      provider: cp1Id,
+      prevBaseUrl: 'https://api.siliconflow.cn/v1',
+      prevModel: 'Qwen/Qwen2.5-72B',
+    });
+    assert.equal(backCp1.config.provider, cp1Id);
+    assert.equal(backCp1.config.baseUrl, 'https://openrouter.ai/api/v1');
+    assert.equal(backCp1.config.model, 'anthropic/claude-3.7-sonnet');
+    assert.equal(backCp1.config.hasApiKey, true);
+
+    const backCp2 = saveCfg({}, { provider: cp2Id });
+    assert.equal(backCp2.config.baseUrl, 'https://api.siliconflow.cn/v1');
+    assert.equal(backCp2.config.model, 'Qwen/Qwen2.5-72B');
+
+    const delRes = saveCfg({}, { deleteCustomProvider: cp2Id });
+    assert.equal(delRes.ok, true);
+    assert.equal(delRes.config.provider, 'deepseek');
+    assert.equal(delRes.config.customProviders.length, 1);
   } finally {
     electron.ipcMain = prevIpcMain;
     electron.safeStorage = prevSafeStorage;

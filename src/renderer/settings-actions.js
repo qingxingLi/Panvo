@@ -1,13 +1,5 @@
 // System apps: System window launcher & Settings event wiring
-const SYSTEM={
- settings:{get title(){return t('system.titles.settings');},icon:'settings',w:880,h:600},
- store:{get title(){return t('system.titles.store');},icon:'store',w:980,h:650},
- widgets:{get title(){return t('system.titles.widgets');},icon:'layout-panel-left',w:940,h:620},
- history:{get title(){return t('system.titles.history');},icon:'history',w:760,h:560},
- downloads:{get title(){return t('system.titles.downloads');},icon:'download',w:700,h:520},
- trash:{get title(){return t('system.titles.trash');},icon:'trash-2',w:720,h:540},
-};
-function openSystem(id,fromEl){
+window._openSystemImpl = function openSystemImpl(id,fromEl){
   const key='sys:'+id;
   if(windows.has(key)){
     showWindow(key);
@@ -27,7 +19,7 @@ function openSystem(id,fromEl){
 }
 let trashSelectMode=false,trashSelected=new Set();
 const trashItemKey=(b,i)=>b?.type==='extension'?'ext:'+(b.trashId||b.id):'bm:'+(b?.id||'')+'|'+(b?.url||'')+'|'+(b?.trashedAt||i);
-function fillSystem(id,skipSync=false){
+window._fillSystemImpl = function fillSystemImpl(id,skipSync=false){
   const W=windows.get('sys:'+id);if(!W)return;
   const body=W.el.querySelector('.winbody');
   if(id==='settings'){body.innerHTML=settingsHTML();wireSettings(body)}
@@ -2494,4 +2486,3 @@ function wireSettings(body){
   };
   wireSettingsPane(body);
 }
-let bingWall=null,wallSlot=0;

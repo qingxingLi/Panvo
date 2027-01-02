@@ -26,6 +26,7 @@ const { app, dialog, ipcMain, net, safeStorage, session, shell } = _electron;
 const {
   PROVIDER_PRESETS,
   DEFAULT_AGENT_CONFIG,
+  getPreset,
   normalizeAgentConfig,
   toPublicAgentConfig,
   encryptApiKey,
@@ -2324,17 +2325,28 @@ function initPanvoAgent(ctx) {
     const cur = getRawAgentConfig();
     const next = {
       ...cur,
+      customProviders: Array.isArray(cur.customProviders) ? cur.customProviders.map(cp => ({ ...cp })) : [],
       providerKeys: { ...(cur.providerKeys || {}) },
       providerConfigs: { ...(cur.providerConfigs || {}) },
       voiceCloudKeys: { ...(cur.voiceCloudKeys || {}) },
       voiceCloudConfigs: { ...(cur.voiceCloudConfigs || {}) },
     };
-    if (PROVIDER_PRESETS[cur.provider]) {
+    const isKnownProv = (pid) => Boolean(PROVIDER_PRESETS[pid] || next.customProviders.some(cp => cp.id === pid));
+    const saveCurProviderSnapshot = () => {
+      if (!isKnownProv(cur.provider)) return;
+      const prevBaseUrl = typeof patch.prevBaseUrl === 'string' ? patch.prevBaseUrl : cur.baseUrl;
+      const prevModel = typeof patch.prevModel === 'string' ? patch.prevModel : cur.model;
       next.providerConfigs[cur.provider] = {
-        baseUrl: cur.baseUrl,
-        model: cur.model,
+        baseUrl: prevBaseUrl,
+        model: prevModel,
       };
-    }
+      const cp = next.customProviders.find(x => x.id === cur.provider);
+      if (cp) {
+        cp.baseUrl = prevBaseUrl;
+        cp.model = prevModel;
+      }
+    };
+    saveCurProviderSnapshot();
     if (VOICE_CLOUD_PRESETS[cur.voiceCloudProvider]) {
       next.voiceCloudConfigs[cur.voiceCloudProvider] = {
         baseUrl: cur.voiceCloudBaseUrl,
@@ -2342,9 +2354,29 @@ function initPanvoAgent(ctx) {
         voiceId: cur.voiceCloudVoiceId,
       };
     }
+    if (patch.addCustomProvider && typeof patch.addCustomProvider === 'object') {
+      const name = String(patch.addCustomProvider.name || '').trim().slice(0, 32);
+      if (name && next.customProviders.length < 20) {
+        const newId = 'custom_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+        const initBaseUrl = String(patch.addCustomProvider.baseUrl || '').trim();
+        const initModel = String(patch.addCustomProvider.model || '').trim() || 'gpt-4o-mini';
+        next.customProviders.push({ id: newId, name, baseUrl: initBaseUrl, model: initModel });
+        next.providerConfigs[newId] = { baseUrl: initBaseUrl, model: initModel };
+        patch = { ...patch, provider: newId };
+      }
+    }
+    if (typeof patch.deleteCustomProvider === 'string' && patch.deleteCustomProvider.startsWith('custom_')) {
+      const delId = patch.deleteCustomProvider;
+      next.customProviders = next.customProviders.filter(cp => cp.id !== delId);
+      delete next.providerKeys[delId];
+      delete next.providerConfigs[delId];
+      if (cur.provider === delId || next.provider === delId) {
+        patch = { ...patch, provider: 'deepseek' };
+      }
+    }
     if (typeof patch.provider === 'string' && patch.provider !== cur.provider) {
-      if (PROVIDER_PRESETS[patch.provider]) {
-        const nextPreset = PROVIDER_PRESETS[patch.provider];
+      if (isKnownProv(patch.provider)) {
+        const nextPreset = getPreset(patch.provider, next.customProviders);
         const savedProvCfg = next.providerConfigs[patch.provider];
         next.provider = patch.provider;
         next.baseUrl = savedProvCfg?.baseUrl !== undefined ? savedProvCfg.baseUrl : nextPreset.baseUrl;
@@ -2359,11 +2391,16 @@ function initPanvoAgent(ctx) {
     }
     if (typeof patch.baseUrl === 'string') next.baseUrl = patch.baseUrl;
     if (typeof patch.model === 'string') next.model = patch.model;
-    if (PROVIDER_PRESETS[next.provider]) {
+    if (isKnownProv(next.provider)) {
       next.providerConfigs[next.provider] = {
         baseUrl: next.baseUrl,
         model: next.model,
       };
+      const activeCp = next.customProviders.find(x => x.id === next.provider);
+      if (activeCp) {
+        activeCp.baseUrl = next.baseUrl;
+        activeCp.model = next.model;
+      }
     }
     if (patch.temperature !== undefined) next.temperature = patch.temperature;
     if (typeof patch.shortcut === 'string') next.shortcut = patch.shortcut;
@@ -2421,7 +2458,7 @@ function initPanvoAgent(ctx) {
     if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
       const enc = encryptApiKey(patch.apiKey.trim(), safeStorage);
       if (!enc.ok) return { ok: false, errorCode: enc.errorCode, error: enc.error };
-      const targetProvider = PROVIDER_PRESETS[next.provider] ? next.provider : cur.provider;
+      const targetProvider = isKnownProv(next.provider) ? next.provider : cur.provider;
       next.providerKeys[targetProvider] = { encryptedApiKey: enc.encrypted, keyHint: enc.keyHint };
       next.encryptedApiKey = enc.encrypted;
       next.keyHint = enc.keyHint;
